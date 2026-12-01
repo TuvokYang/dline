@@ -116,6 +116,8 @@ const ALL_KINDS = new Set([...COORDINATOR_KINDS, ...DOMAIN_KINDS, ...BROADCAST_K
  * write the same record, so documentation cannot drift from behaviour again.
  */
 const NAMED_KINDS = {
+    assign: "assign",
+    revise: "revise",
     ack: "ack",
     ask: "question",
     answer: "answer",
@@ -321,6 +323,7 @@ async function listChannels(busDir) {
     const entries = await readdir(busDir, { withFileTypes: true })
     return entries
         .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"))
+        .filter((entry) => entry.name !== "runs.jsonl" && entry.name !== `${COORDINATOR}.jsonl`)
         .map((entry) => basename(entry.name, ".jsonl"))
         .sort()
 }
@@ -349,7 +352,7 @@ async function withLock(busDir, task) {
         } catch (error) {
             if (error.code !== "EEXIST") throw error
             if (existsSync(lockPath)) {
-                const text = await readFile(lockPath, "utf16le").catch(() => "")
+                const text = await readFile(lockPath, "utf8").catch(() => "")
                 const stamp = Number(text.trim())
                 if (Number.isFinite(stamp) && stamp > 0 && Date.now() - stamp > LOCK_STALE_MS) {
                     await rm(lockPath, { force: true })
@@ -372,22 +375,34 @@ function toLine(record) {
     return `${JSON.stringify(record)}\n`
 }
 
+/**
+ * Resolve the single JSONL file that stores a message.
+ *
+ * A domain channel holds both coordinator->domain and domain->coordinator messages
+ * for that domain so `foldChannel`, `render`, and `may-finish` see one complete
+ * state machine instead of splitting outbound and inbound traffic across files.
+ */
+function storageChannelOf(record) {
+    if (isGroup(record.to)) return record.to
+    return record.from === COORDINATOR ? record.to : record.from
+}
+
 async function appendMessage(busDir, record) {
+    const channel = storageChannelOf(record)
+    let posted
     await withLock(busDir, async () => {
-        const { messages } = await readChannel(busDir, record.to)
+        const { messages } = await readChannel(busDir, channel)
         const seq = (messages.at(-1)?.seq ?? 0) + 1
         const message = { seq, ...record }
-        const path = channelPath(busDir, record.to)
+        const path = channelPath(busDir, channel)
         // A group file lives one directory down, so its first message has to create
         // that directory; appending without it fails with ENOENT on every host.
         await mkdir(dirname(path), { recursive: true })
         await appendFile(path, toLine(message), "utf8")
-        lastPosted = message
+        posted = message
     })
-    return lastPosted
+    return posted
 }
-
-let lastPosted
 
 /** Replace a file through a sibling temp file so a partial write never lands. */
 async function writeAtomic(target, content) {
@@ -420,23 +435,41 @@ function foldChannel(messages) {
             item: message.item,
             rev: 0,
             state: "open",
+            settled: false,
             owedBy: null,
             lastSeq: 0,
             lastKind: null,
             lastBody: "",
             runs: [],
         }
+        const rev = typeof message.rev === "number" ? message.rev : previous.rev
+        const reopens =
+            rev > previous.rev ||
+            message.kind === "assign" ||
+            message.kind === "revise" ||
+            message.kind === "violation" ||
+            (message.kind === "verdict" && message.ok !== true)
+        let settled = reopens ? false : previous.settled
         const owner = NEXT_OWNER[message.kind] ?? "domain"
-        const next = { ...previous, lastSeq: message.seq, lastKind: message.kind, lastBody: message.body ?? "" }
-        if (typeof message.rev === "number") next.rev = message.rev
+        const next = { ...previous, rev, lastSeq: message.seq, lastKind: message.kind, lastBody: message.body ?? "" }
         if (message.run && !next.runs.includes(message.run)) next.runs = [...next.runs, message.run]
         if (closesItem(message.kind, message.ok)) {
             next.state = "closed"
+            settled = true
             next.owedBy = null
+        } else if (settled) {
+            if (message.kind === "question") {
+                next.state = "open"
+                next.owedBy = coordinatorName
+            } else {
+                next.state = "closed"
+                next.owedBy = null
+            }
         } else {
             next.state = "open"
             next.owedBy = owner === "domain" ? domainName : owner === "none" ? null : coordinatorName
         }
+        next.settled = settled
         items.set(message.item, next)
     }
     return items
@@ -463,7 +496,7 @@ function openItems(items) {
 function describeItem(item) {
     const owner = item.owedBy ?? "-"
     const runs = item.runs.length > 0 ? ` runs:${item.runs.join(",")}` : ""
-    return `| ${item.item} | ${String(item.rev)} | ${owner} | ${item.lastKind ?? "-"}${runs} | 瑙?status / records |`
+    return `| ${item.item} | ${String(item.rev)} | ${owner} | ${item.lastKind ?? "-"}${runs} | 见 status / records |`
 }
 
 /**
@@ -493,7 +526,7 @@ function describeMessage(message) {
     if (message.run) facts.push(`run: ${message.run}`)
     if (facts.length > 0) {
         lines.push("")
-        lines.push(facts.join(" 路 "))
+        lines.push(facts.join(" · "))
     }
     return lines.join("\n")
 }
@@ -560,18 +593,18 @@ function firstHeadingIndex(lines) {
  * lose exactly the detail a domain reads it for.
  */
 function recordEntry(message) {
-    const where = `${message.from} 鈫?${message.to}`
-    const target = message.item ? ` 路 ${message.item} rev ${String(message.rev ?? "-")}` : ""
-    const verdict = message.kind === "verdict" ? (message.ok === true ? " 路 accept" : ` 路 reject ${message.class ?? "?"}`) : ""
+    const where = `${message.from} → ${message.to}`
+    const target = message.item ? ` · ${message.item} rev ${String(message.rev ?? "-")}` : ""
+    const verdict = message.kind === "verdict" ? (message.ok === true ? " · accept" : ` · reject ${message.class ?? "?"}`) : ""
     const refs = message.refs?.length ? `\n- refs: ${message.refs.join(", ")}` : ""
     const run = message.run ? `\n- run: ${message.run}` : ""
     const body = message.body ? `\n\n${message.body}` : ""
-    return `### #${String(message.seq)} ${message.at.slice(0, 19).replace("T", " ")} 路 \`${message.kind}\`\n\n- ${where}${target}${verdict}${refs}${run}${body}\n`
+    return `### #${String(message.seq)} ${message.at.slice(0, 19).replace("T", " ")} · \`${message.kind}\`\n\n- ${where}${target}${verdict}${refs}${run}${body}\n`
 }
 
 function renderCategory(channel, category, messages, seq) {
     const lines = []
-    lines.push(`# ${channel} 路 ${CATEGORY_TITLES[category]}`)
+    lines.push(`# ${channel} · ${CATEGORY_TITLES[category]}`)
     lines.push("")
     lines.push(
         `<!-- generated by bus.mjs from bus/${channel}.jsonl; ${String(messages.length)} message(s); do not edit by hand -->`,
@@ -601,9 +634,10 @@ async function channelMessages(busDir, channel) {
  */
 async function participantTranscript(busDir, role) {
     const groupChannels = (await listGroups(busDir)).map((name) => `${GROUP_PREFIX}${name}`)
+    const legacyCoordinator = existsSync(channelPath(busDir, COORDINATOR)) ? [COORDINATOR] : []
     const seen = new Set()
     const all = []
-    for (const name of [...(await listChannels(busDir)), ...groupChannels]) {
+    for (const name of [...(await listChannels(busDir)), ...legacyCoordinator, ...groupChannels]) {
         for (const message of await channelMessages(busDir, name)) {
             // A broadcast belongs to its author; every other channel message belongs
             // to both of its ends.
@@ -655,7 +689,7 @@ function replaceSection(text, heading, bodyLines) {
     // open items and the owed action. A file with no reply section used to append
     // it at the very end, behind every historical section, so the assignment was
     // written but never seen. Place it above the first authored heading instead,
-    // which also carries it above `## 棰嗗煙鍥炲` when that section exists.
+    // which also carries it above `## 领域回复` when that section exists.
     const firstHeading = firstHeadingIndex(withoutSection)
     const insertAt = firstHeading === -1 ? withoutSection.length : firstHeading
     return finish([...withoutSection.slice(0, insertAt), heading, ...bodyLines, ...withoutSection.slice(insertAt)])
@@ -759,6 +793,9 @@ function buildMessage(flags) {
         // without turning into a second approval channel.
         to = broadcast ? `${GROUP_PREFIX}${requireFlag(flags, "group")}` : COORDINATOR
     }
+    if (!broadcast && from === to) {
+        throw new UsageError(`cannot address ${from} to itself`)
+    }
     if (broadcast && item !== undefined) {
         throw new UsageError("progress has no --item; it reports state, it does not move an item")
     }
@@ -816,7 +853,7 @@ function buildMessage(flags) {
 
 async function commandPost(busDir, flags) {
     const record = buildMessage(flags)
-    const { messages } = await readChannel(busDir, record.to)
+    const { messages } = await readChannel(busDir, storageChannelOf(record))
     if (record.item && typeof record.rev === "number") {
         const current = foldChannel(messages).get(record.item)
         if (current && record.rev < current.rev) {
@@ -903,8 +940,8 @@ async function commandInbox(busDir, flags) {
     const shown = unread.slice(-limit)
     for (const message of shown) console.log(`${describeMessage(message)}\n`)
     console.log(
-        `inbox ${role}: ${String(shown.length)} of ${String(unread.length)} unread shown 路 ` +
-            `${String(messages.length)} on record 路 read through line ${String(advance ? messages.length : seen)}`,
+        `inbox ${role}: ${String(shown.length)} of ${String(unread.length)} unread shown · ` +
+            `${String(messages.length)} on record · read through line ${String(advance ? messages.length : seen)}`,
     )
     // The record stays whole; only the read position moves. `--peek` leaves it
     // where it was, which is how a task re-reads the same batch after a restart.
@@ -935,17 +972,26 @@ function readBlocks(text) {
         if (!match) throw new ConflictError(`unreadable current-message header: ${header}`)
         const [, seq, kind, from, to, item, rev, verdict] = match
         const lines = chunk.split("\n")
-        const bodyAt = lines.indexOf("")
+        const metaStart = lines[1] === "" ? 2 : 1
+        let bodyAt = lines.indexOf("", metaStart)
+        const metaProbe = lines.slice(metaStart, bodyAt === -1 ? lines.length : bodyAt)
+        const hasMeta = metaProbe.some(
+            (line) =>
+                line.startsWith("at ") || line.startsWith("channel ") || line.startsWith("run ") || line.startsWith("refs "),
+        )
+        if (bodyAt === -1) bodyAt = hasMeta ? lines.length : metaStart - 1
         const body = lines
             .slice(bodyAt + 1)
             .join("\n")
             .replace(/\n+$/, "")
         const message = { seq: Number(seq), kind, from, to, body }
         if (item) message.item = item
-        if (rev !== "") message.rev = Number(rev)
+        if (rev !== undefined && rev !== "" && rev !== "-" && Number.isFinite(Number(rev))) {
+            message.rev = Number(rev)
+        }
         if (verdict === " accept") message.ok = true
         if (verdict?.startsWith(" reject") === true) message.ok = false
-        for (const line of lines.slice(0, bodyAt)) {
+        for (const line of lines.slice(metaStart, bodyAt)) {
             if (line.startsWith("at ")) message.at = line.slice(3)
             if (line.startsWith("channel ")) message.channel = line.slice(8)
             if (line.startsWith("run ")) message.run = line.slice(4)
@@ -1231,7 +1277,11 @@ async function commandWait(busDir, flags) {
     const timeout = Math.min(numberFlag(flags, "timeout", 240), MAX_WAIT_SECONDS)
     const heartbeat = numberFlag(flags, "heartbeat", 15)
     const wanted = splitList(optionalFlag(flags, "for"))
-    const kinds = wanted.length > 0 ? wanted : ["assign", "revise", "answer", "verdict", "release"]
+    const defaultKinds =
+        role === COORDINATOR
+            ? ["ack", "question", "evidence", "notstarted"]
+            : ["assign", "revise", "answer", "verdict", "release", "dismiss"]
+    const kinds = wanted.length > 0 ? wanted : defaultKinds
     for (const kind of kinds) {
         if (!ALL_KINDS.has(kind)) throw new UsageError(`--for has unknown kind ${kind}`)
     }
@@ -1245,10 +1295,14 @@ async function commandWait(busDir, flags) {
     // into ending its turn to wait, which is the behaviour this script exists to
     // remove. Wait for the channel instead.
     const group = optionalFlag(flags, "group")
+    const channelOpt = optionalFlag(flags, "channel")
+    if (group && channelOpt) throw new UsageError("use either --group or --channel, not both")
+    if (role !== COORDINATOR && channelOpt && channelOpt !== role) {
+        throw new UsageError(`${role} may only wait on its own channel or a --group channel`)
+    }
     // `--group` narrows the wait to a broadcast channel; without it a participant
     // watches what is addressed to it, which is what keeps assignment traffic
     // from being buried under peer progress.
-    const relevant = group ? [`${GROUP_PREFIX}${group}`] : role === COORDINATOR ? await listChannels(busDir) : [role]
     if (role !== COORDINATOR) await mkdir(busDir, { recursive: true })
 
     // Announcing the wait is what makes it observable. A coordinator watching
@@ -1264,7 +1318,14 @@ async function commandWait(busDir, flags) {
     let lastBeat = startedAt
     try {
         for (;;) {
-            for (const name of relevant) {
+            const channels = group
+                ? [`${GROUP_PREFIX}${group}`]
+                : channelOpt
+                  ? [channelOpt]
+                  : role === COORDINATOR
+                    ? await listChannels(busDir)
+                    : [role]
+            for (const name of channels) {
                 const { messages } = await readChannel(busDir, name)
                 for (const message of messages) {
                     if (message.seq <= after) continue
@@ -1272,7 +1333,7 @@ async function commandWait(busDir, flags) {
                     // A group channel addresses every participant, so its own addressing
                     // already selected the audience; re-checking `to` against the role
                     // would drop every broadcast and leave the wait spinning.
-                    if (!isGroup(name) && role !== COORDINATOR && message.to !== role) continue
+                    if (!isGroup(name) && message.to !== role) continue
                     console.log(describeMessage(message))
                     return EXIT_OK
                 }
@@ -1472,10 +1533,11 @@ async function commandPresence(busDir, flags) {
     // The start line is part of the answer: a role that is not listening needs
     // the exact command, not a description of the mechanism. The read side names
     // the command too, so nobody has to learn that the message files exist.
+    const here = dirname(fileURLToPath(import.meta.url))
     console.log(
-        `start a listener with: node ${basename(fileURLToPath(import.meta.url))} --bus ${busDir} --as <role> ` +
-            `(long-lived background command), then read what it delivered with: ` +
-            `node ${basename(fileURLToPath(import.meta.url))} --bus ${busDir} current --as <role>`,
+        `start a listener with: node ${join(here, "bus-daemon.mjs")} --bus ${busDir} --as <role> ` +
+            `(execute_command with background: true, timeout: 0), then read what it delivered with: ` +
+            `node ${join(here, basename(fileURLToPath(import.meta.url)))} --bus ${busDir} current --as <role>`,
     )
     return missing === 0 ? EXIT_OK : EXIT_REFUSED
 }
@@ -1527,15 +1589,13 @@ async function commandViolations(busDir, flags) {
     const channel = optionalFlag(flags, "as") ?? optionalFlag(flags, "channel")
     const channels = flags.all === true ? await listChannels(busDir) : channel ? [channel] : []
     if (channels.length === 0) throw new UsageError("violations needs --as <ch> or --all")
-    let total = 0
     for (const name of channels) {
         const { messages } = await readChannel(busDir, name)
         const found = messages.filter((message) => message.kind === "violation")
-        total += found.length
         console.log(`${name}: ${String(found.length)} violation(s)`)
         for (const message of found) console.log(`  #${String(message.seq)} ${message.item ?? "-"} — ${message.body ?? ""}`)
     }
-    return total === 0 ? EXIT_OK : EXIT_OK
+    return EXIT_OK
 }
 
 async function commandShow(busDir, flags) {
@@ -1565,8 +1625,8 @@ async function commandGate(busDir, flags) {
         body: `not started; needs ${needs.join(", ")}`,
         as: optionalFlag(flags, "as") ?? channel,
     })
-    record.to = channel
     record.from = channel
+    record.to = COORDINATOR
     await appendMessage(busDir, record)
     console.log(`recorded not-started for ${channel}; the item is not waiting, it has not begun`)
     return EXIT_GATE
@@ -1702,17 +1762,21 @@ async function commandSelftest() {
     await check("a named verb writes the same record as post --kind", async () => {
         const verb = await run(["ack", "--as", "P01", "--item", "P01-01", "--rev", "2", "--body", "started"])
         expect(verb.code === 0, `ack exit ${String(verb.code)}: ${verb.err}`)
-        const written = await lastMessage(COORDINATOR)
+        const written = await lastMessage("P01")
         expect(written.kind === "ack", `ack wrote kind ${String(written.kind)}`)
         expect(written.from === "P01" && written.to === COORDINATOR, "ack did not address the coordinator from the domain")
 
         const asked = await run(["ask", "--as", "P01", "--item", "P01-01", "--rev", "2", "--body", "which port"])
         expect(asked.code === 0, `ask exit ${String(asked.code)}: ${asked.err}`)
-        expect((await lastMessage(COORDINATOR)).kind === "question", "ask did not write a question")
+        expect((await lastMessage("P01")).kind === "question", "ask did not write a question")
+        const qStatus = await run(["status", "--channel", "P01"])
+        expect(qStatus.out.includes(`${COORDINATOR} owes next`), `ask did not mark coordinator owes next: ${qStatus.out}`)
 
         const answered = await run(["answer", "--to", "P01", "--item", "P01-01", "--rev", "2", "--body", "use the port"])
         expect(answered.code === 0, `answer exit ${String(answered.code)}: ${answered.err}`)
         expect((await lastMessage("P01")).kind === "answer", "answer did not write an answer")
+        const aStatus = await run(["status", "--channel", "P01"])
+        expect(aStatus.out.includes("P01 owes next"), `answer did not mark P01 owes next: ${aStatus.out}`)
     })
 
     await check("a named verb refuses a competing --kind", async () => {
@@ -1765,7 +1829,7 @@ async function commandSelftest() {
         // The real shape of an established coordination file: prose sections and a
         // reply section, with no generated section yet. Appending at end of file
         // would put the generated section inside the domain's area.
-        await writeFile(coord, `# COORD-P01\n\n## 13:05 瑁佸畾\n\ntext\n\n${REPLY_SECTION}\n\ndomain wrote this line\n`, "utf8")
+        await writeFile(coord, `# COORD-P01\n\n## 13:05 裁定\n\ntext\n\n${REPLY_SECTION}\n\ndomain wrote this line\n`, "utf8")
         const rendered = await run(["render", "--channel", "P01"])
         expect(rendered.code === 0, `exit ${String(rendered.code)}: ${rendered.err}`)
         const text = await readFile(coord, "utf8")
@@ -2262,6 +2326,298 @@ async function commandSelftest() {
         expect(!presence.out.includes("listening"), `presence called a dead process listening: ${presence.out}`)
     })
 
+    await check("post-accept ack or answer keeps item closed while question alerts coordinator", async () => {
+        await run(["assign", "--to", "P13", "--item", "P13-01", "--rev", "1", "--body", "check"])
+        await run(["verdict", "--to", "P13", "--item", "P13-01", "--rev", "1", "--accept", "--body", "ok"])
+        await run(["ack", "--as", "P13", "--item", "P13-01", "--rev", "1", "--body", "noted"])
+        await run(["answer", "--to", "P13", "--item", "P13-01", "--rev", "1", "--body", "extra note"])
+        const closed = await run(["status", "--channel", "P13"])
+        expect(closed.out.includes("0 open"), `post-accept ack/answer reopened closed item: ${closed.out}`)
+
+        const asked = await run(["ask", "--as", "P13", "--item", "P13-01", "--rev", "1", "--body", "need detail"])
+        expect(asked.code === 0, `ask exit ${String(asked.code)}: ${asked.err}`)
+        const reopened = await run(["status", "--channel", "P13"])
+        expect(reopened.out.includes(`${COORDINATOR} owes next`), `question did not alert coordinator: ${reopened.out}`)
+    })
+
+    await check("self-addressed message is refused", async () => {
+        const selfCoord = await run([
+            "post",
+            "--to",
+            COORDINATOR,
+            "--kind",
+            "assign",
+            "--item",
+            "P13-02",
+            "--rev",
+            "1",
+            "--body",
+            "loop",
+        ])
+        expect(
+            selfCoord.code === EXIT_USAGE,
+            `expected exit ${String(EXIT_USAGE)} for coord->coord, got ${String(selfCoord.code)}`,
+        )
+        const selfAck = await run([
+            "post",
+            "--as",
+            COORDINATOR,
+            "--kind",
+            "ack",
+            "--item",
+            "P13-02",
+            "--rev",
+            "1",
+            "--body",
+            "loop",
+        ])
+        expect(selfAck.code === EXIT_USAGE, `expected exit ${String(EXIT_USAGE)} for coord ack, got ${String(selfAck.code)}`)
+    })
+
+    await check("coordinator wait discovers new channels and ignores outbound assign", async () => {
+        const waitBus = join(root, "wait-bus")
+        await mkdir(waitBus, { recursive: true })
+        const runIn = (args) =>
+            new Promise((done) => {
+                const child = spawn(process.execPath, [script, "--bus", waitBus, ...args], { cwd: root })
+                let out = ""
+                let err = ""
+                child.stdout.on("data", (chunk) => {
+                    out += chunk
+                })
+                child.stderr.on("data", (chunk) => {
+                    err += chunk
+                })
+                child.on("close", (code) => done({ code, out, err }))
+            })
+        let finished = false
+        let waitOut = ""
+        const waitDone = new Promise((done) => {
+            const child = spawn(
+                process.execPath,
+                [
+                    script,
+                    "--bus",
+                    waitBus,
+                    "wait",
+                    "--as",
+                    COORDINATOR,
+                    "--after",
+                    "0",
+                    "--reason",
+                    "waiting P14",
+                    "--timeout",
+                    "15",
+                ],
+                { cwd: root },
+            )
+            child.stdout.on("data", (chunk) => {
+                waitOut += chunk
+            })
+            child.on("close", (code) => {
+                finished = true
+                done(code)
+            })
+        })
+        await sleep(500)
+        await runIn(["assign", "--to", "P14", "--item", "P14-01", "--rev", "1", "--body", "start P14"])
+        await sleep(400)
+        expect(!finished, "coordinator wait woke on its own outbound assign")
+        await runIn(["ack", "--as", "P14", "--item", "P14-01", "--rev", "1", "--body", "started P14"])
+        const waitCode = await waitDone
+        expect(
+            waitCode === EXIT_OK && waitOut.includes("started P14"),
+            `coordinator wait failed: code=${String(waitCode)} out=${waitOut}`,
+        )
+        const badChannel = await runIn([
+            "wait",
+            "--as",
+            "P14",
+            "--after",
+            "0",
+            "--channel",
+            "P15",
+            "--reason",
+            "bad",
+            "--timeout",
+            "2",
+        ])
+        expect(
+            badChannel.code === EXIT_USAGE,
+            `domain --channel P15 expected exit ${String(EXIT_USAGE)}, got ${String(badChannel.code)}`,
+        )
+    })
+
+    await check("listChannels excludes runs.jsonl and coordinator.jsonl", async () => {
+        const metaBus = join(root, "meta-bus")
+        await mkdir(metaBus, { recursive: true })
+        await writeFile(join(metaBus, "runs.jsonl"), '{"id":"r-0001","label":"smoke","exit":0}\n', "utf8")
+        await writeFile(
+            join(metaBus, "coordinator.jsonl"),
+            '{"seq":1,"kind":"ack","from":"P01","to":"coordinator","item":"P01-01","rev":1,"body":"legacy"}\n',
+            "utf8",
+        )
+        const runIn = (args) =>
+            new Promise((done) => {
+                const child = spawn(process.execPath, [script, "--bus", metaBus, ...args], { cwd: root })
+                let out = ""
+                let err = ""
+                child.stdout.on("data", (chunk) => {
+                    out += chunk
+                })
+                child.stderr.on("data", (chunk) => {
+                    err += chunk
+                })
+                child.on("close", (code) => done({ code, out, err }))
+            })
+        await runIn(["assign", "--to", "P16", "--item", "P16-01", "--rev", "1", "--body", "do work"])
+        await runIn(["verdict", "--to", "P16", "--item", "P16-01", "--rev", "1", "--accept", "--body", "ok"])
+        await runIn(["release", "--to", "P16", "--body", "released"])
+        await runIn(["dismiss", "--to", "P16", "--body", "done"])
+        const status = await runIn(["status", "--all"])
+        expect(
+            status.code === 0 && !status.out.includes("runs:") && !status.out.includes("coordinator:"),
+            `unexpected status: ${status.out}`,
+        )
+        const mf = await runIn(["may-finish", "--as", COORDINATOR])
+        expect(mf.code === EXIT_OK, `may-finish blocked by meta files: ${mf.err}`)
+    })
+
+    await check("bus-daemon renders dismiss and ack, current trims cleanly, and stop exits 0", async () => {
+        const dBus = join(root, "daemon-bus")
+        await mkdir(join(dBus, "stream"), { recursive: true })
+        const daemon = resolve(dirname(script), "bus-daemon.mjs")
+        const startDaemon = (role) => {
+            const child = spawn(process.execPath, [daemon, "--bus", dBus, "--as", role, "--interval", "100"], { cwd: root })
+            let err = ""
+            child.stderr.on("data", (chunk) => {
+                err += chunk
+            })
+            const closed = new Promise((done) => child.on("close", (code) => done({ code, err })))
+            return { child, closed }
+        }
+        const runIn = (args) =>
+            new Promise((done) => {
+                const child = spawn(process.execPath, [script, "--bus", dBus, ...args], { cwd: root })
+                let out = ""
+                let err = ""
+                child.stdout.on("data", (chunk) => {
+                    out += chunk
+                })
+                child.stderr.on("data", (chunk) => {
+                    err += chunk
+                })
+                child.on("close", (code) => done({ code, out, err }))
+            })
+        const cDaemon = startDaemon(COORDINATOR)
+        const dDaemon = startDaemon("P15")
+        try {
+            await sleep(600)
+            await runIn(["assign", "--to", "P15", "--item", "P15-01", "--rev", "1", "--body", "line a\nline b"])
+            await runIn(["ack", "--as", "P15", "--item", "P15-01", "--rev", "1", "--body", "ack p15"])
+            await runIn(["evidence", "--as", "P15", "--item", "P15-01", "--rev", "1", "--run", "r-0001", "--body", "ev p15"])
+            await runIn(["verdict", "--to", "P15", "--item", "P15-01", "--rev", "1", "--accept", "--body", "ok p15"])
+            await runIn(["release", "--to", "P15", "--body", "released p15"])
+            await runIn(["dismiss", "--to", "P15", "--body", "dismissed p15"])
+
+            let coordMd = ""
+            let p15Md = ""
+            const deadline = Date.now() + 4000
+            while (Date.now() < deadline) {
+                coordMd = existsSync(join(dBus, "stream", "coordinator.md"))
+                    ? await readFile(join(dBus, "stream", "coordinator.md"), "utf8")
+                    : ""
+                p15Md = existsSync(join(dBus, "stream", "P15.md")) ? await readFile(join(dBus, "stream", "P15.md"), "utf8") : ""
+                if (coordMd.includes("ack p15") && coordMd.includes("ev p15") && p15Md.includes("dismissed p15")) break
+                await sleep(100)
+            }
+            expect(
+                coordMd.includes("ack p15") && coordMd.includes("ev p15"),
+                `coordinator daemon missed ack/evidence: ${coordMd}`,
+            )
+            expect(!coordMd.includes("line a\nline b"), `coordinator daemon echoed own outbound assign: ${coordMd}`)
+            expect(
+                p15Md.includes("line a\nline b") && p15Md.includes("dismissed p15"),
+                `P15 daemon missed assign/dismiss: ${p15Md}`,
+            )
+
+            const cur = await runIn(["current", "--as", "P15", "--keep", "2"])
+            expect(cur.code === 0, `current --keep 2 failed: ${cur.err}`)
+            const historyRaw = await readFile(join(dBus, "stream", "P15.history.jsonl"), "utf8")
+            const archived = historyRaw
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line))
+            expect(
+                archived.length >= 1 && archived[0].body === "line a\nline b" && typeof archived[0].at === "string",
+                `readBlocks corrupted archived block: ${historyRaw}`,
+            )
+            const replay = await runIn(["current", "--as", "P15", "--all"])
+            expect(replay.code === 0 && replay.out.includes("line a\nline b"), `current --all failed: ${replay.err}`)
+
+            await writeFile(join(dBus, "stream", "coordinator.stop"), "", "utf8")
+            await writeFile(join(dBus, "stream", "P15.stop"), "", "utf8")
+            const [cExit, dExit] = await Promise.all([cDaemon.closed, dDaemon.closed])
+            expect(
+                cExit.code === 0 && dExit.code === 0,
+                `daemon stop failed: c=${JSON.stringify(cExit)} d=${JSON.stringify(dExit)}`,
+            )
+        } finally {
+            await writeFile(join(dBus, "stream", "coordinator.stop"), "", "utf8").catch(() => undefined)
+            await writeFile(join(dBus, "stream", "P15.stop"), "", "utf8").catch(() => undefined)
+            await Promise.race([Promise.all([cDaemon.closed, dDaemon.closed]), sleep(1500)])
+            if (cDaemon.child.exitCode === null) cDaemon.child.kill()
+            if (dDaemon.child.exitCode === null) dDaemon.child.kill()
+        }
+    })
+
+    await check("bounded-run assigns unique sequential ids under concurrency", async () => {
+        const runBus = join(root, "run-bus")
+        await mkdir(runBus, { recursive: true })
+        const runner = resolve(dirname(script), "bounded-run.mjs")
+        const execRun = (label) =>
+            new Promise((done) => {
+                const child = spawn(
+                    process.execPath,
+                    [
+                        runner,
+                        "--bus",
+                        runBus,
+                        "--label",
+                        label,
+                        "--timeout",
+                        "15",
+                        "--",
+                        process.execPath,
+                        "-e",
+                        `console.log(${JSON.stringify(label)})`,
+                    ],
+                    { cwd: root },
+                )
+                let out = ""
+                let err = ""
+                child.stdout.on("data", (chunk) => {
+                    out += chunk
+                })
+                child.stderr.on("data", (chunk) => {
+                    err += chunk
+                })
+                child.on("close", (code) => done({ code, out, err }))
+            })
+        const [r1, r2] = await Promise.all([execRun("c1"), execRun("c2")])
+        expect(r1.code === 0 && r2.code === 0, `bounded-run failed: r1=${JSON.stringify(r1)} r2=${JSON.stringify(r2)}`)
+        const runs = (await readFile(join(runBus, "runs.jsonl"), "utf8"))
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+        const ids = runs.map((entry) => entry.id).sort()
+        expect(ids.length === 2 && ids[0] === "r-0001" && ids[1] === "r-0002", `duplicate or bad run ids: ${JSON.stringify(ids)}`)
+        expect(
+            existsSync(join(runBus, "runs", "r-0001.log")) && existsSync(join(runBus, "runs", "r-0002.log")),
+            "missing run log files",
+        )
+    })
+
     await rm(root, { recursive: true, force: true }).catch(() => undefined)
     if (failures.length > 0) {
         console.error(`\n${String(failures.length)} selftest failure(s):`)
@@ -2284,8 +2640,10 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
             [--refs a,b] [--run <id>]
             a body holds up to 40000 chars; --body-file reads it from a file,
             which is the only way to send one near that size on Windows
-            --kind assign|revise|answer|verdict|release|violation  (coordinator)
+            --kind assign|revise|answer|verdict|release|dismiss|violation  (coordinator)
             --kind ack|question|evidence|notstarted  with --as <ch>  (domain)
+  assign    --to <ch> --item <id> --rev <n> --body <text>
+  revise    --to <ch> --item <id> --rev <n> --body <text>
   ack       --as <ch> --item <id> --rev <n> [--body <text>]
   ask       --as <ch> --item <id> --rev <n> --body <text>
   answer    --to <ch> --item <id> --rev <n> --body <text>
@@ -2310,7 +2668,7 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
   render    --channel <ch>         rewrite view, coordination section, archive, and
                                    records/<ch>/{assignment,communication,correction,review}.md
                                    with every message body verbatim
-  wait      --as <role> --after <seq> --reason <text> [--for k1,k2] [--timeout <s>] [--heartbeat <s>]
+  wait      --as <role> --after <seq> --reason <text> [--for k1,k2] [--channel <ch> | --group <name>] [--timeout <s>] [--heartbeat <s>]
             prints the message body in full; this is how a participant reads the bus.
             --reason is required: a wait is a claim on somebody's attention, so it
             must say what it is for, not only that it is blocked
@@ -2324,7 +2682,7 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
             the same reading entry under its older name: when stream/<role>.md
             exists it delegates to current; otherwise it reads a legacy
             stream/<role>.jsonl and advances stream/<role>.seen
-  may-finish --as <role>           exit 0 only when released with nothing open
+  may-finish --as <role>           exit 0 only when dismissed with nothing open
   waiting   who is blocked right now, on what, for how long, and why
             a wait writes a marker; without this a coordinator cannot tell
             "domain is waiting on me" from "domain ended its turn". The reason

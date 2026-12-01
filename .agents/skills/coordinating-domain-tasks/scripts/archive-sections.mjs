@@ -9,9 +9,9 @@
  * live file with the retained sections in their original order.
  *
  * Usage:
- *   node scripts/coordinate-archive.mjs <file> --keep <id>[,<id>...] [--dry-run]
- *   node scripts/coordinate-archive.mjs <file> --keep-heading "<exact heading>"
- *   node scripts/coordinate-archive.mjs <file> --list
+ *   node scripts/archive-sections.mjs <file> --keep <id>[,<id>...] [--dry-run]
+ *   node scripts/archive-sections.mjs <file> --keep-heading "<exact heading>"
+ *   node scripts/archive-sections.mjs <file> --list
  *
  * A section id is the heading text after `## `, matched by exact string or by
  * the leading token of that heading (for example `12:41` matches
@@ -164,7 +164,7 @@ async function main(argv) {
 
     const archiveDir = join(dirname(file), "archive")
     const archiveFile = join(archiveDir, `${basename(file, extname(file))}-history.md`)
-    const header = `\n<!-- archived from ${basename(file)} by scripts/coordinate-archive.mjs -->\n`
+    const header = `\n<!-- archived from ${basename(file)} by scripts/archive-sections.mjs -->\n`
     const archiveChunk = dropped.flatMap((section) => section.lines).join("\n")
 
     console.log(
@@ -215,7 +215,7 @@ if (process.argv[1] && import.meta.url.endsWith(basename(process.argv[1]))) {
     try {
         process.exitCode = await main(process.argv.slice(2))
     } catch (error) {
-        console.error(`coordinate-archive: ${error instanceof Error ? error.message : String(error)}`)
+        console.error(`archive-sections: ${error instanceof Error ? error.message : String(error)}`)
         process.exitCode = 2
     }
 }

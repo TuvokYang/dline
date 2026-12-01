@@ -11,19 +11,28 @@ Start with the assigned user journey. Find the production caller, the contract i
 
 - Follow the approved dependency direction. Consume a shared contract through its existing port. Keep provider, storage or UI details with the module that owns them. Wire concrete dependencies at the designated integration point. Prefer names that identify the operation and the resource involved.
 - Keep each change cohesive. If a needed edit belongs to another domain, identify the producer, consumer and required observable result in your receipt to the coordinator. Continue independent work within your assigned regions. Apply the same rule to fixtures, formatters and generated files.
+
 ## Hold the three rules of continuous execution
 
-These are not style preferences; they are what keeps your turn alive and your work acceptable.
+These are not style preferences; they reflect Dline's Task loop and `[TURN-END]` mechanics. A spawned peer Task has no human attending its tab:
 
-1. **Never ask the user.** You have no channel to the user. Ask the coordinator with `bus ask`, keep working on everything that does not depend
-   on the answer, and read the reply when `bus wait` returns. Calling `ask_followup_question` or `qna_respond` asks nobody: the item stays open
-   and the coordinator records a protocol violation.
-2. **Never end your turn before release.** Only `bus may-finish --as <channel>` exiting 0 permits `attempt_completion`. Without a recorded
-   release your batch is not accepted, the item stays open, and you keep going: implement, verify, report evidence, wait.
+1. **Never ask the user or call any `[TURN-END]` tool while active.** You have no channel to the user. All six `[TURN-END]` tools
+   (`ask_followup_question`, `qna_respond`, `make_plan`, `generate_report`, `new_task`, and premature `attempt_completion`) end Dline's
+   automatic tool loop and park your Task indefinitely. Emitting plain prose with no tool call also stalls the loop. Ask the coordinator
+   with `bus ask`, keep working on everything independent of the answer, and read the reply when `bus wait` returns. If you surface a brief
+   in-turn update in your own stream, use `working_respond` or `phase_report` followed immediately by an actual work or `$BUS` tool (never
+   consecutively, never with a question, and never as a substitute for `$BUS`). Calling any `[TURN-END]` tool prematurely is recorded as
+   `--kind violation`, and the item stays open.
+2. **Never end your turn before `dismiss`.** Only `bus may-finish --as <channel>` exiting 0 permits `attempt_completion` (and ONLY as the sole
+   final tool call in a response after completing any `focus_chain` TODO list and stopping your daemon via `<bus>/stream/<channel>.stop` or
+   `kill_command`). A completed `focus_chain` tracks local steps only — per Dline's completion contract it never means your domain task is
+   done. Likewise, `release` settles an item or batch while keeping your Task alive for further assignments; only a `dismiss` record plus zero
+   open items clears `may-finish`. Without a recorded dismiss you keep going: implement, verify, report evidence, wait.
 3. **Automatic compaction is never a reason to stop.** Context usage never justifies stopping, narrowing the approved scope, skipping
-   verification, lowering acceptance, or declaring completion. Compaction hands off context rather than ending the work; after it, re-read the
-   current step's records and the actual files, then continue. When the window runs high, read a narrower scope per step so compaction
-   interleaves between steps, and report your next evidence run instead of asking to stop.
+   verification, lowering acceptance, or declaring completion. Compaction hands off context rather than ending the work; after it, run
+   `$BUS resume --as <channel>` and `$BUS current --as <channel>`, re-read the current step's records and actual files, then continue.
+   When context exceeds 85% (or < 50K tokens remain), shrink read scope per step and avoid launching new `use_subagent` / `use_subagents`
+   research workers (keep subagents strictly for bounded internal read-only tasks; never register them on the bus).
 
 ## Work through the bus, then wait in the foreground
 
@@ -40,21 +49,23 @@ $BUS evidence --as P01 --item P01-14 --rev 2 --run r-0012 --body "<one finding, 
 $BUS may-finish --as P01
 ```
 
-Each verb is one protocol move and takes the identity your role implies: `ack`/`ask`/`evidence`/`notstarted` carry `--as`, while
-`answer`/`verdict`/`release` address a channel with `--to`. `ack` and `evidence` need `--item` and `--rev`; `evidence` also needs
-`--run`, because a conclusion without a recorded run is not evidence. `verdict` belongs to the coordinator, not to you.
+Each verb is one protocol move and takes the identity your role implies: `ack`/`ask`/`evidence`/`notstarted` carry `--as` and land in your
+single bidirectional channel `<channel>.jsonl` alongside coordinator directives, while `answer`/`verdict`/`release`/`dismiss` address a
+channel with `--to`. `ack` and `evidence` need `--item` and `--rev`; `evidence` also needs `--run`, because a conclusion without a recorded
+run is not evidence. `verdict` and `dismiss` belong to the coordinator, not to you.
 
 ### Stay reachable while you work
 
 There are two different waits, and using the wrong one costs you either your reachability or your turn:
 
-| Need | Command | What it does |
+| Need | Command | What it does (`execute_command` settings) |
 |---|---|---|
-| Wait for the coordinator's answer or verdict | `$BUS wait --as P01 --after <seq> --reason "<what you need>" --timeout 240` | Blocks **in the foreground** until a message arrives or the timeout expires. |
-| Keep receiving while you implement | `bus-daemon.mjs --bus <bus> --as P01` | Runs in **Dline background mode** (`execute_command` with `background: true`), appends new messages to a file, keeps your turn free for work. |
+| Wait for the coordinator's answer or verdict | `$BUS wait --as P01 --after <seq> --reason "<what you need>" --timeout 240` | Blocks **in the foreground** (`background: false`, `synchronous: true`, `timeout >= --timeout + 60`) until a message arrives or the timeout expires. |
+| Keep receiving while you implement | `bus-daemon.mjs --bus <bus> --as P01` | Runs in **Dline background mode** (`background: true`, `timeout: 0`), appends new messages to a file, keeps your turn free for work. |
 
 Reach for `wait` when the next step genuinely cannot start without the reply: an approval, a contract name, a verdict on a rejected
-batch. Reach for the daemon when you have work to do and only want to notice a message that arrives meanwhile.
+batch. Reach for the daemon when you have work to do and only want to notice a message that arrives meanwhile (including `dismiss` when the
+coordinator stands your task down).
 
 `--reason` is required. A wait is a claim on somebody's attention: `waiting since 6m` tells the coordinator nothing it can act
 on, while `needs the provider port name for P01-14` tells it exactly what to answer. The coordinator runs `bus waiting` to see
@@ -75,9 +86,10 @@ because it says the answer you wanted is not coming and what to do instead. Do n
 BUS_DIR="<bus>"
 DAEMON=".agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs"
 
-# Submit this ONCE through execute_command with background: true. Never spawn it yourself:
-# no Start-Process, no Start-Job, no nohup, no `&`. Dline background mode is the resident owner,
-# so the process outlives the command handoff and can be cancelled by function_id.
+# Submit this ONCE through execute_command with background: true AND timeout: 0. Never spawn it
+# yourself (no Start-Process, no Start-Job, no nohup, no `&`). Dline background mode is the
+# resident owner (timeout: 0 prevents default command timeout cleanup); execute_command runs on
+# LANE_FOREGROUND_TERMINAL, so never batch it with another execute_command call.
 node $DAEMON --bus $BUS_DIR --as P01 --interval 1000
 
 # Prove it is actually listening before you do anything else. The status file is the fact;
@@ -93,9 +105,9 @@ $BUS current --as P01        # prints each delivered message in full: kind, from
 The daemon decides nothing and does not end your turn: it appends each not-yet-emitted message, whole and with its line breaks intact, to
 `stream/<role>.md` in `seq` order and maintains `stream/<role>.status.json`. That is the current-message file: it holds the newest messages
 and moves the oldest ones out, still whole, into `stream/<role>.history.jsonl`, so nothing is dropped and every read arrives complete. It
-resumes from `stream/.cursor`, so restarting it does not replay messages you already handled. It watches your channel and every group,
-tagging each message with its `channel`, so a daemon started once covers both. Stop it by writing `stream/<role>.stop`, or pass `--once` to
-drain what is already there and exit.
+resumes from `stream/<role>.cursor`, so restarting it does not replay messages you already handled. It watches your channel and every group,
+tagging each message with its `channel`, so a daemon started once covers both. Stop it by writing `stream/<role>.stop` (or calling `kill_command(function_id)`) after `dismiss`, or
+pass `--once` to drain what is already there and exit.
 
 **Read messages through the CLI, not through the files.** `bus wait` and `bus current --as <role>` print the message itself — kind, sender,
 item, and the whole body — so acting on it needs no parsing step. `stream/<role>.md` holds the same text on disk already formatted to read,
@@ -116,7 +128,7 @@ Publish that on the group instead of waiting to be asked:
 ```bash
 $BUS progress --as P01 --group <group> --body "TemplateDeclarations fixed; host.services.prompts.text.render returns PUBLISHED_BODY"
 $BUS groups                                   # what every peer has published
-$BUS wait --as P01 --after <seq> --group <group> --for progress --timeout 120
+$BUS wait --as P01 --after <seq> --group <group> --for progress --reason "waiting for peer contract broadcast" --timeout 120
 ```
 
 A broadcast is not an item move: it takes no `--item`, nobody owes a reply, and it never appears in your channel's open work. Use it for
@@ -124,12 +136,15 @@ what a peer must act on - a published contract, a renamed symbol, a defect you f
 progress file. Read `groups` before you ask the coordinator something a peer has already published; that question is usually the slowest
 way to learn a fact that is already on disk.
 
-`wait` must run in the foreground, synchronously, with a tool timeout at least 60s above `--timeout`: backgrounding it destroys the blocking
-property and the turn ends anyway. Exit 0 prints the message that woke you; exit 3 means nothing arrived and the turn is still alive, so
-start the daemon or advance work that does not depend on the reply, then wait again. Two consecutive timeouts with no output means you are
-spinning: narrow the scope and deliver the criteria you can already prove.
+Run `wait` in the foreground via `execute_command` (`LANE_FOREGROUND_TERMINAL`) with `background: false`, `synchronous: true`,
+and `timeout` at least `--timeout + 60` seconds (`>= 300` for `--timeout 240`): omitting `synchronous: true` triggers Dline's 10s
+automatic background handoff, and backgrounding `wait` drops control back to the model where a `[TURN-END]` call can end your Task.
+Exit 0 prints the message that woke you; exit 3 means nothing arrived and the turn is still alive, so start the daemon or advance
+work that does not depend on the reply, then wait again. Two consecutive timeouts with no output means you are spinning: narrow the
+scope and deliver the criteria you can already prove.
 
-Run any command that could exceed a minute through the wrapper, so one run is one durable record:
+Run any command that could exceed a minute through the wrapper with `background: false`, `synchronous: true`, and `timeout` at least
+`--timeout + 60` seconds (`>= 340` for `--timeout 280`), so one run stays foreground-bound and produces one durable record:
 
 ```bash
 node .agents/skills/coordinating-domain-tasks/scripts/bounded-run.mjs --bus <bus> \
@@ -144,6 +159,7 @@ timeout report 124 with the partial log rather than treating it as a failure of 
 
 - Acknowledge the item ID and revision on the bus. For a blocker, name the required decision and the affected outcome. Continue independent work.
 - Read the answer on that same item and acknowledge its revision. For a cross-domain dependency, confirm that your caller actually consumes the producer's delivery.
+- In a `diagram-driven-v1` Workstream, report any renamed diagram symbol, moved module, or new cross-domain dependency in your receipt so the coordinator updates or verifies the owning `TASK-xxxx` diagram and Architecture Evidence instead of letting Stage 7 drift.
 - Put evidence references and detail in your progress file; the bus message stays within one finding.
 
 ## Keep task bookkeeping out of the source tree

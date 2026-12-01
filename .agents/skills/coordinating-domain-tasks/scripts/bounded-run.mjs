@@ -20,7 +20,7 @@
 
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
 
 const DEFAULT_TIMEOUT = 240
@@ -28,6 +28,52 @@ const MAX_TIMEOUT = 300
 const TAIL_LINES = 40
 const EXIT_USAGE = 2
 const EXIT_TIMEOUT = 124
+const LOCK_STALE_MS = 60_000
+
+function sleep(ms) {
+    return new Promise((done) => setTimeout(done, ms))
+}
+
+async function withRunLock(runsDir, task) {
+    await mkdir(runsDir, { recursive: true })
+    const lockPath = join(runsDir, ".lock")
+    const deadline = Date.now() + 15_000
+    for (;;) {
+        try {
+            const handle = await open(lockPath, "wx")
+            await handle.close()
+            break
+        } catch (error) {
+            if (error.code !== "EEXIST") throw error
+            if (existsSync(lockPath)) {
+                const text = await readFile(lockPath, "utf8").catch(() => "")
+                const stamp = Number(text.trim())
+                if (Number.isFinite(stamp) && stamp > 0 && Date.now() - stamp > LOCK_STALE_MS) {
+                    await rm(lockPath, { force: true })
+                    continue
+                }
+            }
+            if (Date.now() > deadline) throw new Error(`run lock is held: ${lockPath}`)
+            await sleep(20)
+        }
+    }
+    await writeFile(lockPath, String(Date.now()), "utf8").catch(() => undefined)
+    try {
+        return await task()
+    } finally {
+        await rm(lockPath, { force: true })
+    }
+}
+
+async function writeAtomic(target, content) {
+    const temp = `${target}.tmp-${String(process.pid)}`
+    try {
+        await writeFile(temp, content, "utf8")
+        await rename(temp, target)
+    } finally {
+        await rm(temp, { force: true })
+    }
+}
 
 class UsageError extends Error {}
 
@@ -125,9 +171,7 @@ async function main(argv) {
 
     const runsDir = join(busDir, "runs")
     await mkdir(runsDir, { recursive: true })
-    const ordinal = await nextOrdinal(busDir)
-    const id = `r-${String(ordinal).padStart(4, "0")}`
-    const logPath = join(runsDir, `${id}.log`)
+    const { id, logPath } = await reserveRun(busDir, runsDir, label, command)
 
     const startedAt = Date.now()
     let output = ""
@@ -163,7 +207,7 @@ async function main(argv) {
     const banner = timedOut
         ? `TIMEOUT after ${String(timeout)}s; the process tree was killed, the output below is partial`
         : `exit ${String(exitCode)} in ${(elapsedMs / 1000).toFixed(1)}s`
-    await writeFile(logPath, `${banner}\n$ ${command.join(" ")}\n\n${output}`, "utf8")
+    await writeAtomic(logPath, `${banner}\n$ ${command.join(" ")}\n\n${output}`)
 
     const record = {
         id,
@@ -175,7 +219,9 @@ async function main(argv) {
         log: logPath,
         at: new Date().toISOString(),
     }
-    await appendFile(join(busDir, "runs.jsonl"), `${JSON.stringify(record)}\n`, "utf8")
+    await withRunLock(runsDir, async () => {
+        await appendFile(join(busDir, "runs.jsonl"), `${JSON.stringify(record)}\n`, "utf8")
+    })
 
     console.log(`run ${id} exit ${String(record.exit)} in ${(elapsedMs / 1000).toFixed(1)}s — ${logPath}`)
     console.log(`\n${tailOf(output, TAIL_LINES)}`)
@@ -186,13 +232,34 @@ async function main(argv) {
     return exitCode
 }
 
-/** Count existing logs instead of trusting an in-memory counter across runs. */
-async function nextOrdinal(busDir) {
-    const path = join(busDir, "runs.jsonl")
-    if (!existsSync(path)) return 1
-    const text = await readFile(path, "utf8")
-    const ids = [...text.matchAll(/"id":"r-(\d+)"/g)].map((match) => Number(match[1]))
-    return (ids.length === 0 ? 0 : Math.max(...ids)) + 1
+/** Reserve one exclusive run id and placeholder log before spawning concurrent runs. */
+async function reserveRun(busDir, runsDir, label, command) {
+    return withRunLock(runsDir, async () => {
+        const indexPath = join(busDir, "runs.jsonl")
+        const ids = []
+        if (existsSync(indexPath)) {
+            const text = await readFile(indexPath, "utf8")
+            for (const match of text.matchAll(/"id":"r-(\d+)"/g)) ids.push(Number(match[1]))
+        }
+        for (const name of await readdir(runsDir)) {
+            const match = /^r-(\d+)\.log$/.exec(name)
+            if (match) ids.push(Number(match[1]))
+        }
+        let ordinal = (ids.length === 0 ? 0 : Math.max(...ids)) + 1
+        for (;;) {
+            const id = `r-${String(ordinal).padStart(4, "0")}`
+            const logPath = join(runsDir, `${id}.log`)
+            try {
+                const handle = await open(logPath, "wx")
+                await handle.writeFile(`RUNNING ${label}\n$ ${command.join(" ")}\n`, "utf8")
+                await handle.close()
+                return { id, logPath }
+            } catch (error) {
+                if (error.code !== "EEXIST") throw error
+                ordinal += 1
+            }
+        }
+    })
 }
 
 const README = `bounded-run.mjs — one command, one durable run record

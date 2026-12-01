@@ -25,15 +25,18 @@ to waiting:
 $BUS notstarted --to <channel> --as <channel> --item W-06 --rev 1 --needs "P01:SubagentDomainAccess.read"
 ```
 
-`notstarted` is a message, not an exit. It tells the coordinator which producer and port to settle, and you keep receiving while it
-does. Waiting for a gate has two forms, and they are not interchangeable:
+`notstarted` is a message addressed to `coordinator` on your single bidirectional channel `<channel>.jsonl`, not an exit. It tells the
+coordinator which producer and port to settle, and you keep receiving while it does. Waiting for a gate has two forms, and they are not
+interchangeable in Dline:
 
-| Situation | Command | Effect |
+| Situation | Command | `execute_command` settings & effect |
 |---|---|---|
-| Nothing else can advance until the gate opens | `$BUS wait --as <ch> --after <seq> --timeout 240` | Foreground block; the turn stays alive. |
-| Reviewing producers or writing other batches meanwhile | `node .../bus-daemon.mjs --bus <bus> --as <ch>` | Dline background mode (`execute_command` with `background: true`); delivers into `<bus>/stream/<ch>.md`, read back with `$BUS current --as <ch>`. |
+| Nothing else can advance until the gate opens | `$BUS wait --as <ch> --after <seq> --reason "waiting for gate or coordinator reply" --timeout 240` | **`background: false`, `synchronous: true`, `timeout` >= `--timeout` + 60** (prevents Dline's 10s default background handoff); keeps the turn alive. |
+| Reviewing producers or writing other batches meanwhile | `node .agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs --bus <bus> --as <ch>` | **`background: true`, `timeout: 0`** (without `timeout: 0`, Dline's default command timeout kills the daemon); writes `<bus>/stream/<ch>.md`, read back via `$BUS current --as <ch>`. |
 
-`wait` needs a tool timeout at least 60s above `--timeout` and must not be backgrounded. The daemon never ends a turn or answers anything:
+Prove your daemon is listening before moving on: `node .agents/skills/coordinating-domain-tasks/scripts/bus.mjs --bus <bus> presence --as <ch>` must exit 0 with `listening`. Record the `function_id` returned by `execute_command` so you can terminate it with `kill_command` if needed (normally stop it cleanly via `<bus>/stream/<ch>.stop` after `dismiss`). Note that `execute_command` and `kill_command` share Dline's `LANE_FOREGROUND_TERMINAL`, so do not batch multiple `execute_command` calls in parallel.
+
+`wait` needs `synchronous: true` and a tool timeout at least 60s above `--timeout` (Dline backgrounds foreground commands after 10 seconds otherwise) and must never be run with `background: true`. The daemon never ends a turn or answers anything:
 it only makes "did the gate open" a command away, so you can keep working and run `$BUS current --as <ch>` between steps. Do not build a harness
 to compensate, do not accept a partial scope, and do not spend effort on checks whose observable does not exist yet.
 
@@ -95,21 +98,20 @@ $BUS resume  --as <channel>
 $BUS ack      --as <channel> --item W-01 --rev 2 --body "started; reading the declared ports"
 $BUS evidence --as <channel> --item W-01 --rev 2 --run r-0012 --body "<criterion, cut, observed>"
 $BUS ask      --as <channel> --item W-01 --rev 2 --body "..."
-$BUS wait     --as <channel> --after <seq> --timeout 240 --heartbeat 15
+$BUS wait     --as <channel> --after <seq> --reason "waiting for coordinator answer or verdict" --timeout 240 --heartbeat 15
 ```
 
 Report after each criterion rather than batching everything to the end, so the coordinator can dispatch work while you continue. Keep detailed runs
 in your progress record and put only the criterion ID, revision and a run id in the bus message.
 
-The same three rules bind you, and for this role the second one matters most because a gate you cannot pass looks like a reason to leave:
+The same three rules bind you under Dline's `[TURN-END]` contract, and for this role the second one matters most because a gate you cannot pass looks like a reason to leave:
 
-1. **Never ask the user.** You have no channel to the user; ask the coordinator with `bus ask`.
-2. **Never end your turn before release.** Only `bus may-finish` exiting 0 permits `attempt_completion`. Reporting `notstarted` is a message on the
-   bus and then you keep waiting; it is not an exit.
+1. **Never ask the user.** You have no channel to the user; ask the coordinator with `bus ask`. Never call `ask_followup_question`, `qna_respond`, `make_plan`, `generate_report`, or `new_task` (all are `[TURN-END]` tools that end your Task loop).
+2. **Never end your turn before `dismiss`.** Do not output plain prose without a tool call and do not call any `[TURN-END]` tool (`attempt_completion`, `ask_followup_question`, `qna_respond`, `make_plan`, `generate_report`, `new_task`) early. Report mid-turn progress with `working_respond` / `phase_report` + `bus evidence`; `focus_chain` (`todo_list`) tracks steps and does not permit finishing. Only `bus may-finish --as <channel>` exiting 0 permits the sole final `attempt_completion`: a `release` settles a batch while keeping your role alive for re-verification; only `dismiss` plus zero open items clears `may-finish`, after which you write `<bus>/stream/<channel>.stop` (or stop the daemon with `kill_command(function_id)`) and stand down. Reporting `notstarted` is a message on the bus and then you keep waiting; it is not an exit.
 3. **Automatic compaction is never a reason to stop.** Context usage never justifies stopping, narrowing the approved scope, skipping verification,
    lowering acceptance, or declaring completion. After compaction, re-read the current criterion's records and the actual ports, then continue.
 
-Run every suite through the bound wrapper so one run is one record, and cite the id instead of pasting output:
+Run every suite through the bound wrapper via `execute_command` (`LANE_FOREGROUND_TERMINAL`, `background: false`, `synchronous: true`, `timeout >= 340` — always at least `--timeout + 60` so Dline does not hand off after 10s) so one run is one record, and cite the id instead of pasting output:
 
 ```bash
 node .agents/skills/coordinating-domain-tasks/scripts/bounded-run.mjs --bus <bus> \
@@ -130,7 +132,6 @@ connection and still be unreadable if its name or suite title is a task number.
 ## Terminate on evidence, not on effort
 
 You are done with a criterion when its cut-the-wire proof is recorded and its result is reproducible. You are done with the assignment when
-`bus may-finish --as <channel>` exits 0, which requires the coordinator's release and no open item.
-
-Until then, remain available for repair and re-verification. When a criterion is withdrawn as incorrect, record the withdrawal rather than quietly
-dropping the case, and never end a turn to signal that you are waiting.
+`bus may-finish --as <channel>` exits 0, which requires the coordinator's `dismiss` and no open item (then stop your daemon via
+`stream/<channel>.stop`). Until then, remain available for repair and re-verification. When a criterion is withdrawn as incorrect, record the
+withdrawal rather than quietly dropping the case, and never end a turn to signal that you are waiting.

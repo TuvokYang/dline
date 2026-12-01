@@ -19,7 +19,7 @@
  */
 
 import { existsSync } from "node:fs"
-import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
 
 const DEFAULT_INTERVAL = 1_000
@@ -29,11 +29,13 @@ const COORDINATOR = "coordinator"
 const RELEVANT_KINDS = new Set([
     "assign",
     "revise",
+    "ack",
     "question",
     "answer",
     "evidence",
     "verdict",
     "release",
+    "dismiss",
     "notstarted",
     "violation",
     "progress",
@@ -100,7 +102,7 @@ async function listChannels(busDir) {
     const entries = await readdir(busDir, { withFileTypes: true })
     return entries
         .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"))
-        .filter((entry) => entry.name !== "runs.jsonl")
+        .filter((entry) => entry.name !== "runs.jsonl" && entry.name !== "coordinator.jsonl")
         .map((entry) => entry.name.slice(0, -".jsonl".length))
 }
 
@@ -146,8 +148,19 @@ function isFor(role, message) {
     // A group channel already selected its audience by being written to; its `to`
     // names the group, so comparing it against the role would drop every broadcast.
     if (typeof message.to === "string" && message.to.startsWith(GROUP_PREFIX)) return true
-    if (role === COORDINATOR) return message.to !== undefined && message.to !== COORDINATOR ? false : true
+    if (role === COORDINATOR) return message.to === COORDINATOR
     return message.to === role
+}
+
+/** Replace a file through a sibling temp file so concurrent readers never observe half a write. */
+async function writeAtomic(target, content) {
+    const temp = `${target}.tmp-${String(process.pid)}`
+    try {
+        await writeFile(temp, content, "utf8")
+        await rename(temp, target)
+    } finally {
+        await rm(temp, { force: true })
+    }
 }
 
 /** How many messages the readable current file keeps before the oldest move to history. */
@@ -179,8 +192,10 @@ function readBlocks(text) {
         const match = /^#(\d+) (\S+) (\S+) -> (\S+)(?: (\S+) r(\S+))?( accept| reject \S+)?$/.exec(head.trim())
         if (!match) continue
         const [, seq, kind, from, to, item, rev, verdict] = match
-        const blank = rest.indexOf("")
-        const bodyAt = blank === -1 ? rest.length : blank
+        let metaStart = 0
+        while (metaStart < rest.length && rest[metaStart].trim() === "") metaStart += 1
+        let bodyAt = metaStart
+        while (bodyAt < rest.length && rest[bodyAt] !== "") bodyAt += 1
         const message = {
             seq: Number(seq),
             kind,
@@ -192,16 +207,19 @@ function readBlocks(text) {
                 .replace(/\n+$/, ""),
         }
         if (item) message.item = item
-        if (rev !== "") message.rev = Number(rev)
+        if (rev !== undefined && rev !== "" && rev !== "-" && Number.isFinite(Number(rev))) message.rev = Number(rev)
         if (verdict === " accept") message.ok = true
         if (verdict?.startsWith(" reject") === true) message.ok = false
-        const meta = rest.slice(0, bodyAt)
-        const at = /\bat (\S+)/.exec(meta)
-        if (at) message.at = at[1]
-        const channel = /channel (\S+)/.exec(meta)
-        if (channel) message.channel = channel[1]
-        const run = /run (\S+)/.exec(meta)
-        if (run) message.run = run[1]
+        for (const line of rest.slice(metaStart, bodyAt)) {
+            if (line.startsWith("at ")) message.at = line.slice(3)
+            if (line.startsWith("channel ")) message.channel = line.slice(8)
+            if (line.startsWith("run ")) message.run = line.slice(4)
+            if (line.startsWith("refs "))
+                message.refs = line
+                    .slice(5)
+                    .split(", ")
+                    .filter((ref) => ref !== "")
+        }
         messages.push(message)
     }
     return messages
@@ -221,9 +239,9 @@ async function trimCurrent(currentPath, historyPath, keep) {
     const kept = messages.slice(-keep)
     const existing = existsSync(historyPath) ? await readFile(historyPath, "utf8") : ""
     const chunk = moved.map((message) => JSON.stringify(message)).join("\n")
-    await writeFile(historyPath, `${existing}${existing === "" || existing.endsWith("\n") ? "" : "\n"}${chunk}\n`, "utf8")
+    await writeAtomic(historyPath, `${existing}${existing === "" || existing.endsWith("\n") ? "" : "\n"}${chunk}\n`)
     const marker = `<!-- ${String(moved.length)} message(s) moved to ${basename(historyPath)}; this file keeps the latest ${String(keep)} -->\n\n`
-    await writeFile(currentPath, `${marker}${kept.map(renderBlock).join("")}`, "utf8")
+    await writeAtomic(currentPath, `${marker}${kept.map(renderBlock).join("")}`)
     return moved.length
 }
 
@@ -237,12 +255,24 @@ async function trimCurrent(currentPath, historyPath, keep) {
  */
 async function renderedKeys(currentPath, historyPath) {
     const keys = new Set()
-    for (const path of [currentPath, historyPath]) {
-        if (!existsSync(path)) continue
-        for (const message of readBlocks(await readFile(path, "utf8"))) {
+    if (existsSync(currentPath)) {
+        for (const message of readBlocks(await readFile(currentPath, "utf8"))) {
             const channel = message.channel
             if (typeof channel !== "string" || message.seq === undefined) continue
             keys.add(`${channel}#${String(message.seq)}`)
+        }
+    }
+    if (existsSync(historyPath)) {
+        for (const line of (await readFile(historyPath, "utf8")).split(/\r?\n/)) {
+            if (line.trim() === "") continue
+            try {
+                const message = JSON.parse(line)
+                if (typeof message.channel === "string" && message.seq !== undefined) {
+                    keys.add(`${message.channel}#${String(message.seq)}`)
+                }
+            } catch {
+                // Ignore a partially written trailing history line.
+            }
         }
     }
     return keys
@@ -324,7 +354,7 @@ async function main(argv) {
         }
         if (since === undefined) cursors[channel] = head
     }
-    await writeFile(cursorPath, `${JSON.stringify(cursors)}\n`, "utf8")
+    await writeAtomic(cursorPath, `${JSON.stringify(cursors)}\n`)
 
     /** Every `channel#seq` already written, so a restart replay cannot duplicate a line. */
     const rendered = await renderedKeys(currentPath, historyPath)
@@ -352,7 +382,7 @@ async function main(argv) {
             updatedAt: new Date().toISOString(),
             note,
         }
-        await writeFile(statusPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8")
+        await writeAtomic(statusPath, `${JSON.stringify(payload, null, 2)}\n`)
     }
 
     await writeStatus("running", "waiting for messages")
@@ -361,7 +391,7 @@ async function main(argv) {
         if (stopped || existsSync(stopPath)) {
             await writeStatus("stopped", existsSync(stopPath) ? "stop file observed" : "signal received")
             await rm(stopPath, { force: true })
-            console.log(`daemon: ${role} stopped after ${String(emitted)} message(s), last seq ${String(lastSeq)}`)
+            console.log(`daemon: ${role} stopped after ${String(emitted)} message(s), cursors ${JSON.stringify(cursors)}`)
             return 0
         }
 
@@ -414,7 +444,7 @@ async function main(argv) {
             idleSince = Date.now()
             // Persist the cursors after the append, so a crash replays a message instead
             // of losing one. Replayed duplicates are cheap; a lost assignment is not.
-            await writeFile(cursorPath, `${JSON.stringify(cursors)}\n`, "utf8")
+            await writeAtomic(cursorPath, `${JSON.stringify(cursors)}\n`)
             if (emittedThisPass > 0) await trimCurrent(currentPath, historyPath, KEEP_CURRENT)
             await writeStatus("running", `${String(emittedThisPass)} new message(s)`)
             if (emittedThisPass > 0) console.log(`daemon: ${String(emittedThisPass)} new message(s)`)
