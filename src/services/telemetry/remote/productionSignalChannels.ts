@@ -10,6 +10,7 @@ import {
 } from "./diagnostics/DiagnosticDeliveryWorker"
 import { type DiagnosticResource, diagnosticOtlpResource } from "./diagnostics/diagnosticRecord"
 import { type DroppedSignal, isMetricsWindow, type MetricsWindow, ProductionMetricsWindow } from "./metrics/productionMetrics"
+import { ChannelFlights, settleChannels } from "./scheduling/channelFlights"
 import { isOtlpSpanInput, ProductionSpanRecorder } from "./traces/productionSpans"
 import type { OtlpTransport } from "./transport/DlineOtelHttpClient"
 
@@ -33,8 +34,9 @@ export interface ProductionSignalChannelsOptions {
 
 /**
  * The production Metrics and Traces channels of this extension host (TADR
- * §2.4, §5.3, §7.2). Each has its own machine-wide outbox, pacing and worker,
- * so a wait or a stop on one never holds the other or the Logs channel.
+ * §2.4, §5.3, §7.2). Each has its own machine-wide outbox, pacing, worker and
+ * single flight, so a wait, a stop or a failure on one never holds the other
+ * or the Logs channel — not inside one round and not in the next round either.
  *
  * Metrics aggregate in memory as one delta window and freeze only when the
  * outbox holds no earlier window, so a server gate longer than the export
@@ -47,6 +49,10 @@ export class ProductionSignalChannels {
     private readonly metricsWorker: DiagnosticDeliveryWorker
     private readonly tracesWorker: DiagnosticDeliveryWorker
     private readonly spans: ProductionSpanRecorder
+    /** One move-to-outbox run per channel; a concurrent call joins the run already going. */
+    private readonly flushing = new ChannelFlights()
+    /** One delivery round per channel; a slow metrics send never holds the traces round. */
+    private readonly delivering = new ChannelFlights()
     private window: ProductionMetricsWindow
     private spanBuffer: OtlpSpanInput[] = []
     private spanBufferDropped = 0
@@ -112,8 +118,61 @@ export class ProductionSignalChannels {
         return this.spans.start(options, companion)
     }
 
-    /** Move the finished spans into the traces outbox. */
-    async flush(): Promise<void> {
+    /** Move the finished spans into the traces outbox; a re-entrant call joins this run. */
+    flush(): Promise<void> {
+        return settleChannels([{ channel: "traces", work: () => this.flushing.run("traces:flush", () => this.flushTraces()) }])
+    }
+
+    /**
+     * Close the current delta window into the metrics outbox, unless an earlier
+     * window still waits there; then the current one keeps growing. This is the
+     * slower export cadence and gets its own flight, so a stuck traces flush
+     * cannot spend this round and a slow metrics append cannot hold spans.
+     */
+    exportMetrics(): Promise<void> {
+        return settleChannels([
+            { channel: "metrics", work: () => this.flushing.run("metrics:export", () => this.exportMetricsWindow()) },
+        ])
+    }
+
+    /**
+     * Try the metrics channel once. Its own flight means a slow send is not
+     * restarted by the next round; the caller runs the traces attempt separately
+     * so one channel's wait or failure is reported as that channel's alone.
+     */
+    deliverMetrics(signal: AbortSignal): Promise<void> {
+        return this.delivering.run("metrics", () => this.metricsWorker.deliverOnce(signal))
+    }
+
+    /** One traces attempt, independent of the metrics one in the same round. */
+    deliverTraces(signal: AbortSignal): Promise<void> {
+        return this.delivering.run("traces", () => this.tracesWorker.deliverOnce(signal))
+    }
+
+    /** Forget everything gathered and queued, for withdrawn consent; channel gates stay. */
+    async clear(): Promise<void> {
+        this.spanBuffer = []
+        this.spanBufferDropped = 0
+        this.window = new ProductionMetricsWindow(this.clock())
+        await settleChannels([
+            { channel: "traces", work: () => this.tracesOutbox.clear() },
+            { channel: "metrics", work: () => this.metricsOutbox.clear() },
+        ])
+    }
+
+    /**
+     * Wait for the runs this host already started, after its abort signal was
+     * raised. Nothing new starts here, and a channel that fails while draining
+     * is reported without keeping the other one from settling.
+     */
+    async drain(): Promise<void> {
+        await settleChannels([
+            { channel: "flushing", work: () => this.flushing.settle() },
+            { channel: "delivering", work: () => this.delivering.settle() },
+        ])
+    }
+
+    private async flushTraces(): Promise<void> {
         if (this.spanBuffer.length === 0 && this.spanBufferDropped === 0) return
         const spans = this.spanBuffer
         const dropped = this.spanBufferDropped
@@ -123,11 +182,7 @@ export class ProductionSignalChannels {
         await this.tracesOutbox.append(spans, this.clock(), dropped)
     }
 
-    /**
-     * Close the current delta window into the metrics outbox, unless an earlier
-     * window still waits there; then the current one keeps growing.
-     */
-    async exportMetrics(): Promise<void> {
+    private async exportMetricsWindow(): Promise<void> {
         if (!this.options.allowed()) {
             this.window.freeze(this.clock())
             return
@@ -135,19 +190,6 @@ export class ProductionSignalChannels {
         if ((await this.metricsOutbox.backlog()) > 0) return
         const window = this.window.freeze(this.clock())
         if (window) await this.metricsOutbox.append([window], window.endMs)
-    }
-
-    async deliver(signal: AbortSignal): Promise<void> {
-        await this.metricsWorker.deliverOnce(signal)
-        await this.tracesWorker.deliverOnce(signal)
-    }
-
-    /** Forget everything gathered and queued, for withdrawn consent; channel gates stay. */
-    async clear(): Promise<void> {
-        this.spanBuffer = []
-        this.spanBufferDropped = 0
-        this.window = new ProductionMetricsWindow(this.clock())
-        await Promise.all([this.metricsOutbox.clear(), this.tracesOutbox.clear()])
     }
 
     private publish(span: OtlpSpanInput): void {

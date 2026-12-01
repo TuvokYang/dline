@@ -1,6 +1,6 @@
 ---
 name: integrate-new-tool
-description: Integrate a new built-in Dline tool through classification, admission, approval, lanes, descriptors, execution, conditional UI/host/recovery wiring, and focused verification.
+description: Use when adding a built-in Dline tool that needs a model-facing descriptor, approval policy, and runtime handler, with UI or recovery wiring where needed.
 ---
 
 # Integrate a New Built-in Tool

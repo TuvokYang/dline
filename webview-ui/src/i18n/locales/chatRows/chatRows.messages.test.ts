@@ -52,6 +52,7 @@ const expectedCopy: ReadonlyArray<readonly [keyof typeof en, string, string]> = 
     ["chatRows.completion.explainChanges", "Explain Changes", "解释更改"],
     ["chatRows.autoRetry.retryingNow", "Retrying now", "正在重试"],
     ["chatRows.thinking.content", "Thinking content", "思考内容"],
+    ["chatRows.summary.content", "Summary content", "摘要内容"],
     ["chatRows.quote.title", "Quote selection in reply", "在回复中引用所选内容"],
     ["chatRows.plan.created", "Plan Created", "计划已创建"],
     ["chatRows.focusChain.autoApproved", "Auto Approved", "已自动批准"],

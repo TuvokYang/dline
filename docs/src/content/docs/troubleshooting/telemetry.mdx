@@ -39,6 +39,11 @@ Custom model and provider IDs are sent as you typed them. Do not put account num
 - When usage reporting is on, aggregated usage counts are sent to `https://otel.dline.cc`. When error reporting is on, aggregated error and runtime diagnostics go there too. No other channel uses that service, and no other destination falls back to it.
 - An organization-configured endpoint receives consented usage signals only.
 
+An unavailable local endpoint at `http://127.0.0.1:4318` does not by itself stop healthy remote usage or diagnostics delivery; consent and policy still apply.
+
+Organization journal replay retries with backoff independently of live usage delivery. A replay failure does not detach a healthy live usage route. The organization endpoint remains usage-only for both live delivery and replay.
+
+Remote Logs, Metrics, and Traces each track their own in-flight work. A stalled send for one signal does not block the others from sending.
 
 ## Device identity
 

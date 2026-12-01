@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs"
 import * as path from "node:path"
+import { monitorEventLoopDelay } from "node:perf_hooks"
 import v8 from "node:v8"
 import vm from "node:vm"
 import chokidar, { type FSWatcher } from "chokidar"
@@ -8,6 +9,7 @@ import { sendStatePatch, sendStateUpdate } from "@/core/controller/state/subscri
 import type { ExtensionState } from "@/shared/ExtensionMessage"
 import type { HistoryItem } from "@/shared/HistoryItem"
 import { Logger } from "@/shared/services/Logger"
+import type { OrganizationTransport } from "../e2e/fixtures/organization-transport"
 
 const REQUEST_SUFFIX = ".request.json"
 const RESPONSE_SUFFIX = ".response.json"
@@ -15,25 +17,35 @@ const RESPONSE_SUFFIX = ".response.json"
 export interface RuntimeHealthSample {
     capturedAtMs: number
     eventLoopDelayMs: number
+    samplingDurationMs: number
     heapUsedBytes: number
     heapTotalBytes: number
     rssBytes: number
     externalBytes: number
     arrayBuffersBytes: number
     uptimeSeconds: number
+    cpuUserMicros: number
+    cpuSystemMicros: number
+    eventLoopMaxDelayMs: number
+    controlTiming?: {
+        sentAtMs: number
+        detectedAtMs: number
+        readAtMs: number
+        readyAtMs: number
+    }
 }
 
 type SurfaceReplayAction = "capture-task-surface" | "replay-task-patch-on-home" | "restore-home-surface"
 
-export type TaskHistoryControlRequest =
-    | { id: string; action: "update-and-flush"; item: HistoryItem }
-    | { id: string; action: "runtime-health"; collectGarbage?: boolean }
-    | { id: string; action: SurfaceReplayAction }
-
 export type TaskHistoryControlRequestInput =
     | { action: "update-and-flush"; item: HistoryItem }
     | { action: "runtime-health"; collectGarbage?: boolean }
-    | { action: SurfaceReplayAction }
+    | { action: SurfaceReplayAction; expectedText?: string }
+    | { action: "organization-start"; directory: string; endpoint: string }
+    | { action: "organization-capture"; marker: string; privateMarker?: string }
+    | { action: "organization-stop" }
+
+export type TaskHistoryControlRequest = TaskHistoryControlRequestInput & { id: string; sentAtMs?: number }
 
 export interface TaskHistoryControlResponse {
     id: string
@@ -41,6 +53,8 @@ export interface TaskHistoryControlResponse {
     updateDurationMs?: number
     runtimeHealth?: RuntimeHealthSample
     surfaceRevision?: number
+    taskPhase?: string
+    taskTextFound?: boolean
     error?: string
 }
 
@@ -79,20 +93,35 @@ async function collectGarbage(): Promise<void> {
     gc()
 }
 
-async function captureRuntimeHealth(options: { collectGarbage?: boolean } = {}): Promise<RuntimeHealthSample> {
+async function captureRuntimeHealth(
+    delay: ReturnType<typeof monitorEventLoopDelay>,
+    options: { collectGarbage?: boolean } = {},
+): Promise<RuntimeHealthSample> {
     if (options.collectGarbage) await collectGarbage()
     const scheduledAt = performance.now()
-    await new Promise<void>((resolve) => setImmediate(resolve))
+    // Finish the scheduling measurement inside the callback, before collecting
+    // process metrics: memoryUsage can itself be an expensive synchronous read.
+    const eventLoopDelayMs = await new Promise<number>((resolve) =>
+        setImmediate(() => resolve(Math.max(0, performance.now() - scheduledAt))),
+    )
+    const samplingAt = performance.now()
     const memory = process.memoryUsage()
+    const cpu = process.cpuUsage()
+    const eventLoopMaxDelayMs = delay.max / 1_000_000
+    delay.reset()
     return {
         capturedAtMs: Date.now(),
-        eventLoopDelayMs: Math.max(0, performance.now() - scheduledAt),
+        eventLoopDelayMs,
+        samplingDurationMs: Math.max(0, performance.now() - samplingAt),
         heapUsedBytes: memory.heapUsed,
         heapTotalBytes: memory.heapTotal,
         rssBytes: memory.rss,
         externalBytes: memory.external,
         arrayBuffersBytes: memory.arrayBuffers,
         uptimeSeconds: process.uptime(),
+        cpuUserMicros: cpu.user,
+        cpuSystemMicros: cpu.system,
+        eventLoopMaxDelayMs,
     }
 }
 
@@ -111,6 +140,9 @@ export async function startTaskHistoryControl(
     const processed = new Set<string>()
     let capturedTaskView: ExtensionState["taskViewState"]
     let replayHome: ExtensionState | undefined
+    let organization: OrganizationTransport | undefined
+    const delay = monitorEventLoopDelay({ resolution: 10 })
+    delay.enable()
 
     const processRequest = async (requestPath: string): Promise<void> => {
         // The watcher reports every file in the directory, including the
@@ -118,10 +150,12 @@ export async function startTaskHistoryControl(
         if (!requestPath.endsWith(REQUEST_SUFFIX)) return
         if (disposed || processed.has(requestPath)) return
         processed.add(requestPath)
+        const detectedAtMs = Date.now()
         let request: TaskHistoryControlRequest | undefined
         let response: TaskHistoryControlResponse
         try {
             request = JSON.parse(await fs.readFile(requestPath, "utf8")) as TaskHistoryControlRequest
+            const readAtMs = Date.now()
             if (!request.id) throw new Error("Invalid TaskHistory E2E control request")
             switch (request.action) {
                 case "update-and-flush": {
@@ -136,7 +170,18 @@ export async function startTaskHistoryControl(
                 case "capture-task-surface": {
                     capturedTaskView = (await controller.getStateToPostToWebview()).taskViewState
                     if (!capturedTaskView) throw new Error("Surface replay requires an open test Task")
-                    response = { id: request.id, success: true }
+                    const expectedText = request.expectedText
+                    response = {
+                        id: request.id,
+                        success: true,
+                        taskPhase: controller.task?.state().flow.phase,
+                        taskTextFound:
+                            expectedText === undefined
+                                ? undefined
+                                : controller.task?.owners.messages.clineMessages.some((message) =>
+                                      message.text?.includes(expectedText),
+                                  ),
+                    }
                     break
                 }
                 case "replay-task-patch-on-home": {
@@ -166,12 +211,33 @@ export async function startTaskHistoryControl(
                     response = { id: request.id, success: true, surfaceRevision: stateRevision }
                     break
                 }
-                case "runtime-health":
-                    response = {
-                        id: request.id,
-                        success: true,
-                        runtimeHealth: await captureRuntimeHealth({ collectGarbage: request.collectGarbage === true }),
+                case "runtime-health": {
+                    const runtimeHealth = await captureRuntimeHealth(delay, { collectGarbage: request.collectGarbage === true })
+                    runtimeHealth.controlTiming = {
+                        sentAtMs: request.sentAtMs ?? detectedAtMs,
+                        detectedAtMs,
+                        readAtMs,
+                        readyAtMs: Date.now(),
                     }
+                    response = { id: request.id, success: true, runtimeHealth }
+                    break
+                }
+                case "organization-start": {
+                    await organization?.dispose()
+                    const { createOrganizationTransport } = await import("../e2e/fixtures/organization-transport")
+                    organization = await createOrganizationTransport(request.directory, request.endpoint)
+                    response = { id: request.id, success: true }
+                    break
+                }
+                case "organization-capture":
+                    if (!organization) throw new Error("Organization transport E2E has not started")
+                    organization.capture(request.marker, request.privateMarker)
+                    response = { id: request.id, success: true }
+                    break
+                case "organization-stop":
+                    await organization?.dispose()
+                    organization = undefined
+                    response = { id: request.id, success: true }
                     break
                 default:
                     throw new Error("Invalid TaskHistory E2E control request")
@@ -204,7 +270,9 @@ export async function startTaskHistoryControl(
         async dispose(): Promise<void> {
             if (disposed) return
             disposed = true
+            delay.disable()
             await watcher?.close()
+            await organization?.dispose()
         },
     }
 }

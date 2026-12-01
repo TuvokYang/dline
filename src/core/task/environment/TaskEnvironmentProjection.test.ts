@@ -9,6 +9,7 @@ interface ProjectionOverrides {
     readonly cwd?: string
     readonly manager?: unknown
     readonly checkpoints?: boolean
+    readonly clineMessages?: unknown[]
 }
 
 function projection(overrides: ProjectionOverrides = {}) {
@@ -41,7 +42,7 @@ function projection(overrides: ProjectionOverrides = {}) {
         },
         runtime: { getApi: () => api as never, getMode: () => "act", getPhase: () => "running" },
         conversation: {
-            messages: { clineMessages: [] } as never,
+            messages: { clineMessages: overrides.clineMessages ?? [] } as never,
             taskState: { didEditFile: false, currentFocusChainChecklist: null, currentInProgressItemIndex: 0 },
             focusChain: { beginRequest, project },
         },
@@ -139,5 +140,37 @@ describe("TaskEnvironmentProjection workspace configuration", () => {
         expect(sections.has("Workspace Configuration")).toBe(false)
         expect(sections.get("Current Mode")).toBe("ACT MODE")
         expect(workspaceManager.buildWorkspacesJson).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe("TaskEnvironmentProjection context usage", () => {
+    const request = (ts: number, say: string, payload: unknown, extra: Record<string, unknown> = {}) => ({
+        ts,
+        type: "say",
+        say,
+        text: JSON.stringify(payload),
+        ...extra,
+    })
+
+    it("reports the newest request that carries usage", async () => {
+        const clineMessages = [
+            { ts: 0, type: "say", say: "task", text: "Do the thing" },
+            request(1, "api_req_started", { tokensIn: 1_000 }),
+            request(2, "api_req_finished", { tokensOut: 0 }),
+        ]
+        const sections = environmentSections(await projection({ clineMessages }).value.build(false, PromptProfile.Standard))
+
+        expect(sections.get("Context Window Usage")).toContain("1,000 / 128K tokens used (1%)")
+    })
+
+    it("ignores a request row that command combining removes", async () => {
+        const clineMessages = [
+            { ts: 0, type: "say", say: "task", text: "Do the thing" },
+            request(1, "api_req_started", { tokensIn: 900 }, { ask: "command_output", commandTs: 7 }),
+            request(2, "api_req_started", { tokensIn: 10 }),
+        ]
+        const sections = environmentSections(await projection({ clineMessages }).value.build(false, PromptProfile.Standard))
+
+        expect(sections.get("Context Window Usage")).toContain("10 / 128K tokens used (0%)")
     })
 })

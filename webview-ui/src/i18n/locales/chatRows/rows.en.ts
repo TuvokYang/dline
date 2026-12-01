@@ -43,6 +43,7 @@ export const rowsEn = {
     "chatRows.shellIntegration.enableBackground": "Enable Background Terminal (Recommended)",
     "chatRows.summary.collapse": "Collapse summary",
     "chatRows.summary.expand": "Expand summary",
+    "chatRows.summary.content": "Summary content",
     "chatRows.compaction.preparingRefit": "Preparing the cumulative summary for refit:",
     "chatRows.compaction.preparing": "Preparing a context-safe summary:",
     "chatRows.compaction.waitingRefit": "Waiting for the model to refit the summary:",

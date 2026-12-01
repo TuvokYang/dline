@@ -69,6 +69,14 @@ vi.mock("@/components/settings/utils/settingsHandlers", () => ({
     updateSetting: vi.fn(),
 }))
 
+// The tooltip resolves its facts from the shared provider catalog, so the row and
+// toolbar surfaces ask the same resolver the request handler reads. These fixtures
+// declare no catalog, which leaves a Profile's provider-owned metadata authoritative.
+vi.mock("@components/settings/providers/useProviderModels", () => ({
+    useProviderModels: () => ({ models: {}, defaultModelId: "", loading: false }),
+    getCachedProviderDefaultModelId: () => "",
+}))
+
 vi.mock("../profile-switch/useProfileSwitch", () => ({
     useProfileSwitch: () => ({
         requestSwitch: mocks.requestSwitch,
@@ -152,8 +160,11 @@ describe("ModelSwitcher Profile transitions", () => {
     })
 
     it("shows declared flat prices without inventing a missing rate or currency", () => {
+        // Prices live in the provider-owned configuration, which is where the
+        // request handler and the tooltip both read them from.
         Object.assign(mocks.profileStore.profiles[0], {
-            modelInfo: { pricing: { currency: "CNY", strategy: { flat: { prices: { outputPrice: 0 } } } } },
+            provider: "openai",
+            openai: { pricing: { currency: "CNY", strategy: { flat: { prices: { outputPrice: 0 } } } } },
         })
         render(<ModelSwitcher onOpenSettings={vi.fn()} />)
         fireEvent.click(screen.getByRole("button", { name: "Select model" }))

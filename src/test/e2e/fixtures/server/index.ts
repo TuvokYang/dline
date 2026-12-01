@@ -255,6 +255,7 @@ export type MockThinkingConfig = { mode: "effort"; effort: string } | { mode: "b
 
 export interface MockApiConsumption {
     receivedAtMs: number
+    completedAtMs?: number
     authorization?: string
     requestHeaders: Readonly<Record<string, string | string[]>>
     abortedAtMs?: number
@@ -1309,6 +1310,9 @@ export class ClineApiServerMock {
                     }
                     req.once("aborted", markAborted)
                     res.once("close", markAborted)
+                    res.once("finish", () => {
+                        consumption.completedAtMs = Date.now()
+                    })
                     const generationId = `e2e_${++controller.generationCounter}_${Date.now()}`
                     const model = parsed.model ?? "dline-e2e-model"
 

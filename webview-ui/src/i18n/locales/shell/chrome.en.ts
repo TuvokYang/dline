@@ -57,6 +57,7 @@ export const en = {
     "shell.markdown.actMode.already": "Already in Act Mode",
     "shell.markdown.actMode.label": "Act Mode (⌘⇧A)",
     "shell.markdown.openInEditor": ({ path }: { path: string }) => `Open ${path} in editor`,
+    "shell.markdown.openAbsentFile": ({ path }: { path: string }) => `Could not open ${path} in the editor.`,
 
     "shell.openFileLink.aria": ({ name }: { name: string }) => `Open log file ${name}`,
     "shell.openFileLink.title": ({ path }: { path: string }) => `Click to open: ${path}`,

@@ -799,7 +799,14 @@ export class TaskCheckpointManager implements ICheckpointManager {
             const chat =
                 restoreType === "workspace" ? { message, index: messageIndex } : chatRestoreRow(clineMessages, messageIndex)
 
-            if (restoreType !== "workspace" && this.services.canonicalCheckpoint) {
+            if (this.services.canonicalCheckpoint) {
+                // A files-only restore moves no conversation row, so it has no chat
+                // boundary to resolve, validate or rewind: the files come back and the
+                // conversation stays exactly where the live session has it.
+                if (restoreType === "workspace") {
+                    await HostProvider.diff.closeAllDiffs({})
+                    return await this.restoreCanonicalCheckpoint({ message, chat, restoreType })
+                }
                 const boundary = resolveCanonicalChatRestoreBoundary({
                     messages: clineMessages,
                     messageIndex: chat.index,
@@ -896,26 +903,31 @@ export class TaskCheckpointManager implements ICheckpointManager {
         readonly message: UiMessage
         /** The row whose chat state that is; see chatRestoreRow. */
         readonly chat: ChatRestoreRow
-        readonly restoreType: "task" | "taskAndWorkspace"
+        readonly restoreType: ClineCheckpointRestore
         readonly editedText?: string
-        readonly boundary: ChatRestoreUiBoundary
+        /** Absent for a files-only restore, which moves no conversation row. */
+        readonly boundary?: ChatRestoreUiBoundary
     }): Promise<CheckpointRestoreStateUpdate> {
         const canonical = this.services.canonicalCheckpoint
         if (!canonical) throw new Error("Canonical checkpoint port is unavailable")
+        // Files come back from the checkpoint while the conversation stays where the
+        // live session has it, so nothing about the chat is resolved, positioned or
+        // rewritten: no row, no pending-input edit, no journal target.
+        const filesOnly = input.restoreType === "workspace"
         let workspaceRestoreResult: WorkspaceRestoreResult | undefined
         const fallback = canonicalRestoreFallback(input.message)
         const restored = await canonical.restore({
             messageTs: input.message.ts,
-            mode: input.restoreType === "task" ? "chat_only" : "combined",
-            ...(input.editedText === undefined ? {} : { pendingInput: "replace" as const }),
-            ...(input.boundary.journalTarget === undefined ? {} : { journalTarget: input.boundary.journalTarget }),
+            mode: filesOnly ? "workspace_only" : input.restoreType === "task" ? "chat_only" : "combined",
+            ...(filesOnly || input.editedText === undefined ? {} : { pendingInput: "replace" as const }),
+            ...(filesOnly || input.boundary?.journalTarget === undefined ? {} : { journalTarget: input.boundary.journalTarget }),
             ...(fallback === undefined ? {} : { fallback }),
             // The checkpoint stores where its row was written, which is not where the
             // row's chat returns: its own input and the results answering calls made
             // before it were journaled after that. The port resolves that once and
             // uses it to hydrate, rewind and save, so an edit cannot leave the input
             // it replaces beside the text it submits again.
-            ...(input.boundary.journalTarget !== undefined
+            ...(filesOnly || input.boundary?.journalTarget !== undefined
                 ? {}
                 : {
                       // A restored input row keeps the input it shows, unless the user edited
@@ -948,12 +960,40 @@ export class TaskCheckpointManager implements ICheckpointManager {
             return { checkpointManagerErrorMessage: message }
         }
 
+        const workspaceRestoreError = workspaceRestoreResult?.status === "failed" ? workspaceRestoreResult.error : undefined
+        if (filesOnly) {
+            // The transaction moved the files and saved the pause beside them; the
+            // conversation is untouched, so no UI, API or context row is truncated
+            // and no rewind is committed.
+            await this.finalizeSuccessfulRestore(
+                "workspace",
+                input.message.ts,
+                undefined,
+                workspaceRestoreResult && workspaceRestoreResult.status !== "failed"
+                    ? workspaceRestoreResult.checkpointReferences
+                    : undefined,
+                undefined,
+                workspaceRestoreResult?.status === "partial" ? workspaceRestoreResult.warning : undefined,
+            )
+            // The saved pause only becomes a durable, resumable one when the session
+            // reopens from it. The conversation did not move, so this consumes the
+            // restore fence and nothing else: no rewind, no truncation and, because
+            // no input was edited, no automatic request.
+            await this.callbacks.restoreChatRuntime({ apiIndex: await this.conversationLength() })
+            const filesUpdate: CheckpointRestoreStateUpdate = {}
+            if (workspaceRestoreError) filesUpdate.checkpointManagerErrorMessage = workspaceRestoreError
+            else if (this.state.checkpointManagerErrorMessage !== undefined) {
+                filesUpdate.checkpointManagerErrorMessage = this.state.checkpointManagerErrorMessage
+            }
+            return filesUpdate
+        }
+
         // The canonical transaction already restored the journal. Only now does
         // its current message count describe the conversation the callback resumes.
+        if (!input.boundary) throw new Error("Chat Restore completed without a validated boundary")
         const apiCount = await this.conversationLength()
         const boundary: ChatRestoreBoundary = { ...input.boundary, apiKeepCount: apiCount, runtimeApiIndex: apiCount - 1 }
         this.services.messageStateHandler.clearTransientClineMessages()
-        const workspaceRestoreError = workspaceRestoreResult?.status === "failed" ? workspaceRestoreResult.error : undefined
         const successfulRestoreType: ClineCheckpointRestore =
             input.restoreType === "taskAndWorkspace" && workspaceRestoreError ? "task" : input.restoreType
         await this.restoreChatCheckpoint(

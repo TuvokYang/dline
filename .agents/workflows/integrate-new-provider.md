@@ -1,6 +1,6 @@
 ---
 name: integrate-new-provider
-description: Integrate a new Dline provider or a cross-layer plan/catalog source through authority decisions, Profile and handler wiring, listing triggers, accounting, settings, documentation, and verification.
+description: Use when adding a model provider to Dline or introducing a plan or model catalog source that requires coordinated changes to provider Profiles, model discovery, and their consumers.
 ---
 
 # Integrate a New Provider

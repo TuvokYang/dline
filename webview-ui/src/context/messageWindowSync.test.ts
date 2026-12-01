@@ -1,10 +1,15 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import {
+    applyRealtimeFrame,
     canAppendRealtimeMessage,
+    createRealtimeFrameBuffer,
     isMessageWindowOverfull,
+    isTerminalRealtimeFrame,
+    mergeRealtimeFrames,
     preferHeldCopies,
+    REALTIME_FRAME_BUFFER_MAX_ROWS,
     rebaseMessageWindow,
     reconcileMessageWindow,
 } from "./messageWindowSync"
@@ -342,6 +347,117 @@ describe("reconcileMessageWindow", () => {
     })
 })
 
+// A streaming row repeats its `ts` for every frame, so the window position of a
+// frame is already known. Touching only that position keeps every other row's
+// identity, which is what lets the render layer skip the whole window.
+describe("applyRealtimeFrame", () => {
+    it("replaces the row in place without touching its neighbours", () => {
+        const a = message(1)
+        const b = copy(2, "abc", true)
+        const c = message(3)
+
+        const result = applyRealtimeFrame([a, b, c], copy(2, "abcdef", true))
+
+        expect(result[1].text).toBe("abcdef")
+        expect(result[0]).toBe(a)
+        expect(result[2]).toBe(c)
+        expect(result.map((row) => row.ts)).toEqual([1, 2, 3])
+    })
+
+    it("returns the same window when a partial may not replace a settled row", () => {
+        const held = [message(1), copy(2, "final", false)]
+        const settled = held[1]
+
+        const laterPartial = applyRealtimeFrame(held, copy(2, "stale", true))
+
+        expect(laterPartial).toBe(held)
+        expect(held[1]).toBe(settled)
+    })
+
+    // A settled frame is authoritative even when the held copy is settled too:
+    // a command row changes execution mode after its first durable copy.
+    it("applies a settled frame over a settled row and leaves neighbours alone", () => {
+        const first = message(1)
+        const running = copy(2, "running", false)
+        const last = message(3)
+
+        const result = applyRealtimeFrame([first, running, last], copy(2, "background", false))
+
+        expect(result.map((row) => row.text)).toEqual(["m1", "background", "m3"])
+        expect(result[0]).toBe(first)
+        expect(result[2]).toBe(last)
+    })
+
+    it("appends a newer tail row without re-sorting the window", () => {
+        const window = [message(1), message(2)]
+        const sortSpy = vi.spyOn(Array.prototype, "sort")
+        try {
+            const result = applyRealtimeFrame(window, message(3))
+
+            expect(result.map((row) => row.ts)).toEqual([1, 2, 3])
+            expect(result[0]).toBe(window[0])
+            expect(result[1]).toBe(window[1])
+            expect(sortSpy).not.toHaveBeenCalled()
+        } finally {
+            sortSpy.mockRestore()
+        }
+    })
+
+    it("inserts an out-of-order row at its ordered position", () => {
+        const window = [message(1), message(3), message(4)]
+
+        const result = applyRealtimeFrame(window, message(2))
+
+        expect(result.map((row) => row.ts)).toEqual([1, 2, 3, 4])
+        expect(result[0]).toBe(window[0])
+        expect(result[2]).toBe(window[1])
+        expect(result[3]).toBe(window[2])
+    })
+
+    it("falls back to an ordered merge when the window arrives unordered", () => {
+        const unordered = [message(3), message(1)]
+
+        const result = applyRealtimeFrame(unordered, message(2))
+
+        expect(result.map((row) => row.ts)).toEqual([1, 2, 3])
+    })
+
+    it("keeps an empty window working", () => {
+        const frame = message(5)
+
+        expect(applyRealtimeFrame([], frame)).toEqual([frame])
+    })
+})
+
+describe("mergeRealtimeFrames", () => {
+    it("folds frames in arrival order so the last compatible frame wins", () => {
+        const window = [message(1)]
+        const frames = [copy(2, "draft", true), copy(2, "draft longer", true), message(3)]
+
+        const result = mergeRealtimeFrames(window, frames)
+
+        expect(result.map((row) => [row.ts, row.text])).toEqual([
+            [1, "m1"],
+            [2, "draft longer"],
+            [3, "m3"],
+        ])
+    })
+
+    it("never lets a buffered partial run past a terminal row", () => {
+        const settled = copy(2, "final", false)
+
+        const result = mergeRealtimeFrames([message(1), settled], [copy(2, "late draft", true)])
+
+        expect(result[1]).toBe(settled)
+    })
+
+    it("returns the same window for an empty batch", () => {
+        const window = [message(1)]
+
+        expect(mergeRealtimeFrames(window, [])).toBe(window)
+    })
+})
+
 describe("canAppendRealtimeMessage", () => {
     it("accepts the live tail when state is current or one message ahead", () => {
         expect(canAppendRealtimeMessage(200, 800, 1_000)).toBe(true)
@@ -361,5 +477,172 @@ describe("isMessageWindowOverfull", () => {
     it("accepts a window that fits the reported total", () => {
         expect(isMessageWindowOverfull(10, 0, 10)).toBe(false)
         expect(isMessageWindowOverfull(10, 30, 40)).toBe(false)
+    })
+})
+
+// Withholding a frame while the view is hidden is only safe for content that is
+// still being written. Everything else is current state and must not wait.
+describe("isTerminalRealtimeFrame", () => {
+    it("treats a settled row as current state", () => {
+        expect(isTerminalRealtimeFrame(copy(2, "final", false))).toBe(true)
+    })
+
+    it("treats a streaming ask as current state", () => {
+        const ask = { ts: 2, type: "ask", ask: "command", text: "run?", partial: true } as UiMessage
+
+        expect(isTerminalRealtimeFrame(ask)).toBe(true)
+    })
+
+    it("treats a streaming failure as current state", () => {
+        const failure = { ts: 2, type: "say", say: "error", text: "boom", partial: true } as UiMessage
+
+        expect(isTerminalRealtimeFrame(failure)).toBe(true)
+    })
+
+    it("treats a streaming body as content that may be coalesced", () => {
+        expect(isTerminalRealtimeFrame(copy(2, "half a sen", true))).toBe(false)
+    })
+})
+
+describe("createRealtimeFrameBuffer", () => {
+    it("keeps one copy per row instead of growing with the number of frames", () => {
+        const buffer = createRealtimeFrameBuffer()
+        for (let frame = 0; frame < 500; frame++) {
+            buffer.hold(copy(7, `chunk ${frame}`, true))
+        }
+
+        expect(buffer.size).toBe(1)
+        expect(buffer.take()).toEqual([copy(7, "chunk 499", true)])
+        expect(buffer.size).toBe(0)
+    })
+
+    it("drains held rows in timestamp order regardless of arrival order", () => {
+        const buffer = createRealtimeFrameBuffer()
+        buffer.hold(copy(30, "third", true))
+        buffer.hold(copy(10, "first", true))
+        buffer.hold(copy(20, "second", true))
+
+        expect(buffer.take().map((row) => row.ts)).toEqual([10, 20, 30])
+    })
+
+    it("does not restore a row that settled before the drain", () => {
+        const buffer = createRealtimeFrameBuffer()
+        buffer.hold(copy(7, "draft", true))
+        buffer.discard(7)
+
+        expect(buffer.take()).toEqual([])
+    })
+})
+
+// Keying by row dedupes one row's frames but says nothing about how many rows a
+// turn emits, and the sidebar can stay hidden for all of them. The bound is
+// therefore on real rows and real text, and reaching it asks the owner to commit
+// the held batch rather than letting the buffer grow.
+describe("createRealtimeFrameBuffer bounds", () => {
+    it("reports the rows and text it retains as one copy of each row", () => {
+        const buffer = createRealtimeFrameBuffer()
+
+        buffer.hold(copy(7, "abc", true))
+        buffer.hold(copy(8, "de", true))
+
+        expect(buffer.size).toBe(2)
+        expect(buffer.retainedCharacters).toBe(5)
+    })
+
+    it("counts a replaced row once instead of adding its frames together", () => {
+        const buffer = createRealtimeFrameBuffer()
+
+        for (const text of ["a", "abcdefgh", "xy"]) buffer.hold(copy(7, text, true))
+
+        expect(buffer.size).toBe(1)
+        expect(buffer.retainedCharacters).toBe(2)
+    })
+
+    it("subtracts a discarded row from the text it retains", () => {
+        const buffer = createRealtimeFrameBuffer()
+        buffer.hold(copy(7, "abc", true))
+        buffer.hold(copy(8, "de", true))
+
+        buffer.discard(7)
+
+        expect(buffer.retainedCharacters).toBe(2)
+    })
+
+    it("asks for a commit once it holds the rows it was allowed", () => {
+        const buffer = createRealtimeFrameBuffer({ maxRows: 2 })
+
+        buffer.hold(copy(1, "a", true))
+        expect(buffer.overflowing).toBe(false)
+        buffer.hold(copy(2, "b", true))
+
+        // Held, not dropped: the owner commits these rows and loses nothing.
+        expect(buffer.overflowing).toBe(true)
+        expect(buffer.size).toBe(2)
+        expect(buffer.take().map((row) => row.ts)).toEqual([1, 2])
+        expect(buffer.overflowing).toBe(false)
+    })
+
+    it("asks for a commit on retained text even when every row is distinct and small", () => {
+        const buffer = createRealtimeFrameBuffer({ maxRows: 1_000, maxRetainedCharacters: 10 })
+
+        buffer.hold(copy(1, "12345", true))
+        expect(buffer.overflowing).toBe(false)
+        buffer.hold(copy(2, "123456", true))
+
+        expect(buffer.overflowing).toBe(true)
+        expect(buffer.size).toBe(2)
+    })
+
+    it("asks for a commit on a single frame larger than the whole text bound", () => {
+        const buffer = createRealtimeFrameBuffer({ maxRetainedCharacters: 16 })
+
+        buffer.hold(copy(1, "x".repeat(4_096), true))
+
+        // One oversized row still arrives; the buffer asks for the commit rather
+        // than refusing the row, so no output is lost.
+        expect(buffer.overflowing).toBe(true)
+        expect(buffer.take()).toHaveLength(1)
+    })
+
+    it("counts command output and reasoning against the text bound", () => {
+        const buffer = createRealtimeFrameBuffer({ maxRetainedCharacters: 10 })
+
+        buffer.hold({ ts: 1, type: "say", say: "command_output", commandOutput: "123456", partial: true } as UiMessage)
+        buffer.hold({ ts: 2, type: "say", say: "reasoning", reasoning: "123456", partial: true } as UiMessage)
+
+        expect(buffer.overflowing).toBe(true)
+    })
+
+    it("does not ask for a commit within the default bounds", () => {
+        const buffer = createRealtimeFrameBuffer()
+
+        for (let row = 0; row < REALTIME_FRAME_BUFFER_MAX_ROWS - 1; row++) buffer.hold(copy(row + 1, "chunk", true))
+
+        expect(buffer.overflowing).toBe(false)
+    })
+})
+
+// A row that begins while the reader is in history belongs to that history, not
+// to the tail, so accepting it is the caller's decision.
+describe("applyRealtimeFrame row membership", () => {
+    it("leaves the window untouched when the caller refuses a new row", () => {
+        const window = [message(1), message(2)]
+
+        expect(applyRealtimeFrame(window, message(9), () => false)).toBe(window)
+    })
+
+    it("still replaces a held row when the caller refuses new rows", () => {
+        const window = [message(1), copy(2, "abc", true)]
+
+        const result = applyRealtimeFrame(window, copy(2, "abcdef", true), () => false)
+
+        expect(result[1].text).toBe("abcdef")
+        expect(result[0]).toBe(window[0])
+    })
+
+    it("applies the same rule to a drained batch", () => {
+        const window = [message(1), message(2)]
+
+        expect(mergeRealtimeFrames(window, [message(9)], () => false)).toBe(window)
     })
 })

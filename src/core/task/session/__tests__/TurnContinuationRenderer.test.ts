@@ -64,6 +64,37 @@ describe("TurnContinuationRenderer", () => {
         expect(empty).toMatch(/cut off at the output token limit/)
     })
 
+    describe("generation loop", () => {
+        function renderLoop(loopChannel?: "text" | "reasoning") {
+            return new TurnContinuationRenderer({ usesNativeToolCalls: () => true }).render({
+                reason: "generation_loop",
+                // A stopped generation never reads the previous response.
+                previousResponse: { kind: "unobserved" },
+                toollessStreak: 0,
+                toollessLimit: 3,
+                ...(loopChannel === undefined ? {} : { loopChannel }),
+            })
+        }
+
+        it("says what was stopped and that the task resumes, without the toolless diagnosis", () => {
+            const text = renderLoop("text")
+
+            expect(text).toBe(formatResponse.generationLoopWarning({ channel: "text" }))
+            expect(text).toContain("Do not continue that repetition")
+            expect(text).not.toContain(formatResponse.noToolsUsed(true))
+            expect(text).not.toMatch(/\[ERROR\]/)
+        })
+
+        it("names the reasoning channel when that is what repeated", () => {
+            expect(renderLoop("reasoning")).toContain("the same reasoning")
+            expect(renderLoop("reasoning")).not.toContain("the same text")
+        })
+
+        it("defaults to the text channel rather than guessing from an absent field", () => {
+            expect(renderLoop()).toBe(formatResponse.generationLoopWarning({ channel: "text" }))
+        })
+    })
+
     it("distinguishes unparsed tool markup from plain text in XML mode", () => {
         const markup = render(
             journaled({ content: [{ type: "text", text: "<read_file>\n<path>src/a.ts</path>\n</readfile>" }] }),

@@ -1,10 +1,13 @@
-import type { ProviderTurnPlan } from "../../kernel"
+import { formatResponse } from "@core/prompts/responses"
+import type { ClineAssistantContent } from "@shared/messages/content"
+import type { GenerationLoopChannel, ProviderTurnPlan } from "../../kernel"
 import type { TaskPayloadStore } from "../../stores"
 import { decodeTaskPayload, encodeTaskPayload } from "../../stores/payload/TaskPayloadCodec"
 import type {
     ProviderBlockOutput,
     ProviderDraftEnvelope,
     ProviderFinalEnvelope,
+    ProviderGenerationLoopEnvelope,
     ProviderInterruptedEnvelope,
 } from "../../stores/payload/TaskPayloadEnvelopes"
 import type {
@@ -39,6 +42,18 @@ export type ProductionProviderChunk =
           readonly text: string
           readonly reasoning?: string
           readonly content: ProviderInterruptedEnvelope["content"]
+      }
+    /**
+     * The reply was stopped because it kept repeating one unit.
+     *
+     * It never became a turn: `content` carries only what already happened (hosted
+     * calls the provider ran, signed reasoning), and the repeated prose is absent.
+     */
+    | {
+          readonly kind: "generation_loop"
+          readonly transientId: string
+          readonly channel: GenerationLoopChannel
+          readonly content: readonly ClineAssistantContent[]
       }
     | {
           readonly kind: "final"
@@ -91,6 +106,13 @@ export class ProductionProviderAdapter implements ProviderExecutionPort {
         }
     }
 
+    /** Read back the channel of a stop this command already journaled. */
+    async recoverGenerationLoop(payloadRef: string) {
+        const payload = decodeTaskPayload<ProviderGenerationLoopEnvelope>(await this.options.payloads.read(payloadRef))
+        if (payload.kind !== "provider_generation_loop") throw new Error("InvalidProviderGenerationLoopPayload")
+        return { channel: payload.channel }
+    }
+
     async *start(input: ProviderExecutionInput): AsyncIterable<ProviderExecutionChunk> {
         const draft = decodeTaskPayload<ProviderDraftEnvelope>(await this.options.payloads.read(input.draftRef))
         if (draft.kind !== "provider_draft") throw new Error("InvalidProviderDraftPayload")
@@ -104,6 +126,24 @@ export class ProductionProviderAdapter implements ProviderExecutionPort {
                     payloadRef: await this.options.payloads.put(encodeTaskPayload(payload)),
                     text: chunk.text,
                     ...(chunk.reasoning === undefined ? {} : { reasoning: chunk.reasoning }),
+                }
+                continue
+            }
+            if (chunk.kind === "generation_loop") {
+                // Durable before the rest: the stop is a fact a restart settles once,
+                // and the warning it words is the one the next request carries.
+                const payload: ProviderGenerationLoopEnvelope = {
+                    kind: "provider_generation_loop",
+                    incidentId: `generation_loop:${input.turnId ?? input.draftRef}`,
+                    channel: chunk.channel,
+                    content: chunk.content,
+                }
+                yield {
+                    kind: "generation_loop",
+                    transientId: chunk.transientId,
+                    payloadRef: await this.options.payloads.put(encodeTaskPayload(payload)),
+                    channel: chunk.channel,
+                    noticeText: formatResponse.generationLoopWarning({ channel: chunk.channel }),
                 }
                 continue
             }

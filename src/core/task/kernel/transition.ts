@@ -783,6 +783,20 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
     if (event.type === "compose.completed") {
         return [{ ...commandBase(next, 0), type: "provider.start", draftRef: event.draftRef, turnId: event.turnId }]
     }
+    if (event.type === "provider.generation_loop") {
+        // The task continues on its own, with the corrective input this round adds.
+        // It is not a toolless turn: the loop never spends the text-only or mistake
+        // budget, so no count of them may gate this continuation. Anything the user
+        // queued meanwhile travels with the round, as every other round's input does.
+        if (!canOpenNextRound(next)) return []
+        return [
+            composeRoundCommand(commandBase(next, 0), {
+                admittedEntryIds: pendingIntakeEntryIds(next.intake),
+                continuation: "generation_loop",
+                continuationChannel: event.channel,
+            }),
+        ]
+    }
     if (event.type === "provider.turn_ready") {
         const commands: Command[] = []
         let sequence = 0
@@ -856,6 +870,13 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
                 contextRef: event.contextRef,
             },
         ]
+    }
+    // A `/compact` sent while the task waits for the user opens no round of its
+    // own: the materializer runs it beside the work. Its summary is what the task
+    // goes on from, so the kernel continues once it lands - without the guidance
+    // the user typed, which was for the summary and is never a turn.
+    if (event.type === "compaction.completed" && canContinueAfterCompaction(previous, next)) {
+        return [composeRoundCommand(commandBase(next, 0), { admittedEntryIds: pendingIntakeEntryIds(next.intake) })]
     }
     if (
         (event.type === "provider.failed" || event.type === "compose.failed") &&
@@ -956,6 +977,74 @@ function installMistakeLimit(previous: TaskState, state: TaskState, event: TaskE
             },
         },
     }
+}
+
+/**
+ * Whether a landed compaction is the one the task continues from.
+ *
+ * A `/compact` sent while the task waited runs beside it and opens no round, so
+ * the summary would otherwise leave the task exactly where it was. Only the run
+ * that said so counts: an automatic run keeps its existing behaviour, where the
+ * round that needed the room carries the summary. A stop or a failed run hands
+ * the task back to the user deliberately, and an active round already owns what
+ * happens next.
+ */
+function canContinueAfterCompaction(previous: TaskState, next: TaskState): boolean {
+    // Read `next` on purpose: continuing is decided after the completion the user
+    // already answered is retired, and any dialog still open afterwards asks its
+    // own question, which the task must not answer over.
+    if (previous.flow.compaction?.continuesAfter !== true) return false
+    if (previous.flow.phase === "terminated") return false
+    // Only a round still in flight owns what happens next. The block that reported
+    // the task's result is settled history, not a running block, so it cannot be
+    // read as one here.
+    if (hasActiveRound(previous)) return false
+    // Any dialog left afterwards asks its own question, which the task must not
+    // answer over; the completion the user just answered is already retired.
+    return !next.dialog.primary
+}
+
+/**
+ * What still stands between a landed compaction and the task going on.
+ *
+ * The command runs beside the work, so the conversation it summarized may be
+ * waiting on the user through a dialog that decided the earlier turn - the
+ * completion offering "Start New Task" above all. That offer described the
+ * conversation before the summary, and the user has already answered it by
+ * asking to compact and carry on, so it is retired; a stop is the user's own
+ * decision and keeps its dialog.
+ */
+function settleCompactionContinuation(state: TaskState, event: TaskEvent): TaskState {
+    if (state.flow.compaction?.continuesAfter !== true) return state
+    if (state.halt.status === "stopping") return state
+    // A manual `/compact` answers its own review inside the run, so by the time the
+    // summary lands the review is already retired and the completion it displaced is
+    // what still stands. Nothing else may land this run.
+    const landed = event.type === "compaction.completed" && state.flow.compaction?.status === "completed"
+    if (!landed) return state
+    const remaining = withoutAnsweredCompletion(state.dialog)
+    return {
+        ...state,
+        flow: {
+            ...state.flow,
+            phase: state.flow.phase === "completed" ? "waiting" : state.flow.phase,
+            completionId: state.flow.phase === "completed" ? undefined : state.flow.completionId,
+        },
+        dialog: remaining,
+    }
+}
+
+/**
+ * Drop the completion the user has just answered with `/compact`.
+ *
+ * Only a completion stands in the way: every other dialog either waits for an
+ * answer that is still the user's, or is the review of this very run. The
+ * interrupted one is kept, because a dialog put aside by something else is
+ * still waiting for its own answer.
+ */
+function withoutAnsweredCompletion(dialog: TaskState["dialog"]): TaskState["dialog"] {
+    if (dialog.primary?.kind !== "completion") return dialog
+    return { ...dialog, primary: dialog.interrupted, interrupted: undefined }
 }
 
 /** The mistake-limit recovery this settling event opened, which must be prepared before anything else. */
@@ -1104,6 +1193,7 @@ export function transition(state: TaskState, event: TaskEvent): TransitionResult
         next = { ...next, flow: { ...next.flow, phase: "running", error: undefined } }
     }
     next = reduceRoundMaterial(state, reduceAway(reduceTransitionDraft(next, event), event), event)
+    next = settleCompactionContinuation(next, event)
     const commands = [
         ...flow.commands,
         ...turn.commands,

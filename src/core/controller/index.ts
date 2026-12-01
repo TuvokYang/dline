@@ -1072,7 +1072,13 @@ export class Controller {
 
     /** Durable message count, which exceeds the loaded window for a history display. */
     getCurrentTaskMessageCount(): number {
-        return this.task?.owners.messages.clineMessages.length ?? this.historyDisplaySession?.getMessageCount() ?? 0
+        const taskMessages = this.task?.owners.messages
+        if (taskMessages) {
+            return typeof taskMessages.getMessageCount === "function"
+                ? taskMessages.getMessageCount()
+                : taskMessages.clineMessages.length
+        }
+        return this.historyDisplaySession?.getMessageCount() ?? 0
     }
 
     /**
@@ -1646,7 +1652,7 @@ export class Controller {
     describeActiveTask(): ActiveTaskDescriptor | undefined {
         const session = this.task
         if (!session) return undefined
-        const taskMessage = session.owners.messages.clineMessages.find((message) => message.say === "task")
+        const taskMessage = session.owners.messages.getTaskTitleMessage()
         return {
             taskId: session.taskId,
             summary: taskMessage?.text ?? "",
@@ -2639,8 +2645,13 @@ export class Controller {
         const checklist =
             session?.owners.toolState.currentFocusChainChecklist ??
             getLastTaskProgressText(this.historyDisplaySession?.getMessages() ?? [])
+        const taskMessages = session?.owners.messages
+        const taskRow =
+            typeof taskMessages?.getTaskTitleMessage === "function"
+                ? taskMessages.getTaskTitleMessage()?.text
+                : taskMessages?.clineMessages.find((message) => message.say === "task")?.text
         const resolvedTitle = resolveTaskPanelTitle({
-            taskRow: session?.owners.messages.clineMessages.find((message) => message.say === "task")?.text,
+            taskRow,
             initialTask: session && this.initialPanelTitle?.taskId === session.taskId ? this.initialPanelTitle.text : undefined,
             historyTask: this.historyDisplaySession?.historyItem.task,
             checklist,

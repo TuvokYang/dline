@@ -42,6 +42,27 @@ export interface CheckpointRestorePorts {
     resolveRowBoundary?(boundary: JournalWatermark, row: CheckpointRestoreRow): Promise<JournalWatermark>
     applyConversationBoundary(boundary: JournalWatermark): Promise<JournalWatermark>
     save(snapshot: DurableTaskSnapshot): Promise<void>
+    /**
+     * The revision and generation the live session has already reached.
+     *
+     * A checkpoint keeps the counters of the row it was captured at. Restoring
+     * one recovers the conversation, not the runtime identity that acted on it,
+     * so restoring the same checkpoint twice would derive the same dialog and
+     * command identities the first restore published. Those effects are
+     * remembered by identity and never dispatched again, which left a restored
+     * conversation with a dialog nothing could act on.
+     */
+    liveCounters?(): { readonly revision: number; readonly generation: number }
+    /**
+     * The state of the conversation running right now.
+     *
+     * Restoring only files does not rewind the chat, so the pause saved beside
+     * them has to describe the live conversation. The checkpoint's own snapshot
+     * belongs to the row it was captured at and would move the chat back.
+     */
+    liveState?(): TaskState
+    /** How far the live conversation's journal has been written. */
+    journalTail?(): JournalWatermark
 }
 
 export interface CheckpointRestoreInput {
@@ -66,6 +87,28 @@ function rejected(code: string, message: string): CheckpointRestoreResult {
     return { kind: "rejected", diagnostics: [{ code, message }] }
 }
 
+/**
+ * The checkpoint's state as the live session, not the rewound row, defines it.
+ *
+ * The counters only move forward, so the restored conversation stays at the
+ * revision its row recorded while the dialog and command identities it derives
+ * are ones no earlier restore published. A session that has not advanced past
+ * the checkpoint (the first restore) keeps the checkpoint's own counters, so
+ * the identity it derives is unchanged.
+ */
+function withLiveCounters(
+    state: TaskState,
+    live: { readonly revision: number; readonly generation: number } | undefined,
+): TaskState {
+    if (!live) return state
+    const revision = Math.max(state.revision, live.revision)
+    const generation = Math.max(state.generation, live.generation)
+    if (revision === state.revision && generation === state.generation) return state
+    // `halt` names the generation its process watched; hydrate derives the next
+    // one from both fields, so they have to agree.
+    return { ...state, revision, generation, halt: { status: "idle", generation } }
+}
+
 /** An edit replaces the row's pending reply; an ordinary restore must still send it. */
 function stateForRestore(state: TaskState, pendingInput: CheckpointRestoreInput["pendingInput"]): TaskState {
     if (pendingInput !== "replace" || !state.roundMaterial || state.flow.terminalReason === "consumed") return state
@@ -85,8 +128,30 @@ export async function restoreCheckpoint(
     const checkpoint = await ports.resolve(input.checkpointRef)
     if (input.mode === "workspace_only") {
         if (!checkpoint.workspaceRef) return rejected("workspace_checkpoint_missing", "Checkpoint has no workspace reference")
+        // The files come back from the checkpoint; the conversation stays where
+        // the live session has it, so the pause this restore leaves describes
+        // that session. A restore that cannot describe it is refused before
+        // anything is stopped rather than reported as done.
+        if (!ports.liveState || !ports.journalTail) {
+            return rejected("checkpoint_live_state_unavailable", "Checkpoint restore cannot read the live conversation state")
+        }
+        const paused = hydrate({
+            taskId: input.taskId,
+            snapshot: ports.liveState(),
+            journalTail: ports.journalTail(),
+            openReason: "checkpoint_restore",
+        })
+        if (paused.rebuilt) return { kind: "rejected", diagnostics: paused.diagnostics }
+
+        await ports.stopAndFence()
         const workspace = await ports.restoreWorkspace(checkpoint.workspaceRef)
-        return workspace.ok ? { kind: "restored", diagnostics: [] } : { kind: "rejected", diagnostics: [workspace.diagnostic] }
+        if (!workspace.ok) return { kind: "rejected", diagnostics: [workspace.diagnostic] }
+        // The conversation is not rewound, so nothing of it is discarded and
+        // none of the stored commands are owed: reopen derives the resumed
+        // dialog's command itself.
+        const snapshot: DurableTaskSnapshot = { state: paused.state, outbox: [] }
+        await ports.save(snapshot)
+        return { kind: "restored", snapshot, diagnostics: [...paused.diagnostics] }
     }
     // One boundary does the whole restore: where the row's chat returns to is
     // resolved first, then used to hydrate, to rewind the conversation and to
@@ -99,9 +164,12 @@ export async function restoreCheckpoint(
         }
         boundary = await ports.resolveRowBoundary(checkpoint.boundary, input.row)
     }
+    // The conversation comes back from the checkpoint; the identity that acts on
+    // it comes from the session doing the restoring.
+    const restored = withLiveCounters(stateForRestore(checkpoint.snapshot.state, input.pendingInput), ports.liveCounters?.())
     const hydrated = hydrate({
         taskId: input.taskId,
-        snapshot: stateForRestore(checkpoint.snapshot.state, input.pendingInput),
+        snapshot: restored,
         // The snapshot has to describe the conversation the restore leaves, which
         // is the effective boundary, not the position its bundle was stored at.
         journalTail: boundary,

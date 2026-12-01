@@ -1,7 +1,7 @@
 import {
     combineRuleToggles,
     getRuleFilesTotalContent,
-    readDirectoryRecursive,
+    listRuleDirectory,
     scanRuleToggles,
 } from "@core/context/instructions/user-instructions/rule-helpers"
 import { formatResponse } from "@core/prompts/responses"
@@ -9,12 +9,12 @@ import { GlobalFileNames } from "@core/storage/disk"
 import { resolveCapabilityToggles } from "@core/storage/settings/capability-toggle-store"
 import { ClineRulesToggles } from "@shared/cline-rules"
 import { fileExistsAtPath, isDirectory } from "@utils/fs"
-import fs from "fs/promises"
 import path from "path"
 import { Controller } from "@/core/controller"
 import { recordPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
+import { getRuleSourceCache } from "./RuleSourceCache"
 
 /** One editor-rule family's raw scan: what exists, and whether the scan is trustworthy. */
 export interface ExternalRuleDiscovery {
@@ -110,7 +110,8 @@ export const getLocalWindsurfRules = async (cwd: string, toggles: ClineRulesTogg
         if (!(await isDirectory(windsurfRulesFilePath))) {
             try {
                 if (windsurfRulesFilePath in toggles && toggles[windsurfRulesFilePath] !== false) {
-                    const ruleFileContent = (await fs.readFile(windsurfRulesFilePath, "utf8")).trim()
+                    // Shared bytes: a request that changes nothing re-reads no rule file.
+                    const ruleFileContent = (await getRuleSourceCache().readRuleFile(windsurfRulesFilePath)).raw
                     if (ruleFileContent) {
                         windsurfRulesFileInstructions = formatResponse.windsurfRulesLocalFileInstructions(
                             workspaceName,
@@ -139,7 +140,8 @@ export const getLocalCursorRules = async (cwd: string, toggles: ClineRulesToggle
         if (!(await isDirectory(cursorRulesFilePath))) {
             try {
                 if (cursorRulesFilePath in toggles && toggles[cursorRulesFilePath] !== false) {
-                    const ruleFileContent = (await fs.readFile(cursorRulesFilePath, "utf8")).trim()
+                    // Shared bytes: a request that changes nothing re-reads no rule file.
+                    const ruleFileContent = (await getRuleSourceCache().readRuleFile(cursorRulesFilePath)).raw
                     if (ruleFileContent) {
                         cursorRulesFileInstructions = formatResponse.cursorRulesLocalFileInstructions(
                             workspaceName,
@@ -160,8 +162,9 @@ export const getLocalCursorRules = async (cwd: string, toggles: ClineRulesToggle
     if (await fileExistsAtPath(cursorRulesDirPath)) {
         if (await isDirectory(cursorRulesDirPath)) {
             try {
-                const rulesScan = await readDirectoryRecursive(cursorRulesDirPath, ".mdc")
-                const rulesFilesTotalContent = await getRuleFilesTotalContent([...rulesScan.items], cwd, toggles)
+                // Reuse the same enumeration `scanRuleToggles` just published for this root.
+                const rulesFiles = await listRuleDirectory(cursorRulesDirPath, ".mdc")
+                const rulesFilesTotalContent = await getRuleFilesTotalContent(rulesFiles, cwd, toggles)
                 if (rulesFilesTotalContent) {
                     cursorRulesDirInstructions = formatResponse.cursorRulesLocalDirectoryInstructions(
                         workspaceName,
@@ -189,7 +192,8 @@ export const getLocalAgentsRules = async (cwd: string, toggles: ClineRulesToggle
     }
 
     try {
-        const content = (await fs.readFile(agentsRulesFilePath, "utf8")).trim()
+        // Shared bytes: a request that changes nothing re-reads no rule file.
+        const content = (await getRuleSourceCache().readRuleFile(agentsRulesFilePath)).raw
         if (!content) return undefined
         return formatResponse.agentsRulesLocalFileInstructions(
             workspaceName,

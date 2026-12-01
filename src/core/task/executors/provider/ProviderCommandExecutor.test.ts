@@ -1,3 +1,4 @@
+import { Logger } from "@shared/services/Logger"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { telemetryService } from "@/services/telemetry"
 import type { ProviderStartCommand, ProviderTurnBlockPlan, TaskEvent } from "../../kernel"
@@ -320,6 +321,270 @@ describe("ProviderCommandExecutor", () => {
         expect(presentation.commit).toHaveBeenCalledWith({ transientId: "stream-1", text: "", reasoning: "THOUGHT" })
         // A stopped reply plans no turn: nothing it was calling runs.
         expect(recorded.events).toEqual([])
+    })
+
+    it("journals a stopped generation once and continues the task without a failure to answer", async () => {
+        const recorded = recorder()
+        const journal = new InMemoryConversationJournal()
+        const presentation = { showPartial: vi.fn(), commit: vi.fn(async () => undefined) }
+        const port = {
+            start: async function* () {
+                yield { kind: "partial", transientId: "stream-1", text: "REPEATED" } as ProviderExecutionChunk
+                yield {
+                    kind: "generation_loop",
+                    transientId: "stream-1",
+                    payloadRef: "payload:loop",
+                    channel: "reasoning",
+                    noticeText: "STOPPED BECAUSE IT REPEATED",
+                } as ProviderExecutionChunk
+            },
+        }
+        const executor = new ProviderCommandExecutor(
+            "task-1",
+            port,
+            journal,
+            new InMemoryTaskViewPort(),
+            recorded.sink,
+            presentation,
+        )
+
+        await executor.execute(command)
+
+        expect(await journal.read()).toEqual([
+            expect.objectContaining({
+                kind: "message",
+                operationId: "provider.generation_loop:provider:1",
+                payloadRef: "payload:loop",
+                transientId: "stream-1",
+            }),
+        ])
+        // The notice closes the reply's own row: no failure box the user must answer.
+        expect(presentation.commit).toHaveBeenCalledWith({ transientId: "stream-1", text: "STOPPED BECAUSE IT REPEATED" })
+        expect(recorded.events).toEqual([
+            expect.objectContaining({
+                type: "provider.generation_loop",
+                turnId: "turn-request",
+                incidentId: "generation_loop:provider:1",
+                channel: "reasoning",
+                journalWatermark: { seq: 1 },
+            }),
+        ])
+        expect(recorded.events.some((event) => event.type === "provider.failed")).toBe(false)
+        expect(recorded.events.some((event) => event.type === "provider.turn_ready")).toBe(false)
+    })
+
+    // The notice is written through the message-state store, which can refuse the
+    // write like any other. The stop is already journaled when it is shown, so a
+    // refused notice may cost the notice and nothing else: reporting a provider
+    // failure instead would hide the correction the kernel is about to send.
+    it("continues a durable stop even when the chat refuses the notice", async () => {
+        const recorded = recorder()
+        const journal = new InMemoryConversationJournal()
+        const warn = vi.spyOn(Logger, "warn").mockImplementation(() => undefined)
+        const commit = vi.fn(async () => {
+            throw new Error("message-state store refused the commit")
+        })
+        const executor = new ProviderCommandExecutor(
+            "task-1",
+            {
+                start: () =>
+                    chunks([
+                        { kind: "partial", transientId: "stream-1", text: "REPEATED" },
+                        {
+                            kind: "generation_loop",
+                            transientId: "stream-1",
+                            payloadRef: "payload:loop",
+                            channel: "text",
+                            noticeText: "STOPPED BECAUSE IT REPEATED",
+                        },
+                    ]),
+            },
+            journal,
+            new InMemoryTaskViewPort(),
+            recorded.sink,
+            { showPartial: vi.fn(), commit },
+        )
+
+        await executor.execute(command)
+
+        // Journaled before the chat was asked to show anything: the stop stands.
+        expect(await journal.read()).toEqual([
+            expect.objectContaining({
+                kind: "message",
+                operationId: "provider.generation_loop:provider:1",
+                payloadRef: "payload:loop",
+            }),
+        ])
+        expect(commit).toHaveBeenCalledTimes(1)
+        // The corrective round is still derived, and no failure box asks the user
+        // to restart a task that has already moved on.
+        expect(recorded.events).toEqual([
+            expect.objectContaining({
+                type: "provider.generation_loop",
+                incidentId: "generation_loop:provider:1",
+                channel: "text",
+                journalWatermark: { seq: 1 },
+            }),
+        ])
+        expect(recorded.events.some((event) => event.type === "provider.failed")).toBe(false)
+        // The missing notice stays diagnosable instead of vanishing with the refusal.
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("generation_loop:provider:1"), expect.any(Error))
+    })
+
+    // Only the notice is forgiven. A stop the journal never accepted is not
+    // durable, so the request really did fail and the user has to hear about it.
+    it("still fails a stop whose own journal entry could not be written", async () => {
+        const recorded = recorder()
+        const journal = new InMemoryConversationJournal()
+        vi.spyOn(journal, "finalizeTransient").mockRejectedValueOnce(new Error("journal unavailable"))
+        const presentation = { showPartial: vi.fn(), commit: vi.fn(async () => undefined) }
+        const executor = new ProviderCommandExecutor(
+            "task-1",
+            {
+                start: () =>
+                    chunks([
+                        { kind: "partial", transientId: "stream-1", text: "REPEATED" },
+                        {
+                            kind: "generation_loop",
+                            transientId: "stream-1",
+                            payloadRef: "payload:loop",
+                            channel: "text",
+                            noticeText: "STOPPED BECAUSE IT REPEATED",
+                        },
+                    ]),
+            },
+            journal,
+            new InMemoryTaskViewPort(),
+            recorded.sink,
+            presentation,
+        )
+
+        await executor.execute(command)
+
+        expect(recorded.events).toEqual([expect.objectContaining({ type: "provider.failed", commandId: "provider:1" })])
+    })
+
+    it("settles a stop detected in the first chunk, before the reply showed anything", async () => {
+        // The detector can trip inside one chunk, so the stream ends before any
+        // partial opened a transient row. The stop is still a durable fact: it
+        // must be appended, never finalized against an entry that was never
+        // registered — that surfaces as "Unknown transient journal entry".
+        const recorded = recorder()
+        const journal = new InMemoryConversationJournal()
+        const presentation = { showPartial: vi.fn(), commit: vi.fn(async () => undefined) }
+        const port = {
+            start: async function* () {
+                yield {
+                    kind: "generation_loop",
+                    transientId: "stream-1",
+                    payloadRef: "payload:loop",
+                    channel: "text",
+                    noticeText: "STOPPED BECAUSE IT REPEATED",
+                } as ProviderExecutionChunk
+            },
+        }
+        const executor = new ProviderCommandExecutor(
+            "task-1",
+            port,
+            journal,
+            new InMemoryTaskViewPort(),
+            recorded.sink,
+            presentation,
+        )
+
+        await executor.execute(command)
+
+        const entries = await journal.read()
+        expect(entries).toEqual([
+            expect.objectContaining({ kind: "message", operationId: "provider.generation_loop:provider:1" }),
+        ])
+        // Nobody showed a row under this stream, so the stop carries no transient id.
+        expect(entries[0]?.transientId).toBeUndefined()
+        // The notice is still shown as the reply's own closing text.
+        expect(presentation.commit).toHaveBeenCalledWith({ transientId: "stream-1", text: "STOPPED BECAUSE IT REPEATED" })
+        expect(recorded.events).toEqual([
+            expect.objectContaining({
+                type: "provider.generation_loop",
+                incidentId: "generation_loop:provider:1",
+                channel: "text",
+                journalWatermark: { seq: 1 },
+            }),
+        ])
+        expect(recorded.events.some((event) => event.type === "provider.failed")).toBe(false)
+    })
+
+    it("settles a replayed stop from the journal instead of journaling the same incident twice", async () => {
+        // The stop was durable before the process ended, so running the command
+        // again must settle it: asking the provider that repeated itself, and
+        // appending a second incident, are both what a restart must not do.
+        const recorded = recorder()
+        const journal = new InMemoryConversationJournal()
+        await journal.append({
+            operationId: "provider.generation_loop:provider:1",
+            payloadRef: "payload:loop",
+            source: "provider",
+            causation: { commandId: "provider:1", originRevision: 1, generation: 0, turnId: "turn-1" },
+        })
+        const start = vi.fn(() => chunks([]))
+        const recoverGenerationLoop = vi.fn(async () => ({ channel: "text" as const }))
+        const executor = new ProviderCommandExecutor(
+            "task-1",
+            { start, recoverGenerationLoop },
+            journal,
+            new InMemoryTaskViewPort(),
+            recorded.sink,
+        )
+
+        await executor.execute(command)
+
+        expect(start).not.toHaveBeenCalled()
+        expect(recoverGenerationLoop).toHaveBeenCalledWith("payload:loop")
+        expect((await journal.read()).filter((entry) => entry.operationId.startsWith("provider.generation_loop:"))).toHaveLength(
+            1,
+        )
+        expect(recorded.events).toEqual([
+            expect.objectContaining({
+                type: "provider.generation_loop",
+                turnId: "turn-1",
+                incidentId: "generation_loop:provider:1",
+                channel: "text",
+                journalWatermark: { seq: 1 },
+            }),
+        ])
+        expect(recorded.events.some((event) => event.type === "provider.failed")).toBe(false)
+    })
+
+    it("reports what the stopped request consumed without calling it a user cancel", async () => {
+        const recorded = recorder()
+        const settle = vi.fn(async () => undefined)
+        const executor = new ProviderCommandExecutor(
+            "task-1",
+            {
+                start: () =>
+                    chunks([
+                        { kind: "partial", transientId: "stream-1", text: "REPEATED" },
+                        { kind: "usage", usage: { inputTokens: 10, outputTokens: 2 } },
+                        {
+                            kind: "generation_loop",
+                            transientId: "stream-1",
+                            payloadRef: "payload:loop",
+                            channel: "text",
+                            noticeText: "STOPPED",
+                        },
+                    ]),
+            },
+            new InMemoryConversationJournal(),
+            new InMemoryTaskViewPort(),
+            recorded.sink,
+            undefined,
+            { begin: async () => ({ settle }) },
+        )
+
+        await executor.execute(command)
+
+        expect(settle).toHaveBeenCalledWith(
+            expect.objectContaining({ outcome: "generation_loop", usage: { inputTokens: 10, outputTokens: 2 } }),
+        )
     })
 
     it("withdraws the streamed rows of a reply stopped before it produced anything to keep", async () => {

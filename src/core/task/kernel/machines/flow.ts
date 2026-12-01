@@ -149,6 +149,27 @@ export function reduceFlow(state: FlowState, event: TaskEvent): FlowReduction {
                 commands: [],
             }
         }
+        case "provider.generation_loop":
+            // Not an error the user answers, and not a mistake: the runtime stopped a
+            // reply that added nothing and the task continues on its own. Only the
+            // observable count moves, so this can never spend the mistake budget.
+            return {
+                state: {
+                    ...state,
+                    phase: "running",
+                    error: undefined,
+                    replyAdmission: undefined,
+                    generationLoopCount: (state.generationLoopCount ?? 0) + 1,
+                    lastGenerationLoopAt: event.journalWatermark,
+                    provider: state.provider && {
+                        ...state.provider,
+                        status: "completed",
+                        turnId: event.turnId,
+                        journalWatermark: event.journalWatermark,
+                    },
+                },
+                commands: [],
+            }
         case "provider.failed":
             return {
                 state: {
@@ -239,6 +260,7 @@ export function reduceFlow(state: FlowState, event: TaskEvent): FlowReduction {
                         attempt: event.attempt,
                         contextRef: event.contextRef,
                         status: "scheduled",
+                        ...(event.continuesAfter ? { continuesAfter: true } : {}),
                     },
                 },
                 commands: [],

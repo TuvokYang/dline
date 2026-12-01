@@ -1589,3 +1589,376 @@ describe("ExtensionStateContext persisted message reconciliation", () => {
         await waitFor(() => expect(screen.getByText("Question")).toBeVisible())
     })
 })
+
+/**
+ * What the Webview does with a row while nobody can see it.
+ *
+ * A streaming row repeats its `ts` for every frame, so withholding those frames
+ * costs nothing: the latest copy is all that will ever be shown. A settled row
+ * and an ask are different — they are what the user is being told and asked, so
+ * they must be current state even while the view is hidden. These tests drive
+ * the real provider and read the committed window, so they measure the work the
+ * view actually does rather than the shape of the merge helper.
+ */
+describe("ExtensionStateContext hidden realtime frames", () => {
+    function setVisibility(state: "visible" | "hidden") {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state })
+    }
+
+    function changesVisibility(state: "visible" | "hidden") {
+        act(() => {
+            setVisibility(state)
+            document.dispatchEvent(new Event("visibilitychange"))
+        })
+    }
+
+    afterEach(() => setVisibility("visible"))
+
+    it("renders only the terminal copy of a row that streamed fifty frames at one timestamp", async () => {
+        const base = convertClineMessageToProto({ ts: 10, type: "say", say: "text", text: "assistant" })
+        vi.mocked(TaskServiceClient.fetchMessage).mockResolvedValueOnce({
+            taskId: "task-1",
+            taskInstanceId: "open-1",
+            messages: [base],
+            startIndex: 0,
+            totalCount: 2,
+        })
+        const rendered: number[] = []
+        function WindowWidthProbe() {
+            const { clineMessages } = useExtensionState()
+            rendered.push(clineMessages.length)
+            return <div data-testid="window-width">{clineMessages.length}</div>
+        }
+        render(
+            <ExtensionStateContextProvider>
+                <WindowWidthProbe />
+            </ExtensionStateContextProvider>,
+        )
+        await waitFor(() => expect(subscriptions.state).toBeDefined())
+        act(() => {
+            subscriptions.state?.onResponse({ stateJson: JSON.stringify(stateSnapshot({ revision: 1, total: 2 })) })
+        })
+        await waitFor(() => expect(screen.getByTestId("window-width")).toHaveTextContent("1"))
+
+        const frames = Array.from({ length: 50 }, (_, frame) =>
+            convertClineMessageToProto({
+                ts: 20,
+                type: "say",
+                say: "text",
+                text: "x".repeat(frame + 1),
+                partial: true,
+            }),
+        )
+        for (const frame of frames) {
+            act(() => subscriptions.partial?.onResponse({ ...frame, taskId: "task-1", taskInstanceId: "open-1" }))
+        }
+        const terminal = convertClineMessageToProto({ ts: 20, type: "say", say: "text", text: "done" })
+        act(() => subscriptions.partial?.onResponse({ ...terminal, taskId: "task-1", taskInstanceId: "open-1" }))
+
+        // One row per timestamp, not one per frame: fifty in-flight copies of the
+        // same row still occupy one slot, and the settled copy takes that slot.
+        await waitFor(() => expect(screen.getByTestId("window-width")).toHaveTextContent("2"))
+        // Fifty frames of one row never add a row: the window stops at two and
+        // stays there, which is what makes the per-frame work a single position
+        // rather than a whole-window rebuild.
+        expect(Math.max(...rendered)).toBe(2)
+    })
+
+    it("holds one copy per row while hidden and applies it once the view is visible", async () => {
+        const base = convertClineMessageToProto({ ts: 10, type: "say", say: "text", text: "assistant" })
+        vi.mocked(TaskServiceClient.fetchMessage).mockResolvedValue({
+            taskId: "task-1",
+            taskInstanceId: "open-1",
+            messages: [base],
+            startIndex: 0,
+            totalCount: 3,
+        })
+        render(
+            <ExtensionStateContextProvider>
+                <MessageProbe />
+            </ExtensionStateContextProvider>,
+        )
+        await waitFor(() => expect(subscriptions.state).toBeDefined())
+        act(() => {
+            subscriptions.state?.onResponse({ stateJson: JSON.stringify(stateSnapshot({ revision: 1, total: 3 })) })
+        })
+        await waitFor(() => expect(screen.getByText("assistant")).toBeVisible())
+
+        changesVisibility("hidden")
+        for (const text of ["first", "second", "third"]) {
+            act(() =>
+                subscriptions.partial?.onResponse({
+                    ...convertClineMessageToProto({ ts: 20, type: "say", say: "text", text, partial: true }),
+                    taskId: "task-1",
+                    taskInstanceId: "open-1",
+                }),
+            )
+        }
+        // Nothing reached the window yet: the buffered copies are invisible work.
+        expect(screen.queryByText("third")).toBeNull()
+        expect(screen.queryByText("first")).toBeNull()
+
+        changesVisibility("visible")
+
+        await waitFor(() => expect(screen.getByText("third")).toBeVisible())
+        expect(screen.queryByText("first")).toBeNull()
+        expect(screen.queryByText("second")).toBeNull()
+        expect(screen.getAllByText("assistant")).toHaveLength(1)
+    })
+
+    it("delivers an ask while hidden instead of holding it", async () => {
+        const base = convertClineMessageToProto({ ts: 10, type: "say", say: "text", text: "assistant" })
+        vi.mocked(TaskServiceClient.fetchMessage).mockResolvedValue({
+            taskId: "task-1",
+            taskInstanceId: "open-1",
+            messages: [base],
+            startIndex: 0,
+            totalCount: 2,
+        })
+        render(
+            <ExtensionStateContextProvider>
+                <MessageProbe />
+            </ExtensionStateContextProvider>,
+        )
+        await waitFor(() => expect(subscriptions.state).toBeDefined())
+        act(() => {
+            subscriptions.state?.onResponse({ stateJson: JSON.stringify(stateSnapshot({ revision: 1, total: 2 })) })
+        })
+        await waitFor(() => expect(screen.getByText("assistant")).toBeVisible())
+
+        changesVisibility("hidden")
+        act(() =>
+            subscriptions.partial?.onResponse({
+                ...convertClineMessageToProto({
+                    ts: 20,
+                    type: "ask",
+                    ask: "command",
+                    text: "Run the build?",
+                    partial: true,
+                }),
+                taskId: "task-1",
+                taskInstanceId: "open-1",
+            }),
+        )
+
+        expect(screen.getByText("Run the build?")).toBeVisible()
+    })
+
+    it("delivers a settled failure while hidden instead of holding it", async () => {
+        const base = convertClineMessageToProto({ ts: 10, type: "say", say: "text", text: "assistant" })
+        vi.mocked(TaskServiceClient.fetchMessage).mockResolvedValue({
+            taskId: "task-1",
+            taskInstanceId: "open-1",
+            messages: [base],
+            startIndex: 0,
+            totalCount: 2,
+        })
+        render(
+            <ExtensionStateContextProvider>
+                <MessageProbe />
+            </ExtensionStateContextProvider>,
+        )
+        await waitFor(() => expect(subscriptions.state).toBeDefined())
+        act(() => {
+            subscriptions.state?.onResponse({ stateJson: JSON.stringify(stateSnapshot({ revision: 1, total: 2 })) })
+        })
+        await waitFor(() => expect(screen.getByText("assistant")).toBeVisible())
+
+        changesVisibility("hidden")
+        act(() =>
+            subscriptions.partial?.onResponse({
+                ...convertClineMessageToProto({ ts: 20, type: "say", say: "error", text: "the API rejected the request" }),
+                taskId: "task-1",
+                taskInstanceId: "open-1",
+            }),
+        )
+
+        expect(screen.getByText("the API rejected the request")).toBeVisible()
+    })
+
+    it("never restores a hidden copy over the terminal copy that replaced it", async () => {
+        const base = convertClineMessageToProto({ ts: 10, type: "say", say: "text", text: "assistant" })
+        vi.mocked(TaskServiceClient.fetchMessage).mockResolvedValue({
+            taskId: "task-1",
+            taskInstanceId: "open-1",
+            messages: [base],
+            startIndex: 0,
+            totalCount: 2,
+        })
+        render(
+            <ExtensionStateContextProvider>
+                <MessageProbe />
+            </ExtensionStateContextProvider>,
+        )
+        await waitFor(() => expect(subscriptions.state).toBeDefined())
+        act(() => {
+            subscriptions.state?.onResponse({ stateJson: JSON.stringify(stateSnapshot({ revision: 1, total: 2 })) })
+        })
+        await waitFor(() => expect(screen.getByText("assistant")).toBeVisible())
+
+        changesVisibility("hidden")
+        act(() =>
+            subscriptions.partial?.onResponse({
+                ...convertClineMessageToProto({ ts: 20, type: "say", say: "text", text: "unfinished", partial: true }),
+                taskId: "task-1",
+                taskInstanceId: "open-1",
+            }),
+        )
+        act(() =>
+            subscriptions.partial?.onResponse({
+                ...convertClineMessageToProto({ ts: 20, type: "say", say: "text", text: "final answer" }),
+                taskId: "task-1",
+                taskInstanceId: "open-1",
+            }),
+        )
+
+        changesVisibility("visible")
+
+        await waitFor(() => expect(screen.getByText("final answer")).toBeVisible())
+        expect(screen.queryByText("unfinished")).toBeNull()
+    })
+
+    it("drops rows held for one task when the view switches to another", async () => {
+        const base = convertClineMessageToProto({ ts: 10, type: "say", say: "text", text: "first task" })
+        vi.mocked(TaskServiceClient.fetchMessage).mockResolvedValue({
+            taskId: "task-1",
+            taskInstanceId: "open-1",
+            messages: [base],
+            startIndex: 0,
+            totalCount: 2,
+        })
+        render(
+            <ExtensionStateContextProvider>
+                <MessageProbe />
+            </ExtensionStateContextProvider>,
+        )
+        await waitFor(() => expect(subscriptions.state).toBeDefined())
+        act(() => {
+            subscriptions.state?.onResponse({ stateJson: JSON.stringify(stateSnapshot({ revision: 1, total: 2 })) })
+        })
+        await waitFor(() => expect(screen.getByText("first task")).toBeVisible())
+
+        changesVisibility("hidden")
+        act(() =>
+            subscriptions.partial?.onResponse({
+                ...convertClineMessageToProto({ ts: 20, type: "say", say: "text", text: "hidden draft", partial: true }),
+                taskId: "task-1",
+                taskInstanceId: "open-1",
+            }),
+        )
+        act(() => {
+            subscriptions.state?.onResponse({
+                stateJson: JSON.stringify({
+                    ...stateSnapshot({ revision: 2, total: 0 }),
+                    currentTaskItem: { id: "task-2", task: "Other", ts: 2 },
+                    taskViewState: { ...stateSnapshot({ revision: 2, total: 0 }).taskViewState, taskId: "task-2" },
+                }),
+            })
+        })
+
+        changesVisibility("visible")
+
+        expect(screen.queryByText("hidden draft")).toBeNull()
+    })
+
+    /**
+     * A turn can emit far more rows than a view keeps in flight, and the sidebar
+     * can stay hidden for all of them. Holding them until the view returns would
+     * make the buffer the size of the turn, so the buffer's own bound commits the
+     * batch: every row still reaches the window, none is dropped.
+     */
+    it("commits withheld rows once it reaches the bound instead of holding the whole turn", async () => {
+        const base = convertClineMessageToProto({ ts: 10, type: "say", say: "text", text: "assistant" })
+        vi.mocked(TaskServiceClient.fetchMessage).mockResolvedValue({
+            taskId: "task-1",
+            taskInstanceId: "open-1",
+            messages: [base],
+            startIndex: 0,
+            totalCount: 300,
+        })
+        function WindowProbe() {
+            const { clineMessages } = useExtensionState()
+            return <div data-testid="window-width">{clineMessages.length}</div>
+        }
+        render(
+            <ExtensionStateContextProvider>
+                <WindowProbe />
+            </ExtensionStateContextProvider>,
+        )
+        await waitFor(() => expect(subscriptions.state).toBeDefined())
+        act(() => {
+            subscriptions.state?.onResponse({ stateJson: JSON.stringify(stateSnapshot({ revision: 1, total: 300 })) })
+        })
+        await waitFor(() => expect(screen.getByTestId("window-width")).toHaveTextContent("1"))
+        const width = () => Number(screen.getByTestId("window-width").textContent)
+
+        changesVisibility("hidden")
+        const rows = Array.from({ length: 250 }, (_, row) =>
+            convertClineMessageToProto({ ts: 100 + row, type: "say", say: "text", text: `row ${row}`, partial: true }),
+        )
+        for (const row of rows) {
+            act(() => subscriptions.partial?.onResponse({ ...row, taskId: "task-1", taskInstanceId: "open-1" }))
+        }
+
+        // Still hidden, and yet the window has grown: the bound committed the
+        // first batch instead of withholding the turn, and the rest is in flight.
+        const withheldWidth = width()
+        expect(withheldWidth).toBeGreaterThan(1)
+        expect(withheldWidth).toBeLessThan(251)
+
+        changesVisibility("visible")
+
+        // The remaining rows are drained on return, so nothing was lost: the base
+        // row plus every streamed row, one row per timestamp.
+        await waitFor(() => expect(width()).toBe(251))
+    })
+
+    /**
+     * Rows differ enormously in size, so the bound cannot be a row count alone.
+     * One frame bigger than the whole text bound is committed immediately rather
+     * than refused: it is real output, and the buffer is what has to give.
+     */
+    it("commits a single hidden frame larger than the text bound instead of dropping it", async () => {
+        const base = convertClineMessageToProto({ ts: 10, type: "say", say: "text", text: "assistant" })
+        vi.mocked(TaskServiceClient.fetchMessage).mockResolvedValue({
+            taskId: "task-1",
+            taskInstanceId: "open-1",
+            messages: [base],
+            startIndex: 0,
+            totalCount: 2,
+        })
+        function WindowProbe() {
+            const { clineMessages } = useExtensionState()
+            return <div data-testid="window-width">{clineMessages.length}</div>
+        }
+        render(
+            <ExtensionStateContextProvider>
+                <WindowProbe />
+            </ExtensionStateContextProvider>,
+        )
+        await waitFor(() => expect(subscriptions.state).toBeDefined())
+        act(() => {
+            subscriptions.state?.onResponse({ stateJson: JSON.stringify(stateSnapshot({ revision: 1, total: 2 })) })
+        })
+        await waitFor(() => expect(screen.getByTestId("window-width")).toHaveTextContent("1"))
+
+        changesVisibility("hidden")
+        act(() =>
+            subscriptions.partial?.onResponse({
+                ...convertClineMessageToProto({
+                    ts: 20,
+                    type: "say",
+                    say: "text",
+                    text: "x".repeat(300_000),
+                    partial: true,
+                }),
+                taskId: "task-1",
+                taskInstanceId: "open-1",
+            }),
+        )
+
+        // Committed while hidden, so the oversized row is in the window and not
+        // waiting on a visibility change that may never come.
+        expect(screen.getByTestId("window-width")).toHaveTextContent("2")
+    })
+})

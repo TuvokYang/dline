@@ -1667,6 +1667,172 @@ describe("DefaultProductionProviderService context-window recovery", () => {
     })
 })
 
+describe("DefaultProductionProviderService generation loop", () => {
+    const UNIT = "E2E_STUCK_SEGMENT: I should inspect the same evidence before choosing the next action.\n"
+
+    /** One attempt whose whole repetitive reply is a single chunk, as the host RED observed. */
+    function looping(prose: string, reasoning?: string) {
+        const abort = vi.fn()
+        const harness = scripted([
+            {
+                chunks: [
+                    ...(reasoning === undefined ? [] : ([{ type: "reasoning", reasoning }] as ApiStreamChunk[])),
+                    text(prose),
+                    // Would only be reached if the stream were drained to its end.
+                    text("UNREACHABLE_BAD_ATTEMPT_END"),
+                ],
+            },
+        ])
+        ;(harness.api as { abort?: unknown }).abort = abort
+        return { ...harness, abort }
+    }
+
+    it("aborts with the loop reason before the stream ends and yields the loop instead of a turn", async () => {
+        // The abort reason is the only proof the transport was told why: the rest of
+        // the chunk the mock still holds must never be consumed.
+        const harness = looping(UNIT.repeat(800))
+
+        const chunks = await collect(harness.service)
+
+        expect(harness.abort).toHaveBeenCalledWith("generation_loop")
+        expect(chunks.some((chunk) => chunk.kind === "final")).toBe(false)
+        expect(chunks.some((chunk) => chunk.kind === "timing")).toBe(false)
+        expect(chunks.some((chunk) => chunk.kind === "partial" && chunk.text.includes("UNREACHABLE"))).toBe(false)
+        expect(chunks.find((chunk) => chunk.kind === "generation_loop")).toEqual(
+            expect.objectContaining({ kind: "generation_loop", channel: "text" }),
+        )
+    })
+
+    it("aborts a repeating reasoning channel without waiting for the stream to end", async () => {
+        const harness = looping("answer after the loop", UNIT.repeat(800))
+
+        const chunks = await collect(harness.service)
+
+        expect(harness.abort).toHaveBeenCalledWith("generation_loop")
+        const loop = chunks.find((chunk) => chunk.kind === "generation_loop")
+        expect(loop).toEqual(expect.objectContaining({ kind: "generation_loop", channel: "reasoning" }))
+    })
+
+    it("ignores encrypted reasoning, which repeats by construction", async () => {
+        const harness = scripted([
+            {
+                chunks: [
+                    ...Array.from({ length: 40 }, () => ({ type: "reasoning", redacted_data: "SIGNED" }) as ApiStreamChunk),
+                    text("ordinary answer"),
+                ],
+            },
+        ])
+
+        const chunks = await collect(harness.service)
+
+        expect(chunks.some((chunk) => chunk.kind === "generation_loop")).toBe(false)
+        expect(chunks.some((chunk) => chunk.kind === "final")).toBe(true)
+    })
+
+    it("keeps the repetition inside tool arguments out of the prose judgement", async () => {
+        const harness = scripted([
+            {
+                chunks: [
+                    text("<attempt_completion><result>\n"),
+                    text("const expected = 0;\n".repeat(1600)),
+                    text("</result></attempt_completion>"),
+                ],
+            },
+        ])
+
+        const chunks = await collect(harness.service)
+
+        expect(chunks.some((chunk) => chunk.kind === "generation_loop")).toBe(false)
+        const final = chunks.find((chunk) => chunk.kind === "final")
+        expect(final?.kind === "final" && final.blocks.length).toBe(1)
+    })
+
+    it("lets a user cancel outrank the loop, keeping only the interrupted reply", async () => {
+        // The reply is cancelled while it is still ordinary, before the chunk that
+        // repeats: refusing to judge it afterwards is what keeps the user's stop.
+        const harness = scripted([{ chunks: [text("looking at the evidence"), text(UNIT.repeat(800))] }])
+        const abort = vi.fn()
+        ;(harness.api as { abort?: unknown }).abort = abort
+        const controller = new AbortController()
+        const chunks: ProductionProviderChunk[] = []
+
+        for await (const chunk of harness.service.start({
+            draftRef: "draft-1",
+            draft: {} as ProviderDraftEnvelope,
+            signal: controller.signal,
+        })) {
+            chunks.push(chunk)
+            // The user stops the reply while the repeating text is still streaming.
+            if (chunk.kind === "partial") controller.abort()
+        }
+
+        expect(chunks.some((chunk) => chunk.kind === "interrupted")).toBe(true)
+        expect(chunks.some((chunk) => chunk.kind === "generation_loop")).toBe(false)
+        expect(abort).not.toHaveBeenCalledWith("generation_loop")
+    })
+
+    // The host hang this bug was reported for: one enormous chunk repeated until
+    // the model had nothing new to say. Leaving the loop must not wait for the
+    // provider to hand over another chunk, so the mock's tail is never consumed.
+    it("stops a single chunk that repeats inside itself without waiting for another", async () => {
+        const abort = vi.fn()
+        let consumedPastTheLoop = false
+        const api = {
+            createMessage: vi.fn(async function* () {
+                yield text(UNIT.repeat(2000))
+                consumedPastTheLoop = true
+                yield text("NEVER_READ")
+            }),
+            getProviderId: () => "openai",
+            getModel: () => ({ id: "test-model", info: {} }),
+            abort,
+        } as unknown as ApiHandler
+        const request = {
+            api,
+            systemPrompt: "",
+            nativeTools: false,
+            mode: "serial",
+            profile: "standard",
+            messages: [],
+            turnId: "turn-1",
+            planTool: () => ({ attempt: "attempt-1", lanes: [], turnEnding: false, approval: { kind: "none" } }),
+        } as unknown as PreparedProviderRequest
+        const service = new DefaultProductionProviderService({ requests: { prepare: async () => request } })
+
+        const chunks = await collect(service)
+
+        expect(abort).toHaveBeenCalledWith("generation_loop")
+        expect(consumedPastTheLoop).toBe(false)
+        expect(chunks.some((chunk) => chunk.kind === "partial")).toBe(false)
+        expect(chunks.find((chunk) => chunk.kind === "generation_loop")).toEqual(
+            expect.objectContaining({ kind: "generation_loop", channel: "text" }),
+        )
+    })
+
+    it("carries hosted calls the provider already ran without replaying the repeated prose", async () => {
+        const harness = scripted([
+            {
+                chunks: [
+                    {
+                        type: "server_tool",
+                        tool: "web_search",
+                        phase: "completed",
+                        dline_tid: "tid_hosted",
+                        replay: { type: "server_tool_use", id: "srv_1", name: "web_search", input: { query: "q" } },
+                    } as unknown as ApiStreamChunk,
+                    text(UNIT.repeat(800)),
+                ],
+            },
+        ])
+
+        const chunks = await collect(harness.service)
+
+        const loop = chunks.find((chunk) => chunk.kind === "generation_loop")
+        if (loop?.kind !== "generation_loop") throw new Error("missing generation_loop chunk")
+        expect(loop.content).toEqual([expect.objectContaining({ type: "server_tool_use", id: "srv_1" })])
+    })
+})
+
 describe("DefaultProductionProviderService endpoint projection", () => {
     const attachedPdf = {
         type: "attached_document",

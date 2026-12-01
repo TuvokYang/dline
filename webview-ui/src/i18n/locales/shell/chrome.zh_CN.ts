@@ -54,6 +54,7 @@ export const zhCN = {
     "shell.markdown.actMode.already": "已处于执行模式",
     "shell.markdown.actMode.label": "执行模式（⌘⇧A）",
     "shell.markdown.openInEditor": ({ path }) => `在编辑器中打开 ${path}`,
+    "shell.markdown.openAbsentFile": ({ path }) => `无法在编辑器中打开 ${path}`,
 
     "shell.openFileLink.aria": ({ name }) => `打开日志文件 ${name}`,
     "shell.openFileLink.title": ({ path }) => `点击打开：${path}`,

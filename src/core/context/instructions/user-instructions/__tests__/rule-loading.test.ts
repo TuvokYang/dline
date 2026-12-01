@@ -2,7 +2,23 @@ import { expect } from "chai"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
+import { RuleSourceCache } from "../RuleSourceCache"
 import { getRuleFilesTotalContentWithMetadata } from "../rule-helpers"
+
+/** Counting reader over a mutable body map, so assertions describe reads instead of timing. */
+function createCountingCache() {
+    const bodies = new Map<string, string>()
+    const reads: string[] = []
+    const cache = new RuleSourceCache({
+        readFile: async (absolutePath) => {
+            reads.push(absolutePath)
+            const body = bodies.get(absolutePath)
+            if (body === undefined) throw new Error(`ENOENT: ${absolutePath}`)
+            return body
+        },
+    })
+    return { bodies, reads, cache }
+}
 
 describe("rule loading with paths frontmatter", () => {
     it("filters rules by evaluationContext.paths", async () => {
@@ -87,6 +103,103 @@ describe("rule loading with paths frontmatter", () => {
         } finally {
             await fs.rm(tmp, { recursive: true, force: true })
         }
+    })
+
+    it("reuses cached rule bytes when the sources did not change", async () => {
+        const basePath = path.resolve("/workspace")
+        const files = ["one.md", "two.md"]
+        const paths = files.map((file) => path.join(basePath, file))
+        const { bodies, reads, cache } = createCountingCache()
+        bodies.set(paths[0], "First rule")
+        bodies.set(paths[1], "Second rule")
+        const toggles: Record<string, boolean> = { [paths[0]]: true, [paths[1]]: true }
+
+        const first = await getRuleFilesTotalContentWithMetadata(files, basePath, toggles, {
+            evaluationContext: { paths: ["src/index.ts"] },
+            ruleSourceCache: cache,
+        })
+        const firstReadCount = reads.length
+        const second = await getRuleFilesTotalContentWithMetadata(files, basePath, toggles, {
+            evaluationContext: { paths: ["src/index.ts"] },
+            ruleSourceCache: cache,
+        })
+
+        expect(firstReadCount).to.equal(2)
+        expect(reads).to.have.length(2)
+        expect(second.content).to.equal(first.content)
+    })
+
+    it("re-reads only the invalidated rule after a change event", async () => {
+        const basePath = path.resolve("/workspace")
+        const files = ["one.md", "two.md"]
+        const paths = files.map((file) => path.join(basePath, file))
+        const { bodies, reads, cache } = createCountingCache()
+        bodies.set(paths[0], "First rule")
+        bodies.set(paths[1], "Second rule")
+        const toggles: Record<string, boolean> = { [paths[0]]: true, [paths[1]]: true }
+
+        await getRuleFilesTotalContentWithMetadata(files, basePath, toggles, { ruleSourceCache: cache })
+        reads.length = 0
+
+        bodies.set(paths[0], "First rule v2")
+        cache.invalidatePath(paths[0])
+        const result = await getRuleFilesTotalContentWithMetadata(files, basePath, toggles, { ruleSourceCache: cache })
+
+        expect(reads).to.deep.equal([paths[0]])
+        expect(result.content).to.contain("First rule v2")
+        expect(result.content).to.contain("Second rule")
+    })
+
+    it("does not read a disabled rule at all", async () => {
+        const basePath = path.resolve("/workspace")
+        const files = ["disabled.md"]
+        const rulePath = path.join(basePath, "disabled.md")
+        const { bodies, reads, cache } = createCountingCache()
+        bodies.set(rulePath, "Should not load")
+
+        const result = await getRuleFilesTotalContentWithMetadata(
+            files,
+            basePath,
+            { [rulePath]: false },
+            {
+                ruleSourceCache: cache,
+            },
+        )
+
+        expect(reads).to.deep.equal([])
+        expect(result.content).to.equal("")
+    })
+
+    it("still applies per-request conditions from cached frontmatter", async () => {
+        const basePath = path.resolve("/workspace")
+        const files = ["scoped.md"]
+        const rulePath = path.join(basePath, "scoped.md")
+        const { bodies, reads, cache } = createCountingCache()
+        bodies.set(rulePath, '---\npaths:\n  - "src/**"\n---\n\nOnly for src')
+
+        const inside = await getRuleFilesTotalContentWithMetadata(
+            files,
+            basePath,
+            {},
+            {
+                evaluationContext: { paths: ["src/index.ts"] },
+                ruleSourceCache: cache,
+            },
+        )
+        const outside = await getRuleFilesTotalContentWithMetadata(
+            files,
+            basePath,
+            {},
+            {
+                evaluationContext: { paths: ["docs/readme.md"] },
+                ruleSourceCache: cache,
+            },
+        )
+
+        expect(inside.content).to.contain("Only for src")
+        expect(outside.content).to.not.contain("Only for src")
+        // Dynamic conditions reuse one cached read rather than re-reading per request.
+        expect(reads).to.have.length(1)
     })
 
     it("keeps activatedConditionalRules order stable (matches input file order)", async () => {

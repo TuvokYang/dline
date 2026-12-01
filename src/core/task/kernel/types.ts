@@ -1,5 +1,7 @@
 export type TaskId = string
 export type TurnId = string
+/** The two independently detected output channels of one generation. */
+export type GenerationLoopChannel = "text" | "reasoning"
 export type BlockId = string
 export type InteractionId = string
 export type AttemptId = string
@@ -110,6 +112,15 @@ export interface CompactionFlowState {
     readonly status: "scheduled" | "running" | "completed" | "failed" | "expired"
     readonly resultRef?: string
     readonly message?: string
+    /**
+     * The task goes on with the summary instead of waiting for the user.
+     *
+     * A `/compact` sent on its own while the task waits runs beside it and opens
+     * no round of its own, so nothing would carry the task past the summary. The
+     * command that asked for this run says the summary is what to continue from;
+     * the guidance the user typed belongs to that summary and is never a turn.
+     */
+    readonly continuesAfter?: boolean
 }
 
 export interface PolicyEvaluationState extends CommandFlowState {
@@ -157,6 +168,15 @@ export interface FlowState {
     readonly maxConsecutiveMistakes?: number
     /** Admission metadata of a retained batch already accepted as tool feedback. */
     readonly pendingQueueResponse?: QueuedInputResponse
+    /**
+     * How many replies the runtime stopped for repeating themselves.
+     *
+     * Observability only: it is never a mistake, so it never spends the
+     * mistake budget or pauses the task the user asked to continue.
+     */
+    readonly generationLoopCount?: number
+    /** Journal position of the newest stopped reply, so a resumed task can tell it happened. */
+    readonly lastGenerationLoopAt?: JournalWatermark
 }
 
 export interface KernelBlock {
@@ -550,6 +570,22 @@ export type ProviderEvent =
            */
           readonly recovery?: ProviderFailureRecovery
       })
+    | ProviderGenerationLoopEvent
+/**
+ * The provider stopped one reply because it kept repeating one unit.
+ *
+ * It is not a failure the user can retry: the reply never became a turn, so the
+ * kernel opens the next round with a corrective input instead. Cancellation and
+ * rewind still outrank it, and the fact is durable and idempotent by
+ * `incidentId`, so a restart settles the same incident once.
+ */
+export type ProviderGenerationLoopEvent = CommandFeedbackEvent & {
+    readonly type: "provider.generation_loop"
+    readonly turnId: TurnId
+    readonly journalWatermark: JournalWatermark
+    readonly incidentId: string
+    readonly channel: GenerationLoopChannel
+}
 /** See `provider.failed`'s `recovery`. */
 export type ProviderFailureRecovery = "profile_change"
 export type ToolEvent =
@@ -667,6 +703,8 @@ export type CompactionEvent =
           readonly compactionId: string
           readonly attempt: AttemptId
           readonly contextRef: string
+          /** The task goes on from this summary instead of waiting for the user. */
+          readonly continuesAfter?: boolean
       })
     | (EventBase & {
           readonly type: "compaction.started"
@@ -849,8 +887,13 @@ export type DialogCommand =
               readonly receiverGeneration: number
               readonly revealKey: string
           })
-/** Why a round was opened without the user submitting anything. */
-export type TurnContinuationReason = "no_tools_used"
+/**
+ * Why a round was opened without the user submitting anything.
+ *
+ * `generation_loop` is the runtime resuming the original task after it stopped
+ * a reply that kept repeating itself; the round carries the corrective input.
+ */
+export type TurnContinuationReason = "no_tools_used" | "generation_loop"
 
 export type ComposeRoundCommand = CommandBase & {
     readonly type: "compose.round"
@@ -863,6 +906,8 @@ export type ComposeRoundCommand = CommandBase & {
     readonly respondedQueue?: QueuedInputResponse
     /** Present when the kernel continued the conversation on its own. */
     readonly continuation?: TurnContinuationReason
+    /** Which channel repeated, when the continuation corrects a stopped generation. */
+    readonly continuationChannel?: GenerationLoopChannel
 }
 export type CompactionRunCommand = CommandBase & {
     readonly type: "compaction.run"
@@ -924,6 +969,13 @@ export interface HydrateInput {
     readonly unavailablePayloads?: ReadonlySet<string>
     /** Journal facts reconciled under the task lock before the pure hydrate step. */
     readonly queueSettlements?: readonly QueueSettlementEvidence[]
+    /**
+     * Journal position of the newest stopped reply, when the shell found one that
+     * the snapshot never recorded. A stop that committed before the kernel saw it
+     * is durable in the journal but absent from the in-flight state, so the
+     * resumed task would otherwise owe the model no account of it.
+     */
+    readonly lastGenerationLoopAt?: JournalWatermark
     /**
      * Awaiting interactions whose durable anchor row did not survive (missing,
      * partial, or duplicated). The shell reads the rows; hydrate only re-reveals.

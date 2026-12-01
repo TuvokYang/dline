@@ -1,6 +1,6 @@
 ---
 name: dev-version-bump
-description: Prepare a release version and bilingual notes on dev or an isolated branch; optionally create an authorized dev pre-release after integration. Production promotion remains in release.
+description: Use when preparing a candidate version and its bilingual release notes, or when a development pre-release is requested after the candidate reaches dev.
 ---
 
 # Version and Development Pre-release Preparation

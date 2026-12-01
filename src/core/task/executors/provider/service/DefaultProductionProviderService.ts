@@ -1,3 +1,8 @@
+import {
+    createGenerationLoopDetector,
+    type GenerationLoopVerdict,
+    readableReasoning,
+} from "@core/api/stream/generation-loop-detector"
 import { createIdentityFactory, type IdentityFactory } from "@core/api/transform/block-identity"
 import type { ApiStreamChunk, ApiStreamServerToolChunk, ApiStreamToolCallsChunk } from "@core/api/transform/stream"
 import { createStreamNormalizer, normalizeApiStream } from "@core/api/transform/stream-identity-normalizer"
@@ -338,6 +343,13 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         let authoritativeContextTokens = 0
         const replyRows = { reasoning: this.nextPresentationId(), text: this.nextPresentationId() }
         const partialParse = new PartialParseTimer()
+        // One attempt's own bounded detector: prose and readable reasoning are the only
+        // output it judges, and a repeated unit is reported once for that channel.
+        const loopDetector = createGenerationLoopDetector()
+        // The detector judges only the prose each frame added: the preview owns the
+        // watermark, so a withheld tail tag that is taken back re-anchors instead of
+        // being fed again. One verdict per attempt, for one channel.
+        let loopVerdict: GenerationLoopVerdict | undefined
 
         try {
             serverTools = this.options.serverTools?.begin(turn.request.serverToolContext)
@@ -369,6 +381,13 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                                     xmlPreview.read(replyMarkup(text, { holdOpenCall: true })),
                                 )
                                 prose = frame.prose
+                                // Judge this chunk's own prose. A verdict leaves before anything of
+                                // the stopped reply is shown: the check below the switch aborts the
+                                // transport and closes the stream, however much it still held.
+                                if (!loopVerdict && frame.proseDelta) {
+                                    loopVerdict = loopDetector.observe("text", frame.proseDelta)
+                                }
+                                if (loopVerdict) break
                                 // The prose first, so its row is opened above the cards of the calls it introduces.
                                 yield { kind: "partial", transientId, text: prose, replyRows }
                                 for (const card of frame.cards()) {
@@ -403,6 +422,12 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                                     hasPendingNativeToolUse: nativeTools.size > 0,
                                 })
                                 if (chunk.reasoning) reasoningText += chunk.reasoning
+                                // Encrypted or redacted payloads are not words the model wrote.
+                                if (!loopVerdict) {
+                                    const readable = readableReasoning(chunk.reasoning)
+                                    if (readable) loopVerdict = loopDetector.observe("reasoning", readable)
+                                }
+                                if (loopVerdict) break
                                 if (action === "open_placeholder") {
                                     yield { kind: "partial", transientId, text: prose, reasoning: "", replyRows }
                                 } else if (action === "publish_text") {
@@ -454,6 +479,14 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                                 }
                                 break
                         }
+                        if (loopVerdict) {
+                            // Abort first, before this frame settles anything and before the SDK
+                            // reports its own AbortError for a transport this stops. Leaving the
+                            // stream is the next statement, so a reply that repeated inside one
+                            // chunk still ends here instead of waiting for the provider's next read.
+                            turn.request.api.abort?.("generation_loop")
+                            break
+                        }
                         const estimate = receiving.apply(chunk)
                         if (
                             estimate.receivingTokens !== receivingTokens ||
@@ -488,6 +521,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                     receivingTokens = 0
                     authoritativeContextTokens = 0
                     turnEnded = false
+                    // The resent stream starts the reply over, so it is judged from scratch.
+                    loopDetector.reset()
+                    xmlPreview.resetProse()
+                    loopVerdict = undefined
                     // Hosted calls the dropped stream left open get no result from it;
                     // the resent stream opens its own rows.
                     await serverTools?.finalizeOpen(DROPPED_HOSTED_CALL_REASON)
@@ -519,6 +556,15 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             // However the stream ends, no countdown remains for the chat to show.
             this.retry.settled?.()
             partialParse.flush()
+        }
+        if (loopVerdict && !input.signal.aborted) {
+            // The reply never settled, so it is not a turn: cancellation still wins, and
+            // what the provider already ran is carried as fact rather than replayed prose.
+            // Only the identity the provider signed survives: its readable reasoning is
+            // the very text that repeated, so replaying it would invite the same reply.
+            const content: ClineAssistantContent[] = [...hostedToolBlocks, ...reasoning.getRedactedThinking()]
+            yield { kind: "generation_loop", transientId, channel: loopVerdict.channel, content }
+            return
         }
         if (input.signal.aborted) {
             const reasoningContent: ClineAssistantContent[] = [...reasoning.getRedactedThinking()]

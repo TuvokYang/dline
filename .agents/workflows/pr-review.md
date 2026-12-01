@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: Perform an evidence-based, read-only pull request review and require separate authorization before submitting any review event or other external write.
+description: Use when asked to review the changes in a pull request for defects, regressions, or missing verification. Review locally and obtain separate authorization to post findings.
 ---
 
 # Pull Request Review

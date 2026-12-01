@@ -1,36 +1,26 @@
 # Changelog
 
-## [0.14.4]
+## [Unreleased]
 
 ### Added
-- Z.ai GLM models now execute tool calls written as `<tool_call>` markers in reply text instead of printing them as prose.
-- Hovering the task header now displays the full task text and Task ID.
-- The environment details block now includes a Workspace Recovery section showing whether checkpoints are enabled.
-- Added GitHub and X project links to the bottom of About and What's New.
+- A reply or reasoning step that repeats without new information now stops immediately and the original task resumes on its own.
 
 ### Changed
-- GPT-6.2 models on the OpenAI Responses API (OpenAI and ChatGPT Subscription) now send the system prompt in a `developer` input item and inherit it across WebSocket continuations to preserve prompt caching.
-- Moved Responses WebSocket transport out of API Format onto an explicit "Use WebSocket transport" option on OpenAI and ChatGPT Subscription Profiles, with legacy profile migration and automatic full-context or HTTP fallback.
+- Reading a task title now takes only the first line instead of traversing the entire message history.
+- State broadcasts now deep-serialize the same complete snapshot only once.
+- Rules and external instruction sources now reuse what was already read, re-reading only after an explicit refresh or a source change.
+- Reading context usage no longer builds an intermediate array.
+- Streaming frames buffered while the panel is hidden now have line and character limits and commit at the limit instead of being dropped.
+- Logs, Metrics, and Traces now send independently, so one slow or failing channel no longer affects the others.
 
 ### Fixed
-- Fixed completed read-only tool rounds occasionally failing to collapse into activity folds and splitting adjacent fold blocks.
-- Fixed parallel native tool calls with identical tool name and arguments in the same round being deduplicated and dropped.
-- Fixed completion checkpoint hashes failing to attach to their target message row when unsettled tool previews are withdrawn concurrently.
-- Fixed checkpoint divider rows leaving blank trailing space to the right of shifted Compare/Restore buttons.
-- Fixed queued and steering inputs being blocked, delayed, or falsely rejected as full while a task is working or compacting, with clearer refusal feedback.
-- Fixed TaskHeader cumulative input token counts undercounting on very long tasks, and preserved the legacy-import degraded marker on read-only history opens.
-- Fixed resuming very long tasks timing out or crashing the extension host with out-of-memory errors.
-- Fixed restoring a checkpoint from a history or unlocked view timing out, and surfaced an immediate read-only notice when another window holds the lock.
-- Fixed context or rate-metrics compaction on one long task blocking new tasks and panel refreshes across the workspace.
-- Fixed task resume and state updates clearing global Rules, Workflows, Skills, and Subagents lists.
-- Fixed models treating project-internal operations such as dependency installs as hard-stop external operations that repeatedly stalled tasks.
-- Fixed API Rate History timing out on long tasks and returning empty before an opened History task finished hydrating metrics.
-- Fixed capability switches being pruned as orphans after incomplete scans or differing scope key formats.
-- Fixed capability panels occasionally stalling when a JSONL lock file remained after a failed read.
-- Fixed the task panel title not matching the latest TODO progress.
-- Fixed collapsed subagent rows reporting 0/N tools instead of the real active count.
-- Fixed the chat view failing to return to the live tail after sending replies or steering input.
-- Fixed the TaskHeader hover card opening on click-focus or layout shifts and obscuring adjacent header controls.
-- Fixed model capability and reasoning-effort defaults drifting, persisted Hosted Search per Profile, and hid Add Tier under flat pricing.
-- Fixed custom Profile `modelInfo` overrides without an explicit `id` being discarded when loading Profiles.
-- Fixed ChatGPT Subscription WebSocket continuation fallback dropping prior conversation turns instead of resending full context.
+- Model Profile hover cards now show the real model ID, Provider, context window, and pricing, wrapping long IDs automatically.
+- An unavailable local telemetry endpoint no longer shuts down remote signals that are still healthy.
+- A failed organization log replay no longer interrupts a live upload that is still working.
+- After an organization log file is replaced with same-length content, replay no longer skips the new content permanently.
+- A cancelled organization log replay no longer writes a cursor that has already expired.
+- A message sent while work is in progress no longer replaces the current task; unfinished work continues in order, and the task turns only on an explicit request.
+- Restoring from a checkpoint now leaves the task paused with input and Resume available and no automatic request, and the task can still be resumed after reopening.
+- A compaction summary now collapses to a scrollable multi-line window matching the thinking row, renders as Markdown in both collapsed and expanded views, and shows task_progress separately.
+- A local absolute path link in Markdown, including a drive letter and a `:line` suffix, now opens and locates the file in VS Code, with a notice when the file is missing.
+- Subagent cards and Activities entries now show the timeout that actually applied to that run.

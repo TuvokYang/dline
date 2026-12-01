@@ -336,6 +336,13 @@ function applyProgress(config: TaskConfig, entry: SubagentStatusItem, update: Su
     if (update.stats) applyStats(entry, update.stats)
     if (update.result) entry.result = update.result
     if (update.error) entry.error = update.error
+    else if (!update.status && entry.status === "running") {
+        // A notice about a turn the run already recovered from is not the run's
+        // outcome. Ordinary progress carries no error, so a note that is no longer
+        // being repeated stops being shown instead of outliving its circumstance.
+        // A real failure always arrives with its terminal status, so it stays.
+        entry.error = undefined
+    }
     if (entry.jobId && update.runtime) {
         config.activityStore?.update(entry.jobId, { runtime: update.runtime })
     }
@@ -584,6 +591,11 @@ function createSubagentActivity(
         title: entry.subagentName || entry.task || `Subagent ${entry.index}`,
         detail: entry.prompt,
         parentActivityId,
+        // The deadline this item was actually given, after batch inheritance.
+        // Planning already resolved it, so recording it here is what lets the
+        // chat card and the Activities entry show the applied limit instead of
+        // re-deriving one from the current settings.
+        timeoutSeconds: entry.timeoutSeconds,
         retryRecipe: {
             kind: "subagent",
             schemaVersion: 1,
@@ -1308,6 +1320,9 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                 subagentName: item.subagentName,
                 profileName: item.profileName,
                 jobId: item.jobId,
+                // Approval shows the same deadline the run will use, per item,
+                // so a batch that mixes overrides is readable before it starts.
+                timeoutSeconds: item.timeoutSeconds,
             })),
             rejected: rejected.map((item) => ({ index: item.index, error: item.error })),
             background: request.options.background,

@@ -1,7 +1,10 @@
 import type { Stats } from "node:fs"
+import fs from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
+import { getRuleSourceCache } from "@core/context/instructions/user-instructions/RuleSourceCache"
 import type { ChokidarOptions, FSWatcher } from "chokidar"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { PromptInputFileWatcherDeps } from "./PromptInputFileWatcher"
 import { WorkspacePromptInputWatcherRegistry } from "./WorkspacePromptInputWatcherRegistry"
 
@@ -303,6 +306,48 @@ describe("WorkspacePromptInputWatcherRegistry", () => {
 
         await subscription.untrackExact([childAgents])
         expect(invokeIgnored(contested)).toBe(true)
+    })
+
+    afterEach(() => {
+        getRuleSourceCache().disposeAll()
+    })
+
+    it("invalidates RuleSourceCache for rule and workflow changes even after all task subscribers dispose", async () => {
+        const tmpWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), "watcher-registry-cache-"))
+        try {
+            const rulesDir = path.join(tmpWorkspace, ".agents", "rules")
+            const workflowsDir = path.join(tmpWorkspace, ".agents", "workflows")
+            await fs.mkdir(rulesDir, { recursive: true })
+            await fs.mkdir(workflowsDir, { recursive: true })
+            const ruleFile = path.join(rulesDir, "style.md")
+            const workflowFile = path.join(workflowsDir, "release.md")
+            await fs.writeFile(ruleFile, "v1", "utf8")
+            await fs.writeFile(workflowFile, "w1", "utf8")
+
+            const cache = getRuleSourceCache()
+            await cache.readRuleFile(ruleFile)
+            await cache.readDirectoryListing({ directoryPath: rulesDir })
+            await cache.readDirectoryListing({ directoryPath: workflowsDir })
+            expect(cache.getMetrics().files).toBe(1)
+            expect(cache.getMetrics().listings).toBe(2)
+
+            const subscription = await registry.subscribe({
+                taskId: "task-1",
+                cwd: tmpWorkspace,
+                ...createRoots(tmpWorkspace),
+                invalidate: vi.fn(),
+            })
+            await subscription.dispose()
+
+            watchers[0].emit("change", ruleFile)
+            expect(cache.getMetrics().files).toBe(0)
+            expect(cache.getMetrics().listings).toBe(1)
+
+            watchers[0].emit("add", path.join(workflowsDir, "hotfix.md"))
+            expect(cache.getMetrics().listings).toBe(0)
+        } finally {
+            await fs.rm(tmpWorkspace, { recursive: true, force: true })
+        }
     })
 
     it("prunes unrelated workspace directories even without subscriber ignore rules", async () => {

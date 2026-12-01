@@ -1,6 +1,6 @@
 ---
 name: diagram-driven-task
-description: Advance one Workstream task from diagram-first design through layered diagram verification and confirmed architecture correction before implementation.
+description: Use when a Workstream task needs architecture diagrams created, checked against the Workstream design, or corrected before implementation can begin.
 ---
 
 # Diagram-Driven Task

@@ -6,6 +6,7 @@ import type { ClineAssistantContent, ClineStorageMessage, ClineUserAttachedDocum
 import type { ClineMessageModelInfo } from "@shared/messages/metrics"
 import type { ExplicitInstructionDeclaration } from "../../explicit-instructions/types"
 import type {
+    GenerationLoopChannel,
     JournalWatermark,
     ProviderTurnApproval,
     ProviderTurnPlan,
@@ -137,6 +138,8 @@ export interface ProviderDraftEnvelope {
     readonly turnId?: string
     /** Present when the kernel opened this round instead of the user; see TurnContinuationEnvelope. */
     readonly continuation?: TurnContinuationReason
+    /** Which channel repeated, when this round corrects a stopped generation. */
+    readonly continuationChannel?: GenerationLoopChannel
     readonly materialPlan?: RoundMaterialPlan
     readonly materialReceipt?: RoundMaterialReceipt
 }
@@ -173,6 +176,8 @@ export interface TurnContinuationEnvelope {
     readonly kind: "turn_continuation"
     readonly reason: TurnContinuationReason
     readonly text: string
+    /** Which channel repeated, when the reason is a corrected generation loop. */
+    readonly channel?: GenerationLoopChannel
 }
 
 /**
@@ -215,6 +220,22 @@ export interface ProviderPartialEnvelope {
  */
 export interface ProviderInterruptedEnvelope {
     readonly kind: "provider_interrupted"
+    readonly content: readonly ClineAssistantContent[]
+}
+
+/**
+ * A reply the runtime stopped because it kept repeating one unit.
+ *
+ * Only what already happened is kept: hosted calls the provider ran, the
+ * reasoning it signed, and the usage it charged are facts the next request must
+ * still see. The repeated prose is not replayed — it added nothing, and putting
+ * it back in the conversation would invite the same reply again.
+ */
+export interface ProviderGenerationLoopEnvelope {
+    readonly kind: "provider_generation_loop"
+    /** Idempotent incident identity of the stop, so a restart settles it once. */
+    readonly incidentId: string
+    readonly channel: GenerationLoopChannel
     readonly content: readonly ClineAssistantContent[]
 }
 
