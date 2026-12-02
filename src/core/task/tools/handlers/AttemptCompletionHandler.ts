@@ -198,12 +198,24 @@ export class AttemptCompletionHandler implements IToolHandler, IPartialBlockHand
         const clineMessages = config.messageState.clineMessages
         const completionIndex =
             completionMessageTs === undefined
-                ? findLastIndex(clineMessages, (message) => message.say === "completion_result")
+                ? findLastIndex(
+                      clineMessages,
+                      (message) => message.say === "completion_result" || message.ask === "completion_result",
+                  )
                 : clineMessages.findIndex((message) => message.ts === completionMessageTs)
         if (completionIndex === -1 || clineMessages[completionIndex]?.completionHasChanges === true) {
             return
         }
-        await config.messageState.updateClineMessage(completionIndex, { completionHasChanges: true })
+        const targetTs = clineMessages[completionIndex].ts
+        await config.callbacks.updateClineMessage(completionIndex, { completionHasChanges: true })
+        const updatedMessages = config.messageState.clineMessages
+        const flushIndex =
+            updatedMessages[completionIndex]?.ts === targetTs
+                ? completionIndex
+                : updatedMessages.findIndex((message) => message.ts === targetTs)
+        if (flushIndex !== -1) {
+            await config.messageState.flushMessageUpdate?.(flushIndex)
+        }
     }
 
     /** Consume completion feedback without replaying the completion commit. */

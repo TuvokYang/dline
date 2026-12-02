@@ -15,14 +15,42 @@ const COMPLETION_TS = 123
  * result text. The rewrite is what previously destroyed any marker appended to
  * the text, so the fixture reproduces it.
  */
-function createConfig(options: { hasNewChanges: boolean; rewriteAsAsk?: boolean }): {
+function createConfig(options: {
+    hasNewChanges: boolean
+    rewriteAsAsk?: boolean
+    sayTs?: number | undefined
+    complete?: TaskConfig["interactions"]["complete"]
+}): {
     config: TaskConfig
     messages: UiMessage[]
+    published: UiMessage[]
 } {
     const messages: UiMessage[] = []
-    const updateClineMessage = vi.fn(async (index: number, updates: Partial<UiMessage>) => {
+    const published: UiMessage[] = []
+    const flushMessageUpdate = vi.fn(async () => undefined)
+    const stateUpdateClineMessage = vi.fn(async (index: number, updates: Partial<UiMessage>) => {
         messages[index] = { ...messages[index], ...updates }
     })
+    const callbackUpdateClineMessage = vi.fn(async (index: number, updates: Partial<UiMessage>) => {
+        messages[index] = { ...messages[index], ...updates }
+        published.push(messages[index])
+    })
+    const defaultComplete: TaskConfig["interactions"]["complete"] = async () => {
+        if (options.rewriteAsAsk !== false) {
+            const index = messages.findIndex((message) => message.ts === COMPLETION_TS)
+            if (index !== -1) {
+                // Mirrors MessageChannel.presentAsk: same ts, original result text.
+                messages[index] = {
+                    ...messages[index],
+                    type: "ask",
+                    say: undefined,
+                    ask: "completion_result",
+                    text: "done",
+                }
+            }
+        }
+        return { actionId: "start_new_task" as const, draft: { text: "", images: [], files: [] } }
+    }
     const config = {
         taskId: "task-1",
         ulid: "ulid-1",
@@ -31,29 +59,15 @@ function createConfig(options: { hasNewChanges: boolean; rewriteAsAsk?: boolean 
         doubleCheckCompletionEnabled: false,
         taskState: new DefaultToolHandlerState(),
         interactions: {
-            complete: vi.fn(async () => {
-                if (options.rewriteAsAsk !== false) {
-                    const index = messages.findIndex((message) => message.ts === COMPLETION_TS)
-                    if (index !== -1) {
-                        // Mirrors MessageChannel.presentAsk: same ts, original result text.
-                        messages[index] = {
-                            ...messages[index],
-                            type: "ask",
-                            say: undefined,
-                            ask: "completion_result",
-                            text: "done",
-                        }
-                    }
-                }
-                return { actionId: "start_new_task" as const, draft: { text: "", images: [], files: [] } }
-            }),
+            complete: vi.fn(options.complete ?? defaultComplete),
             say: vi.fn(async () => undefined),
         },
         messageState: {
             get clineMessages() {
                 return messages
             },
-            updateClineMessage,
+            updateClineMessage: stateUpdateClineMessage,
+            flushMessageUpdate,
         } as unknown as TaskConfig["messageState"],
         api: {
             getModel: () => ({ id: "test-model", info: { supportsImages: false } }),
@@ -69,15 +83,16 @@ function createConfig(options: { hasNewChanges: boolean; rewriteAsAsk?: boolean 
         callbacks: {
             say: vi.fn(async (type: string, text?: string) => {
                 messages.push({ ts: COMPLETION_TS, type: "say", say: type, text } as UiMessage)
-                return COMPLETION_TS
+                return "sayTs" in options ? options.sayTs : COMPLETION_TS
             }),
             saveCheckpoint: vi.fn().mockResolvedValue(undefined),
             doesLatestTaskCompletionHaveNewChanges: vi.fn().mockResolvedValue(options.hasNewChanges),
             updateFCListFromToolResponse: vi.fn().mockResolvedValue(undefined),
             runUserPromptSubmitHook: vi.fn().mockResolvedValue({}),
+            updateClineMessage: callbackUpdateClineMessage,
         } as unknown as TaskConfig["callbacks"],
     } as unknown as TaskConfig
-    return { config, messages }
+    return { config, messages, published }
 }
 
 /**
@@ -97,8 +112,8 @@ function createBlock(): ToolUse {
 }
 
 describe("AttemptCompletionHandler workspace change verdict", () => {
-    it("records the verdict so it survives the ask rewrite of the same row", async () => {
-        const { config, messages } = createConfig({ hasNewChanges: true })
+    it("records, publishes, and flushes the verdict so it survives the ask rewrite of the same row", async () => {
+        const { config, messages, published } = createConfig({ hasNewChanges: true })
 
         await new AttemptCompletionHandler().execute(config, createBlock())
 
@@ -109,6 +124,63 @@ describe("AttemptCompletionHandler workspace change verdict", () => {
         expect(completionRow?.text).toBe("done")
         // The dialog may have rewritten the row already, so it is named by its ts, not its `say`.
         expect(config.callbacks.doesLatestTaskCompletionHaveNewChanges).toHaveBeenCalledWith(COMPLETION_TS)
+        expect(config.callbacks.updateClineMessage).toHaveBeenCalledWith(0, { completionHasChanges: true })
+        expect(config.messageState.flushMessageUpdate).toHaveBeenCalledWith(0)
+        expect(config.messageState.updateClineMessage).not.toHaveBeenCalled()
+        expect(published).toEqual([expect.objectContaining({ ts: COMPLETION_TS, completionHasChanges: true })])
+    })
+
+    it("publishes and flushes completionHasChanges before the user submits feedback", async () => {
+        let resolveDialog:
+            | ((outcome: { actionId: "start_new_task"; draft: { text: string; images: string[]; files: string[] } }) => void)
+            | undefined
+        const { config, messages, published } = createConfig({
+            hasNewChanges: true,
+            complete: () => {
+                const index = messages.findIndex((message) => message.ts === COMPLETION_TS)
+                if (index !== -1) {
+                    messages[index] = {
+                        ...messages[index],
+                        type: "ask",
+                        say: undefined,
+                        ask: "completion_result",
+                        text: "done",
+                        partial: false,
+                    }
+                }
+                return new Promise((resolve) => {
+                    resolveDialog = resolve
+                })
+            },
+        })
+
+        const execution = new AttemptCompletionHandler().execute(config, createBlock())
+        await vi.waitFor(() =>
+            expect(published).toEqual([
+                expect.objectContaining({
+                    ts: COMPLETION_TS,
+                    type: "ask",
+                    ask: "completion_result",
+                    completionHasChanges: true,
+                }),
+            ]),
+        )
+        expect(config.messageState.flushMessageUpdate).toHaveBeenCalledWith(0)
+
+        resolveDialog?.({ actionId: "start_new_task", draft: { text: "", images: [], files: [] } })
+        await execution
+    })
+
+    it("falls back to ask completion_result rows when completionMessageTs is absent", async () => {
+        const { config, messages, published } = createConfig({ hasNewChanges: true, sayTs: undefined })
+
+        await new AttemptCompletionHandler().execute(config, createBlock())
+
+        expect(config.callbacks.doesLatestTaskCompletionHaveNewChanges).toHaveBeenCalledWith(undefined)
+        expect(messages[0]).toMatchObject({ type: "ask", ask: "completion_result", completionHasChanges: true })
+        expect(published).toEqual([
+            expect.objectContaining({ type: "ask", ask: "completion_result", completionHasChanges: true }),
+        ])
     })
 
     it("leaves the verdict unset when the completion produced no workspace changes", async () => {
@@ -118,5 +190,6 @@ describe("AttemptCompletionHandler workspace change verdict", () => {
 
         const completionRow = messages.find((message) => message.ts === COMPLETION_TS)
         expect(completionRow?.completionHasChanges).toBeUndefined()
+        expect(config.callbacks.updateClineMessage).not.toHaveBeenCalled()
     })
 })

@@ -36,7 +36,7 @@ function executingCompletionTurn(blockId = DLINE_TID): TaskState {
 }
 
 /** An owner bound to a session whose runtime applies events through the real kernel. */
-function createKernelBackedOwner(initial: TaskState) {
+function createKernelBackedOwner(initial: TaskState, clineMessages: Array<{ ts: number; [key: string]: unknown }> = []) {
     let state = initial
     const submitted: string[] = []
     const apply = (event: TaskEvent) => {
@@ -55,10 +55,21 @@ function createKernelBackedOwner(initial: TaskState) {
             },
         },
     } as unknown as ActiveTaskSession
-    const owner = new TaskInteractionOwner(
-        { clineMessages: [] } as unknown as MessageStateHandler,
-        { put: vi.fn(async () => "sha256:presentation"), read: vi.fn() } as unknown as TaskPayloadStore,
-    )
+    const messages = {
+        clineMessages,
+        finalizeClineMessage: vi.fn(async () => undefined),
+        addToClineMessages: vi.fn(async () => undefined),
+        flushUiMessages: vi.fn(async () => undefined),
+    } as unknown as MessageStateHandler
+    const payloads = new Map<string, string>()
+    const owner = new TaskInteractionOwner(messages, {
+        put: vi.fn(async (value: string) => {
+            const key = "sha256:presentation"
+            payloads.set(key, value)
+            return key
+        }),
+        read: vi.fn(async (key: string) => payloads.get(key) ?? ""),
+    } as unknown as TaskPayloadStore)
     owner.bind(session)
     const terminate = () => {
         apply({ type: "user.terminate", generation: state.generation, haltId: "close-1" })
@@ -66,7 +77,7 @@ function createKernelBackedOwner(initial: TaskState) {
         for (const participantId of pending)
             apply({ type: "halt.halted", generation: state.generation, haltId: "close-1", participantId })
     }
-    return { owner, submitted, terminate, state: () => state }
+    return { owner, submitted, terminate, state: () => state, messages }
 }
 
 /** The request AttemptCompletionHandler builds from the tool call. */
@@ -109,5 +120,31 @@ describe("TaskInteractionOwner.stageCompletion", () => {
 
         expect(harness.submitted).toEqual([])
         expect(harness.state().dialog.primary).toBeUndefined()
+    })
+
+    it("preserves recorded fields when anchoring a staged completion onto an existing completion row", async () => {
+        const harness = createKernelBackedOwner(executingCompletionTurn(), [
+            {
+                ts: 123,
+                type: "say",
+                say: "completion_result",
+                text: "E2E_MULTI_WINDOW_PANEL_READY",
+                completionHasChanges: true,
+            },
+        ])
+
+        await harness.owner.stageCompletion(completionRequest(DLINE_TID))
+        harness.terminate()
+        await harness.owner.anchorStagedCompletion()
+
+        expect(harness.messages.finalizeClineMessage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                ts: 123,
+                type: "ask",
+                ask: "completion_result",
+                interactionId: DLINE_TID,
+            }),
+            { keepRecordedFields: true },
+        )
     })
 })

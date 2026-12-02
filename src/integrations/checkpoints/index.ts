@@ -55,7 +55,7 @@ import {
     resolveChatRestoreBoundary,
 } from "./chat-restore-boundary"
 import { decodeCheckpointWorkspaceRef, encodeCheckpointWorkspaceRef } from "./checkpoint-references"
-import { resolveCompletionDiffBaseReferences } from "./completion-diff"
+import { isCompletionMessage, resolveCompletionDiffBaseReferences } from "./completion-diff"
 import { CHECKPOINT_TRACKER_ATTEMPT_TIMEOUT_MS } from "./initializer"
 import type { CanonicalCheckpointPort, ConversationRewindPort, ICheckpointManager } from "./types"
 import { WorkspaceChangeFeed } from "./WorkspaceChangeFeed"
@@ -684,7 +684,7 @@ export class TaskCheckpointManager implements ICheckpointManager {
                 const messages = currentMessages()
                 const index =
                     completionMessageTs === undefined
-                        ? findLastIndex(messages, (message) => message.say === "completion_result")
+                        ? findLastIndex(messages, isCompletionMessage)
                         : messages.findIndex((message) => message.ts === completionMessageTs)
                 return index === -1 ? undefined : index
             }
@@ -694,7 +694,7 @@ export class TaskCheckpointManager implements ICheckpointManager {
             const initialMessages = currentMessages()
             const lastCompletionResultMessage =
                 completionMessageTs === undefined
-                    ? findLast(initialMessages.slice(-3), (m) => m.say === "completion_result")
+                    ? findLast(initialMessages.slice(-3), isCompletionMessage)
                     : initialMessages.find((m) => m.ts === completionMessageTs)
             const existingReferences = lastCompletionResultMessage && readCheckpointReferenceSet(lastCompletionResultMessage)
             if (existingReferences && hasFileCheckpoint(existingReferences)) {
@@ -1238,7 +1238,7 @@ export class TaskCheckpointManager implements ICheckpointManager {
             const clineMessages = this.services.messageStateHandler.clineMessages
             const messageIndex =
                 completionMessageTs === undefined
-                    ? findLastIndex(clineMessages, (m) => m.say === "completion_result")
+                    ? findLastIndex(clineMessages, isCompletionMessage)
                     : clineMessages.findIndex((m) => m.ts === completionMessageTs)
             const message = clineMessages[messageIndex]
             if (!message) {

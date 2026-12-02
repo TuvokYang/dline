@@ -49,4 +49,15 @@ describe("TaskCheckpointManager completion change verdict", () => {
         await expect(manager.doesLatestTaskCompletionHaveNewChanges()).resolves.toBe(true)
         expect(tracker.getTaskDiffCount).toHaveBeenCalledWith("task-start", "current")
     })
+
+    it("finds the latest completion row after ask rewrite when completionMessageTs is undefined", async () => {
+        const messages: UiMessage[] = [
+            { ts: 1, type: "say", say: "checkpoint_created", lastCheckpointHash: ["task-start"] },
+            { ts: 2, type: "ask", ask: "completion_result", lastCheckpointHash: ["current"] },
+        ]
+        const { manager, tracker } = createManager(messages, 1)
+
+        await expect(manager.doesLatestTaskCompletionHaveNewChanges()).resolves.toBe(true)
+        expect(tracker.getTaskDiffCount).toHaveBeenCalledWith("task-start", "current")
+    })
 })

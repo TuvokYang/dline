@@ -203,8 +203,16 @@ export class ControllerTaskCallbacksOwner {
      * as a failure, because the change is already durable.
      */
     private async updateClineMessage(index: number, updates: Partial<UiMessage>): Promise<void> {
+        const targetTs = this.options.messages.clineMessages[index]?.ts
         await this.options.messages.updateClineMessage(index, updates)
-        const row = this.options.messages.clineMessages[index]
+        const currentMessages = this.options.messages.clineMessages
+        const indexedRow = currentMessages[index]
+        const row =
+            targetTs === undefined
+                ? indexedRow
+                : indexedRow?.ts === targetTs
+                  ? indexedRow
+                  : currentMessages.find((message) => message.ts === targetTs)
         if (!row) return
         await this.publishRow(row, `patched row ${index}`)
     }

@@ -200,6 +200,7 @@ export class TaskInteractionOwner implements TaskInteractionPorts, CanonicalQueu
             const anchorTs = envelope.existingTs ?? this.nextRowTs()
             await this.presentAnchor(
                 createCanonicalAskRow(getInteraction("completion").taskAsk, envelope.body, anchorTs, primary.interactionId),
+                { keepRecordedFields: true },
             )
         } catch (error) {
             Logger.warn(

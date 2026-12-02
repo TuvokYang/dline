@@ -42,6 +42,7 @@ function createConfig(
         messageState: {
             clineMessages,
             updateClineMessage: vi.fn().mockResolvedValue(undefined),
+            flushMessageUpdate: vi.fn().mockResolvedValue(undefined),
         } as unknown as TaskConfig["messageState"],
         api: {
             getModel: () => ({ id: "test-model", info: { supportsImages: false } }),
@@ -72,6 +73,7 @@ function createConfig(
             doesLatestTaskCompletionHaveNewChanges: vi.fn().mockResolvedValue(false),
             updateFCListFromToolResponse: vi.fn().mockResolvedValue(undefined),
             runUserPromptSubmitHook: vi.fn().mockResolvedValue({}),
+            updateClineMessage: vi.fn().mockResolvedValue(undefined),
         } as unknown as TaskConfig["callbacks"],
     } as unknown as TaskConfig
 }
