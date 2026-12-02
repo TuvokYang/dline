@@ -18,10 +18,10 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
 
 ## Unreleased
 
-- **Antigravity (ACP) provider**: Run via local `agy` CLI with local sign-in in standard or approval-gated subagent mode.
-- **Remote model repetition mitigation**: Cut off remote models stuck in repetition loops so tasks resume instead of stalling.
-- **Runtime architecture**: Cache rules, deduplicate state broadcasts, bound hidden buffers, and isolate telemetry channels.
-- **Task steering and restore**: Follow-ups keep unfinished steps in order, and restored checkpoints stay paused to resume.
+- **Antigravity provider**: Use local `agy` CLI with local sign-in, standard or subagent mode, and quota tracking.
+- **Repetition loop recovery**: Stop models stuck in repetitive replies or reasoning and resume the task automatically.
+- **Workspace-wide UsageBar**: Show account quotas in RECENT and narrow sidebars via one shared workspace service.
+- **Steering and restore**: Follow-ups keep steps in order, checkpoints restore paused, and summaries scroll as Markdown.
 
 ## 0.14.4
 
