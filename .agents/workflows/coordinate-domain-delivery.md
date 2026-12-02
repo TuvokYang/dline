@@ -61,16 +61,16 @@ Cite the durable `--run <id>` in `$BUS verdict --to <ch> --item <id> --rev <rev>
 
 ## 5. Stay reachable without ending turns
 
-Start the resident listener once via `execute_command` with **`background: true` and `timeout: 0`** (without `timeout: 0`, Dline's default command timeout kills the daemon), record `function_id`, and prove it is alive with `$BUS presence`. Use synchronous `$BUS wait` (`execute_command` with **`background: false`, `synchronous: true`, `timeout` >= `--timeout` + 60**) only when nothing can advance before a reply arrives. Do not run multiple `execute_command` calls in parallel (they share `LANE_FOREGROUND_TERMINAL`).
+Start each resident listener through `execute_command` with `background: true` and `timeout: 0`. Record its `function_id` and check `$BUS presence`. Read `$BUS current` between work steps. When progress depends on a reply, call `$BUS wait` in the foreground with `background: false`, `synchronous: true` and `timeout: 0`.
 
 ```bash
 $DAEMON --as coordinator --interval 1000
 $BUS presence --as coordinator
 $BUS current --as coordinator
-$BUS wait --as coordinator --after <seq> --reason "waiting for P01 evidence on P01-14" --for ack,question,evidence,notstarted --timeout 240 --heartbeat 15
+$BUS wait --as coordinator --reason "waiting for domain requests and evidence"
 ```
 
-Check `$BUS waiting` to spot roles blocked on your reply, and use `$BUS unwait --as coordinator --to <ch> --reason "..."` when ending a peer's wait from outside.
+Check `$BUS waiting --pending` for outstanding dependencies. Reply to the original request sequence with the matching information, engineering authorization or review decision and its reason. Use `unwait` to cancel a wait explicitly.
 
 ## 6. Enforce `[TURN-END]` and Dline continuous-execution rules
 

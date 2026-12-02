@@ -22,25 +22,12 @@ import { existsSync } from "node:fs"
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
 
+import { GROUP_PREFIX, readAfter, readChannel } from "./bus-channel.mjs"
+import { COORDINATOR, deliveryKinds, tickWait } from "./bus-protocol.mjs"
+
 const DEFAULT_INTERVAL = 1_000
 const MIN_INTERVAL = 100
 const EXIT_USAGE = 2
-const COORDINATOR = "coordinator"
-const RELEVANT_KINDS = new Set([
-    "assign",
-    "revise",
-    "ack",
-    "question",
-    "answer",
-    "evidence",
-    "verdict",
-    "release",
-    "dismiss",
-    "notstarted",
-    "violation",
-    "progress",
-])
-
 class UsageError extends Error {}
 
 function parseArguments(argv) {
@@ -79,24 +66,6 @@ function sleep(ms) {
     return new Promise((done) => setTimeout(done, ms))
 }
 
-/** Read one channel, ignoring a torn trailing line so a concurrent write cannot break the loop. */
-async function readMessages(path) {
-    if (!existsSync(path)) return []
-    const text = await readFile(path, "utf8")
-    const lines = text.split(/\r?\n/)
-    const messages = []
-    for (const line of lines) {
-        if (line.trim() === "") continue
-        try {
-            messages.push(JSON.parse(line))
-        } catch {
-            // A partially written last line is normal while a writer appends; skip it and
-            // pick it up on the next pass rather than treating the channel as corrupt.
-        }
-    }
-    return messages.sort((left, right) => left.seq - right.seq)
-}
-
 async function listChannels(busDir) {
     if (!existsSync(busDir)) return []
     const entries = await readdir(busDir, { withFileTypes: true })
@@ -113,7 +82,6 @@ async function listChannels(busDir) {
  * channel, because a domain's message is addressed to `coordinator` while it lives
  * in that domain's file.
  */
-const GROUP_PREFIX = "group:"
 
 /** Group files, kept apart from domain channels so a role listing stays readable. */
 async function listGroups(busDir) {
@@ -123,11 +91,6 @@ async function listGroups(busDir) {
     return entries
         .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"))
         .map((entry) => `${GROUP_PREFIX}${entry.name.slice(0, -".jsonl".length)}`)
-}
-
-function pathFor(busDir, name) {
-    const group = name.startsWith(GROUP_PREFIX) ? name.slice(GROUP_PREFIX.length) : null
-    return group === null ? join(busDir, `${name}.jsonl`) : join(busDir, "groups", `${group}.jsonl`)
 }
 
 /**
@@ -178,6 +141,7 @@ function renderBlock(message) {
     // file whichever of the two wrote it.
     const lines = [head, "", `at ${message.at ?? "-"}`]
     if (message.channel) lines.push(`channel ${message.channel}`)
+    if (message.replyTo) lines.push(`reply-to ${message.replyTo}`)
     if (Array.isArray(message.refs) && message.refs.length > 0) lines.push(`refs ${message.refs.join(", ")}`)
     if (message.run) lines.push(`run ${message.run}`)
     lines.push("")
@@ -213,6 +177,7 @@ function readBlocks(text) {
         for (const line of rest.slice(metaStart, bodyAt)) {
             if (line.startsWith("at ")) message.at = line.slice(3)
             if (line.startsWith("channel ")) message.channel = line.slice(8)
+            if (line.startsWith("reply-to ")) message.replyTo = Number(line.slice(9))
             if (line.startsWith("run ")) message.run = line.slice(4)
             if (line.startsWith("refs "))
                 message.refs = line
@@ -330,32 +295,6 @@ async function main(argv) {
         }
     }
 
-    // A start position has to be taken from what exists *now*, and only now. A channel
-    // that appears later was created after this listener joined, so everything in it is
-    // new to this role and it must be read from the beginning. Deciding that per pass
-    // instead made a freshly created group channel look like history and swallow its
-    // first messages — the exact reason a broadcast reached nobody.
-    /** Channels this listener saw at start; anything else was created while it ran. */
-    const startedWith = new Set()
-    for (const channel of await channelsFor(busDir, role)) {
-        startedWith.add(channel)
-        const messages = await readMessages(pathFor(busDir, channel))
-        const head = messages.at(-1)?.seq ?? 0
-        const since = cursors[channel]
-        // Archiving rewrites a channel, so `seq` can restart below its stored cursor: the
-        // renumbered messages would then look already emitted. A cursor past that
-        // channel's head therefore starts that channel from the beginning again.
-        if (since !== undefined && head > 0 && head < since) {
-            console.error(
-                `daemon: ${role}: cursor ${String(since)} is past ${channel} head ${String(head)} (archived channel); replaying ${channel} from the start`,
-            )
-            delete cursors[channel]
-            continue
-        }
-        if (since === undefined) cursors[channel] = head
-    }
-    await writeAtomic(cursorPath, `${JSON.stringify(cursors)}\n`)
-
     /** Every `channel#seq` already written, so a restart replay cannot duplicate a line. */
     const rendered = await renderedKeys(currentPath, historyPath)
     const startedAt = Date.now()
@@ -399,25 +338,14 @@ async function main(argv) {
         let emittedThisPass = 0
         let initialised = false
         for (const channel of channels) {
-            const messages = await readMessages(pathFor(busDir, channel))
-            /** @type {number | undefined} */
-            let cursor = cursors[channel]
-            // A channel that was already there when this listener started begins at its
-            // head: a listener that joins a batch must not replay a conversation it was
-            // not part of. A channel created *after* the start is different — everything
-            // in it is new to this role, so it begins at zero. Treating the two alike
-            // made a group channel created later swallow its first messages, which is
-            // exactly how a broadcast reached nobody.
-            if (cursor === undefined) {
-                cursor = startedWith.has(channel) ? (messages.at(-1)?.seq ?? 0) : 0
-                cursors[channel] = cursor
-                initialised = true
-            }
+            let live = await readChannel(busDir, channel)
+            if (channel === role && (await tickWait(busDir, role, live.messages))) live = await readChannel(busDir, channel)
+            let cursor = cursors[channel] ?? 0
+            const messages = await readAfter(busDir, channel, cursor, live)
             for (const message of messages) {
-                if (message.seq <= cursor) continue
                 // Whatever this role does not care about is still passed over, otherwise
                 // every pass rescans the whole file.
-                if (!RELEVANT_KINDS.has(message.kind)) {
+                if (!deliveryKinds.has(message.kind)) {
                     cursor = message.seq
                     continue
                 }
@@ -437,6 +365,7 @@ async function main(argv) {
                 }
                 cursor = message.seq
             }
+            if (cursors[channel] !== cursor) initialised = true
             cursors[channel] = cursor
         }
 

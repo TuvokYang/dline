@@ -197,19 +197,19 @@ Two mechanisms, two different jobs. Picking the wrong one loses either your turn
 
 | Need | Command | Cost / `execute_command` flags |
 |---|---|---|
-| Nothing to do until a domain answers | `$BUS wait --as coordinator --after <seq> --reason "<what you are blocked on>" --timeout 240` | Foreground (`background: false`, `synchronous: true`, `timeout >= --timeout + 60`); blocks one turn-safe call. |
+| Receive the next domain message | `$BUS wait --as coordinator --reason "await domain replies"` | Foreground with `background: false`, `synchronous: true`, `timeout: 0`. Each domain has its own cursor. |
 | Reviewing, re-running checks, or preparing the next assignment while domains work | `bus-daemon.mjs --bus <bus> --as coordinator` | Background (`background: true`, `timeout: 0`); appends to a file; the turn stays free. |
 
 ```bash
-$BUS wait --as coordinator --after <seq> --reason "<what you are blocked on>" \
-  --for ack,question,evidence --timeout 240 --heartbeat 15
+$BUS wait --as coordinator --reason "await domain replies"
+$BUS deny-work --to P01 --item P01-14 --rev 2 --reply-to <request-seq> --body "The adapter is outside this assignment."
 ```
 
 `--reason` is required and a blank one is refused. A wait is a claim on somebody else's attention: `waiting since 6m`
 tells a peer nothing it can act on, while `needs P03's verdict on P03-18` tells the coordinator exactly what to answer.
 `bus waiting` prints that reason under each blocked role.
 
-Run `wait` with `background: false`, `synchronous: true`, and `timeout` at least `--timeout + 60` seconds; backgrounding it or omitting `synchronous: true` breaks the blocking wait (backgrounding / 10s handoff drops control back to the model, tempting a premature `[TURN-END]`). Exit 0 prints the message that woke you, 3 means nothing arrived and the turn is still alive — advance other work and wait again. The wait is one tool call, so a `[TURN-END]` tool cannot slip in while you wait, and the wait itself adds nothing to the conversation.
+Answer `question` with `answer`, `request-authorization` with `allow-work` or `deny-work`, and `request-review` with `accept-review` or `request-changes`. Include the original item, revision, request sequence (`--reply-to`) and an actionable reply body. These decisions apply within the user's existing authorization. Escalate scope changes through the user interaction. Send the decision through a foreground or background command and check the committed sequence number.
 
 Between waits you usually have real work: reviewing a receipt, re-running a decisive check, preparing the next assignment. Do not burn that time in `wait`. Start the daemon once and read the stream between steps:
 
@@ -258,8 +258,7 @@ with you: you decide what the batch needs to know, and the group channel is the 
 $BUS waiting   # role, how long it has been blocked, what it waits for
 ```
 
-While a domain sits in `bus wait`, its listener writes `stream/<role>.waiting.json` and removes it on exit, and a coordinator
-`bus wait` returns immediately when a peer enters one, printing `peer <role> entered a wait`. Treat that as the moment to answer.
+A domain entering `wait` posts its reason to its channel. Read outstanding waits with `$BUS waiting --pending`, including after a restart. The resident listener records a reminder for the waiting domain every ten minutes. `current` brings the body into an active model turn. A parked TURN-END interaction requires host or user resumption.
 
 Only the coordinator may end another role's wait:
 
@@ -268,10 +267,7 @@ $BUS unwait --as coordinator --to P03 --reason "I am answering P03-18 myself; st
 $BUS unwait --as P05 --reason "my own wait no longer applies"   # a domain may end only its own
 ```
 
-A domain that tries `--to` another role is refused with exit 2. Releasing a peer's wait would take away the message it
-waits for, so that right belongs to the one party that can decide the answer is not coming. The release is delivered as
-an `answer` on the target's channel, so the blocked process wakes with exit 0 and reads why instead of sitting out its
-timeout; the marker is removed either way.
+`unwait` records a cancellation with its reason. The domain receives exit 6 and can act on the new direction. The original engineering decision still needs the appropriate typed reply.
 Polling a channel until your own timeout is the wrong substitute: it cannot distinguish "still thinking" from "blocked on a reply",
 and it is how a blocked domain went unnoticed while the coordinator waited on a silent channel.
 

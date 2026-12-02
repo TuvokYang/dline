@@ -33,18 +33,45 @@
 
 import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
-import { appendFile, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import {
+    archivePath,
+    ConflictError,
+    channelPath,
+    GROUP_PREFIX,
+    groupName,
+    readAfter,
+    readArchive,
+    readChannel,
+    UsageError,
+    updateChannel,
+    withLock,
+} from "./bus-channel.mjs"
+import {
+    activeWait,
+    beginWait,
+    COORDINATOR,
+    coordinatorKinds,
+    deliveryKinds,
+    domainKinds,
+    matchesWait,
+    pendingRequests,
+    postKinds,
+    replies,
+    requests,
+    validateDecision,
+} from "./bus-protocol.mjs"
 
 const EXIT_OK = 0
 const EXIT_USAGE = 2
 const EXIT_TIMEOUT = 3
 const EXIT_REFUSED = 4
 const EXIT_GATE = 5
+const EXIT_CANCELLED = 6
 
-const COORDINATOR = "coordinator"
 const MAX_WAIT_SECONDS = 300
 const MAX_LINE_CHARS = 200
 const MAX_LINES = 400
@@ -69,7 +96,6 @@ const RECENT_MESSAGES = 8
  * archive is where a long conversation stays available in full.
  */
 const CURRENT_MESSAGES = 8
-const LOCK_STALE_MS = 60_000
 const COORD_SECTION = "## 当前协调"
 const REPLY_SECTION = "## 领域回复"
 
@@ -86,6 +112,16 @@ const CATEGORY_OF_KIND = {
     ack: "communication",
     question: "communication",
     answer: "communication",
+    "request-authorization": "communication",
+    "allow-work": "communication",
+    "deny-work": "communication",
+    "request-review": "review",
+    "accept-review": "review",
+    "request-changes": "review",
+    waiting: "communication",
+    reminder: "communication",
+    unwait: "communication",
+    "wait-ended": "communication",
     progress: "communication",
     revise: "correction",
     violation: "correction",
@@ -103,13 +139,6 @@ const CATEGORY_TITLES = {
     review: "审查",
 }
 
-/** Kinds the coordinator alone may send; every other kind comes from a domain. */
-const COORDINATOR_KINDS = new Set(["assign", "revise", "answer", "verdict", "release", "dismiss", "violation"])
-const DOMAIN_KINDS = new Set(["ack", "question", "evidence", "notstarted"])
-/** A progress note is a broadcast: every peer reads it, nobody owes a reply. */
-const BROADCAST_KINDS = new Set(["progress"])
-const ALL_KINDS = new Set([...COORDINATOR_KINDS, ...DOMAIN_KINDS, ...BROADCAST_KINDS])
-
 /**
  * The protocol verb a participant actually types, resolved here and nowhere
  * else. A skill that says `bus evidence` and a `post --kind evidence` therefore
@@ -120,6 +149,7 @@ const NAMED_KINDS = {
     revise: "revise",
     ack: "ack",
     ask: "question",
+    ...Object.fromEntries([...requests, ...replies.keys()].map((kind) => [kind, kind])),
     answer: "answer",
     evidence: "evidence",
     dismiss: "dismiss",
@@ -218,32 +248,6 @@ function splitList(value) {
         .filter(Boolean)
 }
 
-class UsageError extends Error {}
-class ConflictError extends Error {}
-
-/* ------------------------------------------------------------------ */
-/* channel storage                                                      */
-/* ------------------------------------------------------------------ */
-
-const GROUP_PREFIX = "group:"
-
-/** A group channel addresses every participant, not one domain. */
-function groupName(target) {
-    return typeof target === "string" && target.startsWith(GROUP_PREFIX) ? target.slice(GROUP_PREFIX.length) : null
-}
-
-/**
- * Channels are per-domain and live directly in the bus directory; groups live in
- * `groups/` so `status --all` and `may-finish` keep listing only real domains.
- * A group name is never a channel name, so one file path cannot mean two things.
- */
-function channelPath(busDir, channel) {
-    const group = groupName(channel)
-    const name = group ?? channel
-    if (!/^[A-Za-z0-9._-]+$/.test(name)) throw new UsageError(`invalid channel or group name: ${name}`)
-    return group === null ? join(busDir, `${name}.jsonl`) : join(busDir, "groups", `${name}.jsonl`)
-}
-
 function isGroup(channel) {
     return groupName(channel) !== null
 }
@@ -253,71 +257,8 @@ function coordinationPath(busDir, channel) {
 }
 
 /**
- * Machine archive of evicted records, kept apart from the readable history.
- *
- * `archive/COORD-<ch>-history.md` holds prose sections moved out of the
- * coordination file by `archive-sections.mjs`; this one holds the raw JSON
- * records `render` evicts. One path cannot serve both, because each writer would
- * read the other's bytes as corruption.
+ * Domain channels exclude group and command journals.
  */
-function archivePath(busDir, channel) {
-    return join(dirname(busDir), "archive", "bus", `${channel}.jsonl`)
-}
-
-/**
- * Read a channel, ignoring a trailing line that is still being written.
- * Archive cursors travel in the same file so eviction and the cursor cannot
- * drift apart across a crash.
- */
-async function readChannel(busDir, channel) {
-    const path = channelPath(busDir, channel)
-    if (!existsSync(path)) return { messages: [], archivedThrough: 0 }
-    const text = await readFile(path, "utf8")
-    const messages = []
-    let archivedThrough = 0
-    const lines = text.split("\n")
-    for (const [index, line] of lines.entries()) {
-        if (line.trim() === "") continue
-        let record
-        try {
-            record = JSON.parse(line)
-        } catch {
-            if (index === lines.length - 1) break
-            throw new ConflictError(`corrupt channel line ${String(index + 1)} in ${basename(path)}`)
-        }
-        if (record.meta === "archive-cursor") {
-            archivedThrough = Math.max(archivedThrough, Number(record.through) || 0)
-            continue
-        }
-        messages.push(record)
-    }
-    return { messages, archivedThrough }
-}
-
-/**
- * Read the archived prefix back as messages.
- *
- * The archive keeps the original records verbatim, so a per-domain record can be
- * rebuilt from it after eviction. Reading it here is what keeps a rendered record
- * complete instead of starting at whatever the live channel still holds.
- */
-async function readArchive(busDir, channel) {
-    const path = archivePath(busDir, channel)
-    if (!existsSync(path)) return []
-    const text = await readFile(path, "utf8")
-    const messages = []
-    for (const line of text.split("\n")) {
-        const trimmed = line.trim()
-        if (trimmed === "" || trimmed.startsWith("<!--")) continue
-        try {
-            messages.push(JSON.parse(trimmed))
-        } catch {
-            throw new ConflictError(`corrupt archived line in ${basename(path)}`)
-        }
-    }
-    return messages
-}
-
 async function listChannels(busDir) {
     if (!existsSync(busDir)) return []
     const entries = await readdir(busDir, { withFileTypes: true })
@@ -339,38 +280,6 @@ async function listGroups(busDir) {
         .sort()
 }
 
-/** Serialize appends so two participants cannot interleave half a record. */
-async function withLock(busDir, task) {
-    await mkdir(busDir, { recursive: true })
-    const lockPath = join(busDir, ".lock")
-    const deadline = Date.now() + 15_000
-    for (;;) {
-        try {
-            const handle = await open(lockPath, "wx")
-            await handle.close()
-            break
-        } catch (error) {
-            if (error.code !== "EEXIST") throw error
-            if (existsSync(lockPath)) {
-                const text = await readFile(lockPath, "utf8").catch(() => "")
-                const stamp = Number(text.trim())
-                if (Number.isFinite(stamp) && stamp > 0 && Date.now() - stamp > LOCK_STALE_MS) {
-                    await rm(lockPath, { force: true })
-                    continue
-                }
-            }
-            if (Date.now() > deadline) throw new ConflictError(`lock is held: ${lockPath}`)
-            await sleep(20)
-        }
-    }
-    await writeFile(lockPath, String(Date.now()), "utf8").catch(() => undefined)
-    try {
-        return await task()
-    } finally {
-        await rm(lockPath, { force: true })
-    }
-}
-
 function toLine(record) {
     return `${JSON.stringify(record)}\n`
 }
@@ -388,20 +297,7 @@ function storageChannelOf(record) {
 }
 
 async function appendMessage(busDir, record) {
-    const channel = storageChannelOf(record)
-    let posted
-    await withLock(busDir, async () => {
-        const { messages } = await readChannel(busDir, channel)
-        const seq = (messages.at(-1)?.seq ?? 0) + 1
-        const message = { seq, ...record }
-        const path = channelPath(busDir, channel)
-        // A group file lives one directory down, so its first message has to create
-        // that directory; appending without it fails with ENOENT on every host.
-        await mkdir(dirname(path), { recursive: true })
-        await appendFile(path, toLine(message), "utf8")
-        posted = message
-    })
-    return posted
+    return updateChannel(busDir, storageChannelOf(record), () => record)
 }
 
 /** Replace a file through a sibling temp file so a partial write never lands. */
@@ -427,7 +323,7 @@ async function writeAtomic(target, content) {
 function foldChannel(messages) {
     const items = new Map()
     for (const message of messages) {
-        if (!message.item) continue
+        if (!message.item || requests.has(message.kind) || replies.has(message.kind)) continue
         const senderIsCoordinator = message.from === COORDINATOR
         const domainName = senderIsCoordinator ? message.to : message.from
         const coordinatorName = senderIsCoordinator ? message.from : message.to
@@ -516,6 +412,7 @@ function describeMessage(message) {
         `--- #${String(message.seq ?? "?")} ${message.kind} ${message.from} -> ${message.to ?? "-"}${revision}${verdict}`,
     ]
     if (message.at) lines.push(`at ${message.at}`)
+    if (message.replyTo) lines.push(`reply to #${message.replyTo}`)
     if (message.body) {
         lines.push("")
         lines.push(message.body)
@@ -777,10 +674,12 @@ function readBodyFile(path) {
 
 function buildMessage(flags) {
     const kind = requireFlag(flags, "kind")
-    if (!ALL_KINDS.has(kind)) throw new UsageError(`unknown kind ${kind}; expected one of ${[...ALL_KINDS].join(", ")}`)
+    if (!postKinds.has(kind)) throw new UsageError(`unknown post kind ${kind}; expected one of ${[...postKinds].join(", ")}`)
     const item = optionalFlag(flags, "item")
-    const fromCoordinator = COORDINATOR_KINDS.has(kind)
-    const broadcast = BROADCAST_KINDS.has(kind)
+    const fromCoordinator = coordinatorKinds.has(kind)
+    const broadcast = kind === "progress"
+    if (fromCoordinator && flags.as !== undefined && flags.as !== COORDINATOR)
+        throw new UsageError(`${kind} is sent by the coordinator`)
     let from
     let to
     if (fromCoordinator) {
@@ -824,6 +723,14 @@ function buildMessage(flags) {
     }
     if (item) record.item = item
     if (rev !== undefined) record.rev = rev
+    if (requests.has(kind) || replies.has(kind)) {
+        if (!item || rev === undefined) throw new UsageError(`${kind} needs --item and --rev`)
+    }
+    if (replies.has(kind) || (kind === "answer" && flags["reply-to"] !== undefined)) {
+        const replyTo = Number(requireFlag(flags, "reply-to"))
+        if (!Number.isSafeInteger(replyTo) || replyTo < 1) throw new UsageError("--reply-to must be a request sequence number")
+        record.replyTo = replyTo
+    } else if (flags["reply-to"] !== undefined) throw new UsageError(`${kind} does not decide a typed request`)
     if (kind === "verdict") record.ok = flags.accept === true
     if (kind === "verdict" && optionalFlag(flags, "reject")) record.class = optionalFlag(flags, "reject")
     const body = optionalFlag(flags, "body")
@@ -832,6 +739,8 @@ function buildMessage(flags) {
         throw new UsageError("--body and --body-file are one body; pass one of them")
     }
     const bodyText = bodyFile === undefined ? body : readBodyFile(bodyFile)
+    if ((requests.has(kind) || record.replyTo !== undefined) && !bodyText?.trim())
+        throw new UsageError(`${kind} needs a request, reply or decision reason in --body or --body-file`)
     if (bodyText) {
         // A command line is capped near 32k on Windows, so a long finding needs a
         // file. The stored body is exactly what the author wrote: folding newlines
@@ -853,17 +762,18 @@ function buildMessage(flags) {
 
 async function commandPost(busDir, flags) {
     const record = buildMessage(flags)
-    const { messages } = await readChannel(busDir, storageChannelOf(record))
-    if (record.item && typeof record.rev === "number") {
-        const current = foldChannel(messages).get(record.item)
-        if (current && record.rev < current.rev) {
-            throw new ConflictError(`item ${record.item} is at rev ${String(current.rev)}; --rev ${String(record.rev)} is stale`)
+    const message = await updateChannel(busDir, storageChannelOf(record), (messages) => {
+        validateDecision(record, messages)
+        if (record.replyTo !== undefined && !record.body?.trim()) throw new UsageError(`${record.kind} needs a reply body`)
+        if (record.item && typeof record.rev === "number") {
+            const current = foldChannel(messages).get(record.item)
+            if (current && record.rev < current.rev)
+                throw new ConflictError(`item ${record.item} is at rev ${current.rev}; --rev ${record.rev} is stale`)
+            if (record.kind === "release" && !current)
+                throw new ConflictError(`item ${record.item} was never assigned; nothing to release`)
         }
-        if (record.kind === "release" && current === undefined) {
-            throw new ConflictError(`item ${record.item} was never assigned; nothing to release`)
-        }
-    }
-    const message = await appendMessage(busDir, record)
+        return record
+    })
     // Echo what was actually written, not the flags that produced it: the record
     // carries the seq every later `--after` must use, and a caller who only sees
     // JSON has to parse it before replying to the same conversation.
@@ -956,6 +866,7 @@ function messageBlock(message) {
     const head = `## #${String(message.seq ?? "?")} ${message.kind} ${message.from} -> ${message.to ?? "-"}${revision}${verdict}`
     const lines = [head, "", `at ${message.at ?? "-"}`]
     if (message.channel) lines.push(`channel ${message.channel}`)
+    if (message.replyTo) lines.push(`reply-to ${message.replyTo}`)
     if (Array.isArray(message.refs) && message.refs.length > 0) lines.push(`refs ${message.refs.join(", ")}`)
     if (message.run) lines.push(`run ${message.run}`)
     lines.push("")
@@ -994,6 +905,7 @@ function readBlocks(text) {
         for (const line of lines.slice(metaStart, bodyAt)) {
             if (line.startsWith("at ")) message.at = line.slice(3)
             if (line.startsWith("channel ")) message.channel = line.slice(8)
+            if (line.startsWith("reply-to ")) message.replyTo = Number(line.slice(9))
             if (line.startsWith("run ")) message.run = line.slice(4)
             if (line.startsWith("refs "))
                 message.refs = line
@@ -1169,12 +1081,17 @@ async function commandResume(busDir, flags) {
 
 async function commandRender(busDir, flags) {
     const channel = requireFlag(flags, "channel")
-    const { messages, archivedThrough } = await readChannel(busDir, channel)
-    const items = foldChannel(messages)
-    const boundary = evictionBoundary(items, messages)
-    if (boundary > archivedThrough) await archivePrefix(busDir, channel, boundary, messages)
-    const refreshed = await readChannel(busDir, channel)
-    const seq = refreshed.messages.at(-1)?.seq ?? 0
+    const { items, refreshed } = await withLock(busDir, async () => {
+        const { messages, archivedThrough } = await readChannel(busDir, channel)
+        const items = foldChannel(messages)
+        let boundary = evictionBoundary(items, messages)
+        for (const seq of pendingRequests(messages).keys()) boundary = Math.min(boundary, seq - 1)
+        const wait = activeWait(messages)
+        if (wait) boundary = Math.min(boundary, wait.seq - 1)
+        if (boundary > archivedThrough) await archivePrefix(busDir, channel, boundary, messages)
+        return { items, refreshed: await readChannel(busDir, channel) }
+    })
+    const seq = refreshed.messages.at(-1)?.seq ?? refreshed.archivedThrough
     const section = renderSection(channel, items, refreshed.archivedThrough, seq)
 
     const view = [
@@ -1270,20 +1187,23 @@ async function readWaiting(busDir, role) {
     }
 }
 
-async function commandWait(busDir, flags) {
+async function commandWait(busDir, flags, probe = false) {
     const role = requireFlag(flags, "as")
-    const after = numberFlag(flags, "after", undefined)
-    if (after === undefined) throw new UsageError("--after <seq> is required; use the seq printed by resume or post")
-    const timeout = Math.min(numberFlag(flags, "timeout", 240), MAX_WAIT_SECONDS)
-    const heartbeat = numberFlag(flags, "heartbeat", 15)
+    const automatic = role === COORDINATOR && flags.after === undefined
+    const requestedReply = numberFlag(flags, "reply-to", undefined)
+    if (!automatic && flags.after === undefined && requestedReply === undefined)
+        throw new UsageError("supply --after or --reply-to for a domain wait")
+    if (automatic && (flags.for || flags.channel || flags.group)) throw new UsageError("use --after for a filtered wait")
+    const after = numberFlag(flags, "after", requestedReply ?? 0)
+    const cursorFile = join(busDir, "stream", "coordinator.wait-cursors.json")
+    const cursors = automatic && existsSync(cursorFile) ? JSON.parse(await readFile(cursorFile, "utf8")) : {}
+    const timeout = probe ? Math.min(numberFlag(flags, "timeout", 0), MAX_WAIT_SECONDS) : Number.POSITIVE_INFINITY
+    const heartbeat = numberFlag(flags, "heartbeat", Number.POSITIVE_INFINITY)
     const wanted = splitList(optionalFlag(flags, "for"))
-    const defaultKinds =
-        role === COORDINATOR
-            ? ["ack", "question", "evidence", "notstarted"]
-            : ["assign", "revise", "answer", "verdict", "release", "dismiss"]
+    const defaultKinds = role === COORDINATOR ? [...domainKinds, "waiting"] : [...coordinatorKinds]
     const kinds = wanted.length > 0 ? wanted : defaultKinds
     for (const kind of kinds) {
-        if (!ALL_KINDS.has(kind)) throw new UsageError(`--for has unknown kind ${kind}`)
+        if (!deliveryKinds.has(kind)) throw new UsageError(`--for has unknown kind ${kind}`)
     }
     // A wait is a claim on somebody else's attention, so it has to say what it is
     // for. Without a reason a peer sees only "blocked since 6m", which is the same
@@ -1308,14 +1228,22 @@ async function commandWait(busDir, flags) {
     // Announcing the wait is what makes it observable. A coordinator watching
     // only its own channel otherwise cannot tell "domain is waiting on me" from
     // "domain ended its turn", and has to poll to its own timeout.
+    let replyTo = requestedReply
+    if (role !== COORDINATOR && !group && (replyTo !== undefined || after > 0)) {
+        const seq = replyTo ?? after
+        const [original] = await readAfter(busDir, role, seq - 1)
+        const request =
+            original?.seq === seq && original.from === role && (original.kind === "question" || requests.has(original.kind))
+        if (request) replyTo = seq
+        else if (requestedReply !== undefined) throw new UsageError(`no matching outgoing request at ${role}#${seq}`)
+    }
+    const criteria = { after, kinds, group, replyTo }
+    if (role !== COORDINATOR) await beginWait(busDir, role, criteria, reason)
     await writeWaiting(busDir, role, after, kinds, group, reason)
     console.log(`waiting as ${role}: ${reason}`)
-    // A peer that enters a wait is not a message, so it wakes nobody. The
-    // coordinator is the one party that has to react to it, and only for roles
-    // it is not itself.
-    const peersBefore = role === COORDINATOR ? await waitingRoles(busDir) : new Set()
     const startedAt = Date.now()
     let lastBeat = startedAt
+    let lastReminder = 0
     try {
         for (;;) {
             const channels = group
@@ -1326,30 +1254,40 @@ async function commandWait(busDir, flags) {
                     ? await listChannels(busDir)
                     : [role]
             for (const name of channels) {
-                const { messages } = await readChannel(busDir, name)
+                const position = automatic ? (cursors[name] ?? 0) : after
+                const messages = await readAfter(busDir, name, position)
                 for (const message of messages) {
-                    if (message.seq <= after) continue
-                    if (!kinds.includes(message.kind)) continue
-                    // A group channel addresses every participant, so its own addressing
-                    // already selected the audience; re-checking `to` against the role
-                    // would drop every broadcast and leave the wait spinning.
-                    if (!isGroup(name) && message.to !== role) continue
-                    console.log(describeMessage(message))
+                    const control = message.to === role && (message.kind === "unwait" || message.kind === "dismiss")
+                    if (!control && !matchesWait(message, role, criteria)) continue
+                    if (group && role !== COORDINATOR)
+                        await updateChannel(busDir, role, (latest) => {
+                            const wait = activeWait(latest)
+                            if (wait?.criteria.group === group)
+                                return { kind: "wait-ended", from: role, to: role, waitSeq: wait.seq }
+                        })
+                    if (automatic) {
+                        cursors[name] = message.seq
+                        await writeAtomic(cursorFile, JSON.stringify(cursors))
+                    }
+                    console.log(describeMessage({ ...message, channel: name }))
+                    if (message.kind === "unwait" || (replyTo !== undefined && message.kind === "dismiss")) return EXIT_CANCELLED
                     return EXIT_OK
                 }
             }
-            if (role === COORDINATOR) {
-                const joined = [...(await waitingRoles(busDir))].filter((peer) => !peersBefore.has(peer))
-                if (joined.length > 0) {
-                    for (const peer of joined.sort()) console.log(`peer ${peer} entered a wait; it is blocked on a reply`)
-                    return EXIT_OK
-                }
-            } else if (!existsSync(waitingPath(busDir, role))) {
+            if (!existsSync(waitingPath(busDir, role))) {
                 // The coordinator can end anybody's wait, and the blocked process has to
                 // learn that instead of sitting out its timeout: the reason the answer is
                 // not coming is more useful than three more minutes of silence.
-                console.error(`wait: ended from outside by ${COORDINATOR}; no message arrived after seq ${String(after)}`)
-                return EXIT_TIMEOUT
+                console.error(`wait cancelled for ${role}`)
+                return EXIT_CANCELLED
+            }
+            if (role !== COORDINATOR) {
+                const { messages } = await readChannel(busDir, role)
+                const notice = messages.findLast((message) => message.kind === "reminder" && Date.parse(message.at) >= startedAt)
+                if (notice && notice.seq > lastReminder && activeWait(messages)?.seq === notice.waitSeq) {
+                    console.log(describeMessage(notice))
+                    lastReminder = notice.seq
+                }
             }
             const elapsed = Date.now() - startedAt
             if (elapsed >= timeout * 1000) {
@@ -1367,14 +1305,6 @@ async function commandWait(busDir, flags) {
     }
 }
 
-/** Roles that currently sit in a `wait`, from the markers each listener writes. */
-async function waitingRoles(busDir) {
-    const dir = join(busDir, "stream")
-    if (!existsSync(dir)) return new Set()
-    const names = (await readdir(dir)).filter((name) => name.endsWith(".waiting.json"))
-    return new Set(names.map((name) => name.slice(0, -".waiting.json".length)))
-}
-
 /**
  * Report who is blocked right now, and how long they have been blocked.
  *
@@ -1383,6 +1313,13 @@ async function waitingRoles(busDir) {
  * for a timeout, so it gets its own command rather than a flag.
  */
 async function commandWaiting(busDir, flags) {
+    if (flags.pending === true) {
+        for (const role of await listChannels(busDir)) {
+            const wait = activeWait((await readChannel(busDir, role)).messages)
+            if (wait) console.log(`${role} since ${wait.at} (#${wait.seq}): ${wait.body}`)
+        }
+        return EXIT_OK
+    }
     const dir = join(busDir, "stream")
     const names = existsSync(dir) ? (await readdir(dir)).filter((name) => name.endsWith(".waiting.json")) : []
     const roles = names.map((name) => name.slice(0, -".waiting.json".length)).sort()
@@ -1428,27 +1365,17 @@ async function commandUnwait(busDir, flags) {
         throw new UsageError(`only ${COORDINATOR} can end another role's wait; ${actor} may only end its own`)
     }
     const marker = await readWaiting(busDir, target)
-    if (marker === undefined) {
-        console.log(`unwait ${target}: not waiting`)
-        return EXIT_OK
-    }
-    await clearWaiting(busDir, target)
-    const note = optionalFlag(flags, "reason")
-    const since = Math.max(0, Math.round((Date.now() - Date.parse(marker.since)) / 1000))
-    // The release is itself information: the blocked peer and any later reader have
-    // to know the wait ended without its message, and why.
-    const body = `${actor} ended the wait of ${target} after ${String(since)}s${note === undefined ? "" : `: ${note}`}`
-    console.log(body)
-    if (target !== actor) {
-        const record = {
-            at: new Date().toISOString(),
-            from: COORDINATOR,
-            to: target,
-            kind: "answer",
-            body,
-        }
-        await appendMessage(busDir, record)
-    }
+    const note = optionalFlag(flags, "reason") ?? "wait cancelled"
+    const ended =
+        target === COORDINATOR
+            ? undefined
+            : await updateChannel(busDir, target, (messages) => {
+                  const wait = activeWait(messages)
+                  if (wait || marker)
+                      return { kind: "unwait", from: actor, to: target, body: `${actor} ended the wait of ${target}: ${note}` }
+              })
+    if (marker) await clearWaiting(busDir, target)
+    console.log(ended?.body ?? `unwait ${target}: ${marker ? note : "not waiting"}`)
     return EXIT_OK
 }
 
@@ -1566,6 +1493,8 @@ async function commandMayFinish(busDir, flags) {
         const released = recorded.some((message) => message.kind === "release" && message.item === undefined)
         const dismissed = recorded.some((message) => message.kind === "dismiss")
         const open = openItems(items)
+        for (const request of pendingRequests(messages).values())
+            blockers.push(`${name}: ${request.kind} #${request.seq} awaits a decision`)
         if (!dismissed) {
             blockers.push(
                 released
@@ -1915,7 +1844,7 @@ async function commandSelftest() {
     // timeout. The marker is what turns "I am blocked on you" into a fact.
     await check("a wait is visible while it blocks and gone after it ends", async () => {
         const waiting = run([
-            "wait",
+            "probe",
             "--as",
             "P05",
             "--after",
@@ -1937,22 +1866,25 @@ async function commandSelftest() {
     })
 
     await check("a coordinator wait wakes when a peer enters one", async () => {
+        const position = (await lastMessage("P05")).seq
         const coordinator = run([
             "wait",
             "--as",
             COORDINATOR,
+            "--channel",
+            "P05",
             "--after",
-            "0",
+            String(position),
             "--for",
-            "assign",
+            "waiting",
             "--reason",
-            "coordinator watches for assignments",
+            "coordinator watches for the domain to block",
             "--timeout",
             "20",
         ])
         await sleep(900)
         const peer = run([
-            "wait",
+            "probe",
             "--as",
             "P05",
             "--after",
@@ -1966,13 +1898,13 @@ async function commandSelftest() {
         ])
         const woken = await coordinator
         expect(woken.code === 0, `the coordinator did not wake: ${woken.code} ${woken.err}`)
-        expect(woken.out.includes("entered a wait"), `no peer announcement: ${woken.out}`)
+        expect(woken.out.includes("P05 waits for its assignment"), `no peer announcement: ${woken.out}`)
         await peer
     })
 
-    await check("wait times out with exit 3", async () => {
+    await check("a bounded probe times out with exit 3", async () => {
         const timed = await run([
-            "wait",
+            "probe",
             "--as",
             "P02",
             "--after",
@@ -1989,6 +1921,7 @@ async function commandSelftest() {
 
     await check("wait wakes on a later post", async () => {
         await run(["post", "--to", "P02", "--kind", "assign", "--item", "P02-01", "--rev", "1", "--body", "seed"])
+        const seed = await lastMessage("P02")
         const waiting = new Promise((done) => {
             const child = spawn(
                 process.execPath,
@@ -2000,7 +1933,7 @@ async function commandSelftest() {
                     "--as",
                     "P02",
                     "--after",
-                    "1",
+                    String(seed.seq),
                     "--for",
                     "assign",
                     "--reason",
@@ -2304,7 +2237,7 @@ async function commandSelftest() {
         // The release is delivered as an `answer`, not as a bare timeout: the blocked
         // peer has to learn that the message it wanted is not coming, and why.
         const ended = await new Promise((done) => waiting.on("close", (code) => done(code)))
-        expect(ended === EXIT_OK, `a released wait should wake on the release note, not exit ${String(ended)}`)
+        expect(ended === EXIT_CANCELLED, `expected explicit cancellation, got ${String(ended)}`)
     })
 
     // A status file outlives the process that wrote it, so "running" alone is a claim.
@@ -2571,6 +2504,11 @@ async function commandSelftest() {
         }
     })
 
+    await check("correlated decisions, resident reminders and durable waits", async () => {
+        const { checkProtocol } = await import("./bus-protocol-selftest.mjs")
+        await checkProtocol(root, script)
+    })
+
     await check("bounded-run assigns unique sequential ids under concurrency", async () => {
         const runBus = join(root, "run-bus")
         await mkdir(runBus, { recursive: true })
@@ -2647,6 +2585,11 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
   ack       --as <ch> --item <id> --rev <n> [--body <text>]
   ask       --as <ch> --item <id> --rev <n> --body <text>
   answer    --to <ch> --item <id> --rev <n> --body <text>
+  request-authorization | request-review   --as <ch> --item <id> --rev <n> --body <request>
+  allow-work | deny-work                   --to <ch> --item <id> --rev <n> --reply-to <request-seq> --body <decision>
+  accept-review | request-changes          --to <ch> --item <id> --rev <n> --reply-to <request-seq> --body <finding>
+            These decisions concern engineering work within existing user authorization.
+            Add --reply-to <request-seq> to a domain wait for the matching decision.
   evidence  --as <ch> --item <id> --rev <n> --run <id> --body <text>
   verdict   --to <ch> --item <id> --rev <n> --accept | --reject a|b|c --body <text>
   release   --to <ch> [--item <id> --rev <n>] --body <text>
@@ -2668,7 +2611,10 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
   render    --channel <ch>         rewrite view, coordination section, archive, and
                                    records/<ch>/{assignment,communication,correction,review}.md
                                    with every message body verbatim
-  wait      --as <role> --after <seq> --reason <text> [--for k1,k2] [--channel <ch> | --group <name>] [--timeout <s>] [--heartbeat <s>]
+  wait      --as <role> [--after <seq>] --reason <text> [--reply-to <seq>] [--for k1,k2] [--channel <ch> | --group <name>]
+            waits until a matching message arrives or the wait is explicitly cancelled (exit 6).
+            Omit --after for the coordinator's unfiltered, per-channel receive cursor.
+  probe     bounded diagnostic form of wait, with optional --timeout <seconds>, default 0.
             prints the message body in full; this is how a participant reads the bus.
             --reason is required: a wait is a claim on somebody's attention, so it
             must say what it is for, not only that it is blocked
@@ -2686,11 +2632,11 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
   waiting   who is blocked right now, on what, for how long, and why
             a wait writes a marker; without this a coordinator cannot tell
             "domain is waiting on me" from "domain ended its turn". The reason
-            line is the part a peer acts on
+            line is the part a peer acts on. Use waiting --pending for durable unresolved waits.
   unwait    --as <actor> [--to <role>] [--reason <text>]
             end a wait from outside. The coordinator may end any role's wait;
             a domain may end only its own. Ending another role's wait also
-            posts an answer to it, so the release is on the record
+            records an unwait control message with its reason
   presence  [--as <role>] [--stale <s>]
             which roles have a listener running, from the status file each
             listener writes; exit 4 when any role is not listening
@@ -2736,6 +2682,8 @@ async function main(argv) {
             return commandResume(busDir, flags)
         case "render":
             return commandRender(busDir, flags)
+        case "probe":
+            return commandWait(busDir, flags, true)
         case "wait":
             return commandWait(busDir, flags)
         case "inbox":

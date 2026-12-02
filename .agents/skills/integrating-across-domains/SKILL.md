@@ -31,12 +31,12 @@ interchangeable in Dline:
 
 | Situation | Command | `execute_command` settings & effect |
 |---|---|---|
-| Nothing else can advance until the gate opens | `$BUS wait --as <ch> --after <seq> --reason "waiting for gate or coordinator reply" --timeout 240` | **`background: false`, `synchronous: true`, `timeout` >= `--timeout` + 60** (prevents Dline's 10s default background handoff); keeps the turn alive. |
+| Wait for the coordinator to answer a request | `$BUS wait --as <ch> --after <seq> --reply-to <seq> --reason "waiting for gate decision"` | `background: false`, `synchronous: true`, `timeout: 0` keeps the call open through reminders until the reply arrives. |
 | Reviewing producers or writing other batches meanwhile | `node .agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs --bus <bus> --as <ch>` | **`background: true`, `timeout: 0`** (without `timeout: 0`, Dline's default command timeout kills the daemon); writes `<bus>/stream/<ch>.md`, read back via `$BUS current --as <ch>`. |
 
 Prove your daemon is listening before moving on: `node .agents/skills/coordinating-domain-tasks/scripts/bus.mjs --bus <bus> presence --as <ch>` must exit 0 with `listening`. Record the `function_id` returned by `execute_command` so you can terminate it with `kill_command` if needed (normally stop it cleanly via `<bus>/stream/<ch>.stop` after `dismiss`). Note that `execute_command` and `kill_command` share Dline's `LANE_FOREGROUND_TERMINAL`, so do not batch multiple `execute_command` calls in parallel.
 
-`wait` needs `synchronous: true` and a tool timeout at least 60s above `--timeout` (Dline backgrounds foreground commands after 10 seconds otherwise) and must never be run with `background: true`. The daemon never ends a turn or answers anything:
+Use `request-review` for feedback and `request-authorization` for a decision within the assigned scope. The coordinator replies to the request sequence and includes the reason. Keep the resident listener running throughout the assignment:
 it only makes "did the gate open" a command away, so you can keep working and run `$BUS current --as <ch>` between steps. Do not build a harness
 to compensate, do not accept a partial scope, and do not spend effort on checks whose observable does not exist yet.
 
@@ -98,7 +98,7 @@ $BUS resume  --as <channel>
 $BUS ack      --as <channel> --item W-01 --rev 2 --body "started; reading the declared ports"
 $BUS evidence --as <channel> --item W-01 --rev 2 --run r-0012 --body "<criterion, cut, observed>"
 $BUS ask      --as <channel> --item W-01 --rev 2 --body "..."
-$BUS wait     --as <channel> --after <seq> --reason "waiting for coordinator answer or verdict" --timeout 240 --heartbeat 15
+$BUS wait     --as <channel> --after <question-seq> --reply-to <question-seq> --reason "waiting for coordinator answer"
 ```
 
 Report after each criterion rather than batching everything to the end, so the coordinator can dispatch work while you continue. Keep detailed runs

@@ -60,17 +60,16 @@ There are two different waits, and using the wrong one costs you either your rea
 
 | Need | Command | What it does (`execute_command` settings) |
 |---|---|---|
-| Wait for the coordinator's answer or verdict | `$BUS wait --as P01 --after <seq> --reason "<what you need>" --timeout 240` | Blocks **in the foreground** (`background: false`, `synchronous: true`, `timeout >= --timeout + 60`) until a message arrives or the timeout expires. |
+| Wait for a question, engineering authorization or review decision | `$BUS wait --as P01 --after <request-seq> --reply-to <request-seq> --reason "<what you need>"` | Run in the foreground with `background: false`, `synchronous: true`, `timeout: 0`. The result includes the decision and its reason. |
 | Keep receiving while you implement | `bus-daemon.mjs --bus <bus> --as P01` | Runs in **Dline background mode** (`background: true`, `timeout: 0`), appends new messages to a file, keeps your turn free for work. |
 
 Reach for `wait` when the next step genuinely cannot start without the reply: an approval, a contract name, a verdict on a rejected
 batch. Reach for the daemon when you have work to do and only want to notice a message that arrives meanwhile (including `dismiss` when the
 coordinator stands your task down).
 
-`--reason` is required. A wait is a claim on somebody's attention: `waiting since 6m` tells the coordinator nothing it can act
-on, while `needs the provider port name for P01-14` tells it exactly what to answer. The coordinator runs `bus waiting` to see
-every blocked role with the reason under it, and is woken when you enter a wait, so the reason is what turns your block into
-their next action.
+Use `ask` for information, `request-authorization` for a scoped engineering decision, and `request-review` for feedback. Send the item, revision and body. The send may run in the foreground or background. Use its committed sequence number for `--reply-to` when waiting. For example, `deny-work` carries the coordinator's reason and completes that request. User and tool approvals still use Dline's normal approval flow.
+
+The channel records your wait reason. Every ten minutes your resident listener delivers a reminder to your role while the request remains open. The foreground wait keeps running through reminders and unrelated traffic.
 
 Only the coordinator may end your wait from outside. You may end your own:
 
@@ -79,8 +78,7 @@ $BUS unwait --as P01 --reason "the port name arrived; no longer blocked"
 ```
 
 `--to <role>` for anyone but yourself is refused with exit 2 — releasing a peer's wait would take their message away. When the
-coordinator ends yours, it arrives as an `answer` on your channel and the wait returns 0 with the reason printed: read it,
-because it says the answer you wanted is not coming and what to do instead. Do not treat that as the message you asked for.
+coordinator ends yours, `wait` prints the `unwait` reason and returns exit 6. Read the reason before choosing your next action.
 
 ```bash
 BUS_DIR="<bus>"
@@ -128,7 +126,7 @@ Publish that on the group instead of waiting to be asked:
 ```bash
 $BUS progress --as P01 --group <group> --body "TemplateDeclarations fixed; host.services.prompts.text.render returns PUBLISHED_BODY"
 $BUS groups                                   # what every peer has published
-$BUS wait --as P01 --after <seq> --group <group> --for progress --reason "waiting for peer contract broadcast" --timeout 120
+$BUS wait --as P01 --after <group-seq> --group <group> --for progress --reason "waiting for peer contract broadcast"
 ```
 
 A broadcast is not an item move: it takes no `--item`, nobody owes a reply, and it never appears in your channel's open work. Use it for
@@ -136,12 +134,7 @@ what a peer must act on - a published contract, a renamed symbol, a defect you f
 progress file. Read `groups` before you ask the coordinator something a peer has already published; that question is usually the slowest
 way to learn a fact that is already on disk.
 
-Run `wait` in the foreground via `execute_command` (`LANE_FOREGROUND_TERMINAL`) with `background: false`, `synchronous: true`,
-and `timeout` at least `--timeout + 60` seconds (`>= 300` for `--timeout 240`): omitting `synchronous: true` triggers Dline's 10s
-automatic background handoff, and backgrounding `wait` drops control back to the model where a `[TURN-END]` call can end your Task.
-Exit 0 prints the message that woke you; exit 3 means nothing arrived and the turn is still alive, so start the daemon or advance
-work that does not depend on the reply, then wait again. Two consecutive timeouts with no output means you are spinning: narrow the
-scope and deliver the criteria you can already prove.
+Use `current` between work steps, including when Dline shows new background output. Only the foreground tool result brings the message body into the active model turn. Once blocked, run `wait` with `background: false`, `synchronous: true`, `timeout: 0`. A parked TURN-END interaction requires host or user resumption.
 
 Run any command that could exceed a minute through the wrapper with `background: false`, `synchronous: true`, and `timeout` at least
 `--timeout + 60` seconds (`>= 340` for `--timeout 280`), so one run stays foreground-bound and produces one durable record:
@@ -190,7 +183,7 @@ Save delivery facts in progress. Acknowledge the coordinator's disposition in yo
 Decision history holds settled decisions. Progress holds delivery evidence. Keep each live file within 400 physical lines and 200 Unicode characters per line, counting headings and blank lines.
 Edit current replies in place. Re-read before editing either participant's shared file. If only review remains, use the foreground `bus wait` described above rather than ending the turn, and keep working until `bus may-finish` passes.
 
-A wait is not private. While you block, the listener writes `stream/<role>.waiting.json`, so the coordinator can see that you are blocked and on what, and its own `bus wait` returns as soon as you enter one. Do not send a separate "I am waiting" message to announce it; the marker is the announcement. Two consequences follow: a wait that ends without a reply still leaves the fact that you waited in your progress record, and the coordinator reading `bus waiting` is checking a file you wrote, not taking your word for it.
+`waiting --pending` shows the outstanding wait reason even after a command interruption. The coordinator can also consume the original `waiting` message from the domain channel.
 
 ## Know what your release does not cover
 
