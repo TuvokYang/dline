@@ -278,6 +278,15 @@ function components(nodes, edges) {
     return result.sort((left, right) => left.join("|").localeCompare(right.join("|")))
 }
 
+function* dependencyDeclarations(scan) {
+    for (const fact of importFacts(scan.facts)) {
+        for (const specifier of specifiers(scan.file.language, fact.text)) {
+            yield { specifier, line: fact.start.line, classification: classify(scan.file.language, fact.text) }
+        }
+    }
+    yield* scan.scriptBindings?.reexports ?? []
+}
+
 export async function buildDependencyClosure({
     repoRoot = process.cwd(),
     seeds,
@@ -326,38 +335,27 @@ export async function buildDependencyClosure({
         diagnostics.push(...scan.diagnostics)
         if (scan.scriptBindings) modules.set(scan.file.path, scan.scriptBindings)
         if (scan.scriptModel) scriptModels.set(scan.file.path, scan.scriptModel)
-        const dependencyFacts = [...importFacts(scan.facts)]
-        for (const entry of scan.scriptBindings?.exports ?? []) {
-            if (!entry.source || dependencyFacts.some((fact) => specifiers(scan.file.language, fact.text).includes(entry.source)))
-                continue
-            dependencyFacts.push({
-                text: `export ${entry.typeOnly ? "type " : ""}* from ${JSON.stringify(entry.source)}`,
-                start: { line: 1 },
-            })
-        }
-        for (const fact of dependencyFacts) {
-            for (const specifier of specifiers(scan.file.language, fact.text)) {
-                const classification = classify(scan.file.language, fact.text)
-                const resolved = resolveWorkspace(absoluteRoot, current.file, scan.file.language, specifier, aliasBases)
-                const edge = Object.freeze({
+        for (const declaration of dependencyDeclarations(scan)) {
+            const { specifier } = declaration
+            const resolved = resolveWorkspace(absoluteRoot, current.file, scan.file.language, specifier, aliasBases)
+            const target = resolved
+                ? { kind: "workspace", path: canonicalSourcePath(absoluteRoot, resolved) }
+                : {
+                      kind:
+                          candidateBases(absoluteRoot, current.file, scan.file.language, specifier, aliasBases).length > 0
+                              ? "unresolved"
+                              : "external",
+                      specifier,
+                  }
+            imports.push(
+                Object.freeze({
+                    ...declaration,
                     importer: scan.file.path,
-                    line: fact.start.line,
                     language: scan.file.language,
-                    specifier,
-                    classification,
-                    target: resolved
-                        ? Object.freeze({ kind: "workspace", path: canonicalSourcePath(absoluteRoot, resolved) })
-                        : Object.freeze({
-                              kind:
-                                  candidateBases(absoluteRoot, current.file, scan.file.language, specifier, aliasBases).length > 0
-                                      ? "unresolved"
-                                      : "external",
-                              specifier,
-                          }),
-                })
-                imports.push(edge)
-                if (followImports && resolved && !visited.has(resolved)) queue.push({ file: resolved, depth: current.depth + 1 })
-            }
+                    target: Object.freeze(target),
+                }),
+            )
+            if (followImports && resolved && !visited.has(resolved)) queue.push({ file: resolved, depth: current.depth + 1 })
         }
         // Breadth-first by depth, then path: an alphabetical-only order lets the dependencies of an early
         // seed exhaust maxFiles before a later seed is ever scanned, which turns a truncated closure into

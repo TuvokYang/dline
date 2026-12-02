@@ -256,6 +256,7 @@ export async function scanTreeSitterSource({
                     : Object.freeze({
                           imports: bindings.imports,
                           exports: bindings.exports,
+                          reexports: bindings.reexports,
                           declarations: bindings.declarations,
                       }),
             scriptModel:

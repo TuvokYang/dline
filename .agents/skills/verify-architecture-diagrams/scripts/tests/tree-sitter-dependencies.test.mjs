@@ -30,6 +30,33 @@ test("builds a bounded runtime closure through helpers and excludes type-only ed
     )
 })
 
+test("keeps same-source re-exports at their declaration lines and detects the runtime cycle", async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dline-reexport-"))
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+    write(
+        root,
+        "api.ts",
+        [
+            'import type { Row } from "./impl"',
+            "export const size: Row = 1",
+            'export type { Row as Output } from "./impl"',
+            'export { run } from "./impl"',
+        ].join("\n"),
+    )
+    write(root, "impl.ts", 'import { size } from "./api"\nexport type Row = number\nexport function run() { return size }\n')
+
+    const snapshot = await buildDependencyClosure({ repoRoot: root, seeds: ["api.ts"] })
+    assert.deepEqual(
+        snapshot.imports.filter((edge) => edge.importer === "api.ts").map((edge) => [edge.line, edge.classification]),
+        [
+            [1, "type"],
+            [3, "type"],
+            [4, "runtime"],
+        ],
+    )
+    assert.deepEqual(snapshot.runtimeSccs, [["api.ts", "impl.ts"]])
+})
+
 test("resolves Python dotted imports and enforces the file bound", async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "dline-python-closure-"))
     t.after(() => fs.rmSync(root, { recursive: true, force: true }))

@@ -246,6 +246,43 @@ test("reports unrefined boxes separately without losing or duplicating warning i
     )
 })
 
+test("reports executed scopes independently of an unresolved code contradiction", () => {
+    const findings = [
+        { severity: "blocking", attribution: "code", rule: "actual-edge-outbound-boundary", message: "Undeclared dependency" },
+        { severity: "not-checked", attribution: "diagram", message: "Partial inventory" },
+    ]
+    const requiredScopes = ["workstream", "code-conformance"]
+    for (const [executedScopes, expectedCount] of [
+        [requiredScopes, "2/2"],
+        [["workstream", "extra"], "1/2"],
+    ]) {
+        const text = renderTextReport({
+            findings,
+            summary: {
+                workstream: "ws",
+                scope: "all",
+                staleProjections: [],
+                diagramCount: 2,
+                taskDiagramCount: 1,
+                taskCount: 1,
+                astGatedCount: 1,
+                verdict: computeVerdict(findings),
+                exitCode: computeExitCode(findings),
+                coverage: { requiredScopes, executedScopes, complete: executedScopes === requiredScopes },
+            },
+        })
+        const lines = text.split("\n")
+        assert.ok(lines.includes(`Required scopes executed: ${expectedCount}`))
+        assert.ok(lines.includes("Verdict: failed"))
+        assert.ok(
+            lines.includes(
+                "Findings: tooling=0, blocking=1, warning=0, pending=0, unverifiable=0, not-checked=1, not-applicable=0",
+            ),
+        )
+        assert.doesNotMatch(text, /complete delivery evidence/)
+    }
+})
+
 test("renders warning and not-applicable counts in JSON", () => {
     const findings = [
         { severity: "warning", attribution: "diagram", message: "warning" },

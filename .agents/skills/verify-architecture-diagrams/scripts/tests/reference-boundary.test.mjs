@@ -105,6 +105,45 @@ test("a flow step is protocol order and grants no import permission", async (t) 
     assert.deepEqual(undeclared(structure), [])
 })
 
+test("reports individual type and value dependencies from a mixed import", async (t) => {
+    const root = fixture(t, {
+        "a.ts": 'import { type Box, build } from "./b"\nexport function run(): Box { return build() }',
+        "b.ts": "export interface Box { value: number }\nexport function build(): Box { return { value: 1 } }",
+    })
+    const findings = undeclared(
+        await run(root, [
+            taskRecord({
+                lines: ["%% kind: structure", "%% artifact: A role=declaration path=a.ts", "A[Caller]"],
+                owns: [{ path: "a.ts", kind: "module" }],
+            }),
+        ]),
+    )
+    assert.equal(findings.length, 2)
+    assert.ok(findings.some(({ message }) => /^type-only edge .* \(Box\)/.test(message)))
+    assert.ok(findings.some(({ message }) => /^runtime edge .* \(build\)/.test(message)))
+})
+
+test("reports a forwarded dependency for the module and only used imports for its function", async (t) => {
+    const root = fixture(t, {
+        "entry.ts": 'import { read } from "./reader"\nexport { flush } from "./writer"\nexport function run() { return read() }',
+        "reader.ts": "export function read() { return 1 }",
+        "writer.ts": "export function flush() {}",
+    })
+    const lines = async (selector) => {
+        const findings = await run(root, [
+            taskRecord({
+                lines: ["%% kind: structure", `%% artifact: A role=declaration path=entry.ts${selector}`, "A[Entry]"],
+                owns: [{ path: "entry.ts", kind: "module" }],
+            }),
+        ])
+        return undeclared(findings)
+            .map((entry) => entry.line)
+            .sort((a, b) => a - b)
+    }
+    assert.deepEqual(await lines(""), [1, 2])
+    assert.deepEqual(await lines(" symbol=run"), [1])
+})
+
 test("a dotted flow reason is a fact, not a structural counterpart", async (t) => {
     const findings = await run(fixture(t, source), [
         taskRecord({

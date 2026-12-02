@@ -129,6 +129,12 @@ flowchart LR
 - Preserve parent port identity, mode, nominal type and required obligations during refinement. A partial child view may select a subset without claiming full coverage; a complete child cannot omit required parent ports or add a port beyond a complete parent boundary.
 - No annotations means legacy compatibility with port checks reported as not checked. Add inventories where they clarify the current architecture; do not annotate all internals just to improve counts. Actual source signatures and wiring still belong to the owning Task's evidence and tests.
 
+### Carry a port case through refinement
+
+In the owning Task plan, reference the parent diagram, edge endpoints and label, producer and consumer symbols, and existing verification ID. Give the case an input, an observable consumer result, and a test-only way to disconnect just that edge. For a template source, keep the file on disk and omit its directory declaration. Observe the field body at the renderer or request port.
+
+Run the case through the available public ports before refining the box. Identify the assembly entry and any substitutes. Once the concrete implementation is wired, run the same input, assertions and disconnection through the assembled path. Link both runs and their observed differences in Task progress. If a port is missing, record its owner and leave that run pending.
+
 ## 3. Node rules
 
 1. A node is a stable architectural concept, not a class, file or path. Class names and paths belong in `%% module:`.
