@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk"
+import { getDlineDocumentsPath } from "@core/storage/documents-path"
 import {
     type AntigravityAcpLease,
     antigravityAcpProcessPool,
@@ -11,6 +14,7 @@ import {
     probeAntigravityBinary,
     rejectAllAcpPermissions,
     sanitizeAcpText,
+    supportsAcpSystemPromptAppend,
 } from "@integrations/antigravity-acp"
 import { ClineError } from "@/services/error"
 import { isAttachedDocumentBlock } from "@/shared/messages/attached-documents"
@@ -24,6 +28,9 @@ import { getProfileModelInfo } from "../model-info"
 import type { ApiProviderStreamChunk, ApiStopReason, ApiStream } from "../transform/stream"
 
 const CANCEL_KILL_GRACE_MS = 2500
+/** Safe per-prompt UTF-8 payload budget below agy CLI's ~191.6 KB single-prompt truncation limit. */
+export const MAX_ACP_PROMPT_TEXT_BYTES = 150_000
+const ACP_CHUNK_FRAME_RESERVE_BYTES = 256
 const MODE_A_HOST_GUARDRAIL =
     "You are operating as a pure text and reasoning model hosted by Dline. Do NOT invoke any built-in CLI tools or subagents; output Dline's requested format (including XML tool tags) directly in your text response."
 
@@ -117,6 +124,23 @@ function sha256(value: string): string {
     return createHash("sha256").update(value).digest("hex")
 }
 
+async function resolveModeAProviderWorkspaceBaseDir(taskNamespace: string | undefined): Promise<string | undefined> {
+    const taskId = taskNamespace?.trim()
+    if (!taskId || taskId.startsWith("untasked:") || taskId === "." || taskId === ".." || !/^[A-Za-z0-9._-]+$/.test(taskId)) {
+        return undefined
+    }
+    try {
+        const taskDir = path.join(await getDlineDocumentsPath(), "tasks", taskId)
+        const stat = fs.lstatSync(taskDir)
+        if (!stat.isSymbolicLink() && stat.isDirectory()) {
+            return taskDir
+        }
+    } catch {
+        // Task directory does not exist yet or cannot be queried; fall back to os.tmpdir().
+    }
+    return undefined
+}
+
 function hashMessages(messages: readonly ClineStorageMessage[]): string {
     return sha256(
         JSON.stringify(
@@ -178,6 +202,129 @@ function serializeMessageToContentBlocks(message: ClineStorageMessage, supportsI
     }
     flushText()
     return blocks
+}
+
+function contentBlockTextBytes(block: ContentBlock): number {
+    if (block.type === "text") {
+        return Buffer.byteLength(block.text, "utf8")
+    }
+    if (block.type === "resource" && "text" in block.resource && typeof block.resource.text === "string") {
+        return Buffer.byteLength(block.resource.text, "utf8")
+    }
+    return 0
+}
+
+function utf8CodePointBytes(code: number, nextCode: number): { readonly charLen: number; readonly byteLen: number } {
+    if (code >= 0xd800 && code <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+        return { charLen: 2, byteLen: 4 }
+    }
+    if (code < 0x80) return { charLen: 1, byteLen: 1 }
+    if (code < 0x800) return { charLen: 1, byteLen: 2 }
+    return { charLen: 1, byteLen: 3 }
+}
+
+function splitTextByUtf8Bytes(text: string, maxBytes: number): string[] {
+    const budget = Math.max(4, Math.floor(maxBytes))
+    if (Buffer.byteLength(text, "utf8") <= budget) {
+        return [text]
+    }
+    const chunks: string[] = []
+    let start = 0
+    while (start < text.length) {
+        let index = start
+        let bytes = 0
+        let lastParagraphBreak: number | undefined
+        let lastLineBreak: number | undefined
+        const preferredBreakThreshold = Math.floor(budget * 0.5)
+
+        while (index < text.length) {
+            const code = text.charCodeAt(index)
+            const nextCode = index + 1 < text.length ? text.charCodeAt(index + 1) : 0
+            const { charLen, byteLen } = utf8CodePointBytes(code, nextCode)
+            if (bytes + byteLen > budget) {
+                break
+            }
+            bytes += byteLen
+            index += charLen
+            if (bytes >= preferredBreakThreshold) {
+                if (code === 0x0a) {
+                    lastLineBreak = index
+                    if (index - 2 >= start && text.charCodeAt(index - 2) === 0x0a) {
+                        lastParagraphBreak = index
+                    }
+                }
+            }
+        }
+
+        let end = index === text.length ? index : (lastParagraphBreak ?? lastLineBreak ?? index)
+        if (end <= start) {
+            const code = text.charCodeAt(start)
+            const nextCode = start + 1 < text.length ? text.charCodeAt(start + 1) : 0
+            end = start + utf8CodePointBytes(code, nextCode).charLen
+        }
+        chunks.push(text.slice(start, end))
+        start = end
+    }
+    return chunks
+}
+
+/**
+ * Partition an ACP prompt payload into sequential `session/prompt` batches so no single
+ * request exceeds `maxBytes` (avoiding `agy`'s ~191.6 KB per-prompt tail truncation).
+ */
+export function partitionAcpPromptBlocks(
+    blocks: readonly ContentBlock[],
+    maxBytes: number = MAX_ACP_PROMPT_TEXT_BYTES,
+): ContentBlock[][] {
+    let totalBytes = 0
+    for (const block of blocks) {
+        totalBytes += contentBlockTextBytes(block)
+    }
+    if (totalBytes <= maxBytes) {
+        return [[...blocks]]
+    }
+
+    const effectiveMax = Math.max(1024, maxBytes - ACP_CHUNK_FRAME_RESERVE_BYTES)
+    const expanded: ContentBlock[] = []
+    for (const block of blocks) {
+        if (block.type === "text" && Buffer.byteLength(block.text, "utf8") > effectiveMax) {
+            for (const part of splitTextByUtf8Bytes(block.text, effectiveMax)) {
+                expanded.push({ type: "text", text: part })
+            }
+        } else {
+            expanded.push(block)
+        }
+    }
+
+    const rawBatches: ContentBlock[][] = []
+    let currentBatch: ContentBlock[] = []
+    let currentBytes = 0
+    for (const block of expanded) {
+        const blockBytes = contentBlockTextBytes(block)
+        if (currentBatch.length > 0 && currentBytes + blockBytes > effectiveMax) {
+            rawBatches.push(currentBatch)
+            currentBatch = []
+            currentBytes = 0
+        }
+        currentBatch.push(block)
+        currentBytes += blockBytes
+    }
+    if (currentBatch.length > 0) {
+        rawBatches.push(currentBatch)
+    }
+
+    if (rawBatches.length <= 1) {
+        return rawBatches
+    }
+
+    const total = rawBatches.length
+    return rawBatches.map((batch, index) => {
+        const frame =
+            index < total - 1
+                ? `[Host Context Part ${index + 1}/${total} — absorb this context verbatim and reply ONLY with "ACK".]`
+                : `[Host Context Part ${total}/${total} — final part. Respond now to the complete conversation above.]`
+        return [{ type: "text", text: frame }, ...batch]
+    })
 }
 
 function toStopReason(acpReason: string | undefined): ApiStopReason {
@@ -317,7 +464,10 @@ export class AntigravityHandler extends ApiHandler {
         }
 
         const customAgentName = this.config?.agentName?.trim()
-        const isolatedWorkspace = customAgentName ? undefined : ensureAntigravityProviderWorkspace()
+        const providerWorkspaceBaseDir = customAgentName
+            ? undefined
+            : await resolveModeAProviderWorkspaceBaseDir(options?.taskNamespace ?? this.ctx.ulid)
+        const isolatedWorkspace = customAgentName ? undefined : ensureAntigravityProviderWorkspace(providerWorkspaceBaseDir)
         const sessionScopeKey = options?.taskNamespace ?? this.ctx.ulid ?? "default"
         const cwd = isolatedWorkspace ? isolatedWorkspace.cwd : process.cwd()
         const agentName = customAgentName || isolatedWorkspace?.agentName
@@ -387,7 +537,15 @@ export class AntigravityHandler extends ApiHandler {
                 if (prevState && prevState.clientRef === lease.client && lease.client.isAlive()) {
                     await lease.client.closeSession(prevState.sessionId)
                 }
-                const sessionRes = await lease.client.newSession({ cwd })
+                const systemInstructionsText =
+                    systemPrompt.trim().length > 0
+                        ? `[System Instructions]\n${MODE_A_HOST_GUARDRAIL}\n\n${systemPrompt}`
+                        : `[System Instructions]\n${MODE_A_HOST_GUARDRAIL}`
+                const useMetaSystemPrompt = supportsAcpSystemPromptAppend(lease.initResponse)
+                const sessionRes = await lease.client.newSession({
+                    cwd,
+                    ...(useMetaSystemPrompt ? { systemPromptAppend: systemInstructionsText } : {}),
+                })
                 activeSessionId = sessionRes.sessionId
 
                 let activeConfigOptions = sessionRes.configOptions
@@ -405,15 +563,7 @@ export class AntigravityHandler extends ApiHandler {
                 }
                 await applyAcpThoughtLevel(lease.client, activeSessionId, activeConfigOptions, reasoning)
 
-                promptBlocks = [
-                    {
-                        type: "text",
-                        text:
-                            systemPrompt.trim().length > 0
-                                ? `[System Instructions]\n${MODE_A_HOST_GUARDRAIL}\n\n${systemPrompt}`
-                                : `[System Instructions]\n${MODE_A_HOST_GUARDRAIL}`,
-                    },
-                ]
+                promptBlocks = useMetaSystemPrompt ? [] : [{ type: "text", text: systemInstructionsText }]
                 for (const msg of messages) {
                     promptBlocks.push(...serializeMessageToContentBlocks(msg, supportsImages))
                 }
@@ -423,6 +573,8 @@ export class AntigravityHandler extends ApiHandler {
             }
 
             const sessionId = activeSessionId
+            const promptBatches = partitionAcpPromptBlocks(promptBlocks)
+            let emitOutput = promptBatches.length <= 1
             const queue = createAsyncQueue<ApiProviderStreamChunk>(cleanupAbort)
             let lastUsage: { used: number; size: number } | undefined
 
@@ -430,15 +582,19 @@ export class AntigravityHandler extends ApiHandler {
                 onPermission: async (req) => rejectAllAcpPermissions(req),
                 onUpdate: (update: SessionUpdate) => {
                     if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") {
-                        queue.push({
-                            type: "reasoning",
-                            reasoning: update.content.text,
-                        })
+                        if (emitOutput) {
+                            queue.push({
+                                type: "reasoning",
+                                reasoning: update.content.text,
+                            })
+                        }
                     } else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
-                        queue.push({
-                            type: "text",
-                            text: update.content.text,
-                        })
+                        if (emitOutput) {
+                            queue.push({
+                                type: "text",
+                                text: update.content.text,
+                            })
+                        }
                     } else if (update.sessionUpdate === "usage_update") {
                         if (typeof update.used === "number" && Number.isFinite(update.used)) {
                             lastUsage = {
@@ -452,10 +608,21 @@ export class AntigravityHandler extends ApiHandler {
 
             const startPrompt = async (): Promise<void> => {
                 try {
-                    const response = await lease.client.prompt(sessionId, promptBlocks, {
-                        cancellationSignal: abortController.signal,
-                    })
-                    if (response.stopReason !== "cancelled" && !abortController.signal.aborted) {
+                    let finalResponse: { stopReason: string } = { stopReason: "end_turn" }
+                    for (let batchIndex = 0; batchIndex < promptBatches.length; batchIndex += 1) {
+                        if (abortController.signal.aborted) {
+                            finalResponse = { stopReason: "cancelled" }
+                            break
+                        }
+                        emitOutput = batchIndex === promptBatches.length - 1
+                        finalResponse = await lease.client.prompt(sessionId, promptBatches[batchIndex]!, {
+                            cancellationSignal: abortController.signal,
+                        })
+                        if (finalResponse.stopReason === "cancelled" || abortController.signal.aborted) {
+                            break
+                        }
+                    }
+                    if (finalResponse.stopReason !== "cancelled" && !abortController.signal.aborted) {
                         this.sessionStates.set(sessionScopeKey, {
                             sessionId,
                             clientRef: lease.client,
@@ -473,14 +640,14 @@ export class AntigravityHandler extends ApiHandler {
                             type: "usage",
                             inputTokens: lastUsage.used,
                             outputTokens: 0,
-                            stopReason: toStopReason(response.stopReason),
+                            stopReason: toStopReason(finalResponse.stopReason),
                         })
                     } else {
                         queue.push({
                             type: "usage",
                             inputTokens: 0,
                             outputTokens: 0,
-                            stopReason: toStopReason(response.stopReason),
+                            stopReason: toStopReason(finalResponse.stopReason),
                         })
                     }
                     queue.finish()

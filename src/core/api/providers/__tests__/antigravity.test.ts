@@ -1,13 +1,18 @@
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { normalizeApiProfile } from "@core/controller/file/getApiProfiles"
-import { disposeAllAntigravityAcpProcesses } from "@integrations/antigravity-acp"
+import {
+    ANTIGRAVITY_PROVIDER_AGENT_CONTENT,
+    disposeAllAntigravityAcpProcesses,
+    evictAntigravityAcpProcessesUnder,
+} from "@integrations/antigravity-acp"
 import { ApiFormat } from "@shared/proto/dline/models/metadata"
 import { ApiProfile } from "@shared/proto/dline/profile"
 import { AntigravityExecutionMode, AntigravityProviderConfig } from "@shared/proto/dline/provider/antigravity"
 import { flatMeteredPricing } from "@shared/providers/pricing-shape"
 import { afterEach, describe, expect, it } from "vitest"
-import { AntigravityHandler } from "../antigravity"
+import { AntigravityHandler, MAX_ACP_PROMPT_TEXT_BYTES, partitionAcpPromptBlocks } from "../antigravity"
 
 const FAKE_SERVER_PATH = path.resolve(
     __dirname,
@@ -324,5 +329,209 @@ describe("AntigravityHandler (Mode A)", () => {
         expect(text).toContain(`[cwd=${process.cwd()}]`)
         expect(text).toContain("[System Instructions]")
         expect(text).toContain("Do NOT invoke any built-in CLI tools or subagents")
+    })
+
+    it("delivers Mode A systemPrompt via session/new _meta without disk writes and resets session when systemPrompt changes", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_ECHO_CWD = "1"
+        process.env.FAKE_AGY_SYSTEM_PROMPT_APPEND = "1"
+        process.env.FAKE_AGY_ECHO_SYS_META = "1"
+
+        const handler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "task-meta-sys-prompt",
+        })
+
+        const turn1Text = (await collectChunks(handler.createMessage("SYS_META_V1", [{ role: "user", content: "Hello Meta" }])))
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+
+        const cwdMatch = turn1Text.match(/\[cwd=([^\]]+)\]/)
+        const spawnedCwd = cwdMatch?.[1] ?? ""
+        expect(path.basename(spawnedCwd)).toBe("dline-antigravity-provider")
+        const agentFile = fs.readFileSync(path.join(spawnedCwd, ".agents", "agents", "dline-provider.md"), "utf8")
+        expect(agentFile).toBe(ANTIGRAVITY_PROVIDER_AGENT_CONTENT)
+        expect(agentFile).not.toContain("SYS_META_V1")
+
+        // System instructions travel via [sysMeta=...], leaving session/prompt body strictly for user messages
+        expect(turn1Text).toContain("[sysMeta=[System Instructions]")
+        expect(turn1Text).toContain("SYS_META_V1")
+        const promptPart = turn1Text.split("]: ")[1] ?? ""
+        expect(promptPart).toContain("Hello Meta")
+        expect(promptPart).not.toContain("SYS_META_V1")
+        expect(promptPart).not.toContain("[System Instructions]")
+
+        // Turn 2 with same systemPrompt preserves delta turn continuity
+        const turn2Text = (
+            await collectChunks(
+                handler.createMessage("SYS_META_V1", [
+                    { role: "user", content: "Hello Meta" },
+                    { role: "assistant", content: turn1Text },
+                    { role: "user", content: "Followup Meta" },
+                ]),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn2Text).toContain("turn=2")
+        expect(turn2Text).toContain("Followup Meta")
+
+        // Changing systemPrompt opens a fresh session with the new systemPromptAppend
+        const turn3Text = (
+            await collectChunks(
+                handler.createMessage("SYS_META_V2", [
+                    { role: "user", content: "Hello Meta" },
+                    { role: "assistant", content: turn1Text },
+                    { role: "user", content: "Turn after system refresh" },
+                ]),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn3Text).toContain("turn=1")
+        expect(turn3Text).toContain("SYS_META_V2")
+    })
+
+    it("partitions oversized ACP prompts cleanly across UTF-8, surrogate pairs, and images", () => {
+        const small = [{ type: "text" as const, text: "short prompt" }]
+        expect(partitionAcpPromptBlocks(small, 1024)).toEqual([small])
+
+        // Multi-byte CJK + emoji surrogate pairs across batch boundaries
+        const unit = "中文测试🚀"
+        const repeated = unit.repeat(2500) // ~25 KB UTF-8
+        const imageBlock = { type: "image" as const, data: "AQID", mimeType: "image/png" }
+        const batches = partitionAcpPromptBlocks(
+            [{ type: "text", text: repeated }, imageBlock, { type: "text", text: "TAIL_MARKER" }],
+            10_000,
+        )
+
+        expect(batches.length).toBeGreaterThan(2)
+        for (const batch of batches) {
+            const batchTextBytes = batch.reduce(
+                (sum, block) => sum + (block.type === "text" ? Buffer.byteLength(block.text, "utf8") : 0),
+                0,
+            )
+            expect(batchTextBytes).toBeLessThanOrEqual(10_000)
+            for (const block of batch) {
+                if (block.type === "text") {
+                    // Valid UTF-16/UTF-8 round-trip means no split surrogate pairs
+                    expect(Buffer.from(block.text, "utf8").toString("utf8")).toBe(block.text)
+                }
+            }
+        }
+        expect(batches[0]?.[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining(`Host Context Part 1/${batches.length}`),
+        })
+        expect(batches.at(-1)?.[0]).toMatchObject({
+            type: "text",
+            text: expect.stringContaining(`Host Context Part ${batches.length}/${batches.length} — final part`),
+        })
+        expect(batches.some((b) => b.some((block) => block.type === "image" && block.data === "AQID"))).toBe(true)
+        const reconstructedBody = batches
+            .flatMap((b) => b.slice(1))
+            .filter((b): b is { type: "text"; text: string } => b.type === "text")
+            .map((b) => b.text)
+            .join("")
+        expect(reconstructedBody).toBe(`${repeated}TAIL_MARKER`)
+    })
+
+    it("splits oversized Mode A prompts into sequential seed calls and streams only the final response", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_SYSTEM_PROMPT_APPEND = "1"
+
+        const handler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "task-oversized-prompt",
+        })
+
+        const hugePrefix = `${"CHUNK_BODY_LINE\n".repeat(12_000)}` // ~192 KB > MAX_ACP_PROMPT_TEXT_BYTES
+        expect(Buffer.byteLength(hugePrefix, "utf8")).toBeGreaterThan(MAX_ACP_PROMPT_TEXT_BYTES)
+
+        const chunks = await collectChunks(
+            handler.createMessage("SYS_HUGE_TEST", [{ role: "user", content: `${hugePrefix}FINAL_USER_QUESTION` }]),
+        )
+        const streamedText = chunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        const streamedReasoning = chunks
+            .filter((c) => c.type === "reasoning")
+            .map((c) => String(c.reasoning))
+            .join("")
+
+        // Intermediate seed chunk (turn=1) must not leak into streamed text or reasoning
+        expect(streamedText).toContain("turn=2")
+        expect(streamedText).toContain("FINAL_USER_QUESTION")
+        expect(streamedText).not.toContain("turn=1")
+        expect(streamedReasoning).toContain("Thinking turn 2")
+        expect(streamedReasoning).not.toContain("Thinking turn 1")
+    })
+
+    it("places dline-antigravity-provider inside the task directory when it exists and evicts it before folder removal", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_ECHO_CWD = "1"
+        const docsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dline-docs-test-"))
+        process.env.DLINE_DOCS_DIR = docsRoot
+
+        try {
+            const taskDir = path.join(docsRoot, "tasks", "task-in-folder")
+            fs.mkdirSync(taskDir, { recursive: true })
+
+            const handler = new AntigravityHandler({
+                profile: buildProfile(),
+                mode: "act",
+                ulid: "task-in-folder",
+            })
+
+            const taskText = (
+                await collectChunks(
+                    handler.createMessage("SYS_IN_TASK", [{ role: "user", content: "Ping" }], undefined, {
+                        taskNamespace: "task-in-folder",
+                    }),
+                )
+            )
+                .filter((c) => c.type === "text")
+                .map((c) => String(c.text))
+                .join("")
+
+            const expectedCwd = path.join(taskDir, "dline-antigravity-provider")
+            const cwdMatch = taskText.match(/\[cwd=([^\]]+)\]/)
+            expect(path.resolve(cwdMatch?.[1] ?? "")).toBe(path.resolve(expectedCwd))
+            const agentContent = fs.readFileSync(path.join(expectedCwd, ".agents", "agents", "dline-provider.md"), "utf8")
+            expect(agentContent).toBe(ANTIGRAVITY_PROVIDER_AGENT_CONTENT)
+            expect(agentContent).not.toContain("SYS_IN_TASK")
+
+            // Evicting by task directory shuts down the pooled child so removing the task folder succeeds
+            await evictAntigravityAcpProcessesUnder(taskDir)
+            fs.rmSync(taskDir, { recursive: true, force: true })
+            expect(fs.existsSync(taskDir)).toBe(false)
+
+            // Untasked requests must not create phantom directories under tasks/
+            const untaskedText = (
+                await collectChunks(
+                    handler.createMessage("SYS_UNTASKED", [{ role: "user", content: "Untasked ping" }], undefined, {
+                        taskNamespace: "untasked:ephemeral-1",
+                    }),
+                )
+            )
+                .filter((c) => c.type === "text")
+                .map((c) => String(c.text))
+                .join("")
+            const untaskedCwd = untaskedText.match(/\[cwd=([^\]]+)\]/)?.[1] ?? ""
+            expect(path.resolve(untaskedCwd)).toBe(path.resolve(path.join(os.tmpdir(), "dline-antigravity-provider")))
+            expect(fs.existsSync(path.join(docsRoot, "tasks", "untasked:ephemeral-1"))).toBe(false)
+        } finally {
+            await disposeAllAntigravityAcpProcesses()
+            fs.rmSync(docsRoot, { recursive: true, force: true })
+        }
     })
 })

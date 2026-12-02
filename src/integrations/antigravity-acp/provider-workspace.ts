@@ -22,20 +22,8 @@ export interface PreparedProviderWorkspace {
     readonly agentFilePath: string
 }
 
-function resolveUserTag(): string {
-    if (typeof process.getuid === "function") {
-        return String(process.getuid())
-    }
-    try {
-        const username = os.userInfo().username.replace(/[^a-zA-Z0-9_-]/g, "_")
-        return username || "user"
-    } catch {
-        return "user"
-    }
-}
-
 function resolveWorkspaceDir(rootDir: string): string {
-    const candidate = path.join(rootDir, `dline-antigravity-provider-${resolveUserTag()}`)
+    const candidate = path.join(rootDir, "dline-antigravity-provider")
     try {
         const stat = fs.lstatSync(candidate)
         if (!stat.isSymbolicLink() && stat.isDirectory()) {
@@ -49,7 +37,7 @@ function resolveWorkspaceDir(rootDir: string): string {
 }
 
 /**
- * Prepare a clean, per-user workspace directory containing only Dline's zero-tool
+ * Prepare a clean isolated workspace directory containing only Dline's zero-tool
  * `dline-provider` agent definition so Mode A runs without workspace rules/skills
  * or local CLI file/shell/search tools.
  */

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
     ANTIGRAVITY_PROVIDER_AGENT_NAME,
     AntigravityAcpAuthManager,
+    AntigravityAcpProcessPool,
     applyAcpThoughtLevel,
     buildAcpLaunchArgs,
     compareSemver,
@@ -18,6 +19,7 @@ import {
     probeAntigravityBinary,
     resolveAntigravityBinary,
     sanitizeAcpText,
+    supportsAcpSystemPromptAppend,
     validateBinaryPath,
 } from "../index"
 
@@ -391,10 +393,11 @@ describe("antigravity-acp binary, version, and auth manager", () => {
         expect(setConfigOption).not.toHaveBeenCalled()
     })
 
-    it("provisions an idempotent isolated Mode A workspace with a zero-tool dline-provider agent", () => {
+    it("provisions an idempotent isolated Mode A workspace without username and with a zero-tool dline-provider agent", () => {
         const tempRoot = createTempDir("dline-isolated-provider-")
 
         const first = ensureAntigravityProviderWorkspace(tempRoot)
+        expect(path.basename(first.cwd)).toBe("dline-antigravity-provider")
         expect(first.agentName).toBe(ANTIGRAVITY_PROVIDER_AGENT_NAME)
         expect(fs.existsSync(first.agentFilePath)).toBe(true)
         const initialContent = fs.readFileSync(first.agentFilePath, "utf8")
@@ -411,5 +414,50 @@ describe("antigravity-acp binary, version, and auth manager", () => {
 
         const third = ensureAntigravityProviderWorkspace(tempRoot)
         expect(third).toEqual(second)
+    })
+
+    it("detects _meta.antigravity.systemPrompt.append capability safely", () => {
+        expect(supportsAcpSystemPromptAppend(undefined)).toBe(false)
+        expect(supportsAcpSystemPromptAppend({ protocolVersion: 1, agentCapabilities: {} } as never)).toBe(false)
+        expect(
+            supportsAcpSystemPromptAppend({
+                protocolVersion: 1,
+                agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } },
+            } as never),
+        ).toBe(true)
+        expect(
+            supportsAcpSystemPromptAppend({
+                protocolVersion: 1,
+                agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: false } } } },
+            } as never),
+        ).toBe(false)
+    })
+
+    it("evicts pooled ACP processes only under the targeted task directory", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+
+        const tasksRoot = createTempDir("dline-pool-evict-")
+        const taskACwd = path.join(tasksRoot, "task-a", "dline-antigravity-provider")
+        const taskBCwd = path.join(tasksRoot, "task-b", "dline-antigravity-provider")
+        fs.mkdirSync(taskACwd, { recursive: true })
+        fs.mkdirSync(taskBCwd, { recursive: true })
+
+        const pool = new AntigravityAcpProcessPool(60_000)
+        try {
+            const leaseA = await pool.acquire({ binaryPath: FAKE_SERVER_PATH, mode: "provider", cwd: taskACwd })
+            const leaseB = await pool.acquire({ binaryPath: FAKE_SERVER_PATH, mode: "provider", cwd: taskBCwd })
+            leaseA.release()
+            leaseB.release()
+            expect(pool.size()).toBe(2)
+
+            await pool.evictByCwdPrefix(path.join(tasksRoot, "task-a"))
+
+            expect(pool.size()).toBe(1)
+            expect(leaseA.client.isAlive()).toBe(false)
+            expect(leaseB.client.isAlive()).toBe(true)
+        } finally {
+            await pool.invalidateAll()
+        }
     })
 })

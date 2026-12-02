@@ -1,4 +1,5 @@
 import { releaseTaskMetricsBeforeDeletion } from "@core/metrics/MetricsDeletionGuard"
+import { evictAntigravityAcpProcessesUnder } from "@integrations/antigravity-acp"
 import { DeleteAllTaskHistoryCount } from "@shared/proto/dline/task"
 import fs from "fs/promises"
 import path from "path"
@@ -185,6 +186,7 @@ async function cleanupTaskFiles(preserveTaskIds: string[]): Promise<string[]> {
                     }
                 }
                 await closeInstanceStoragesUnder(taskRoot)
+                await evictAntigravityAcpProcessesUnder(taskRoot)
                 await fs.rm(taskRoot, {
                     recursive: true,
                     force: true,

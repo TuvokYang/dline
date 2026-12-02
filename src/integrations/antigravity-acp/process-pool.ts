@@ -1,3 +1,4 @@
+import path from "node:path"
 import type { InitializeResponse } from "@agentclientprotocol/sdk"
 import { resolveAntigravityBinary } from "./binary"
 import { AntigravityAcpClient } from "./protocol-client"
@@ -14,10 +15,20 @@ export interface AntigravityAcpLease {
 
 interface PoolEntry {
     readonly key: string
+    readonly cwd: string
     readonly client: AntigravityAcpClient
     readonly initResponse: InitializeResponse
     activeLeases: number
     idleTimer: ReturnType<typeof setTimeout> | undefined
+}
+
+function isPathWithinDirectory(candidatePath: string, rootDir: string): boolean {
+    const resolvedCandidate = path.resolve(candidatePath)
+    const resolvedRoot = path.resolve(rootDir)
+    const normalizedCandidate = process.platform === "win32" ? resolvedCandidate.toLowerCase() : resolvedCandidate
+    const normalizedRoot = process.platform === "win32" ? resolvedRoot.toLowerCase() : resolvedRoot
+    const prefix = normalizedRoot.endsWith(path.sep) ? normalizedRoot : `${normalizedRoot}${path.sep}`
+    return normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(prefix)
 }
 
 function buildPoolKey(binaryPath: string, config: AntigravityAcpLaunchConfig): string {
@@ -124,6 +135,16 @@ export class AntigravityAcpProcessPool {
         }
     }
 
+    /** Evict pooled ACP processes whose working directory sits inside `dirPath`. */
+    async evictByCwdPrefix(dirPath: string): Promise<void> {
+        const snapshot = [...this.entries.values()]
+        for (const entry of snapshot) {
+            if (!isPathWithinDirectory(entry.cwd, dirPath)) continue
+            this.clearEntry(entry)
+            await entry.client.dispose()
+        }
+    }
+
     size(): number {
         return this.entries.size
     }
@@ -144,6 +165,7 @@ export class AntigravityAcpProcessPool {
             const initResponse = await client.initialize({ enableTerminalAuth: true })
             const entry: PoolEntry = {
                 key,
+                cwd: path.resolve(config.cwd),
                 client,
                 initResponse,
                 activeLeases: 0,
@@ -162,6 +184,10 @@ export const antigravityAcpProcessPool = new AntigravityAcpProcessPool()
 
 export async function invalidateAntigravityAcpProcesses(): Promise<void> {
     await antigravityAcpProcessPool.invalidateAll()
+}
+
+export async function evictAntigravityAcpProcessesUnder(dirPath: string): Promise<void> {
+    await antigravityAcpProcessPool.evictByCwdPrefix(dirPath)
 }
 
 export async function disposeAllAntigravityAcpProcesses(): Promise<void> {

@@ -85,6 +85,12 @@ function flattenSelectOptionEntries(
     return flattened
 }
 
+/** Whether the ACP server advertises in-memory `systemPrompt.append` via `session/new` `_meta.antigravity`. */
+export function supportsAcpSystemPromptAppend(initResponse: InitializeResponse | undefined): boolean {
+    const meta = initResponse?.agentCapabilities?._meta as { antigravity?: { systemPrompt?: { append?: unknown } } } | undefined
+    return meta?.antigravity?.systemPrompt?.append === true
+}
+
 /** Extract selectable models and the backing configId from ACP `configOptions`. */
 export function extractModelsFromConfigOptions(
     configOptions?: readonly SessionConfigOption[] | null,
@@ -309,11 +315,26 @@ export class AntigravityAcpClient {
         await this.connection.agent.request(AGENT_METHODS.logout, {})
     }
 
-    async newSession(params: { cwd: string; additionalDirectories?: readonly string[] }): Promise<NewSessionResponse> {
+    async newSession(params: {
+        cwd: string
+        additionalDirectories?: readonly string[]
+        systemPromptAppend?: string
+    }): Promise<NewSessionResponse> {
         return await this.connection.agent.request(AGENT_METHODS.session_new, {
             cwd: params.cwd,
             mcpServers: [],
             ...(params.additionalDirectories?.length ? { additionalDirectories: [...params.additionalDirectories] } : {}),
+            ...(params.systemPromptAppend
+                ? {
+                      _meta: {
+                          antigravity: {
+                              systemPrompt: {
+                                  append: params.systemPromptAppend,
+                              },
+                          },
+                      },
+                  }
+                : {}),
         })
     }
 

@@ -14,6 +14,7 @@ let authenticated = scenario !== "auth_required_terminal" && scenario !== "auth_
 let activeModel = "gemini-2.5-pro"
 let activeThoughtLevel = "medium"
 const turnCounts = new Map()
+const sessionSystemPrompts = new Map()
 const pendingCancelResolvers = new Map()
 
 function buildConfigOptions() {
@@ -62,6 +63,9 @@ const server = agent({ name: "fake-agy-acp" })
             agentCapabilities: {
                 promptCapabilities: { image: true },
                 sessionCapabilities: {},
+                ...(process.env.FAKE_AGY_SYSTEM_PROMPT_APPEND === "1"
+                    ? { _meta: { antigravity: { tier: true, systemPrompt: { append: true } } } }
+                    : {}),
             },
             authMethods,
         }
@@ -77,7 +81,7 @@ const server = agent({ name: "fake-agy-acp" })
         authenticated = false
         return {}
     })
-    .onRequest(AGENT_METHODS.session_new, async () => {
+    .onRequest(AGENT_METHODS.session_new, async ({ params }) => {
         if (scenario === "keyring_locked") {
             process.stderr.write("libsecret: Cannot autolaunch D-Bus without X11\n")
             throw RequestError.authRequired(undefined, "Keyring locked")
@@ -87,6 +91,10 @@ const server = agent({ name: "fake-agy-acp" })
         }
         const sessionId = `fake-session-${turnCounts.size + 1}`
         turnCounts.set(sessionId, 0)
+        const appendMeta = params?._meta?.antigravity?.systemPrompt?.append
+        if (typeof appendMeta === "string" && appendMeta.length > 0) {
+            sessionSystemPrompts.set(sessionId, appendMeta)
+        }
         return {
             sessionId,
             configOptions: buildConfigOptions(),
@@ -199,6 +207,8 @@ const server = agent({ name: "fake-agy-acp" })
 
         const echoConfig = process.env.FAKE_AGY_ECHO_CONFIG === "1" ? ` [model=${activeModel};thought=${activeThoughtLevel}]` : ""
         const echoCwd = process.env.FAKE_AGY_ECHO_CWD === "1" ? ` [cwd=${process.cwd()}]` : ""
+        const echoSysMeta =
+            process.env.FAKE_AGY_ECHO_SYS_META === "1" ? ` [sysMeta=${sessionSystemPrompts.get(sessionId) ?? ""}]` : ""
 
         await client.notify(CLIENT_METHODS.session_update, {
             sessionId,
@@ -206,7 +216,7 @@ const server = agent({ name: "fake-agy-acp" })
                 sessionUpdate: "agent_message_chunk",
                 content: {
                     type: "text",
-                    text: `Echo[model=${activeModel}|turn=${turn}|args=${cliArgs.join(",")}]${echoConfig}${echoCwd}: ${textBlocks}`,
+                    text: `Echo[model=${activeModel}|turn=${turn}|args=${cliArgs.join(",")}]${echoConfig}${echoCwd}${echoSysMeta}: ${textBlocks}`,
                 },
             },
         })

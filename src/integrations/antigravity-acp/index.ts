@@ -28,6 +28,7 @@ export {
     AntigravityAcpProcessPool,
     antigravityAcpProcessPool,
     disposeAllAntigravityAcpProcesses,
+    evictAntigravityAcpProcessesUnder,
     invalidateAntigravityAcpProcesses,
 } from "./process-pool"
 export {
@@ -39,6 +40,7 @@ export {
     isKeyringLockedText,
     isMethodNotFoundError,
     sanitizeAcpText,
+    supportsAcpSystemPromptAppend,
 } from "./protocol-client"
 export {
     ANTIGRAVITY_PROVIDER_AGENT_CONTENT,
