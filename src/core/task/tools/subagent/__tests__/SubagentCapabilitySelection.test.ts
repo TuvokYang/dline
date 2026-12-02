@@ -1,3 +1,4 @@
+import { getRuleSourceCache } from "@core/context/instructions/user-instructions/RuleSourceCache"
 import * as skillDiscovery from "@core/context/instructions/user-instructions/skills"
 import { getSkillContent } from "@core/context/instructions/user-instructions/skills"
 import { PromptProfile } from "@core/prompts/profiles/types"
@@ -155,6 +156,7 @@ describe("SubagentCapabilitySelection independent run snapshot", () => {
     })
 
     afterEach(async () => {
+        getRuleSourceCache().disposeAll()
         vi.restoreAllMocks()
         vi.unstubAllEnvs()
         await fs.rm(temp, { recursive: true, force: true })
@@ -735,6 +737,7 @@ describe("SubagentCapabilitySelection independent run snapshot", () => {
         const configured = agent("rules: [{scope: workspace, path: policy.md}]")
         const selected = await resolveSubagentCapabilitySelection(config, configured, "Review", [], PromptProfile.Standard)
         await fs.writeFile(file, "Second policy body.", "utf8")
+        getRuleSourceCache().invalidatePath(file)
         configured.rules!.length = 0
         expect(selected.ruleInstructions.localClineRulesFileInstructions).toContain("First policy body.")
         expect(Object.isFrozen(selected.ruleInstructions)).toBe(true)

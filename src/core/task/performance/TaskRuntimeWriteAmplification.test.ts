@@ -94,8 +94,21 @@ interface StreamingRun {
     readonly publishedEvents: number
 }
 
+function buildDeterministicProse(length: number): string {
+    const chunks: string[] = []
+    let remaining = length
+    let index = 0
+    while (remaining > 0) {
+        const segment = `word${index.toString(36)} `
+        chunks.push(segment.length <= remaining ? segment : segment.slice(0, remaining))
+        remaining -= Math.min(segment.length, remaining)
+        index += 1
+    }
+    return chunks.join("")
+}
+
 async function runStreamingTurn(chunkCount: number, finalTextBytes = FINAL_TEXT_BYTES): Promise<StreamingRun> {
-    const finalText = "x".repeat(finalTextBytes)
+    const finalText = buildDeterministicProse(finalTextBytes)
     const parts = textChunks(finalText, chunkCount)
     const payloads = new CountingPayloadStore()
     const draft: ProviderDraftEnvelope = {

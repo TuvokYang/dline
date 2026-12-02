@@ -44,7 +44,11 @@ export function expandHomePath(inputPath: string, homeDir: string = os.homedir()
         return homeDir
     }
     if (inputPath.startsWith("~/") || inputPath.startsWith("~\\")) {
-        return path.join(homeDir, inputPath.slice(2))
+        const segments = inputPath
+            .slice(2)
+            .split(/[\\/]+/)
+            .filter(Boolean)
+        return path.join(homeDir, ...segments)
     }
     return inputPath
 }
