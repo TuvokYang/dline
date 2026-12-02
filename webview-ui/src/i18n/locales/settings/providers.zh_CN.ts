@@ -185,4 +185,18 @@ export const zhCN = {
     "settings.ui.claudeIdentity.enable": "发送 Claude Code 计费请求头",
     "settings.ui.claudeIdentity.help":
         "在每次请求中添加 Claude Code 计费归属信息。Anthropic 会使用多种信号判断请求归属，因此仅启用此项不能保证适用订阅配额。除非确定需要，否则请保持关闭。",
+    "settings.ui.antigravity.executionMode": "运行模式",
+    "settings.ui.antigravity.modeProvider": "模式 A：标准提供商（Plan / Act / 子代理）",
+    "settings.ui.antigravity.modeProviderHelp": "通过 ACP 使用 Antigravity 进行推理和文本生成，由 Dline 通过 XML 通道执行工具。",
+    "settings.ui.antigravity.modeDelegatedSubagent": "模式 B：委托子代理（仅限子代理）",
+    "settings.ui.antigravity.modeDelegatedSubagentHelp":
+        "将子代理推理与工具执行委托给 Antigravity CLI；工具权限会桥接到 Dline 自动批准规则，后台与并行子代理默认 fail-closed 拒绝需人工确认的操作。",
+    "settings.ui.antigravity.delegatedUsageLocked": "委托子代理模式仅可用于子代理，不可分配给 Plan 或 Act。",
+    "settings.ui.antigravity.refreshModels": "刷新模型",
+    "settings.ui.antigravity.binaryPath": "自定义 agy 可执行文件路径",
+    "settings.ui.antigravity.binaryPathPlaceholder": "自动查找 agy（PATH、~/.gemini/bin 及默认客户端路径）",
+    "settings.ui.antigravity.agentName": "代理名称覆盖（--agent）",
+    "settings.ui.antigravity.agentNamePlaceholder": "默认 Antigravity 代理",
+    "settings.ui.antigravity.enableSandbox": "启用 CLI 沙盒（--sandbox）",
+    "settings.ui.antigravity.disableTelemetry": "禁用 CLI 遥测（--disable-telemetry）",
 } satisfies UiResource<typeof en>

@@ -4,6 +4,8 @@
 
 ### Added
 - A reply or reasoning step that repeats without new information now stops immediately and the original task resumes on its own.
+- Added the Antigravity provider over the local `agy` CLI (ACP), reusing local sign-in.
+- Added standard and subagent-only delegated modes for Antigravity, with delegated permissions governed by Dline approval rules.
 
 ### Changed
 - Reading a task title now takes only the first line instead of traversing the entire message history.
@@ -24,3 +26,5 @@
 - A compaction summary now collapses to a scrollable multi-line window matching the thinking row, renders as Markdown in both collapsed and expanded views, and shows task_progress separately.
 - A local absolute path link in Markdown, including a drive letter and a `:line` suffix, now opens and locates the file in VS Code, with a notice when the file is missing.
 - Subagent cards and Activities entries now show the timeout that actually applied to that run.
+- A transient repetition error now appears in the error card, and the correction sent to the model is no longer shown to the user.
+- Task completions with workspace changes now show the View Changes and Explain Changes buttons immediately, without waiting for follow-up feedback.

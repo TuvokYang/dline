@@ -19,6 +19,7 @@ import {
     type ResolveAgentConfigOptions,
     resolveAgentConfig,
 } from "../subagent/AgentConfigLoader"
+import { createSubagentRunner } from "../subagent/createSubagentRunner"
 import { DEFAULT_SUBAGENT_NAME, isDefaultSubagentName } from "../subagent/DefaultSubagentConfig"
 import {
     applyProfileOverride,
@@ -32,12 +33,12 @@ import {
     runSubagent,
     type SubagentExecResult,
     type SubagentProgressUpdate,
+    type SubagentRunnerLike,
     type SubagentRunStats,
 } from "../subagent/SubagentExecutor"
 import { getSubagentFanoutBudget, type SubagentFanoutBudget, type SubagentSlot } from "../subagent/SubagentFanoutBudget"
 import { type SubagentBatchRecord, SubagentJobManager, type SubagentJobRecord } from "../subagent/SubagentJobManager"
 import { parseUseSubagentRequest, parseUseSubagentsRequest } from "../subagent/SubagentRequestParser"
-import { SubagentRunner } from "../subagent/SubagentRunner"
 import type { IFullyManagedTool, IPreparableToolHandler, ToolHandlerPreparationResult } from "../ToolExecutorCoordinator"
 import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
@@ -499,8 +500,9 @@ export async function restoreSubagentActivityRetry(config: TaskConfig, activityI
     // from the subagent config alone would retry on a different model, so the
     // recorded binding is reapplied before the runner is built.
     const retryAgentConfig = applyRecipeProfile(resolvedSubagent?.config, effectiveSubagentName, recipe.profileName)
-    const runner = new SubagentRunner(config, effectiveSubagentName, retryAgentConfig, {
+    const runner = createSubagentRunner(config, effectiveSubagentName, retryAgentConfig, {
         inheritTaskAbort: false,
+        allowExplicitApproval: false,
         taskText: recipe.task,
         reloadCapabilityConfig: createCapabilityConfigReloader(resolvedSubagent?.path),
     })
@@ -751,7 +753,7 @@ async function presentSubagentUse(
 async function runBudgetedSubagent(
     budget: SubagentFanoutBudget,
     poolInstance: string,
-    runner: SubagentRunner,
+    runner: SubagentRunnerLike,
     options: {
         prompt: string
         timeoutSeconds: number
@@ -797,13 +799,19 @@ async function runBudgetedSubagent(
         // really stops, so the batch keeps draining without the budget
         // pretending the resource is free.
         try {
-            const settled = await runner.whenAbandonedWorkSettled()
+            const abandonedAwareRunner = runner as SubagentRunnerLike & {
+                whenAbandonedWorkSettled?: () => Promise<boolean>
+                claimOutstandingAbandonedWork?: () => Promise<unknown> | undefined
+            }
+            const settled = abandonedAwareRunner.whenAbandonedWorkSettled
+                ? await abandonedAwareRunner.whenAbandonedWorkSettled()
+                : true
             if (!settled) {
                 // The claim is one-shot: a runner survives its retries, so a tool
                 // wedged by an earlier attempt is still listed here. Charging it
                 // again would shrink the allowance below the work that is really
                 // outstanding and starve unrelated items.
-                const outstanding = runner.claimOutstandingAbandonedWork()
+                const outstanding = abandonedAwareRunner.claimOutstandingAbandonedWork?.()
                 if (outstanding) {
                     budget.withholdCapacity(outstanding)
                     Logger.warn(
@@ -995,8 +1003,9 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
         if (request.options.background) {
             // A background job outlives the turn that started it; its own job
             // cancellation, not the parent turn's abort, ends it.
-            const runner = new SubagentRunner(config, effectiveSubagentName, resolvedSubagent?.config, {
+            const runner = createSubagentRunner(config, effectiveSubagentName, resolvedSubagent?.config, {
                 inheritTaskAbort: false,
+                allowExplicitApproval: false,
                 taskText: request.task,
                 reloadCapabilityConfig: createCapabilityConfigReloader(resolvedSubagent?.path),
             })
@@ -1077,11 +1086,12 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
 
         config.taskState.consecutiveMistakeCount = 0
         config.taskState.isExecutingSubagent = true
-        const foregroundRunner = new SubagentRunner(config, effectiveSubagentName, resolvedSubagent?.config, {
+        let isContinuedInBackground = false
+        const foregroundRunner = createSubagentRunner(config, effectiveSubagentName, resolvedSubagent?.config, {
+            allowExplicitApproval: () => !isContinuedInBackground,
             taskText: request.task,
             reloadCapabilityConfig: createCapabilityConfigReloader(resolvedSubagent?.path),
         })
-        let isContinuedInBackground = false
         let resolveHandoff: (() => void) | undefined
         const handoffPromise = new Promise<void>((resolve) => {
             resolveHandoff = resolve
@@ -1380,11 +1390,12 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
         }))
         // Runners are addressed by job id: rejected items make the executing set
         // sparse, so array position is not a usable identity.
-        const runnersByJobId = new Map<string, SubagentRunner>(
+        const runnersByJobId = new Map<string, SubagentRunnerLike>(
             planned.map((item) => [
                 item.jobId,
-                new SubagentRunner(config, item.subagentName, item.agentConfig, {
+                createSubagentRunner(config, item.subagentName, item.agentConfig, {
                     inheritTaskAbort: !request.options.background,
+                    allowExplicitApproval: false,
                     taskText: item.task,
                     reloadCapabilityConfig: createCapabilityConfigReloader(capabilityConfigPaths.get(item.subagentName)),
                 }),
@@ -1395,7 +1406,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
         if (request.options.background) {
             // The manager assigns its own job ids for background work, so the
             // planned id is only the key used to reach this item's runner here.
-            const runnerByBatchPosition = planned.map((item) => runnersByJobId.get(item.jobId) as SubagentRunner)
+            const runnerByBatchPosition = planned.map((item) => runnersByJobId.get(item.jobId) as SubagentRunnerLike)
             const batch = getSubagentJobManager(config).startBatch({
                 timeoutSeconds: request.options.timeoutSeconds,
                 items: planned.map((item, position) => ({
@@ -1543,7 +1554,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
         }
         planned.forEach((item) => {
             const entry = entriesByJobId.get(item.jobId) as SubagentStatusItem
-            const runner = runnersByJobId.get(item.jobId) as SubagentRunner
+            const runner = runnersByJobId.get(item.jobId) as SubagentRunnerLike
             createSubagentActivity(
                 config,
                 entry,
@@ -1575,7 +1586,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
             Promise.all(
                 planned.map((item) => {
                     const entry = entriesByJobId.get(item.jobId) as SubagentStatusItem
-                    return runBudgetedSubagent(budget, config.ulid, runnersByJobId.get(item.jobId) as SubagentRunner, {
+                    return runBudgetedSubagent(budget, config.ulid, runnersByJobId.get(item.jobId) as SubagentRunnerLike, {
                         prompt: item.prompt,
                         timeoutSeconds: item.timeoutSeconds,
                         onProgress: (update: SubagentProgressUpdate) => applyProgress(config, entry, update),
@@ -1623,7 +1634,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
             completedResults.forEach((result: SubagentExecResult, position) => {
                 const item = planned[position]
                 const entry = entriesByJobId.get(item.jobId) as SubagentStatusItem
-                const foregroundRunner = runnersByJobId.get(item.jobId) as SubagentRunner
+                const foregroundRunner = runnersByJobId.get(item.jobId) as SubagentRunnerLike
                 entry.status = result.status
                 entry.result = result.result
                 entry.error = result.error

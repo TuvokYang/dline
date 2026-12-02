@@ -2,6 +2,7 @@ import { GPT_IMAGE_2_SUBSCRIPTION_MODEL_ID } from "@shared/image-generation"
 import { ApiFormat, type ThinkingConfig } from "@shared/proto/dline/models/metadata"
 import { type ImageGenerationProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
+import { AntigravityExecutionMode } from "@shared/proto/dline/provider/antigravity"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import { PROFILE_PROVIDER_KEYS, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
@@ -127,7 +128,13 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     const supportsHosted =
         ((profile.provider === "openai" && supportsResponses) || profile.provider === "openai-codex") && hasCurrentImageCatalog
 
+    const isAntigravityDelegatedSubagent =
+        profile.provider === "antigravity" &&
+        profile.antigravity?.executionMode === AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT
+    const effectiveUsedFor = isAntigravityDelegatedSubagent ? ["subagents"] : profile.usedFor
+
     const toggleUse = (mode: "act" | "plan" | "subagents"): void => {
+        if (isAntigravityDelegatedSubagent) return
         onUpdate({
             usedFor: profile.usedFor.includes(mode)
                 ? profile.usedFor.filter((item) => item !== mode)
@@ -222,7 +229,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                     <div
                         className="col-start-2 row-start-2 ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1 xs:row-start-1"
                         data-testid="profile-summary-tail">
-                        <ProfileUsageBadges usedFor={profile.usedFor} />
+                        <ProfileUsageBadges usedFor={effectiveUsedFor} />
                         <ProfileCapabilityIcons capabilities={info?.capabilities} />
                     </div>
                 </div>
@@ -290,33 +297,47 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                         </select>
                     </ProfileField>
 
-                    {hasProvider && profile.provider !== "openai" && profile.provider !== "deepseek" && (
-                        <WebToolsModeControl
-                            onChange={(webToolsMode) => onUpdate({ webToolsMode })}
-                            value={profile.webToolsMode}
-                        />
-                    )}
+                    {hasProvider &&
+                        profile.provider !== "openai" &&
+                        profile.provider !== "deepseek" &&
+                        !isAntigravityDelegatedSubagent && (
+                            <WebToolsModeControl
+                                onChange={(webToolsMode) => onUpdate({ webToolsMode })}
+                                value={profile.webToolsMode}
+                            />
+                        )}
 
                     <ProfileSection aria-label={t("settings.ui.profileUsage")}>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                            {(["act", "plan", "subagents"] as const).map((mode) => (
-                                <label className="flex cursor-pointer items-center gap-1 text-sm" key={mode}>
-                                    <input
-                                        checked={profile.usedFor.includes(mode)}
-                                        className="w-3 h-3"
-                                        onChange={() => toggleUse(mode)}
-                                        type="checkbox"
-                                    />
-                                    <span>
-                                        {mode === "act"
-                                            ? t("settings.ui.act")
-                                            : mode === "plan"
-                                              ? t("settings.ui.plan")
-                                              : t("settings.ui.subagents")}
-                                    </span>
-                                </label>
-                            ))}
+                            {(["act", "plan", "subagents"] as const).map((mode) => {
+                                const checked = effectiveUsedFor.includes(mode)
+                                return (
+                                    <label
+                                        className={`flex items-center gap-1 text-sm ${isAntigravityDelegatedSubagent ? "cursor-default opacity-70" : "cursor-pointer"}`}
+                                        key={mode}>
+                                        <input
+                                            checked={checked}
+                                            className="w-3 h-3"
+                                            disabled={isAntigravityDelegatedSubagent}
+                                            onChange={() => toggleUse(mode)}
+                                            type="checkbox"
+                                        />
+                                        <span>
+                                            {mode === "act"
+                                                ? t("settings.ui.act")
+                                                : mode === "plan"
+                                                  ? t("settings.ui.plan")
+                                                  : t("settings.ui.subagents")}
+                                        </span>
+                                    </label>
+                                )
+                            })}
                         </div>
+                        {isAntigravityDelegatedSubagent ? (
+                            <p className="mt-1 mb-0 text-xs text-description">
+                                {t("settings.ui.antigravity.delegatedUsageLocked")}
+                            </p>
+                        ) : null}
                     </ProfileSection>
 
                     {imageGenerationEnabled ? (

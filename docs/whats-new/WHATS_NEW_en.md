@@ -16,6 +16,13 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
   number of items. Unit tests enforce both.
 -->
 
+## Unreleased
+
+- **Antigravity (ACP) provider**: Run via local `agy` CLI with local sign-in in standard or approval-gated subagent mode.
+- **Remote model repetition mitigation**: Cut off remote models stuck in repetition loops so tasks resume instead of stalling.
+- **Runtime architecture**: Cache rules, deduplicate state broadcasts, bound hidden buffers, and isolate telemetry channels.
+- **Task steering and restore**: Follow-ups keep unfinished steps in order, and restored checkpoints stay paused to resume.
+
 ## 0.14.4
 
 - **GPT-6.2 prompt caching**: OpenAI and ChatGPT Subscription move GPT-6.2 system prompts into cached Responses input.

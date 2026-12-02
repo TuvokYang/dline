@@ -91,6 +91,8 @@ export function convertProtoToApiProvider(provider: ProtoApiProvider): ApiProvid
             return "openai-codex"
         case ProtoApiProvider.OPENCODE:
             return "opencode"
+        case ProtoApiProvider.ANTIGRAVITY:
+            return "antigravity"
         default:
             return "anthropic"
     }

@@ -49,6 +49,7 @@ export const sidebar = [
                             "provider-config/anthropic",
                             "provider-config/openrouter",
                             "provider-config/opencode",
+                            "provider-config/antigravity",
                             {
                                 label: "Amazon Bedrock",
                                 collapsed: true,

@@ -89,6 +89,15 @@ export const allProviderModels: Record<string, ProviderModelsConfig> = {
         models: claudeCodeModels,
         defaultModelId: firstKey(claudeCodeModels),
     },
+    antigravity: {
+        provider: "antigravity",
+        providerName: "Antigravity",
+        tier: "frontier",
+        frontierRank: 25,
+        billingMode: "subscription",
+        models: emptyModels,
+        defaultModelId: "",
+    },
     bedrock: {
         provider: "bedrock",
         providerName: "Amazon Bedrock",

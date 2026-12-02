@@ -16,7 +16,7 @@ import { Controller } from ".."
  * keep the preview behaviour: their listings either omit metadata or already
  * have a persisted writer.
  */
-const PERSISTED_DISCOVERY_PROVIDER_IDS: ReadonlySet<string> = new Set(["opencode"])
+const PERSISTED_DISCOVERY_PROVIDER_IDS: ReadonlySet<string> = new Set(["opencode", "antigravity"])
 
 /**
  * List the model ids a provider currently exposes.

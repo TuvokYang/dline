@@ -1,0 +1,328 @@
+import fs from "node:fs"
+import path from "node:path"
+import { normalizeApiProfile } from "@core/controller/file/getApiProfiles"
+import { disposeAllAntigravityAcpProcesses } from "@integrations/antigravity-acp"
+import { ApiFormat } from "@shared/proto/dline/models/metadata"
+import { ApiProfile } from "@shared/proto/dline/profile"
+import { AntigravityExecutionMode, AntigravityProviderConfig } from "@shared/proto/dline/provider/antigravity"
+import { flatMeteredPricing } from "@shared/providers/pricing-shape"
+import { afterEach, describe, expect, it } from "vitest"
+import { AntigravityHandler } from "../antigravity"
+
+const FAKE_SERVER_PATH = path.resolve(
+    __dirname,
+    "../../../../integrations/antigravity-acp/__tests__/fixtures/fake-acp-server.mjs",
+)
+
+function buildProfile(overrides: Partial<ApiProfile> = {}, configOverrides: Partial<AntigravityProviderConfig> = {}): ApiProfile {
+    return ApiProfile.create({
+        id: "ag-profile-1",
+        name: "antigravity:gemini-2.5-pro",
+        provider: "antigravity",
+        modelId: "gemini-2.5-pro",
+        usedFor: ["act", "plan", "subagents"],
+        enabled: true,
+        antigravity: AntigravityProviderConfig.create({
+            executionMode: AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_PROVIDER,
+            binaryPath: FAKE_SERVER_PATH,
+            ...configOverrides,
+        }),
+        ...overrides,
+    })
+}
+
+async function collectChunks(iterable: AsyncIterable<unknown>): Promise<Array<Record<string, unknown>>> {
+    const out: Array<Record<string, unknown>> = []
+    for await (const chunk of iterable) {
+        out.push(chunk as Record<string, unknown>)
+    }
+    return out
+}
+
+describe("AntigravityHandler (Mode A)", () => {
+    const savedEnv = { ...process.env }
+
+    afterEach(async () => {
+        process.env = { ...savedEnv }
+        await disposeAllAntigravityAcpProcesses()
+    })
+
+    it("enforces ApiFormat.ACP and XML tool channel (supportsTools: false)", () => {
+        const handler = new AntigravityHandler({
+            profile: buildProfile({ modelId: "gemini-2.5-flash" }),
+            mode: "act",
+        })
+        expect(handler.getProviderId()).toBe("antigravity")
+        expect(handler.getSelectedApiFormat()).toBe(ApiFormat.ACP)
+        expect(handler.supportsAccountUsagePolling).toBe(false)
+        const model = handler.getModel()
+        expect(model.id).toBe("gemini-2.5-flash")
+        expect(model.info.apiFormats).toEqual([ApiFormat.ACP])
+        expect(model.info.capabilities?.supportsTools).toBe(false)
+    })
+
+    it("streams reasoning, delta continuity across turns, and full replay on history rewrite", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+
+        const handler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "task-stream-test",
+        })
+
+        // Turn 1: full initial prompt + system instructions + selected model
+        const turn1Chunks = await collectChunks(handler.createMessage("SYS_PROMPT", [{ role: "user", content: "Hello Turn 1" }]))
+        const turn1Text = turn1Chunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn1Chunks.some((c) => c.type === "reasoning")).toBe(true)
+        expect(turn1Text).toContain("turn=1")
+        expect(turn1Text).toContain("[System Instructions]")
+        expect(turn1Text).toContain("Hello Turn 1")
+
+        // Turn 2: continuous append reuses the same ACP session and sends delta only
+        const turn2Chunks = await collectChunks(
+            handler.createMessage("SYS_PROMPT", [
+                { role: "user", content: "Hello Turn 1" },
+                { role: "assistant", content: turn1Text },
+                { role: "user", content: "Followup Turn 2" },
+            ]),
+        )
+        const turn2Text = turn2Chunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn2Text).toContain("turn=2")
+        expect(turn2Text).toContain("Followup Turn 2")
+        expect(turn2Text).not.toContain("Hello Turn 1")
+
+        // Turn 3: altered prefix (compaction/rewind) opens a fresh session and replays full prompt
+        const turn3Chunks = await collectChunks(
+            handler.createMessage("SYS_PROMPT", [
+                { role: "user", content: "Compacted Summary" },
+                { role: "user", content: "Continue Turn 3" },
+            ]),
+        )
+        const turn3Text = turn3Chunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn3Text).toContain("turn=1")
+        expect(turn3Text).toContain("Compacted Summary")
+        expect(turn3Text).toContain("Continue Turn 3")
+    })
+
+    it("rejects Plan/Act execution when profile is configured for Mode B (Delegated Subagent)", async () => {
+        const handler = new AntigravityHandler({
+            profile: buildProfile(
+                { usedFor: ["subagents"] },
+                { executionMode: AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT },
+            ),
+            mode: "plan",
+        })
+
+        await expect(collectChunks(handler.createMessage("SYS", [{ role: "user", content: "hi" }]))).rejects.toThrow(
+            /Delegated Subagent/i,
+        )
+    })
+
+    it("rejects any ACP tool permission request unconditionally in Mode A", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "permission_probe"
+        process.env.FAKE_PERMISSION_TOOL_CALL = JSON.stringify({
+            toolCallId: "tc-mode-a",
+            kind: "read",
+            title: "Read README",
+            rawInput: { path: "README.md" },
+        })
+
+        const handler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "task-perm-reject",
+        })
+
+        const chunks = await collectChunks(handler.createMessage("SYS", [{ role: "user", content: "read" }]))
+        const text = chunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(text).toContain('"optionId":"reject_once"')
+    })
+
+    it("cancels cleanly via session/cancel when aborted mid-turn", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "cancel_test"
+
+        const handler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "task-cancel-test",
+        })
+
+        const received: Array<Record<string, unknown>> = []
+        for await (const chunk of handler.createMessage("SYS", [{ role: "user", content: "wait" }])) {
+            received.push(chunk as unknown as Record<string, unknown>)
+            if (chunk.type === "text") {
+                handler.abort()
+            }
+        }
+        expect(received.some((c) => c.type === "text")).toBe(true)
+    })
+
+    it("evicts hung ACP subprocess via 2.5s kill fallback when session/cancel is ignored", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "hang_on_cancel"
+        const handler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "task-hang-test",
+        })
+        const chunks: Array<Record<string, unknown>> = []
+        await expect(
+            (async () => {
+                for await (const chunk of handler.createMessage("SYS", [{ role: "user", content: "hang" }])) {
+                    chunks.push(chunk as unknown as Record<string, unknown>)
+                    if (chunk.type === "text") {
+                        handler.abort()
+                    }
+                }
+            })(),
+        ).rejects.toThrow()
+        expect(chunks.some((c) => c.type === "text")).toBe(true)
+    }, 10_000)
+
+    it("forces usedFor to ['subagents'] when normalizing a Mode B Antigravity profile", () => {
+        const normalized = normalizeApiProfile({
+            id: "ag-norm",
+            provider: "antigravity",
+            modelId: "gemini-2.5-pro",
+            usedFor: ["act", "plan", "subagents"],
+            antigravity: {
+                executionMode: AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT,
+            },
+        })
+        expect(normalized.usedFor).toEqual(["subagents"])
+    })
+
+    it("preserves contextWindow, maxTokens, and pricing overrides in getModel() even when modelId is empty", () => {
+        const customPricing = flatMeteredPricing(2.5, 10, 0.5, 0.25)
+        const handler = new AntigravityHandler({
+            profile: buildProfile(
+                { modelId: "" },
+                {
+                    capabilities: { contextWindow: 256_000, maxTokens: 16_384 },
+                    pricing: customPricing,
+                },
+            ),
+            mode: "act",
+        })
+
+        const model = handler.getModel()
+        expect(model.id).toBe("default")
+        expect(model.info.apiFormats).toEqual([ApiFormat.ACP])
+        expect(model.info.capabilities?.supportsTools).toBe(false)
+        expect(model.info.capabilities?.contextWindow).toBe(256_000)
+        expect(model.info.capabilities?.maxTokens).toBe(16_384)
+        expect(model.info.pricing?.strategy?.flat?.prices).toMatchObject({
+            inputPrice: 2.5,
+            outputPrice: 10,
+            cacheWritePrice: 0.5,
+            cacheReadPrice: 0.25,
+        })
+    })
+
+    it("applies antigravity.reasoning via thought_level setConfigOption and resets session when reasoning changes", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_ECHO_CONFIG = "1"
+
+        const taskUlid = "task-thought-level-test"
+        const highProfile = buildProfile({}, { reasoning: { enableThinking: true, effort: "high" } })
+        const highHandler = new AntigravityHandler({
+            profile: highProfile,
+            mode: "act",
+            ulid: taskUlid,
+        })
+
+        const highChunks = await collectChunks(highHandler.createMessage("SYS", [{ role: "user", content: "Turn 1 high" }]))
+        const highText = highChunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(highText).toContain("[model=gemini-2.5-pro;thought=high]")
+
+        // Changing reasoning even with an append-only history must open a fresh session and apply the new thought_level
+        const disabledHandler = new AntigravityHandler({
+            profile: buildProfile({}, { reasoning: { enableThinking: false } }),
+            mode: "act",
+            ulid: taskUlid,
+        })
+        const offChunks = await collectChunks(
+            disabledHandler.createMessage("SYS", [
+                { role: "user", content: "Turn 1 high" },
+                { role: "assistant", content: highText },
+                { role: "user", content: "Turn 2 off" },
+            ]),
+        )
+        const offText = offChunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(offText).toContain("turn=1")
+        expect(offText).toContain("[model=gemini-2.5-pro;thought=none]")
+    })
+
+    it("isolates Mode A cwd, disables default customizations, applies dline-provider agent, and injects guardrail", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_ECHO_CWD = "1"
+
+        const handler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "task-isolated-mode-a",
+        })
+
+        const chunks = await collectChunks(handler.createMessage("DLINE_SYS_PROMPT", [{ role: "user", content: "Ping" }]))
+        const text = chunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+
+        expect(text).toContain("--disable-telemetry,--include-default-customizations=false,--agent,dline-provider")
+        const cwdMatch = text.match(/\[cwd=([^\]]+)\]/)
+        const spawnedCwd = cwdMatch?.[1] ?? ""
+        expect(spawnedCwd.length).toBeGreaterThan(0)
+        expect(path.resolve(spawnedCwd)).not.toBe(path.resolve(process.cwd()))
+        expect(fs.existsSync(path.join(spawnedCwd, ".agents", "agents", "dline-provider.md"))).toBe(true)
+        expect(text).toContain("[System Instructions]")
+        expect(text).toContain("Do NOT invoke any built-in CLI tools or subagents")
+        expect(text).toContain("DLINE_SYS_PROMPT")
+    })
+
+    it("preserves explicit custom --agent override in Mode A while still disabling default customizations", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_ECHO_CWD = "1"
+
+        const handler = new AntigravityHandler({
+            profile: buildProfile({}, { agentName: "my-custom-agent" }),
+            mode: "act",
+            ulid: "task-custom-agent-mode-a",
+        })
+
+        const chunks = await collectChunks(handler.createMessage("", [{ role: "user", content: "Ping" }]))
+        const text = chunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+
+        expect(text).toContain("--disable-telemetry,--include-default-customizations=false,--agent,my-custom-agent")
+        expect(text).toContain(`[cwd=${process.cwd()}]`)
+        expect(text).toContain("[System Instructions]")
+        expect(text).toContain("Do NOT invoke any built-in CLI tools or subagents")
+    })
+})

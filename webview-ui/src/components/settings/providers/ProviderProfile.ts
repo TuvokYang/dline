@@ -3,6 +3,7 @@
 export type { ApiProfile } from "@shared/proto/dline/profile"
 
 import { type ApiProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
+import { AntigravityExecutionMode, AntigravityProviderConfig } from "@shared/proto/dline/provider/antigravity"
 import { WebToolsMode } from "@shared/proto/dline/provider/common"
 import { OpenCodeMode, OpenCodeProviderConfig } from "@shared/proto/dline/provider/opencode"
 
@@ -84,6 +85,7 @@ export function createEmptyApiProfile(): ApiProfile {
         wandb: undefined,
         dify: undefined,
         opencode: undefined,
+        antigravity: undefined,
     }
 }
 
@@ -99,6 +101,14 @@ export function defaultProviderConfig(provider: string): Partial<ApiProfile> | u
     if (provider === "opencode") {
         return {
             opencode: OpenCodeProviderConfig.create({ mode: OpenCodeMode.OPEN_CODE_MODE_CONSOLE }),
+        }
+    }
+    if (provider === "antigravity") {
+        return {
+            antigravity: AntigravityProviderConfig.create({
+                executionMode: AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_PROVIDER,
+                disableTelemetry: true,
+            }),
         }
     }
     return undefined

@@ -1,0 +1,55 @@
+---
+title: Antigravity (ACP)
+description: 通过 Agent Client Protocol (ACP) 连接本地 Google Antigravity CLI，支持零令牌托管登录以及模式 A/B 运行。
+---
+
+import { Steps } from "@astrojs/starlight/components"
+
+Antigravity 提供商通过 Agent Client Protocol (ACP) 连接本地 Antigravity CLI（`agy acp`）。它与使用 `GEMINI_API_KEY` 的 Google Gemini 以及 GCP Vertex AI 完全独立。
+
+## 前置条件
+
+- 安装 `1.5.5` 或更高版本的 Antigravity CLI（`agy`）。更早版本存在 `session/request_permission` 去重缺陷，可能导致 ACP 回合挂起。
+- Dline 会自动探测系统 `PATH`、`~/.gemini/bin`、`%LOCALAPPDATA%\agy\bin`（Windows）/ `~/.local/bin`（macOS/Linux）以及 Antigravity 客户端常用安装路径；若安装在其他位置，请在 Antigravity 配置面板中填写**自定义 agy 可执行文件路径**。
+
+## 身份验证（零令牌托管）
+
+Dline 不会自行实现 Google OAuth，也不会读取或存储 Antigravity 的 OAuth 令牌。凭据完全由本地 `agy` 与系统钥匙串托管。
+
+<Steps>
+
+1. 打开 Dline **设置**，新建或选择一个配置并将 **Provider** 设为 **Antigravity**。
+
+2. 等待状态栏检查本地 `agy` 可执行文件、版本及当前登录状态。
+
+3. 点击 **登录**：
+   - 在支持 agent 认证的本地桌面环境中，Dline 会通过 ACP 发起 `authenticate`。
+   - 在 Remote SSH 会话或终端认证模式下，Dline 会打开集成终端运行 `agy acp --login`。请在终端中完成 Google 登录，随后关闭终端或点击 **刷新状态**。
+
+</Steps>
+
+在没有 D-Bus 或 Secret Service 的无头 Linux 环境下，如遇到钥匙串锁定提示，请先解锁系统钥匙串或在目标会话环境中通过交互式终端完成登录。
+
+## 运行模式
+
+每个 Antigravity 配置可在两种显式模式之间切换：
+
+| 模式 | 允许用途 | 工具执行归属 | 权限桥接策略 |
+| --- | --- | --- | --- |
+| **模式 A：标准提供商** | Plan / Act / 子代理 | Dline XML 工具通道 | 在隔离空工作区中通过 `--include-default-customizations=false` 与内置零工具 `dline-provider` agent 启动（若未覆盖 `--agent`），禁用 ACP `fs` / `terminal` 能力，并无条件拒绝任何 `session/request_permission`（`reject_once`）。 |
+| **模式 B：委托子代理** | 仅限子代理 | Antigravity CLI | 将 `session/request_permission` 桥接到 Dline 自动批准规则、`.agentignore` 与命令权限规则。 |
+
+选择 **模式 B：委托子代理** 时：
+
+- 配置用途会锁定为仅 `subagents`，设置界面与运行时都会阻止在 Plan 或 Act 中直接调用。
+- 自动批准作用域仅返回 `allow_once`（绝不返回 `allow_always`），确保后续每一次工具调用仍受 Dline 实时策略约束。
+- 需要人工确认的操作仅在单个前台子代理运行时弹窗提示；后台子代理与并行批次始终采用 fail-closed 策略直接拒绝（`reject_once`）。
+- 命中 `.agentignore` 或 `DLINE_COMMAND_PERMISSIONS` 拒绝规则的操作会在任何情况下被拒绝，不受全局自动批准开关影响。
+
+## 配置项
+
+- **模型**：点击**刷新模型**或展开下拉列表时，Dline 会通过 `agy acp` 会话配置项发现可用模型；也可以手动输入自定义或默认模型 ID。
+- **自定义 agy 可执行文件路径**：当 `agy` 不在 `PATH` 或默认客户端安装路径中时，可显式指定 `agy` 文件路径或所在目录（支持 `~/` 与 `~\` 前缀）。
+- **代理名称覆盖（`--agent`）**：可选传递给 `agy acp` 的代理名称。
+- **启用 CLI 沙盒（`--sandbox`）**：启动时附加 `--sandbox` 参数。
+- **禁用 CLI 遥测（`--disable-telemetry`）**：默认开启，启动时自动附加 `--disable-telemetry` 参数（可取消勾选以关闭）。

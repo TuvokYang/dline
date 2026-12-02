@@ -1,0 +1,232 @@
+import { Readable, Writable } from "node:stream"
+import { AGENT_METHODS, agent, CLIENT_METHODS, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk"
+
+const cliArgs = process.argv.slice(2)
+
+if (cliArgs.includes("--version")) {
+    const version = process.env.FAKE_AGY_VERSION || "1.6.0"
+    process.stdout.write(`agy ${version}\n`)
+    process.exit(0)
+}
+
+const scenario = process.env.FAKE_AGY_SCENARIO || "normal"
+let authenticated = scenario !== "auth_required_terminal" && scenario !== "auth_required_agent" && scenario !== "keyring_locked"
+let activeModel = "gemini-2.5-pro"
+let activeThoughtLevel = "medium"
+const turnCounts = new Map()
+const pendingCancelResolvers = new Map()
+
+function buildConfigOptions() {
+    return [
+        {
+            type: "select",
+            id: "model",
+            name: "Model",
+            category: "model",
+            currentValue: activeModel,
+            options: [
+                { value: "gemini-2.5-pro", name: "Gemini 2.5 Pro", description: "Default pro model" },
+                {
+                    group: "fast",
+                    name: "Fast Models",
+                    options: [{ value: "gemini-2.5-flash", name: "Gemini 2.5 Flash" }],
+                },
+            ],
+        },
+        {
+            type: "select",
+            id: "thought_level",
+            name: "Thinking Level",
+            category: "thought_level",
+            currentValue: activeThoughtLevel,
+            options: [
+                { value: "none", name: "Off" },
+                { value: "low", name: "Low" },
+                { value: "medium", name: "Medium" },
+                { value: "high", name: "High" },
+            ],
+        },
+    ]
+}
+
+const server = agent({ name: "fake-agy-acp" })
+    .onRequest(AGENT_METHODS.initialize, async () => {
+        const authMethods =
+            scenario === "auth_required_agent"
+                ? [{ id: "google-oauth", name: "Google Account" }]
+                : [{ id: "terminal-login", name: "Google Terminal Login", type: "terminal", args: ["--login"] }]
+
+        return {
+            protocolVersion: PROTOCOL_VERSION,
+            agentInfo: { name: "fake-agy", version: process.env.FAKE_AGY_VERSION || "1.6.0" },
+            agentCapabilities: {
+                promptCapabilities: { image: true },
+                sessionCapabilities: {},
+            },
+            authMethods,
+        }
+    })
+    .onRequest(AGENT_METHODS.authenticate, async ({ params }) => {
+        if (scenario === "auth_required_agent" && params.methodId === "google-oauth") {
+            authenticated = true
+            return {}
+        }
+        throw RequestError.authRequired(undefined, "Terminal auth required")
+    })
+    .onRequest(AGENT_METHODS.logout, async () => {
+        authenticated = false
+        return {}
+    })
+    .onRequest(AGENT_METHODS.session_new, async () => {
+        if (scenario === "keyring_locked") {
+            process.stderr.write("libsecret: Cannot autolaunch D-Bus without X11\n")
+            throw RequestError.authRequired(undefined, "Keyring locked")
+        }
+        if (!authenticated) {
+            throw RequestError.authRequired(undefined, "Authentication required")
+        }
+        const sessionId = `fake-session-${turnCounts.size + 1}`
+        turnCounts.set(sessionId, 0)
+        return {
+            sessionId,
+            configOptions: buildConfigOptions(),
+        }
+    })
+    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+        if (params.configId === "model" && typeof params.value === "string") {
+            activeModel = params.value
+        }
+        if (params.configId === "thought_level" && typeof params.value === "string") {
+            activeThoughtLevel = params.value
+        }
+        return {
+            configOptions: buildConfigOptions(),
+        }
+    })
+    .onRequest(AGENT_METHODS.session_close, async () => {
+        return {}
+    })
+    .onNotification(AGENT_METHODS.session_cancel, async ({ params }) => {
+        if (scenario === "hang_on_cancel") {
+            return
+        }
+        const resolveCancel = pendingCancelResolvers.get(params.sessionId)
+        if (resolveCancel) {
+            pendingCancelResolvers.delete(params.sessionId)
+            resolveCancel()
+        }
+    })
+    .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+        const sessionId = params.sessionId
+        const turn = (turnCounts.get(sessionId) ?? 0) + 1
+        turnCounts.set(sessionId, turn)
+
+        if (scenario === "cancel_test" || scenario === "hang_on_cancel") {
+            await client.notify(CLIENT_METHODS.session_update, {
+                sessionId,
+                update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "partial-before-cancel" },
+                },
+            })
+            await new Promise((resolve) => {
+                pendingCancelResolvers.set(sessionId, resolve)
+                setTimeout(resolve, 10_000).unref()
+            })
+            return { stopReason: "cancelled" }
+        }
+
+        if (scenario === "permission_probe") {
+            const rawToolCall = process.env.FAKE_PERMISSION_TOOL_CALL
+                ? JSON.parse(process.env.FAKE_PERMISSION_TOOL_CALL)
+                : { toolCallId: "tc-1", kind: "read", title: "Read file", rawInput: { path: "README.md" } }
+
+            await client.notify(CLIENT_METHODS.session_update, {
+                sessionId,
+                update: {
+                    sessionUpdate: "tool_call",
+                    toolCallId: rawToolCall.toolCallId || "tc-1",
+                    title: rawToolCall.title || "Tool call",
+                    kind: rawToolCall.kind || "read",
+                    status: "in_progress",
+                },
+            })
+
+            const permResponse = await client.request(CLIENT_METHODS.session_request_permission, {
+                sessionId,
+                toolCall: rawToolCall,
+                options: [
+                    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+                    { optionId: "allow_always", name: "Allow always", kind: "allow_always" },
+                    { optionId: "reject_once", name: "Reject once", kind: "reject_once" },
+                ],
+            })
+
+            await client.notify(CLIENT_METHODS.session_update, {
+                sessionId,
+                update: {
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: rawToolCall.toolCallId || "tc-1",
+                    status:
+                        permResponse.outcome.outcome === "selected" && permResponse.outcome.optionId === "allow_once"
+                            ? "completed"
+                            : "failed",
+                },
+            })
+
+            await client.notify(CLIENT_METHODS.session_update, {
+                sessionId,
+                update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: `PERMISSION_OUTCOME:${JSON.stringify(permResponse.outcome)}` },
+                },
+            })
+
+            return { stopReason: "end_turn" }
+        }
+
+        const textBlocks = (params.prompt || [])
+            .map((block) => (block.type === "text" ? block.text : `[${block.type}]`))
+            .join(" | ")
+
+        await client.notify(CLIENT_METHODS.session_update, {
+            sessionId,
+            update: {
+                sessionUpdate: "agent_thought_chunk",
+                content: { type: "text", text: `Thinking turn ${turn}` },
+            },
+        })
+
+        const echoConfig = process.env.FAKE_AGY_ECHO_CONFIG === "1" ? ` [model=${activeModel};thought=${activeThoughtLevel}]` : ""
+        const echoCwd = process.env.FAKE_AGY_ECHO_CWD === "1" ? ` [cwd=${process.cwd()}]` : ""
+
+        await client.notify(CLIENT_METHODS.session_update, {
+            sessionId,
+            update: {
+                sessionUpdate: "agent_message_chunk",
+                content: {
+                    type: "text",
+                    text: `Echo[model=${activeModel}|turn=${turn}|args=${cliArgs.join(",")}]${echoConfig}${echoCwd}: ${textBlocks}`,
+                },
+            },
+        })
+
+        await client.notify(CLIENT_METHODS.session_update, {
+            sessionId,
+            update: {
+                sessionUpdate: "usage_update",
+                used: 120,
+                size: 1000,
+            },
+        })
+
+        return { stopReason: "end_turn" }
+    })
+
+const writable = Writable.toWeb(process.stdout)
+const readable = Readable.toWeb(process.stdin)
+const stream = ndJsonStream(writable, readable)
+const connection = server.connect(stream)
+
+await connection.closed
+process.exit(0)
