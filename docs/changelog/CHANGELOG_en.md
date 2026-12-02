@@ -1,22 +1,27 @@
 # Changelog
 
-## [Unreleased]
+## [0.14.5]
 
 ### Added
-- Added the Antigravity (ACP) provider over the local `agy` CLI with local sign-in, standard and approval-gated subagent modes, account quota display, and custom pricing.
-- Stopped replies or reasoning stuck in repetitive loops immediately, showing a transient error card and resuming the task automatically.
+- The Antigravity provider uses your local `agy` sign-in and runs tools through Dline in standard mode, with optional tool delegation to `agy` for subagents under Dline’s approval settings.
+- Antigravity Profiles offer model-specific reasoning effort, five-hour and weekly quotas, and cost estimates based on custom prices.
+- Main tasks and standard subagents stop a repeating reply or reasoning stream and automatically continue the task.
 
 ### Changed
-- Consolidated account usage polling into one workspace-level service and enabled the bottom UsageBar in RECENT and narrow sidebars.
-- Collapsed compaction summaries into a scrollable Markdown view while displaying `task_progress` separately.
-- Improved rule caching, state broadcast serialization, hidden-panel stream buffering, and telemetry channel isolation to reduce overhead on long tasks.
+- Panels in the same workspace share quota readings for the active Profile, including the recent tasks view and narrow sidebars.
+- Compaction summaries show scrollable Markdown in a collapsible view with task progress listed separately.
+- When a follow-up arrives during a task, Dline prompts the model to answer it and continue unfinished steps.
+- Long tasks reuse cached rules and serialized state, and hidden panels batch streaming updates.
 
 ### Fixed
-- Fixed the bottom UsageBar briefly flashing stale usage from the previous Profile when switching models, Profiles, or modes.
-- Fixed task and subagent metrics displaying `0.000` when the billed cost is zero.
-- Fixed switching from Plan to Act with an empty input failing to continue an awaiting plan dialog.
-- Fixed View Changes and Explain Changes buttons not appearing immediately after a task completes with workspace changes.
-- Fixed model Profile hover cards not showing the real model ID, context window, and pricing.
-- Fixed follow-up messages interrupting unfinished steps and restored checkpoints sending requests automatically instead of pausing.
-- Fixed local absolute path links in Markdown (including drive letters and `:line`) not opening in VS Code, and subagent views showing inaccurate timeouts.
-- Fixed unavailable local telemetry endpoints or organization log replay failures disrupting active telemetry uploads.
+- The quota bar clears previous readings when switching models, Profiles, or modes.
+- Task and subagent metrics hide zero-cost amounts.
+- Switching from Plan to Act with an empty input continues a task awaiting feedback on a plan, question, or report.
+- Switching modes from history applies to the selected task and respects locks held by other windows.
+- Tasks continue after a successful manual `/compact`.
+- Manually restoring a checkpoint pauses the task until you select Resume to send the next request.
+- Tasks that change workspace files show View Changes and Explain Changes as soon as they finish.
+- Profile tooltips show the effective model ID, context window, and prices.
+- Absolute local file links in Markdown open in VS Code at the specified line.
+- Subagent views show the timeout used for that run.
+- Healthy telemetry endpoints continue receiving live data when a local endpoint or organization log replay fails.

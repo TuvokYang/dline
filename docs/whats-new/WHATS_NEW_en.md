@@ -16,12 +16,13 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
   number of items. Unit tests enforce both.
 -->
 
-## Unreleased
+## 0.14.5
 
-- **Antigravity provider**: Use local `agy` CLI with local sign-in, standard or subagent mode, and quota tracking.
-- **Repetition loop recovery**: Stop models stuck in repetitive replies or reasoning and resume the task automatically.
-- **Workspace-wide UsageBar**: Show account quotas in RECENT and narrow sidebars via one shared workspace service.
-- **Steering and restore**: Follow-ups keep steps in order, checkpoints restore paused, and summaries scroll as Markdown.
+- **Run Antigravity** with your local `agy` sign-in and let subagents delegate tools under Dline’s approval settings.
+- **Check your quota** for the active Profile in the recent tasks view or a narrow sidebar.
+- **Recover from repetition** automatically when a reply or reasoning stream gets stuck repeating itself.
+- **Read compaction summaries** as scrollable Markdown with task progress listed separately.
+- **Resume when ready** after a manual checkpoint restore by selecting Resume to send the next request.
 
 ## 0.14.4
 
