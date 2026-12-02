@@ -47,4 +47,6 @@ export interface ModeSwitchOperation {
     currentTokens: number
     triggerTokens: number
     chatContent?: ChatContent
+    /** Source and target modes so post-commit delivery knows which transition just committed. */
+    readonly modeTransition?: { readonly from: Mode; readonly to: Mode }
 }

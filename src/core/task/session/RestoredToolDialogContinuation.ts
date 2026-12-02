@@ -130,6 +130,8 @@ export interface RestoredToolDialogPorts {
      * model as its literal trigger with no authority to file the report.
      */
     readonly admitReply: (reply: ResumptionInput) => Promise<AdmittedReply | undefined>
+    /** Consume whether this answer came from switching Plan Mode to Act Mode. */
+    readonly consumePlanSwitchToAct?: () => boolean
 }
 
 /** The option a follow-up answer picked, matched the way the live handler matches it. */
@@ -220,6 +222,9 @@ export class RestoredToolDialogContinuation implements UnownedDialogContinuation
         const { invocation, kind, turnId, operationId } = target
         const draft = resolution.outcome.draft
         const reply = await this.reply(target, resolution)
+        const switchesPlanToAct =
+            (kind === "make_plan" || kind === "qna_response" || kind === "generate_report") &&
+            (this.ports.consumePlanSwitchToAct?.() ?? false)
         const result =
             kind === "command_approval"
                 ? {
@@ -246,6 +251,7 @@ export class RestoredToolDialogContinuation implements UnownedDialogContinuation
                       chatContent: resolution.outcome.roundMaterialOwned
                           ? undefined
                           : { message: reply?.modelText ?? draft?.text, images: draft?.images, files: draft?.files },
+                      ...(switchesPlanToAct ? { switchesPlanToAct: true } : {}),
                       actionId: resolution.outcome.actionId,
                   })
         const documentPayloadRefs = await putAttachedDocuments(this.ports.payloads, result.documents)

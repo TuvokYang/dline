@@ -43,6 +43,7 @@ function harness(options: {
     readonly reportBug?: RestoredToolDialogPorts["reportBug"]
     /** Admission of the reply; by default nothing in it acts and it stands as typed. */
     readonly admitReply?: RestoredToolDialogPorts["admitReply"]
+    readonly consumePlanSwitchToAct?: RestoredToolDialogPorts["consumePlanSwitchToAct"]
 }) {
     const interruption: ToolResultEnvelope = { kind: "tool_result", blockId: TID, content: "interrupted", failed: true }
     const stored = new Map<string, unknown>([
@@ -125,6 +126,7 @@ function harness(options: {
             ...(options.publishPostCommit ? { publishPostCommit: options.publishPostCommit } : {}),
             ...(options.reportBug ? { reportBug: options.reportBug } : {}),
             admitReply,
+            ...(options.consumePlanSwitchToAct ? { consumePlanSwitchToAct: options.consumePlanSwitchToAct } : {}),
         },
         resumption,
         fallback,
@@ -644,5 +646,31 @@ describe("RestoredToolDialogContinuation", () => {
         expect(selectedFollowupOption(options, "A long: note")).toBe("A long")
         expect(selectedFollowupOption(options, "Another")).toBeUndefined()
         expect(selectedFollowupOption(options, undefined)).toBeUndefined()
+    })
+
+    it("records planSwitchToAct without a user_feedback row for an empty Plan -> Act answer on a restored make_plan dialog", async () => {
+        let switched = true
+        const consumePlanSwitchToAct = vi.fn(() => {
+            const current = switched
+            switched = false
+            return current
+        })
+        const h = harness({ toolName: "make_plan", consumePlanSwitchToAct })
+        const resolution: UnownedDialogResolution = {
+            interactionId: TID,
+            kind: "make_plan",
+            outcome: { actionId: "reply", draft: { text: "", images: [], files: [] } },
+        }
+
+        await expect(h.continuation.continue(resolution)).resolves.toBe("continued")
+
+        expect(consumePlanSwitchToAct).toHaveBeenCalledOnce()
+        expect(h.journal.append).toHaveBeenCalledOnce()
+        expect(h.journaledResult().content).toContain(
+            "[The user has switched to ACT MODE, so you may now proceed with the task.]",
+        )
+        expect(h.messages.addToClineMessages).not.toHaveBeenCalled()
+        expect(h.resumption.materialize).toHaveBeenCalledWith({})
+        expect(h.resumption.submit).toHaveBeenCalledOnce()
     })
 })

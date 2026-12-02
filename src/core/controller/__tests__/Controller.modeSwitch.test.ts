@@ -1,4 +1,5 @@
 import { Controller } from "@core/controller"
+import { createInitialTaskState } from "@core/task/kernel"
 import { describe, expect, it, vi } from "vitest"
 
 /** Verify Controller mode-switch entrypoints delegate to the task-local coordinator. */
@@ -70,5 +71,61 @@ describe("Controller mode switch integration", () => {
 
         expect(confirm).toHaveBeenCalledWith("operation-1")
         expect(cancel).toHaveBeenCalledWith("operation-2")
+    })
+
+    /** Refuse mode switch on a read-only history display before promoting it. */
+    it("rejects a mode switch while another window owns the history display", async () => {
+        const runTaskLifecycleOperation = vi.fn()
+        const request = vi.fn()
+        const fakeController = Object.assign(Object.create(Controller.prototype), {
+            task: undefined,
+            historyDisplaySession: { taskId: "task-1", isLocked: () => true },
+            runTaskLifecycleOperation,
+            modeSwitchCoordinator: { request },
+        })
+
+        const result = await Controller.prototype.requestModeSwitch.call(fakeController, "act")
+
+        expect(result).toEqual({ status: "rejected", error: "Task is read-only in this window." })
+        expect(runTaskLifecycleOperation).not.toHaveBeenCalled()
+        expect(request).not.toHaveBeenCalled()
+    })
+
+    /** Promote an unlocked history display before requesting the mode switch on its task session. */
+    it("promotes an unlocked history display before delegating to the mode-switch coordinator", async () => {
+        const display = { taskId: "task-1", isLocked: () => false }
+        const awaitingState = {
+            ...createInitialTaskState("task-1"),
+            dialog: {
+                approvalsByBlock: {},
+                primary: {
+                    interactionId: "interaction-1",
+                    turnId: "turn-1",
+                    kind: "make_plan" as const,
+                    status: "awaiting" as const,
+                    createdRevision: 1,
+                    actionRules: [{ actionId: "reply" as const, payloadPolicy: "draft" as const }],
+                    receiverGeneration: 0,
+                },
+            },
+        }
+        const promotedSession = { taskId: "task-1", writable: true, state: () => awaitingState }
+        const request = vi.fn(async () => ({ status: "switched", operationId: "operation-1" }))
+        const fakeController: Record<string, unknown> = Object.assign(Object.create(Controller.prototype), {
+            task: undefined,
+            historyDisplaySession: display,
+            runTaskLifecycleOperation: vi.fn(async (operation: () => Promise<unknown>) => operation()),
+            promoteHistoryDisplay: vi.fn(async () => {
+                fakeController.historyDisplaySession = undefined
+                fakeController.task = promotedSession
+            }),
+            modeSwitchCoordinator: { request },
+        })
+
+        const result = await Controller.prototype.requestModeSwitch.call(fakeController, "act")
+
+        expect(fakeController.promoteHistoryDisplay).toHaveBeenCalledWith(display)
+        expect(request).toHaveBeenCalledWith({ taskId: "task-1", targetMode: "act", chatContent: undefined })
+        expect(result).toEqual({ status: "switched", operationId: "operation-1" })
     })
 })

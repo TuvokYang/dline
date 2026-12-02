@@ -443,6 +443,11 @@ export class TaskSessionCompositionService {
                         reportBug: async (outcome, presentation) =>
                             (await executeReportBugOutcome(outcome, presentation)) !== "invalid",
                         admitReply: (reply) => this.requireSession(session).inputs.admitReply(reply),
+                        consumePlanSwitchToAct: () => {
+                            const switched = toolState.didRespondToPlanAskBySwitchingMode
+                            toolState.didRespondToPlanAskBySwitchingMode = false
+                            return switched
+                        },
                     },
                     resumption,
                     new ResumeDialogContinuation(resumption, () => toolState.resetMistakeLimitState(), providerRetry),

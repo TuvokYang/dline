@@ -2433,8 +2433,12 @@ export class Controller {
         }
     }
 
-    /** Request a task-local transaction or update the welcome-screen global mode. */
+    /** Request a task-local transaction, promote an unlocked history display, or update welcome-screen global mode. */
     async requestModeSwitch(targetMode: Mode, chatContent?: ChatContent): Promise<ModeSwitchRequestResult> {
+        const display = this.historyDisplaySession
+        if (!this.task && display) {
+            return this.requestHistoryDisplayModeSwitch(display, targetMode, chatContent)
+        }
         if (!this.task) {
             this.stateManager.setGlobalState("mode", targetMode)
             await this.postStateToWebview({ immediate: true })
@@ -2442,6 +2446,43 @@ export class Controller {
         }
         if (!this.task.writable) return { status: "rejected", error: READ_ONLY_TASK_ERROR }
         return this.modeSwitchCoordinator.request({ taskId: this.task.taskId, targetMode, chatContent })
+    }
+
+    /** Promote an unlocked historical task display to the canonical runtime before running a mode switch. */
+    private async requestHistoryDisplayModeSwitch(
+        display: HistoryDisplaySession,
+        targetMode: Mode,
+        chatContent?: ChatContent,
+    ): Promise<ModeSwitchRequestResult> {
+        if (display.isLocked()) return { status: "rejected", error: READ_ONLY_TASK_ERROR }
+        const promoted = await this.runTaskLifecycleOperation(async () => {
+            if (this.historyDisplaySession !== display) {
+                return { error: "Active task changed before mode switch request." }
+            }
+            if (display.isLocked()) {
+                return { error: READ_ONLY_TASK_ERROR }
+            }
+            try {
+                await this.promoteHistoryDisplay(display)
+                const session = this.task
+                if (!session) {
+                    return { error: "Active task is unavailable." }
+                }
+                return { session }
+            } catch (error) {
+                return { error: error instanceof Error ? error.message : String(error) }
+            }
+        })
+        if ("error" in promoted) {
+            return { status: "rejected", error: promoted.error }
+        }
+        const { session } = promoted
+        await awaitDispatchableDialog(session, { isCurrent: () => this.task === session })
+        if (this.task !== session) {
+            return { status: "rejected", error: "Active task changed before mode switch request." }
+        }
+        if (!session.writable) return { status: "rejected", error: READ_ONLY_TASK_ERROR }
+        return this.modeSwitchCoordinator.request({ taskId: session.taskId, targetMode, chatContent })
     }
 
     /** Confirm the active mode-switch compaction transaction. */
