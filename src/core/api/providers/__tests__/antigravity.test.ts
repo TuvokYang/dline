@@ -751,4 +751,53 @@ describe("AntigravityHandler (Mode A)", () => {
         expect(turn4Text).toContain("turn=1")
         expect(turn4Text).toContain("[closed=2]")
     })
+
+    it("fetches model-scoped account quotas via agy usage --json and resolves model-accurate default effort levels", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+
+        const geminiHandler = new AntigravityHandler({
+            profile: buildProfile({ modelId: "gemini-4-neon" }),
+            mode: "act",
+        })
+        const claudeHandler = new AntigravityHandler({
+            profile: buildProfile({ modelId: "claude-opus-5-5" }),
+            mode: "act",
+        })
+        const carbonHandler = new AntigravityHandler({
+            profile: buildProfile({ modelId: "gemini-4-carbon" }),
+            mode: "act",
+        })
+        const orchestratorFixedHandler = new AntigravityHandler({
+            profile: buildProfile({
+                modelId: "gemini-pro-orchestrator-neon",
+                modelInfo: {
+                    id: "gemini-pro-orchestrator-neon",
+                    capabilities: { supportsReasoning: false, thinking: { supported: false, effortLevels: [] } },
+                },
+            }),
+            mode: "act",
+        })
+
+        expect(geminiHandler.getModel().info.capabilities?.thinking?.effortLevels).toEqual(["low", "medium", "high", "xhigh"])
+        expect(claudeHandler.getModel().info.capabilities?.thinking?.effortLevels).toEqual(["low", "medium", "high"])
+        expect(carbonHandler.getModel().info.capabilities?.thinking?.effortLevels).toEqual(["low", "medium", "high"])
+        expect(orchestratorFixedHandler.getModel().info.capabilities?.supportsReasoning).toBe(false)
+        expect(orchestratorFixedHandler.getModel().info.capabilities?.thinking).toEqual({
+            supported: false,
+            effortLevels: [],
+        })
+
+        const geminiUsage = await geminiHandler.getAccountUsage()
+        expect(geminiUsage?.quotas).toMatchObject([
+            { type: "5hour", shortLabel: "5h", used: 21, limit: 100 },
+            { type: "weekly", shortLabel: "week", used: 75, limit: 100 },
+        ])
+
+        const claudeUsage = await claudeHandler.getAccountUsage()
+        expect(claudeUsage?.quotas).toMatchObject([
+            { type: "5hour", shortLabel: "5h", used: 1.5, limit: 100 },
+            { type: "weekly", shortLabel: "week", used: 1, limit: 100 },
+        ])
+    })
 })

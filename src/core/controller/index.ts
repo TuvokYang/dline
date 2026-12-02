@@ -1,17 +1,11 @@
-import { createHash, randomUUID } from "node:crypto"
-import { accountUsageCoordinator } from "@core/account-usage/AccountUsageCoordinator"
+import { randomUUID } from "node:crypto"
 import {
-    allowsAccountUsagePolling,
-    decideAccountUsageRead,
-    decorateProviderAccountUsage,
-} from "@core/account-usage/provider-usage"
-import {
-    type AccountUsage,
-    type AccountUsageResetResult,
-    type ApiHandler,
-    buildApiHandler,
-    buildApiHandlerFromProfile,
-} from "@core/api"
+    buildAccountUsageProfileKey,
+    type WorkspaceAccountUsageHandler,
+    type WorkspaceAccountUsageTarget,
+    workspaceAccountUsageService,
+} from "@core/account-usage/WorkspaceAccountUsageService"
+import { type AccountUsage, type AccountUsageResetResult, buildApiHandler, buildApiHandlerFromProfile } from "@core/api"
 import { getProfileModelInfo } from "@core/api/model-info"
 import { createGlobalConfigurationSnapshot, type GlobalConfigurationSnapshot } from "@core/configuration/GlobalConfiguration"
 import { GlobalConfigurationManager, type GlobalConfigurationResult } from "@core/configuration/GlobalConfigurationManager"
@@ -56,6 +50,7 @@ import type { HistoryItem } from "@shared/HistoryItem"
 import type { McpMarketplaceCatalog, McpMarketplaceItem, McpServer } from "@shared/mcp"
 import type { ModeSwitchRequestResult } from "@shared/mode-switch"
 import type { ProfileSwitchRequestResult } from "@shared/profile-switch"
+import type { ApiProfile } from "@shared/proto/dline/profile"
 import { DispatchInteractionRequest, DispatchInteractionResponse, type TaskLockStatus } from "@shared/proto/dline/task"
 import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
 import { type Settings } from "@shared/storage/state-keys"
@@ -566,14 +561,9 @@ export class Controller {
         return this.ignoreController
     }
 
-    // Timer for periodic remote config fetching
-    private remoteConfigTimer?: NodeJS.Timeout
-    // Timer for periodic account usage polling
-    private accountUsageTimer?: NodeJS.Timeout
-    private accountUsageHandler?: ApiHandler
-    private accountUsagePollGeneration = 0
-    private accountUsagePolling = false
+    // Account usage sync enabled flag (workspace service owns shared timers & deduplication)
     private accountUsagePollingEnabled = true
+    private accountUsageSubscriberId = randomUUID()
     private disposed = false
     private uiDetached = false
     /** Whether this controller's surface can currently be seen. Defaults to visible. */
@@ -615,16 +605,9 @@ export class Controller {
     // Whether this window may maintain a task's trajectory cache. Flipped
     // synchronously with the lock, so a lost lock stops writes before close runs.
     private readonly trajectoryAdmission = new TrajectoryAdmission()
-    // Account usage data (refreshed every 60s, zero overhead on state push)
+    // Account usage data snapshot for this surface's currently bound profileKey
     private _accountUsage?: AccountUsage
     private accountUsageProfileKey?: string
-    /**
-     * Profile key whose usage was already read outside the timer.
-     *
-     * A provider that refuses polling still has one snapshot worth showing, so
-     * the read happens once per Profile instead of on every tick.
-     */
-    private accountUsageSingleReadKey?: string
     // Disposal function returned by StateManager.registerCallbacks().
     // Invoked in dispose() to unregister this controller from global
     // state-change notifications so closed windows don't keep receiving them.
@@ -632,9 +615,76 @@ export class Controller {
     private mcpPromptCatalogDispose?: () => void
     private openAiCodexRuntimeMutationDispose?: () => void
 
-    /** Public getter for account usage data, used by subscribeToState/getLatestState. */
+    /** Public getter for account usage data, used by subscribeToState/getLatestState without stale cross-profile carry-over. */
     getAccountUsage(): AccountUsage | undefined {
-        return this._accountUsage
+        const target = this.resolveAccountUsageTarget()
+        if (!target) {
+            return this.stateManager && typeof this.stateManager.getApiConfigurationForTask === "function"
+                ? undefined
+                : this._accountUsage
+        }
+        if (this.accountUsageProfileKey === target.profileKey && this._accountUsage !== undefined) {
+            return this._accountUsage
+        }
+        return workspaceAccountUsageService.getCachedUsage(target.profileKey)
+    }
+
+    private buildWorkspaceAccountUsageTarget(
+        profile: ApiProfile,
+        buildHandler: () => WorkspaceAccountUsageHandler,
+    ): WorkspaceAccountUsageTarget {
+        const credentialRevision =
+            profile.provider === "openai-codex" ? openAiCodexOAuthManager.getRuntimeRevision(profile.id) : 0
+        return {
+            profile,
+            profileKey: buildAccountUsageProfileKey(profile, credentialRevision),
+            buildHandler,
+        }
+    }
+
+    private resolveAccountUsageTarget(): WorkspaceAccountUsageTarget | undefined {
+        if (
+            !this.stateManager ||
+            typeof this.stateManager.getApiConfigurationForTask !== "function" ||
+            typeof this.stateManager.getSettingsKeyForTask !== "function"
+        ) {
+            return undefined
+        }
+        try {
+            const taskId = this.task?.taskId
+            const apiConfig = this.stateManager.getApiConfigurationForTask(taskId)
+            const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
+            const profileName = mode === "plan" ? apiConfig.planModeProfile : apiConfig.actModeProfile
+            const profileId = mode === "plan" ? apiConfig.planModeProfileId : apiConfig.actModeProfileId
+            const profileReference = profileId ?? profileName
+            const profileResolution = resolveProfileReference(readApiProfiles(), profileReference)
+            if (profileResolution.status === "invalid") {
+                return undefined
+            }
+            return this.buildWorkspaceAccountUsageTarget(profileResolution.profile, () => buildApiHandler(apiConfig, mode))
+        } catch {
+            return undefined
+        }
+    }
+
+    private ensureAccountUsageRegistration(visible: boolean): string {
+        this.accountUsageSubscriberId ??= randomUUID()
+        workspaceAccountUsageService.registerSubscriber(
+            this.accountUsageSubscriberId,
+            {
+                resolveTarget: () => this.resolveAccountUsageTarget(),
+                onUsage: async (usage, profileKey) => {
+                    this.accountUsageProfileKey = profileKey
+                    const changed = JSON.stringify(this._accountUsage) !== JSON.stringify(usage)
+                    this._accountUsage = usage
+                    if (!changed) return
+                    Logger.debug("[UsagePoll] accountUsage updated")
+                    await sendAccountUsageUpdate(this, usage)
+                },
+            },
+            { visible },
+        )
+        return this.accountUsageSubscriberId
     }
 
     private isActiveProviderUsageProfile(profileId: string): boolean {
@@ -652,6 +702,10 @@ export class Controller {
     /** Publish a shared snapshot only when its Profile is still active for the current mode. */
     async publishAccountUsageSnapshot(profileId: string, usage: AccountUsage): Promise<void> {
         if (!this.isActiveProviderUsageProfile(profileId)) return
+        const target = this.resolveAccountUsageTarget()
+        if (target?.profile.id === profileId) {
+            this.accountUsageProfileKey = target.profileKey
+        }
         if (JSON.stringify(this._accountUsage) === JSON.stringify(usage)) return
         this._accountUsage = usage
         await sendAccountUsageUpdate(this, usage)
@@ -668,14 +722,15 @@ export class Controller {
         return { profile, handler: buildApiHandlerFromProfile(apiConfiguration, mode, profile) }
     }
 
-    /** Load one Profile's shared usage capability without introducing a second provider-specific service. */
+    /** Timer for periodic remote config fetching */
+    private remoteConfigTimer?: NodeJS.Timeout
+
+    /** Load one Profile's shared usage capability through the workspace usage service. */
     async loadProviderUsageSnapshot(profileId: string): Promise<AccountUsage> {
         const target = this.buildProviderUsageHandler(profileId)
         try {
-            const usage = decorateProviderAccountUsage(
-                target.profile,
-                target.handler.getAccountUsage ? await target.handler.getAccountUsage() : undefined,
-            ) ?? {
+            const workspaceTarget = this.buildWorkspaceAccountUsageTarget(target.profile, () => target.handler)
+            const usage = (await workspaceAccountUsageService.refreshProfile(workspaceTarget)) ?? {
                 profileId: target.profile.id,
                 providerId: target.profile.provider,
                 currency: "",
@@ -688,31 +743,34 @@ export class Controller {
         }
     }
 
-    /** Execute and refresh one reset-credit action through the selected Provider handler. */
+    /** Execute and refresh one reset-credit action through the workspace usage service. */
     async consumeProviderUsageResetCredit(
         profileId: string,
         creditId: string,
     ): Promise<{ result: AccountUsageResetResult; usage: AccountUsage }> {
         const target = this.buildProviderUsageHandler(profileId)
+        let result: AccountUsageResetResult
         try {
             if (!target.handler.consumeAccountUsageResetCredit) {
                 throw new Error("The selected Provider does not support account usage reset credits.")
             }
-            const result = await target.handler.consumeAccountUsageResetCredit(creditId)
-            accountUsageCoordinator.deleteByPrefix(`${target.profile.id}:`)
-            const usage = decorateProviderAccountUsage(
-                target.profile,
-                target.handler.getAccountUsage ? await target.handler.getAccountUsage() : undefined,
-            ) ?? {
-                profileId: target.profile.id,
-                providerId: target.profile.provider,
+            result = await target.handler.consumeAccountUsageResetCredit(creditId)
+        } finally {
+            target.handler.abort?.()
+        }
+        const refreshTarget = this.buildProviderUsageHandler(profileId)
+        try {
+            const workspaceTarget = this.buildWorkspaceAccountUsageTarget(refreshTarget.profile, () => refreshTarget.handler)
+            const usage = (await workspaceAccountUsageService.refreshProfile(workspaceTarget)) ?? {
+                profileId: refreshTarget.profile.id,
+                providerId: refreshTarget.profile.provider,
                 currency: "",
                 isAvailable: false,
             }
-            await this.publishAccountUsageSnapshot(target.profile.id, usage)
+            await this.publishAccountUsageSnapshot(refreshTarget.profile.id, usage)
             return { result, usage }
         } finally {
-            target.handler.abort?.()
+            refreshTarget.handler.abort?.()
         }
     }
 
@@ -1214,9 +1272,11 @@ export class Controller {
             this.remoteConfigTimer = undefined
         }
 
-        // Stop the account usage polling timer to prevent background
-        // postStateToWebview calls after the controller is disposed.
+        // Unregister this controller from the shared workspace account usage service.
         this.stopAccountUsagePolling()
+        if (this.accountUsageSubscriberId) {
+            workspaceAccountUsageService.unregisterSubscriber(this.accountUsageSubscriberId)
+        }
         // Release the workspace ignore watchers with the window that owns them.
         const ignoreController = this.ignoreController
         this.ignoreController = undefined
@@ -2441,6 +2501,7 @@ export class Controller {
         }
         if (!this.task) {
             this.stateManager.setGlobalState("mode", targetMode)
+            this.restartAccountUsagePolling?.()
             await this.postStateToWebview({ immediate: true })
             return { status: "switched", operationId: crypto.randomUUID() }
         }
@@ -3028,7 +3089,7 @@ export class Controller {
                     uiLanguage: this.stateManager.getUiLanguagePreference(),
                     hostDisplayLanguage: HostRegistryInfo.get()?.displayLanguage,
                 },
-                this._accountUsage,
+                this.getAccountUsage(),
             )
             return
         }
@@ -3047,7 +3108,7 @@ export class Controller {
                     stateRevision,
                     inputQueue,
                 },
-                this._accountUsage,
+                this.getAccountUsage(),
             )
             return
         }
@@ -3157,7 +3218,7 @@ export class Controller {
                 taskViewState: this.projectCurrentTaskViewState(),
                 ...(inputQueue !== undefined ? { inputQueue } : {}),
             },
-            this._accountUsage,
+            this.getAccountUsage(),
         )
     }
 
@@ -3181,7 +3242,7 @@ export class Controller {
             if (publication === this.publicationSequence) this.scheduleCoalescedStatePost()
             return
         }
-        await sendStateUpdate(this, state, this._accountUsage, options)
+        await sendStateUpdate(this, state, this.getAccountUsage(), options)
         // A fast patch can also overtake a full while delivery is in flight.
         // Republish its full-only fields without waiting for another task event.
         if (publication === this.publicationSequence && !this.isStateCurrent(state.stateRevision)) {
@@ -3679,127 +3740,42 @@ export class Controller {
             (mode === "plan" ? apiConfig.planModeProfile : apiConfig.actModeProfile)
         const selectedProfile = resolveProfileReference(readApiProfiles(), selectedProfileReference)
         if (selectedProfile.status === "invalid" || selectedProfile.profile.id !== event.profileId) return
-        accountUsageCoordinator.deleteByPrefix(`${event.profileId}:`)
         this.restartAccountUsagePolling()
         await this.task?.owners.api.rebuild({ abortPrevious: true })
     }
 
-    /** Poll account usage every 60 seconds and push to webview */
+    /** Subscribe this controller to the single workspace account usage service. */
     private startAccountUsagePolling() {
-        if (this.disposed || !this.accountUsagePollingEnabled || this.accountUsagePolling) {
+        if (this.disposed || this.uiDetached || !this.accountUsagePollingEnabled) {
             return
         }
-        this.accountUsagePolling = true
-        const generation = ++this.accountUsagePollGeneration
-        this.scheduleAccountUsagePoll(generation, 0)
-    }
-
-    private scheduleAccountUsagePoll(generation: number, delayMs: number): void {
-        if (!this.accountUsagePolling || generation !== this.accountUsagePollGeneration) {
-            return
-        }
-        this.accountUsageTimer = setTimeout(() => {
-            this.accountUsageTimer = undefined
-            void this.pollAccountUsage(generation).finally(() => {
-                this.scheduleAccountUsagePoll(generation, 60_000)
-            })
-        }, delayMs)
-    }
-
-    private async pollAccountUsage(generation: number): Promise<void> {
-        const clearStaleUsage = async () => {
-            if (generation !== this.accountUsagePollGeneration || !this._accountUsage) {
-                return
-            }
-            this._accountUsage = undefined
-            await sendAccountUsageUpdate(this, undefined)
-        }
-        try {
-            const taskId = this.task?.taskId
-            const apiConfig = this.stateManager.getApiConfigurationForTask(taskId)
-            const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
-            const profileName = mode === "plan" ? apiConfig.planModeProfile : apiConfig.actModeProfile
-            const profileId = mode === "plan" ? apiConfig.planModeProfileId : apiConfig.actModeProfileId
-            const profileReference = profileId ?? profileName
-            const profileResolution = resolveProfileReference(readApiProfiles(), profileReference)
-            if (profileResolution.status === "invalid") {
-                throw new Error("Selected Profile is unavailable")
-            }
-            const profile = profileResolution.profile
-            const profileSignature = createHash("sha256").update(JSON.stringify(profile)).digest("hex")
-            const credentialRevision =
-                profile.provider === "openai-codex" ? openAiCodexOAuthManager.getRuntimeRevision(profile.id) : 0
-            const profileKey = `${profile.id}:${profileSignature}:${credentialRevision}`
-            if (this.accountUsageProfileKey !== profileKey) {
-                this._accountUsage = undefined
-                this.accountUsageProfileKey = profileKey
-                await sendAccountUsageUpdate(this, undefined)
-            }
-            const handler = buildApiHandler(apiConfig, mode)
-            const loadAccountUsage = handler.getAccountUsage?.bind(handler)
-            if (!loadAccountUsage || decideAccountUsageRead(handler, profileKey, this.accountUsageSingleReadKey) === "skip") {
-                handler.abort?.()
-                if (!loadAccountUsage) await clearStaleUsage()
-                return
-            }
-            const getAccountUsage = async () => decorateProviderAccountUsage(profile, await loadAccountUsage())
-            this.accountUsageHandler = handler
-            let usage: AccountUsage | undefined
-            try {
-                usage = await accountUsageCoordinator.get(profileKey, getAccountUsage)
-            } finally {
-                if (this.accountUsageHandler === handler) {
-                    handler.abort?.()
-                    this.accountUsageHandler = undefined
-                }
-            }
-            if (generation !== this.accountUsagePollGeneration || this.accountUsageProfileKey !== profileKey) {
-                return
-            }
-            if (!usage) {
-                await clearStaleUsage()
-                return
-            }
-            // Marked only once a reading actually arrived. Marking before the
-            // request would turn a first failure, or a view hidden mid-request,
-            // into a Profile that is never read again.
-            if (!allowsAccountUsagePolling(handler)) this.accountUsageSingleReadKey = profileKey
-            if (JSON.stringify(this._accountUsage) === JSON.stringify(usage)) {
-                return
-            }
-            this._accountUsage = usage
-            Logger.debug("[UsagePoll] accountUsage updated")
-            await sendAccountUsageUpdate(this, usage)
-        } catch (e) {
-            await clearStaleUsage()
-            Logger.warn(`[UsagePoll] Failed: ${e}`)
-        }
+        this.ensureAccountUsageRegistration(true)
     }
 
     private stopAccountUsagePolling() {
-        this.accountUsagePolling = false
-        this.accountUsageHandler?.abort?.()
-        this.accountUsageHandler = undefined
-        this.accountUsagePollGeneration++
-        if (this.accountUsageTimer) {
-            clearTimeout(this.accountUsageTimer)
-            this.accountUsageTimer = undefined
+        if (this.accountUsageSubscriberId) {
+            workspaceAccountUsageService.setSubscriberVisible(this.accountUsageSubscriberId, false)
         }
     }
 
-    /** Restart account usage polling with current profile. Called after profile switch. */
+    /** Restart account usage sync with current profile. Called after profile/mode/task switches. */
     public restartAccountUsagePolling() {
-        this.stopAccountUsagePolling()
+        if (!this.disposed && !this.uiDetached) {
+            if (this.accountUsageSubscriberId && workspaceAccountUsageService.hasSubscriber(this.accountUsageSubscriberId)) {
+                workspaceAccountUsageService.restartSubscriber(this.accountUsageSubscriberId)
+                return
+            }
+            if (this.accountUsagePollingEnabled) {
+                this.ensureAccountUsageRegistration(true)
+                return
+            }
+        }
         const hadUsage = this._accountUsage !== undefined
         this._accountUsage = undefined
         this.accountUsageProfileKey = undefined
-        // A restart follows a Profile or credential change, so the one allowed
-        // read is owed again even to a provider that refuses the timer.
-        this.accountUsageSingleReadKey = undefined
         if (hadUsage) {
             void sendAccountUsageUpdate(this, undefined)
         }
-        this.startAccountUsagePolling()
     }
 
     /**

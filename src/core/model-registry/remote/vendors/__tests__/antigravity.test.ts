@@ -52,4 +52,36 @@ describe("antigravity remote model source", () => {
 
         expect(models).toEqual({})
     })
+
+    it("derives exact per-model effortLevels from availableModels without invalid minimal or max", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_AVAILABLE_MODELS = "1"
+
+        const models = await antigravityModelSource.fetchModels({
+            vendorCredentials: { binaryPath: FAKE_SERVER_PATH },
+        })
+
+        expect(models["gemini-4-neon"]?.capabilities?.thinking).toEqual({
+            supported: true,
+            mode: "effort",
+            effortLevels: ["low", "medium", "high", "xhigh"],
+            defaultEnabled: true,
+            defaultEffort: "high",
+            canDisable: false,
+        })
+        expect(models["claude-opus-5-5"]?.capabilities?.thinking).toEqual({
+            supported: true,
+            mode: "effort",
+            effortLevels: ["low", "medium", "high"],
+            defaultEnabled: true,
+            defaultEffort: "high",
+            canDisable: false,
+        })
+        expect(models["gemini-pro-orchestrator-neon"]?.capabilities?.supportsReasoning).toBe(false)
+        expect(models["gemini-pro-orchestrator-neon"]?.capabilities?.thinking).toEqual({
+            supported: false,
+            effortLevels: [],
+        })
+    })
 })

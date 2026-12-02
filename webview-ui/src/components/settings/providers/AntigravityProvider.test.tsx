@@ -12,6 +12,8 @@ const rpcMocks = vi.hoisted(() => ({
     startAntigravitySignIn: vi.fn(),
     signOutAntigravity: vi.fn(),
     refreshProviderModels: vi.fn(),
+    getProviderUsage: vi.fn(),
+    consumeAccountUsageResetCredit: vi.fn(),
 }))
 
 vi.mock("@/services/grpc-client", () => ({
@@ -19,11 +21,21 @@ vi.mock("@/services/grpc-client", () => ({
         getAntigravityAuthStatus: rpcMocks.getAntigravityAuthStatus,
         startAntigravitySignIn: rpcMocks.startAntigravitySignIn,
         signOutAntigravity: rpcMocks.signOutAntigravity,
+        getProviderUsage: rpcMocks.getProviderUsage,
+        consumeAccountUsageResetCredit: rpcMocks.consumeAccountUsageResetCredit,
     },
     ModelsServiceClient: {
         refreshProviderModels: rpcMocks.refreshProviderModels,
         getAvailableModels: vi.fn(async () => ({ providers: [] })),
     },
+}))
+
+const mockExtensionState = vi.hoisted(() => ({
+    value: { accountUsage: undefined as unknown },
+}))
+
+vi.mock("@/context/ExtensionStateContext", () => ({
+    useExtensionState: () => mockExtensionState.value,
 }))
 
 vi.mock("./useProviderModelOptions", () => ({
@@ -59,6 +71,7 @@ describe("AntigravityProvider", () => {
     afterEach(() => {
         cleanup()
         vi.clearAllMocks()
+        mockExtensionState.value = { accountUsage: undefined }
     })
 
     it("loads auth status, supports Sign In / Sign Out, and locks usedFor to subagents when switching to Mode B", async () => {
@@ -315,5 +328,35 @@ describe("AntigravityProvider", () => {
         view.rerender(<AntigravityProvider onUpdate={onUpdate} profile={telemetryEnabledProfile} showModelOptions={true} />)
 
         expect(screen.getByRole("checkbox", { name: /Disable CLI telemetry/i })).not.toBeChecked()
+    })
+
+    it("renders ProviderUsage section inside AntigravityProvider when signed in", async () => {
+        mockExtensionState.value = {
+            accountUsage: {
+                profileId: "ag-ui-1",
+                providerId: "antigravity",
+                currency: "",
+                isAvailable: true,
+                quotas: [
+                    { type: "5hour", label: "Gemini 5h", shortLabel: "5h", used: 21, limit: 100 },
+                    { type: "weekly", label: "Gemini Weekly", shortLabel: "week", used: 75, limit: 100 },
+                ],
+            },
+        }
+        rpcMocks.getAntigravityAuthStatus.mockResolvedValue({
+            status: AntigravityAuthStatus.ANTIGRAVITY_AUTH_STATUS_SIGNED_IN,
+            supportsAgentAuth: true,
+            supportsTerminalAuth: true,
+        })
+
+        render(<AntigravityProvider onUpdate={vi.fn()} profile={createTestProfile()} showModelOptions={true} />)
+
+        await waitFor(() => {
+            expect(screen.getByRole("group", { name: /Usage/i })).toBeInTheDocument()
+            expect(screen.getByText(/Gemini Weekly 25%/i)).toBeInTheDocument()
+        })
+
+        fireEvent.click(screen.getByRole("button", { name: /Usage Gemini Weekly 25%/i }))
+        expect(screen.getByText(/Gemini 5h/i)).toBeInTheDocument()
     })
 })

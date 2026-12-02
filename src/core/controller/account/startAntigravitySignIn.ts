@@ -1,3 +1,4 @@
+import { workspaceAccountUsageService } from "@core/account-usage/WorkspaceAccountUsageService"
 import { readApiProfiles } from "@core/controller/file/getApiProfiles"
 import { discoverProviderModels } from "@core/model-registry/remote/model-refresh"
 import { antigravityAcpAuthManager } from "@integrations/antigravity-acp"
@@ -36,6 +37,7 @@ export async function startAntigravitySignIn(
             ).catch((error) => {
                 Logger.debug("[startAntigravitySignIn] Model refresh after auth change failed:", error)
             })
+            workspaceAccountUsageService.invalidateProvider("antigravity")
             await controller.postStateToWebview()
         },
     })

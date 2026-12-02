@@ -9,6 +9,70 @@ if (cliArgs.includes("--version")) {
     process.exit(0)
 }
 
+if (cliArgs[0] === "usage") {
+    const usageScenario = process.env.FAKE_AGY_SCENARIO || "normal"
+    if (
+        usageScenario === "auth_required_terminal" ||
+        usageScenario === "auth_required_agent" ||
+        usageScenario === "usage_error"
+    ) {
+        process.stderr.write("Authentication required\n")
+        process.exit(1)
+    }
+    process.stdout.write(
+        `${JSON.stringify({
+            conversation_id: "",
+            status: "SUCCESS",
+            command: {
+                name: "usage",
+                data: {
+                    groups: [
+                        {
+                            name: "Gemini Models",
+                            buckets: [
+                                {
+                                    id: "gemini-weekly",
+                                    name: "Weekly Limit Remaining",
+                                    window: "weekly",
+                                    remaining_fraction: 0.25,
+                                    reset_time: "2026-12-08T12:17:22Z",
+                                },
+                                {
+                                    id: "gemini-5h",
+                                    name: "Five Hour Limit Remaining",
+                                    window: "5h",
+                                    remaining_fraction: 0.79,
+                                    reset_time: "2026-12-02T18:40:24Z",
+                                },
+                            ],
+                        },
+                        {
+                            name: "Claude and GPT models",
+                            buckets: [
+                                {
+                                    id: "3p-weekly",
+                                    name: "Weekly Limit Remaining",
+                                    window: "weekly",
+                                    remaining_fraction: 0.99,
+                                    reset_time: "2026-12-09T14:12:33Z",
+                                },
+                                {
+                                    id: "3p-5h",
+                                    name: "Five Hour Limit Remaining",
+                                    window: "5h",
+                                    remaining_fraction: 0.985,
+                                    reset_time: "2026-12-02T19:12:33Z",
+                                },
+                            ],
+                        },
+                    ],
+                },
+            },
+        })}\n`,
+    )
+    process.exit(0)
+}
+
 const scenario = process.env.FAKE_AGY_SCENARIO || "normal"
 let authenticated = scenario !== "auth_required_terminal" && scenario !== "auth_required_agent" && scenario !== "keyring_locked"
 let activeModel = "gemini-2.5-pro"
@@ -19,6 +83,35 @@ const pendingCancelResolvers = new Map()
 let closedSessionCount = 0
 
 function buildConfigOptions() {
+    if (process.env.FAKE_AGY_AVAILABLE_MODELS === "1") {
+        return [
+            {
+                type: "select",
+                id: "model",
+                name: "Model",
+                category: "model",
+                currentValue: "gemini-4-neon",
+                options: [
+                    { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+                    { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+                    { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+                ],
+            },
+            {
+                type: "select",
+                id: "thought_level",
+                name: "Thinking Level",
+                category: "thought_level",
+                currentValue: "high",
+                options: [
+                    { value: "low", name: "Low" },
+                    { value: "medium", name: "Medium" },
+                    { value: "high", name: "High" },
+                    { value: "xhigh", name: "Extra" },
+                ],
+            },
+        ]
+    }
     return [
         {
             type: "select",
@@ -98,6 +191,23 @@ const server = agent({ name: "fake-agy-acp" })
         }
         return {
             sessionId,
+            ...(process.env.FAKE_AGY_AVAILABLE_MODELS === "1"
+                ? {
+                      models: {
+                          currentModelId: "gemini-4-neon-high",
+                          availableModels: [
+                              { modelId: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
+                              { modelId: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+                              { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+                              { modelId: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+                              { modelId: "claude-opus-5-5-low", name: "Claude Opus 5.5 (Low)" },
+                              { modelId: "claude-opus-5-5-medium", name: "Claude Opus 5.5 (Medium)" },
+                              { modelId: "claude-opus-5-5-high", name: "Claude Opus 5.5 (High)" },
+                              { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+                          ],
+                      },
+                  }
+                : {}),
             configOptions: buildConfigOptions(),
         }
     })

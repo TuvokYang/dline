@@ -3,6 +3,7 @@ import { readApiProfiles } from "@core/controller/file/getApiProfiles"
 import {
     AntigravityAcpClient,
     extractModelsFromConfigOptions,
+    extractPerModelEffortLevels,
     extractThoughtLevelFromConfigOptions,
     isAuthRequiredError,
     probeAntigravityBinary,
@@ -11,8 +12,8 @@ import {
 import { ApiFormat } from "@shared/proto/dline/models/metadata"
 import {
     ANTIGRAVITY_DEFAULT_CONTEXT_WINDOW,
-    ANTIGRAVITY_DEFAULT_EFFORT_LEVELS,
     ANTIGRAVITY_DEFAULT_MAX_TOKENS,
+    resolveDefaultAntigravityEffortLevels,
 } from "@shared/providers/antigravity-model-info"
 import type { ModelInfo } from "@shared/providers/types"
 import { Logger } from "@shared/services/Logger"
@@ -62,21 +63,52 @@ export class AntigravityModelSource implements ProviderRemoteSource {
             const session = await client.newSession({ cwd })
             const extraction = extractModelsFromConfigOptions(session.configOptions)
             const thoughtLevel = extractThoughtLevelFromConfigOptions(session.configOptions)
+            const perModelEfforts = extractPerModelEffortLevels(session, extraction.models)
             await client.closeSession(session.sessionId)
 
             const disableValues = new Set(["none", "off", "disabled", "0"])
             const advertisedEfforts = thoughtLevel.options
                 .map((opt) => opt.value)
                 .filter((value) => value.length > 0 && !disableValues.has(value.toLowerCase()))
-            const effortLevels = advertisedEfforts.length > 0 ? advertisedEfforts : [...ANTIGRAVITY_DEFAULT_EFFORT_LEVELS]
-            const defaultEffort =
-                thoughtLevel.currentValue && effortLevels.includes(thoughtLevel.currentValue)
-                    ? thoughtLevel.currentValue
-                    : undefined
-            const defaultEnabled = !(thoughtLevel.currentValue && disableValues.has(thoughtLevel.currentValue.toLowerCase()))
+            const advertisedCanDisable = thoughtLevel.options.some((opt) => disableValues.has(opt.value.toLowerCase()))
 
             const models: Record<string, ModelInfo> = {}
             for (const item of extraction.models) {
+                const explicitEfforts = perModelEfforts.get(item.id)
+                if (explicitEfforts !== undefined && explicitEfforts.length === 0) {
+                    models[item.id] = {
+                        id: item.id,
+                        name: item.name,
+                        ...(item.description ? { description: item.description } : {}),
+                        apiFormats: [ApiFormat.ACP],
+                        capabilities: {
+                            supportsTools: false,
+                            supportsReasoning: false,
+                            supportsImages: true,
+                            supportsPromptCache: true,
+                            contextWindow: ANTIGRAVITY_DEFAULT_CONTEXT_WINDOW,
+                            maxTokens: ANTIGRAVITY_DEFAULT_MAX_TOKENS,
+                            thinking: {
+                                supported: false,
+                                effortLevels: [],
+                            },
+                        },
+                    }
+                    continue
+                }
+
+                const effortLevels =
+                    explicitEfforts && explicitEfforts.length > 0
+                        ? [...explicitEfforts]
+                        : advertisedEfforts.length > 0
+                          ? advertisedEfforts
+                          : resolveDefaultAntigravityEffortLevels(item.id)
+                const defaultEffort =
+                    thoughtLevel.currentValue && effortLevels.includes(thoughtLevel.currentValue)
+                        ? thoughtLevel.currentValue
+                        : undefined
+                const defaultEnabled = !(thoughtLevel.currentValue && disableValues.has(thoughtLevel.currentValue.toLowerCase()))
+
                 models[item.id] = {
                     id: item.id,
                     name: item.name,
@@ -95,7 +127,7 @@ export class AntigravityModelSource implements ProviderRemoteSource {
                             effortLevels,
                             defaultEnabled,
                             ...(defaultEffort ? { defaultEffort } : {}),
-                            canDisable: true,
+                            canDisable: advertisedCanDisable,
                         },
                     },
                 }

@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest"
 
 const controllerSourcePath = path.resolve("src/core/controller/index.ts")
 const oauthSourcePath = path.resolve("src/integrations/openai-codex/oauth.ts")
-const usageSourcePath = path.resolve("src/core/account-usage/AccountUsageCoordinator.ts")
+const coordinatorSourcePath = path.resolve("src/core/account-usage/AccountUsageCoordinator.ts")
+const workspaceServiceSourcePath = path.resolve("src/core/account-usage/WorkspaceAccountUsageService.ts")
 
 function extractMethod(source: string, startMarker: string, endMarker: string): string {
     const start = source.indexOf(startMarker)
@@ -24,37 +25,37 @@ describe("OpenAI Codex Profile runtime invalidation architecture", () => {
         expect(source).toContain("await this.sessions.clearCredential(profileId)")
     })
 
-    it("targets only the active Profile, evicts its usage cache and rebuilds its handler", async () => {
-        const source = await readFile(controllerSourcePath, "utf8")
+    it("targets only the active Profile and rebuilds its handler while workspace usage invalidates once", async () => {
+        const [controllerSource, serviceSource] = await Promise.all([
+            readFile(controllerSourcePath, "utf8"),
+            readFile(workspaceServiceSourcePath, "utf8"),
+        ])
         const method = extractMethod(
-            source,
+            controllerSource,
             "private async handleOpenAiCodexRuntimeMutation(",
-            "/** Poll account usage every 60 seconds",
+            "/** Subscribe this controller",
         )
 
-        expect(source).toContain("openAiCodexRuntimeMutationDispose")
-        expect(source).toContain("openAiCodexOAuthManager.subscribeToRuntimeMutations")
-        expect(source).toContain("this.openAiCodexRuntimeMutationDispose?.()")
+        expect(controllerSource).toContain("openAiCodexRuntimeMutationDispose")
+        expect(controllerSource).toContain("openAiCodexOAuthManager.subscribeToRuntimeMutations")
+        expect(controllerSource).toContain("this.openAiCodexRuntimeMutationDispose?.()")
         expect(method).toContain("selectedProfile.profile.id !== event.profileId")
-        expect(method).toContain("accountUsageCoordinator.deleteByPrefix(`${event.profileId}:`)")
         expect(method).toContain("this.restartAccountUsagePolling()")
         expect(method).toContain("await this.task?.owners.api.rebuild({ abortPrevious: true })")
+
+        expect(serviceSource).toContain("openAiCodexOAuthManager.subscribeToRuntimeMutations")
+        expect(serviceSource).toContain("this.invalidateProfile(event.profileId)")
+        expect(serviceSource).toContain("this.coordinator.deleteByPrefix(`${" + "normalizedId}:`)")
     })
 
-    it("aborts an in-flight usage handler and supports target cache eviction", async () => {
-        const [controllerSource, usageSource] = await Promise.all([
-            readFile(controllerSourcePath, "utf8"),
-            readFile(usageSourcePath, "utf8"),
+    it("aborts an in-flight usage handler in the shared workspace service and supports target cache eviction", async () => {
+        const [serviceSource, coordinatorSource] = await Promise.all([
+            readFile(workspaceServiceSourcePath, "utf8"),
+            readFile(coordinatorSourcePath, "utf8"),
         ])
-        const stopMethod = extractMethod(
-            controllerSource,
-            "private stopAccountUsagePolling()",
-            "/** Restart account usage polling",
-        )
 
-        expect(controllerSource).toContain("private accountUsageHandler?: ApiHandler")
-        expect(controllerSource).toContain("this.accountUsageHandler = handler")
-        expect(stopMethod).toContain("this.accountUsageHandler?.abort?.()")
-        expect(usageSource).toContain("deleteByPrefix(prefix: string)")
+        expect(serviceSource).toContain("activeHandler: WorkspaceAccountUsageHandler | undefined")
+        expect(serviceSource).toContain("slot.activeHandler?.abort?.()")
+        expect(coordinatorSource).toContain("deleteByPrefix(prefix: string)")
     })
 })

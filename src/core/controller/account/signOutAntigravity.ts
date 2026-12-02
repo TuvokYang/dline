@@ -1,3 +1,4 @@
+import { workspaceAccountUsageService } from "@core/account-usage/WorkspaceAccountUsageService"
 import { readApiProfiles } from "@core/controller/file/getApiProfiles"
 import { antigravityAcpAuthManager } from "@integrations/antigravity-acp"
 import { type AntigravityAuthRequest, AntigravityAuthStatusResponse } from "@shared/proto/dline/account"
@@ -23,6 +24,7 @@ export async function signOutAntigravity(
     const snapshot = await antigravityAcpAuthManager.signOut({
         binaryPath: resolveRequestedBinaryPath(request),
     })
+    workspaceAccountUsageService.invalidateProvider("antigravity")
     await controller.postStateToWebview()
     return AntigravityAuthStatusResponse.create({
         status: snapshot.status,

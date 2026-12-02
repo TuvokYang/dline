@@ -14,6 +14,7 @@ import {
     expandHomePath,
     extractAcpPromptUsage,
     extractModelsFromConfigOptions,
+    extractPerModelEffortLevels,
     extractThoughtLevelFromConfigOptions,
     getAntigravityBinarySearchDirectories,
     parseCliVersion,
@@ -534,5 +535,50 @@ describe("antigravity-acp binary, version, and auth manager", () => {
             thoughtsTokenCount: 10,
             totalTokens: 6876,
         })
+    })
+
+    it("extracts per-model effort levels from session availableModels and detects fixed models", () => {
+        const discovered = [
+            { id: "gemini-4-neon", name: "Gemini 4 Neon" },
+            { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+            { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+        ]
+        const extracted = extractPerModelEffortLevels(
+            {
+                sessionId: "sess-1",
+                models: {
+                    currentModelId: "gemini-4-neon-high",
+                    availableModels: [
+                        { modelId: "gemini-4-neon-high", name: "High" },
+                        { modelId: "gemini-4-neon-low", name: "Low" },
+                        { modelId: "gemini-4-neon-xhigh", name: "XHigh" },
+                        { modelId: "gemini-4-neon-medium", name: "Medium" },
+                        { modelId: "claude-opus-5-5-medium", name: "Medium" },
+                        { modelId: "claude-opus-5-5-low", name: "Low" },
+                        { modelId: "claude-opus-5-5-high", name: "High" },
+                        { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator" },
+                    ],
+                },
+            } as never,
+            discovered,
+        )
+
+        expect(extracted.get("gemini-4-neon")).toEqual(["low", "medium", "high", "xhigh"])
+        expect(extracted.get("claude-opus-5-5")).toEqual(["low", "medium", "high"])
+        expect(extracted.get("gemini-pro-orchestrator-neon")).toEqual([])
+
+        expect(extractPerModelEffortLevels({ sessionId: "sess-2" } as never, discovered).size).toBe(0)
+        expect(
+            extractPerModelEffortLevels(
+                {
+                    sessionId: "sess-3",
+                    models: {
+                        currentModelId: "gemini-4-neon",
+                        availableModels: [{ modelId: "gemini-4-neon", name: "Gemini 4 Neon" }],
+                    },
+                } as never,
+                discovered,
+            ).size,
+        ).toBe(0)
     })
 })

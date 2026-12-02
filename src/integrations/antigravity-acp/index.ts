@@ -36,6 +36,7 @@ export {
     applyAcpThoughtLevel,
     extractAcpPromptUsage,
     extractModelsFromConfigOptions,
+    extractPerModelEffortLevels,
     extractThoughtLevelFromConfigOptions,
     isAuthRequiredError,
     isKeyringLockedText,
@@ -64,3 +65,4 @@ export type {
     AntigravityThoughtLevelExtraction,
     AntigravityThoughtLevelOption,
 } from "./types"
+export { type FetchAntigravityUsageOptions, fetchAntigravityUsage, parseAntigravityUsageOutput } from "./usage"

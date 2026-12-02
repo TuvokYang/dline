@@ -11,6 +11,7 @@ import {
     ensureAntigravityProviderWorkspace,
     extractAcpPromptUsage,
     extractModelsFromConfigOptions,
+    fetchAntigravityUsage,
     isAuthRequiredError,
     isKeyringLockedText,
     probeAntigravityBinary,
@@ -25,7 +26,13 @@ import { ApiFormat } from "@/shared/proto/dline/models/metadata"
 import { AntigravityExecutionMode } from "@/shared/proto/dline/provider/antigravity"
 import { resolveProfileModelId } from "@/shared/providers/profile-model-info"
 import { resolveProfileReasoningConfig } from "@/shared/task-reasoning"
-import { ApiHandler, type ApiHandlerContext, type ApiHandlerModel, type ApiRequestOptions } from "../ApiHandler"
+import {
+    type AccountUsage,
+    ApiHandler,
+    type ApiHandlerContext,
+    type ApiHandlerModel,
+    type ApiRequestOptions,
+} from "../ApiHandler"
 import { getProfileModelInfo } from "../model-info"
 import type { ApiProviderStreamChunk, ApiStopReason, ApiStream } from "../transform/stream"
 
@@ -388,6 +395,7 @@ export class AntigravityHandler extends ApiHandler {
 
     private readonly localSessionStates = new Map<string, CachedSessionState>()
     private activeAbortCleanup: (() => void) | undefined
+    private usageAbortController: AbortController | undefined
 
     constructor(private readonly ctx: ApiHandlerContext) {
         super()
@@ -425,7 +433,25 @@ export class AntigravityHandler extends ApiHandler {
     }
 
     override abort(): void {
+        this.usageAbortController?.abort()
         this.activeAbortCleanup?.()
+    }
+
+    override async getAccountUsage(): Promise<AccountUsage | undefined> {
+        this.usageAbortController?.abort()
+        const controller = new AbortController()
+        this.usageAbortController = controller
+        try {
+            return await fetchAntigravityUsage({
+                binaryPath: this.config?.binaryPath,
+                modelId: this.getModel().id,
+                signal: controller.signal,
+            })
+        } finally {
+            if (this.usageAbortController === controller) {
+                this.usageAbortController = undefined
+            }
+        }
     }
 
     override parseError(error: unknown, modelId?: string): ClineError {

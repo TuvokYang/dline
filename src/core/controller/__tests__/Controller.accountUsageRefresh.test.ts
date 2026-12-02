@@ -1,4 +1,4 @@
-import { accountUsageCoordinator } from "@core/account-usage/AccountUsageCoordinator"
+import { workspaceAccountUsageService } from "@core/account-usage/WorkspaceAccountUsageService"
 import type { AccountUsage } from "@core/api"
 import { ApiProfile } from "@shared/proto/dline/profile"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -32,50 +32,59 @@ const remote: AccountUsage = {
     retrievedAt: "2026-11-05T00:00:00.000Z",
 }
 
+const flushAsync = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
 function controllerFor(selectedProfile = profile) {
     mocks.readProfiles.mockReturnValue([selectedProfile])
-    return {
+    let activeProfile = selectedProfile
+    const controller = Object.create(Controller.prototype) as Controller & {
+        readLocalDailyTokens: ReturnType<typeof vi.fn>
+        setProfile: (next: ApiProfile) => void
+    }
+    Object.assign(controller, {
         task: { taskId: "task-a" },
-        stateManager: {
-            getApiConfigurationForTask: () => ({ actModeProfileId: selectedProfile.id }),
-            getSettingsKeyForTask: () => "act",
-        },
-        accountUsagePollGeneration: 1,
+        disposed: false,
+        accountUsagePollingEnabled: true,
+        accountUsageSubscriberId: `sub-${Math.random().toString(36).slice(2)}`,
         accountUsageProfileKey: undefined,
-        accountUsageSingleReadKey: undefined,
         _accountUsage: undefined as AccountUsage | undefined,
         readLocalDailyTokens: vi.fn(),
-    }
+        stateManager: {
+            getApiConfigurationForTask: () => ({ actModeProfileId: activeProfile.id }),
+            getSettingsKeyForTask: () => "act",
+        },
+        setProfile: (next: ApiProfile) => {
+            activeProfile = next
+            mocks.readProfiles.mockReturnValue([next])
+        },
+    })
+    return controller
 }
-
-const poll = (
-    Controller.prototype as unknown as {
-        pollAccountUsage: (generation: number) => Promise<void>
-    }
-).pollAccountUsage
 
 describe("Controller account usage refresh", () => {
     beforeEach(() => {
         vi.clearAllMocks()
-        accountUsageCoordinator.clear()
+        workspaceAccountUsageService.clear()
         mocks.publish.mockResolvedValue(undefined)
     })
 
-    afterEach(() => accountUsageCoordinator.clear())
+    afterEach(() => workspaceAccountUsageService.clear())
 
     it("keeps the last subscription reading when its polling policy skips a repeat", async () => {
         const getAccountUsage = vi.fn().mockResolvedValue(remote)
         mocks.buildHandler.mockReturnValue({ getAccountUsage, supportsAccountUsagePolling: false, abort: vi.fn() })
         const controller = controllerFor()
 
-        await poll.call(controller, 1)
-        const firstReading = controller._accountUsage
-        await poll.call(controller, 1)
+        controller.restartAccountUsagePolling()
+        await flushAsync()
+        const firstReading = controller.getAccountUsage()
+        controller.restartAccountUsagePolling()
+        await flushAsync()
 
         expect(getAccountUsage).toHaveBeenCalledTimes(1)
-        expect(controller._accountUsage).toBe(firstReading)
-        expect(controller._accountUsage).toMatchObject({ planType: "pro", quotas: remote.quotas })
-        expect(controller._accountUsage?.local).toBeUndefined()
+        expect(controller.getAccountUsage()).toBe(firstReading)
+        expect(controller.getAccountUsage()).toMatchObject({ planType: "pro", quotas: remote.quotas })
+        expect(controller.getAccountUsage()?.local).toBeUndefined()
         expect(controller.readLocalDailyTokens).not.toHaveBeenCalled()
     })
 
@@ -86,24 +95,31 @@ describe("Controller account usage refresh", () => {
     ])("does not construct usage for %s without a capability", async (provider) => {
         mocks.buildHandler.mockReturnValue({ abort: vi.fn() })
         const controller = controllerFor(ApiProfile.create({ id: "profile-a", provider, enabled: true }))
-        controller._accountUsage = remote
+        Reflect.set(controller, "_accountUsage", remote)
 
-        await poll.call(controller, 1)
+        controller.restartAccountUsagePolling()
+        await flushAsync()
 
-        expect(controller._accountUsage).toBeUndefined()
+        expect(controller.getAccountUsage()).toBeUndefined()
         expect(controller.readLocalDailyTokens).not.toHaveBeenCalled()
         expect(mocks.publish.mock.calls.every(([, usage]) => usage === undefined)).toBe(true)
     })
 
-    it.each(["claude-code", "openai-codex", "opencode"])("does not attach local statistics to %s", async (provider) => {
+    it.each([
+        "claude-code",
+        "openai-codex",
+        "opencode",
+        "antigravity",
+    ])("does not attach local statistics to %s", async (provider) => {
         mocks.buildHandler.mockReturnValue({ getAccountUsage: vi.fn().mockResolvedValue(remote), abort: vi.fn() })
         const controller = controllerFor(ApiProfile.create({ id: "profile-a", provider, enabled: true }))
 
-        await poll.call(controller, 1)
+        controller.restartAccountUsagePolling()
+        await flushAsync()
 
-        expect(controller._accountUsage?.quotas).toEqual(remote.quotas)
-        expect(controller._accountUsage?.local).toBeUndefined()
-        expect(controller._accountUsage?.dailyInputTokens).toBeUndefined()
+        expect(controller.getAccountUsage()?.quotas).toEqual(remote.quotas)
+        expect(controller.getAccountUsage()?.local).toBeUndefined()
+        expect(controller.getAccountUsage()?.dailyInputTokens).toBeUndefined()
         expect(controller.readLocalDailyTokens).not.toHaveBeenCalled()
     })
 
@@ -114,10 +130,27 @@ describe("Controller account usage refresh", () => {
         mocks.buildHandler.mockReturnValue({ getAccountUsage, abort: vi.fn() })
         const controller = controllerFor()
 
-        await poll.call(controller, 1)
+        controller.restartAccountUsagePolling()
+        await flushAsync()
 
-        expect(controller._accountUsage).toBeUndefined()
+        expect(controller.getAccountUsage()).toBeUndefined()
         expect(controller.readLocalDailyTokens).not.toHaveBeenCalled()
         expect(mocks.publish.mock.calls.every(([, usage]) => usage === undefined)).toBe(true)
+    })
+
+    it("never leaks stale previous-profile usage from getAccountUsage() after switching profiles", async () => {
+        mocks.buildHandler.mockReturnValue({ getAccountUsage: vi.fn().mockResolvedValue(remote), abort: vi.fn() })
+        const controller = controllerFor()
+
+        controller.restartAccountUsagePolling()
+        await flushAsync()
+        expect(controller.getAccountUsage()?.profileId).toBe("profile-a")
+
+        const anthropicProfile = ApiProfile.create({ id: "profile-b", provider: "anthropic", enabled: true })
+        mocks.buildHandler.mockReturnValue({ abort: vi.fn() })
+        controller.setProfile(anthropicProfile)
+
+        // Even before restartAccountUsagePolling finishes, getAccountUsage() checks the current target's profileKey.
+        expect(controller.getAccountUsage()).toBeUndefined()
     })
 })

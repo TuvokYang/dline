@@ -195,6 +195,51 @@ export function extractModelsFromConfigOptions(
     }
 }
 
+const KNOWN_ACP_EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const
+
+/**
+ * Infer exact supported effort levels per base model from ACP `session.models.availableModels`
+ * (e.g. `gemini-4-neon-xhigh`, `claude-opus-5-5-high`, or fixed `gemini-pro-orchestrator-neon`).
+ */
+export function extractPerModelEffortLevels(
+    session: NewSessionResponse | { models?: unknown } | undefined,
+    models: readonly AntigravityDiscoveredModel[],
+): Map<string, readonly string[]> {
+    const result = new Map<string, readonly string[]>()
+    const availableModels = (session as { models?: { availableModels?: ReadonlyArray<{ modelId?: unknown }> } } | undefined)
+        ?.models?.availableModels
+    if (!Array.isArray(availableModels) || availableModels.length === 0 || models.length === 0) {
+        return result
+    }
+
+    const availableIds = new Set<string>()
+    for (const entry of availableModels) {
+        if (typeof entry?.modelId === "string" && entry.modelId.trim().length > 0) {
+            availableIds.add(entry.modelId.trim())
+        }
+    }
+    if (availableIds.size === 0) {
+        return result
+    }
+
+    const hasAnyEffortVariants = models.some((item) =>
+        KNOWN_ACP_EFFORT_ORDER.some((effort) => availableIds.has(`${item.id}-${effort}`)),
+    )
+    if (!hasAnyEffortVariants) {
+        return result
+    }
+
+    for (const item of models) {
+        const matched = KNOWN_ACP_EFFORT_ORDER.filter((effort) => availableIds.has(`${item.id}-${effort}`))
+        if (matched.length > 0) {
+            result.set(item.id, matched)
+        } else if (availableIds.has(item.id)) {
+            result.set(item.id, [])
+        }
+    }
+    return result
+}
+
 /** Extract selectable thinking / effort options and backing configId from ACP `configOptions`. */
 export function extractThoughtLevelFromConfigOptions(
     configOptions?: readonly SessionConfigOption[] | null,

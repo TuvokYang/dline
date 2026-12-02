@@ -16,6 +16,7 @@ import { ModelInfoView } from "../common/ModelInfoView"
 import { ProfileActionRow, ProfileField, ProfileNotice, ProfileSection } from "../profile-ui"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
+import { ProviderUsage } from "./ProviderUsage"
 import { usePendingProviderConfig } from "./usePendingProviderConfig"
 import { useProviderModelOptions } from "./useProviderModelOptions"
 
@@ -298,6 +299,7 @@ export const AntigravityProvider = ({
                         </ProfileNotice>
                     ) : null}
                     <p className="mt-2 mb-0 text-xs text-description">{t("settings.ui.auth.antigravityZeroTokenNote")}</p>
+                    {isSignedIn ? <ProviderUsage enabled pollIntervalMs={null} profileId={profile.id} /> : null}
                 </div>
             </ProfileSection>
 
