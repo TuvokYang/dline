@@ -25,6 +25,7 @@ import type {
     AntigravityAcpLaunchConfig,
     AntigravityDiscoveredModel,
     AntigravityModelCatalogExtraction,
+    AntigravityPromptUsage,
     AntigravitySessionHandlers,
     AntigravityThoughtLevelExtraction,
     AntigravityThoughtLevelOption,
@@ -89,6 +90,79 @@ function flattenSelectOptionEntries(
 export function supportsAcpSystemPromptAppend(initResponse: InitializeResponse | undefined): boolean {
     const meta = initResponse?.agentCapabilities?._meta as { antigravity?: { systemPrompt?: { append?: unknown } } } | undefined
     return meta?.antigravity?.systemPrompt?.append === true
+}
+
+function readNonNegativeTokenCount(record: Record<string, unknown>, key: string): number | undefined {
+    const value = record[key]
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        return undefined
+    }
+    return Math.floor(value)
+}
+
+/**
+ * Extract and normalize ACP v1 unstable `PromptResponse.usage` to Dline's disjoint-input,
+ * thought-inclusive-output token accounting contract.
+ */
+export function extractAcpPromptUsage(
+    response: PromptResponse | { usage?: unknown } | undefined,
+): AntigravityPromptUsage | undefined {
+    const rawUsage = (response as { usage?: unknown } | undefined)?.usage
+    if (!rawUsage || typeof rawUsage !== "object" || Array.isArray(rawUsage)) {
+        return undefined
+    }
+    const record = rawUsage as Record<string, unknown>
+    const rawInput = readNonNegativeTokenCount(record, "inputTokens")
+    const rawOutput = readNonNegativeTokenCount(record, "outputTokens")
+    const cachedRead = readNonNegativeTokenCount(record, "cachedReadTokens")
+    const cachedWrite = readNonNegativeTokenCount(record, "cachedWriteTokens")
+    const thoughtTokens = readNonNegativeTokenCount(record, "thoughtTokens")
+    const totalTokens = readNonNegativeTokenCount(record, "totalTokens")
+
+    if (
+        rawInput === undefined &&
+        rawOutput === undefined &&
+        cachedRead === undefined &&
+        cachedWrite === undefined &&
+        thoughtTokens === undefined &&
+        totalTokens === undefined
+    ) {
+        return undefined
+    }
+
+    let inputTokens = rawInput ?? 0
+    let outputTokens = rawOutput ?? 0
+    const cachedTotal = (cachedRead ?? 0) + (cachedWrite ?? 0)
+
+    // Normalize servers whose `inputTokens` includes cached tokens while keeping disjoint totals untouched.
+    if (
+        totalTokens !== undefined &&
+        cachedTotal > 0 &&
+        inputTokens >= cachedTotal &&
+        inputTokens + cachedTotal + outputTokens > totalTokens &&
+        inputTokens + outputTokens <= totalTokens
+    ) {
+        inputTokens -= cachedTotal
+    }
+
+    // Normalize servers whose `outputTokens` excludes reasoning tokens while keeping inclusive totals untouched.
+    if (
+        totalTokens !== undefined &&
+        thoughtTokens !== undefined &&
+        thoughtTokens > 0 &&
+        inputTokens + cachedTotal + outputTokens + thoughtTokens === totalTokens
+    ) {
+        outputTokens += thoughtTokens
+    }
+
+    return {
+        inputTokens,
+        outputTokens,
+        ...(cachedRead !== undefined ? { cacheReadTokens: cachedRead } : {}),
+        ...(cachedWrite !== undefined ? { cacheWriteTokens: cachedWrite } : {}),
+        ...(thoughtTokens !== undefined ? { thoughtsTokenCount: thoughtTokens } : {}),
+        ...(totalTokens !== undefined ? { totalTokens } : {}),
+    }
 }
 
 /** Extract selectable models and the backing configId from ACP `configOptions`. */

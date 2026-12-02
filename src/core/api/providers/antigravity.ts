@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk"
+import type { ContentBlock, PromptResponse, SessionUpdate } from "@agentclientprotocol/sdk"
 import { getDlineDocumentsPath } from "@core/storage/documents-path"
 import {
+    type AntigravityAcpClient,
     type AntigravityAcpLease,
     antigravityAcpProcessPool,
     applyAcpThoughtLevel,
     ensureAntigravityProviderWorkspace,
+    extractAcpPromptUsage,
     extractModelsFromConfigOptions,
     isAuthRequiredError,
     isKeyringLockedText,
@@ -42,6 +44,39 @@ interface CachedSessionState {
     reasoningSignature: string
     syncedInputCount: number
     syncedInputHash: string
+}
+
+type AntigravitySessionRole = "task" | "subagent" | "ephemeral"
+
+/**
+ * Task-scoped ACP sessions keyed by pooled `AntigravityAcpClient` so Dline's per-turn
+ * `rebuildApi()` (`new AntigravityHandler(...)`) keeps `canSendDelta` continuity and
+ * upstream prompt-cache prefix stability until the pooled process exits or is evicted.
+ */
+const sharedTaskSessionStates = new WeakMap<AntigravityAcpClient, Map<string, CachedSessionState>>()
+
+function getSharedTaskSessionStates(client: AntigravityAcpClient): Map<string, CachedSessionState> {
+    let states = sharedTaskSessionStates.get(client)
+    if (!states) {
+        states = new Map<string, CachedSessionState>()
+        sharedTaskSessionStates.set(client, states)
+    }
+    return states
+}
+
+function resolveSessionRole(options: ApiRequestOptions | undefined): AntigravitySessionRole {
+    if (
+        options?.telemetryRole === "compaction" ||
+        options?.telemetryRole === "other" ||
+        options?.generation?.purpose === "compaction" ||
+        options?.retryOwner === "compaction"
+    ) {
+        return "ephemeral"
+    }
+    if (options?.telemetryRole === "subagent" || options?.retryOwner === "subagent") {
+        return "subagent"
+    }
+    return "task"
 }
 
 interface QueuedEvent<T> {
@@ -351,7 +386,7 @@ function toStopReason(acpReason: string | undefined): ApiStopReason {
 export class AntigravityHandler extends ApiHandler {
     override readonly supportsAccountUsagePolling = false
 
-    private readonly sessionStates = new Map<string, CachedSessionState>()
+    private readonly localSessionStates = new Map<string, CachedSessionState>()
     private activeAbortCleanup: (() => void) | undefined
 
     constructor(private readonly ctx: ApiHandlerContext) {
@@ -468,7 +503,9 @@ export class AntigravityHandler extends ApiHandler {
             ? undefined
             : await resolveModeAProviderWorkspaceBaseDir(options?.taskNamespace ?? this.ctx.ulid)
         const isolatedWorkspace = customAgentName ? undefined : ensureAntigravityProviderWorkspace(providerWorkspaceBaseDir)
-        const sessionScopeKey = options?.taskNamespace ?? this.ctx.ulid ?? "default"
+        const sessionRole = resolveSessionRole(options)
+        const baseScopeKey = options?.taskNamespace ?? this.ctx.ulid ?? "default"
+        const sessionScopeKey = `${sessionRole}:${baseScopeKey}`
         const cwd = isolatedWorkspace ? isolatedWorkspace.cwd : process.cwd()
         const agentName = customAgentName || isolatedWorkspace?.agentName
         const lease = await antigravityAcpProcessPool.acquire({
@@ -480,6 +517,13 @@ export class AntigravityHandler extends ApiHandler {
             disableTelemetry: this.config?.disableTelemetry ?? true,
             includeDefaultCustomizations: false,
         })
+
+        const activeSessionStates =
+            sessionRole === "task"
+                ? getSharedTaskSessionStates(lease.client)
+                : sessionRole === "subagent"
+                  ? this.localSessionStates
+                  : undefined
 
         const abortController = new AbortController()
         let killTimer: ReturnType<typeof setTimeout> | undefined
@@ -512,7 +556,7 @@ export class AntigravityHandler extends ApiHandler {
             const systemHash = sha256(systemPrompt)
             const reasoning = resolveProfileReasoningConfig(this.ctx.profile, model.info.capabilities)
             const reasoningSignature = JSON.stringify(reasoning ?? null)
-            const prevState = this.sessionStates.get(sessionScopeKey)
+            const prevState = activeSessionStates?.get(sessionScopeKey)
 
             const canSendDelta =
                 prevState !== undefined &&
@@ -608,7 +652,7 @@ export class AntigravityHandler extends ApiHandler {
 
             const startPrompt = async (): Promise<void> => {
                 try {
-                    let finalResponse: { stopReason: string } = { stopReason: "end_turn" }
+                    let finalResponse: PromptResponse = { stopReason: "end_turn" }
                     for (let batchIndex = 0; batchIndex < promptBatches.length; batchIndex += 1) {
                         if (abortController.signal.aborted) {
                             finalResponse = { stopReason: "cancelled" }
@@ -623,7 +667,7 @@ export class AntigravityHandler extends ApiHandler {
                         }
                     }
                     if (finalResponse.stopReason !== "cancelled" && !abortController.signal.aborted) {
-                        this.sessionStates.set(sessionScopeKey, {
+                        activeSessionStates?.set(sessionScopeKey, {
                             sessionId,
                             clientRef: lease.client,
                             systemPromptHash: systemHash,
@@ -633,9 +677,33 @@ export class AntigravityHandler extends ApiHandler {
                             syncedInputHash: hashMessages(messages),
                         })
                     } else {
-                        this.sessionStates.delete(sessionScopeKey)
+                        activeSessionStates?.delete(sessionScopeKey)
                     }
-                    if (lastUsage) {
+                    const promptUsage = extractAcpPromptUsage(finalResponse)
+                    const hasMeasuredPromptUsage =
+                        promptUsage !== undefined &&
+                        (promptUsage.inputTokens > 0 ||
+                            promptUsage.outputTokens > 0 ||
+                            (promptUsage.cacheReadTokens ?? 0) > 0 ||
+                            (promptUsage.cacheWriteTokens ?? 0) > 0 ||
+                            (promptUsage.totalTokens ?? 0) > 0)
+                    if (hasMeasuredPromptUsage) {
+                        queue.push({
+                            type: "usage",
+                            inputTokens: promptUsage.inputTokens,
+                            outputTokens: promptUsage.outputTokens,
+                            ...(promptUsage.cacheReadTokens !== undefined
+                                ? { cacheReadTokens: promptUsage.cacheReadTokens }
+                                : {}),
+                            ...(promptUsage.cacheWriteTokens !== undefined
+                                ? { cacheWriteTokens: promptUsage.cacheWriteTokens }
+                                : {}),
+                            ...(promptUsage.thoughtsTokenCount !== undefined
+                                ? { thoughtsTokenCount: promptUsage.thoughtsTokenCount }
+                                : {}),
+                            stopReason: toStopReason(finalResponse.stopReason),
+                        })
+                    } else if (lastUsage) {
                         queue.push({
                             type: "usage",
                             inputTokens: lastUsage.used,
@@ -652,7 +720,7 @@ export class AntigravityHandler extends ApiHandler {
                     }
                     queue.finish()
                 } catch (error) {
-                    this.sessionStates.delete(sessionScopeKey)
+                    activeSessionStates?.delete(sessionScopeKey)
                     const stderrInfo = lease.client.getSanitizedStderr()
                     const enriched =
                         stderrInfo && !isAuthRequiredError(error) && error instanceof Error && !error.message.includes(stderrInfo)
@@ -675,7 +743,7 @@ export class AntigravityHandler extends ApiHandler {
                 yield chunk
             }
         } catch (error) {
-            this.sessionStates.delete(sessionScopeKey)
+            activeSessionStates?.delete(sessionScopeKey)
             throw this.parseError(error, model.id)
         } finally {
             settled = true
@@ -687,6 +755,9 @@ export class AntigravityHandler extends ApiHandler {
                 this.activeAbortCleanup = undefined
             }
             unregisterHandlers?.()
+            if (sessionRole === "ephemeral" && activeSessionId && !evicted && lease.client.isAlive()) {
+                await lease.client.closeSession(activeSessionId)
+            }
             if (!evicted) {
                 lease.release()
             }

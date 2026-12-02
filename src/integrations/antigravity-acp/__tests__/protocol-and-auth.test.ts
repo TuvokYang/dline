@@ -12,6 +12,7 @@ import {
     compareSemver,
     ensureAntigravityProviderWorkspace,
     expandHomePath,
+    extractAcpPromptUsage,
     extractModelsFromConfigOptions,
     extractThoughtLevelFromConfigOptions,
     getAntigravityBinarySearchDirectories,
@@ -459,5 +460,79 @@ describe("antigravity-acp binary, version, and auth manager", () => {
         } finally {
             await pool.invalidateAll()
         }
+    })
+
+    it("extracts and normalizes ACP PromptResponse.usage across disjoint and inclusive servers", () => {
+        expect(extractAcpPromptUsage(undefined)).toBeUndefined()
+        expect(extractAcpPromptUsage({ stopReason: "end_turn" })).toBeUndefined()
+        expect(extractAcpPromptUsage({ stopReason: "end_turn", usage: null })).toBeUndefined()
+        expect(extractAcpPromptUsage({ stopReason: "end_turn", usage: [] })).toBeUndefined()
+        expect(extractAcpPromptUsage({ stopReason: "end_turn", usage: { inputTokens: -5 } })).toBeUndefined()
+
+        // Disjoint Gemini/Claude payload matching observed agy.exe ACP responses
+        expect(
+            extractAcpPromptUsage({
+                stopReason: "end_turn",
+                usage: {
+                    inputTokens: 2163,
+                    outputTokens: 24,
+                    cachedReadTokens: 2004,
+                    cachedWriteTokens: 0,
+                    thoughtTokens: 21,
+                    totalTokens: 4191,
+                },
+            }),
+        ).toEqual({
+            inputTokens: 2163,
+            outputTokens: 24,
+            cacheReadTokens: 2004,
+            cacheWriteTokens: 0,
+            thoughtsTokenCount: 21,
+            totalTokens: 4191,
+        })
+
+        // Inclusive inputTokens (includes cached tokens) -> subtracts cachedTotal to stay disjoint
+        expect(
+            extractAcpPromptUsage({
+                stopReason: "end_turn",
+                usage: {
+                    inputTokens: 6861,
+                    outputTokens: 5,
+                    cachedReadTokens: 6485,
+                    cachedWriteTokens: 0,
+                    thoughtTokens: 0,
+                    totalTokens: 6866,
+                },
+            }),
+        ).toEqual({
+            inputTokens: 376,
+            outputTokens: 5,
+            cacheReadTokens: 6485,
+            cacheWriteTokens: 0,
+            thoughtsTokenCount: 0,
+            totalTokens: 6866,
+        })
+
+        // Exclusive outputTokens (excludes thoughtTokens) -> folds thoughtTokens into inclusive outputTokens
+        expect(
+            extractAcpPromptUsage({
+                stopReason: "end_turn",
+                usage: {
+                    inputTokens: 376,
+                    outputTokens: 5,
+                    cachedReadTokens: 6485,
+                    cachedWriteTokens: 0,
+                    thoughtTokens: 10,
+                    totalTokens: 6876,
+                },
+            }),
+        ).toEqual({
+            inputTokens: 376,
+            outputTokens: 15,
+            cacheReadTokens: 6485,
+            cacheWriteTokens: 0,
+            thoughtsTokenCount: 10,
+            totalTokens: 6876,
+        })
     })
 })

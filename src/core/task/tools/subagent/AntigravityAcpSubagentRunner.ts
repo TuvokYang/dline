@@ -3,6 +3,7 @@ import {
     type AntigravityAcpLease,
     antigravityAcpProcessPool,
     applyAcpThoughtLevel,
+    extractAcpPromptUsage,
     extractModelsFromConfigOptions,
     extractShellCommand,
     extractTargetPaths,
@@ -344,6 +345,27 @@ export class AntigravityAcpSubagentRunner implements SubagentRunnerLike {
             const promptRes = await lease.client.prompt(sessionId, blocks, {
                 cancellationSignal: abortController.signal,
             })
+
+            const promptUsage = extractAcpPromptUsage(promptRes)
+            if (promptUsage) {
+                stats.inputTokens = promptUsage.inputTokens
+                stats.outputTokens = promptUsage.outputTokens
+                stats.cacheReadTokens = promptUsage.cacheReadTokens ?? 0
+                stats.cacheWriteTokens = promptUsage.cacheWriteTokens ?? 0
+                if (stats.contextTokens === 0) {
+                    const measuredContext =
+                        promptUsage.totalTokens ??
+                        promptUsage.inputTokens +
+                            (promptUsage.cacheReadTokens ?? 0) +
+                            (promptUsage.cacheWriteTokens ?? 0) +
+                            promptUsage.outputTokens
+                    if (measuredContext > 0) {
+                        stats.contextTokens = measuredContext
+                        stats.contextUsagePercentage =
+                            stats.contextWindow > 0 ? Math.min(100, (stats.contextTokens / stats.contextWindow) * 100) : 0
+                    }
+                }
+            }
 
             if (this.abortRequested) {
                 onProgress({ status: "cancelled", result: finalText, stats })

@@ -534,4 +534,221 @@ describe("AntigravityHandler (Mode A)", () => {
             fs.rmSync(docsRoot, { recursive: true, force: true })
         }
     })
+
+    it("emits cache read/write, output, and thought tokens from PromptResponse.usage with usage_update fallback", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+
+        const handler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "task-usage-parse",
+        })
+
+        const turn1Chunks = await collectChunks(handler.createMessage("SYS_USAGE", [{ role: "user", content: "Turn 1" }]))
+        const turn1Text = turn1Chunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn1Chunks.find((c) => c.type === "usage")).toEqual({
+            type: "usage",
+            inputTokens: 100,
+            outputTokens: 20,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            thoughtsTokenCount: 12,
+            stopReason: "end_turn",
+        })
+
+        const turn2Chunks = await collectChunks(
+            handler.createMessage("SYS_USAGE", [
+                { role: "user", content: "Turn 1" },
+                { role: "assistant", content: turn1Text },
+                { role: "user", content: "Turn 2" },
+            ]),
+        )
+        expect(turn2Chunks.find((c) => c.type === "usage")).toEqual({
+            type: "usage",
+            inputTokens: 40,
+            outputTokens: 25,
+            cacheReadTokens: 80,
+            cacheWriteTokens: 0,
+            thoughtsTokenCount: 15,
+            stopReason: "end_turn",
+        })
+
+        await disposeAllAntigravityAcpProcesses()
+
+        // Fallback to usage_update.used when an older/custom ACP server omits PromptResponse.usage
+        process.env.FAKE_AGY_OMIT_PROMPT_USAGE = "1"
+        const fallbackHandler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "task-usage-fallback",
+        })
+        const fallbackChunks = await collectChunks(
+            fallbackHandler.createMessage("SYS_FALLBACK", [{ role: "user", content: "Fallback turn" }]),
+        )
+        expect(fallbackChunks.find((c) => c.type === "usage")).toEqual({
+            type: "usage",
+            inputTokens: 120,
+            outputTokens: 0,
+            stopReason: "end_turn",
+        })
+    })
+
+    it("reuses ACP sessions across rebuilt handlers while isolating subagent and ephemeral compaction roles", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_ECHO_CLOSED = "1"
+
+        const taskNamespace = "task-rebuild-continuity"
+        const handler1 = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "incarnation-1",
+        })
+        const turn1Text = (
+            await collectChunks(
+                handler1.createMessage("SYS_V1", [{ role: "user", content: "Msg 1" }], undefined, {
+                    taskNamespace,
+                    telemetryRole: "task",
+                }),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn1Text).toContain("turn=1")
+        expect(turn1Text).toContain("[closed=0]")
+
+        // Rebuilt handler for Turn 2 reuses the pooled ACP session and sends delta only
+        const handler2 = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "incarnation-1",
+        })
+        const turn2Text = (
+            await collectChunks(
+                handler2.createMessage(
+                    "SYS_V1",
+                    [
+                        { role: "user", content: "Msg 1" },
+                        { role: "assistant", content: turn1Text },
+                        { role: "user", content: "Msg 2" },
+                    ],
+                    undefined,
+                    { taskNamespace, telemetryRole: "task" },
+                ),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn2Text).toContain("turn=2")
+        expect(turn2Text).toContain("Msg 2")
+        expect(turn2Text).not.toContain("Msg 1")
+
+        // Mode A subagent role with same taskNamespace uses an isolated session and preserves the task session
+        const subagentHandler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "incarnation-1",
+        })
+        const subagentText = (
+            await collectChunks(
+                subagentHandler.createMessage("SUBAGENT_SYS", [{ role: "user", content: "Subagent task" }], undefined, {
+                    taskNamespace,
+                    telemetryRole: "subagent",
+                    retryOwner: "subagent",
+                }),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(subagentText).toContain("turn=1")
+        expect(subagentText).toContain("[closed=0]")
+
+        // Ephemeral compaction request opens its own session, closes it on finish, and leaves the task session intact
+        const compactionHandler = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "incarnation-1",
+        })
+        const compactionText = (
+            await collectChunks(
+                compactionHandler.createMessage("COMPACT_SYS", [{ role: "user", content: "Summarize history" }], undefined, {
+                    taskNamespace,
+                    telemetryRole: "compaction",
+                    generation: { maxOutputTokens: 1024, purpose: "compaction" },
+                    retryOwner: "compaction",
+                }),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(compactionText).toContain("turn=1")
+
+        // Next rebuilt task handler still reuses turn 3 on the original task session (closed count incremented by compaction only)
+        const handler3 = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "incarnation-1",
+        })
+        const turn3Text = (
+            await collectChunks(
+                handler3.createMessage(
+                    "SYS_V1",
+                    [
+                        { role: "user", content: "Msg 1" },
+                        { role: "assistant", content: turn1Text },
+                        { role: "user", content: "Msg 2" },
+                        { role: "assistant", content: turn2Text },
+                        { role: "user", content: "Msg 3" },
+                    ],
+                    undefined,
+                    { taskNamespace, telemetryRole: "task" },
+                ),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn3Text).toContain("turn=3")
+        expect(turn3Text).toContain("[closed=1]")
+        expect(turn3Text).toContain("Msg 3")
+        expect(turn3Text).not.toContain("Msg 2")
+
+        // When systemPrompt changes, rebuilt handler closes the previous task session and opens a fresh one
+        const handler4 = new AntigravityHandler({
+            profile: buildProfile(),
+            mode: "act",
+            ulid: "incarnation-1",
+        })
+        const turn4Text = (
+            await collectChunks(
+                handler4.createMessage(
+                    "SYS_V2",
+                    [
+                        { role: "user", content: "Msg 1" },
+                        { role: "assistant", content: turn1Text },
+                        { role: "user", content: "Msg 2" },
+                        { role: "assistant", content: turn2Text },
+                        { role: "user", content: "Msg 3" },
+                        { role: "assistant", content: turn3Text },
+                        { role: "user", content: "Msg 4" },
+                    ],
+                    undefined,
+                    { taskNamespace, telemetryRole: "task" },
+                ),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn4Text).toContain("turn=1")
+        expect(turn4Text).toContain("[closed=2]")
+    })
 })

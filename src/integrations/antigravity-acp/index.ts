@@ -34,6 +34,7 @@ export {
 export {
     AntigravityAcpClient,
     applyAcpThoughtLevel,
+    extractAcpPromptUsage,
     extractModelsFromConfigOptions,
     extractThoughtLevelFromConfigOptions,
     isAuthRequiredError,
@@ -57,6 +58,7 @@ export type {
     AntigravityModelCatalogExtraction,
     AntigravityPermissionEvaluation,
     AntigravityPermissionPolicyContext,
+    AntigravityPromptUsage,
     AntigravitySessionHandlers,
     AntigravitySignInResult,
     AntigravityThoughtLevelExtraction,

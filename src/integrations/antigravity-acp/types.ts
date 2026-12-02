@@ -73,6 +73,18 @@ export interface AntigravitySessionHandlers {
     readonly onPermission?: (request: RequestPermissionRequest) => Promise<RequestPermissionResponse>
 }
 
+/** Normalized per-prompt token and prompt-cache usage parsed from ACP `PromptResponse.usage`. */
+export interface AntigravityPromptUsage {
+    /** Non-cache input tokens (disjoint from `cacheReadTokens` and `cacheWriteTokens`). */
+    readonly inputTokens: number
+    /** Inclusive billed output tokens (including `thoughtsTokenCount`). */
+    readonly outputTokens: number
+    readonly cacheReadTokens?: number
+    readonly cacheWriteTokens?: number
+    readonly thoughtsTokenCount?: number
+    readonly totalTokens?: number
+}
+
 export interface AntigravityPermissionPolicyContext {
     readonly autoApprovalSettings: AutoApprovalSettings
     readonly ceilings?: ConfigurableCeilings

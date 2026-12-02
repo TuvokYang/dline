@@ -16,6 +16,7 @@ let activeThoughtLevel = "medium"
 const turnCounts = new Map()
 const sessionSystemPrompts = new Map()
 const pendingCancelResolvers = new Map()
+let closedSessionCount = 0
 
 function buildConfigOptions() {
     return [
@@ -112,6 +113,7 @@ const server = agent({ name: "fake-agy-acp" })
         }
     })
     .onRequest(AGENT_METHODS.session_close, async () => {
+        closedSessionCount += 1
         return {}
     })
     .onNotification(AGENT_METHODS.session_cancel, async ({ params }) => {
@@ -190,7 +192,21 @@ const server = agent({ name: "fake-agy-acp" })
                 },
             })
 
-            return { stopReason: "end_turn" }
+            return {
+                stopReason: "end_turn",
+                ...(process.env.FAKE_AGY_OMIT_PROMPT_USAGE === "1"
+                    ? {}
+                    : {
+                          usage: {
+                              inputTokens: 90,
+                              outputTokens: 30,
+                              cachedReadTokens: 60,
+                              cachedWriteTokens: 10,
+                              thoughtTokens: 18,
+                              totalTokens: 190,
+                          },
+                      }),
+            }
         }
 
         const textBlocks = (params.prompt || [])
@@ -209,6 +225,7 @@ const server = agent({ name: "fake-agy-acp" })
         const echoCwd = process.env.FAKE_AGY_ECHO_CWD === "1" ? ` [cwd=${process.cwd()}]` : ""
         const echoSysMeta =
             process.env.FAKE_AGY_ECHO_SYS_META === "1" ? ` [sysMeta=${sessionSystemPrompts.get(sessionId) ?? ""}]` : ""
+        const echoClosed = process.env.FAKE_AGY_ECHO_CLOSED === "1" ? ` [closed=${closedSessionCount}]` : ""
 
         await client.notify(CLIENT_METHODS.session_update, {
             sessionId,
@@ -216,7 +233,7 @@ const server = agent({ name: "fake-agy-acp" })
                 sessionUpdate: "agent_message_chunk",
                 content: {
                     type: "text",
-                    text: `Echo[model=${activeModel}|turn=${turn}|args=${cliArgs.join(",")}]${echoConfig}${echoCwd}${echoSysMeta}: ${textBlocks}`,
+                    text: `Echo[model=${activeModel}|turn=${turn}|args=${cliArgs.join(",")}]${echoConfig}${echoCwd}${echoSysMeta}${echoClosed}: ${textBlocks}`,
                 },
             },
         })
@@ -230,7 +247,31 @@ const server = agent({ name: "fake-agy-acp" })
             },
         })
 
-        return { stopReason: "end_turn" }
+        return {
+            stopReason: "end_turn",
+            ...(process.env.FAKE_AGY_OMIT_PROMPT_USAGE === "1"
+                ? {}
+                : {
+                      usage:
+                          turn === 1
+                              ? {
+                                    inputTokens: 100,
+                                    outputTokens: 20,
+                                    cachedReadTokens: 0,
+                                    cachedWriteTokens: 0,
+                                    thoughtTokens: 12,
+                                    totalTokens: 120,
+                                }
+                              : {
+                                    inputTokens: 40,
+                                    outputTokens: 25,
+                                    cachedReadTokens: 80,
+                                    cachedWriteTokens: 0,
+                                    thoughtTokens: 15,
+                                    totalTokens: 145,
+                                },
+                  }),
+        }
     })
 
 const writable = Writable.toWeb(process.stdout)
