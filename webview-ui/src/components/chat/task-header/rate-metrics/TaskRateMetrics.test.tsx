@@ -111,4 +111,29 @@ describe("TaskRateMetrics", () => {
         // states the last amount that could be.
         expect(screen.getByRole("button", { name: /Cost: ¥12\.500/ })).toBeInTheDocument()
     })
+
+    it("hides zero cost amounts even when isCostAvailable is passed", () => {
+        render(<TaskRateMetrics {...defaultProps} currency={undefined} isCostAvailable={true} totalCost={0} />)
+
+        const button = screen.getByTestId("task-rate-metrics")
+        expect(screen.queryByText("0.000")).not.toBeInTheDocument()
+        expect(button).not.toHaveAccessibleName(/Cost:/i)
+    })
+
+    it("skips a trailing zero-cost currency segment and keeps the last positive labelled segment", () => {
+        render(
+            <TaskRateMetrics
+                {...defaultProps}
+                costSegments={[
+                    { currency: "CNY", totalCost: 12.5 },
+                    { currency: "USD", totalCost: 0 },
+                ]}
+                currency="USD"
+                isCostAvailable={true}
+                totalCost={12.5}
+            />,
+        )
+
+        expect(screen.getByRole("button", { name: /Cost: ¥12\.500/ })).toBeInTheDocument()
+    })
 })

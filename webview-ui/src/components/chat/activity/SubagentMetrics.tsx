@@ -53,10 +53,12 @@ export function formatSubagentDuration(startedAt: number | undefined, finishedAt
     return minutes > 0 ? `${minutes}:${String(seconds % 60).padStart(2, "0")}` : `${seconds}s`
 }
 
-function formatSubagentCost(totalCost: number | undefined, currency: string | undefined): string {
-    const normalizedCost = Number.isFinite(totalCost) ? Math.max(0, totalCost ?? 0) : 0
-    const maximumFractionDigits = normalizedCost >= 0.01 ? 2 : 4
-    return formatCurrencyAmount(normalizedCost, currency, maximumFractionDigits)
+function formatSubagentCost(totalCost: number | undefined, currency: string | undefined): string | undefined {
+    if (totalCost === undefined || !Number.isFinite(totalCost) || totalCost <= 0) {
+        return undefined
+    }
+    const maximumFractionDigits = totalCost >= 0.01 ? 2 : 4
+    return formatCurrencyAmount(totalCost, currency, maximumFractionDigits)
 }
 
 export function SubagentMetrics({
@@ -90,6 +92,7 @@ export function SubagentMetrics({
     const normalizedOutputTokens = normalizeCount(outputTokens)
     const normalizedCacheHitRate = Number.isFinite(cacheHitRate) ? Math.max(0, Math.min(100, cacheHitRate ?? 0)) : undefined
     const contextUsage = readContextUsage(contextTokens, contextWindow)
+    const formattedCost = formatSubagentCost(totalCost, currency)
     const classes = [
         "inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-description tabular-nums",
         className,
@@ -124,8 +127,12 @@ export function SubagentMetrics({
                     </span>
                 </>
             )}
-            <span aria-hidden="true">·</span>
-            <span>{formatSubagentCost(totalCost, currency)}</span>
+            {formattedCost !== undefined && (
+                <>
+                    <span aria-hidden="true">·</span>
+                    <span>{formattedCost}</span>
+                </>
+            )}
         </span>
     )
 }

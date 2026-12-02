@@ -800,4 +800,65 @@ describe("AntigravityHandler (Mode A)", () => {
             { type: "weekly", shortLabel: "week", used: 1, limit: 100 },
         ])
     })
+
+    it("calculates cost from custom Profile pricing on measured and fallback usage while omitting cost when unpriced", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+
+        const pricedHandler = new AntigravityHandler({
+            profile: buildProfile({
+                modelId: "gemini-4-neon",
+                modelInfo: {
+                    id: "gemini-4-neon",
+                    pricing: {
+                        ...flatMeteredPricing(2, 10, 0, 0.25),
+                        currency: "CNY",
+                    },
+                },
+            }),
+            mode: "act",
+            ulid: "task-priced",
+        })
+
+        const measuredChunks = await collectChunks(
+            pricedHandler.createMessage("SYS_PRICED", [{ role: "user", content: "Turn 1" }]),
+        )
+        const measuredUsage = measuredChunks.find((c) => c.type === "usage")
+        expect(measuredUsage).toMatchObject({
+            type: "usage",
+            inputTokens: 100,
+            outputTokens: 20,
+            currency: "CNY",
+        })
+        expect(measuredUsage?.totalCost).toBeCloseTo(0.0004, 10)
+
+        await disposeAllAntigravityAcpProcesses()
+
+        process.env.FAKE_AGY_OMIT_PROMPT_USAGE = "1"
+        const fallbackPricedHandler = new AntigravityHandler({
+            profile: buildProfile({
+                modelId: "gemini-4-neon",
+                modelInfo: {
+                    id: "gemini-4-neon",
+                    pricing: {
+                        ...flatMeteredPricing(2, 10),
+                        currency: "USD",
+                    },
+                },
+            }),
+            mode: "act",
+            ulid: "task-priced-fallback",
+        })
+        const fallbackChunks = await collectChunks(
+            fallbackPricedHandler.createMessage("SYS_PRICED_FALLBACK", [{ role: "user", content: "Fallback turn" }]),
+        )
+        const fallbackUsage = fallbackChunks.find((c) => c.type === "usage")
+        expect(fallbackUsage).toMatchObject({
+            type: "usage",
+            outputTokens: 0,
+            currency: "USD",
+        })
+        expect(typeof fallbackUsage?.totalCost).toBe("number")
+        expect(Number(fallbackUsage?.totalCost)).toBeGreaterThan(0)
+    })
 })

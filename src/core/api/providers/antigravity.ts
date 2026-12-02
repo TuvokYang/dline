@@ -678,6 +678,7 @@ export class AntigravityHandler extends ApiHandler {
 
             const startPrompt = async (): Promise<void> => {
                 try {
+                    const sentAtMs = Date.now()
                     let finalResponse: PromptResponse = { stopReason: "end_turn" }
                     for (let batchIndex = 0; batchIndex < promptBatches.length; batchIndex += 1) {
                         if (abortController.signal.aborted) {
@@ -714,6 +715,20 @@ export class AntigravityHandler extends ApiHandler {
                             (promptUsage.cacheWriteTokens ?? 0) > 0 ||
                             (promptUsage.totalTokens ?? 0) > 0)
                     if (hasMeasuredPromptUsage) {
+                        const cost = ApiHandler.calculateUsageCost(
+                            model.info.pricing,
+                            {
+                                inputTokens: promptUsage.inputTokens,
+                                outputTokens: promptUsage.outputTokens,
+                                cacheReadTokens: promptUsage.cacheReadTokens,
+                                cacheWriteTokens: promptUsage.cacheWriteTokens,
+                                thoughtsTokenCount:
+                                    promptUsage.thoughtsTokenCount !== undefined
+                                        ? Math.min(promptUsage.thoughtsTokenCount, promptUsage.outputTokens)
+                                        : undefined,
+                            },
+                            sentAtMs,
+                        )
                         queue.push({
                             type: "usage",
                             inputTokens: promptUsage.inputTokens,
@@ -727,13 +742,23 @@ export class AntigravityHandler extends ApiHandler {
                             ...(promptUsage.thoughtsTokenCount !== undefined
                                 ? { thoughtsTokenCount: promptUsage.thoughtsTokenCount }
                                 : {}),
+                            ...(cost.kind === "calculated" ? { totalCost: cost.amount, currency: cost.currency } : {}),
                             stopReason: toStopReason(finalResponse.stopReason),
                         })
                     } else if (lastUsage) {
+                        const cost = ApiHandler.calculateUsageCost(
+                            model.info.pricing,
+                            {
+                                inputTokens: lastUsage.used,
+                                outputTokens: 0,
+                            },
+                            sentAtMs,
+                        )
                         queue.push({
                             type: "usage",
                             inputTokens: lastUsage.used,
                             outputTokens: 0,
+                            ...(cost.kind === "calculated" ? { totalCost: cost.amount, currency: cost.currency } : {}),
                             stopReason: toStopReason(finalResponse.stopReason),
                         })
                     } else {

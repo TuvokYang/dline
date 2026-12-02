@@ -91,4 +91,12 @@ describe("SubagentMetrics context usage", () => {
         // Exact match on the cost segment, so a prefixed form such as `CN¥0.01` fails.
         expect(within(screen.getByTestId("subagent-metrics")).getByText(expected)).toBeInTheDocument()
     })
+
+    it.each([0, undefined])("omits the cost segment when totalCost is %s", (totalCost) => {
+        render(<SubagentMetrics {...baseProps} currency="USD" totalCost={totalCost} />)
+
+        const metrics = screen.getByTestId("subagent-metrics")
+        expect(metrics.textContent).not.toContain("$0.0000")
+        expect(metrics.textContent).not.toContain("0.0000")
+    })
 })

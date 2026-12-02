@@ -132,7 +132,9 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
 
     const totalInputTokens = tokensIn + (cacheWrites ?? 0) + (cacheReads ?? 0)
     const currentContextTokens = lastApiReqTotalTokens ?? totalInputTokens
-    const isCostAvailable = totalCost != null
+    const isCostAvailable =
+        (Number.isFinite(totalCost) && totalCost > 0) ||
+        (costSegments?.some((segment) => Number.isFinite(segment.totalCost) && segment.totalCost > 0) ?? false)
     const hasMetrics = isCostAvailable || totalInputTokens > 0 || tokensOut > 0 || cacheHitRate !== undefined
     const hasRateMetrics = (requestsPerMinute ?? 0) > 0 || (tokensPerMinute ?? 0) > 0
     const hasUnifiedMetrics = hasMetrics || hasRateMetrics
