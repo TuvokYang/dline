@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { telemetryService } from "@/services/telemetry"
 import type { ProviderStartCommand, ProviderTurnBlockPlan, TaskEvent } from "../../kernel"
 import { InMemoryConversationJournal, InMemoryTaskViewPort } from "../../stores"
+import { GENERATION_LOOP_ERROR_TEXT } from "./GenerationLoopNotice"
 import { ProviderCommandExecutor, type ProviderExecutionChunk } from "./ProviderCommandExecutor"
 
 const command: ProviderStartCommand = {
@@ -335,7 +336,6 @@ describe("ProviderCommandExecutor", () => {
                     transientId: "stream-1",
                     payloadRef: "payload:loop",
                     channel: "reasoning",
-                    noticeText: "STOPPED BECAUSE IT REPEATED",
                 } as ProviderExecutionChunk
             },
         }
@@ -358,8 +358,12 @@ describe("ProviderCommandExecutor", () => {
                 transientId: "stream-1",
             }),
         ])
-        // The notice closes the reply's own row: no failure box the user must answer.
-        expect(presentation.commit).toHaveBeenCalledWith({ transientId: "stream-1", text: "STOPPED BECAUSE IT REPEATED" })
+        // The transient error uses the chat's own error row: no failure box to answer.
+        expect(presentation.commit).toHaveBeenCalledWith({
+            transientId: "stream-1",
+            text: GENERATION_LOOP_ERROR_TEXT,
+            say: "error",
+        })
         expect(recorded.events).toEqual([
             expect.objectContaining({
                 type: "provider.generation_loop",
@@ -395,7 +399,6 @@ describe("ProviderCommandExecutor", () => {
                             transientId: "stream-1",
                             payloadRef: "payload:loop",
                             channel: "text",
-                            noticeText: "STOPPED BECAUSE IT REPEATED",
                         },
                     ]),
             },
@@ -449,7 +452,6 @@ describe("ProviderCommandExecutor", () => {
                             transientId: "stream-1",
                             payloadRef: "payload:loop",
                             channel: "text",
-                            noticeText: "STOPPED BECAUSE IT REPEATED",
                         },
                     ]),
             },
@@ -479,7 +481,6 @@ describe("ProviderCommandExecutor", () => {
                     transientId: "stream-1",
                     payloadRef: "payload:loop",
                     channel: "text",
-                    noticeText: "STOPPED BECAUSE IT REPEATED",
                 } as ProviderExecutionChunk
             },
         }
@@ -500,8 +501,12 @@ describe("ProviderCommandExecutor", () => {
         ])
         // Nobody showed a row under this stream, so the stop carries no transient id.
         expect(entries[0]?.transientId).toBeUndefined()
-        // The notice is still shown as the reply's own closing text.
-        expect(presentation.commit).toHaveBeenCalledWith({ transientId: "stream-1", text: "STOPPED BECAUSE IT REPEATED" })
+        // The transient error is still shown as the chat's own error row.
+        expect(presentation.commit).toHaveBeenCalledWith({
+            transientId: "stream-1",
+            text: GENERATION_LOOP_ERROR_TEXT,
+            say: "error",
+        })
         expect(recorded.events).toEqual([
             expect.objectContaining({
                 type: "provider.generation_loop",
@@ -569,7 +574,6 @@ describe("ProviderCommandExecutor", () => {
                             transientId: "stream-1",
                             payloadRef: "payload:loop",
                             channel: "text",
-                            noticeText: "STOPPED",
                         },
                     ]),
             },

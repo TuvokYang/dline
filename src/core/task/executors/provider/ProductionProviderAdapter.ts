@@ -1,4 +1,3 @@
-import { formatResponse } from "@core/prompts/responses"
 import type { ClineAssistantContent } from "@shared/messages/content"
 import type { GenerationLoopChannel, ProviderTurnPlan } from "../../kernel"
 import type { TaskPayloadStore } from "../../stores"
@@ -131,7 +130,8 @@ export class ProductionProviderAdapter implements ProviderExecutionPort {
             }
             if (chunk.kind === "generation_loop") {
                 // Durable before the rest: the stop is a fact a restart settles once,
-                // and the warning it words is the one the next request carries.
+                // and the channel it records is what the next round words its
+                // correction from. The chat's own wording never comes from here.
                 const payload: ProviderGenerationLoopEnvelope = {
                     kind: "provider_generation_loop",
                     incidentId: `generation_loop:${input.turnId ?? input.draftRef}`,
@@ -143,7 +143,6 @@ export class ProductionProviderAdapter implements ProviderExecutionPort {
                     transientId: chunk.transientId,
                     payloadRef: await this.options.payloads.put(encodeTaskPayload(payload)),
                     channel: chunk.channel,
-                    noticeText: formatResponse.generationLoopWarning({ channel: chunk.channel }),
                 }
                 continue
             }

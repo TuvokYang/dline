@@ -69,7 +69,12 @@ for (const channel of ["text", "reasoning"] as const) {
                     .toBeDefined()
                 await expect.poll(() => server.getRequestCount(target), { timeout: 20_000 }).toBe(2)
                 await expect(sidebar.getByTestId("error-retry-box")).toHaveCount(0)
-                await expect(sidebar.getByText(/repetitive|repetition|generation loop|repeating|循环/i).last()).toBeVisible()
+                // The chat reports the transient error in the error card it already
+                // has, and never replays the model's own corrective instruction.
+                const loopCard = sidebar.getByTestId("error-message-box").last()
+                await expect(loopCard).toBeVisible()
+                await expect(loopCard).toContainText(/repeated itself|retried automatically/i)
+                await expect(sidebar.getByText(/Resume the original task from its current facts/i)).toHaveCount(0)
                 const attempts = server.getMockConsumptions(target)
                 expect(attempts[1].contractError).toBeUndefined()
                 const body = attempts[1].requestBody as { messages: Array<{ role: string; content: unknown }> }

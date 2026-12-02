@@ -15,6 +15,7 @@ import {
     isExecutionAbort,
     type TaskEventSink,
 } from "../contracts"
+import { GENERATION_LOOP_ERROR_TEXT } from "./GenerationLoopNotice"
 import { presentationOf, recoveryOf } from "./ProviderFailure"
 import type {
     ProviderAttemptTiming,
@@ -64,18 +65,17 @@ export type ProviderExecutionChunk =
           readonly reasoning?: string
       }
     /**
-     * The reply was stopped because it kept repeating one unit.
+     * The request was aborted because it kept repeating one unit.
      *
-     * The only chunk a stopped-for-loop stream produces. It is journaled so a
-     * restart settles the incident once, and its notice is shown without opening
-     * a failure the user must answer: the task continues on its own.
+     * The only chunk such a stream produces. It is journaled so a restart settles
+     * the incident once, and it carries no user-facing prose: the chat words the
+     * transient error while the model's correction belongs to the next request.
      */
     | {
           readonly kind: "generation_loop"
           readonly transientId: string
           readonly payloadRef: string
           readonly channel: GenerationLoopChannel
-          readonly noticeText: string
       }
     | {
           readonly kind: "final"
@@ -123,12 +123,16 @@ export interface ProviderTextPresentationPort {
      * A provisional tool card, drawn for a call before it settled, stays only when
      * `toolRows` names its row: a call that never closed, never became a call, or
      * belongs to a stopped or failed stream has nothing left to show.
+     *
+     * `say` selects the row kind the settled text becomes. A reply settles as its
+     * own prose; a transient error the user must see uses the chat's error row.
      */
     commit(input: {
         readonly transientId: string
         readonly text: string
         readonly reasoning?: string
         readonly toolRows?: readonly number[]
+        readonly say?: "text" | "error"
     }): Promise<void>
 }
 
@@ -554,19 +558,19 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
                 finalChunk = chunk
             }
             if (generationLoop && !signal.aborted) {
-                // Cancellation and rewind outrank the stop: only a reply nobody else
-                // interrupted settles as a loop. The notice is shown as the reply's own
-                // closing text, so no failure dialog is opened for the user to answer.
-                const { payloadRef, transientId: loopTransientId, channel, noticeText } = generationLoop
-                // A reply the loop detector stopped inside its very first chunk never
+                // Cancellation and rewind outrank the abort: only a request nobody else
+                // ended settles as a loop. The chat shows the transient error in the
+                // error card this task already has, so no failure dialog is opened.
+                const { payloadRef, transientId: loopTransientId, channel } = generationLoop
+                // A request the detector aborted inside its very first chunk never
                 // showed a partial, so nothing registered a transient entry: there is no
-                // row to finalize and the stop is appended as its own fact. `transientId`
+                // row to finalize and the abort is appended as its own fact. `transientId`
                 // is the id of the row this stream actually opened, if it opened one.
                 const appended = await this.persistGenerationLoop(command, payloadRef, transientId)
                 durableTerminal = true
                 terminal.kind = "generation_loop"
-                await this.showGenerationLoopNotice(
-                    { transientId: loopTransientId, text: noticeText },
+                await this.showGenerationLoopError(
+                    { transientId: loopTransientId, text: GENERATION_LOOP_ERROR_TEXT, say: "error" },
                     `generation_loop:${command.commandId}`,
                 )
                 await this.events.submit({
@@ -641,35 +645,35 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
     }
 
     /**
-     * Show the stop's notice in the reply's own row, which a refused write must not cost.
+     * Show the aborted request as the transient error it is, which a refused write must not cost.
      *
      * The incident is journaled before this runs, so the task is already continuing:
      * turning the chat's refusal into the request's failure would replace that
      * continuation with a provider error the user has to answer and restart. Only
-     * this one write is forgiven — the notice is the turn's last presentation, and
-     * every durability failure still propagates.
+     * this one write is forgiven — the error card is the turn's last presentation,
+     * and every durability failure still propagates.
      */
-    private async showGenerationLoopNotice(
-        notice: { readonly transientId: string; readonly text: string },
+    private async showGenerationLoopError(
+        error: { readonly transientId: string; readonly text: string; readonly say: "error" },
         incidentId: string,
     ): Promise<void> {
         try {
-            await this.presentation?.commit(notice)
-        } catch (error) {
+            await this.presentation?.commit(error)
+        } catch (failure) {
             Logger.warn(
-                `Generation loop notice could not be shown (${incidentId})`,
-                withDiagnosticSite(error, "provider.execute"),
+                `Generation loop error could not be shown (${incidentId})`,
+                withDiagnosticSite(failure, "provider.execute"),
             )
         }
     }
 
     /**
-     * Journal the stopped reply so a restart settles the same incident once.
+     * Journal the aborted reply so a restart settles the same incident once.
      *
      * The operation id names the command, which is what makes it idempotent: a
      * process that runs this command again finds the entry instead of appending a
-     * second stop. It uses the reply's own transient row when the stream opened
-     * one, so the closing notice lands where the reply was shown.
+     * second abort. It uses the reply's own transient row when the stream opened
+     * one, so the error card lands where the reply was shown.
      */
     private async persistGenerationLoop(
         command: ProviderStartCommand,
