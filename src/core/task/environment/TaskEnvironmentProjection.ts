@@ -122,11 +122,7 @@ export class TaskEnvironmentProjection {
         }
     }
 
-    async build(
-        includeFileDetails = false,
-        requestPromptProfile?: PromptProfile,
-        buildOptions: EnvironmentDetailsOptions = {},
-    ): Promise<string> {
+    async build(includeFileDetails = false, requestPromptProfile?: PromptProfile, buildOptions: EnvironmentDetailsOptions = {}) {
         const host = await this.options.host.getHostVersion()
         const effectiveApi = buildOptions.api ?? this.options.runtime.getApi()
         const effectiveMode = buildOptions.mode ?? this.options.runtime.getMode()
@@ -137,7 +133,8 @@ export class TaskEnvironmentProjection {
         details += this.formatWorkspaceRootsSection()
         details += await this.visibleFilesSection(platform)
         details += await this.openTabsSection(platform)
-        details += this.activeTasksSection()
+        const activeTasks = this.captureActiveTasks()
+        if (activeTasks) details += `\n\n${activeTasks.text}`
         details += this.terminalSection(buildOptions.preview === true)
         details += this.backgroundSection(buildOptions.preview === true)
         details += this.recentlyModifiedFilesSection(buildOptions.preview === true)
@@ -147,7 +144,10 @@ export class TaskEnvironmentProjection {
         details += this.contextUsageSection(effectiveApi)
         details += this.modeSection(effectiveMode)
         details += this.focusChainSection(effectiveApi, effectiveMode, requestPromptProfile, buildOptions.preview === true)
-        return `<environment_details>\n${details.trim()}\n</environment_details>`
+        return {
+            text: `<environment_details>\n${details.trim()}\n</environment_details>`,
+            acknowledge: activeTasks?.acknowledge,
+        }
     }
 
     private formatWorkspaceRootsSection(): string {
@@ -186,13 +186,12 @@ export class TaskEnvironmentProjection {
         return `\n\n# ${platform} ${title}\n${allowed || `(No ${title.toLowerCase()})`}`
     }
 
-    private activeTasksSection(): string {
-        if (this.options.workspace.stateManager.getGlobalSettingsKey("showActiveTasksInEnvDetails") === false) return ""
-        const section = this.options.host.buildActiveTasksSection({
+    private captureActiveTasks() {
+        if (this.options.workspace.stateManager.getGlobalSettingsKey("showActiveTasksInEnvDetails") === false) return undefined
+        return this.options.host.captureActiveTasks({
             currentCwd: this.options.identity.cwd,
             excludeTaskId: this.options.identity.taskId,
         })
-        return section ? `\n\n${section}` : ""
     }
 
     private terminalSection(preview: boolean): string {

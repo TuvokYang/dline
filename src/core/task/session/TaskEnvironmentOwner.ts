@@ -6,7 +6,7 @@ import type { ITerminalManager } from "@integrations/terminal/types"
 import type { BackgroundSubagentProvider } from "../background/BackgroundContextInjector"
 import type { TaskEnvironmentHost } from "../composition/TaskSessionPorts"
 import { TaskEnvironmentProjection } from "../environment/TaskEnvironmentProjection"
-import type { ComposeEnvironmentPort } from "../executors/compose/ProductionComposeAdapter"
+import type { ComposeEnvironmentPort, RoundEnvironment } from "../executors/compose/ProductionComposeAdapter"
 import type { FocusChainInstructionPort } from "../focus-chain"
 import type { TaskState } from "../kernel"
 import type { MessageStateHandler } from "../message-state"
@@ -67,16 +67,19 @@ export class TaskEnvironmentOwner implements ComposeEnvironmentPort {
         })
     }
 
-    async render(input: { readonly signal: AbortSignal; readonly turnId?: string }): Promise<string | undefined> {
+    async render(input: { readonly signal: AbortSignal; readonly turnId?: string }): Promise<RoundEnvironment> {
         if (input.signal.aborted) throw input.signal.reason
         await this.options.beforeRequest?.()
-        const text = await this.projection.build(!this.renderedFileDetails, undefined, { requestId: input.turnId })
+        const snapshot = await this.projection.build(!this.renderedFileDetails, undefined, { requestId: input.turnId })
         if (input.signal.aborted) throw input.signal.reason
-        this.renderedFileDetails = true
-        // The snapshot is journaled with the round, so what it described is now
-        // on its way to the model and must not be reported as new again.
-        this.projection.acknowledgeRequestSnapshots()
-        return text
+        return {
+            text: snapshot.text,
+            acknowledge: () => {
+                this.renderedFileDetails = true
+                this.projection.acknowledgeRequestSnapshots()
+                snapshot.acknowledge?.()
+            },
+        }
     }
 
     /**
@@ -87,7 +90,7 @@ export class TaskEnvironmentOwner implements ComposeEnvironmentPort {
      */
     async preview(input: { readonly signal: AbortSignal }): Promise<string | undefined> {
         if (input.signal.aborted) throw input.signal.reason
-        const text = await this.projection.build(!this.renderedFileDetails, undefined, { preview: true })
+        const { text } = await this.projection.build(!this.renderedFileDetails, undefined, { preview: true })
         if (input.signal.aborted) throw input.signal.reason
         return text
     }

@@ -114,14 +114,15 @@ export class RoundMaterialComposer {
         environment: string | undefined,
         subagentsAvailable: boolean,
         signal: AbortSignal,
-    ): Promise<void> {
+    ): Promise<boolean> {
         signal.throwIfAborted()
-        if (environment)
-            await this.appendOnce(
-                `material:${plan.id}:environment`,
-                () => ({ kind: "environment_details", text: environment }),
-                signal,
-            )
+        const environmentWritten = environment
+            ? await this.appendOnce(
+                  `material:${plan.id}:environment`,
+                  () => ({ kind: "environment_details", text: environment }),
+                  signal,
+              )
+            : false
         if (plan.activeAway)
             await this.appendOnce(
                 `material:${plan.id}:active`,
@@ -132,17 +133,23 @@ export class RoundMaterialComposer {
                 }),
                 signal,
             )
+        return environmentWritten
     }
 
     /** Reuses the frozen text rather than rendering a different body under an existing operation id. */
-    private async appendOnce(operationId: string, payload: () => unknown | Promise<unknown>, signal: AbortSignal): Promise<void> {
-        if (await this.journal.findByOperation(operationId)) return
+    private async appendOnce(
+        operationId: string,
+        payload: () => unknown | Promise<unknown>,
+        signal: AbortSignal,
+    ): Promise<boolean> {
+        if (await this.journal.findByOperation(operationId)) return false
         signal.throwIfAborted()
         const envelope = await payload()
         signal.throwIfAborted()
         const payloadRef = await this.payloads.put(encodeTaskPayload(envelope))
         signal.throwIfAborted()
         await this.journal.append({ operationId, source: "system", payloadRef })
+        return true
     }
 
     async prepare(

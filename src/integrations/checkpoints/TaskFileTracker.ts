@@ -35,8 +35,8 @@ export class TaskFileTracker {
      * checkpoint keeps only those the shadow repository does not exclude.
      */
     private observedFiles = new Map<string, PendingPath>()
-    /** Lifetime cache of files modified by this task. Used for Active Tasks env details. */
-    private allModifiedFiles = new Map<string, string>()
+    /** The latest attributed edit of each path, independent of checkpoint settlement. */
+    private allModifiedFiles = new Map<string, PendingPath>()
     /** Files already registered with the cross-task registry, by lookup key. */
     private registeredFiles = new Set<string>()
     /** Whether files may have changed outside both pending sets, so a full scan is needed. */
@@ -67,8 +67,8 @@ export class TaskFileTracker {
         const absolutePath = path.resolve(filePath)
         const lookupKey = this.toLookupKey(absolutePath)
 
-        this.allModifiedFiles.set(lookupKey, absolutePath)
         this.recordPending(this.modifiedFiles, lookupKey, absolutePath)
+        this.allModifiedFiles.set(lookupKey, { path: absolutePath, seq: this.changeSeq })
 
         // Avoid duplicate registrations for the same file
         if (this.registeredFiles.has(lookupKey)) {
@@ -178,7 +178,14 @@ export class TaskFileTracker {
      * @returns Array of normalized absolute file paths.
      */
     getAllModifiedFiles(): string[] {
+        return Array.from(this.allModifiedFiles.values(), (entry) => entry.path)
+    }
+
+    /** Return edits in delivery order, including a path edited again after the given sequence. */
+    readFileChanges(after: number): readonly Readonly<PendingPath>[] {
         return Array.from(this.allModifiedFiles.values())
+            .filter((entry) => entry.seq > after)
+            .sort((left, right) => left.seq - right.seq)
     }
 
     /**

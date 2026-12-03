@@ -50,7 +50,12 @@ const LOOP_CORRECTION_OPERATION = "continuation:generation_loop:"
  * what goes into the snapshot belongs to the host-side projection.
  */
 export interface ComposeEnvironmentPort {
-    render(input: { readonly turnId?: string; readonly signal: AbortSignal }): Promise<string | undefined>
+    render(input: { readonly turnId?: string; readonly signal: AbortSignal }): Promise<RoundEnvironment | undefined>
+}
+
+export interface RoundEnvironment {
+    readonly text: string
+    acknowledge?(): void
 }
 
 /**
@@ -317,7 +322,8 @@ export class ProductionComposeAdapter implements ComposePort {
             })
         }
         if (input.signal.aborted) throw input.signal.reason
-        const rendered = await this.options.environment?.render({ turnId: input.turnId, signal: input.signal })
+        const environment = await this.options.environment?.render({ turnId: input.turnId, signal: input.signal })
+        const rendered = environment?.text
         const admission = (await this.options.contextWindowGuard?.admit({
             signal: input.signal,
             ...(rendered ? { environment: rendered } : {}),
@@ -344,6 +350,7 @@ export class ProductionComposeAdapter implements ComposePort {
             decodeTaskPayload(await this.options.payloads.read(payloadRef))
         }
         const draftRef = await this.options.payloads.put(encodeTaskPayload(envelope))
+        if (admission.environment) environment?.acknowledge?.()
         this.draftedThrough = envelope.journalThrough
         return {
             draftRef,
@@ -407,9 +414,12 @@ export class ProductionComposeAdapter implements ComposePort {
                 entries.filter((entry) => entry.queue === undefined),
             )
             const environment = await this.options.environment?.render({ turnId: input.turnId, signal: input.signal })
-            const admission = (await this.options.contextWindowGuard?.admit({ signal: input.signal, environment })) ?? {
+            const admission = (await this.options.contextWindowGuard?.admit({
+                signal: input.signal,
+                environment: environment?.text,
+            })) ?? {
                 kind: "ready" as const,
-                environment,
+                environment: environment?.text,
             }
             if (admission.kind !== "ready") {
                 await this.materials.discard(plan)
@@ -418,7 +428,12 @@ export class ProductionComposeAdapter implements ComposePort {
             const subagentsAvailable = plan.activeAway
                 ? ((await this.options.subagentsAvailable?.(input.signal)) ?? false)
                 : false
-            await this.materials.appendTail(plan, admission.environment, subagentsAvailable, input.signal)
+            const environmentWritten = await this.materials.appendTail(
+                plan,
+                admission.environment,
+                subagentsAvailable,
+                input.signal,
+            )
             input.signal.throwIfAborted()
             const result = await this.materials.prepare(
                 input.composeCommandId!,
@@ -434,6 +449,7 @@ export class ProductionComposeAdapter implements ComposePort {
                 },
                 queueJournalReceipt,
             )
+            if (environmentWritten) environment?.acknowledge?.()
             const draft = decodeTaskPayload<ProviderDraftEnvelope>(await this.options.payloads.read(result.draftRef))
             this.draftedThrough = draft.journalThrough
             return result

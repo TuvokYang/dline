@@ -1717,7 +1717,7 @@ export class Controller {
             taskId: session.taskId,
             summary: taskMessage?.text ?? "",
             phase: session.state().flow.phase,
-            editedFiles: session.owners.files.getAllModifiedFiles(),
+            files: session.owners.files,
         }
     }
 
