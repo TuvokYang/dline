@@ -2,6 +2,10 @@
 
 const prompts: Record<string, string> = {
     toolDenied: "The user denied this operation.",
+    generationLoopWarning:
+        "The previous reply repeated @CHANNEL@ without adding new information, so it was stopped. Do not continue that repetition. Resume the original task from its current facts and take the next concrete step.",
+    generationLoopChannelText: "the same text",
+    generationLoopChannelReasoning: "the same reasoning",
     awayActive:
         "Away Mode is active for this task. The user is temporarily unavailable. Continue the requested work using your best judgment and available tools. Do not pause for a question, plan approval, or report acknowledgment. Keep the existing task scope, instructions, permissions, and verification requirements. Complete only when the entire requested outcome is verified.",
     awaySubagents:

@@ -1,6 +1,5 @@
 import path from "node:path"
 import type { ApiHandler } from "@core/api"
-import { readContextTokens } from "@core/context/context-management/context-pressure"
 import { getContextWindowInfo } from "@core/context/context-management/context-window-utils"
 import type { FileContextTracker, RecentlyModifiedFilesSnapshot } from "@core/context/context-tracking/FileContextTracker"
 import type { IgnoreController } from "@core/ignore/IgnoreController"
@@ -20,9 +19,6 @@ import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import type { TaskFileTracker } from "@integrations/checkpoints/TaskFileTracker"
 import type { ITerminalManager } from "@integrations/terminal/types"
 import { listTopLevelFilesSync } from "@services/glob/list-files"
-import { findLast } from "@shared/array"
-import { combineApiRequests } from "@shared/combineApiRequests"
-import { combineCommandSequences } from "@shared/combineCommandSequences"
 import { resolvePromptProfile } from "@shared/resolve-prompt-profile"
 import { Logger } from "@shared/services/Logger"
 import type { Mode } from "@shared/storage/types"
@@ -31,6 +27,7 @@ import { filterExistingFiles } from "@utils/tabFiltering"
 import type { CommandExecutor } from "@/integrations/terminal"
 import type { StateManager } from "../../storage/StateManager"
 import type { TaskEnvironmentHost } from "../composition/TaskSessionPorts"
+import { readLatestContextTokens } from "./contextUsage"
 import { formatMultiRootWorkingDirectoryHeader, formatWorkingDirectoryHeader } from "./working-directory-header"
 
 interface EnvironmentIdentity {
@@ -98,7 +95,11 @@ export class TaskEnvironmentProjection {
     constructor(private readonly options: TaskEnvironmentProjectionOptions) {}
 
     getActiveTaskSummary(): string {
-        const taskMessage = this.options.conversation.messages.clineMessages.find((message) => message.say === "task")
+        const messages = this.options.conversation.messages
+        const taskMessage =
+            typeof messages.getTaskTitleMessage === "function"
+                ? messages.getTaskTitleMessage()
+                : messages.clineMessages.find((message) => message.say === "task")
         return taskMessage?.text ?? ""
     }
 
@@ -279,9 +280,7 @@ export class TaskEnvironmentProjection {
 
     private contextUsageSection(api: ApiHandler): string {
         const { contextWindow } = getContextWindowInfo(api)
-        const messages = combineApiRequests(combineCommandSequences(this.options.conversation.messages.clineMessages.slice(1)))
-        const last = findLast(messages, (message) => message.say === "api_req_started" && readContextTokens(message.text) > 0)
-        const used = last ? readContextTokens(last.text) : 0
+        const used = readLatestContextTokens(this.options.conversation.messages.clineMessages)
         if (!showContextUsage({ contextWindow, lastApiReqTotalTokens: used, modelId: api.getModel().id })) return ""
         let section = `\n\n# Context Window Usage\n${used.toLocaleString()} / ${(contextWindow / 1000).toLocaleString()}K tokens used (${Math.round((used / contextWindow) * 100)}%)`
         if (this.options.workspace.stateManager.getGlobalSettingsKey("useAutoCondense")) {

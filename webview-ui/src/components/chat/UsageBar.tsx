@@ -84,7 +84,12 @@ function selectChatInputUsageQuota(quotas: readonly AccountUsageQuotaData[]): Ac
 /** Existing account usage surface, enhanced by provider-owned capability data. */
 export const UsageBar = () => {
     const { t } = useUiTranslation()
-    const { accountUsage } = useExtensionState()
+    const { accountUsage, apiConfiguration, mode } = useExtensionState()
+    const activeProfileId = mode === "plan" ? apiConfiguration?.planModeProfileId : apiConfiguration?.actModeProfileId
+    const matchedAccountUsage =
+        accountUsage && (!activeProfileId || !accountUsage.profileId || accountUsage.profileId === activeProfileId)
+            ? accountUsage
+            : undefined
     const [open, setOpen] = useState(false)
     const [tooltipOpen, setTooltipOpen] = useState(false)
     const [menuPosition, setMenuPosition] = useState<UsageClickMenuPosition>()
@@ -94,12 +99,16 @@ export const UsageBar = () => {
     const [resetting, setResetting] = useState(false)
     const [resetError, setResetError] = useState<UsageFailure>()
     const refreshSequence = useRef(0)
-    const accountUsageRef = useRef(accountUsage)
+    const accountUsageRef = useRef(matchedAccountUsage)
+    const lastProfileScopeRef = useRef(`${activeProfileId ?? ""}:${matchedAccountUsage?.profileId ?? ""}`)
     const containerRef = useRef<HTMLDivElement>(null)
     const menuRef = useRef<HTMLDivElement>(null)
-    accountUsageRef.current = accountUsage
+    accountUsageRef.current = matchedAccountUsage
 
     useEffect(() => {
+        const currentScope = `${activeProfileId ?? ""}:${matchedAccountUsage?.profileId ?? ""}`
+        if (lastProfileScopeRef.current === currentScope) return
+        lastProfileScopeRef.current = currentScope
         refreshSequence.current += 1
         setOpen(false)
         setTooltipOpen(false)
@@ -109,7 +118,7 @@ export const UsageBar = () => {
         setResetError(undefined)
         setRefreshing(false)
         setResetting(false)
-    }, [accountUsage?.profileId])
+    }, [activeProfileId, matchedAccountUsage?.profileId])
 
     useEffect(() => {
         if (!open) return
@@ -146,7 +155,7 @@ export const UsageBar = () => {
         }
     }, [open])
 
-    const usage = refreshOverlay && refreshOverlay.source === accountUsage ? refreshOverlay.value : accountUsage
+    const usage = refreshOverlay && refreshOverlay.source === matchedAccountUsage ? refreshOverlay.value : matchedAccountUsage
     if (!usage) return null
     // A quota without a usable bound or reading says nothing about the account,
     // so it is dropped rather than rendered as a number the user would act on.
@@ -164,7 +173,7 @@ export const UsageBar = () => {
     const refresh = async () => {
         if (!usage.profileId || refreshing) return
         const requestProfileId = usage.profileId
-        const sourceUsage = accountUsage
+        const sourceUsage = matchedAccountUsage
         if (!sourceUsage || sourceUsage.profileId !== requestProfileId) return
         const sequence = ++refreshSequence.current
         setRefreshError(undefined)
@@ -261,7 +270,7 @@ export const UsageBar = () => {
                         aria-expanded={open}
                         aria-haspopup="dialog"
                         aria-label={t("chatRows.usage.trigger")}
-                        className="chat-input-control-outline inline-flex h-[18.5px] shrink-0 cursor-pointer items-center rounded-sm border-0 bg-toolbar-hover px-1 py-0 text-xs font-medium leading-[18px] text-foreground shadow-none max-[420px]:hidden"
+                        className="chat-input-control-outline inline-flex h-[18.5px] shrink-0 cursor-pointer items-center rounded-sm border-0 bg-toolbar-hover px-1 py-0 text-xs font-medium leading-[18px] text-foreground shadow-none"
                         data-chat-input-slot="provider-usage"
                         onClick={handleDetailsClick}
                         onPointerDownCapture={() => setTooltipOpen(false)}

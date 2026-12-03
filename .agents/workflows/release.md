@@ -1,6 +1,6 @@
 ---
 name: release
-description: Promote a verified dev candidate through a main squash, content-preserving back-merge and production tag, then observe automatic validation, the tested GitHub Release and enabled registries.
+description: Use when a verified dev candidate is ready for production promotion to main, or when checking validation and publication of its production tag.
 ---
 
 # Production Release

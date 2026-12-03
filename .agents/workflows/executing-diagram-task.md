@@ -1,6 +1,6 @@
 ---
 name: executing-diagram-task
-description: Execute an approved Workstream task in diagram order, verify real node and edge wiring, and report parser limits with independent manual evidence.
+description: Use when a Workstream task has approved architecture diagrams and is ready to implement. Follow their dependency order and verify each connection against the running code or source.
 ---
 
 # Executing a Diagram Task

@@ -67,6 +67,7 @@ type MockSubagentBuilder = {
 
 // Mock SubagentBuilder to avoid buildApiHandler (requires API profile config)
 vi.mock("../../subagent/SubagentBuilder", () => ({
+    resolveSubagentProfileSelection: vi.fn(() => ({ profile: undefined })),
     SubagentBuilder: vi.fn(function (this: MockSubagentBuilder) {
         this.getApiHandler = () => ({})
         this.getAllowedTools = () => []

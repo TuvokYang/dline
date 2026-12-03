@@ -48,6 +48,8 @@ export interface TransitionDraftSource {
     readonly operationId: string
     readonly taskId: string
     readonly chatContent?: ChatContent
+    /** Set by a Mode transition so post-commit delivery knows which mode switch just committed. */
+    readonly modeTransition?: { readonly from: Mode; readonly to: Mode }
 }
 
 /** Whether a transition's draft could be kept while it awaits confirmation. */

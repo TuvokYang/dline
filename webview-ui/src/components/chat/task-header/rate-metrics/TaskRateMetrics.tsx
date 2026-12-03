@@ -21,7 +21,9 @@ function resolveDisplayedCost(
     if (segments) {
         for (let index = segments.length - 1; index >= 0; index -= 1) {
             const segment = segments[index]
-            if (segment.currency) return { totalCost: segment.totalCost, currency: segment.currency }
+            if (segment.currency && Number.isFinite(segment.totalCost) && segment.totalCost > 0) {
+                return { totalCost: segment.totalCost, currency: segment.currency }
+            }
         }
     }
     return { totalCost, currency }
@@ -71,7 +73,8 @@ export function TaskRateMetrics({
         write: cacheWrites ?? 0,
     })
     const displayedCost = resolveDisplayedCost(costSegments, totalCost, currency)
-    const costLabel = formatCurrencyAmount(displayedCost.totalCost, displayedCost.currency, 3)
+    const showCost = isCostAvailable && Number.isFinite(displayedCost.totalCost) && displayedCost.totalCost > 0
+    const costLabel = showCost ? formatCurrencyAmount(displayedCost.totalCost, displayedCost.currency, 3) : undefined
     const accessibleLabel = [
         t("chatInput.metrics.viewHistory"),
         t("chatInput.metrics.input", { value: totalInputTokens }),
@@ -81,7 +84,7 @@ export function TaskRateMetrics({
         t("chatInput.metrics.cacheRead", { value: cacheReads ?? 0 }),
         t("chatInput.metrics.cacheWrite", { value: cacheWrites ?? 0 }),
         cacheHitRate != null ? t("chatInput.metrics.hit", { value: cacheHitRate.toFixed(1) }) : undefined,
-        isCostAvailable ? t("chatInput.metrics.cost", { cost: costLabel }) : undefined,
+        showCost && costLabel ? t("chatInput.metrics.cost", { cost: costLabel }) : undefined,
     ]
         .filter((value): value is string => value !== undefined)
         .join("; ")
@@ -121,7 +124,7 @@ export function TaskRateMetrics({
                         </>
                     )}
                     {cacheHitRate != null && <span>{t("chatInput.metrics.compactHit", { value: cacheHitRate.toFixed(1) })}</span>}
-                    {isCostAvailable && <span>{costLabel}</span>}
+                    {showCost && costLabel && <span>{costLabel}</span>}
                 </span>
             </button>
             <TaskRateMetricsDialog onOpenChange={setOpen} open={open} taskId={taskId} taskInstanceId={taskInstanceId} />

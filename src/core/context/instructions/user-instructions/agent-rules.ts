@@ -2,6 +2,7 @@ import {
     ActivatedConditionalRule,
     getRemoteRulesTotalContentWithMetadata,
     getRuleFilesTotalContentWithMetadata,
+    listRuleDirectory,
     RULE_SOURCE_PREFIX,
     RuleLoadResultWithInstructions,
     scanRuleToggles,
@@ -11,12 +12,11 @@ import { ensureRulesDirectoryExists, GlobalFileNames } from "@core/storage/disk"
 import { StateManager } from "@core/storage/StateManager"
 import { resolveCapabilityToggles } from "@core/storage/settings/capability-toggle-store"
 import { ClineRulesToggles } from "@shared/cline-rules"
-import { fileExistsAtPath, isDirectory, readDirectory } from "@utils/fs"
-import fs from "fs/promises"
+import { fileExistsAtPath, isDirectory } from "@utils/fs"
 import path from "path"
 import { Controller } from "@/core/controller"
 import { Logger } from "@/shared/services/Logger"
-import { parseYamlFrontmatter } from "./frontmatter"
+import { getRuleSourceCache } from "./RuleSourceCache"
 import { evaluateRuleConditionals, type RuleEvaluationContext } from "./rule-conditionals"
 
 export const getGlobalClineRules = async (
@@ -31,7 +31,7 @@ export const getGlobalClineRules = async (
     if (await fileExistsAtPath(globalClineRulesFilePath)) {
         if (await isDirectory(globalClineRulesFilePath)) {
             try {
-                const rulesFilePaths = await readDirectory(globalClineRulesFilePath)
+                const rulesFilePaths = await listRuleDirectory(globalClineRulesFilePath)
                 // Note: ruleNamePrefix explicitly set to "global" for clarity (matches the default)
                 const rulesFilesTotal = await getRuleFilesTotalContentWithMetadata(
                     rulesFilePaths,
@@ -94,7 +94,7 @@ export const getLocalClineRules = async (
         if (await isDirectory(clineRulesFilePath)) {
             try {
                 // .agents/rules/ only contains rule files — no subdirectories to exclude
-                const rulesFilePaths = await readDirectory(clineRulesFilePath)
+                const rulesFilePaths = await listRuleDirectory(clineRulesFilePath)
 
                 const rulesFilesTotal = await getRuleFilesTotalContentWithMetadata(rulesFilePaths, cwd, toggles, {
                     evaluationContext: opts?.evaluationContext,
@@ -110,23 +110,25 @@ export const getLocalClineRules = async (
         } else {
             try {
                 if (clineRulesFilePath in toggles && toggles[clineRulesFilePath] !== false) {
-                    const raw = (await fs.readFile(clineRulesFilePath, "utf8")).trim()
+                    // One read per unchanged file: the snapshot already carries the trimmed
+                    // bytes and parsed frontmatter, so a watcher-silent request re-reads nothing.
+                    const snapshot = await getRuleSourceCache().readRuleFile(clineRulesFilePath)
+                    const raw = snapshot.raw
                     if (raw) {
                         // Keep single-file rules behavior consistent with directory/remote rules:
                         // - Parse YAML frontmatter (fail-open on parse errors)
                         // - Evaluate conditionals against the request's evaluation context
-                        const parsed = parseYamlFrontmatter(raw)
-                        if (parsed.hadFrontmatter && parsed.parseError) {
+                        if (snapshot.hadFrontmatter && snapshot.parseError) {
                             // Fail-open: preserve the raw contents so the LLM can still see the author's intent.
                             instructions = formatResponse.clineRulesLocalFileInstructions(workspaceName, raw)
                         } else {
                             const { passed, matchedConditions } = evaluateRuleConditionals(
-                                parsed.data,
+                                snapshot.frontmatter as Record<string, unknown>,
                                 opts?.evaluationContext ?? {},
                             )
                             if (passed) {
-                                instructions = formatResponse.clineRulesLocalFileInstructions(workspaceName, parsed.body.trim())
-                                if (parsed.hadFrontmatter && Object.keys(matchedConditions).length > 0) {
+                                instructions = formatResponse.clineRulesLocalFileInstructions(workspaceName, snapshot.body.trim())
+                                if (snapshot.hadFrontmatter && Object.keys(matchedConditions).length > 0) {
                                     activatedConditionalRules.push({
                                         name: `${RULE_SOURCE_PREFIX.workspace}:${GlobalFileNames.agentsRulesDir}`,
                                         matchedConditions,

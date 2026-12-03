@@ -93,6 +93,15 @@ service AccountService {
   // Signs out one Claude Code Profile and clears only its credential.
   rpc signOutClaudeCodeProfile(ClaudeCodeProfileRequest) returns (Empty);
 
+  // Returns the Antigravity CLI availability, version, and authentication status.
+  rpc getAntigravityAuthStatus(AntigravityAuthRequest) returns (AntigravityAuthStatusResponse);
+
+  // Starts Antigravity ACP authentication (agent auth on desktop or integrated terminal login).
+  rpc startAntigravitySignIn(AntigravityAuthRequest) returns (AntigravitySignInResponse);
+
+  // Signs out of Antigravity via ACP logout and invalidates cached ACP processes.
+  rpc signOutAntigravity(AntigravityAuthRequest) returns (AntigravityAuthStatusResponse);
+
   // Submits a spend limit increase request to the user's org admin.
   // Called when the user hits a SPEND_LIMIT_EXCEEDED (429) error and clicks "Request Increase".
   rpc submitLimitIncreaseRequest(EmptyRequest) returns (SubmitLimitIncreaseResponse);
@@ -223,6 +232,36 @@ message ClaudeCodeAuthStatusResponse {
   ClaudeCodeAuthStatus status = 2;
   ClaudeCodeAuthFlow active_flow = 3;
   ClaudeCodeAccount account = 4;
+}
+
+enum AntigravityAuthStatus {
+  ANTIGRAVITY_AUTH_STATUS_UNSPECIFIED = 0;
+  ANTIGRAVITY_AUTH_STATUS_SIGNED_OUT = 1;
+  ANTIGRAVITY_AUTH_STATUS_SIGNED_IN = 2;
+  ANTIGRAVITY_AUTH_STATUS_CLI_MISSING = 3;
+  ANTIGRAVITY_AUTH_STATUS_VERSION_TOO_OLD = 4;
+  ANTIGRAVITY_AUTH_STATUS_KEYRING_LOCKED = 5;
+  ANTIGRAVITY_AUTH_STATUS_ERROR = 6;
+}
+
+message AntigravityAuthRequest {
+  optional string profile_id = 1;
+  optional string binary_path = 2;
+}
+
+message AntigravityAuthStatusResponse {
+  AntigravityAuthStatus status = 1;
+  optional string cli_version = 2;
+  optional string binary_path = 3;
+  optional string message = 4;
+  bool supports_agent_auth = 5;
+  bool supports_terminal_auth = 6;
+}
+
+message AntigravitySignInResponse {
+  AntigravityAuthStatus status = 1;
+  bool opened_terminal = 2;
+  optional string message = 3;
 }
 
 message ProviderUsageRequest {

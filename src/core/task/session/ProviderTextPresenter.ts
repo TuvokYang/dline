@@ -117,12 +117,13 @@ export class ProviderTextPresenter implements ProviderTextPresentationPort {
         readonly text: string
         readonly reasoning?: string
         readonly toolRows?: readonly number[]
+        readonly say?: "text" | "error"
     }): Promise<void> {
         await this.drain()
         this.drawnTools.clear()
         await this.withdrawUnsettledTools(input.transientId, input.toolRows ?? [])
         await this.settle(input.transientId, "reasoning", input.reasoning ?? "")
-        await this.settle(input.transientId, "text", input.text)
+        await this.settle(input.transientId, "text", input.text, input.say ?? "text")
     }
 
     /** Stop pacing; anything not yet drawn belongs to a session that is closing. */

@@ -50,6 +50,15 @@ export interface XmlPreviewFrame {
     /** Prose without tool markup, holding back a trailing tag that may still open a call. */
     readonly prose: string
     /**
+     * The prose this frame added, measured against the previous frame.
+     *
+     * A streamed reply only appends, and the one thing that can take prose back is
+     * the opening tag the previous frame held out, which no tool name can outgrow.
+     * So the watermark is confirmed over that bounded window instead of re-reading
+     * the reply, and a retraction re-anchors rather than feeding prose twice.
+     */
+    readonly proseDelta: string
+    /**
      * The tool cards whose content changed since the previous frame.
      *
      * Read only once the prose was shown: a card draws its row id here, and a
@@ -57,6 +66,9 @@ export interface XmlPreviewFrame {
      */
     cards(): ToolUse[]
 }
+
+/** How far back prose can retract: a withheld opening tag is shorter than any tool name. */
+const RETRACTION_WINDOW = Math.max(0, ...getToolUseNames().map((name) => name.length + 2))
 
 /**
  * Previews the tool calls a reply writes as markup while it streams.
@@ -76,17 +88,46 @@ export class XmlToolPreview {
     private readonly rows = new Map<string, number>()
     /** The content each card last showed, so a chunk that changed nothing is not redrawn. */
     private readonly drawn = new Map<string, string>()
+    /** The prose the previous frame showed; all that is needed to find what was added. */
+    private prose = ""
 
     constructor(private readonly nextPresentationId: () => number) {}
 
-    /** Read the whole reply so far. */
+    /** Read the whole reply so far, and what it added to the prose. */
     read(text: string): XmlPreviewFrame {
         const { blocks, toolKeys } = parsePreview(text)
         const tools = blocks.filter((block): block is ToolUse => block.type === "tool_use")
-        return {
-            prose: withoutOpeningTagPrefix(proseOf(blocks), text, blocks),
-            cards: () => this.changedCards(tools, toolKeys),
-        }
+        const prose = withoutOpeningTagPrefix(proseOf(blocks), text, blocks)
+        const proseDelta = this.advanceProse(prose)
+        return { prose, proseDelta, cards: () => this.changedCards(tools, toolKeys) }
+    }
+
+    /**
+     * What this frame added, given the prose the previous one showed.
+     *
+     * The reply appends, so the watermark is confirmed over the window a withheld
+     * tag could have taken back. Prose that shrank, or changed inside that window,
+     * is a retraction: the new text re-anchors without being fed, because it was
+     * already judged before it was held back.
+     */
+    private advanceProse(prose: string): string {
+        const previous = this.prose
+        this.prose = prose
+        if (previous.length === 0) return prose
+        if (prose.length <= previous.length) return ""
+        const window = Math.min(previous.length, RETRACTION_WINDOW)
+        const anchored = prose.slice(previous.length - window, previous.length) === previous.slice(previous.length - window)
+        return anchored ? prose.slice(previous.length) : ""
+    }
+
+    /**
+     * Begin judging prose from nothing again.
+     *
+     * A resent stream starts its reply over, so whatever the dropped one had
+     * shown is no longer the prefix the next frame extends.
+     */
+    resetProse(): void {
+        this.prose = ""
     }
 
     /** The registry of the final parse: a settled call keeps the row its preview drew. */

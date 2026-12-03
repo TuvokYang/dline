@@ -16,6 +16,14 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
   number of items. Unit tests enforce both.
 -->
 
+## 0.14.5
+
+- **Run Antigravity** with your local `agy` sign-in and let subagents delegate tools under Dline’s approval settings.
+- **Check your quota** for the active Profile in the recent tasks view or a narrow sidebar.
+- **Recover from repetition** automatically when a reply or reasoning stream gets stuck repeating itself.
+- **Read compaction summaries** as scrollable Markdown with task progress listed separately.
+- **Resume when ready** after a manual checkpoint restore by selecting Resume to send the next request.
+
 ## 0.14.4
 
 - **GPT-6.2 prompt caching**: OpenAI and ChatGPT Subscription move GPT-6.2 system prompts into cached Responses input.

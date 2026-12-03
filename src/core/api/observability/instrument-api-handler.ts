@@ -5,7 +5,7 @@ import {
     taskTraceSource,
 } from "@/services/telemetry/service/task-trace-context"
 import { Logger } from "@/shared/services/Logger"
-import { ApiHandler, type ApiHandlerContext, type ProviderTelemetryRole } from "../ApiHandler"
+import { type ApiAbortReason, ApiHandler, type ApiHandlerContext, type ProviderTelemetryRole } from "../ApiHandler"
 import type { ApiProviderStreamChunk, ApiStream } from "../transform/stream"
 import { ApiUsageAccumulator } from "../transform/usage-accumulator"
 import { ApiRequestObservation } from "./api-request-observation"
@@ -78,9 +78,12 @@ export function instrumentApiHandler(handler: ApiHandler, context: ApiHandlerCon
         }
     }
     if (abort) {
-        handler.abort = () => {
-            for (const observation of active) observation.cancel("handler_abort")
-            abort()
+        // The reason travels with the stop so a runtime-corrected generation is
+        // attributed as an owner abort, never as the user cancelling the request.
+        handler.abort = (reason?: ApiAbortReason) => {
+            for (const observation of active)
+                observation.cancel(reason === "generation_loop" ? "generation_loop" : "handler_abort")
+            abort(reason)
         }
     }
     return handler

@@ -525,4 +525,273 @@ describe("ChatRow summarizeTask rendering", () => {
 
         expect(onToggleExpand).toHaveBeenCalledOnce()
     })
+
+    it("keeps the collapsed summary as a scrollable Markdown window instead of a single ellipsized line", () => {
+        const content = [
+            "Summary **header**",
+            "",
+            ...Array.from({ length: 20 }, (_, index) => `- Collapsed line ${index + 1}`),
+            "",
+            "<task_progress>",
+            "- Verify scroll window",
+            "</task_progress>",
+        ].join("\n")
+        render(
+            <ChatRowContent
+                {...baseProps}
+                isExpanded={false}
+                message={{
+                    ts: 20,
+                    type: "say",
+                    say: "tool",
+                    partial: false,
+                    text: JSON.stringify({ tool: "summarizeTask", content }),
+                }}
+            />,
+        )
+
+        const window = screen.getByTestId("compaction-summary-collapsed-window")
+        // The window must cap its height and scroll, not truncate to one line.
+        expect(window).toHaveClass("max-h-[150px]")
+        expect(window).toHaveClass("overflow-y-auto")
+        // The scrollbar stays hidden, exactly like the reasoning viewport.
+        expect(window).toHaveClass("[scrollbar-width:none]")
+        expect(window).toHaveClass("[-ms-overflow-style:none]")
+        expect(window).toHaveClass("[&::-webkit-scrollbar]:hidden")
+        expect(window).not.toHaveClass("whitespace-nowrap")
+        expect(window).not.toHaveClass("text-ellipsis")
+        // Reasoning typography: the window carries the reasoning viewport classes and renders
+        // Markdown through ThinkingContent (with line-clamp-none so paragraphs are never clipped).
+        expect(window).toHaveClass("text-description")
+        const markdown = window.querySelector(".text-sm")
+        expect(markdown).toHaveClass("[&_p]:line-clamp-none")
+        expect(markdown?.querySelector("strong")?.textContent).toBe("header")
+        expect(window.querySelectorAll("li")).toHaveLength(20)
+        expect(screen.getByTestId("compaction-task-progress")).toHaveTextContent("- Verify scroll window")
+        // The window is its own focusable region with a summary-specific label and must not sit
+        // inside the disclosure button: a scroll container nested in a button cannot take wheel input.
+        expect(window).toHaveAttribute("role", "region")
+        expect(window).toHaveAttribute("aria-label", "Summary content")
+        expect(window).toHaveAttribute("tabindex", "0")
+        const toggle = screen.getByLabelText("Expand summary")
+        expect(toggle).not.toContainElement(window)
+        // The disclosure affordance stays reachable next to the window.
+        fireEvent.click(toggle)
+        expect(baseProps.onToggleExpand).toHaveBeenCalled()
+        expect(window.textContent).toContain("Collapsed line 20")
+    })
+
+    it("follows the tail while streaming, starts completed collapsed summaries at the top, and blends edge masks into the card surface", () => {
+        let height = 600
+        const viewportHeight = 150
+        const positions = new WeakMap<Element, number>()
+        const scrollHeightSpy = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(() => height)
+        const clientHeightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(() => viewportHeight)
+        const scrollTopGetSpy = vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) {
+            return positions.get(this) ?? 0
+        })
+        const scrollTopSetSpy = vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (
+            this: Element,
+            value: number,
+        ) {
+            positions.set(this, Math.max(0, Math.min(value, height - viewportHeight)))
+        })
+        try {
+            const streaming = render(
+                <ChatRowContent
+                    {...baseProps}
+                    isExpanded={false}
+                    message={{
+                        ts: 201,
+                        type: "say",
+                        say: "tool",
+                        partial: true,
+                        text: JSON.stringify({
+                            tool: "summarizeTask",
+                            compactionStatus: "receiving",
+                            content: "**Streaming** line 1",
+                        }),
+                    }}
+                />,
+            )
+            const streamingWindow = screen.getByTestId("compaction-summary-collapsed-window")
+            expect(streamingWindow.scrollTop).toBe(450)
+            // Top fade mask must match the bg-code card surface rather than bg-background.
+            const topMask = streamingWindow.parentElement?.querySelector(".bg-gradient-to-b")
+            expect(topMask).toHaveClass("from-code")
+            expect(topMask).not.toHaveClass("from-background")
+
+            height = 900
+            streaming.rerender(
+                <ChatRowContent
+                    {...baseProps}
+                    isExpanded={false}
+                    message={{
+                        ts: 201,
+                        type: "say",
+                        say: "tool",
+                        partial: true,
+                        text: JSON.stringify({
+                            tool: "summarizeTask",
+                            compactionStatus: "receiving",
+                            content: "**Streaming** line 1\n\nline 2",
+                        }),
+                    }}
+                />,
+            )
+            expect(streamingWindow.scrollTop).toBe(750)
+            streaming.unmount()
+
+            height = 600
+            const completed = render(
+                <ChatRowContent
+                    {...baseProps}
+                    isExpanded={false}
+                    message={{
+                        ts: 202,
+                        type: "say",
+                        say: "tool",
+                        partial: false,
+                        text: JSON.stringify({
+                            tool: "summarizeTask",
+                            compactionStatus: "completed",
+                            content: "**Completed** historical summary",
+                        }),
+                    }}
+                />,
+            )
+            const completedWindow = screen.getByTestId("compaction-summary-collapsed-window")
+            expect(completedWindow.scrollTop).toBe(0)
+            const bottomMask = completedWindow.parentElement?.querySelector(".bg-gradient-to-t")
+            expect(bottomMask).toHaveClass("from-code")
+            expect(bottomMask).not.toHaveClass("from-background")
+
+            completedWindow.scrollTop = 120
+            fireEvent.scroll(completedWindow)
+            completed.rerender(
+                <ChatRowContent
+                    {...baseProps}
+                    isExpanded={false}
+                    message={{
+                        ts: 202,
+                        type: "say",
+                        say: "tool",
+                        partial: false,
+                        text: JSON.stringify({
+                            tool: "summarizeTask",
+                            compactionStatus: "completed",
+                            content: "**Completed** historical summary updated",
+                        }),
+                    }}
+                />,
+            )
+            expect(completedWindow.scrollTop).toBe(120)
+        } finally {
+            scrollHeightSpy.mockRestore()
+            clientHeightSpy.mockRestore()
+            scrollTopGetSpy.mockRestore()
+            scrollTopSetSpy.mockRestore()
+        }
+    })
+
+    it("keeps a complete flex-col shrinking chain around the expanded scroll container", () => {
+        render(
+            <ChatRowContent
+                {...baseProps}
+                isExpanded={true}
+                message={{
+                    ts: 203,
+                    type: "say",
+                    say: "tool",
+                    partial: false,
+                    text: JSON.stringify({ tool: "summarizeTask", content: "Expanded summary content" }),
+                }}
+            />,
+        )
+
+        const contentContainer = screen.getByTestId("compaction-summary-content")
+        expect(contentContainer).toHaveClass("flex", "flex-col", "min-h-0", "flex-1", "overflow-hidden")
+        const innerColumn = contentContainer.firstElementChild
+        expect(innerColumn).toHaveClass("flex", "flex-col", "min-h-0", "flex-1")
+    })
+
+    it("renders the expanded summary as Markdown", () => {
+        render(
+            <ChatRowContent
+                {...baseProps}
+                isExpanded={true}
+                message={{
+                    ts: 21,
+                    type: "say",
+                    say: "tool",
+                    partial: false,
+                    text: JSON.stringify({ tool: "summarizeTask", content: "Compaction finished with **bold emphasis**." }),
+                }}
+            />,
+        )
+
+        const scroller = screen.getByTestId("summary-scroll-container")
+        const strong = scroller.querySelector("strong")
+        expect(strong).not.toBeNull()
+        expect(strong?.textContent).toBe("bold emphasis")
+        // Markdown replaced the raw pre-wrapped text, so the source markers are gone.
+        expect(scroller.textContent).not.toContain("**")
+        expect(scroller.querySelector(".whitespace-pre-wrap")).toBeNull()
+    })
+
+    it("renders a trailing task_progress block as its own element after the Markdown body", () => {
+        const content = [
+            "The pass committed **cleanly**.",
+            "",
+            "<task_progress>",
+            "- Keep the API boundary",
+            "</task_progress>",
+        ].join("\n")
+        render(
+            <ChatRowContent
+                {...baseProps}
+                isExpanded={true}
+                message={{
+                    ts: 22,
+                    type: "say",
+                    say: "tool",
+                    partial: false,
+                    text: JSON.stringify({ tool: "summarizeTask", content }),
+                }}
+            />,
+        )
+
+        const progress = screen.getByTestId("compaction-task-progress")
+        expect(progress).toHaveTextContent("<task_progress>")
+        expect(progress).toHaveTextContent("- Keep the API boundary")
+
+        // The block is a sibling after the Markdown body, not text inside it.
+        const markdownBody = progress.previousElementSibling
+        expect(markdownBody).not.toBeNull()
+        expect(markdownBody?.querySelector("strong")?.textContent).toBe("cleanly")
+        expect(markdownBody?.textContent).not.toContain("Keep the API boundary")
+        expect(markdownBody?.textContent).not.toContain("<task_progress>")
+    })
+
+    it("renders no progress element when the summary carries no trailing task_progress block", () => {
+        render(
+            <ChatRowContent
+                {...baseProps}
+                isExpanded={true}
+                message={{
+                    ts: 23,
+                    type: "say",
+                    say: "tool",
+                    partial: false,
+                    text: JSON.stringify({
+                        tool: "summarizeTask",
+                        content: "A summary that mentions <task_progress> inline only.",
+                    }),
+                }}
+            />,
+        )
+
+        expect(screen.queryByTestId("compaction-task-progress")).not.toBeInTheDocument()
+        expect(screen.getByTestId("summary-scroll-container")).toBeInTheDocument()
+    })
 })

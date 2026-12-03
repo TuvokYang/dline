@@ -237,6 +237,7 @@ describe("ProductionComposeAdapter background results", () => {
         async function composeAfterCompaction(
             admittedText: string,
             attached: { readonly images?: string[]; readonly context?: string } = {},
+            readiness: { readonly kind: "ready"; readonly manualCompacted?: boolean } = { kind: "ready" },
         ) {
             const store = payloadStore()
             const journal = new InMemoryConversationJournal()
@@ -250,7 +251,7 @@ describe("ProductionComposeAdapter background results", () => {
                 }),
             )
             const state = stateWithEntry(entryRef)
-            const settleBeforeRound = vi.fn(async () => ({ kind: "ready" as const }))
+            const settleBeforeRound = vi.fn(async () => readiness)
             const adapter = new ProductionComposeAdapter({
                 payloads: store,
                 journal,
@@ -267,6 +268,15 @@ describe("ProductionComposeAdapter background results", () => {
             expect(composed.settleBeforeRound).toHaveBeenCalledOnce()
             expect(composed.result).toEqual({ withdrawn: { reason: LIFECYCLE_ROUND_SETTLED, carriedOut: true } })
             expect(composed.kinds).toEqual([])
+        })
+
+        // A manual `/compact` summarized the conversation so the task could go
+        // on. Settling the round there left the task waiting for a new prompt.
+        it("goes on from a manual compaction the barrier landed", async () => {
+            const composed = await composeAfterCompaction("", {}, { kind: "ready", manualCompacted: true })
+
+            expect("draftRef" in composed.result).toBe(true)
+            expect(composed.kinds).toEqual(["user_input"])
         })
 
         it("still sends an image the user attached beside the command", async () => {

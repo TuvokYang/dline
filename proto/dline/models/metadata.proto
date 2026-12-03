@@ -13,6 +13,7 @@ enum ApiFormat {
   OPENAI_RESPONSES = 4;
   reserved 5;
   reserved "OPENAI_RESPONSES_WEBSOCKET_MODE";
+  ACP = 6;
 }
 
 /** Thinking configuration for models that support thinking/reasoning. */

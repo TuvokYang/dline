@@ -433,7 +433,9 @@ describe("CompactionRoundBarrier - manual", () => {
         await drain()
         await run(barrier, p.scheduled[0])
 
-        await expect(waiting).resolves.toEqual({ kind: "ready" })
+        // A landed manual summary is where the task resumes: the round keeps
+        // going instead of being withdrawn as a command-only round.
+        await expect(waiting).resolves.toEqual({ kind: "ready", manualCompacted: true })
         expect(p.contexts[0].trigger).toBe("manual")
         expect(p.contexts[0].mode).toBe("summarize")
         expect(p.contexts[0].context).toMatchObject({ guidance: "keep the audit" })
@@ -457,7 +459,7 @@ describe("CompactionRoundBarrier - manual", () => {
         expect(settled).toBe(false)
 
         await run(barrier, p.scheduled[0])
-        await expect(waiting).resolves.toEqual({ kind: "ready" })
+        await expect(waiting).resolves.toEqual({ kind: "ready", manualCompacted: true })
     })
 
     it("runs once for every /compact the round owes, keeping each one's guidance in order", async () => {
@@ -476,7 +478,7 @@ describe("CompactionRoundBarrier - manual", () => {
         await drain()
         await run(barrier, p.scheduled[0])
 
-        await expect(waiting).resolves.toEqual({ kind: "ready" })
+        await expect(waiting).resolves.toEqual({ kind: "ready", manualCompacted: true })
         expect(p.scheduled).toHaveLength(1)
         expect(p.contexts[0].context).toMatchObject({ guidance: "keep A\n\nkeep B\n\nkeep the reply notes" })
     })
@@ -503,7 +505,7 @@ describe("CompactionRoundBarrier - manual", () => {
         expect(p.scheduled).toHaveLength(2)
         expect(p.contexts[1].context).toMatchObject({ guidance: "keep the notes" })
         await run(barrier, p.scheduled[1])
-        await expect(retried).resolves.toEqual({ kind: "ready" })
+        await expect(retried).resolves.toEqual({ kind: "ready", manualCompacted: true })
 
         // Once it completed, later rounds owe nothing.
         await expect(barrier.settleBeforeRound(round([]))).resolves.toEqual({ kind: "ready" })
@@ -616,7 +618,9 @@ describe("CompactionRoundBarrier - manual", () => {
         await drain()
         await run(barrier, p.scheduled[0])
 
-        await expect(waiting).resolves.toEqual({ kind: "ready" })
+        // The reply's `/compact` landed, so the round it opened goes on from the
+        // summary instead of being withdrawn as a command-only round.
+        await expect(waiting).resolves.toEqual({ kind: "ready", manualCompacted: true })
         expect(p.contexts[0].trigger).toBe("manual")
     })
 

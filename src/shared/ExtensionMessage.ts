@@ -987,6 +987,8 @@ export interface UiAskUseSubagents {
         /** Profile bound to this item, when one was resolved. */
         profileName?: string
         jobId?: string
+        /** Deadline seconds resolved for this item, after inheriting the batch option. */
+        timeoutSeconds?: number
     }>
     /**
      * Requested items that failed planning and will not run.
@@ -1095,6 +1097,13 @@ export interface UiSubagentUsageInfo {
     currency?: string
 }
 
-export type UiApiReqCancelReason = "streaming_failed" | "user_cancelled" | "retries_exhausted"
+/**
+ * Why a recorded request row did not settle as an ordinary answer.
+ *
+ * `generation_loop` is the runtime stopping a reply that kept repeating itself.
+ * It is recorded separately from `user_cancelled` because the user did not stop
+ * it, and the reason is what keeps an automatic stop from reading as a failure.
+ */
+export type UiApiReqCancelReason = "streaming_failed" | "user_cancelled" | "retries_exhausted" | "generation_loop"
 
 export const COMPLETION_RESULT_CHANGES_FLAG = "HAS_CHANGES"

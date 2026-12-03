@@ -14,7 +14,7 @@ import { controllerTransitionDraftCarrier, holdTransitionDraft, replyWithTransit
 vi.mock("../dispatchInteraction", () => ({ dispatchInteraction: vi.fn() }))
 const dispatch = vi.mocked(dispatchInteraction)
 
-function awaitingCompletion(): TaskState {
+function awaitingDialog(kind: "completion" | "make_plan" | "qna_response" | "generate_report" | "followup"): TaskState {
     return {
         ...createInitialTaskState("task-1"),
         revision: 18,
@@ -23,7 +23,7 @@ function awaitingCompletion(): TaskState {
             primary: {
                 interactionId: "interaction-1",
                 turnId: "turn-1",
-                kind: "completion",
+                kind,
                 status: "awaiting",
                 createdRevision: 6,
                 presentationRef: "presentation-1",
@@ -32,6 +32,10 @@ function awaitingCompletion(): TaskState {
             },
         },
     } as TaskState
+}
+
+function awaitingCompletion(): TaskState {
+    return awaitingDialog("completion")
 }
 
 function controllerWith(state: TaskState) {
@@ -200,13 +204,25 @@ describe("holdTransitionDraft", () => {
 describe("controllerTransitionDraftCarrier", () => {
     beforeEach(() => dispatch.mockReset())
 
-    function controllerOn(state: TaskState, record = vi.fn().mockResolvedValue("recorded")) {
+    function controllerOn(
+        state: TaskState,
+        record = vi.fn().mockResolvedValue("recorded"),
+        toolState: { didRespondToPlanAskBySwitchingMode: boolean } = { didRespondToPlanAskBySwitchingMode: false },
+    ) {
         return {
-            task: { taskId: "task-1", taskInstanceId: "open-1", state: () => state, transitionDrafts: { record } },
+            task: {
+                taskId: "task-1",
+                taskInstanceId: "open-1",
+                state: () => state,
+                transitionDrafts: { record },
+                owners: { toolState },
+            },
         } as never
     }
 
     const SOURCE = { operationId: "operation-1", taskId: "task-1", chatContent: DRAFT }
+    const PLAN_TO_ACT = { from: "plan" as const, to: "act" as const }
+    const ACT_TO_PLAN = { from: "act" as const, to: "plan" as const }
 
     it("holds and delivers only for the task the transition was requested on", async () => {
         const record = vi.fn().mockResolvedValue("recorded")
@@ -234,5 +250,104 @@ describe("controllerTransitionDraftCarrier", () => {
         await expect(carrier.deliver(SOURCE)).resolves.toBe("delivered")
         dispatch.mockResolvedValueOnce(DispatchInteractionResponse.create({ accepted: false, result: "stale_interaction" }))
         await expect(carrier.deliver(SOURCE)).resolves.toBe("undelivered")
+    })
+
+    it.each([
+        "make_plan",
+        "qna_response",
+        "generate_report",
+    ] as const)("continues an awaiting %s dialog with empty input when switching Plan -> Act", async (kind) => {
+        const toolState = { didRespondToPlanAskBySwitchingMode: false }
+        const carrier = controllerTransitionDraftCarrier(controllerOn(awaitingDialog(kind), undefined, toolState))
+        dispatch.mockResolvedValue(DispatchInteractionResponse.create({ accepted: true, result: "accepted" }))
+
+        for (const chatContent of [undefined, { message: "  " }]) {
+            toolState.didRespondToPlanAskBySwitchingMode = false
+            dispatch.mockClear()
+
+            await expect(
+                carrier.deliver({
+                    operationId: "operation-1",
+                    taskId: "task-1",
+                    chatContent,
+                    modeTransition: PLAN_TO_ACT,
+                }),
+            ).resolves.toBe("empty")
+
+            expect(toolState.didRespondToPlanAskBySwitchingMode).toBe(true)
+            expect(dispatch).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({
+                    taskId: "task-1",
+                    taskInstanceId: "open-1",
+                    turnId: "turn-1",
+                    interactionId: "interaction-1",
+                    actionId: "reply",
+                    stateRevision: 18,
+                    draft: { text: "", images: [], files: [] },
+                }),
+            )
+        }
+    })
+
+    it("marks a Plan -> Act switch on make_plan even when the composer carried a draft", async () => {
+        const toolState = { didRespondToPlanAskBySwitchingMode: false }
+        const carrier = controllerTransitionDraftCarrier(controllerOn(awaitingDialog("make_plan"), undefined, toolState))
+        dispatch.mockResolvedValueOnce(DispatchInteractionResponse.create({ accepted: true, result: "accepted" }))
+
+        await expect(carrier.deliver({ ...SOURCE, modeTransition: PLAN_TO_ACT })).resolves.toBe("delivered")
+
+        expect(toolState.didRespondToPlanAskBySwitchingMode).toBe(true)
+        expect(dispatch).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ draft: { text: "E2E_PLAN_DRAFT", images: ["image"], files: ["file"] } }),
+        )
+    })
+
+    it("restores didRespondToPlanAskBySwitchingMode if empty Plan -> Act dispatch is rejected or throws", async () => {
+        const toolState = { didRespondToPlanAskBySwitchingMode: false }
+        const carrier = controllerTransitionDraftCarrier(controllerOn(awaitingDialog("make_plan"), undefined, toolState))
+
+        dispatch.mockResolvedValueOnce(DispatchInteractionResponse.create({ accepted: false, result: "stale_interaction" }))
+        await expect(
+            carrier.deliver({ operationId: "operation-1", taskId: "task-1", modeTransition: PLAN_TO_ACT }),
+        ).resolves.toBe("empty")
+        expect(toolState.didRespondToPlanAskBySwitchingMode).toBe(false)
+
+        dispatch.mockRejectedValueOnce(new Error("dispatch exploded"))
+        await expect(
+            replyWithTransitionDraft(controllerOn(awaitingDialog("make_plan"), undefined, toolState), undefined, undefined, {
+                switchesPlanToAct: true,
+            }),
+        ).rejects.toThrow("dispatch exploded")
+        expect(toolState.didRespondToPlanAskBySwitchingMode).toBe(false)
+    })
+
+    it("does not dispatch empty Plan -> Act replies on completion, followup, or idle state", async () => {
+        const idle = { ...createInitialTaskState("task-1"), revision: 3 } as TaskState
+        for (const state of [awaitingDialog("completion"), awaitingDialog("followup"), idle]) {
+            const toolState = { didRespondToPlanAskBySwitchingMode: false }
+            const carrier = controllerTransitionDraftCarrier(controllerOn(state, undefined, toolState))
+
+            await expect(
+                carrier.deliver({ operationId: "operation-1", taskId: "task-1", modeTransition: PLAN_TO_ACT }),
+            ).resolves.toBe("empty")
+            expect(toolState.didRespondToPlanAskBySwitchingMode).toBe(false)
+            expect(dispatch).not.toHaveBeenCalled()
+        }
+    })
+
+    it("does not dispatch empty replies for Act -> Plan or Profile switches", async () => {
+        for (const kind of ["make_plan", "qna_response", "generate_report"] as const) {
+            const toolState = { didRespondToPlanAskBySwitchingMode: false }
+            const carrier = controllerTransitionDraftCarrier(controllerOn(awaitingDialog(kind), undefined, toolState))
+
+            await expect(
+                carrier.deliver({ operationId: "operation-1", taskId: "task-1", modeTransition: ACT_TO_PLAN }),
+            ).resolves.toBe("empty")
+            await expect(carrier.deliver({ operationId: "operation-1", taskId: "task-1" })).resolves.toBe("empty")
+            expect(toolState.didRespondToPlanAskBySwitchingMode).toBe(false)
+            expect(dispatch).not.toHaveBeenCalled()
+        }
     })
 })

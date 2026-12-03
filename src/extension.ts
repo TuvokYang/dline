@@ -59,6 +59,7 @@ import { VscodeDiffViewProvider } from "./hosts/vscode/VscodeDiffViewProvider"
 import { VscodeWebviewProvider } from "./hosts/vscode/VscodeWebviewProvider"
 import { VscodeWorkspaceTreeWatch } from "./hosts/vscode/VscodeWorkspaceTreeWatch"
 import { exportVSCodeStorageToSharedFiles } from "./hosts/vscode/vscode-to-file-migration"
+import { disposeAllAntigravityAcpProcesses } from "./integrations/antigravity-acp/process-pool"
 import { ExtensionRegistryInfo } from "./registry"
 import { AuthService } from "./services/auth/AuthService"
 import { LogoutReason } from "./services/auth/types"
@@ -967,6 +968,7 @@ export async function deactivate() {
         await globalMetrics.release().catch(() => undefined)
     }
     // Dispose Non-VSCode-specific services
+    await disposeAllAntigravityAcpProcesses().catch(() => undefined)
     await tearDown()
 
     // VSCode-specific services

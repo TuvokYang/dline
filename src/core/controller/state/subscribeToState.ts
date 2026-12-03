@@ -7,6 +7,7 @@ import { ExtensionState } from "@/shared/ExtensionMessage"
 import { Logger } from "@/shared/services/Logger"
 import { getRequestRegistry, StreamingResponseHandler } from "../grpc-handler"
 import { Controller } from "../index"
+import { stateIdentityFromJson } from "./stateIdentity"
 import { degradeOversizedState } from "./stateSizeGuard"
 import { formatStateSizeBreakdown, measureStateFieldSizes } from "./stateSizeProbe"
 
@@ -287,9 +288,12 @@ export async function sendStatePatch(
  * snapshot and is not a value the UI renders. Every other field participates,
  * including `taskViewState.stateRevision`, which the interaction host does use
  * to decide what it is allowed to act on.
+ *
+ * The identity is cut from the JSON that is delivered anyway, so one snapshot is
+ * walked once instead of serializing every field a second time.
  */
-function stateIdentity(state: ExtensionState): string {
-    return JSON.stringify({ ...state, stateRevision: 0 })
+function stateIdentity(stateJson: string): string {
+    return stateIdentityFromJson(stateJson)
 }
 
 async function sendStateToSubscribers(
@@ -305,7 +309,7 @@ async function sendStateToSubscribers(
         const serializationMs = Math.round(performance.now() - serializationStartedAtMs)
         const stateSizeBytes = Buffer.byteLength(stateJson, "utf8")
         const revision = state.stateRevision
-        const identity = stateIdentity(state)
+        const identity = stateIdentity(stateJson)
         if (serializationMs >= SLOW_STATE_OPERATION_MS) {
             let activeTasks = 1
             try {

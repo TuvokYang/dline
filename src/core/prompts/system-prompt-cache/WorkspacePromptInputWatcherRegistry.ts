@@ -1,4 +1,5 @@
 import path from "node:path"
+import { getRuleSourceCache } from "@core/context/instructions/user-instructions/RuleSourceCache"
 import { Logger } from "@shared/services/Logger"
 import type { ChokidarOptions } from "chokidar"
 import type { PathWatcher } from "@/services/file-watch/watchPaths"
@@ -127,6 +128,12 @@ export class WorkspacePromptInputWatcherRegistry {
             skillDirectories: request.skillDirectories,
             subagentDirectories: request.subagentDirectories,
             invalidate: (change) => {
+                if (change.kind === "rule" || change.kind === "scoped_agents" || change.kind === "workflow") {
+                    // Keep the process-owned rule and listing cache fresh even when no task is
+                    // subscribed to this warm watcher, so edits between tasks never leave stale
+                    // snapshots or directory listings behind.
+                    getRuleSourceCache().invalidateChange(change.absolutePath)
+                }
                 const recipients =
                     change.kind === "scoped_agents"
                         ? (trackedPathSubscribers.get(change.absolutePath) ?? new Set<WatcherSubscriber>())

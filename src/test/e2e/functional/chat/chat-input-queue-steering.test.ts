@@ -33,6 +33,11 @@ e2e(
         const body = JSON.stringify(delivered?.requestBody)
         expect(body).toContain("E2E_STEERING_NOW")
         expect(body).toContain("sent by the user while work was in progress")
+        // The steering turn must carry the continuity contract, not only the additive marker:
+        // the real provider body has to state that the current task survives the message.
+        expect(body).toContain("Keep the current task goal")
+        expect(body).toContain("fold its request into that order")
+        expect(body).toContain("only when the user explicitly asks you to")
         expect(body).not.toContain("E2E_QUEUED_MUST_WAIT")
         const row = sidebar.getByTestId("queued-user-input")
         await expect(row).toHaveCount(1)

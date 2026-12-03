@@ -5,7 +5,7 @@ import { type CapabilityKind, clearCapabilityOverrideEverywhere } from "@core/st
 import { removeGlobalCapability } from "@core/storage/settings/global-capability-settings"
 import { ClineRulesToggles } from "@shared/cline-rules"
 import { GlobalInstructionsFile } from "@shared/remote-config/schema"
-import { fileExistsAtPath, isDirectory, readDirectory } from "@utils/fs"
+import { fileExistsAtPath, isDirectory } from "@utils/fs"
 import fs from "fs/promises"
 import * as path from "path"
 import { Controller } from "@/core/controller"
@@ -13,6 +13,7 @@ import { recordPerfPhase } from "@/services/telemetry/instrumentation/duration-r
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
 import { parseYamlFrontmatter } from "./frontmatter"
+import { getRuleSourceCache, type RuleSourceCache } from "./RuleSourceCache"
 import { evaluateRuleConditionals, RuleEvaluationContext } from "./rule-conditionals"
 
 /**
@@ -28,22 +29,33 @@ export async function readDirectoryRecursive(
     excludedPaths: string[][] = [],
 ): Promise<CapabilityScanResult<string>> {
     try {
-        const entries = await readDirectory(directoryPath, excludedPaths)
-        const results: string[] = []
-        for (const entry of entries) {
-            if (allowedFileExtension !== "") {
-                const fileExtension = path.extname(entry)
-                if (fileExtension !== allowedFileExtension) {
-                    continue
-                }
-            }
-            results.push(entry)
-        }
-        return completeScan(results)
+        return completeScan(await listRuleDirectory(directoryPath, allowedFileExtension, excludedPaths))
     } catch (error) {
         Logger.error(`Error reading directory ${directoryPath}: ${error}`)
         return incompleteScan([])
     }
+}
+
+/**
+ * Enumerate a rule directory through the shared listing cache.
+ *
+ * Every discovery path in this module and in the editor-rule loaders asks for the same
+ * directories on every request. The prompt-input watcher already reports created,
+ * deleted and renamed paths, so between those events the previous enumeration is the
+ * current one. A directory that cannot be read throws here, exactly as `readDirectory`
+ * does, and the caller's existing failure handling decides what that means.
+ */
+export async function listRuleDirectory(
+    directoryPath: string,
+    allowedFileExtension = "",
+    excludedPaths: string[][] = [],
+): Promise<string[]> {
+    const listing = await getRuleSourceCache().readDirectoryListing({
+        directoryPath,
+        allowedFileExtension,
+        excludedPaths,
+    })
+    return [...listing.files]
 }
 
 /**
@@ -239,10 +251,19 @@ export const getRuleFilesTotalContentWithMetadata = async (
     rulesFilePaths: string[],
     basePath: string,
     toggles: ClineRulesToggles,
-    opts?: { evaluationContext?: RuleEvaluationContext; ruleNamePrefix?: keyof typeof RULE_SOURCE_PREFIX },
+    opts?: {
+        evaluationContext?: RuleEvaluationContext
+        ruleNamePrefix?: keyof typeof RULE_SOURCE_PREFIX
+        /**
+         * Content cache to read through. Defaults to the process-wide cache so an unchanged
+         * rule file is not re-read on the next request. Pass `null` to bypass caching.
+         */
+        ruleSourceCache?: RuleSourceCache | null
+    },
 ): Promise<RuleLoadResult> => {
     const evaluationContext = opts?.evaluationContext ?? {}
     const prefix = RULE_SOURCE_PREFIX[opts?.ruleNamePrefix ?? "global"]
+    const cache = opts?.ruleSourceCache === null ? undefined : (opts?.ruleSourceCache ?? getRuleSourceCache())
 
     type RuleLoadPart = {
         contentPart: string | null
@@ -258,11 +279,21 @@ export const getRuleFilesTotalContentWithMetadata = async (
                 return { contentPart: null, activatedRule: null }
             }
 
-            const raw = (await fs.readFile(ruleFilePath, "utf8")).trim()
+            // Unchanged files come from the shared content cache; a changed file is re-read
+            // only after the watcher invalidates its exact path.
+            const snapshot = cache ? await cache.readRuleFile(ruleFilePath) : undefined
+            const raw = snapshot ? snapshot.raw : (await fs.readFile(ruleFilePath, "utf8")).trim()
             if (!raw) {
                 return { contentPart: null, activatedRule: null }
             }
-            const { data, body, hadFrontmatter, parseError } = parseYamlFrontmatter(raw)
+            const { data, body, hadFrontmatter, parseError } = snapshot
+                ? {
+                      data: snapshot.frontmatter as Record<string, unknown>,
+                      body: snapshot.body,
+                      hadFrontmatter: snapshot.hadFrontmatter,
+                      parseError: snapshot.parseError,
+                  }
+                : parseYamlFrontmatter(raw)
             // YAML parse errors are treated as fail-open.
             // NOTE: We intentionally preserve the raw frontmatter fence/content here so the LLM can still
             // see the author's intended scoping (e.g., `paths:`) and reason about it, even if it cannot be
@@ -352,6 +383,7 @@ export async function ensureLocalClineDirExists(clinerulePath: string, defaultRu
                 await fs.mkdir(clinerulePath, { recursive: true })
                 await fs.writeFile(path.join(clinerulePath, defaultRuleFilename), content, "utf8")
                 await fs.unlink(tempPath).catch(() => {}) // delete backup
+                getRuleSourceCache().invalidateChange(clinerulePath)
 
                 return false // conversion successful with no errors
             } catch (_conversionError) {
@@ -402,6 +434,7 @@ export const createRuleFile = async (isGlobal: boolean, filename: string, cwd: s
         }
 
         await fs.writeFile(filePath, "", "utf8")
+        getRuleSourceCache().invalidateChange(filePath)
 
         return { filePath, fileExists: false }
     } catch (_error) {
@@ -438,6 +471,7 @@ export async function deleteRuleFile(
 
         // Delete the file from disk
         await fs.rm(rulePath, { force: true })
+        getRuleSourceCache().invalidateChange(rulePath)
 
         // Get the filename for messages
         const fileName = path.basename(rulePath)

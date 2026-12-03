@@ -1,6 +1,6 @@
 ---
 name: address-pr-comments
-description: Review all feedback on an explicitly resolved pull request, validate each finding, apply only approved changes, and keep commit, push, replies, and merge as separate authorizations.
+description: Use when an existing pull request has review comments to evaluate, proposed fixes to verify, or feedback to address. Apply approved changes and seek separate authorization for replies and Git writes.
 ---
 
 # Address Pull Request Comments

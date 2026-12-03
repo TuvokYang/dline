@@ -1,4 +1,5 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
+import { orderMessagesByTs } from "../../../src/shared/message-order"
 
 /**
  * Reconciliation of the local message window against a fetched window.
@@ -35,6 +36,241 @@ export function realtimeFrameSupersedes(held: UiMessage, frame: UiMessage): bool
 /** Whether a fetched copy may replace the held copy of its row. */
 export function fetchedCopySupersedes(fetched: UiMessage): boolean {
     return fetched.partial !== true
+}
+
+/**
+ * Apply one realtime frame to the rendered window.
+ *
+ * A streaming row repeats its `ts` for every frame, so the position of a frame
+ * is already known and no row moves. The window is therefore rebuilt around the
+ * touched position: every other row keeps its identity, which is what lets the
+ * render layer skip work instead of re-deriving the whole window per frame.
+ *
+ * A frame may still arrive out of order, and a settled row must never regress to
+ * a partial copy. Both cases are decided by position and by
+ * {@link realtimeFrameSupersedes} alone: the window is only re-sorted when it was
+ * already unordered, so the streaming path never pays a second full sort.
+ *
+ * @param window Rows currently rendered, ordered by timestamp.
+ * @param frame Realtime frame to apply.
+ * @param mayStartRow Window-membership policy for a frame that begins a new row.
+ *   A settled row may only join a window that still reaches the live tail, and
+ *   that rule belongs to the caller that tracks the tail. Deciding it here would
+ *   duplicate the window contract in a helper that cannot see it.
+ * @returns `window` itself when the frame may not replace what is held.
+ */
+export function applyRealtimeFrame(
+    window: UiMessage[],
+    frame: UiMessage,
+    mayStartRow?: (window: readonly UiMessage[]) => boolean,
+): UiMessage[] {
+    if (window.length === 0) {
+        if (mayStartRow && !mayStartRow(window)) return window
+        return [frame]
+    }
+
+    // Streaming frames sit at or near the tail, so a backward scan finds the row
+    // in constant time while still coping with an out-of-order arrival.
+    let index = window.length - 1
+    while (index >= 0 && window[index].ts > frame.ts) index--
+
+    if (index >= 0 && window[index].ts === frame.ts) {
+        if (!realtimeFrameSupersedes(window[index], frame)) return window
+        const replaced = [...window]
+        replaced[index] = frame
+        return replaced
+    }
+
+    if (mayStartRow && !mayStartRow(window)) return window
+    const placed = [...window]
+    placed.splice(index + 1, 0, frame)
+    // Placing the frame after every row that precedes it keeps an ordered window
+    // ordered, and `orderMessagesByTs` only re-sorts one that was not: the
+    // streaming path never reaches the sort comparator.
+    return orderMessagesByTs(placed)
+}
+
+/**
+ * Apply a batch of realtime frames in arrival order.
+ *
+ * The last compatible frame of a row wins, exactly as consecutive frames on the
+ * stream would. A batch accumulated while the view was hidden is drained through
+ * this helper so one commit renders the latest copy of every buffered row.
+ *
+ * @param window Rows currently rendered, ordered by timestamp.
+ * @param frames Frames to apply, in arrival order.
+ * @param mayStartRow Window-membership policy for a frame that begins a new row.
+ * @returns `window` itself when no frame changed anything.
+ */
+export function mergeRealtimeFrames(
+    window: UiMessage[],
+    frames: readonly UiMessage[],
+    mayStartRow?: (window: readonly UiMessage[]) => boolean,
+): UiMessage[] {
+    let merged = window
+    for (const frame of frames) merged = applyRealtimeFrame(merged, frame, mayStartRow)
+    return merged
+}
+
+/** `say` kinds that report a failure, which is current state wherever it lands. */
+const TERMINAL_SAY_KINDS: ReadonlySet<UiMessage["say"] & string> = new Set([
+    "error",
+    "error_retry",
+    "diff_error",
+    "clineignore_error",
+    "command_permission_denied",
+])
+
+/**
+ * Whether a realtime frame must reach the window immediately, even while the
+ * Webview is hidden.
+ *
+ * A settled row is what the conversation finally says, and an ask is what the
+ * user is being asked, so neither may wait for a visibility change to become
+ * current state. A failure is the same kind of news. Only content in progress
+ * is safe to coalesce, and only a streaming partial is that.
+ *
+ * @param frame Realtime frame that arrived.
+ * @returns True when the frame may not be withheld.
+ */
+export function isTerminalRealtimeFrame(frame: UiMessage): boolean {
+    if (frame.partial !== true || frame.type === "ask") return true
+    return frame.say !== undefined && TERMINAL_SAY_KINDS.has(frame.say)
+}
+
+/**
+ * Frames withheld from the window while the Webview is hidden.
+ *
+ * One row streams many times but only its latest copy matters, so the buffer is
+ * keyed by timestamp: repeated frames of a row replace each other instead of
+ * accumulating. A settled frame is never held (see
+ * {@link isTerminalRealtimeFrame}), so no buffered copy can outrank it.
+ *
+ * Keying by row is not by itself a bound. A long turn emits many rows, and the
+ * sidebar can stay hidden for all of them, so the number of rows in flight is a
+ * property of the conversation rather than of the buffer. A caller must therefore
+ * watch {@link RealtimeFrameBuffer.overflowing} and commit the held rows when it
+ * turns true: dropping a row would lose output, while holding past the bound is
+ * exactly the accumulation this buffer exists to prevent.
+ */
+export interface RealtimeFrameBuffer {
+    /** Number of distinct rows held. */
+    readonly size: number
+    /** Characters of row text currently retained by the held copies. */
+    readonly retainedCharacters: number
+    /**
+     * Whether the held rows have reached a bound and must be committed now.
+     *
+     * Reaching a bound is a request to commit, never a reason to drop: a caller
+     * that takes the held rows on this signal loses nothing, and one that keeps
+     * holding past it grows without limit.
+     */
+    readonly overflowing: boolean
+    /** Hold the latest copy of one row. */
+    hold(frame: UiMessage): void
+    /**
+     * Forget one row.
+     *
+     * A row that settled, or whose task is no longer shown, must not be restored
+     * from a copy buffered before that happened.
+     */
+    discard(ts: number): void
+    /** Remove and return the held rows in timestamp order. */
+    take(): UiMessage[]
+    /** Drop every held row. */
+    clear(): void
+}
+
+/** Bounds a {@link RealtimeFrameBuffer} holds itself to. */
+export interface RealtimeFrameBufferBounds {
+    /** Rows that may be withheld at once. */
+    maxRows?: number
+    /** Characters of held row text that may be retained at once. */
+    maxRetainedCharacters?: number
+}
+
+/**
+ * Rows a hidden view may withhold before it has to commit them.
+ *
+ * Far above the handful of rows an ordinary turn keeps in flight, and small
+ * enough that a task streaming thousands of rows into a hidden sidebar commits
+ * them in batches instead of accumulating the whole turn in a buffer nobody can
+ * see.
+ */
+export const REALTIME_FRAME_BUFFER_MAX_ROWS = 200
+
+/**
+ * Characters of held text a hidden view may retain before it has to commit.
+ *
+ * Rows differ enormously in size — a command row can hold a whole build log, a
+ * reasoning row a long transcript — so counting rows alone would let a few
+ * frames retain megabytes. The bound is on the content; a single frame larger
+ * than it is committed the moment it is held rather than dropped.
+ */
+export const REALTIME_FRAME_BUFFER_MAX_RETAINED_CHARACTERS = 256 * 1024
+
+/**
+ * Text a held copy keeps in memory.
+ *
+ * A withheld row is usually the growing one, so the text it carries is what the
+ * buffer costs. Images and file references are covered by the row bound instead
+ * of being guessed at here.
+ *
+ * @param frame Row about to be withheld.
+ * @returns Length of the text the copy retains.
+ */
+function retainedTextCharacters(frame: UiMessage): number {
+    let characters = 0
+    if (frame.text) characters += frame.text.length
+    if (frame.reasoning) characters += frame.reasoning.length
+    if (frame.commandOutput) characters += frame.commandOutput.length
+    return characters
+}
+
+/** Create an empty {@link RealtimeFrameBuffer}. */
+export function createRealtimeFrameBuffer(bounds: RealtimeFrameBufferBounds = {}): RealtimeFrameBuffer {
+    const maxRows = bounds.maxRows ?? REALTIME_FRAME_BUFFER_MAX_ROWS
+    const maxRetainedCharacters = bounds.maxRetainedCharacters ?? REALTIME_FRAME_BUFFER_MAX_RETAINED_CHARACTERS
+    // Each copy is stored with the size it costs, so replacing a row accounts for
+    // the copy it displaces instead of counting the row twice.
+    const frames = new Map<number, { frame: UiMessage; characters: number }>()
+    let retainedCharacters = 0
+    const forget = (ts: number) => {
+        const held = frames.get(ts)
+        if (!held) return
+        retainedCharacters -= held.characters
+        frames.delete(ts)
+    }
+    return {
+        get size() {
+            return frames.size
+        },
+        get retainedCharacters() {
+            return retainedCharacters
+        },
+        get overflowing() {
+            return frames.size >= maxRows || retainedCharacters >= maxRetainedCharacters
+        },
+        hold(frame) {
+            forget(frame.ts)
+            const characters = retainedTextCharacters(frame)
+            frames.set(frame.ts, { frame, characters })
+            retainedCharacters += characters
+        },
+        discard(ts) {
+            forget(ts)
+        },
+        take() {
+            const held = [...frames.values()].map((entry) => entry.frame).sort((left, right) => left.ts - right.ts)
+            frames.clear()
+            retainedCharacters = 0
+            return held
+        },
+        clear() {
+            frames.clear()
+            retainedCharacters = 0
+        },
+    }
 }
 
 /**

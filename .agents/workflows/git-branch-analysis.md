@@ -1,6 +1,6 @@
 ---
 name: git-branch-analysis
-description: Analyze a branch against an explicitly discovered integration base and report commits, behavior, architecture impact, workspace drift, and verification gaps.
+description: Use when asked what a branch changes relative to its integration base, which changes are still local, or what remains to verify before integration.
 ---
 
 # Git Branch Analysis

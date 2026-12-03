@@ -1,6 +1,6 @@
 ---
 name: hotfix-release
-description: Ship an urgent patch through dev, optionally using an isolated bugfix branch, then pass the dev gate before main promotion and a production tag.
+description: Use when a production defect needs an urgent patch and the fix must go through dev integration, release verification, and promotion to main.
 ---
 
 # Hotfix Release

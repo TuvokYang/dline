@@ -69,6 +69,21 @@ export const formatResponse = {
     permissionDeniedError: (reason: string) =>
         generateToolResponse("executeCommand", "permissionDeniedError", { REASON: reason }),
 
+    /**
+     * One short correction after an abnormal generation was stopped.
+     *
+     * The reply that repeated itself never became a successful turn, so this
+     * input goes to the next request instead: it says what was stopped and that
+     * the original task continues from its current facts. It grants nothing.
+     */
+    generationLoopWarning: (input: { readonly channel: "text" | "reasoning" }) =>
+        generateToolResponse("toolHandlers", "generationLoopWarning", {
+            CHANNEL: generateToolResponse(
+                "toolHandlers",
+                input.channel === "reasoning" ? "generationLoopChannelReasoning" : "generationLoopChannelText",
+            ),
+        }),
+
     noToolsUsed: (usingNativeToolCalls: boolean) =>
         generateToolResponse("toolHandlers", "noToolsUsed", {
             TOOL_REMINDER: usingNativeToolCalls ? "" : generateToolResponse("toolHandlers", "toolUseInstructionsReminder"),

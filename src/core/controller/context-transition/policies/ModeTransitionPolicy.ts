@@ -46,6 +46,7 @@ export class ModeTransitionPolicy implements ContextTransitionPolicy<ModeSwitchR
             currentTokens: 0,
             triggerTokens: target.triggerTokens,
             chatContent: input.chatContent,
+            modeTransition: { from: source.mode, to: target.mode },
         }
     }
 
@@ -67,6 +68,7 @@ export class ModeTransitionPolicy implements ContextTransitionPolicy<ModeSwitchR
             currentTokens: await this.deps.pressure.read(executionApi, target.mode, input.chatContent),
             triggerTokens: target.triggerTokens,
             chatContent: input.chatContent,
+            modeTransition: { from: source.mode, to: target.mode },
         }
         if (this.deps.getTaskId() !== input.taskId) {
             return { kind: "rejected", error: "Active task changed during target projection." }

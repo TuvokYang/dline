@@ -443,6 +443,11 @@ export class TaskSessionCompositionService {
                         reportBug: async (outcome, presentation) =>
                             (await executeReportBugOutcome(outcome, presentation)) !== "invalid",
                         admitReply: (reply) => this.requireSession(session).inputs.admitReply(reply),
+                        consumePlanSwitchToAct: () => {
+                            const switched = toolState.didRespondToPlanAskBySwitchingMode
+                            toolState.didRespondToPlanAskBySwitchingMode = false
+                            return switched
+                        },
                     },
                     resumption,
                     new ResumeDialogContinuation(resumption, () => toolState.resetMistakeLimitState(), providerRetry),
@@ -708,6 +713,20 @@ export class TaskSessionCompositionService {
                                 return boundary
                             },
                             save: (snapshot) => persistence.ports.vault.save(snapshot),
+                            // The conversation returns from the checkpoint, but the identity
+                            // that acts on it comes from this session: restoring the same
+                            // checkpoint twice must not re-derive identities the first
+                            // restore already published.
+                            liveCounters: () => {
+                                const state = readState()
+                                return { revision: state.revision, generation: state.generation }
+                            },
+                            // Restoring only files leaves the conversation where the
+                            // live session has it, so the pause saved beside those
+                            // files describes this session rather than the checkpoint's
+                            // row.
+                            liveState: () => readState(),
+                            journalTail: () => persistence.ports.journal.watermark(),
                         },
                     )
                     return { result, ...(fence === undefined ? {} : { fence }) }

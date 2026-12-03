@@ -297,8 +297,16 @@ function normalizeState(
     form: Exclude<HydrateForm, "new">,
     queueSettlements: HydrateInput["queueSettlements"] = [],
     unanchored: ReadonlySet<string> = NO_INTERACTION_IDS,
+    journaledStopAt: JournalWatermark | undefined = undefined,
 ): { readonly state: TaskState; readonly diagnostics: readonly Diagnostic[] } {
     const generation = snapshot.generation + 1
+    // The snapshot says what this process saw; the journal also covers a stop whose
+    // event never arrived. Both describe the same fact, so the newer position wins
+    // rather than recording one stop twice.
+    const stoppedReplyAt =
+        journaledStopAt && (!snapshot.flow.lastGenerationLoopAt || isAfter(journaledStopAt, snapshot.flow.lastGenerationLoopAt))
+            ? journaledStopAt
+            : snapshot.flow.lastGenerationLoopAt
     const revision = snapshot.revision + 1
     const executing = new Set(snapshot.turn.executingBlockIds)
     const blocks = snapshot.turn.blocks.map((block) =>
@@ -369,6 +377,17 @@ function normalizeState(
                       // the same explicit recovery choices it rendered before open.
                       ...terminalCompactionFailure,
                       ...(snapshot.flow.pendingQueueResponse ? { pendingQueueResponse: snapshot.flow.pendingQueueResponse } : {}),
+                      // A stopped reply is a fact of the conversation, not of the process
+                      // that watched it: the resumed task still owes the model its account,
+                      // and only the stop's own journal position can say which one. A stop
+                      // that committed before the kernel handled it never reached the
+                      // snapshot, so the shell's journal reading stands in for it.
+                      ...(stoppedReplyAt
+                          ? {
+                                lastGenerationLoopAt: stoppedReplyAt,
+                                generationLoopCount: snapshot.flow.generationLoopCount,
+                            }
+                          : {}),
                       ...(snapshot.flow.compose?.materialPlan
                           ? {
                                 compose: {
@@ -644,7 +663,13 @@ export function hydrate(input: HydrateInput): HydrateResult {
     const unusable = validateSnapshot(input, snapshot)
     if (unusable) return hydrateWithoutSnapshot(input, unusable)
     const form = classify(snapshot)
-    const normalized = normalizeState(snapshot, form, input.queueSettlements, input.unanchoredInteractionIds)
+    const normalized = normalizeState(
+        snapshot,
+        form,
+        input.queueSettlements,
+        input.unanchoredInteractionIds,
+        input.lastGenerationLoopAt,
+    )
     const commands = form === "consumed" ? [] : initialCommands(normalized.state)
     return {
         kind: "ready",

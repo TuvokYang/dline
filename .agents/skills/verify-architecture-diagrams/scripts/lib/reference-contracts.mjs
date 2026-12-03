@@ -31,7 +31,8 @@ export function sameSignal(left, right) {
 // Split before collecting permissions: different declarations can cover separate
 // bindings, but one allowed binding can never authorize the others on that line.
 export function referenceParts(edge) {
-    return edge.bindings?.length ? edge.bindings.map((binding) => ({ ...edge, bindings: [binding] })) : [edge]
+    if (!edge.bindings?.length) return [edge]
+    return edge.bindings.map((binding) => ({ ...edge, bindings: [binding], typeOnly: binding.typeOnly ?? edge.typeOnly }))
 }
 
 export function signalState(edge, symbol, { path = edge?.target?.path, runtime = false } = {}) {

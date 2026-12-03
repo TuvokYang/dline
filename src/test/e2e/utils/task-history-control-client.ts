@@ -36,7 +36,7 @@ export async function requestTaskHistoryControl(
     const requestId = randomUUID()
     const requestPath = path.join(controlDirectory, `${requestId}.request.json`)
     const responsePath = path.join(controlDirectory, `${requestId}.response.json`)
-    await writeFile(requestPath, `${JSON.stringify({ id: requestId, ...input })}\n`, "utf8")
+    await writeFile(requestPath, `${JSON.stringify({ id: requestId, sentAtMs: Date.now(), ...input })}\n`, "utf8")
     try {
         const deadline = Date.now() + timeoutMs
         for (;;) {

@@ -116,4 +116,46 @@ describe("XmlToolPreview", () => {
         expect(frame.prose).toBe("")
         expect(frame.cards()).toEqual([])
     })
+
+    // The loop detector judges prose one delta at a time, so the preview must say
+    // what each frame added. A frame that withheld a tag adds nothing back when the
+    // tag completes, because that text was never prose to begin with.
+    it("reports only the prose each frame added", () => {
+        const target = preview()
+
+        // The parser trims a text block, so the frame's own watermark is what decides.
+        expect(target.read("Looking at ").proseDelta).toBe("Looking at")
+        expect(target.read("Looking at the file").proseDelta).toBe(" the file")
+        expect(target.read("Looking at the file.").proseDelta).toBe(".")
+    })
+
+    it("adds nothing back when the tag it withheld completes into a call", () => {
+        const target = preview()
+
+        expect(target.read("Reading <read_file").proseDelta).toBe("Reading")
+
+        const complete = target.read("Reading <read_file><path>a.ts</path></read_file>")
+
+        expect(complete.prose).toBe("Reading")
+        expect(complete.proseDelta).toBe("")
+    })
+
+    it("measures nothing for a frame that shows the same prose again", () => {
+        const target = preview()
+
+        target.read("Same text")
+
+        expect(target.read("Same text").proseDelta).toBe("")
+    })
+
+    // A resent stream starts its reply over: what the dropped one showed is not
+    // the prefix the next frame extends, so it is judged from nothing again.
+    it("judges a resent reply from its start", () => {
+        const target = preview()
+        target.read("First attempt wrote this")
+
+        target.resetProse()
+
+        expect(target.read("Second attempt").proseDelta).toBe("Second attempt")
+    })
 })

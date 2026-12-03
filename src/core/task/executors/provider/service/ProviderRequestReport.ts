@@ -19,8 +19,14 @@ export interface ProviderRequestReportPort {
  * the user's order and a failed one never produced the turn it was opened for.
  * Consumers that reason about context pressure or cache health must be able to
  * tell them apart, so the outcome is explicit rather than a success flag.
+ *
+ * `generation_loop` is the runtime stopping a reply that kept repeating itself.
+ * It is neither a turn nor the user's cancel: the request still consumed what the
+ * provider reported, but nothing it wrote enters the conversation, so a report
+ * that called it `cancelled` would blame the user and one that called it
+ * `completed` would credit an answer that never became one.
  */
-export type ProviderRequestOutcome = "completed" | "cancelled" | "failed"
+export type ProviderRequestOutcome = "completed" | "cancelled" | "failed" | "generation_loop"
 
 /** One automatic replay of a request that failed before its first chunk. */
 export interface ProviderRetryNotice {

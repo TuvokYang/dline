@@ -26,6 +26,15 @@ export const COMPACT_COMMAND_ID = "command.compact"
 
 const ROUND_READY: RoundReadiness = { kind: "ready" }
 
+/**
+ * The round goes on from a summary this `/compact` just landed.
+ *
+ * Ending the round here is what made `/compact <instruction>` stop after the
+ * summary: the condensed conversation is exactly where the task should resume,
+ * so the round continues into the request that carries it.
+ */
+const ROUND_READY_AFTER_MANUAL: RoundReadiness = { kind: "ready", manualCompacted: true }
+
 export { AUTOMATIC_COMPACTION_FAILED } from "./CompactionRecovery"
 
 /** Why a round stopped after the automatic compaction it waited on was cancelled or abandoned. */
@@ -246,6 +255,9 @@ export class CompactionRoundBarrier
                 stateRevision: this.options.state().revision,
                 mode: "summarize",
                 trigger: "manual",
+                // Nothing else carries the task past this summary: the command
+                // opened no round, so the kernel continues once it lands.
+                continuesAfter: true,
                 ...(guidance ? { guidance } : {}),
             })
             if (!request.accepted) this.options.onFailure?.(`manual compaction not scheduled: ${request.result}`)
@@ -343,7 +355,7 @@ export class CompactionRoundBarrier
         if (manual) {
             this.compactedThisRound = true
             const result = await this.compact(session, "manual", input.signal, manual.premessage)
-            if (result.outcome === "completed") return ROUND_READY
+            if (result.outcome === "completed") return ROUND_READY_AFTER_MANUAL
             // A run that failed after its retries is an error the user can retry,
             // as dev offers Retry and Start New Task; a stop or a refused schedule
             // is not, and simply gives the round up.

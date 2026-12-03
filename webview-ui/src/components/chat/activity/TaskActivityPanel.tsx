@@ -396,7 +396,12 @@ export function TaskActivityPanel({
                                                     </span>
                                                 )}
                                         </div>
-                                        {isSubagent && <SubagentRuntimeConfig runtime={activity.runtime} />}
+                                        {isSubagent && (
+                                            <SubagentRuntimeConfig
+                                                runtime={activity.runtime}
+                                                timeoutSeconds={activity.timeoutSeconds}
+                                            />
+                                        )}
                                         {!isExpanded && activitySummary && (
                                             <div
                                                 className="mt-1.5 truncate rounded-xs bg-code/70 px-2 py-1 font-mono text-[10px] text-description"
