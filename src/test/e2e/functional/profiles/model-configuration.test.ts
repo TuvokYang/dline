@@ -686,15 +686,28 @@ e2e(
             arguments: { response: "E2E_MODE_PROFILE_PLAN_OPENAI_OK" },
             expectedRequestIncludes: ["E2E_MODE_PROFILE_PLAN_TURN"],
         })
-        server.enqueueResponses("anthropic-messages", {
-            type: "tool",
-            id: "call_mode_profile_act_completion",
-            name: "attempt_completion",
-            arguments: { result: "E2E_MODE_PROFILE_ACT_ANTHROPIC_OK" },
-            // The Act turn must carry the Plan history plus the new Act message, so
-            // this proves the mode's own Profile served the follow-up request.
-            expectedRequestIncludes: ["E2E_MODE_PROFILE_PLAN_TURN", "E2E_MODE_PROFILE_ACT_TURN", "ACT MODE"],
-        })
+        server.enqueueResponses(
+            "anthropic-messages",
+            {
+                type: "tool",
+                id: "call_mode_profile_act_switch",
+                name: "attempt_completion",
+                arguments: { result: "E2E_MODE_PROFILE_ACT_SWITCH_OK" },
+                expectedRequestIncludes: [
+                    "E2E_MODE_PROFILE_PLAN_TURN",
+                    "ACT MODE",
+                    "[The user has switched to ACT MODE, so you may now proceed with the task.]",
+                ],
+                expectedRequestExcludes: ["E2E_MODE_PROFILE_ACT_TURN"],
+            },
+            {
+                type: "tool",
+                id: "call_mode_profile_act_completion",
+                name: "attempt_completion",
+                arguments: { result: "E2E_MODE_PROFILE_ACT_ANTHROPIC_OK" },
+                expectedRequestIncludes: ["E2E_MODE_PROFILE_PLAN_TURN", "E2E_MODE_PROFILE_ACT_TURN", "ACT MODE"],
+            },
+        )
 
         const input = sidebar.getByTestId("chat-input")
         await input.fill("E2E_MODE_PROFILE_PLAN_TURN")
@@ -719,16 +732,14 @@ e2e(
         await expect(actMode).toHaveAttribute("aria-checked", "true")
         await expect(modelSwitcher).toHaveText(E2E_PROFILE_NAMES.mockAnthropic)
 
-        // A Q&A answer is the user's to give, so switching to Act only rebinds the
-        // mode and its Profile. Sending the next message is what runs the Act turn,
-        // which is the routing this test covers.
-        await input.fill("E2E_MODE_PROFILE_ACT_TURN")
-        await sidebar.getByTestId("send-button").click()
-        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_ANTHROPIC_OK", { exact: false }).last()).toBeVisible({
+        // Switching with an empty composer answers the waiting Q&A with the switch
+        // notice. That request must already use the Act Profile, before a typed turn.
+        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_SWITCH_OK", { exact: false }).last()).toBeVisible({
             timeout: 60_000,
         })
         await expect.poll(() => server.getRequestCount("anthropic-messages")).toBe(1)
         const actRequest = server.getMockConsumptions("anthropic-messages")[0]
+        expect(actRequest.contractError).toBeUndefined()
         expect(actRequest).toMatchObject({
             protocol: "anthropic-messages",
             thinking: { mode: "effort", effort: "high" },
@@ -739,6 +750,15 @@ e2e(
             output_config: { effort: "high" },
         })
         expect(actRequest.requestHeaders["anthropic-beta"]).toBeUndefined()
+
+        await expect(input).toBeEnabled()
+        await input.fill("E2E_MODE_PROFILE_ACT_TURN")
+        await sidebar.getByTestId("send-button").click()
+        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_ANTHROPIC_OK", { exact: false }).last()).toBeVisible({
+            timeout: 60_000,
+        })
+        await expect.poll(() => server.getRequestCount("anthropic-messages")).toBe(2)
+        expect(server.getMockConsumptions("anthropic-messages")[1].contractError).toBeUndefined()
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
     },
 )

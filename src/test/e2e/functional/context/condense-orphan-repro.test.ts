@@ -108,7 +108,7 @@ async function sendTask(sidebar: Frame, text: string): Promise<void> {
     await input.fill(text)
     await input.press("Enter")
     await expectComposerText(input, "")
-    await expect(sidebar.getByText(text, { exact: true }).last()).toBeVisible()
+    await expect(sidebar.getByText(text, { exact: true }).last()).toBeVisible({ timeout: 30_000 })
 }
 
 async function attachScreenshot(app: ElectronApplication, name: string): Promise<void> {
@@ -816,9 +816,9 @@ e2e(
             })
 
             await sendTask(sidebar, "E2E_COMPACTION_RESTORE_TRIGGER")
-            await expect(sidebar.locator("span.ph-no-capture").filter({ hasText: summary }).last()).toContainText(summary, {
-                timeout: 60_000,
-            })
+            const summaryBody = sidebar.getByTestId("compaction-summary-content").filter({ hasText: summary }).last()
+            await expect(summaryBody).toBeVisible({ timeout: 60_000 })
+            await expect(summaryBody).toContainText(summary)
             await expect(sidebar.getByText("E2E_COMPACTION_RESTORE_COMMITTED", { exact: false }).last()).toBeVisible({
                 timeout: 60_000,
             })

@@ -252,6 +252,16 @@ for (const provider of [OPENAI_RESPONSES_CASE, DEEPSEEK_CHAT_CASE]) {
                 },
                 {
                     type: "tool",
+                    id: "call_completion_compact_resumed",
+                    name: "qna_respond",
+                    arguments: { response: "E2E_COMPLETION_COMPACT_RESUMED" },
+                    // Keep the continuation active while the retired dialog's footer is checked.
+                    delayMs: 8_000,
+                    expectedRequestIncludes: ["E2E_COMPLETION_COMPACT_SUMMARY"],
+                    expectedRequestExcludes: [COMPACT_INSTRUCTION_MARKER, "/cmd:compact", "E2E_COMPLETION_COMPACT_FOLLOW_UP"],
+                },
+                {
+                    type: "tool",
                     id: "call_completion_compact_continued",
                     name: "qna_respond",
                     arguments: { response: "E2E_COMPLETION_COMPACT_CONTINUED" },
@@ -292,8 +302,14 @@ for (const provider of [OPENAI_RESPONSES_CASE, DEEPSEEK_CHAT_CASE]) {
                     "dialog actions after compaction",
                 ).toHaveCount(0)
 
-                // Typing continues the task from the summary.
-                expect(server.getRequestCount(provider.target)).toBe(3)
+                // The accepted summary continues the task before the user types a follow-up.
+                await expect.poll(() => server.getRequestCount(provider.target)).toBe(4)
+                const continuationRequest = server.getMockConsumptions(provider.target)[3]
+                expect(JSON.stringify(continuationRequest.requestBody)).toContain("E2E_COMPLETION_COMPACT_SUMMARY")
+                expect(JSON.stringify(continuationRequest.requestBody)).not.toContain("E2E_COMPLETION_COMPACT_FOLLOW_UP")
+                await expect(sidebar.getByText("E2E_COMPLETION_COMPACT_RESUMED", { exact: false }).last()).toBeVisible({
+                    timeout: 60_000,
+                })
                 const input = sidebar.getByTestId("chat-input")
                 await expect(input).toBeEnabled()
                 await input.fill("E2E_COMPLETION_COMPACT_FOLLOW_UP")
@@ -301,7 +317,7 @@ for (const provider of [OPENAI_RESPONSES_CASE, DEEPSEEK_CHAT_CASE]) {
                 await expect(sidebar.getByText("E2E_COMPLETION_COMPACT_CONTINUED", { exact: false }).last()).toBeVisible({
                     timeout: 60_000,
                 })
-                await expect.poll(() => server.getRequestCount(provider.target)).toBe(4)
+                await expect.poll(() => server.getRequestCount(provider.target)).toBe(5)
                 for (const request of server.getMockConsumptions(provider.target)) {
                     expect(request.contractError).toBeUndefined()
                 }

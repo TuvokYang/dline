@@ -1596,9 +1596,7 @@ e2e(
             await expect.poll(async () => Number(await progress.getAttribute("aria-valuenow"))).toBeGreaterThan(60_000)
             const beforeCompact = Number(await progress.getAttribute("aria-valuenow"))
 
-            const compactButton = sidebar.locator("button").filter({
-                has: sidebar.locator("svg.lucide-fold-vertical"),
-            })
+            const compactButton = sidebar.getByRole("button", { name: "Compact task" })
             await expect(compactButton).toBeVisible()
             await compactButton.click()
             await expect(sidebar.getByText("Compact the current task?", { exact: true })).toBeVisible()
