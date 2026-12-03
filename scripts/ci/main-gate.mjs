@@ -69,7 +69,7 @@ function github(repository, endpoint) {
         execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${repository}/${endpoint}`], {
             encoding: "utf8",
             timeout: 30_000,
-            maxBuffer: 4 * 1024 * 1024,
+            maxBuffer: 32 * 1024 * 1024,
             stdio: ["ignore", "pipe", "inherit"],
         }),
     )
