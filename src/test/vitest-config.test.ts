@@ -1,7 +1,9 @@
+import { availableParallelism } from "node:os"
 import { describe, expect, it } from "vitest"
 import backendConfig from "../../vitest.backend.config"
 import config from "../../vitest.config"
 import smokeConfig from "../../vitest.smoke.config"
+import { testWorkerCount } from "../../vitest.worker-policy"
 
 interface TestProjectConfig {
     test?: {
@@ -50,10 +52,14 @@ describe("Vitest project isolation", () => {
             expect(project?.environment).toBe("node")
             expect(project?.setupFiles).toEqual(["src/test/setup.ts"])
             expect(project?.pool).toBe("threads")
-            expect(project?.maxWorkers).toBe(4)
+            expect(project?.maxWorkers).toBe(testWorkerCount)
             expect(project?.minWorkers).toBe(1)
             expect(project?.vmMemoryLimit).toBeUndefined()
         }
+
+        // One worker per physical core: half the logical count, floored so small CI runners
+        // still parallelize and capped so per-worker module registries stay bounded.
+        expect(testWorkerCount).toBe(Math.max(4, Math.min(8, Math.floor(availableParallelism() / 2))))
     })
 
     it("keeps backend and smoke entry points independent from the Webview project", () => {

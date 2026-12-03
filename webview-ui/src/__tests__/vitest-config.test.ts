@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { testWorkerCount } from "../../../vitest.worker-policy"
 import { webviewProjectConfig } from "../../vitest.project"
 
 interface WebviewTestConfig {
@@ -25,7 +26,7 @@ describe("Webview Vitest project", () => {
         expect(test?.setupFiles).toEqual(["./src/setupTests.ts"])
         expect(test?.pool).toBe("threads")
         expect(test?.isolate).toBe(true)
-        expect(test?.maxWorkers).toBe(4)
+        expect(test?.maxWorkers).toBe(testWorkerCount)
         expect(test?.minWorkers).toBeUndefined()
         expect(test?.vmMemoryLimit).toBeUndefined()
     })

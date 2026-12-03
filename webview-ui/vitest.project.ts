@@ -1,5 +1,6 @@
 import { resolve } from "node:path"
 import type { UserConfig } from "vitest/config"
+import { testWorkerCount } from "../vitest.worker-policy"
 import { whatsNewPlugin } from "./vite-whats-new"
 
 export const webviewProjectConfig = {
@@ -22,7 +23,7 @@ export const webviewProjectConfig = {
         // Isolated threads release each file's module registry instead of retaining VM graphs.
         pool: "threads",
         isolate: true,
-        maxWorkers: 4,
+        maxWorkers: testWorkerCount,
     },
     resolve: {
         alias: {
