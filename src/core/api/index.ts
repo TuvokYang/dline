@@ -9,6 +9,7 @@ import { isCustomModel } from "./model-origin"
 import { instrumentApiHandler } from "./observability/instrument-api-handler"
 import { AIhubmixHandler } from "./providers/aihubmix"
 import { AnthropicHandler } from "./providers/anthropic"
+import { AntigravityHandler } from "./providers/antigravity"
 import { AskSageHandler } from "./providers/asksage"
 import { BasetenHandler } from "./providers/baseten"
 import { AwsBedrockHandler } from "./providers/bedrock"
@@ -189,6 +190,9 @@ function createHandlerForProvider(ctx: ApiHandlerContext): ApiHandler {
             break
         case "opencode":
             handler = new OpenCodeHandler(ctx)
+            break
+        case "antigravity":
+            handler = new AntigravityHandler(ctx)
             break
         default:
             throw new Error(`Unknown provider: ${profile.provider}`)

@@ -308,7 +308,7 @@ export interface TaskCallbacks {
     /** Update a cline message at the given index and notify the frontend. */
     updateClineMessage: (
         index: number,
-        updates: { text?: string; exitCode?: number; commandStatus?: CommandStatus },
+        updates: { text?: string; exitCode?: number; commandStatus?: CommandStatus; completionHasChanges?: boolean },
     ) => Promise<void>
 }
 

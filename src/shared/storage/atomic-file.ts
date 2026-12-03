@@ -59,6 +59,13 @@ export interface AtomicWriteOptions {
      * windows watch and re-read (the API profile catalog) need a longer budget than the default.
      */
     readonly renameRetryDelaysMs?: readonly number[]
+    /**
+     * Cancels the write at its commit fence: the document is abandoned while it is still
+     * unpublished. The fence is checked immediately before the publish rename, so an abort
+     * that arrives earlier is honoured for certain. A rename that has already started cannot
+     * be taken back, so a caller must not treat that document as unpublished afterwards.
+     */
+    readonly signal?: AbortSignal
 }
 
 export type BackupReadResult<T> =
@@ -87,12 +94,16 @@ export async function writeFileAtomic(
     data: string | Uint8Array,
     options: AtomicWriteOptions = {},
 ): Promise<void> {
+    throwIfAborted(options.signal)
     await mkdir(path.dirname(filePath), { recursive: true })
     const temporaryPath = temporaryPathOf(filePath)
     let rotated = false
     try {
         await writeTemporaryFile(temporaryPath, data, options)
         if (options.backup) rotated = await rotateToBackup(filePath)
+        // Commit fence: the last point at which an abort still keeps the document unpublished.
+        // Everything above is undone by the catch below; the rename underneath is not.
+        throwIfAborted(options.signal)
         await renameWithRetry(temporaryPath, filePath, options.renameRetryDelaysMs)
     } catch (error) {
         await rm(temporaryPath, { force: true }).catch(() => undefined)
@@ -207,6 +218,15 @@ function isRetryableRenameError(error: unknown): boolean {
 
 function isMissingFileError(error: unknown): boolean {
     return errorCode(error) === "ENOENT"
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+    if (!signal?.aborted) return
+    const reason: unknown = signal.reason
+    if (reason instanceof Error) throw reason
+    const error = new Error("Atomic write aborted before publishing")
+    error.name = "AbortError"
+    throw error
 }
 
 function resolveBackupRead<T>(primary: CandidateResult<T>, backup: CandidateResult<T>): BackupReadResult<T> {

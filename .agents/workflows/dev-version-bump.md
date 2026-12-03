@@ -1,6 +1,6 @@
 ---
 name: dev-version-bump
-description: Prepare a release version and bilingual notes on dev or an isolated branch; optionally create an authorized dev pre-release after integration. Production promotion remains in release.
+description: Use when preparing a candidate version and its bilingual release notes, or when a development pre-release is requested after the candidate reaches dev.
 ---
 
 # Version and Development Pre-release Preparation
@@ -85,6 +85,7 @@ Either way current keeps exactly one section with the same name in both language
 
 - A pre-release snapshot covers the applicable delta established in step 2; do not clear the cumulative `Unreleased` record on each pre-release or preparation.
 - A production snapshot covers the final net changes since the preceding verified production publication, including the pre-release work and final dev changes. Reconcile against implementation and tests; neither the last delta alone nor a mechanical concatenation of historical snapshots is sufficient.
+- Verify the written section against that baseline before freezing: diff it against the preceding released section and walk every entry through `git log <previous-tag>..HEAD` plus the owning code at both refs. Remove entries the previous release already shipped, including a feature that exists in its release build but only now got a line. The same body, entry for entry, under two consecutive versions, and highlights copied from the preceding release, both block preparation.
 - After an actual production publication is verified, explicitly maintain the cumulative record against what that release shipped. Retain newer dev changes if development has continued. Neither append nor this preparation advances that baseline.
 
 Routine dev integrations update cumulative `Unreleased`; they do not create a permanent Insiders version or change package/What's New on each commit.
@@ -100,6 +101,7 @@ Add a What's New section for the exact target version at the top of both What's 
 - The webview build ships only the first `##` section, and its heading must be a bare `X.Y.Z`. `## Unreleased` is invalid here, not a draft section. Do not place any other `##` heading above it.
 - That section must stand alone for the version. For a patch, carry forward the highlights of the current minor line that still apply and add the patch's user-visible fixes; do not write only "bug fixes".
 - Independently select at most five highlights from the target changelog, each within 128 characters including its bold lead-in. Do not pad the list, insert placeholder highlights, or generate it by concatenating changelog entries. Allowed syntax is one flat `- ` list, two-space continuation lines, `**bold**`, `` `code` ``, and absolute `https://` links, without nesting; unsupported syntax fails the build.
+- The section states this version's delta against the preceding release. Do not reuse the previous version's highlights or edit its text into the new one; re-select from the new changelog entries.
 - The Chinese edition carries the same version, scope, number of items and order, with equivalent meaning.
 
 After the current content is written (and the older exact version is appended, when current held one), synchronize package/lock and both What's New editions to the target without changing dependency ranges. If using a package-manager command to synchronize versions, that dependency/tooling operation requires the applicable authorization and its resulting diff must be reviewed. Then run the read-only consistency check:

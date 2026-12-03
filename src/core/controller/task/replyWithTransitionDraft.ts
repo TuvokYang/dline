@@ -1,5 +1,9 @@
 import type { Controller } from "@core/controller"
-import type { TransitionDraftCarrier, TransitionDraftHold } from "@core/controller/context-transition/ContextTransitionEngine"
+import type {
+    TransitionDraftCarrier,
+    TransitionDraftHold,
+    TransitionDraftSource,
+} from "@core/controller/context-transition/ContextTransitionEngine"
 import { replyableDialog } from "@core/task/kernel"
 import type { ActiveTaskSession } from "@core/task/session/ActiveTaskSession"
 import type { ChatContent } from "@shared/ChatContent"
@@ -12,6 +16,19 @@ import { dispatchInteraction } from "./dispatchInteraction"
 
 /** What became of a draft that travelled with a context transition. */
 type TransitionDraftOutcome = "none" | "replied" | "rejected"
+
+/** Plan-response dialogs whose waiting turn continues in Act Mode even with an empty draft. */
+const PLAN_SWITCH_CONTINUATION_KINDS: ReadonlySet<string> = new Set(["make_plan", "qna_response", "generate_report"])
+
+/** Whether the committed transition switched from Plan Mode to Act Mode. */
+function isPlanToActTransition(source: TransitionDraftSource): boolean {
+    return source.modeTransition?.from === "plan" && source.modeTransition?.to === "act"
+}
+
+/** Whether the awaiting dialog should resume in Act Mode when the user toggles Plan -> Act. */
+function isPlanContinuationDialog(kind: string): boolean {
+    return PLAN_SWITCH_CONTINUATION_KINDS.has(kind)
+}
 
 /** Whether `chatContent` is a draft worth keeping or delivering, by the rule the Webview applies too. */
 function isAuthoredDraft(chatContent: ChatContent | undefined): chatContent is ChatContent {
@@ -33,9 +50,22 @@ export function controllerTransitionDraftCarrier(controller: Controller): Transi
             return session ? holdTransitionDraft(session, source.chatContent) : "none"
         },
         deliver: async (source) => {
-            if (!isAuthoredDraft(source.chatContent)) return "empty"
+            const hasDraft = isAuthoredDraft(source.chatContent)
+            const switchesPlanToAct = isPlanToActTransition(source)
+            if (!hasDraft && !switchesPlanToAct) return "empty"
             const session = sessionFor(source.taskId)
-            const outcome = session ? await replyWithTransitionDraft(controller, source.chatContent, session) : "none"
+            if (!hasDraft) {
+                if (session) {
+                    const outcome = await replyWithTransitionDraft(controller, undefined, session, { switchesPlanToAct: true })
+                    if (outcome === "rejected") {
+                        Logger.warn(`[transitionDraft] ${session.taskId}: empty Plan -> Act continuation was rejected`)
+                    }
+                }
+                return "empty"
+            }
+            const outcome = session
+                ? await replyWithTransitionDraft(controller, source.chatContent, session, { switchesPlanToAct })
+                : "none"
             return outcome === "replied" ? "delivered" : "undelivered"
         },
     }
@@ -116,23 +146,48 @@ export async function replyWithTransitionDraft(
     controller: Controller,
     chatContent: ChatContent | undefined,
     session = controller.task,
+    options?: { readonly switchesPlanToAct?: boolean },
 ): Promise<TransitionDraftOutcome> {
-    if (!session || controller.task !== session || !isAuthoredDraft(chatContent)) return "none"
+    if (!session || controller.task !== session) return "none"
+    const hasDraft = isAuthoredDraft(chatContent)
+    const switchesPlanToAct = options?.switchesPlanToAct === true
+    if (!hasDraft && !switchesPlanToAct) return "none"
     const primary = replyableDialog(session.state())
     if (!primary) return "none"
+    const planContinuation = switchesPlanToAct && isPlanContinuationDialog(primary.kind)
+    if (!hasDraft && !planContinuation) return "none"
     const state = session.state()
-    const result = await dispatchInteraction(
-        controller,
-        DispatchInteractionRequest.create({
-            taskId: session.taskId,
-            // The switch was committed on this opening, so the reply speaks for it.
-            taskInstanceId: session.taskInstanceId,
-            turnId: primary.turnId,
-            interactionId: primary.interactionId,
-            actionId: "reply",
-            stateRevision: state.revision,
-            draft: transitionReplyDraftOf(chatContent),
-        }),
-    )
-    return result.accepted ? "replied" : "rejected"
+    const toolState = planContinuation ? session.owners?.toolState : undefined
+    const previousPlanSwitchFlag = toolState?.didRespondToPlanAskBySwitchingMode ?? false
+    if (toolState) {
+        toolState.didRespondToPlanAskBySwitchingMode = true
+    }
+    let result: Awaited<ReturnType<typeof dispatchInteraction>>
+    try {
+        result = await dispatchInteraction(
+            controller,
+            DispatchInteractionRequest.create({
+                taskId: session.taskId,
+                // The switch was committed on this opening, so the reply speaks for it.
+                taskInstanceId: session.taskInstanceId,
+                turnId: primary.turnId,
+                interactionId: primary.interactionId,
+                actionId: "reply",
+                stateRevision: state.revision,
+                draft: hasDraft ? transitionReplyDraftOf(chatContent) : { text: "", images: [], files: [] },
+            }),
+        )
+    } catch (error) {
+        if (toolState) {
+            toolState.didRespondToPlanAskBySwitchingMode = previousPlanSwitchFlag
+        }
+        throw error
+    }
+    if (!result.accepted) {
+        if (toolState) {
+            toolState.didRespondToPlanAskBySwitchingMode = previousPlanSwitchFlag
+        }
+        return "rejected"
+    }
+    return "replied"
 }

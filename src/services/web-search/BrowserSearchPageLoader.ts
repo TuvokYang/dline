@@ -20,7 +20,19 @@ export interface BrowserSearchPageLoader {
     load(url: string): Promise<BrowserSearchPage>
 }
 
-/** Load one search page in an isolated browser lifecycle. */
+/** The desktop identity the search engines see instead of the automation default. */
+const SEARCH_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+
+/**
+ * Load one search page in an isolated browser lifecycle.
+ *
+ * Search engines refuse a client they can recognise as automation: DuckDuckGo answers its HTML
+ * endpoint with an HTTP 202 anomaly page instead of results. Puppeteer marks every page it
+ * drives (`--enable-automation` plus `navigator.webdriver`), so the launch drops that marker and
+ * the page keeps the ordinary visitor shape. This is what makes the engine answer at all; it is
+ * not a way to bypass a challenge that was legitimately issued.
+ */
 export class PuppeteerBrowserSearchPageLoader implements BrowserSearchPageLoader {
     async load(url: string): Promise<BrowserSearchPage> {
         let browser: Browser | undefined
@@ -29,13 +41,18 @@ export class PuppeteerBrowserSearchPageLoader implements BrowserSearchPageLoader
             const browserSettings = StateManager.get().getGlobalSettingsKey("browserSettings")
             const customArgs = browserSettings.customArgs?.trim().split(/\s+/).filter(Boolean) ?? []
             browser = await stats.puppeteer.launch({
-                args: [
-                    "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-                    ...customArgs,
-                ],
+                args: [`--user-agent=${SEARCH_USER_AGENT}`, "--disable-blink-features=AutomationControlled", ...customArgs],
+                // Keep the automation banner out of the session so the page is not marked.
+                ignoreDefaultArgs: ["--enable-automation"],
                 executablePath: stats.executablePath,
             })
             const page = await browser.newPage()
+            await page.setUserAgent(SEARCH_USER_AGENT)
+            await page.setExtraHTTPHeaders({ "Accept-Language": "en-US,en;q=0.9" })
+            await page.evaluateOnNewDocument(() => {
+                // A real visitor's window does not expose the automation flag.
+                Object.defineProperty(navigator, "webdriver", { get: () => undefined })
+            })
             const response = await page.goto(url, { timeout: 15_000, waitUntil: ["domcontentloaded", "networkidle2"] })
             return { html: await page.content(), status: response?.status() ?? 0 }
         } finally {

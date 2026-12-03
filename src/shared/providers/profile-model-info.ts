@@ -1,6 +1,7 @@
 import type { ModelInfo } from "@shared/proto/dline/models"
 import { ApiFormat, type ModelCapabilities, type ModelPricing, type ServerTool } from "@shared/proto/dline/models/metadata"
 import type { ApiProfile } from "@shared/proto/dline/profile"
+import { resolveAntigravityModel } from "./antigravity-model-info"
 import { prioritizeApiFormat, resolveApiFormat } from "./api-format"
 import { buildEffectiveModelInfo, type ProviderModelOverrides } from "./effective-model-info"
 import { inheritModelInfo } from "./model-inheritance"
@@ -53,6 +54,7 @@ export const PROFILE_PROVIDER_KEYS: Partial<Record<string, keyof ApiProfile>> = 
     xai: "xai",
     zai: "zai",
     opencode: "opencode",
+    antigravity: "antigravity",
 }
 
 /**
@@ -258,7 +260,9 @@ export function resolveProfileModelInfo(
             ? resolveOpenAIModel(modelId, selectedBase, models)
             : profile.provider === "anthropic" || profile.provider === "claude-code"
               ? inheritModelInfo(modelId, selectedBase, models, "claude")
-              : selectedBase
+              : profile.provider === "antigravity"
+                ? resolveAntigravityModel(modelId, selectedBase)
+                : selectedBase
 
     const modelInfo = buildEffectiveModelInfo(modelId || baseModel?.id, baseModel, {
         ...resolveProfileOverrides(profile),

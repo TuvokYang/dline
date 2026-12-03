@@ -154,6 +154,7 @@ function expectCommandNeverSent(requests: readonly MockApiConsumption[]): void {
 interface DialogCase {
     readonly kind: "plan" | "completion"
     readonly planMode: boolean
+    readonly continuesAfterCompaction: boolean
     readonly dialogTool: string
     readonly dialogArguments: (marker: string) => Record<string, unknown>
     /** Resolves once the dialog can take the reply rather than a new submission. */
@@ -164,6 +165,7 @@ const DIALOG_CASES: readonly DialogCase[] = [
     {
         kind: "plan",
         planMode: true,
+        continuesAfterCompaction: false,
         dialogTool: "make_plan",
         dialogArguments: (marker) => ({ response: marker, needs_more_exploration: false }),
         awaitDialog: async () => {},
@@ -171,6 +173,7 @@ const DIALOG_CASES: readonly DialogCase[] = [
     {
         kind: "completion",
         planMode: false,
+        continuesAfterCompaction: true,
         dialogTool: "attempt_completion",
         dialogArguments: (marker) => ({ result: marker }),
         // Completion text is published before its dialog opens; only the open
@@ -184,12 +187,13 @@ const DIALOG_CASES: readonly DialogCase[] = [
 for (const dialogCase of DIALOG_CASES) {
     const tag = dialogCase.kind.toUpperCase()
     e2e(
-        `Compact barrier - /compact sent to a ${dialogCase.kind} dialog compacts the history before it and keeps the dialog`,
+        `Compact barrier - /compact sent to a ${dialogCase.kind} dialog compacts the history before it and ${dialogCase.continuesAfterCompaction ? "continues from the summary" : "keeps the dialog"}`,
         async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
             e2e.setTimeout(210_000)
             await configureAnthropicManualCompact(dlineDir)
             const task = `E2E_BARRIER_${tag}_TASK`
             const ready = `E2E_BARRIER_${tag}_READY`
+            const continued = `E2E_BARRIER_${tag}_CONTINUED`
             const reply = `E2E_BARRIER_${tag}_REPLY`
             const done = `E2E_BARRIER_${tag}_DONE`
             const guidance = `E2E_BARRIER_${tag}_GUIDANCE`
@@ -198,6 +202,7 @@ for (const dialogCase of DIALOG_CASES) {
                 `call_barrier_${dialogCase.kind}_read`,
                 `call_barrier_${dialogCase.kind}_ready`,
                 `call_barrier_${dialogCase.kind}_summary`,
+                ...(dialogCase.continuesAfterCompaction ? [`call_barrier_${dialogCase.kind}_continued`] : []),
                 `call_barrier_${dialogCase.kind}_done`,
             ]
             server.enqueueResponses(
@@ -218,10 +223,22 @@ for (const dialogCase of DIALOG_CASES) {
                     arguments: { context: summary },
                     expectedRequestIncludes: [COMPACT_INSTRUCTION_MARKER, task, guidance],
                 },
+                ...(dialogCase.continuesAfterCompaction
+                    ? [
+                          {
+                              type: "tool" as const,
+                              id: callIds[3],
+                              name: "qna_respond",
+                              arguments: { response: continued },
+                              expectedRequestIncludes: [summary],
+                              expectedRequestExcludes: [COMPACT_INSTRUCTION_MARKER, guidance, reply],
+                          },
+                      ]
+                    : []),
                 {
                     // The user's own reply continues the task, after the summary.
                     type: "tool",
-                    id: callIds[3],
+                    id: callIds[callIds.length - 1],
                     name: dialogCase.dialogTool,
                     arguments: dialogCase.dialogArguments(done),
                     expectedRequestIncludes: [summary, reply],
@@ -244,16 +261,18 @@ for (const dialogCase of DIALOG_CASES) {
 
                 await sendText(sidebar, `/compact ${guidance}`)
                 await condenseReviewedSummary(sidebar, summary)
-                // The command answered nothing and no ordinary turn ran. The landed compaction
-                // outlives the dialog, so its actions stay hidden while the composer still
-                // takes the reply.
+                // Completion compaction retires the dialog and continues from the summary
+                // without a user turn; Plan compaction still waits for the user's reply.
+                if (dialogCase.continuesAfterCompaction) {
+                    await expect(sidebar.getByText(continued, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+                }
                 await expect(sidebar.locator('vscode-button[aria-label="Start New Task"]')).toHaveCount(0)
                 await expect(sidebar.getByTestId("chat-input")).toBeEnabled({ timeout: 60_000 })
-                expect(server.getRequestCount(PROVIDER)).toBe(3)
+                await expect.poll(() => server.getRequestCount(PROVIDER)).toBe(dialogCase.continuesAfterCompaction ? 4 : 3)
 
                 await sendText(sidebar, reply)
                 await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-                await expect.poll(() => server.getRequestCount(PROVIDER)).toBe(4)
+                await expect.poll(() => server.getRequestCount(PROVIDER)).toBe(dialogCase.continuesAfterCompaction ? 5 : 4)
 
                 const requests = server.getMockConsumptions(PROVIDER)
                 await attachJson(`barrier-${dialogCase.kind}-provider-consumptions`, requests)
@@ -261,6 +280,9 @@ for (const dialogCase of DIALOG_CASES) {
                 for (const request of requests) expect(request.contractError).toBeUndefined()
                 expectOnlyInsideCompactionInstruction(requests[2], guidance)
                 expect(stringsMentioning(requests[3].requestBody, guidance)).toEqual([])
+                if (dialogCase.continuesAfterCompaction) {
+                    expect(stringsMentioning(requests[3].requestBody, reply)).toEqual([])
+                }
                 expectCommandNeverSent(requests)
                 await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
             } finally {

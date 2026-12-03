@@ -1,6 +1,6 @@
 ---
 name: hotfix-release
-description: Ship an urgent patch through dev, optionally using an isolated bugfix branch, then pass the dev gate before main promotion and a production tag.
+description: Use when a production defect needs an urgent patch and the fix must go through dev integration, release verification, and promotion to main.
 ---
 
 # Hotfix Release
@@ -21,6 +21,8 @@ fix directly on dev, or use an independent bugfix branch
 ```
 
 A hotfix does not authorize direct development on `main`, a feature/bugfix PR to `main`, or a production tag from an old detached tag.
+
+Classify the failure before entering this path. A test-authoring defect — a wrong expectation, fixture, mock, selector or harness detail with no product change — is fixed directly on `main` as a follow-up commit per `repository-and-release` §8; it does not enter `dev` or Insiders and does not use this workflow. Only a product defect follows the path below.
 
 ## 1. Establish the production baseline
 

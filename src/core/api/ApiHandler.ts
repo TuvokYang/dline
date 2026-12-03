@@ -68,6 +68,15 @@ export interface ApiGenerationOptions {
 /** Owner responsible for retrying one logical Provider request. */
 export type ApiRetryOwner = "task" | "subagent" | "compaction"
 
+/**
+ * Why an owner stopped a request's transport.
+ *
+ * `generation_loop` says the runtime stopped a reply that kept repeating one
+ * unit without new information. That is an owner abort, never a user cancel, so
+ * the attempt's terminal status and Usage attribution stay `aborted`.
+ */
+export type ApiAbortReason = "generation_loop"
+
 export interface ApiImageArtifactReference {
     readonly artifactId: string
     readonly mimeType: string
@@ -229,7 +238,14 @@ export abstract class ApiHandler {
     getAccountUsage?(): Promise<AccountUsage | undefined>
     declare readonly supportsAccountUsagePolling?: boolean
     consumeAccountUsageResetCredit?(creditId: string): Promise<AccountUsageResetResult>
-    abort?(): void
+    /**
+     * Stop the transport of the request this handler is serving.
+     *
+     * @param reason Why the owner stops it. `generation_loop` marks a reply the
+     *   runtime stopped because it kept repeating itself; that is an owner abort,
+     *   not a user cancel. Without a reason the stop means what it always did.
+     */
+    abort?(_reason?: ApiAbortReason): void
     parseError?(error: any, modelId?: string): ClineError
     getProviderId?(): string
     isCustomModel?(): boolean

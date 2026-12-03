@@ -65,4 +65,12 @@ export const en = {
         `Cannot finish the Claude sign-in. Check the callback URL or authorization code and try again.${diagnostic ? ` ${diagnostic}` : ""}`,
     "settings.ui.auth.claudeSignOutError": ({ diagnostic }: { diagnostic: string }) =>
         `Cannot sign out of this Claude profile. Try again.${diagnostic ? ` ${diagnostic}` : ""}`,
+    "settings.ui.auth.antigravitySection": "Antigravity CLI authentication",
+    "settings.ui.auth.antigravityCliMissing": "Antigravity CLI missing",
+    "settings.ui.auth.antigravityCliVersionTooOld": "CLI upgrade required (>= 1.5.5)",
+    "settings.ui.auth.antigravityKeyringLocked": "Keyring locked or unavailable",
+    "settings.ui.auth.antigravityError": "CLI check failed",
+    "settings.ui.auth.antigravityRefresh": "Refresh status",
+    "settings.ui.auth.antigravityZeroTokenNote":
+        "Authentication is delegated to your local Antigravity CLI (`agy`). Dline never reads or stores Google OAuth tokens.",
 } as const

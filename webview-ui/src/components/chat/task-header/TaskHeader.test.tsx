@@ -250,7 +250,7 @@ describe("TaskHeader pricing", () => {
         expect(mocks.setExpandTaskHeader).not.toHaveBeenCalled()
     })
 
-    it("shows a reported zero amount independently of zero model prices while retaining token metrics", () => {
+    it("hides zero reported amounts even with currency or zero model prices while retaining token metrics", () => {
         render(
             <TaskHeader
                 currency="CNY"
@@ -265,10 +265,11 @@ describe("TaskHeader pricing", () => {
         )
 
         expect(screen.getByTitle("In: 1250 / Out: 250 / Cache read: 0 / Cache write: 0")).toBeInTheDocument()
-        expect(screen.getByText("¥0.000")).toBeInTheDocument()
+        expect(screen.queryByText("¥0.000")).not.toBeInTheDocument()
+        expect(screen.queryByText("0.000")).not.toBeInTheDocument()
     })
 
-    it("shows an unlabelled reported amount without current model pricing", () => {
+    it("omits the metrics pill when tokens, rates, cache, and cost are all zero or unavailable", () => {
         render(
             <TaskHeader
                 doesModelSupportPromptCache={false}
@@ -280,7 +281,37 @@ describe("TaskHeader pricing", () => {
             />,
         )
 
-        expect(screen.getByText("0.000")).toBeInTheDocument()
+        expect(screen.queryByTestId("task-rate-metrics")).not.toBeInTheDocument()
+        expect(screen.queryByText("0.000")).not.toBeInTheDocument()
+    })
+
+    it("shows positive reported amounts with or without a currency symbol", () => {
+        const view = render(
+            <TaskHeader
+                currency="CNY"
+                doesModelSupportPromptCache={false}
+                onClose={vi.fn()}
+                task={task}
+                tokensIn={0}
+                tokensOut={0}
+                totalCost={0.125}
+            />,
+        )
+
+        expect(screen.getByText("¥0.125")).toBeInTheDocument()
+
+        view.rerender(
+            <TaskHeader
+                doesModelSupportPromptCache={false}
+                onClose={vi.fn()}
+                task={task}
+                tokensIn={0}
+                tokensOut={0}
+                totalCost={0.125}
+            />,
+        )
+
+        expect(screen.getByText("0.125")).toBeInTheDocument()
     })
 
     it("promotes billion-scale input and output token metrics from M to B", () => {

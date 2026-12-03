@@ -568,7 +568,7 @@ e2e(
 )
 
 e2e(
-    "Mode switch interaction - an awaiting plan switches to Act without a request when input is empty",
+    "Mode switch interaction - an awaiting plan continues in Act without internal response echo",
     async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
         e2e.setTimeout(120_000)
         await configureModeProfiles(dlineDir, {
@@ -577,13 +577,27 @@ e2e(
             planProfile: E2E_PROFILE_NAMES.mockOpenAi,
             planContextWindow: 131_072,
         })
-        server.enqueueResponses("openai-compatible-chat", {
-            type: "tool",
-            id: "call_awaiting_plan",
-            name: "make_plan",
-            arguments: { response: "E2E_AWAITING_PLAN_READY", needs_more_exploration: false },
-            expectedRequestIncludes: ["E2E_AWAITING_PLAN_TASK", "PLAN MODE"],
-        })
+        server.enqueueResponses(
+            "openai-compatible-chat",
+            {
+                type: "tool",
+                id: "call_awaiting_plan",
+                name: "make_plan",
+                arguments: { response: "E2E_AWAITING_PLAN_READY", needs_more_exploration: false },
+                expectedRequestIncludes: ["E2E_AWAITING_PLAN_TASK", "PLAN MODE"],
+            },
+            {
+                type: "tool",
+                id: "call_awaiting_plan_continued",
+                name: "attempt_completion",
+                arguments: { result: "E2E_AWAITING_PLAN_CONTINUED" },
+                expectedRequestIncludes: [
+                    "ACT MODE",
+                    "[The user has switched to ACT MODE, so you may now proceed with the task.]",
+                ],
+                expectedRequestExcludes: [INTERNAL_MODE_RESPONSE],
+            },
+        )
 
         const app = await openVSCode(workspaceDir)
         try {
@@ -607,11 +621,15 @@ e2e(
             const observedValues = await stopInputValueObserver(sidebar)
             expect.soft(observedValues).not.toContain(INTERNAL_MODE_RESPONSE)
             expect.soft(await sidebar.locator("body").innerText()).not.toContain(INTERNAL_MODE_RESPONSE)
-            await expect(input).toBeEnabled()
+            await expect.poll(() => server.getRequestCount("openai-compatible-chat"), { timeout: 20_000 }).toBe(2)
+            await expect(sidebar.getByText("E2E_AWAITING_PLAN_CONTINUED", { exact: false }).last()).toBeVisible({
+                timeout: 60_000,
+            })
+
+            const continuationRequest = server.getMockConsumptions("openai-compatible-chat")[1]
+            expect(JSON.stringify(continuationRequest.requestBody)).not.toContain(INTERNAL_MODE_RESPONSE)
+            expect(continuationRequest.contractError).toBeUndefined()
             await expectComposerText(input, "")
-            await expect(sidebar.getByText("E2E_AWAITING_PLAN_READY", { exact: false }).last()).toBeVisible()
-            await expect(sidebar.getByText("E2E_AWAITING_PLAN_CONTINUED", { exact: false })).toHaveCount(0)
-            expect(server.getRequestCount("openai-compatible-chat")).toBe(1)
             await expectNoInternalCompactionEcho(sidebar)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
@@ -1578,9 +1596,7 @@ e2e(
             await expect.poll(async () => Number(await progress.getAttribute("aria-valuenow"))).toBeGreaterThan(60_000)
             const beforeCompact = Number(await progress.getAttribute("aria-valuenow"))
 
-            const compactButton = sidebar.locator("button").filter({
-                has: sidebar.locator("svg.lucide-fold-vertical"),
-            })
+            const compactButton = sidebar.getByRole("button", { name: "Compact task" })
             await expect(compactButton).toBeVisible()
             await compactButton.click()
             await expect(sidebar.getByText("Compact the current task?", { exact: true })).toBeVisible()

@@ -1,8 +1,10 @@
+import { withDiagnosticSite } from "@shared/errors/diagnostic-site"
 import type { ClineMessageModelInfo } from "@shared/messages/metrics"
 import { PROVIDER_USER_CANCEL_REASON } from "@shared/provider-attempt-observer"
+import { Logger } from "@shared/services/Logger"
 import { telemetryService } from "@/services/telemetry"
 import { PLAIN_TEXT_WARNING_EVENT } from "@/services/telemetry/events/event-routes"
-import type { Command, ProviderStartCommand, ProviderTurnPlan } from "../../kernel"
+import type { Command, GenerationLoopChannel, ProviderStartCommand, ProviderTurnPlan } from "../../kernel"
 import type { CommandExecutor } from "../../runtime"
 import type { ConversationJournal, TaskViewPort } from "../../stores"
 import {
@@ -13,6 +15,7 @@ import {
     isExecutionAbort,
     type TaskEventSink,
 } from "../contracts"
+import { GENERATION_LOOP_ERROR_TEXT } from "./GenerationLoopNotice"
 import { presentationOf, recoveryOf } from "./ProviderFailure"
 import type {
     ProviderAttemptTiming,
@@ -61,6 +64,19 @@ export type ProviderExecutionChunk =
           readonly text?: string
           readonly reasoning?: string
       }
+    /**
+     * The request was aborted because it kept repeating one unit.
+     *
+     * The only chunk such a stream produces. It is journaled so a restart settles
+     * the incident once, and it carries no user-facing prose: the chat words the
+     * transient error while the model's correction belongs to the next request.
+     */
+    | {
+          readonly kind: "generation_loop"
+          readonly transientId: string
+          readonly payloadRef: string
+          readonly channel: GenerationLoopChannel
+      }
     | {
           readonly kind: "final"
           readonly turnId: string
@@ -107,12 +123,16 @@ export interface ProviderTextPresentationPort {
      * A provisional tool card, drawn for a call before it settled, stays only when
      * `toolRows` names its row: a call that never closed, never became a call, or
      * belongs to a stopped or failed stream has nothing left to show.
+     *
+     * `say` selects the row kind the settled text becomes. A reply settles as its
+     * own prose; a transient error the user must see uses the chat's error row.
      */
     commit(input: {
         readonly transientId: string
         readonly text: string
         readonly reasoning?: string
         readonly toolRows?: readonly number[]
+        readonly say?: "text" | "error"
     }): Promise<void>
 }
 
@@ -145,6 +165,13 @@ export interface ProviderExecutionPort {
     recoverFinal?(
         payloadRef: string,
     ): Promise<{ readonly turnPlan: ProviderTurnPlan; readonly modelInfo?: ClineMessageModelInfo }>
+    /**
+     * Read back a stop this command already journaled.
+     *
+     * The channel is what the kernel needs to word the next round's correction, so
+     * a restart settles the stop without asking the provider that repeated itself.
+     */
+    recoverGenerationLoop?(payloadRef: string): Promise<{ readonly channel: GenerationLoopChannel }>
     recordUsage?(usage: Readonly<Record<string, number>>): void
 }
 
@@ -246,6 +273,8 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
     private async run(command: ProviderStartCommand, controller: AbortController): Promise<void> {
         let finalResult: ProviderTurnOutcome | undefined
         try {
+            // A stop this command already wrote outranks sending its request again.
+            if (await this.recoverGenerationLoop(command)) return
             finalResult = (await this.recoverFinal(command)) ?? (await this.consume(command, controller.signal))
         } catch (error) {
             if (isExecutionAbort(error, controller.signal)) return
@@ -280,6 +309,35 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
         })
     }
 
+    /**
+     * Settle a stop this command already journaled instead of repeating its request.
+     *
+     * The stop is durable before anything else the command reports, so a process
+     * that restarts with the command still pending finds the fact rather than a
+     * turn. Reporting that same fact keeps it once: no request is sent again, no
+     * second incident is journaled, and the kernel continues the original task
+     * from the correction its next round carries.
+     */
+    private async recoverGenerationLoop(command: ProviderStartCommand): Promise<boolean> {
+        const entry = await this.journal.findByOperation(`provider.generation_loop:${command.commandId}`)
+        if (!entry) return false
+        if (entry.kind !== "message" || entry.source !== "provider" || !entry.payloadRef)
+            throw new Error("InvalidProviderGenerationLoopJournalEntry")
+        if (!this.port.recoverGenerationLoop) throw new Error("ProviderGenerationLoopRecoveryUnavailable")
+        const recovered = await this.port.recoverGenerationLoop(entry.payloadRef)
+        await this.events.submit({
+            type: "provider.generation_loop",
+            generation: command.generation,
+            commandId: command.commandId,
+            originRevision: command.originRevision,
+            turnId: entry.causation?.turnId ?? command.turnId ?? `generation_loop:${command.commandId}`,
+            journalWatermark: entry.watermark,
+            incidentId: `generation_loop:${command.commandId}`,
+            channel: recovered.channel,
+        })
+        return true
+    }
+
     private async recoverFinal(command: ProviderStartCommand): Promise<ProviderTurnOutcome | undefined> {
         const entry = await this.journal.findByOperation(`provider.final:${command.commandId}`)
         if (!entry) return undefined
@@ -311,11 +369,14 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
         const usage: UsageAccumulator = {}
         // A stream that neither yields a turn nor throws was abandoned, which only
         // happens when the signal fired, so an unset outcome means cancellation.
+        // A stop settles as itself: it is neither the user's cancel nor a turn.
         let outcome: ProviderRequestOutcome = "cancelled"
         let failure: unknown
+        const terminal: { kind?: "generation_loop" } = {}
         try {
-            const turn = await this.streamTurn(command, signal, usage, record)
+            const turn = await this.streamTurn(command, signal, usage, record, terminal)
             if (turn) outcome = "completed"
+            else if (terminal.kind) outcome = terminal.kind
             return turn
         } catch (error) {
             outcome = isExecutionAbort(error, signal) ? "cancelled" : "failed"
@@ -411,9 +472,12 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
         signal: AbortSignal,
         usage: UsageAccumulator,
         record: ProviderRequestRecord | undefined,
+        /** Set when the runtime, not the user, ended this request. */
+        terminal: { kind?: "generation_loop" },
     ): Promise<ProviderTurnOutcome | undefined> {
         let finalChunk: Extract<ProviderExecutionChunk, { kind: "final" }> | undefined
         let interrupted: Extract<ProviderExecutionChunk, { kind: "interrupted" }> | undefined
+        let generationLoop: Extract<ProviderExecutionChunk, { kind: "generation_loop" }> | undefined
         let transientId: string | undefined
         let retrying = false
         let durableTerminal = false
@@ -426,6 +490,10 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
                 }
                 if (chunk.kind === "interrupted") {
                     interrupted = chunk
+                    continue
+                }
+                if (chunk.kind === "generation_loop") {
+                    generationLoop = chunk
                     continue
                 }
                 // After a stop the service ends the stream without waiting for the
@@ -489,6 +557,34 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
                 if (command.turnId && chunk.turnId !== command.turnId) throw new Error("ProviderTurnIdentityMismatch")
                 finalChunk = chunk
             }
+            if (generationLoop && !signal.aborted) {
+                // Cancellation and rewind outrank the abort: only a request nobody else
+                // ended settles as a loop. The chat shows the transient error in the
+                // error card this task already has, so no failure dialog is opened.
+                const { payloadRef, transientId: loopTransientId, channel } = generationLoop
+                // A request the detector aborted inside its very first chunk never
+                // showed a partial, so nothing registered a transient entry: there is no
+                // row to finalize and the abort is appended as its own fact. `transientId`
+                // is the id of the row this stream actually opened, if it opened one.
+                const appended = await this.persistGenerationLoop(command, payloadRef, transientId)
+                durableTerminal = true
+                terminal.kind = "generation_loop"
+                await this.showGenerationLoopError(
+                    { transientId: loopTransientId, text: GENERATION_LOOP_ERROR_TEXT, say: "error" },
+                    `generation_loop:${command.commandId}`,
+                )
+                await this.events.submit({
+                    type: "provider.generation_loop",
+                    generation: command.generation,
+                    commandId: command.commandId,
+                    originRevision: command.originRevision,
+                    turnId: command.turnId ?? `generation_loop:${command.commandId}`,
+                    journalWatermark: appended.watermark,
+                    incidentId: `generation_loop:${command.commandId}`,
+                    channel,
+                })
+                return undefined
+            }
             if (signal.aborted) {
                 if (!interrupted) throw signal.reason
                 await this.persistInterruption(command, interrupted, transientId)
@@ -546,6 +642,58 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
             if (transientId && !durableTerminal) await this.withdrawTransient(transientId)
             throw error
         }
+    }
+
+    /**
+     * Show the aborted request as the transient error it is, which a refused write must not cost.
+     *
+     * The incident is journaled before this runs, so the task is already continuing:
+     * turning the chat's refusal into the request's failure would replace that
+     * continuation with a provider error the user has to answer and restart. Only
+     * this one write is forgiven — the error card is the turn's last presentation,
+     * and every durability failure still propagates.
+     */
+    private async showGenerationLoopError(
+        error: { readonly transientId: string; readonly text: string; readonly say: "error" },
+        incidentId: string,
+    ): Promise<void> {
+        try {
+            await this.presentation?.commit(error)
+        } catch (failure) {
+            Logger.warn(
+                `Generation loop error could not be shown (${incidentId})`,
+                withDiagnosticSite(failure, "provider.execute"),
+            )
+        }
+    }
+
+    /**
+     * Journal the aborted reply so a restart settles the same incident once.
+     *
+     * The operation id names the command, which is what makes it idempotent: a
+     * process that runs this command again finds the entry instead of appending a
+     * second abort. It uses the reply's own transient row when the stream opened
+     * one, so the error card lands where the reply was shown.
+     */
+    private async persistGenerationLoop(
+        command: ProviderStartCommand,
+        payloadRef: string,
+        streamedTransientId: string | undefined,
+    ): Promise<{ readonly watermark: { readonly seq: number } }> {
+        const journalInput = {
+            operationId: `provider.generation_loop:${command.commandId}`,
+            payloadRef,
+            source: "provider" as const,
+            causation: {
+                commandId: command.commandId,
+                originRevision: command.originRevision,
+                generation: command.generation,
+                ...(command.turnId === undefined ? {} : { turnId: command.turnId }),
+            },
+        }
+        return streamedTransientId
+            ? this.journal.finalizeTransient({ ...journalInput, transientId: streamedTransientId })
+            : this.journal.append(journalInput)
     }
 
     private async withdrawTransient(transientId: string): Promise<void> {

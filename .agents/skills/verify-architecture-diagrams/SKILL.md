@@ -262,6 +262,8 @@ Rule of thumb when reading: an actual defect is repaired at the layer that owns 
 
 Verdicts are `conformant | incomplete | not_applicable | failed | tooling_error`. `conformant` additionally requires delivery coverage: `--scope all`, every required scope executed, and the default Skill-local self-test passed. Focused scopes and `--no-self-test` are diagnostic only. Warning, pending and not-checked produce `incomplete` but do not change the 0/1/2 exit code.
 
+Read the executed-scope count alongside the verdict and finding counts. A full scope count can accompany a failed verdict. For runtime wiring, use the port case in the owning Task plan. Compare its baseline and integrated runs in Task progress under the same verification ID. Check which composition entry ran, which substitutes were replaced, and what the consumer observed with the edge connected and disconnected. Keep any missing integrated run pending and name its owner. See `designing-workstream-diagrams` for the port case and `integrating-across-domains` for the test fixture.
+
 ## 13. Anti-patterns
 
 | Symptom | Correct response |

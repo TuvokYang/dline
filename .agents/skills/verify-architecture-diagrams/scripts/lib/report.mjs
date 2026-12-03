@@ -47,17 +47,20 @@ function appendFindings(lines, entries, severity) {
 
 export function renderTextReport({ findings, summary }) {
     const groups = group(findings)
-    const coverage = summary.coverage ?? {
-        mode: summary.scope === "all" ? "delivery" : "diagnostic",
-        complete: false,
-        missingScopes: [],
-    }
+    const required = summary.coverage?.requiredScopes
+    const executed = new Set(summary.coverage?.executedScopes ?? [])
+    const scopeCount = required?.length
+        ? `${required.filter((scope) => executed.has(scope)).length}/${required.length}`
+        : summary.applicable === false
+          ? "not applicable"
+          : "unavailable"
     const selfTest = summary.evidence?.selfTest ?? { status: "not_run", message: null }
     const lines = [
         `Workstream: ${summary.workstream}`,
         `Scope: ${summary.scope}`,
         `Verdict: ${summary.verdict}`,
-        `Coverage: ${coverage.complete ? "complete delivery evidence" : `${coverage.mode} only; incomplete`}`,
+        `Required scopes executed: ${scopeCount}`,
+        `Findings: ${GROUP_ORDER.map((key) => `${key}=${groups[key].length}`).join(", ")}`,
         `Self-test: ${selfTest.status}${selfTest.message ? ` (${selfTest.message})` : ""}`,
         `Diagrams: ${summary.diagramCount} (task diagrams: ${summary.taskDiagramCount})`,
         `Tasks: ${summary.taskCount} (AST-gated: ${summary.astGatedCount})`,

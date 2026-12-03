@@ -149,6 +149,28 @@ describe("ProviderTextPresenter", () => {
         expect(committed.map((row) => [row.say, row.text, row.partial])).toEqual([["reasoning", "LATE_THOUGHT", false]])
     })
 
+    // A generation loop is a transient error of one request, so the chat shows it
+    // in the error row it already has; the model's own correction belongs to the
+    // next request, never to the screen.
+    it("writes a transient error as the chat's error row and retracts the repeated prose", async () => {
+        const { presenter, rows, committed, removed, published } = createPresenter()
+
+        presenter.showPartial({ transientId: "provider:turn-1", text: "REPEATED", reasoning: "THINK" })
+        await drawn()
+        const [thinking, prose] = [...rows.values()]
+
+        await presenter.commit({ transientId: "provider:turn-1", text: "TRANSIENT ERROR", say: "error" })
+
+        // The repeated prose and its thinking added nothing, so neither survives.
+        expect(removed).toEqual([thinking.ts])
+        expect(committed.map((row) => [row.say, row.text, row.partial, row.ts])).toEqual([
+            ["error", "TRANSIENT ERROR", false, prose.ts],
+        ])
+        expect(published.slice(-1)).toEqual([
+            expect.objectContaining({ ts: prose.ts, say: "error", text: "TRANSIENT ERROR", partial: false }),
+        ])
+    })
+
     // Encrypted-only reasoning has no text to show, yet the chat must still read
     // it as thinking; the contentless row is withdrawn once the turn settles.
     it("opens a contentless reasoning row for empty reasoning and withdraws it on commit", async () => {

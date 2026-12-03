@@ -24,6 +24,7 @@ import { EmptyRequest } from "@shared/proto/dline/common"
 import { ApiFormat, apiFormatFromJSON, type ModelCapabilities, type ModelPricing } from "@shared/proto/dline/models/metadata"
 import { ApiProfile, ApiProfilesResponse, ImageGenerationSource } from "@shared/proto/dline/profile"
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
+import { AntigravityExecutionMode } from "@shared/proto/dline/provider/antigravity"
 import { BedrockProviderConfig } from "@shared/proto/dline/provider/bedrock"
 import { OpenAiProviderConfig } from "@shared/proto/dline/provider/openai"
 import { SapAiCoreProviderConfig } from "@shared/proto/dline/provider/sapaicore"
@@ -600,7 +601,11 @@ function normalizeApiProfileWithMigration(profile: unknown): { profile: ApiProfi
         }
     }
 
-    const normalizedUses = normalizeApiProfileUses(normalized.usedFor)
+    const normalizedUses =
+        normalized.provider === "antigravity" &&
+        normalized.antigravity?.executionMode === AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT
+            ? ["subagents"]
+            : normalizeApiProfileUses(normalized.usedFor)
     if (JSON.stringify(normalizedUses) !== JSON.stringify(normalized.usedFor)) {
         normalized.usedFor = normalizedUses
         migrated = true

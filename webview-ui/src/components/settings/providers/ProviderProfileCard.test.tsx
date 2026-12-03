@@ -1,9 +1,10 @@
 import { ApiFormat, ServerTool, type ThinkingConfig } from "@shared/proto/dline/models/metadata"
 import { ApiProfile, type ImageGenerationProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
+import { AntigravityExecutionMode, AntigravityProviderConfig } from "@shared/proto/dline/provider/antigravity"
 import { BaseProviderConfig, type ReasoningConfig } from "@shared/proto/dline/provider/common"
 import { OpenAiProviderConfig } from "@shared/proto/dline/provider/openai"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import ProviderProfileCard from "./ProviderProfileCard"
 
@@ -905,5 +906,82 @@ describe("ProviderProfileCard", () => {
 
         expect(screen.getByText("ACT")).toBeInTheDocument()
         expect(screen.queryByText("Image")).not.toBeInTheDocument()
+    })
+
+    it("locks Antigravity Mode B profile usage toggles to Subagents only", () => {
+        const profile = {
+            ...buildProfile(),
+            provider: "antigravity",
+            modelId: "gemini-2.5-pro",
+            usedFor: ["subagents"],
+            antigravity: AntigravityProviderConfig.create({
+                executionMode: AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT,
+            }),
+        }
+        render(
+            <ProviderProfileCard
+                currentMode="act"
+                editMode={false}
+                imageGenerationEnabled={false}
+                isExpanded={true}
+                onDelete={vi.fn()}
+                onToggleExpand={vi.fn()}
+                onUpdate={vi.fn()}
+                profile={profile}
+                providerOptions={providerOptions}
+            />,
+        )
+
+        const actBox = screen.getByRole("checkbox", { name: "Act" }) as HTMLInputElement
+        const planBox = screen.getByRole("checkbox", { name: "Plan" }) as HTMLInputElement
+        const subagentsBox = screen.getByRole("checkbox", { name: "Subagents" }) as HTMLInputElement
+
+        expect(actBox.disabled).toBe(true)
+        expect(actBox.checked).toBe(false)
+        expect(planBox.disabled).toBe(true)
+        expect(planBox.checked).toBe(false)
+        expect(subagentsBox.disabled).toBe(true)
+        expect(subagentsBox.checked).toBe(true)
+    })
+
+    it("renders only the Subagents usage badge in Mode B even when in-memory usedFor contains act/plan", () => {
+        const profile = {
+            ...buildProfile(),
+            provider: "antigravity",
+            modelId: "gemini-2.5-pro",
+            usedFor: ["act", "plan", "subagents"],
+            antigravity: AntigravityProviderConfig.create({
+                executionMode: AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT,
+            }),
+        }
+        render(
+            <ProviderProfileCard
+                currentMode="act"
+                editMode={false}
+                imageGenerationEnabled={false}
+                isExpanded={true}
+                onDelete={vi.fn()}
+                onToggleExpand={vi.fn()}
+                onUpdate={vi.fn()}
+                profile={profile}
+                providerOptions={providerOptions}
+            />,
+        )
+
+        const summaryTail = within(screen.getByTestId("profile-summary-tail"))
+        expect(summaryTail.getByText("SUB")).toBeInTheDocument()
+        expect(summaryTail.queryByText("ACT")).not.toBeInTheDocument()
+        expect(summaryTail.queryByText("PLAN")).not.toBeInTheDocument()
+
+        const actBox = screen.getByRole("checkbox", { name: "Act" }) as HTMLInputElement
+        const planBox = screen.getByRole("checkbox", { name: "Plan" }) as HTMLInputElement
+        const subagentsBox = screen.getByRole("checkbox", { name: "Subagents" }) as HTMLInputElement
+
+        expect(actBox.disabled).toBe(true)
+        expect(actBox.checked).toBe(false)
+        expect(planBox.disabled).toBe(true)
+        expect(planBox.checked).toBe(false)
+        expect(subagentsBox.disabled).toBe(true)
+        expect(subagentsBox.checked).toBe(true)
     })
 })

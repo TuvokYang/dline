@@ -1,5 +1,6 @@
 import fs from "node:fs/promises"
 import { releaseTaskMetricsBeforeDeletion } from "@core/metrics/MetricsDeletionGuard"
+import { evictAntigravityAcpProcessesUnder } from "@integrations/antigravity-acp"
 import { OrchestratorController } from "@/core/orchestrator/OrchestratorController"
 import { getDlineCheckpointsDir } from "@/core/storage/disk"
 import { closeInstanceStoragesUnder } from "@/core/storage/instance"
@@ -145,6 +146,7 @@ export class TaskDeletionOrchestrator {
                 }
             }
             await closeInstanceStoragesUnder(taskPaths.taskDirPath)
+            await evictAntigravityAcpProcessesUnder(taskPaths.taskDirPath)
             await this.removeTaskDirectory(taskPaths.taskDirPath)
 
             // Phase 5b: Release file ownership in the global checkpoint registry.

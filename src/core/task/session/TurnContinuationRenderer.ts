@@ -34,6 +34,11 @@ export class TurnContinuationRenderer implements ComposeContinuationPort {
     constructor(private readonly options: TurnContinuationRendererOptions) {}
 
     render(input: TurnContinuationInput): string | undefined {
+        // A stopped generation says only what was stopped and that the task goes on.
+        // It is not a diagnosis of a toolless answer, so it never reads the previous
+        // response and never restates the tool-use rules.
+        if (input.reason === "generation_loop")
+            return formatResponse.generationLoopWarning({ channel: input.loopChannel ?? "text" })
         if (input.reason !== "no_tools_used") return undefined
         const usesNativeToolCalls = this.options.usesNativeToolCalls()
         const reminder = formatResponse.noToolsUsed(usesNativeToolCalls)

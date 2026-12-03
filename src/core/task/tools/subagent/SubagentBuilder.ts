@@ -15,11 +15,71 @@ export type SubagentCapabilityConfig = Pick<AgentConfig, "rules" | "skills" | "w
 
 type SubagentProfileSource = "configured" | "parent_fallback"
 
-interface SubagentProfileSelection {
+export interface SubagentProfileSelection {
     readonly profile: ApiProfile | undefined
     readonly profileName: string | undefined
     readonly profileId: string | undefined
     readonly source: SubagentProfileSource
+}
+
+function resolveProfileSelectionFromProfiles(
+    profiles: ReturnType<typeof readApiProfiles>,
+    configuredProfile: string | null | undefined,
+    parentProfileReference: string | undefined,
+    parentProfileName: string | undefined,
+    requireExplicitProfile = false,
+): SubagentProfileSelection {
+    const parentResolution = resolveProfileReference(profiles, parentProfileReference)
+    const parentProfile =
+        parentResolution.status === "resolved" && parentResolution.profile.enabled ? parentResolution.profile : undefined
+    const parentFallback: SubagentProfileSelection = {
+        profile: parentProfile,
+        profileName: parentProfile?.name ?? parentProfileName,
+        profileId: parentProfile?.id,
+        source: "parent_fallback",
+    }
+    const profileName = configuredProfile?.trim()
+    if (!profileName) {
+        // Image generation must never inherit parent credentials: without an explicit
+        // binding the subagent has no authorized image source, so fail closed.
+        if (requireExplicitProfile) {
+            throw new Error("Subagents configured with generate_image require an explicit API Profile.")
+        }
+        return parentFallback
+    }
+
+    const resolution = resolveProfileReference(profiles, profileName)
+    if (resolution.status !== "resolved") {
+        if (requireExplicitProfile) {
+            throw new Error(`Subagent image Profile '${profileName}' is unavailable or not enabled for subagents.`)
+        }
+        return parentFallback
+    }
+    const profile = resolution.profile
+    if (!profile.enabled || !profile.usedFor.includes("subagents")) {
+        if (requireExplicitProfile) {
+            throw new Error(`Subagent image Profile '${profileName}' is unavailable or not enabled for subagents.`)
+        }
+        return parentFallback
+    }
+
+    return { profile, profileName: profile.name, profileId: profile.id, source: "configured" }
+}
+
+/**
+ * Pure shared profile resolver used by both SubagentBuilder and createSubagentRunner so
+ * Dline's native subagent runner and Mode B delegated ACP runner select identical Profiles.
+ */
+export function resolveSubagentProfileSelection(baseConfig: TaskConfig, agentConfig?: AgentConfig): SubagentProfileSelection {
+    const apiConfiguration = baseConfig.services.stateManager.getApiConfigurationForTask(baseConfig.taskId)
+    const profiles = readApiProfiles()
+    return resolveProfileSelectionFromProfiles(
+        profiles,
+        agentConfig?.profile,
+        apiConfiguration.actModeProfileId ?? apiConfiguration.actModeProfile,
+        apiConfiguration.actModeProfile,
+        agentConfig?.tools?.includes(DlineDefaultTool.GENERATE_IMAGE) === true,
+    )
 }
 
 export const SUBAGENT_DEFAULT_ALLOWED_TOOLS = DEFAULT_SUBAGENT_ALLOWED_TOOLS
@@ -60,14 +120,7 @@ export class SubagentBuilder {
         )
 
         const apiConfiguration = this.baseConfig.services.stateManager.getApiConfigurationForTask(this.baseConfig.taskId)
-        const profiles = readApiProfiles()
-        const profileSelection = this.resolveProfile(
-            profiles,
-            this.agentConfig.profile,
-            apiConfiguration.actModeProfileId ?? apiConfiguration.actModeProfile,
-            apiConfiguration.actModeProfile,
-            this.agentConfig.tools?.includes(DlineDefaultTool.GENERATE_IMAGE) === true,
-        )
+        const profileSelection = resolveSubagentProfileSelection(this.baseConfig, this.agentConfig)
         this.profileName = profileSelection.profileName
         this.profileId = profileSelection.profileId
         const effectiveApiConfiguration = {
@@ -140,62 +193,6 @@ export class SubagentBuilder {
      * @param parentProfileName Parent display name retained for the existing invalid-profile error path.
      * @param requireExplicitProfile Whether the subagent exposes generate_image and must bind its own Profile.
      * @returns Selected Profile snapshot and whether it is an explicit child binding or parent fallback.
-     */
-    private resolveProfile(
-        profiles: ReturnType<typeof readApiProfiles>,
-        configuredProfile: string | null | undefined,
-        parentProfileReference: string | undefined,
-        parentProfileName: string | undefined,
-        requireExplicitProfile = false,
-    ): SubagentProfileSelection {
-        const parentResolution = resolveProfileReference(profiles, parentProfileReference)
-        const parentProfile =
-            parentResolution.status === "resolved" && parentResolution.profile.enabled ? parentResolution.profile : undefined
-        const parentFallback: SubagentProfileSelection = {
-            profile: parentProfile,
-            profileName: parentProfile?.name ?? parentProfileName,
-            profileId: parentProfile?.id,
-            source: "parent_fallback",
-        }
-        const profileName = configuredProfile?.trim()
-        if (!profileName) {
-            // Image generation must never inherit parent credentials: without an explicit
-            // binding the subagent has no authorized image source, so fail closed.
-            if (requireExplicitProfile) {
-                throw new Error("Subagents configured with generate_image require an explicit API Profile.")
-            }
-            return parentFallback
-        }
-
-        const resolution = resolveProfileReference(profiles, profileName)
-        if (resolution.status !== "resolved") {
-            if (requireExplicitProfile) {
-                throw new Error(`Subagent image Profile '${profileName}' is unavailable or not enabled for subagents.`)
-            }
-            return parentFallback
-        }
-        const profile = resolution.profile
-        if (!profile.enabled || !profile.usedFor.includes("subagents")) {
-            if (requireExplicitProfile) {
-                throw new Error(`Subagent image Profile '${profileName}' is unavailable or not enabled for subagents.`)
-            }
-            return parentFallback
-        }
-
-        return { profile, profileName: profile.name, profileId: profile.id, source: "configured" }
-    }
-
-    /**
-     * Resolve allowed subagent tools from config and defaults.
-     *
-     * Delegates to the shared policy so the enforced allowlist, the capability
-     * catalogue, and the selection UI cannot drift apart.
-     *
-     * @param configuredTools Optional YAML configured tools.
-     * @param builtInDefault Whether this run uses the built-in default profile.
-     * @param explicitlyNarrowed Whether the author wrote a list that policy
-     *   rejected entirely, which must not be widened back to the default set.
-     * @returns De-duplicated tool allowlist with the subagent tool policy applied.
      */
     private resolveAllowedTools(
         configuredTools: DlineDefaultTool[] | undefined,

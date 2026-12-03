@@ -1,3 +1,4 @@
+import { visibleStoppedReplyAt } from "../executors/compose/GenerationLoopRestore"
 import { reconcilePreparedRound } from "../executors/compose/PreparedRoundRecovery"
 import { settleRetainedQueueDeliveries } from "../executors/compose/RetainedQueueSettlement"
 import {
@@ -257,6 +258,11 @@ function createRuntimeQueueSettlement(
 export async function openTaskShell(options: OpenTaskShellOptions): Promise<OpenTaskShellResult> {
     const persistence = options.persistence ?? (await openTaskPersistence(options.taskId))
     const durable = await loadSnapshot(persistence, options.taskId, options.diagnostics)
+    // A stop commits before its kernel event, so a crash in between leaves the conversation
+    // showing a stop the snapshot never recorded. The snapshot may also hold an earlier stop,
+    // so the newest visible one is read on every reopen and hydrate keeps the later position.
+    // Only this restore path pays for the projection; an ordinary round never enters it.
+    const journaledLoopStop = durable?.state ? await visibleStoppedReplyAt(persistence.ports.journal) : undefined
     const queueSettlements =
         durable?.state && !options.deferRestoredCommands
             ? await inspectQueueSettlements(durable.state, persistence, options.diagnostics)
@@ -268,6 +274,7 @@ export async function openTaskShell(options: OpenTaskShellOptions): Promise<Open
         openReason: options.openReason,
         unavailablePayloads: await unavailablePayloads(persistence.payloads, durable?.state),
         queueSettlements,
+        lastGenerationLoopAt: journaledLoopStop,
         unanchoredInteractionIds: unanchoredInteractions(durable?.state, options.readAnchorRows?.()),
     })
 

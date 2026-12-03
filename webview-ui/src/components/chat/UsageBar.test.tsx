@@ -315,4 +315,26 @@ describe("UsageBar", () => {
         )
         await waitFor(() => expect(summary).toHaveTextContent("5h: 60%"))
     })
+
+    it("renders on narrow sidebars (RECENT) without max-[420px]:hidden and suppresses stale mismatched profile usage on switch", () => {
+        mockedContext.value = {
+            mode: "act",
+            apiConfiguration: { actModeProfileId: "profile-a" },
+            accountUsage: usage([{ ...codexFiveHour, used: 20, limit: 100 }]),
+        }
+
+        const view = render(<UsageBar />)
+        const button = screen.getByRole("button", { name: "Provider usage" })
+        expect(button).toHaveTextContent("5h: 80%")
+        expect(button.className).not.toContain("max-[420px]:hidden")
+
+        // Immediately suppress stale usage if activeProfileId changed before the state stream clears accountUsage
+        mockedContext.value = {
+            mode: "act",
+            apiConfiguration: { actModeProfileId: "profile-b" },
+            accountUsage: usage([{ ...codexFiveHour, used: 20, limit: 100 }]),
+        }
+        view.rerender(<UsageBar />)
+        expect(view.container).toBeEmptyDOMElement()
+    })
 })

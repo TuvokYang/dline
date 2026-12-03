@@ -1,3 +1,4 @@
+import { workspaceAccountUsageService } from "@core/account-usage/WorkspaceAccountUsageService"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { Logger } from "@shared/services/Logger"
 import type { Controller } from "@/core/controller"
@@ -47,6 +48,12 @@ export class ProfileChangeCoordinator {
 
         const changes = this.buildChanges(oldProfiles, nextProfiles)
         this.#revision += 1
+
+        for (const change of changes.values()) {
+            if (!change.nextProfile || change.nextProfile.enabled === false || changesHandlerConfiguration(change)) {
+                workspaceAccountUsageService.invalidateProfile(change.id)
+            }
+        }
 
         await Promise.all(this.getControllers().map((controller) => this.publishToController(controller, changes)))
     }

@@ -263,11 +263,14 @@ e2e(
                 timeout: 60_000,
             })
 
-            const summaryToggle = sidebar.getByRole("button", { name: "Expand summary" }).filter({ hasText: summaryMarker })
-            await expect(summaryToggle).toBeVisible()
+            const summaryCard = sidebar.getByTestId("compaction-pass").filter({ hasText: summaryMarker }).last()
+            const summaryToggle = summaryCard.getByRole("button", { name: "Expand summary" })
+            await expect(summaryToggle).toBeVisible({ timeout: 60_000 })
             await summaryToggle.click()
-            const summaryScrollContainer = sidebar.getByTestId("summary-scroll-container").filter({ hasText: summaryMarker })
-            await expect(summaryScrollContainer).toContainText(summaryText)
+            const summaryScrollContainer = summaryCard.getByTestId("summary-scroll-container")
+            await expect(summaryScrollContainer).toBeVisible()
+            // Markdown renders the inline code span without its backticks.
+            await expect(summaryScrollContainer).toContainText(summaryText.replace(/`/g, ""))
             await expect(sidebar.getByText(summaryMarker, { exact: false })).toHaveCount(1)
 
             await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(3)

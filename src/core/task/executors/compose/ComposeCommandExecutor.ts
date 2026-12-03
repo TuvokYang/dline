@@ -2,6 +2,7 @@ import { Logger } from "@shared/services/Logger"
 import type {
     Command,
     ComposeRoundCommand,
+    GenerationLoopChannel,
     InputQueueDeliveryReservation,
     QueuedInputResponse,
     QueueJournalReceipt,
@@ -35,6 +36,8 @@ export interface ComposeRoundInput {
      * is being asked again, or the same answer simply repeats.
      */
     readonly continuation?: TurnContinuationReason
+    /** Which channel repeated, when the continuation corrects a stopped generation. */
+    readonly continuationChannel?: GenerationLoopChannel
     readonly signal: AbortSignal
     readonly composeCommandId?: string
     /** Returns the plan from this exact accepted Runtime transition, after durability. */
@@ -129,6 +132,7 @@ export class ComposeCommandExecutor implements CommandExecutor, HaltParticipant 
             ...(command.respondedQueue === undefined ? {} : { respondedQueue: command.respondedQueue }),
             ...(command.toolTerminals === undefined ? {} : { toolTerminals: command.toolTerminals }),
             ...(command.continuation === undefined ? {} : { continuation: command.continuation }),
+            ...(command.continuationChannel === undefined ? {} : { continuationChannel: command.continuationChannel }),
             signal: controller.signal,
             composeCommandId: command.commandId,
             freezeMaterial: async () => {

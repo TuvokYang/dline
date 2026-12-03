@@ -257,7 +257,9 @@ export class TaskProviderRequestReporter implements ProviderRequestReport.Provid
         tokens: SettledUsageTokens,
     ): void {
         const usage = settlement.usage
-        if (settlement.outcome !== "completed" || !usage) return
+        // A stopped generation was still charged for what the provider generated, so
+        // its usage is reported as it happened rather than dropped with the reply.
+        if ((settlement.outcome !== "completed" && settlement.outcome !== "generation_loop") || !usage) return
         try {
             const model = api.getModel()
             const thoughtsTokens = usageWasReported(usage, "thoughtsUsageReported", "thoughtsTokenCount")
@@ -425,9 +427,14 @@ export function resolveCompactTriggerTokens(contextWindow: number, settings: Com
 /**
  * A request the user stopped or that never produced a turn is recorded with the
  * reason it ended, which is also what stops the chat row reading as still running.
+ *
+ * A stopped generation names its own reason: nothing failed, and the user did not
+ * cancel, so the row says what actually ended it. A completed request carries no
+ * reason, which is what settles the row as an ordinary answer.
  */
 function cancelReasonFor(outcome: ProviderRequestReport.ProviderRequestOutcome): UiApiReqCancelReason | undefined {
     if (outcome === "cancelled") return "user_cancelled"
+    if (outcome === "generation_loop") return "generation_loop"
     return outcome === "failed" ? "streaming_failed" : undefined
 }
 

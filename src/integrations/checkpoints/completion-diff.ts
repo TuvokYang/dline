@@ -2,7 +2,7 @@ import { type CheckpointReferenceSet, readCheckpointReferenceSet } from "@shared
 import type { UiMessage } from "@shared/ExtensionMessage"
 
 /** Return true when a persisted row represents a completed task boundary. */
-function isCompletionMessage(message: UiMessage): boolean {
+export function isCompletionMessage(message: UiMessage): boolean {
     return message.say === "completion_result" || message.ask === "completion_result"
 }
 

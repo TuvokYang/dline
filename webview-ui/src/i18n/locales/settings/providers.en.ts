@@ -197,4 +197,20 @@ export const en = {
     "settings.ui.claudeIdentity.enable": "Send Claude Code billing header",
     "settings.ui.claudeIdentity.help":
         "Adds the Claude Code billing attribution block to each request. Anthropic uses several signals to attribute a request, so this alone does not guarantee your subscription quota applies. Leave it off unless you know you need it.",
+    "settings.ui.antigravity.executionMode": "Execution Mode",
+    "settings.ui.antigravity.modeProvider": "Mode A: Standard Provider (Plan / Act / Subagents)",
+    "settings.ui.antigravity.modeProviderHelp":
+        "Uses Antigravity via ACP for reasoning and text responses while Dline executes tools through XML.",
+    "settings.ui.antigravity.modeDelegatedSubagent": "Mode B: Delegated Subagent (Subagents only)",
+    "settings.ui.antigravity.modeDelegatedSubagentHelp":
+        "Delegates subagent execution and tools to Antigravity CLI. Tool permissions are bridged to Dline Auto-Approval rules; background and parallel runs fail closed.",
+    "settings.ui.antigravity.delegatedUsageLocked":
+        "Delegated Subagent profiles are restricted to Subagents and cannot be assigned to Plan or Act.",
+    "settings.ui.antigravity.refreshModels": "Refresh models",
+    "settings.ui.antigravity.binaryPath": "Custom agy binary path",
+    "settings.ui.antigravity.binaryPathPlaceholder": "Auto-detect agy (PATH, ~/.gemini/bin, default paths)",
+    "settings.ui.antigravity.agentName": "Agent name override (--agent)",
+    "settings.ui.antigravity.agentNamePlaceholder": "Default Antigravity agent",
+    "settings.ui.antigravity.enableSandbox": "Enable CLI sandbox (--sandbox)",
+    "settings.ui.antigravity.disableTelemetry": "Disable CLI telemetry (--disable-telemetry)",
 } as const

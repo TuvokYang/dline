@@ -1354,6 +1354,105 @@ describe("SubagentStatusRow", () => {
         })
     })
 
+    it.each([
+        ["batch default", [{ index: 1 }], 1_200, ["Timeout 20m"]],
+        [
+            "a per-item override beside an inherited sibling",
+            [{ index: 1 }, { index: 2, timeoutSeconds: 90 }],
+            600,
+            ["Timeout 10m", "Timeout 90s"],
+        ],
+    ])("shows the applied deadline for %s, independent of elapsed time", (_label, itemTimeouts, batchTimeout, expected) => {
+        const items = itemTimeouts.map((item) => ({
+            ...item,
+            jobId: `job-${item.index}`,
+            prompt: "review",
+            status: "running",
+            toolCalls: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            totalCost: 0,
+            currency: "USD",
+            contextTokens: 0,
+            contextWindow: 0,
+            contextUsagePercentage: 0,
+        }))
+        // One run has been going for an hour and the other has just started: the
+        // deadline is the applied limit, not the time already spent against it.
+        taskActivities.push({
+            activityId: "job-1",
+            taskId: "task-1",
+            kind: "subagent",
+            executionMode: "foreground",
+            status: "running",
+            cancellable: false,
+            createdAt: 1_000,
+            updatedAt: 3_601_000,
+            title: "reviewer",
+            events: [],
+        })
+        const msg = makeMsg({
+            say: "subagent",
+            text: JSON.stringify({ status: "running", timeoutSeconds: batchTimeout, items }),
+        })
+
+        render(<SubagentStatusRow isLast={true} message={msg} />)
+
+        const cards = screen.getAllByTestId("subagent-item")
+        expect(cards.map((card) => within(card).getByTestId("subagent-runtime-timeout").textContent)).toEqual(expected)
+    })
+
+    it("keeps the applied deadline from the payload before the activity exists", () => {
+        // The approval row renders before any run is created, so the deadline has
+        // to come from the resolved plan rather than from the activity record.
+        const msg = makeMsg({
+            ask: "use_subagents",
+            type: "ask",
+            say: undefined,
+            text: JSON.stringify({
+                kind: "batch",
+                prompts: ["review"],
+                items: [{ index: 1, task: "review", context: "ctx", timeoutSeconds: 45 }],
+            }),
+        })
+
+        render(<SubagentStatusRow isLast={true} message={msg} />)
+
+        expect(within(screen.getByTestId("subagent-item")).getByTestId("subagent-runtime-timeout")).toHaveTextContent(
+            "Timeout 45s",
+        )
+    })
+
+    it("issues no deadline label when the run was given none", () => {
+        const msg = makeMsg({
+            say: "subagent",
+            text: JSON.stringify({
+                status: "completed",
+                timeoutSeconds: 0,
+                items: [
+                    {
+                        index: 1,
+                        prompt: "review",
+                        status: "completed",
+                        timeoutSeconds: 0,
+                        toolCalls: 0,
+                        inputTokens: 0,
+                        outputTokens: 0,
+                        totalCost: 0,
+                        currency: "USD",
+                        contextTokens: 0,
+                        contextWindow: 0,
+                        contextUsagePercentage: 0,
+                    },
+                ],
+            }),
+        })
+
+        render(<SubagentStatusRow isLast={true} message={msg} />)
+
+        expect(within(screen.getByTestId("subagent-item")).queryByTestId("subagent-runtime-timeout")).not.toBeInTheDocument()
+    })
+
     it("bounds expanded subagent output inside the individual item", () => {
         const msg = makeMsg({
             say: "subagent",

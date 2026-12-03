@@ -162,14 +162,14 @@ describe("VscodeTerminalPool", () => {
         })
     })
 
-    it("keeps one warm terminal by default and still runs three commands at once", async () => {
+    it("keeps three warm terminals by default and still runs three commands at once", async () => {
         const runtime = new FakeTerminalPoolRuntime()
         const pool = new VscodeTerminalPool(runtime)
         pools.push(pool)
         const target = preparation()
 
         await pool.ensureWarm(target)
-        assert.equal(runtime.created.length, 1)
+        assert.equal(runtime.created.length, 3)
 
         const leases = await Promise.all([
             pool.acquire(target, target.cwd, "reusable"),

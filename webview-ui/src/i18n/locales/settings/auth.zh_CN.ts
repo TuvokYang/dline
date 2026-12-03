@@ -65,4 +65,12 @@ export const zhCN = {
         `无法完成 Claude 登录。请检查回调 URL 或授权码后重试。${diagnostic ? ` ${diagnostic}` : ""}`,
     "settings.ui.auth.claudeSignOutError": ({ diagnostic }) =>
         `无法退出此 Claude 配置的登录。请重试。${diagnostic ? ` ${diagnostic}` : ""}`,
+    "settings.ui.auth.antigravitySection": "Antigravity CLI 身份验证",
+    "settings.ui.auth.antigravityCliMissing": "未检测到 Antigravity CLI",
+    "settings.ui.auth.antigravityCliVersionTooOld": "需要升级 CLI（>= 1.5.5）",
+    "settings.ui.auth.antigravityKeyringLocked": "系统钥匙串已锁定或不可用",
+    "settings.ui.auth.antigravityError": "CLI 检查失败",
+    "settings.ui.auth.antigravityRefresh": "刷新状态",
+    "settings.ui.auth.antigravityZeroTokenNote":
+        "身份验证完全委托给本地 Antigravity CLI（agy）。Dline 不会读取或存储 Google OAuth 令牌。",
 } satisfies UiResource<typeof en>

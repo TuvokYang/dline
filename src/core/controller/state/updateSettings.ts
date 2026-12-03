@@ -610,6 +610,10 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         if (!isUiLanguageOnly) await controller.configureGlobalComponents()
         const configureMs = Math.round(performance.now() - configureStartedAt)
 
+        if (didChangeProfile || request.mode !== undefined) {
+            controller.restartAccountUsagePolling?.()
+        }
+
         // A running Task holds a frozen prompt. Settings that the freshness
         // projection represents must re-evaluate it here, or the next request
         // keeps advertising the tool set captured before this commit.

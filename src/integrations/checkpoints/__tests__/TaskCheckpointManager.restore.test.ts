@@ -721,6 +721,101 @@ describe("TaskCheckpointManager restore isolation", () => {
         expect(harness.restoreChatRuntime).not.toHaveBeenCalled()
     })
 
+    describe("files-only restore through the canonical transaction", () => {
+        it("restores files and pauses without rewinding or truncating the conversation", async () => {
+            const canonicalRestore = vi.fn<CanonicalCheckpointPort["restore"]>(async () => ({
+                kind: "restored",
+                diagnostics: [],
+            }))
+            const harness = createHarness(
+                [
+                    {
+                        ts: 42,
+                        type: "say",
+                        say: "checkpoint_created",
+                        conversationHistoryIndex: 0,
+                        lastCheckpointHash: ["hash-1"],
+                    },
+                    { ts: 43, type: "say", say: "text" },
+                ],
+                undefined,
+                2,
+                { rewindTo: vi.fn() },
+                { capture: vi.fn(), restore: canonicalRestore },
+            )
+
+            const update = await harness.manager.restoreCheckpoint(42, "workspace")
+
+            // Files come back through the same transaction the chat restores use.
+            expect(canonicalRestore).toHaveBeenCalledOnce()
+            expect(canonicalRestore).toHaveBeenCalledWith(
+                expect.objectContaining({ messageTs: 42, mode: "workspace_only", restoreWorkspace: expect.any(Function) }),
+            )
+            // A files-only restore carries nothing of the chat: no row to return to,
+            // no input to replace and no journal position to rewind to.
+            const request = canonicalRestore.mock.calls[0][0] as Record<string, unknown>
+            expect(request).not.toHaveProperty("row")
+            expect(request).not.toHaveProperty("pendingInput")
+            expect(request).not.toHaveProperty("journalTarget")
+            // The conversation is left exactly where it was.
+            expect(harness.truncateUiHistory).not.toHaveBeenCalled()
+            expect(harness.truncateApiHistory).not.toHaveBeenCalled()
+            expect(harness.truncateContextHistory).not.toHaveBeenCalled()
+            expect(harness.clearTransientClineMessages).not.toHaveBeenCalled()
+            // The saved pause only becomes resumable when the session reopens from it,
+            // and that reopen must not carry edited input that would auto-continue.
+            expect(harness.restoreChatRuntime).toHaveBeenCalledOnce()
+            expect(harness.restoreChatRuntime).toHaveBeenCalledWith({ apiIndex: 2 })
+            expect(harness.postStateToWebview).toHaveBeenCalledOnce()
+            expect(update.checkpointManagerErrorMessage).toBeUndefined()
+        })
+
+        it("reports a failed files-only restore without producing a successful state", async () => {
+            const canonicalRestore = vi.fn(async () => ({
+                kind: "rejected" as const,
+                diagnostics: [{ code: "workspace_restore_failed", message: "Failed to restore checkpoint: reset failed" }],
+            }))
+            const harness = createHarness(
+                [{ ts: 42, type: "say", say: "checkpoint_created", lastCheckpointHash: ["hash-1"] }],
+                undefined,
+                2,
+                { rewindTo: vi.fn() },
+                { capture: vi.fn(), restore: canonicalRestore },
+            )
+
+            const update = await harness.manager.restoreCheckpoint(42, "workspace")
+
+            expect(update.checkpointManagerErrorMessage).toBe("Failed to restore checkpoint: reset failed")
+            // A refused restore leaves nothing half-done: no reopen, no truncation,
+            // and none of the chat state a successful restore would clear.
+            expect(harness.restoreChatRuntime).not.toHaveBeenCalled()
+            expect(harness.truncateUiHistory).not.toHaveBeenCalled()
+            expect(harness.truncateApiHistory).not.toHaveBeenCalled()
+            expect(harness.truncateContextHistory).not.toHaveBeenCalled()
+            expect(harness.persistTaskHistory).not.toHaveBeenCalled()
+            expect(harness.postStateToWebview).not.toHaveBeenCalled()
+            expect(harness.taskState.consecutiveMistakeCount).toBe(3)
+        })
+
+        it("restores files through the canonical transaction without a chat boundary", async () => {
+            const canonicalRestore = vi.fn(async () => ({ kind: "restored" as const, diagnostics: [] }))
+            // A row that records no conversation position still restores its files.
+            const harness = createHarness(
+                [{ ts: 42, type: "say", say: "checkpoint_created", lastCheckpointHash: ["hash-1"] }],
+                undefined,
+                2,
+                { rewindTo: vi.fn() },
+                { capture: vi.fn(), restore: canonicalRestore },
+            )
+
+            const update = await harness.manager.restoreCheckpoint(42, "workspace")
+
+            expect(update.checkpointManagerErrorMessage).toBeUndefined()
+            expect(canonicalRestore).toHaveBeenCalledWith(expect.objectContaining({ mode: "workspace_only" }))
+            expect(harness.restoreChatRuntime).toHaveBeenCalledOnce()
+        })
+    })
+
     it("continues an edited chat restore exactly once through the typed runtime", async () => {
         const harness = createHarness([
             { ts: 42, type: "say", say: "text", conversationHistoryIndex: 0 },

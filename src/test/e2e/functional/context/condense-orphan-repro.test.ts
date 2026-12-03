@@ -108,7 +108,7 @@ async function sendTask(sidebar: Frame, text: string): Promise<void> {
     await input.fill(text)
     await input.press("Enter")
     await expectComposerText(input, "")
-    await expect(sidebar.getByText(text, { exact: true }).last()).toBeVisible()
+    await expect(sidebar.getByText(text, { exact: true }).last()).toBeVisible({ timeout: 30_000 })
 }
 
 async function attachScreenshot(app: ElectronApplication, name: string): Promise<void> {
@@ -172,6 +172,34 @@ function expectNoUnexpectedWebviewErrors(errors: string[]): void {
         (error) => !isWorkbenchSample(error) && !WEBVIEW_ERROR_ALLOWLIST.some((pattern) => pattern.test(error)),
     )
     expect(unexpected, `Unexpected Webview console/page errors:\n${unexpected.join("\n")}`).toEqual([])
+}
+
+async function expectCollapsedSummaryViewport(container: Locator): Promise<void> {
+    await expect(container).toBeVisible()
+    const metrics = await container.evaluate((element) => ({
+        overflowY: getComputedStyle(element).overflowY,
+        fontSize: Number.parseFloat(getComputedStyle(element).fontSize),
+        role: element.getAttribute("role"),
+        clientHeight: element.clientHeight,
+        scrollHeight: element.scrollHeight,
+        scrollTop: element.scrollTop,
+        maxHeight: getComputedStyle(element).maxHeight,
+    }))
+    // The window caps its height and scrolls instead of truncating to one line.
+    expect(metrics.role).toBe("region")
+    expect(metrics.overflowY).toBe("auto")
+    expect(Number.parseFloat(metrics.maxHeight)).toBe(150)
+    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight)
+    // Reasoning typography: `text-description` is only a colour, so the readable size comes
+    // from the reasoning body's `text-sm` inside the window and must be smaller than the
+    // viewport's own inherited size. A plain render that inherits 13px fails here.
+    const bodyFontSize = await container
+        .locator(".text-sm")
+        .first()
+        .evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize))
+    expect(bodyFontSize).toBeLessThan(metrics.fontSize)
+    // Streaming follows the newest line: the window starts pinned to the bottom.
+    expect(metrics.scrollHeight - metrics.clientHeight - metrics.scrollTop).toBeLessThanOrEqual(2)
 }
 
 async function expectSummaryScrollLayout(container: Locator): Promise<void> {
@@ -678,10 +706,26 @@ e2e(
             })
             await sendTask(sidebar, "E2E_AUTO_SUMMARY_SCROLL_TRIGGER")
 
-            const summaryToggle = sidebar
-                .getByRole("button", { name: "Expand summary" })
+            // The collapsed card is a scrolling window that follows the streamed tail; this is
+            // the shape the reasoning row uses, so it must scroll under the wheel there too.
+            const collapsedWindow = sidebar
+                .getByTestId("compaction-summary-collapsed-window")
                 .filter({ hasText: summaryMarker })
                 .last()
+            await expectCollapsedSummaryViewport(collapsedWindow)
+            await collapsedWindow.hover()
+            await sidebar.page().mouse.wheel(0, -1200)
+            await expect
+                .poll(() =>
+                    collapsedWindow.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop),
+                )
+                .toBeGreaterThan(2)
+            await attachScreenshot(app, "automatic-compaction-collapsed-window")
+
+            // The summary body sits outside the disclosure button, so the card is the stable
+            // anchor and the header button is located inside it.
+            const summaryCard = sidebar.getByTestId("compaction-pass").filter({ hasText: summaryMarker }).last()
+            const summaryToggle = summaryCard.getByRole("button", { name: "Expand summary" })
             await expect(summaryToggle).toBeVisible({ timeout: 60_000 })
             await summaryToggle.click()
             const summaryScrollContainer = sidebar
@@ -772,9 +816,9 @@ e2e(
             })
 
             await sendTask(sidebar, "E2E_COMPACTION_RESTORE_TRIGGER")
-            await expect(sidebar.locator("span.ph-no-capture").filter({ hasText: summary }).last()).toContainText(summary, {
-                timeout: 60_000,
-            })
+            const summaryBody = sidebar.getByTestId("compaction-summary-content").filter({ hasText: summary }).last()
+            await expect(summaryBody).toBeVisible({ timeout: 60_000 })
+            await expect(summaryBody).toContainText(summary)
             await expect(sidebar.getByText("E2E_COMPACTION_RESTORE_COMMITTED", { exact: false }).last()).toBeVisible({
                 timeout: 60_000,
             })

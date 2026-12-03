@@ -1,7 +1,3 @@
-import { createHash } from "node:crypto"
-import { readdir, readFile } from "node:fs/promises"
-import { join } from "node:path"
-import { getDlineDataDir } from "@/core/storage/disk"
 import { telemetryService } from "@/services/telemetry"
 import type { TelemetryProviderRegistration } from "@/services/telemetry/providers/capabilities"
 import { adaptLegacyTelemetryProvider } from "@/services/telemetry/providers/LegacyTelemetryProviderAdapter"
@@ -11,7 +7,9 @@ import type { TelemetryService } from "@/services/telemetry/TelemetryService"
 import { fetch } from "@/shared/net"
 import type { OpenTelemetryClientValidConfig } from "@/shared/services/config/otel-config"
 import { Logger } from "@/shared/services/Logger"
-import { readJsonWithBackup, writeJsonAtomic } from "@/shared/storage/atomic-file"
+import { isHttpProtocol, replayLocalJournal, signalEndpoint } from "./RemoteOtelJournalReplay"
+
+export { organizationMayReceive } from "./RemoteOtelJournalReplay"
 
 export const REMOTE_CONFIG_OTEL_PROVIDER_ID = "OpenTelemetryRemoteConfiguredProvider"
 
@@ -19,7 +17,10 @@ const PROBE_TIMEOUT_MS = 3_000
 const HEALTHY_PROBE_INTERVAL_MS = 15_000
 const INITIAL_BACKOFF_MS = 5_000
 const MAX_BACKOFF_MS = 5 * 60_000
-const MAX_REPLAY_RECORDS = 32
+const REPLAY_TIMEOUT_MS = 5_000
+const REPLAY_INTERVAL_MS = 5_000
+const REPLAY_INITIAL_BACKOFF_MS = 5_000
+const REPLAY_MAX_BACKOFF_MS = 5 * 60_000
 
 type TelemetryProviderPort = Pick<TelemetryService, "addProvider" | "removeProvider" | "isEnabled">
 type TelemetryProviderSource = TelemetryProviderPort | (() => TelemetryProviderPort)
@@ -34,16 +35,31 @@ export interface RemoteOtelProviderReconcilerOptions {
     readonly healthyProbeIntervalMs?: number
     readonly initialBackoffMs?: number
     readonly maxBackoffMs?: number
+    readonly replayTimeoutMs?: number
+    readonly replayIntervalMs?: number
+    readonly replayInitialBackoffMs?: number
+    readonly replayMaxBackoffMs?: number
 }
 
-/** Supervises the optional organization collector without joining it to product work. */
+/**
+ * Supervises the optional organization collector without joining it to product work.
+ *
+ * The live route and the local journal replay are two independent lives: a probe
+ * decides whether the organization collector is reachable and attaches the route,
+ * while replay drains the local journal on its own timer. A failing or hanging
+ * replay therefore never gates, detaches or slows a healthy live route.
+ */
 export class RemoteOtelProviderReconciler {
     private generation = 0
     private timer: ReturnType<typeof setTimeout> | undefined
     private inFlight: Promise<void> | undefined
     private abort: AbortController | undefined
+    private replayTimer: ReturnType<typeof setTimeout> | undefined
+    private replayInFlight: Promise<void> | undefined
+    private replayAbort: AbortController | undefined
     private config: OpenTelemetryClientValidConfig | undefined
     private backoffMs: number
+    private replayBackoffMs: number
     private routeAttached = false
     private readonly probe: RemoteOtelProbe
     private readonly replay: RemoteOtelReplay
@@ -51,6 +67,10 @@ export class RemoteOtelProviderReconciler {
     private readonly healthyProbeIntervalMs: number
     private readonly initialBackoffMs: number
     private readonly maxBackoffMs: number
+    private readonly replayTimeoutMs: number
+    private readonly replayIntervalMs: number
+    private readonly replayInitialBackoffMs: number
+    private readonly replayMaxBackoffMs: number
 
     constructor(
         private readonly telemetrySource: TelemetryProviderSource,
@@ -64,12 +84,18 @@ export class RemoteOtelProviderReconciler {
         this.initialBackoffMs = options.initialBackoffMs ?? INITIAL_BACKOFF_MS
         this.backoffMs = this.initialBackoffMs
         this.maxBackoffMs = options.maxBackoffMs ?? MAX_BACKOFF_MS
+        this.replayTimeoutMs = options.replayTimeoutMs ?? REPLAY_TIMEOUT_MS
+        this.replayIntervalMs = options.replayIntervalMs ?? REPLAY_INTERVAL_MS
+        this.replayInitialBackoffMs = options.replayInitialBackoffMs ?? REPLAY_INITIAL_BACKOFF_MS
+        this.replayBackoffMs = this.replayInitialBackoffMs
+        this.replayMaxBackoffMs = options.replayMaxBackoffMs ?? REPLAY_MAX_BACKOFF_MS
     }
 
     reconcile(config: OpenTelemetryClientValidConfig | undefined): void {
         this.stopCurrentRoute()
         this.config = config
         this.backoffMs = this.initialBackoffMs
+        this.replayBackoffMs = this.replayInitialBackoffMs
         const generation = ++this.generation
         if (!config || !this.telemetry().isEnabled()) return
         this.schedule(0, generation)
@@ -111,19 +137,12 @@ export class RemoteOtelProviderReconciler {
             try {
                 await this.probe(config, abort.signal)
                 if (generation !== this.generation || abort.signal.aborted || !this.telemetry().isEnabled()) return
-                await this.replay(config, abort.signal)
-                if (generation !== this.generation || abort.signal.aborted || !this.telemetry().isEnabled()) return
-                if (!this.routeAttached) {
-                    const registration = await this.createProvider(config)
-                    if (!registration || generation !== this.generation || !this.telemetry().isEnabled()) {
-                        await registration?.base.dispose().catch(() => undefined)
-                        return
-                    }
-                    this.telemetry().addProvider(registration)
-                    this.routeAttached = true
-                }
+                // The route is attached before any replay: history never gates live delivery.
+                if (!this.routeAttached) await this.attachRoute(config, generation)
+                if (generation !== this.generation || abort.signal.aborted) return
                 this.backoffMs = this.initialBackoffMs
                 this.schedule(this.healthyProbeIntervalMs, generation)
+                this.ensureReplay(generation)
             } catch (error) {
                 if (generation !== this.generation) return
                 this.detachRoute()
@@ -140,12 +159,87 @@ export class RemoteOtelProviderReconciler {
         return this.inFlight
     }
 
+    /**
+     * Builds and registers the live route. A construction failure is a probe
+     * failure: the half-built provider is disposed and the caller backs off.
+     */
+    private async attachRoute(config: OpenTelemetryClientValidConfig, generation: number): Promise<void> {
+        const registration = await this.createProvider(config)
+        if (!registration || generation !== this.generation || !this.telemetry().isEnabled()) {
+            await registration?.base.dispose().catch(() => undefined)
+            return
+        }
+        this.telemetry().addProvider(registration)
+        this.routeAttached = true
+    }
+
+    /**
+     * Starts replay at once if it is idle. A scheduled or in-flight cycle keeps its
+     * own cadence, so a healthy probe never restarts or stacks replay work.
+     */
+    private ensureReplay(generation: number): void {
+        if (this.replayTimer || this.replayInFlight) return
+        void this.runReplay(generation)
+    }
+
+    private scheduleReplay(delayMs: number, generation: number): void {
+        if (this.replayTimer) clearTimeout(this.replayTimer)
+        this.replayTimer = setTimeout(() => {
+            this.replayTimer = undefined
+            void this.runReplay(generation)
+        }, delayMs)
+        this.replayTimer.unref?.()
+    }
+
+    private runReplay(generation: number): Promise<void> {
+        if (this.replayInFlight) return this.replayInFlight
+        const config = this.config
+        if (!config || generation !== this.generation) return Promise.resolve()
+        if (!this.telemetry().isEnabled() || !this.routeAttached) return Promise.resolve()
+        const abort = new AbortController()
+        this.replayAbort = abort
+        const timeout = setTimeout(() => abort.abort(), this.replayTimeoutMs)
+        timeout.unref?.()
+        this.replayInFlight = (async () => {
+            try {
+                await this.replay(config, abort.signal)
+                if (generation !== this.generation) return
+                this.replayBackoffMs = this.replayInitialBackoffMs
+                this.scheduleReplay(this.replayIntervalMs, generation)
+            } catch (error) {
+                // A replay failure backs off replay only: the live route stays attached.
+                if (generation !== this.generation || this.replayAbort !== abort) return
+                Logger.warn("[RemoteConfig] OTEL journal replay failed; retrying with backoff", error)
+                const delay = this.replayBackoffMs
+                this.replayBackoffMs = Math.min(this.replayBackoffMs * 2, this.replayMaxBackoffMs)
+                this.scheduleReplay(delay, generation)
+            } finally {
+                clearTimeout(timeout)
+                if (this.replayAbort === abort) this.replayAbort = undefined
+                this.replayInFlight = undefined
+            }
+        })()
+        return this.replayInFlight
+    }
+
+    private stopReplay(): void {
+        if (this.replayTimer) clearTimeout(this.replayTimer)
+        this.replayTimer = undefined
+        const abort = this.replayAbort
+        // Clearing the identity first makes an aborted cycle exit without rescheduling.
+        this.replayAbort = undefined
+        abort?.abort()
+    }
+
     private stopCurrentRoute(): void {
         if (this.timer) clearTimeout(this.timer)
         this.timer = undefined
         this.abort?.abort()
         this.abort = undefined
-        this.detachRoute()
+        this.stopReplay()
+        // Only an attached route is removed, so a reconcile without one leaves the
+        // transport untouched instead of emitting a spurious removal.
+        if (this.routeAttached) this.detachRoute()
     }
 
     private detachRoute(): void {
@@ -191,110 +285,6 @@ async function probeRemoteCollector(config: OpenTelemetryClientValidConfig, sign
     })
     await response.body?.cancel().catch(() => undefined)
     if (response.status >= 500) throw new Error(`Collector probe failed with HTTP ${response.status}`)
-}
-
-async function replayLocalJournal(config: OpenTelemetryClientValidConfig, signal: AbortSignal): Promise<void> {
-    if (!isHttpProtocol(config)) return
-    const directory = join(getDlineDataDir(), "telemetry", "sessions")
-    let files: string[]
-    try {
-        files = (await readdir(directory)).filter((file) => /^(usage|metrics|traces)-.+\.jsonl$/.test(file)).sort()
-    } catch {
-        return
-    }
-    const cursorPath = join(getDlineDataDir(), "telemetry", "remote-replay-state.json")
-    const cursorRead = await readJsonWithBackup(cursorPath, parseReplayCursor).catch(() => ({ status: "missing" }) as const)
-    const cursor: Record<string, number> =
-        cursorRead.status === "primary" || cursorRead.status === "backup" ? { ...cursorRead.value } : {}
-    // A line of another channel is passed over, never sent: its cursor still advances.
-    const pending: Array<{ cursorKey: string; next: number; endpoint: string; payload: string | undefined }> = []
-    for (const file of files) {
-        const kind = file.startsWith("metrics-") ? "metrics" : file.startsWith("traces-") ? "traces" : "usage"
-        const endpoint = signalEndpoint(config, kind)
-        if (!endpoint) continue
-        const cursorKey = `${endpointFingerprint(endpoint)}:${file}`
-        const lines = (await readFile(join(directory, file), "utf8")).split("\n").filter(Boolean)
-        const start = Math.min(cursor[cursorKey] ?? 0, lines.length)
-        for (let index = start; index < lines.length && pending.length < MAX_REPLAY_RECORDS; index++) {
-            const payload = organizationMayReceive(lines[index]) ? lines[index] : undefined
-            pending.push({ cursorKey, next: index + 1, endpoint, payload })
-        }
-        if (pending.length >= MAX_REPLAY_RECORDS) break
-    }
-    for (const record of pending) {
-        if (record.payload !== undefined) {
-            const response = await fetch(record.endpoint, {
-                method: "POST",
-                headers: { "content-type": "application/json", ...(config.otlpHeaders ?? {}) },
-                body: record.payload,
-                signal,
-            })
-            await response.body?.cancel().catch(() => undefined)
-            if (!response.ok) throw new Error(`Collector replay failed with HTTP ${response.status}`)
-        }
-        cursor[record.cursorKey] = record.next
-    }
-    if (pending.length > 0) await writeJsonAtomic(cursorPath, cursor)
-}
-
-/**
- * The organization collector is registered for the usage channel only, yet the
- * journal's usage file also holds error and runtime records, and its metrics
- * and traces files hold runtime signals. A journal line is replayed only when
- * every record in it names a channel the registration covers.
- */
-const ORGANIZATION_REPLAY_CHANNELS: ReadonlySet<string> = new Set(["usage"])
-
-export function organizationMayReceive(payload: string): boolean {
-    let parsed: unknown
-    try {
-        parsed = JSON.parse(payload)
-    } catch {
-        return false
-    }
-    const channels = new Set<string>()
-    collectChannels(parsed, channels)
-    return channels.size > 0 && [...channels].every((channel) => ORGANIZATION_REPLAY_CHANNELS.has(channel))
-}
-
-function collectChannels(value: unknown, into: Set<string>): void {
-    if (Array.isArray(value)) {
-        for (const entry of value) collectChannels(entry, into)
-        return
-    }
-    if (!value || typeof value !== "object") return
-    const record = value as Record<string, unknown>
-    if (record.key === "dline.channel") {
-        const channel = (record.value as { stringValue?: unknown } | undefined)?.stringValue
-        // A channel attribute that is not a string cannot be checked, so the line is not replayed.
-        into.add(typeof channel === "string" ? channel : "")
-    }
-    for (const entry of Object.values(record)) collectChannels(entry, into)
-}
-
-function parseReplayCursor(value: unknown): Record<string, number> {
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("Invalid OTEL replay cursor")
-    return Object.fromEntries(
-        Object.entries(value).filter(
-            (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isInteger(entry[1]) && entry[1] >= 0,
-        ),
-    )
-}
-
-function endpointFingerprint(endpoint: string): string {
-    return createHash("sha256").update(endpoint).digest("hex")
-}
-
-function isHttpProtocol(config: OpenTelemetryClientValidConfig): boolean {
-    return (config.otlpProtocol ?? "grpc").startsWith("http/")
-}
-
-function signalEndpoint(config: OpenTelemetryClientValidConfig, kind: "usage" | "metrics" | "traces"): string | undefined {
-    const explicit = kind === "metrics" ? config.otlpMetricsEndpoint : kind === "traces" ? undefined : config.otlpLogsEndpoint
-    const base = explicit ?? config.otlpEndpoint
-    if (!base) return undefined
-    const suffix = kind === "metrics" ? "/v1/metrics" : kind === "traces" ? "/v1/traces" : "/v1/logs"
-    return base.endsWith(suffix) ? base : `${base.replace(/\/$/, "")}${suffix}`
 }
 
 export const remoteOtelProviderReconciler = new RemoteOtelProviderReconciler(() => telemetryService)

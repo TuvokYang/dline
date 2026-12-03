@@ -37,6 +37,7 @@ export const rowsZhCN = {
     "chatRows.shellIntegration.enableBackground": "启用后台终端（推荐）",
     "chatRows.summary.collapse": "收起摘要",
     "chatRows.summary.expand": "展开摘要",
+    "chatRows.summary.content": "摘要内容",
     "chatRows.compaction.preparingRefit": "正在准备需重新适配的累计摘要：",
     "chatRows.compaction.preparing": "正在准备上下文安全的摘要：",
     "chatRows.compaction.waitingRefit": "正在等待模型重新适配摘要：",

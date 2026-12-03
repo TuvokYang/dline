@@ -1,5 +1,7 @@
 import type { ApiHandler } from "@core/api"
+import { ContextTransitionEngine, type TransitionDraftCarrier } from "@core/controller/context-transition/ContextTransitionEngine"
 import { ContextTransitionLease } from "@core/controller/context-transition/ContextTransitionLease"
+import { ModeTransitionPolicy } from "@core/controller/context-transition/policies/ModeTransitionPolicy"
 import type { ChatContent } from "@shared/ChatContent"
 import type { Mode } from "@shared/storage/types"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -447,5 +449,47 @@ describe("ModeSwitchCoordinator", () => {
         expect(harness.fail).toHaveBeenCalledWith("operation-1", "Mode switch reset.")
         expect(harness.release).toHaveBeenCalledWith("operation-1")
         expect(harness.coordinator.getSnapshot()).toEqual({ phase: "idle" })
+    })
+
+    /** Populate modeTransition metadata on both same-profile and cross-profile operations. */
+    it("populates modeTransition on same-profile and cross-profile operations for commit and draftCarrier", async () => {
+        const deliver = vi.fn<TransitionDraftCarrier["deliver"]>(async () => "empty")
+        const hold = vi.fn<TransitionDraftCarrier["hold"]>(async () => "none")
+        const adapterWith = (profiles: ModeProfileResolver, tokens: number) => {
+            const engine = new ContextTransitionEngine({
+                lease: new ContextTransitionLease(),
+                compaction: harness.compaction,
+                postState: harness.postState,
+                createId: () => "operation-meta",
+                draftCarrier: { hold, deliver },
+            })
+            const policy = new ModeTransitionPolicy({
+                profiles,
+                pressure: { read: vi.fn(async () => tokens) },
+                commit: harness.commit,
+                getTaskId: () => "task-1",
+            })
+            return new ModeSwitchCoordinator({ engine, policy })
+        }
+
+        const sameProfileCoordinator = adapterWith(
+            {
+                getSource: () => ({ ...SOURCE, profile: "shared" }),
+                resolve: (mode) => ({ ...SOURCE, mode, profile: "shared", executionApi: TARGET_API }),
+            },
+            0,
+        )
+        await sameProfileCoordinator.request({ taskId: "task-1", targetMode: "act" })
+        expect(harness.commitMode).toHaveBeenLastCalledWith(
+            expect.objectContaining({ modeTransition: { from: "plan", to: "act" } }),
+        )
+        expect(deliver).toHaveBeenLastCalledWith(expect.objectContaining({ modeTransition: { from: "plan", to: "act" } }))
+
+        const crossProfileCoordinator = adapterWith(harness.profiles, 117_499)
+        await crossProfileCoordinator.request({ taskId: "task-1", targetMode: "act" })
+        expect(harness.commitMode).toHaveBeenLastCalledWith(
+            expect.objectContaining({ modeTransition: { from: "plan", to: "act" } }),
+        )
+        expect(deliver).toHaveBeenLastCalledWith(expect.objectContaining({ modeTransition: { from: "plan", to: "act" } }))
     })
 })

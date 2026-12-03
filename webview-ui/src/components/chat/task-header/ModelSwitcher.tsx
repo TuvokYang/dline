@@ -1,4 +1,3 @@
-import { ProfileCapabilityIcons } from "@components/settings/providers/ProfileCapabilityIcons"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { CheckIcon, SettingsIcon } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -8,13 +7,13 @@ import { updateSetting } from "@/components/settings/utils/settingsHandlers"
 import { Switch } from "@/components/ui/switch"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
-import { getCurrencySymbol } from "@/utils/currency"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip"
-import { thinkingEffortLabel } from "../input/runtime-presentation"
 import type { TransitionDraftComposer, TransitionDraftContent } from "../mode-switch/transitionDraft"
 import { ProfileSwitchDialog } from "../profile-switch/ProfileSwitchDialog"
 import { useProfileSwitch } from "../profile-switch/useProfileSwitch"
+import { ModelProfileTooltip, modelProfileFactsText } from "./ModelProfileTooltip"
 import { resolveProfileDisplayState } from "./profileDisplayState"
+import { useModelProfileFacts } from "./useModelProfileFacts"
 
 interface ModelSwitcherProps {
     onOpenSettings: () => void
@@ -26,6 +25,81 @@ interface ModelSwitcherProps {
 
 /** Tab labels and their mode mapping */
 type ModeTab = "act" | "plan"
+
+interface ProfileMenuRowProps {
+    profile: ApiProfile
+    selected: boolean
+    hovered: boolean
+    onSelect: (profileId: string) => void
+    onHover: (profileId: string | null) => void
+}
+
+/**
+ * One selectable entry in the Profile list.
+ *
+ * A row's native `title` can only hold plain text, but the facts behind it come
+ * from the same hook the toolbar tooltip uses. Resolving them per row keeps a
+ * provider-owned capability declaration reading identically in both surfaces
+ * instead of the list silently falling back to the Profile's inline metadata.
+ */
+function ProfileMenuRow({ profile, selected, hovered, onSelect, onHover }: ProfileMenuRowProps) {
+    const { t } = useUiTranslation()
+    const name = profile.name || `${profile.provider}:${profile.modelId}` || t("chatInput.profile.unnamed")
+    const facts = useModelProfileFacts(profile, name)
+
+    return (
+        <div
+            aria-selected={selected}
+            className="flex items-center px-3 py-2 cursor-pointer transition-colors"
+            onClick={() => onSelect(profile.id)}
+            onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") onSelect(profile.id)
+            }}
+            onMouseEnter={() => onHover(profile.id)}
+            onMouseLeave={() => onHover(null)}
+            role="option"
+            style={{
+                background: selected
+                    ? "var(--vscode-list-activeSelectionBackground)"
+                    : hovered
+                      ? "var(--vscode-list-hoverBackground)"
+                      : "transparent",
+                transition: "background 0.1s ease",
+            }}
+            tabIndex={0}
+            title={modelProfileFactsText(facts, t)}>
+            {/* Check circle */}
+            <div
+                className="shrink-0 mr-2 flex items-center justify-center rounded-full"
+                style={{
+                    width: 16,
+                    height: 16,
+                    border: selected
+                        ? "1px solid var(--vscode-button-background)"
+                        : "1px solid var(--vscode-descriptionForeground)",
+                    background: selected ? "var(--vscode-button-background)" : "transparent",
+                }}>
+                {selected && <CheckIcon color="var(--vscode-button-foreground)" size={10} />}
+            </div>
+            <div className="flex-1 min-w-0">
+                <span className="text-xs truncate block" style={{ color: "var(--vscode-foreground)" }} title={name}>
+                    {name}
+                </span>
+                <span className="text-[10px] block" style={{ color: "var(--vscode-descriptionForeground)" }}>
+                    {profile.usedFor.length > 0
+                        ? profile.usedFor
+                              .map((usage) => {
+                                  if (usage === "act" || usage === "plan") return t(`chatInput.mode.${usage}`)
+                                  if (usage === "subagents" || usage === "image") return t(`chatInput.profile.usage.${usage}`)
+                                  return usage
+                              })
+                              .join(", ")
+                        : t("chatInput.profile.allModes")}
+                </span>
+            </div>
+        </div>
+    )
+}
 
 /**
  * Bottom-bar model display. Click opens popover with profile list +
@@ -107,22 +181,11 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
     const currentProfile = displayState.kind === "selected" ? displayState.profile : undefined
     const displayLine = displayState.text
 
-    // Build detailed tooltip from the explicit Profile state and model metadata.
-    const tooltipLines: string[] = [displayLine]
-    if ("detail" in displayState && displayState.detail) tooltipLines.push(displayState.detail)
-    const info = currentProfile?.modelInfo
-    if (info) {
-        if (info.capabilities?.contextWindow)
-            tooltipLines.push(t("chatInput.profile.context", { tokens: info.capabilities.contextWindow.toLocaleString() }))
-        if (info.pricing?.strategy?.flat) {
-            const prices = info.pricing.strategy.flat.prices
-            const symbol = info.pricing.currency?.trim() ? getCurrencySymbol(info.pricing.currency) : ""
-            const input = prices?.inputPrice === undefined ? "—" : `${symbol}${prices.inputPrice}`
-            const output = prices?.outputPrice === undefined ? "—" : `${symbol}${prices.outputPrice}`
-            tooltipLines.push(t("chatInput.profile.prices", { input, output }))
-        }
-    }
-    const tooltip = tooltipLines.join("\n")
+    // Identity, provider and declared limits of the bound Profile, resolved from
+    // the same effective metadata the request will use. A state that is not a
+    // resolved selection (loading, missing, create) reports no Profile facts.
+    const tooltipFacts = useModelProfileFacts(currentProfile, displayLine)
+    const detailLine = "detail" in displayState && displayState.detail ? displayState.detail : undefined
 
     // Handle profile selection
     const handleCreateProfile = () => {
@@ -208,9 +271,9 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
             <Tooltip>
                 {!open && (
                     <TooltipContent side="top">
-                        <div className="flex flex-col gap-1">
-                            <span className="whitespace-pre-line">{tooltip}</span>
-                            <ProfileCapabilityIcons capabilities={info?.capabilities} className="items-start" showLabels />
+                        <div className="flex min-w-0 flex-col gap-1">
+                            {detailLine && <span className="break-words whitespace-pre-line">{detailLine}</span>}
+                            <ModelProfileTooltip facts={tooltipFacts} />
                         </div>
                     </TooltipContent>
                 )}
@@ -329,107 +392,16 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
                                     </div>
                                 )
                             ) : (
-                                visibleProfiles.map((profile) => {
-                                    const name =
-                                        profile.name || `${profile.provider}:${profile.modelId}` || t("chatInput.profile.unnamed")
-                                    const selected = isSelected(profile)
-                                    const isHovered = hoveredId === profile.id
-
-                                    // Build capability tooltip from modelInfo
-                                    const capLines: string[] = [name]
-                                    const mi = profile.modelInfo
-                                    if (mi) {
-                                        if (mi.capabilities?.contextWindow)
-                                            capLines.push(
-                                                t("chatInput.profile.context", {
-                                                    tokens: mi.capabilities.contextWindow.toLocaleString(),
-                                                }),
-                                            )
-                                        if (mi.pricing?.strategy?.flat) {
-                                            const prices = mi.pricing.strategy.flat.prices
-                                            const symbol = mi.pricing.currency?.trim()
-                                                ? getCurrencySymbol(mi.pricing.currency)
-                                                : ""
-                                            const input = prices?.inputPrice === undefined ? "—" : `${symbol}${prices.inputPrice}`
-                                            const output =
-                                                prices?.outputPrice === undefined ? "—" : `${symbol}${prices.outputPrice}`
-                                            capLines.push(t("chatInput.profile.prices", { input, output }))
-                                        }
-                                        if (mi.capabilities?.supportsReasoning)
-                                            capLines.push(
-                                                t("chatInput.profile.reasoning", {
-                                                    levels:
-                                                        mi.capabilities?.thinking?.effortLevels
-                                                            ?.map((effort) => thinkingEffortLabel(effort, t))
-                                                            .join(", ") || t("chatInput.common.yes"),
-                                                }),
-                                            )
-                                        if (mi.capabilities?.supportsImages) capLines.push(t("chatInput.profile.images"))
-                                        if (mi.capabilities?.supportsPromptCache) capLines.push(t("chatInput.profile.cache"))
-                                    }
-                                    const capTooltip = capLines.join("\n")
-
-                                    return (
-                                        <div
-                                            aria-selected={selected}
-                                            className="flex items-center px-3 py-2 cursor-pointer transition-colors"
-                                            key={profile.id}
-                                            onClick={() => handleSelect(profile.id)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === "Enter" || e.key === " ") handleSelect(profile.id)
-                                            }}
-                                            onMouseEnter={() => setHoveredId(profile.id)}
-                                            onMouseLeave={() => setHoveredId(null)}
-                                            role="option"
-                                            style={{
-                                                background: selected
-                                                    ? "var(--vscode-list-activeSelectionBackground)"
-                                                    : isHovered
-                                                      ? "var(--vscode-list-hoverBackground)"
-                                                      : "transparent",
-                                                transition: "background 0.1s ease",
-                                            }}
-                                            tabIndex={0}
-                                            title={capTooltip}>
-                                            {/* Check circle */}
-                                            <div
-                                                className="shrink-0 mr-2 flex items-center justify-center rounded-full"
-                                                style={{
-                                                    width: 16,
-                                                    height: 16,
-                                                    border: selected
-                                                        ? "1px solid var(--vscode-button-background)"
-                                                        : "1px solid var(--vscode-descriptionForeground)",
-                                                    background: selected ? "var(--vscode-button-background)" : "transparent",
-                                                }}>
-                                                {selected && <CheckIcon color="var(--vscode-button-foreground)" size={10} />}
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <span
-                                                    className="text-xs truncate block"
-                                                    style={{ color: "var(--vscode-foreground)" }}
-                                                    title={name}>
-                                                    {name}
-                                                </span>
-                                                <span
-                                                    className="text-[10px] block"
-                                                    style={{ color: "var(--vscode-descriptionForeground)" }}>
-                                                    {profile.usedFor.length > 0
-                                                        ? profile.usedFor
-                                                              .map((usage) => {
-                                                                  if (usage === "act" || usage === "plan")
-                                                                      return t(`chatInput.mode.${usage}`)
-                                                                  if (usage === "subagents" || usage === "image")
-                                                                      return t(`chatInput.profile.usage.${usage}`)
-                                                                  return usage
-                                                              })
-                                                              .join(", ")
-                                                        : t("chatInput.profile.allModes")}
-                                                </span>
-                                            </div>
-                                        </div>
-                                    )
-                                })
+                                visibleProfiles.map((profile) => (
+                                    <ProfileMenuRow
+                                        hovered={hoveredId === profile.id}
+                                        key={profile.id}
+                                        onHover={setHoveredId}
+                                        onSelect={handleSelect}
+                                        profile={profile}
+                                        selected={isSelected(profile)}
+                                    />
+                                ))
                             )}
                         </div>
                     </div>,

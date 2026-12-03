@@ -83,6 +83,11 @@ export const activityEn = {
     "chatRows.subagent.runtime.model": "Model",
     "chatRows.subagent.runtime.api": "API",
     "chatRows.subagent.runtime.thinking": "Thinking",
+    // The deadline applied to the run, kept short because it sits beside the
+    // other runtime facts on one line.
+    "chatRows.subagent.runtime.timeoutMinutes": ({ minutes }: { minutes: string }) => `Timeout ${minutes}m`,
+    "chatRows.subagent.runtime.timeoutSeconds": ({ seconds }: { seconds: string }) => `Timeout ${seconds}s`,
+    "chatRows.subagent.runtime.timeoutAria": ({ duration }: { duration: string }) => `Applied subagent timeout: ${duration}`,
     "chatRows.subagent.runtime.thinkingEnabled": "enabled",
     "chatRows.subagent.runtime.thinkingDisabled": "disabled",
     "chatRows.subagent.runtime.value": ({ label, value }: { label: string; value: string }) => `${label}: ${value}`,

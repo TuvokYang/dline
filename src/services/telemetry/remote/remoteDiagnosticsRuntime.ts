@@ -18,6 +18,13 @@ import {
 import { IssueDiagnosticsOverlay } from "./diagnostics/IssueDiagnosticsOverlay"
 import { purgeIssueDiagnosticCapture } from "./diagnostics/purgeIssueDiagnosticCapture"
 import { ProductionSignalChannels } from "./productionSignalChannels"
+import {
+    ChannelFlights,
+    collectChannelFailures,
+    SignalChannelError,
+    type SignalChannelFailure,
+    settleChannels,
+} from "./scheduling/channelFlights"
 import { DlineOtelHttpClient } from "./transport/DlineOtelHttpClient"
 
 /** Records gathered in memory are written to the shared outbox this often. */
@@ -66,7 +73,13 @@ interface RunningDiagnostics {
     buffer: DiagnosticRecord[]
     /** Records the full buffer could not take since the last flush, reported as dropped. */
     bufferDropped: number
-    delivering: Promise<void> | undefined
+    /**
+     * One run per channel and operation, apart from the flights the signal
+     * channels keep for their own queues: a Logs send that hangs, or a channel
+     * that throws while it is being started, cannot hold the next round of a
+     * sibling channel, and a flush of one channel never inherits a delivery.
+     */
+    readonly flights: ChannelFlights
     /** Set once withdrawn consent has removed the waiting records and the token. */
     withdrawn: boolean
 }
@@ -134,7 +147,7 @@ export function startRemoteDiagnostics(options: RemoteDiagnosticsRuntimeOptions)
         abort: new AbortController(),
         buffer: [],
         bufferDropped: 0,
-        delivering: undefined,
+        flights: new ChannelFlights(),
         withdrawn: false,
     }
     running = state
@@ -145,11 +158,7 @@ export function startRemoteDiagnostics(options: RemoteDiagnosticsRuntimeOptions)
             name: "dline-remote-diagnostics",
             isEnabled: options.allowed,
             getSettings: options.hostSettings,
-            forceFlush: async () => {
-                await flush(state)
-                await state.signals.flush()
-                await state.overlay.flush()
-            },
+            forceFlush: () => flushRound(state),
             dispose: async () => undefined,
         },
         sink: { kind: "remote", origin: "user", channels: ["error", "runtime"] },
@@ -186,16 +195,9 @@ export function startRemoteDiagnostics(options: RemoteDiagnosticsRuntimeOptions)
         timer.unref?.()
         state.timers.push(timer)
     }
-    every(DIAGNOSTICS_FLUSH_INTERVAL_MS, async () => {
-        await flush(state)
-        await state.signals.flush()
-        await state.overlay.flush()
-    })
+    every(DIAGNOSTICS_FLUSH_INTERVAL_MS, () => flushRound(state))
     every(METRICS_EXPORT_INTERVAL_MS, () => state.signals.exportMetrics())
-    every(DIAGNOSTICS_DELIVERY_INTERVAL_MS, async () => {
-        await deliver(state)
-        await state.overlay.deliver()
-    })
+    every(DIAGNOSTICS_DELIVERY_INTERVAL_MS, () => deliverRound(state))
     void state.overlay.refresh().catch((error: unknown) => options.log?.(`[RemoteDiagnostics] ${describe(error)}`))
 }
 
@@ -227,18 +229,39 @@ export async function purgeIssueDiagnosticsOverlay(
     await purgeIssueDiagnosticCapture(resolveOtelStorageLayout(dataDir), reason)
 }
 
-/** Stop the timers and write what was gathered; bounded, safe to call twice. */
+/**
+ * Stop the timers, write what was gathered and wait only for the rounds this
+ * host already started; safe to call twice.
+ *
+ * The abort comes first, so nothing new begins and every send in flight settles
+ * as cancelled instead of by a service that may never answer. Each boundary is
+ * then drained on its own: a channel that fails to write or to drain is reported
+ * as that channel's failure and never turns the stop into a false success or
+ * keeps a sibling from being written.
+ */
 export async function stopRemoteDiagnostics(): Promise<void> {
     const state = running
     if (!state) return
     running = undefined
     for (const timer of state.timers) clearInterval(timer)
     state.abort.abort()
-    await state.overlay.stop()
-    await flush(state).catch(() => undefined)
-    await state.signals.flush().catch(() => undefined)
+    const failures: SignalChannelFailure[] = []
+    failures.push(...(await collectChannelFailures([{ channel: "overlay", work: () => state.overlay.stop() }])))
     // The open window is closed into the outbox, so the next start sends it.
-    await state.signals.exportMetrics().catch(() => undefined)
+    failures.push(
+        ...(await collectChannelFailures([
+            { channel: "logs", work: () => flush(state) },
+            { channel: "traces", work: () => state.signals.flush() },
+            { channel: "metrics", work: () => state.signals.exportMetrics() },
+        ])),
+    )
+    failures.push(
+        ...(await collectChannelFailures([
+            { channel: "signals", work: () => state.signals.drain() },
+            { channel: "flights", work: () => state.flights.settle() },
+        ])),
+    )
+    if (failures.length > 0) throw new SignalChannelError(failures)
 }
 
 async function flush(state: RunningDiagnostics): Promise<void> {
@@ -261,18 +284,45 @@ function diagnosticsDir(dataDir: string): string {
 }
 
 /**
- * Every delivery round re-checks consent too, so a change that arrives without a
- * refresh call, such as organization policy, still withdraws what is waiting.
+ * One flush round. Logs, Traces and the overlay each run in their own flight:
+ * a Logs append that hangs or throws leaves the sibling channels collected in
+ * the same round, and no channel's flight can spend the next round either.
  */
-function deliver(state: RunningDiagnostics): Promise<void> {
-    state.delivering ??= (async () => {
-        if (!(await reconcileConsent(state))) return
-        await state.worker.deliverOnce(state.abort.signal)
-        await state.signals.deliver(state.abort.signal)
-    })().finally(() => {
-        state.delivering = undefined
-    })
-    return state.delivering
+function flushRound(state: RunningDiagnostics): Promise<void> {
+    return settleChannels([
+        { channel: "logs", work: () => state.flights.run("logs:flush", () => flush(state)) },
+        { channel: "signals", work: () => state.flights.run("signals:flush", () => state.signals.flush()) },
+        { channel: "overlay", work: () => state.flights.run("overlay:flush", () => state.overlay.flush()) },
+    ])
+}
+
+/**
+ * One delivery round re-checks consent too, so a change that arrives without a
+ * refresh call, such as organization policy, still withdraws what is waiting.
+ *
+ * The attempts settle independently — Logs, Metrics, Traces and the overlay each
+ * own a flight — so a batch that waits on the service, a claim that throws, or a
+ * rejected promise in one channel is reported as that channel's failure and never
+ * decides the fate of the others.
+ *
+ * Consent stays the one shared gate: when it cannot be re-checked this round sends
+ * nothing, because a withdrawal that failed to clear must never be sent through,
+ * and reports that failure instead of a quiet success.
+ */
+async function deliverRound(state: RunningDiagnostics): Promise<void> {
+    if (!(await reconcileConsent(state))) return
+    await settleChannels([
+        { channel: "logs", work: () => state.flights.run("logs:deliver", () => state.worker.deliverOnce(state.abort.signal)) },
+        {
+            channel: "metrics",
+            work: () => state.flights.run("metrics:deliver", () => state.signals.deliverMetrics(state.abort.signal)),
+        },
+        {
+            channel: "traces",
+            work: () => state.flights.run("traces:deliver", () => state.signals.deliverTraces(state.abort.signal)),
+        },
+        { channel: "overlay", work: () => state.flights.run("overlay:deliver", () => state.overlay.deliver()) },
+    ])
 }
 
 /** Returns whether diagnostics may be sent; withdraws waiting data once when not. */
@@ -284,7 +334,11 @@ async function reconcileConsent(state: RunningDiagnostics): Promise<boolean> {
     if (state.withdrawn) return false
     state.buffer = []
     state.bufferDropped = 0
-    await Promise.all([state.outbox.clear(), state.signals.clear()])
+    // One channel refusing to clear must not leave the other's records behind.
+    await settleChannels([
+        { channel: "logs", work: () => state.outbox.clear() },
+        { channel: "signals", work: () => state.signals.clear() },
+    ])
     await state.credentials.clearTokens(["production"])
     state.withdrawn = true
     return false

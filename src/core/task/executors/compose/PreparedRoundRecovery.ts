@@ -18,7 +18,11 @@ export async function reconcilePreparedRound(
         (entry) =>
             entry.source === "provider" &&
             entry.causation?.turnId === owner.turnId &&
-            (entry.operationId.startsWith("provider.final:") || entry.operationId.startsWith("provider.interrupted:")),
+            (entry.operationId.startsWith("provider.final:") ||
+                entry.operationId.startsWith("provider.interrupted:") ||
+                // A reply stopped for repeating itself settled this turn too: resending
+                // its prepared draft would replay the very generation that was stopped.
+                entry.operationId.startsWith("provider.generation_loop:")),
     )
     if (hasProviderResult) {
         const retired = await runtime.submit({

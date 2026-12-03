@@ -47,6 +47,7 @@ export type ApiProvider =
     | "nousResearch"
     | "wandb"
     | "opencode"
+    | "antigravity"
 
 export const DEFAULT_API_PROVIDER = "openrouter" as ApiProvider
 

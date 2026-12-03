@@ -336,6 +336,7 @@ function treeSitterImport(edge) {
         project: "tree-sitter",
         specifier: edge.specifier,
         kind: "tree_sitter_import",
+        form: edge.form,
         classification: edge.classification,
         typeOnly: !runtime,
         bindings: edge.bindings ?? Object.freeze([]),

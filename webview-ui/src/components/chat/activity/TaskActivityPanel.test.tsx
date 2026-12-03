@@ -578,6 +578,27 @@ describe("TaskActivityPanel", () => {
         expect(within(metrics).getByText("¥0.01")).toBeInTheDocument()
     })
 
+    it("shows the applied deadline recorded on a subagent activity", () => {
+        extraActivities.push({
+            activityId: "deadline-agent",
+            taskId: "task-1",
+            kind: "subagent",
+            executionMode: "foreground",
+            status: "running",
+            createdAt: 300,
+            updatedAt: 400,
+            timeoutSeconds: 600,
+            title: "deadline agent",
+            events: [],
+        })
+
+        render(<TaskActivityPanel filters={{ status: "all", kind: "subagent" }} taskId="task-1" />)
+        const item = screen.getAllByTestId("activity-item").find((candidate) => candidate.textContent?.includes("deadline agent"))
+        expect(item).toBeDefined()
+
+        expect(within(item as HTMLElement).getByTestId("subagent-runtime-timeout")).toHaveTextContent("Timeout 10m")
+    })
+
     it("shows all activities and filters the vertical list by type", () => {
         render(<TaskActivityPanel taskId="task-1" />)
         fireEvent.click(screen.getAllByRole("button", { name: "All" })[0])

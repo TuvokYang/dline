@@ -385,6 +385,84 @@ describe("kernel continuation after a turn that used no tool", () => {
     })
 })
 
+describe("kernel continuation after a stopped generation loop", () => {
+    function generationLoop(state: TaskState, channel: "text" | "reasoning" = "text") {
+        const provider = state.flow.provider
+        if (!provider) throw new Error("expected live provider")
+        return {
+            type: "provider.generation_loop" as const,
+            generation: state.generation,
+            commandId: provider.commandId,
+            originRevision: provider.originRevision,
+            turnId: provider.turnId ?? "turn-1",
+            journalWatermark: { seq: state.revision + 1 },
+            incidentId: `generation_loop:${provider.commandId}`,
+            channel,
+        }
+    }
+
+    it("continues the same task on its own, without a failure the user must answer", () => {
+        const live = awaitingProvider()
+        const result = accepted(transition(live, generationLoop(live)))
+
+        expect(result.state.flow.phase).toBe("running")
+        expect(result.state.flow.error).toBeUndefined()
+        expect(composeRounds(result.commands)).toEqual([
+            expect.objectContaining({
+                type: "compose.round",
+                admittedEntryIds: [],
+                continuation: "generation_loop",
+                continuationChannel: "text",
+            }),
+        ])
+    })
+
+    it("never spends the toolless or mistake budget, so it cannot pause the task", () => {
+        const stopping = withWarningBudget(awaitingProvider(MAX_TEXT_ONLY_STREAK), 0, MAX_TEXT_ONLY_STREAK)
+        const result = accepted(transition(stopping, generationLoop(stopping)))
+
+        expect(composeRounds(result.commands)).toHaveLength(1)
+        expect(result.state.flow.consecutiveMistakeCount).toBe(MAX_TEXT_ONLY_STREAK)
+        expect(result.state.flow.textOnlyTurnStreak).toBe(MAX_TEXT_ONLY_STREAK)
+        expect(result.state.flow.generationLoopCount).toBe(1)
+    })
+
+    it("keeps continuing however many incidents happen, bounded only by cancellation", () => {
+        let state = awaitingProvider()
+        for (let incident = 1; incident <= 5; incident += 1) {
+            state = accepted(transition(state, generationLoop(state))).state
+            expect(state.flow.generationLoopCount).toBe(incident)
+            expect(state.flow.phase).toBe("running")
+            state = awaitingNextProvider(state)
+        }
+    })
+
+    it("names the reasoning channel and records where the incident landed", () => {
+        const live = awaitingProvider()
+        const result = accepted(transition(live, generationLoop(live, "reasoning")))
+        expect(result.state.flow.lastGenerationLoopAt).toEqual({ seq: live.revision + 1 })
+        expect(composeRounds(result.commands)).toEqual([expect.objectContaining({ continuationChannel: "reasoning" })])
+    })
+
+    it("carries what the user queued meanwhile with the corrective round", () => {
+        const waiting: TaskState = {
+            ...awaitingProvider(),
+            intake: {
+                queued: [
+                    { entryId: "entry-2", payloadRef: "input:2", source: "user", mode: "queued", sequence: 1, state: "accepted" },
+                ],
+                background: [],
+                coTask: [],
+            },
+        }
+        const result = accepted(transition(waiting, generationLoop(waiting)))
+        expect(composeRounds(result.commands)).toEqual([
+            expect.objectContaining({ admittedEntryIds: ["entry-2"], continuation: "generation_loop" }),
+        ])
+        expect(result.state.intake.queued[0].state).toBe("reserved")
+    })
+})
+
 /** The streak value at which the kernel stops continuing on its own. */
 const MAX_TEXT_ONLY_STREAK = 4
 

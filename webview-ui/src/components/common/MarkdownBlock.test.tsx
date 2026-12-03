@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { FileServiceClient } from "@/services/grpc-client"
 import MarkdownBlock from "./MarkdownBlock"
@@ -23,13 +23,27 @@ vi.mock("@/components/chat/mode-switch/useModeSwitch", () => ({
 // Blocks jsdom's default navigation (which prints a "Not implemented" diagnostic)
 // while still letting the React click handler run. Production external links
 // must keep their default browser behavior.
+//
+// Use this only on links that are *not* local files. This listener sits on the
+// element, so it runs in the target phase, before React's delegated handler at
+// the container. A local-file link reads `event.defaultPrevented` to yield to
+// callers that already handled the click, so preventing here would cancel the
+// very open such a test wants to observe. Local links call `preventDefault`
+// themselves and therefore need no guard.
 function blockNavigation(link: HTMLElement): void {
     link.addEventListener("click", (event) => event.preventDefault(), { once: true })
 }
 
 describe("MarkdownBlock links", () => {
+    // Both file-service calls are reset here so a test never inherits another
+    // test's queued results or call history. The defaults say "the file exists
+    // and opening it succeeds"; a test that needs a missing file queues
+    // `mockResolvedValueOnce({ value: false })` for itself.
     beforeEach(() => {
-        vi.mocked(FileServiceClient.openFileRelativePath).mockClear()
+        vi.mocked(FileServiceClient.openFileRelativePath).mockReset()
+        vi.mocked(FileServiceClient.openFileRelativePath).mockResolvedValue({})
+        vi.mocked(FileServiceClient.ifFileExistsRelativePath).mockReset()
+        vi.mocked(FileServiceClient.ifFileExistsRelativePath).mockResolvedValue({ value: true })
     })
 
     it("opens a project-relative PNG link and strips trailing bidi controls", () => {
@@ -83,27 +97,102 @@ describe("MarkdownBlock links", () => {
         expect(screen.getByRole("link", { name: "/compact" })).toBeInTheDocument()
     })
 
-    it("keeps absolute paths as plain links", () => {
+    it("treats a POSIX root as a local file and keeps its href intact", async () => {
         render(<MarkdownBlock markdown="[abs](/abs/path.png)" />)
 
         const link = screen.getByRole("link", { name: "abs" })
         expect(link).toHaveAttribute("href", "/abs/path.png")
-        blockNavigation(link)
         fireEvent.click(link)
 
+        await waitFor(() =>
+            expect(FileServiceClient.openFileRelativePath).toHaveBeenCalledWith(
+                expect.objectContaining({ value: "/abs/path.png" }),
+            ),
+        )
+    })
+
+    it("opens a Windows drive path and positions the editor on its line", async () => {
+        const filePath = "E:/workspace/vscode/dline/.memory-bank/workstreams/index.md:9820"
+        render(<MarkdownBlock markdown={`[index](${filePath})`} />)
+
+        const link = screen.getByRole("link", { name: "index" })
+        fireEvent.click(link)
+
+        await waitFor(() =>
+            expect(FileServiceClient.openFileRelativePath).toHaveBeenCalledWith(
+                expect.objectContaining({ value: "E:/workspace/vscode/dline/.memory-bank/workstreams/index.md:9820" }),
+            ),
+        )
+    })
+
+    it("keeps the href of a drive path so the link is not blanked by the URL sanitizer", () => {
+        render(<MarkdownBlock markdown="[win](<C:/screenshots/x.png>)" />)
+
+        const link = screen.getByText("win").closest("a")
+        expect(link?.getAttribute("href")).toBe("C:/screenshots/x.png")
+    })
+
+    it.each([
+        ["a POSIX path", "[doc](/repo/docs/guide.md)", "/repo/docs/guide.md"],
+        ["a POSIX path with a line", "[doc](/repo/docs/guide.md:42)", "/repo/docs/guide.md:42"],
+        // CommonMark consumes one escape level inside a link destination, so a UNC
+        // destination has to keep every backslash doubled in the source to arrive
+        // as `\\server\share\notes.md`. That is a property of the Markdown, not of
+        // the link handling under test.
+        ["a UNC path", String.raw`[doc](\\\\server\\share\\notes.md)`, String.raw`\\server\share\notes.md`],
+    ])("opens %s", async (_label, markdown, expected) => {
+        render(<MarkdownBlock markdown={markdown} />)
+
+        const link = screen.getByRole("link", { name: "doc" })
+        fireEvent.click(link)
+
+        await waitFor(() =>
+            expect(FileServiceClient.openFileRelativePath).toHaveBeenCalledWith(expect.objectContaining({ value: expected })),
+        )
+    })
+
+    it("positions on the line of a :line:column suffix", async () => {
+        render(<MarkdownBlock markdown="[doc](E:/repo/notes.md:127:9)" />)
+
+        const link = screen.getByRole("link", { name: "doc" })
+        fireEvent.click(link)
+
+        await waitFor(() =>
+            expect(FileServiceClient.openFileRelativePath).toHaveBeenCalledWith(
+                expect.objectContaining({ value: "E:/repo/notes.md:127" }),
+            ),
+        )
+    })
+
+    it("reports a visible notice instead of opening an absolute path that does not exist", async () => {
+        vi.mocked(FileServiceClient.ifFileExistsRelativePath).mockResolvedValueOnce({ value: false } as never)
+        render(<MarkdownBlock markdown="[gone](E:/repo/missing.md:12)" />)
+
+        const link = screen.getByRole("link", { name: "gone" })
+        fireEvent.click(link)
+
+        expect(await screen.findByRole("alert")).toHaveTextContent("E:/repo/missing.md:12")
         expect(FileServiceClient.openFileRelativePath).not.toHaveBeenCalled()
     })
 
-    it("keeps Windows drive paths inert (no local file open)", () => {
-        render(<MarkdownBlock markdown="[win](<C:\\screenshots\\x.png>)" />)
+    it("reports a notice when the host refuses to open the file", async () => {
+        vi.mocked(FileServiceClient.openFileRelativePath).mockRejectedValueOnce(new Error("denied"))
+        render(<MarkdownBlock markdown="[doc](E:/repo/secret.md)" />)
 
-        // react-markdown strips non-whitelisted protocols, leaving an empty href.
-        const link = screen.getByText("win").closest("a")
-        expect(link).not.toBeNull()
-        expect(link?.getAttribute("href")).toBe("")
-        blockNavigation(link!)
-        fireEvent.click(link!)
+        const link = screen.getByRole("link", { name: "doc" })
+        fireEvent.click(link)
 
+        expect(await screen.findByRole("alert")).toHaveTextContent("E:/repo/secret.md")
+    })
+
+    it("does not treat a protocol-relative URL as a local file", () => {
+        render(<MarkdownBlock markdown="[cdn](//cdn.example.com/app.js)" />)
+
+        const link = screen.getByRole("link", { name: "cdn" })
+        blockNavigation(link)
+        fireEvent.click(link)
+
+        expect(FileServiceClient.ifFileExistsRelativePath).not.toHaveBeenCalled()
         expect(FileServiceClient.openFileRelativePath).not.toHaveBeenCalled()
     })
 

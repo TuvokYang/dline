@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package dline.provider;
+
+import "dline/models/metadata.proto";
+import "dline/provider/common.proto";
+
+enum AntigravityExecutionMode {
+  ANTIGRAVITY_EXECUTION_MODE_UNSPECIFIED = 0;
+  ANTIGRAVITY_EXECUTION_MODE_PROVIDER = 1;
+  ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT = 2;
+}
+
+message AntigravityProviderConfig {
+  optional AntigravityExecutionMode execution_mode = 1;
+  optional string binary_path = 2;
+  optional string agent_name = 3;
+  optional bool enable_sandbox = 4;
+  optional bool disable_telemetry = 5;
+
+  // Flat shared base fields matching OpenCodeProviderConfig / BaseProviderConfig.
+  ReasoningConfig reasoning = 10;
+  bool custom_model_enabled = 11;
+  dline.models.ModelCapabilities capabilities = 12;
+  dline.models.ModelPricing pricing = 13;
+  optional bool enable_long_context = 14;
+  optional bool pricing_tiers_enabled = 15;
+  optional string service_tier = 16;
+  optional dline.models.ApiFormat api_format = 17;
+  repeated dline.models.ServerTool disabled_server_tools = 18;
+}

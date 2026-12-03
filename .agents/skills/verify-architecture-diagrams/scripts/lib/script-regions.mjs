@@ -74,6 +74,8 @@ export function importsInScriptRegions(snapshot, file, regions) {
     return snapshot.imports
         .filter((edge) => normalizePath(edge.importer) === normalizePath(file))
         .flatMap((edge) => {
+            // A top-level forwarding declaration has no lexical use in a local symbol.
+            if (edge.form === "reexport") return []
             const statement = root.children.find(
                 (node) =>
                     node.type === "import_statement" &&
@@ -81,8 +83,7 @@ export function importsInScriptRegions(snapshot, file, regions) {
                     scriptString(field(node, "source")) === edge.specifier,
             )
             if (!statement) {
-                // Re-exports and unmodelled import forms must not disappear just
-                // because their binding projection is not supported yet.
+                // Keep unmodelled forms visible when their use sites are unknown.
                 return [edge]
             }
             if (!edge.bindings?.length) return [edge] // Module initialization has no lexical use site.
