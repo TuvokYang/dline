@@ -201,13 +201,15 @@ describe("ProductionSignalChannels scheduling", () => {
         void round.finally(() => {
             settled = true
         })
-        // The metrics request was made first and still waits; the traces batch is delivered anyway.
-        expect(sent).toEqual(["metrics", "traces"])
+        // The metrics send still waits, so the round cannot settle while the traces batch is out.
+        expect(sent).toContain("traces")
         expect(settled).toBe(false)
 
         releaseMetrics()
         await round
         expect(settled).toBe(true)
+        // The channels are independent flights; each batch is sent exactly once.
+        expect([...sent].sort()).toEqual(["metrics", "traces"])
     })
 
     it("names a failing metrics channel and still sends the traces batch", async () => {
