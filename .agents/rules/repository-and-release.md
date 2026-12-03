@@ -9,7 +9,7 @@ Reusable guidance must reference this contract rather than hard-code repository 
 Only these branch roles are stable:
 
 - `dev`: the integration branch. Local development and authorized commits may occur directly on `dev`; the full integration gate still applies before production promotion.
-- `main`: the production branch. Direct development is prohibited; it only receives a release candidate after `dev` has passed the complete release gate.
+- `main`: the production branch. Direct development is prohibited; it only receives a release candidate after `dev` has passed the complete release gate. The sole direct-commit exception is the post-release test-only fix in §8.
 - Independent development branches: `feature/*`, `bugfix/*`, `docs/*`, `refactor/*`, `chore/*`, or another task-specific non-shared branch. They are recommended for isolation and mandatory when creating an ordinary PR.
 
 A remote name is never a branch role. Names such as `origin`, `upstream`, or any custom alias are not trusted facts.
@@ -133,9 +133,11 @@ Never:
 - create a production tag from a commit outside `main` history;
 - treat a release commit, main push, tag push, and external publication as one authorization.
 
+The post-release test-only fix in §8 is the only permitted direct commit on `main`. It does not change the already published release commit, its tag, or the artifacts built from them.
+
 ## 8. Hotfixes
 
-Hotfixes keep the same branch and acceptance contracts: the fix enters `dev` directly or through an independent bugfix PR, and production promotion still satisfies §6–§7. Use `hotfix-release` for the incident-specific checks; it delegates version files to `dev-version-bump` and production promotion to `release` rather than repeating those procedures.
+Hotfixes keep the same branch and acceptance contracts: the fix enters `dev` directly or through an independent bugfix PR, and production promotion still satisfies §6–§7. Use `hotfix-release` for the incident-specific checks; it delegates version files to `dev-version-bump` and production promotion to `release` rather than repeating those procedures. A test-authoring defect is not a hotfix and is not routed through `dev`; classify it with the post-release triage below.
 
 Do not build a production side branch from an old release tag when that commit would not belong to `main` history.
 
@@ -147,6 +149,21 @@ If `dev` contains features that cannot ship with the hotfix, the default process
 - tag, verification, back-merge, and recovery order.
 
 Until that strategy is approved, the hotfix workflow must stop instead of inventing an old-tag cherry-pick path.
+
+### Insiders is published once per `dev` head
+
+An Insiders build belongs to one `dev` head. Once that head's Tests run succeeded and its Insiders build was published, do not re-push, re-run that run, re-tag or otherwise repeat the publication: the rolling artifact gains nothing a user can act on, and a repeated run publishes a duplicate. Continue from the existing run and artifact. A new Insiders build requires a new `dev` commit that changes content.
+
+### Post-release failure triage
+
+After a production release is published, classify the failure before choosing a branch.
+
+- Test authoring defect — a wrong expectation, fixture, mock, selector, timing assumption or harness detail, with no product behaviour, lifecycle, persistence, protocol or packaging change. Fix it directly on the production line: commit on `main` as an ordinary follow-up (`test:` or `fix(test):`) once the failure is reproduced locally and the changed test passes. Do not route it through `dev` or Insiders, do not bump the version, do not rewrite or move the release commit, and do not move the release tag.
+- Product defect — a real behaviour, lifecycle, persistence, protocol or packaging bug. It keeps the normal path: fix on `dev`, let the `dev` gate and the Insiders build carry it, then promote it to `main` under §7 as a new patch release. A regression test may accompany the fix, but the fix itself is never committed straight to `main`.
+
+A test-only fix committed on `main` must reach `dev` as an ordinary merge so the next promotion keeps it; the `-s ours` back-merge in §7 applies to the release commit, and using it here would drop the fix.
+
+The test-only exception never covers shipping product code, relaxing an assertion until it passes, or skipping a failing gate. If the nature of a failure is unclear, treat it as a product defect until evidence shows the product code is unaffected.
 
 ## 9. Tag semantics
 
@@ -202,7 +219,7 @@ Packaging rules:
 - A tagged channel is a release candidate, so the tag version, `package.json`, and the single current section in both languages must already agree before packaging starts. Missing or empty exact-version current content in either language fails; history is not a fallback body. Normal packaging, CI and E2E packaging read that one read-only current body and report the effective `package.json` version; `--version current` reads the same section, while release queries keep requiring the exact `X.Y.Z` without falling back to `current` or history and a formal release tag still demands an accurate version heading. Normal packaging does not scan all history. `npm run changelog:check` is the explicit read-only maintenance check for current/manifest, bilingual versions and history consistency; neither check nor build may hide an archive write. Validate What's New separately as part of the prepared-state gate.
 - The untagged insiders channel is a rolling build and skips the versioned changelog gate, because it does not represent a documented release; its draft may still render the current `Unreleased` section.
 - An explicit `--channel insiders` (the dev push Tests run) ignores release tags at `HEAD`. A `dev-vX.Y.Z` tag must name the dev head, so the same commit is packaged both as the tagged pre-release and as a timestamped Insiders build; rejecting tagged commits would fail every pre-release's dev Tests run.
-- Reject rather than guess: `main` without a tag is the unfinished middle of a promotion, a `vX.Y.Z` tag outside `main` or a `dev-vX.Y.Z` tag outside `dev` means the tag was created on the wrong branch, and any other branch has no channel.
+- Reject rather than guess: `main` without a tag is the unfinished middle of a promotion, a `vX.Y.Z` tag outside `main` or a `dev-vX.Y.Z` tag outside `dev` means the tag was created on the wrong branch, and any other branch has no channel. A `main` head that only adds post-release test fixes (§8) has no tag and is not packaged; it is not an unfinished promotion.
 - Tag formats must be matched exactly (`^v\d+\.\d+\.\d+$` and `^dev-v\d+\.\d+\.\d+$`). An exact-match tag lookup without format validation makes a development tag package a production identity.
 - `package.json` and `README.md` are mutated during packaging and must be restored even when the run aborts.
 
