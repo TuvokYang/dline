@@ -69,7 +69,7 @@ function parseTerminalAcquirePerfEvents(output: string): TerminalAcquirePerfEven
  * Idle terminals each partition keeps warm (DEFAULT_TERMINAL_STANDBY_COUNT). The
  * host module imports `vscode`, so the value is restated here rather than imported.
  */
-const STANDBY_TARGET = 1
+const STANDBY_TARGET = 3
 
 async function openTerminalSettings(page: Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()

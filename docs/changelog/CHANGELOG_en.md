@@ -12,6 +12,7 @@
 - Compaction summaries show scrollable Markdown in a collapsible view with task progress listed separately.
 - When a follow-up arrives during a task, Dline prompts the model to answer it and continue unfinished steps.
 - Long tasks reuse cached rules and serialized state, and hidden panels batch streaming updates.
+- Terminals keep three warm spares by default, so concurrent commands pick up an idle terminal sooner.
 
 ### Fixed
 - The quota bar clears previous readings when switching models, Profiles, or modes.
