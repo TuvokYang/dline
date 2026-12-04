@@ -324,11 +324,19 @@ async function resetControls({ page, sidebar }: FloatingChat) {
     if (await collapse.count()) await collapse.press("Enter")
     await expect(sidebar.getByRole("button", { name: "Expand all activity", exact: true })).toBeAttached()
     const scroller = chatScroller(sidebar)
-    await scroller.evaluate((element) => {
-        element.scrollTop = element.scrollHeight
-    })
+    // Streaming content and image layout keep changing the scrollable extent
+    // after the previous step, so re-pin to the bottom on every poll instead of
+    // once. The reveal/hide behavior under test is asserted by the steps.
     await expect
-        .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
+        .poll(
+            async () => {
+                await scroller.evaluate((element) => {
+                    element.scrollTop = element.scrollHeight
+                })
+                return scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+            },
+            { timeout: 20_000 },
+        )
         .toBeLessThanOrEqual(10)
     await pointerOutside(page, sidebar)
     await expectHidden(sidebar)

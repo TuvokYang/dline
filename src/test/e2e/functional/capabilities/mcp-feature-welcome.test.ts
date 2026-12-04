@@ -13,8 +13,19 @@ interface StoredSettings {
 
 const settingsPath = (dlineDir: string) => path.join(dlineDir, "data", "settings", "settings.json")
 
+/**
+ * The settings repository creates its file before it holds a document, so the
+ * first poll after a toggle can read an empty file. An absent document means
+ * "nothing written yet" and the poll should retry rather than fail parsing.
+ */
 async function readSettings(dlineDir: string): Promise<StoredSettings> {
-    return JSON.parse(await readFile(settingsPath(dlineDir), "utf8")) as StoredSettings
+    const content = await readFile(settingsPath(dlineDir), "utf8").catch(() => "")
+    if (!content.trim()) return {}
+    try {
+        return JSON.parse(content) as StoredSettings
+    } catch {
+        return {}
+    }
 }
 
 async function openSidebar(
