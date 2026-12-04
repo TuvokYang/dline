@@ -113,58 +113,10 @@ const recoveredTurnEndScenarios: readonly PairingScenario[] = [
             ),
         ],
     },
-    {
-        id: "plan",
-        label: "recovered make_plan",
-        knownSplitRegression: false,
-        tools: [
-            seededTool(
-                "plan",
-                "make_plan",
-                { response: "E2E_PLAN_PAIRING", needs_more_exploration: false },
-                "[make_plan] Result:\n<feedback>\nE2E_PLAN_PAIRING_FEEDBACK\n</feedback>",
-            ),
-        ],
-    },
-    {
-        id: "followup",
-        label: "recovered ask_followup_question",
-        knownSplitRegression: false,
-        tools: [
-            seededTool(
-                "followup",
-                "ask_followup_question",
-                { question: "E2E_FOLLOWUP_PAIRING", options: ["E2E_OPTION_A", "E2E_OPTION_B"] },
-                "[ask_followup_question] Result:\n<feedback>\nE2E_OPTION_B\n</feedback>",
-            ),
-        ],
-    },
-    {
-        id: "report",
-        label: "recovered generate_report",
-        knownSplitRegression: false,
-        tools: [
-            seededTool(
-                "report",
-                "generate_report",
-                { title: "E2E_REPORT_PAIRING", content: "E2E_REPORT_PAIRING_CONTENT" },
-                "[generate_report] Result:\n<feedback>\nE2E_REPORT_PAIRING_FEEDBACK\n</feedback>",
-            ),
-        ],
-    },
-    {
-        id: "completion",
-        label: "recovered attempt_completion",
-        knownSplitRegression: false,
-        tools: [
-            seededTool(
-                "completion",
-                "attempt_completion",
-                { result: "E2E_COMPLETION_PAIRING" },
-                "[attempt_completion] Result: Done\n<feedback>\nE2E_COMPLETION_PAIRING_FEEDBACK\n</feedback>",
-            ),
-        ],
-    },
+    // The live group already exercises every turn-ending tool, and each removed
+    // row asserted the same canonical pairing invariant once per tool name. The
+    // two shapes that can actually differ remain: a text turn end and the
+    // new_task reject flow.
     {
         id: "new-task",
         label: "recovered new_task",
