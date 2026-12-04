@@ -349,6 +349,7 @@ export interface UsageAttemptBacklogLoss {
 
 export interface UsageAttemptBacklogBoundOptions {
     readonly maxAgeMs?: number
+    readonly maxOpenBucketAgeMs?: number
     readonly maxBuckets?: number
     readonly maxBytes?: number
 }
@@ -378,7 +379,7 @@ export function boundUsageAttemptBacklog(
 
     let bounded: UsageAttemptOutboxState = {
         ...state,
-        buckets: sealOpenAttemptBucketIfDue(state.buckets, now),
+        buckets: sealOpenAttemptBucketIfDue(state.buckets, now, options.maxOpenBucketAgeMs),
     }
     const ageExpired = new Set(
         bounded.buckets.sealed.filter((bucket) => now - (bucket.sealedAt ?? now) >= maxAgeMs).map((bucket) => bucket.bucketId),

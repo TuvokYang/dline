@@ -4,10 +4,10 @@ import * as profileStore from "@core/controller/file/getApiProfiles"
 import type { TaskConfig } from "@core/task/tools/types/TaskConfig"
 import type { ApiConfiguration } from "@shared/api"
 import { afterEach, describe, it, vi } from "vitest"
-// sinon import removed: using vitest globals
 import { DlineDefaultTool } from "@/shared/tools"
-import { AgentConfigLoader } from "../AgentConfigLoader"
 import { SUBAGENT_DEFAULT_ALLOWED_TOOLS, SUBAGENT_SYSTEM_SUFFIX, SubagentBuilder } from "../SubagentBuilder"
+
+vi.mock("@core/api", async () => (await import("./SubagentProvider.fixture")).createProviderFactories())
 
 /**
  * Create the minimal task config needed by SubagentBuilder tests.
@@ -303,11 +303,8 @@ describe("SubagentBuilder", () => {
         assert.equal(selectedProfile, parentProfile)
     })
 
-    it("uses defaults when no cached config is provided", () => {
-        vi.spyOn(AgentConfigLoader, "getInstance").mockReturnValue({
-            getCachedConfig: () => undefined,
-        } as unknown as AgentConfigLoader)
-
+    it("uses defaults when no agent config is provided", () => {
+        vi.spyOn(profileStore, "readApiProfiles").mockReturnValue([])
         vi.spyOn(api, "buildApiHandler").mockReturnValue({ getModel: vi.fn(), createMessage: vi.fn() } as never)
         const builder = new SubagentBuilder(createTaskConfig("act", "anthropic"))
 
@@ -379,7 +376,6 @@ describe("SubagentBuilder", () => {
         vi.spyOn(profileStore, "readApiProfiles").mockReturnValue(
             profiles as unknown as ReturnType<typeof profileStore.readApiProfiles>,
         )
-        vi.spyOn(api, "buildApiHandler").mockReturnValue({ getModel: vi.fn(), createMessage: vi.fn() } as never)
 
         expect(
             () =>
@@ -419,21 +415,6 @@ describe("SubagentBuilder", () => {
         const builder = new SubagentBuilder(createTaskConfig("act", "anthropic"), "ops-reviewer", agentConfig)
 
         assert.deepEqual(builder.getAllowedTools(), [DlineDefaultTool.BASH, DlineDefaultTool.ATTEMPT])
-    })
-
-    it("exposes the exact configured allowlist for facade filtering", () => {
-        const agentConfig = {
-            name: "tools-agent",
-            description: "tool-limited",
-            tools: [DlineDefaultTool.LIST_FILES],
-            profile: "tool-profile",
-            systemPrompt: "tool prompt",
-        }
-        vi.spyOn(api, "buildApiHandler").mockReturnValue({ getModel: vi.fn(), createMessage: vi.fn() } as never)
-
-        const builder = new SubagentBuilder(createTaskConfig("act", "anthropic"), "tools-agent", agentConfig)
-
-        assert.deepEqual(builder.getAllowedTools(), [DlineDefaultTool.LIST_FILES, DlineDefaultTool.ATTEMPT])
     })
 
     it("degrades to the reporting tool when every configured tool was rejected", () => {

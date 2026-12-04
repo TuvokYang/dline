@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { resolveProvider } from "@core/api"
+import { resolveProvider } from "@core/api/provider-resolution"
 import { collectReportBugEnvironment, type ReportBugContent, recentReportBugError } from "@core/reporting/ReportBugIssue"
 import { admitLocalReportBugPreview } from "@core/reporting/ReportBugWorkflow"
 import { Empty, StringRequest } from "@shared/proto/dline/common"

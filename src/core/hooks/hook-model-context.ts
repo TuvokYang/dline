@@ -1,5 +1,5 @@
-import type { ApiHandler } from "@core/api"
-import { resolveProviderFromProfile } from "@core/api"
+import type { ApiHandler } from "@core/api/ApiHandler"
+import { resolveProviderFromProfile } from "@core/api/provider-resolution"
 import type { StateManager } from "@core/storage/StateManager"
 import type { ApiProvider } from "@shared/api"
 import type { HookModelInputContext } from "./hook-factory"

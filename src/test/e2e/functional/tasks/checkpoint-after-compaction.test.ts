@@ -1,6 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
+import { COMPACT_REQUEST_MARKER } from "@e2e/utils/compaction-markers"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { readTaskUiMessages, rewriteTaskUiMessages } from "@e2e/utils/task-instance-store"
@@ -269,7 +270,7 @@ e2e(
                 id: "call_checkpoint_compaction_summary",
                 name: "summarize_task",
                 arguments: { context: `${SUMMARY_MARKER} keeps the note review going.` },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
             },
             {
                 type: "tool",
@@ -405,7 +406,7 @@ e2e(
                 id: "call_checkpoint_toolless_summary",
                 name: "summarize_task",
                 arguments: { context: `${SUMMARY_MARKER} keeps the note review going.` },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
             },
             // The first request after the landed summary answers in prose only, as a model
             // recapping its plan does. The prose is drawn as that round's only row.
@@ -490,7 +491,7 @@ e2e(
                 id: "call_checkpoint_retry_summary",
                 name: "summarize_task",
                 arguments: { context: `${SUMMARY_MARKER} keeps the note review going.` },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
             },
             // The first request after the landed summary fails for good, so the task
             // waits on its Retry; the failed request is no longer drawn once retried.

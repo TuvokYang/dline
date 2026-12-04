@@ -6,8 +6,40 @@ import { openSubagentCard, subagentCardByTask } from "@e2e/utils/subagent-card"
 import { sendTask, setAutoApproveAction } from "@e2e/utils/task-tool-fixture"
 import { expect } from "@playwright/test"
 
+function responsesInput(requestBody: unknown): readonly unknown[] {
+    if (!requestBody || typeof requestBody !== "object") {
+        throw new Error("OpenAI Responses request body is not an object")
+    }
+    const input = Reflect.get(requestBody, "input")
+    if (!Array.isArray(input)) {
+        throw new Error("OpenAI Responses request body does not contain an input array")
+    }
+    return input
+}
+
+function encryptedReasoningCount(input: readonly unknown[]): number {
+    return input.filter(
+        (item) =>
+            item !== null &&
+            typeof item === "object" &&
+            Reflect.get(item, "type") === "reasoning" &&
+            typeof Reflect.get(item, "encrypted_content") === "string",
+    ).length
+}
+
+function expectReasoningSummary(input: readonly unknown[], text: string): void {
+    expect(input).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                type: "reasoning",
+                summary: expect.arrayContaining([expect.objectContaining({ type: "summary_text", text })]),
+            }),
+        ]),
+    )
+}
+
 e2e(
-    "Tools - local subagent YAML controls its system prompt and final output token budget",
+    "Tools - subagent retains request history and applies its YAML output budget",
     async ({ helper, server, sidebar, userDataDir, workspaceDir }) => {
         e2e.setTimeout(180_000)
         const subagentDirectory = path.join(workspaceDir, ".agents", "subagents")
@@ -16,6 +48,9 @@ e2e(
         const truncatedResultMarker = "...[truncated to 1,024 tokens"
         const omittedTailMarker = "E2E_SUBAGENT_BUDGET_TAIL"
         const longChildResult = `E2E_SUBAGENT_BUDGET_PREFIX_${"A".repeat(8_192)}_${omittedTailMarker}`
+        const firstReasoning = "E2E_SUBAGENT_REASONING_ROUND_ONE"
+        const secondReasoning = "E2E_SUBAGENT_REASONING_ROUND_TWO"
+        const encryptedReasoningSize = 48
         await mkdir(subagentDirectory, { recursive: true })
         await writeFile(
             path.join(subagentDirectory, "e2e-output-budget.yml"),
@@ -64,14 +99,35 @@ Return only the highest-value findings.`,
                 requireCompleteToolPairing: true,
             },
         )
-        server.enqueueResponses("openai-compatible-responses", {
-            type: "tool",
-            id: "call_subagent_output_budget_child_complete",
-            name: "attempt_completion",
-            arguments: { result: longChildResult },
-            expectedRequestIncludes: [yamlSystemPromptMarker, "E2E_SUBAGENT_OUTPUT_BUDGET_TASK"],
-            requireCompleteToolPairing: true,
-        })
+        server.enqueueResponses(
+            "openai-compatible-responses",
+            {
+                type: "message",
+                text: "First round intentionally returns prose so the runner appends feedback.",
+                reasoning: firstReasoning,
+                encryptedReasoningItemCount: 1,
+                encryptedReasoningChunkSize: encryptedReasoningSize,
+                expectedRequestIncludes: [yamlSystemPromptMarker, "E2E_SUBAGENT_OUTPUT_BUDGET_TASK"],
+                requireCompleteToolPairing: true,
+            },
+            {
+                type: "message",
+                text: "Second round intentionally returns prose so the runner appends feedback again.",
+                reasoning: secondReasoning,
+                encryptedReasoningItemCount: 1,
+                encryptedReasoningChunkSize: encryptedReasoningSize,
+                expectedRequestIncludes: [firstReasoning, "# Context Window Usage"],
+                requireCompleteToolPairing: true,
+            },
+            {
+                type: "tool",
+                id: "call_subagent_output_budget_child_complete",
+                name: "attempt_completion",
+                arguments: { result: longChildResult },
+                expectedRequestIncludes: [firstReasoning, secondReasoning, "# Context Window Usage"],
+                requireCompleteToolPairing: true,
+            },
+        )
 
         await sendTask(sidebar, "Run the configured output-budget subagent.")
         const approveButton = sidebar.getByText("Approve", { exact: true })
@@ -82,10 +138,22 @@ Return only the highest-value findings.`,
         })
 
         await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(2)
-        await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(1)
-        const childRequest = server.getMockConsumptions("openai-compatible-responses")[0]
-        expect(childRequest.contractError).toBeUndefined()
-        const childBody = childRequest.requestBody as {
+        await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(3)
+        const childRequests = server.getMockConsumptions("openai-compatible-responses")
+        expect(childRequests).toHaveLength(3)
+        expect(childRequests.map(({ contractError }) => contractError)).toEqual([undefined, undefined, undefined])
+        const [firstInput, secondInput, thirdInput] = childRequests.map(({ requestBody }) => responsesInput(requestBody))
+        expect(secondInput.length).toBeGreaterThan(firstInput.length)
+        expect(secondInput.slice(0, firstInput.length)).toEqual(firstInput)
+        expect(thirdInput.length).toBeGreaterThan(secondInput.length)
+        expect(thirdInput.slice(0, secondInput.length)).toEqual(secondInput)
+        expectReasoningSummary(secondInput, firstReasoning)
+        expectReasoningSummary(thirdInput, firstReasoning)
+        expectReasoningSummary(thirdInput, secondReasoning)
+        expect(encryptedReasoningCount(secondInput)).toBe(1)
+        expect(encryptedReasoningCount(thirdInput)).toBe(2)
+
+        const childBody = childRequests[0].requestBody as {
             instructions?: string
             input?: Array<{ role?: string; content?: Array<{ type?: string; text?: string }> }>
         }
@@ -101,8 +169,10 @@ Return only the highest-value findings.`,
         )
         expect(allowances).toEqual([1_024])
 
-        const parentContinuation = server.getMockConsumptions("openai-compatible-chat")[1]
-        expect(parentContinuation.contractError).toBeUndefined()
+        const parentRequests = server.getMockConsumptions("openai-compatible-chat")
+        expect(parentRequests).toHaveLength(2)
+        expect(parentRequests.map(({ contractError }) => contractError)).toEqual([undefined, undefined])
+        const parentContinuation = parentRequests[1]
         const results = parentContinuation.requestToolResults.filter((result) => result.callId === "call_subagent_output_budget")
         expect(results).toHaveLength(1)
         const returnedResult = results[0].content

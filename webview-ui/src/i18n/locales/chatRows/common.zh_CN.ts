@@ -42,4 +42,5 @@ export const commonZhCN = {
     "chatRows.common.status.timeout": "已超时",
     "chatRows.common.status.awaiting_approval": "等待批准",
     "chatRows.common.status.unknown": "未知",
+    "chatRows.completion.elapsedTitle": "已用时间",
 } satisfies UiResource<typeof commonEn>

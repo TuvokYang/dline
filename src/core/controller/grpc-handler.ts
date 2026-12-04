@@ -1,11 +1,11 @@
 import { applyE2EUnaryRequestFault, applyE2EUnaryResponseFault } from "@core/controller/e2e/grpc-unary-faults"
-import { Controller } from "@core/controller/index"
+import type { Controller } from "@core/controller/index"
 import { serviceHandlers } from "@generated/hosts/vscode/protobus-services"
 import { GrpcRecorderBuilder } from "@/core/controller/grpc-recorder/grpc-recorder.builder"
 import { GrpcRequestRegistry } from "@/core/controller/grpc-request-registry"
-import { ExtensionMessage } from "@/shared/ExtensionMessage"
+import type { ExtensionMessage } from "@/shared/ExtensionMessage"
 import { Logger } from "@/shared/services/Logger"
-import { GrpcCancel, GrpcRequest } from "@/shared/WebviewMessage"
+import type { GrpcCancel, GrpcRequest } from "@/shared/WebviewMessage"
 
 /**
  * Type definition for a streaming response handler

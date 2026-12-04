@@ -1,5 +1,6 @@
 import { BrowserHtmlSearchProvider } from "./BrowserHtmlSearchProvider"
 import { type BrowserSearchPage, type BrowserSearchPageLoader, PuppeteerBrowserSearchPageLoader } from "./BrowserSearchPageLoader"
+import { localSearchDescriptors } from "./LocalSearchProvider"
 
 /**
  * Markers DuckDuckGo serves instead of a result list when it refuses the client.
@@ -26,13 +27,7 @@ function resolveDuckDuckGoUrl(value: string): string {
 }
 
 export class DuckDuckGoSearchProvider extends BrowserHtmlSearchProvider {
-    static readonly descriptor = {
-        id: "duckduckgo" as const,
-        label: "Browser / DuckDuckGo",
-        execution: "dline" as const,
-        supportsPrompt: false,
-    }
-    readonly descriptor = DuckDuckGoSearchProvider.descriptor
+    readonly descriptor = localSearchDescriptors.duckduckgo
     protected readonly selectors = {
         result: ".result",
         link: ".result__a",

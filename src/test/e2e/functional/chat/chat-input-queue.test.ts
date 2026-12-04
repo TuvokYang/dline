@@ -3,68 +3,61 @@ import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { type ElectronApplication, expect } from "@playwright/test"
 
-/**
- * The queue only exists while the composer is blocked, so every test here first
- * puts the task into a running state with a slow tool call, then types into the
- * still-editable textarea and presses Enter.
- */
-e2e(
-    "Chat input queue - a send blocked by a running task is queued instead of dropped",
-    async ({ helper, server, sidebar, userDataDir }, testInfo) => {
-        e2e.setTimeout(180_000)
-        await helper.signin(sidebar)
-        server.resetOpenAiMock()
-        server.enqueueOpenAiResponses({
+e2e("Chat input queue - retains, removes and steers input", async ({ helper, server, sidebar, userDataDir }, testInfo) => {
+    e2e.setTimeout(180_000)
+    await helper.signin(sidebar)
+    server.resetOpenAiMock()
+    server.enqueueOpenAiResponses(
+        {
+            type: "tool",
+            name: "list_files",
+            arguments: { path: ".", recursive: "false" },
+            holdUntilReleased: "steering-tool-round",
+        },
+        {
             type: "tool",
             name: "attempt_completion",
-            arguments: { result: "E2E_QUEUE_BLOCKED_DONE" },
-            delayMs: 20_000,
-        })
+            arguments: { result: "E2E_STEERING_AFTER_ROUND" },
+            holdUntilReleased: "steering-completion",
+        },
+    )
 
-        const input = sidebar.getByTestId("chat-input")
-        await input.fill("E2E_QUEUE_BLOCKED_TASK")
-        await sidebar.getByTestId("send-button").click()
-        await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
-        await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible({ timeout: 30_000 })
+    const input = sidebar.getByTestId("chat-input")
+    const toggle = sidebar.getByTestId("input-queue-toggle")
+    const overlay = sidebar.getByTestId("input-queue-overlay")
+    const entries = overlay.locator('[data-testid^="input-queue-entry-"]')
+    const removedText = "E2E_QUEUED_ENTRY_ONE"
+    const retainedText = "E2E_QUEUED_MUST_WAIT"
+    const steeringText = "E2E_STEERING_NOW"
+    const removedEntry = entries.filter({ hasText: removedText })
+    const retainedEntry = entries.filter({ hasText: retainedText })
+    const steeringEntry = entries.filter({ hasText: steeringText })
 
-        // Enter while the task is running must not reach the model as a new request.
-        // The markdown body is filled rather than typed because typing newlines
-        // would each be read as a send; only the final Enter is the send here.
-        await input.fill("## E2E_QUEUED_ENTRY_ONE\n\n- E2E_PENDING_MARKDOWN_ITEM")
+    await input.fill("E2E_STEERING_TOOLROUND_TASK")
+    await sidebar.getByTestId("send-button").click()
+    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
+    await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible({ timeout: 30_000 })
+
+    await e2e.step("Keep blocked input in the Markdown queue overlay", async () => {
+        await input.fill(`## ${removedText}\n\n- E2E_PENDING_MARKDOWN_ITEM`)
         await input.press("Enter")
-
-        const toggle = sidebar.getByTestId("input-queue-toggle")
         await expect(toggle).toBeVisible({ timeout: 30_000 })
         await expect(toggle).toContainText("Queue 1")
         expect(server.openAiRequestCount).toBe(1)
-
-        // The queue now owns the text. Leaving a copy in the composer shows the
-        // same input twice and invites sending it a second time by hand.
         await expectComposerText(input, "", { timeout: 30_000 })
 
         await toggle.click()
-        const overlay = sidebar.getByTestId("input-queue-overlay")
         await expect(overlay).toBeVisible()
-        await expect(overlay).toContainText("E2E_QUEUED_ENTRY_ONE")
-        await expect(overlay.getByRole("heading", { name: "E2E_QUEUED_ENTRY_ONE" })).toBeVisible()
-        await expect(overlay.getByRole("listitem")).toContainText("E2E_PENDING_MARKDOWN_ITEM")
+        await expect(removedEntry.getByRole("heading", { name: removedText })).toBeVisible()
+        await expect(removedEntry.getByRole("listitem")).toContainText("E2E_PENDING_MARKDOWN_ITEM")
 
-        const overlayLayout = await overlay.evaluate((element) => {
+        const layout = await overlay.evaluate((element) => {
             const styles = getComputedStyle(element)
             const root = document.querySelector('[data-testid="input-queue-root"]')
             return {
                 isPortalled: root ? !root.contains(element) : false,
                 maxHeight: styles.maxHeight,
                 overflowY: styles.overflowY,
-            }
-        })
-        expect(overlayLayout.isPortalled).toBe(true)
-        expect(overlayLayout.maxHeight).not.toBe("none")
-        expect(overlayLayout.overflowY).toBe("auto")
-
-        const overlayPaint = await overlay.evaluate((element) => {
-            const styles = getComputedStyle(element)
-            return {
                 backgroundColor: styles.backgroundColor,
                 backgroundImage: styles.backgroundImage,
                 sidebarBackgroundToken: styles.getPropertyValue("--vscode-sideBar-background"),
@@ -75,90 +68,71 @@ e2e(
             contentType: "image/png",
         })
         await testInfo.attach("input-queue-overlay-computed-style.json", {
-            body: Buffer.from(JSON.stringify(overlayPaint, null, 2)),
+            body: Buffer.from(JSON.stringify(layout, null, 2)),
             contentType: "application/json",
         })
-        expect(overlayPaint.backgroundColor, JSON.stringify(overlayPaint)).not.toBe("rgba(0, 0, 0, 0)")
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-    },
-)
+        expect(layout.isPortalled).toBe(true)
+        expect(layout.maxHeight).not.toBe("none")
+        expect(layout.overflowY).toBe("auto")
+        expect(layout.backgroundColor, JSON.stringify(layout)).not.toBe("rgba(0, 0, 0, 0)")
+        await toggle.click()
+        await expect(overlay).toBeHidden()
+    })
 
-e2e(
-    "Chat input queue - clicking send promotes an entry to steering without delivering it",
-    async ({ helper, server, sidebar, userDataDir }) => {
-        e2e.setTimeout(180_000)
-        await helper.signin(sidebar)
-        server.resetOpenAiMock()
-        server.enqueueOpenAiResponses({
-            type: "tool",
-            name: "attempt_completion",
-            arguments: { result: "E2E_QUEUE_STEERING_DONE" },
-            delayMs: 25_000,
-        })
-
-        const input = sidebar.getByTestId("chat-input")
-        await input.fill("E2E_QUEUE_STEERING_TASK")
-        await sidebar.getByTestId("send-button").click()
-        await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
-        await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible({ timeout: 30_000 })
-
-        await input.fill("E2E_STEERING_ENTRY")
+    await e2e.step("Toggle steering without sending, then remove only the selected entry", async () => {
+        await input.fill(retainedText)
         await input.press("Enter")
-
-        const toggle = sidebar.getByTestId("input-queue-toggle")
-        await expect(toggle).toBeVisible({ timeout: 30_000 })
+        await expect(toggle).toContainText("Queue 2", { timeout: 30_000 })
         await toggle.click()
 
-        const entry = sidebar.locator('[data-testid^="input-queue-entry-"]').first()
-        await expect(entry).toHaveAttribute("data-mode", "queued")
-
-        // Clicking send is a state change, not a delivery: the entry stays in the
-        // queue and the request count must not move.
-        await sidebar.locator('[data-testid^="input-queue-send-"]').first().click()
-        await expect(entry).toHaveAttribute("data-mode", "steering", { timeout: 30_000 })
+        const changeMode = removedEntry.locator('[data-testid^="input-queue-send-"]')
+        await expect(removedEntry).toHaveAttribute("data-mode", "queued")
+        await changeMode.click()
+        await expect(removedEntry).toHaveAttribute("data-mode", "steering", { timeout: 30_000 })
         await expect(toggle).toContainText("steering")
         expect(server.openAiRequestCount).toBe(1)
 
-        // Clicking again returns it to the queued pool.
-        await sidebar.locator('[data-testid^="input-queue-send-"]').first().click()
-        await expect(entry).toHaveAttribute("data-mode", "queued", { timeout: 30_000 })
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-    },
-)
-
-e2e("Chat input queue - removing an entry is the only way it leaves unsent", async ({ helper, server, sidebar, userDataDir }) => {
-    e2e.setTimeout(180_000)
-    await helper.signin(sidebar)
-    server.resetOpenAiMock()
-    server.enqueueOpenAiResponses({
-        type: "tool",
-        name: "attempt_completion",
-        arguments: { result: "E2E_QUEUE_REMOVE_DONE" },
-        delayMs: 25_000,
+        await changeMode.click()
+        await expect(removedEntry).toHaveAttribute("data-mode", "queued", { timeout: 30_000 })
+        await removedEntry.locator('[data-testid^="input-queue-remove-"]').click()
+        await expect(toggle).toContainText("Queue 1", { timeout: 30_000 })
+        await expect(overlay).not.toContainText(removedText)
+        await expect(retainedEntry).toHaveAttribute("data-mode", "queued")
+        await toggle.click()
+        await expect(overlay).toBeHidden()
     })
 
-    const input = sidebar.getByTestId("chat-input")
-    await input.fill("E2E_QUEUE_REMOVE_TASK")
-    await sidebar.getByTestId("send-button").click()
-    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
-    await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible({ timeout: 30_000 })
+    await e2e.step("Send only steering at the ordinary tool round", async () => {
+        await input.fill(`## ${steeringText}\n\n- ordered steering`)
+        await input.press("Enter")
+        await expect(toggle).toContainText("Queue 2")
+        await toggle.click()
+        await steeringEntry.locator('[data-testid^="input-queue-send-"]').click()
+        await expect(steeringEntry).toHaveAttribute("data-mode", "steering")
+        expect(server.openAiRequestCount).toBe(1)
+        await toggle.click()
+        server.releaseResponseGate("steering-tool-round")
 
-    await input.fill("E2E_REMOVE_FIRST")
-    await input.press("Enter")
-    await input.fill("E2E_REMOVE_SECOND")
-    await input.press("Enter")
+        await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(2)
+        const delivered = server.getMockConsumptions().at(-1)
+        if (!delivered) throw new Error("Missing steering request after the ordinary tool round")
+        expect(delivered.contractError).toBeUndefined()
+        const body = JSON.stringify(delivered.requestBody)
+        expect(body).toContain(steeringText)
+        expect(body).toContain("sent by the user while work was in progress")
+        expect(body).toContain("Keep the current task goal")
+        expect(body).toContain("fold its request into that order")
+        expect(body).toContain("only when the user explicitly asks you to")
+        expect(body).not.toContain(retainedText)
+        expect(body).not.toContain(removedText)
 
-    const toggle = sidebar.getByTestId("input-queue-toggle")
-    await expect(toggle).toContainText("Queue 2", { timeout: 30_000 })
-    await toggle.click()
-
-    const overlay = sidebar.getByTestId("input-queue-overlay")
-    await expect(overlay).toContainText("E2E_REMOVE_FIRST")
-    await sidebar.locator('[data-testid^="input-queue-remove-"]').first().click()
-
-    await expect(toggle).toContainText("Queue 1", { timeout: 30_000 })
-    await expect(overlay).not.toContainText("E2E_REMOVE_FIRST")
-    await expect(overlay).toContainText("E2E_REMOVE_SECOND")
+        const row = sidebar.getByTestId("queued-user-input")
+        await expect(row).toHaveCount(1)
+        await expect(row).toHaveAttribute("data-queued-input-mode", "steering")
+        await expect(row.getByRole("heading", { name: steeringText })).toBeVisible()
+        await expect(row).not.toContainText("sent by the user while work was in progress")
+        await expect(toggle).toContainText("Queue 1")
+    })
     await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
 })
 
@@ -174,7 +148,7 @@ e2e("Chat input queue - a queued entry is delivered at the next turn end", async
             id: firstCallId,
             name: "attempt_completion",
             arguments: { result: "E2E_QUEUE_TURNEND_FIRST" },
-            delayMs: 15_000,
+            holdUntilReleased: "queue-turn-end",
         },
         {
             type: "tool",
@@ -195,6 +169,8 @@ e2e("Chat input queue - a queued entry is delivered at the next turn end", async
 
     // The first tool ends the turn, which is the only point a queued entry may
     // be delivered. That delivery must produce exactly one more request.
+    expect(server.openAiRequestCount).toBe(1)
+    server.releaseResponseGate("queue-turn-end")
     await expect.poll(() => server.openAiRequestCount, { timeout: 120_000 }).toBe(2)
     await expect(sidebar.getByTestId("input-queue-toggle")).toHaveCount(0, { timeout: 30_000 })
 
@@ -276,7 +252,7 @@ e2e(
                 type: "tool",
                 name: "ask_followup_question",
                 arguments: { question: "E2E_OPENING_QUESTION" },
-                delayMs: 4_000,
+                holdUntilReleased: "queue-opening",
             },
             {
                 type: "tool",
@@ -298,6 +274,8 @@ e2e(
         // Whatever the composer decides, the input must not end up parked in a
         // queue: either it is sent, or it stays in the composer for the user.
         await expect(sidebar.getByTestId("input-queue-toggle")).toHaveCount(0, { timeout: 30_000 })
+        server.releaseResponseGate("queue-opening")
+        await expect(sidebar.getByText("E2E_OPENING_QUESTION", { exact: false }).last()).toBeVisible({ timeout: 30_000 })
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
     },
 )
@@ -356,7 +334,7 @@ e2e(
                 type: "tool",
                 name: "attempt_completion",
                 arguments: { result: "E2E_QUEUE_CANCEL_DONE" },
-                delayMs: 30_000,
+                holdUntilReleased: "queue-cancel",
             })
 
             const input = sidebar.getByTestId("chat-input")

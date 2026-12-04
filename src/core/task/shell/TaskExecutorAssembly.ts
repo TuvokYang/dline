@@ -26,6 +26,8 @@ import { type CommandExecutor, type RuntimeDiagnosticSink, type RuntimeFacade, T
 import type { AutomaticDialogDeliveryPort } from "../runtime/AutomaticDialogDelivery"
 import type { CommandPublicationStore, ConversationJournal, DurableTaskSnapshot, StateVault, TaskViewPort } from "../stores"
 
+const E2E_AWAY_TIMEOUT_MS = 5_000
+
 /** Everything the provider domain needs: how a turn runs, how it is shown, and what it cost. */
 export interface ProviderPorts {
     readonly execution: ProviderExecutionPort
@@ -157,6 +159,8 @@ export function createTaskExecutorAssembly(options: TaskExecutorAssemblyOptions)
         deferRestoredCommands: options.deferRestoredCommands,
         holdRestoredCommands: options.holdRestoredCommands,
         automaticResponses: options.execution.automaticResponses,
+        awayTimeoutMs:
+            process.env.E2E_TEST === "true" && process.env.DLINE_E2E_FAST_AWAY === "true" ? E2E_AWAY_TIMEOUT_MS : undefined,
     })
     events.bind(runtime)
     return { runtime, halt, background, cotask, executors, participants }

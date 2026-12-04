@@ -12,8 +12,9 @@ import { databaseLocation, INSTANCE_BACKEND_ENV, InstanceBackend } from "../../i
 import { InstanceLayout } from "../../instance/InstanceLayout"
 import { importLegacyUiMessages } from "../importLegacyUiMessages"
 import { openStoredUiMessageRows, UI_MESSAGE_READER, UI_MESSAGE_WRITER } from "../openUiMessageRows"
-import { subscribeUiMessageCommits, UI_MESSAGE_COMMIT_RETENTION, UiMessageRowStore } from "../UiMessageRowStore"
+import { subscribeUiMessageCommits, UiMessageRowStore } from "../UiMessageRowStore"
 import {
+    encodeUiMessage,
     UiMessageAttachmentRow,
     UiMessageCommitRow,
     UiMessageCommitStateRow,
@@ -100,7 +101,7 @@ describe.each([InstanceBackend.Sqlite, InstanceBackend.Jsonl])("UiMessageRowStor
                 committedLength: entry.committedLength,
                 tsViolation: entry.tsViolation,
             }))
-        return { root: layout.root, store, entries }
+        return { root: layout.root, store, entries, database: raw }
     }
 
     /** Creates `messages.db` holding only what `create` opens, as an older or partial writer left it. */
@@ -257,28 +258,55 @@ describe.each([InstanceBackend.Sqlite, InstanceBackend.Jsonl])("UiMessageRowStor
     })
 
     it("keeps the log bounded, never under-reports through the floor, and keeps the first violation", async () => {
-        const { store, entries } = await open("task-retention")
-        await store.insert([record(0, say(1_000))])
+        const retention = 1_024
+        const { root, store, entries, database } = await open("task-retention")
+        await store.insert(rows(1))
         await store.insert([record(1, say(900))]) // violation: 900 after 1000
-        await store.replaceAll([record(0, say(1_000)), record(1, say(1_010))], { firstChangedIndex: 1 }) // repair
-        const extra = UI_MESSAGE_COMMIT_RETENTION + 2
-        for (let index = 0; index < extra; index++) {
-            const ordinal = 2 + index
-            await store.insert([record(ordinal, say(1_000 + ordinal * 10))])
-        }
-        const headSeq = 3 + extra
+        await store.replaceAll(rows(2), { firstChangedIndex: 1 }) // repair
+        const { logId, headSeq, violationTs } = await store.commitLog.head()
+        if (!logId) throw new Error("missing commit log after three commits")
 
+        // Seed only the routine appends below the boundary. The writer must still trim every overflow.
+        const history = rows(retention - 1 - headSeq, 2)
+        await database.transaction(async (tx) => {
+            await tx.store(UiMessageRow).insert(history.map(({ ordinal, message }) => encodeUiMessage(message, ordinal).row))
+            const commits = history.map(
+                ({ ordinal }, index) => new UiMessageCommitRow(headSeq + index + 1, ordinal, ordinal + 1, null),
+            )
+            await tx.store(UiMessageCommitRow).insert(commits)
+            const state = new UiMessageCommitStateRow(logId, retention - 1, 0, null, violationTs)
+            await tx.store(UiMessageCommitStateRow).upsert([state])
+        })
+
+        await store.insert(rows(1, retention - 2))
+        const full = await entries()
+        expect(full).toHaveLength(retention)
+        expect(full[0].seq).toBe(1)
+        expect(full.at(-1)?.seq).toBe(retention)
+        expect(await store.commitLog.since(0)).toMatchObject({ headSeq: retention, tsViolation: 900 })
+
+        await store.insert(rows(1, retention - 1))
+        expect((await entries())[0].seq).toBe(2)
+        await store.insert(rows(1, retention))
+        await store.insert(rows(1, retention + 1))
         const kept = await entries()
-        expect(kept).toHaveLength(UI_MESSAGE_COMMIT_RETENTION)
-        expect(kept[0].seq).toBe(headSeq - UI_MESSAGE_COMMIT_RETENTION + 1)
+        expect(kept).toHaveLength(retention)
+        expect(kept[0].seq).toBe(4)
+        expect(kept.at(-1)?.seq).toBe(retention + 3)
+        await store.close()
 
-        const head = await store.commitLog.head()
-        expect(head).toMatchObject({ headSeq, violationTs: 900 })
-        const all = await store.commitLog.since(0)
-        expect(all).toMatchObject({ headSeq, minFirstChangedOrdinal: 0, violationTs: 900, tsViolation: null })
-        const recent = await store.commitLog.since(headSeq - 10)
-        expect(recent.minFirstChangedOrdinal).toBe(headSeq - 10 - 1)
-    }, 120_000)
+        const reopened = await openStoredUiMessageRows(root)
+        if (!reopened) throw new Error("the stored rows were not opened")
+        try {
+            const log = reopened.commitLog
+            expect(await log.head()).toEqual({ logId, headSeq: retention + 3, violationTs: 900 })
+            expect(await log.since(0)).toMatchObject({ minFirstChangedOrdinal: 0, tsViolation: null })
+            expect(await log.since(3)).toMatchObject({ minFirstChangedOrdinal: 2, tsViolation: null })
+            expect((await log.since(retention - 7)).minFirstChangedOrdinal).toBe(retention - 8)
+        } finally {
+            await reopened.close()
+        }
+    })
 
     it("keeps the log identity across reopen and gives a replaced messages.db a new one", async () => {
         const first = await open("task-identity")

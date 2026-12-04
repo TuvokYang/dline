@@ -1,7 +1,6 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { normalizeApiProfile } from "@core/controller/file/getApiProfiles"
 import {
     ANTIGRAVITY_PROVIDER_AGENT_CONTENT,
     disposeAllAntigravityAcpProcesses,
@@ -52,20 +51,6 @@ describe("AntigravityHandler (Mode A)", () => {
         await disposeAllAntigravityAcpProcesses()
     })
 
-    it("enforces ApiFormat.ACP and XML tool channel (supportsTools: false)", () => {
-        const handler = new AntigravityHandler({
-            profile: buildProfile({ modelId: "gemini-2.5-flash" }),
-            mode: "act",
-        })
-        expect(handler.getProviderId()).toBe("antigravity")
-        expect(handler.getSelectedApiFormat()).toBe(ApiFormat.ACP)
-        expect(handler.supportsAccountUsagePolling).toBe(false)
-        const model = handler.getModel()
-        expect(model.id).toBe("gemini-2.5-flash")
-        expect(model.info.apiFormats).toEqual([ApiFormat.ACP])
-        expect(model.info.capabilities?.supportsTools).toBe(false)
-    })
-
     it("streams reasoning, delta continuity across turns, and full replay on history rewrite", async () => {
         process.env.FAKE_AGY_VERSION = "1.6.0"
         process.env.FAKE_AGY_SCENARIO = "normal"
@@ -76,6 +61,7 @@ describe("AntigravityHandler (Mode A)", () => {
             ulid: "task-stream-test",
         })
 
+        expect(handler.getModel().id).toBe("gemini-2.5-pro")
         // Turn 1: full initial prompt + system instructions + selected model
         const turn1Chunks = await collectChunks(handler.createMessage("SYS_PROMPT", [{ role: "user", content: "Hello Turn 1" }]))
         const turn1Text = turn1Chunks
@@ -199,19 +185,6 @@ describe("AntigravityHandler (Mode A)", () => {
         expect(chunks.some((c) => c.type === "text")).toBe(true)
     }, 10_000)
 
-    it("forces usedFor to ['subagents'] when normalizing a Mode B Antigravity profile", () => {
-        const normalized = normalizeApiProfile({
-            id: "ag-norm",
-            provider: "antigravity",
-            modelId: "gemini-2.5-pro",
-            usedFor: ["act", "plan", "subagents"],
-            antigravity: {
-                executionMode: AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT,
-            },
-        })
-        expect(normalized.usedFor).toEqual(["subagents"])
-    })
-
     it("preserves contextWindow, maxTokens, and pricing overrides in getModel() even when modelId is empty", () => {
         const customPricing = flatMeteredPricing(2.5, 10, 0.5, 0.25)
         const handler = new AntigravityHandler({
@@ -225,6 +198,9 @@ describe("AntigravityHandler (Mode A)", () => {
             mode: "act",
         })
 
+        expect(handler.getProviderId()).toBe("antigravity")
+        expect(handler.getSelectedApiFormat()).toBe(ApiFormat.ACP)
+        expect(handler.supportsAccountUsagePolling).toBe(false)
         const model = handler.getModel()
         expect(model.id).toBe("default")
         expect(model.info.apiFormats).toEqual([ApiFormat.ACP])

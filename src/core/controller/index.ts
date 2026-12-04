@@ -47,7 +47,7 @@ import { type ContextWindowIndicatorSnapshot, getContextWindowIndicatorTotalToke
 import type { ExtensionState, Platform, TaskHandoffSource, TaskViewState, UiMessage } from "@shared/ExtensionMessage"
 import type { ApiMetrics } from "@shared/getApiMetrics"
 import type { HistoryItem } from "@shared/HistoryItem"
-import type { McpMarketplaceCatalog, McpMarketplaceItem, McpServer } from "@shared/mcp"
+import type { McpMarketplaceCatalog, McpServer } from "@shared/mcp"
 import type { ModeSwitchRequestResult } from "@shared/mode-switch"
 import type { ProfileSwitchRequestResult } from "@shared/profile-switch"
 import type { ApiProfile } from "@shared/proto/dline/profile"
@@ -103,12 +103,7 @@ import { getLatestAnnouncementId } from "@/utils/announcements"
 import { getCwd, getDesktopDir } from "@/utils/path"
 import { isNativeToolCallingConfig } from "../../utils/model-utils"
 import { ModelRegistry } from "../model-registry/ModelRegistry"
-import {
-    ensureMcpServersDirectoryExists,
-    ensureSettingsDirectoryExists,
-    GlobalFileNames,
-    writeMcpMarketplaceCatalogToCache,
-} from "../storage/disk"
+import { ensureMcpServersDirectoryExists, ensureSettingsDirectoryExists, GlobalFileNames } from "../storage/disk"
 import { fetchRemoteConfig } from "../storage/remote-config/fetch"
 import { clearRemoteConfig } from "../storage/remote-config/utils"
 import { type PersistenceErrorEvent, StateManager } from "../storage/StateManager"
@@ -130,6 +125,7 @@ import {
     type WorkspaceHistoryManager,
     type WorkspaceHistorySession,
 } from "./history/WorkspaceHistoryManager"
+import { loadMarketplaceCatalog } from "./mcp/loadMarketplaceCatalog"
 import { projectMcpServersWithToggleOverrides } from "./mcp/mcp-server-toggle-projection"
 import { sendMcpMarketplaceCatalogEvent } from "./mcp/subscribeToMcpMarketplaceCatalog"
 import { ModeSwitchCoordinator } from "./mode-switch/ModeSwitchCoordinator"
@@ -2858,46 +2854,12 @@ export class Controller {
         await this.initTask(prompt)
     }
 
-    // MCP Marketplace
-    private async fetchMcpMarketplaceFromApi(): Promise<McpMarketplaceCatalog> {
-        const response = await axios.get(`${ClineEnv.config()?.mcpBaseUrl ?? ""}/marketplace`, {
-            headers: {
-                "Content-Type": "application/json",
-                "User-Agent": "dline-vscode-extension",
-            },
-            ...getAxiosSettings(),
-        })
-
-        if (!response.data) {
-            throw new Error("Invalid response from MCP marketplace API")
-        }
-
-        // Get allowlist from remote config
-        const allowedMCPServers = this.stateManager.getRemoteConfigSettings().allowedMCPServers
-
-        let items: McpMarketplaceItem[] = (response.data || []).map((item: McpMarketplaceItem) => ({
-            ...item,
-            githubStars: item.githubStars ?? 0,
-            downloadCount: item.downloadCount ?? 0,
-            tags: item.tags ?? [],
-        }))
-
-        // Filter by allowlist if configured
-        if (allowedMCPServers) {
-            const allowedIds = new Set(allowedMCPServers.map((server) => server.id))
-            items = items.filter((item: McpMarketplaceItem) => allowedIds.has(item.mcpId))
-        }
-
-        const catalog: McpMarketplaceCatalog = { items }
-
-        // Store in cache file
-        await writeMcpMarketplaceCatalogToCache(catalog)
-        return catalog
-    }
-
     async refreshMcpMarketplace(sendCatalogEvent: boolean): Promise<McpMarketplaceCatalog | undefined> {
         try {
-            const catalog = await this.fetchMcpMarketplaceFromApi()
+            const catalog = await loadMarketplaceCatalog(
+                ClineEnv.config()?.mcpBaseUrl ?? "",
+                () => this.stateManager.getRemoteConfigSettings().allowedMCPServers,
+            )
             if (catalog && sendCatalogEvent) {
                 await sendMcpMarketplaceCatalogEvent(this, catalog)
             }

@@ -149,61 +149,58 @@ async function expectHidden(sidebar: Frame) {
     }
 }
 
-floatingE2e(
-    "Floating controls - only scrolling reveals and message hover does not retain controls",
-    async ({ chat }, testInfo) => {
-        const { page, sidebar, requestCount } = chat
-        const scroller = chatScroller(sidebar)
-        await pointerOutside(page, sidebar)
-        await expect(trajectoryRail(sidebar).rail).toHaveCSS("opacity", "0")
-        const before = await scroller.evaluate((element) => ({
+async function checkScrollReveal(chat: FloatingChat, testInfo: TestInfo) {
+    const { page, sidebar, requestCount } = chat
+    const scroller = chatScroller(sidebar)
+    await pointerOutside(page, sidebar)
+    await expect(trajectoryRail(sidebar).rail).toHaveCSS("opacity", "0")
+    const before = await scroller.evaluate((element) => ({
+        top: element.scrollTop,
+        rows: element.querySelectorAll("[data-index]").length,
+    }))
+    const requests = requestCount()
+    await scroller.hover({ position: { x: 2, y: 100 } })
+    await capture(sidebar, testInfo, "hover-without-scroll")
+    await expectHidden(sidebar)
+    await page.waitForTimeout(1300) // Samples idle hover beyond the hold and fade.
+    await expectHidden(sidebar)
+    expect(
+        await scroller.evaluate((element) => ({
             top: element.scrollTop,
             rows: element.querySelectorAll("[data-index]").length,
-        }))
-        const requests = requestCount()
-        await scroller.hover({ position: { x: 2, y: 100 } })
-        await capture(sidebar, testInfo, "hover-without-scroll")
-        await expectHidden(sidebar)
-        await page.waitForTimeout(1300) // Samples idle hover beyond the hold and fade.
-        await expectHidden(sidebar)
+        })),
+    ).toEqual(before)
+    expect(requestCount()).toBe(requests)
+    const oldTop = await scroller.evaluate((element) => element.scrollTop)
+    await page.mouse.wheel(0, -120)
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).not.toBe(oldTop)
+    await expectShown(sidebar)
+    // A stationary pointer in the messages no longer prevents the idle fade.
+    await expectHidden(sidebar)
+    await pointerOutside(page, sidebar)
+    const beforeJump = await scroller.evaluate((element) => element.scrollTop)
+    await scroller.evaluate((element) => {
+        element.scrollTop = Math.max(0, element.scrollTop - 120)
+    })
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).not.toBe(beforeJump)
+    await expectShown(sidebar)
+    await expectHidden(sidebar)
+    // A hidden overlay does not win hit-testing in its former area.
+    for (const surface of [trajectoryRail(sidebar).rail, foldButton(sidebar), scrollButton(sidebar)]) {
+        if (!(await surface.count())) continue
         expect(
-            await scroller.evaluate((element) => ({
-                top: element.scrollTop,
-                rows: element.querySelectorAll("[data-index]").length,
-            })),
-        ).toEqual(before)
-        expect(requestCount()).toBe(requests)
-        const oldTop = await scroller.evaluate((element) => element.scrollTop)
-        await page.mouse.wheel(0, -120)
-        await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).not.toBe(oldTop)
-        await expectShown(sidebar)
-        // A stationary pointer in the messages no longer prevents the idle fade.
-        await expectHidden(sidebar)
-        await pointerOutside(page, sidebar)
-        const beforeJump = await scroller.evaluate((element) => element.scrollTop)
-        await scroller.evaluate((element) => {
-            element.scrollTop = Math.max(0, element.scrollTop - 120)
-        })
-        await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).not.toBe(beforeJump)
-        await expectShown(sidebar)
-        await expectHidden(sidebar)
-        // A hidden overlay does not win hit-testing in its former area.
-        for (const surface of [trajectoryRail(sidebar).rail, foldButton(sidebar), scrollButton(sidebar)]) {
-            if (!(await surface.count())) continue
-            expect(
-                await surface.evaluate((element) => {
-                    const box = element.getBoundingClientRect()
-                    return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
-                }),
-            ).toBe(false)
-        }
-        await scroller.hover({ position: { x: 2, y: 100 } })
-        await expectHidden(sidebar)
-        await page.mouse.wheel(0, 120)
-        await expectShown(sidebar)
-        expect(requestCount()).toBe(requests)
-    },
-)
+            await surface.evaluate((element) => {
+                const box = element.getBoundingClientRect()
+                return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+            }),
+        ).toBe(false)
+    }
+    await scroller.hover({ position: { x: 2, y: 100 } })
+    await expectHidden(sidebar)
+    await page.mouse.wheel(0, 120)
+    await expectShown(sidebar)
+    expect(requestCount()).toBe(requests)
+}
 
 async function expectDisjoint(sidebar: Frame, testInfo: TestInfo, name: string) {
     const metrics = await capture(sidebar, testInfo, name)
@@ -230,80 +227,77 @@ async function expectHit(button: Locator) {
     ).toBe(true)
 }
 
-floatingE2e(
-    "Floating controls - short viewport and resize keep long trajectory separate and every control clickable",
-    async ({ chat }, testInfo) => {
-        const { page, sidebar, base } = chat
-        const scroller = chatScroller(sidebar)
-        const rail = trajectoryRail(sidebar)
-        // Actual list scrolling reveals the controls and establishes the top-direction affordance.
-        await scroller.hover({ position: { x: 2, y: 100 } })
-        await page.mouse.wheel(0, -220)
-        await expect(sidebar.getByRole("button", { name: "Scroll to top", exact: true })).toBeAttached()
-        for (const height of [900, 600, 780]) {
-            await page.setViewportSize({ width: 1200, height })
-            await scroller.hover({ position: { x: 2, y: 60 } })
-            await page.mouse.wheel(0, -40)
-            await expectShown(sidebar)
-            // Hold the revealed control during screenshot capture without changing the reveal trigger.
-            await foldButton(sidebar).hover()
-            await expectDisjoint(sidebar, testInfo, `layout-${height}-collapsed`)
-            await foldButton(sidebar).click()
-            await expect(sidebar.getByRole("button", { name: "Collapse all activity", exact: true })).toBeAttached()
-            await expectDisjoint(sidebar, testInfo, `layout-${height}-expanded`)
-            await foldButton(sidebar).click()
-        }
-        await page.setViewportSize({ width: 1200, height: 600 })
+async function checkLayout(chat: FloatingChat, testInfo: TestInfo) {
+    const { page, sidebar, base } = chat
+    const scroller = chatScroller(sidebar)
+    const rail = trajectoryRail(sidebar)
+    // Actual list scrolling reveals the controls and establishes the top-direction affordance.
+    await scroller.hover({ position: { x: 2, y: 100 } })
+    await page.mouse.wheel(0, -220)
+    await expect(sidebar.getByRole("button", { name: "Scroll to top", exact: true })).toBeAttached()
+    for (const height of [900, 600, 780]) {
+        await page.setViewportSize({ width: 1200, height })
         await scroller.hover({ position: { x: 2, y: 60 } })
         await page.mouse.wheel(0, -40)
-        const railScroller = rail.rail.locator(":scope > div")
-        expect(await railScroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
-        await railScroller.hover()
-        await page.mouse.wheel(0, 2_000)
-        await expect
-            .poll(() => railScroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
-            .toBeLessThanOrEqual(1)
-        const last = rail.bar(prompt(TURN_COUNT - 1))
-        await last.hover()
-        await expect(sidebar.getByTestId("trajectory-turn-preview").filter({ hasText: prompt(TURN_COUNT - 1) })).toBeVisible()
-        await expectHit(last)
-        await last.click()
-        await expect(sidebar.locator(`[data-message-ts="${base + (TURN_COUNT - 1) * 10}"]`)).toBeInViewport()
-        await expect(last).toHaveAttribute("aria-current", "location")
-        // Move straight to Expand, without detouring to dismiss the open preview first.
-        const expand = foldButton(sidebar)
-        const expandBox = await expand.boundingBox()
-        expect(expandBox).not.toBeNull()
-        await page.mouse.move(expandBox!.x + expandBox!.width / 2, expandBox!.y + expandBox!.height / 2, { steps: 8 })
-        await capture(sidebar, testInfo, "direct-preview-to-expand")
-        await expect
-            .poll(() =>
-                expand.evaluate((element) => {
-                    const box = element.getBoundingClientRect()
-                    return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
-                }),
-            )
-            .toBe(true)
-        await expand.click()
+        await expectShown(sidebar)
+        // Hold the revealed control during screenshot capture without changing the reveal trigger.
+        await foldButton(sidebar).hover()
+        await expectDisjoint(sidebar, testInfo, `layout-${height}-collapsed`)
+        await foldButton(sidebar).click()
         await expect(sidebar.getByRole("button", { name: "Collapse all activity", exact: true })).toBeAttached()
-        await scroller.hover({ position: { x: 2, y: 60 } })
-        await page.mouse.wheel(0, -150)
-        const top = sidebar.getByRole("button", { name: "Scroll to top", exact: true })
-        await expectHit(top)
-        await top.click()
-        await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeLessThanOrEqual(1)
-        await scroller.hover({ position: { x: 2, y: 60 } })
-        await page.mouse.wheel(0, 150)
-        const bottom = sidebar.getByRole("button", { name: "Scroll to bottom", exact: true })
-        await expectHit(bottom)
-        await bottom.click()
-        await expect
-            .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
-            .toBeLessThanOrEqual(10)
-    },
-)
+        await expectDisjoint(sidebar, testInfo, `layout-${height}-expanded`)
+        await foldButton(sidebar).click()
+    }
+    await page.setViewportSize({ width: 1200, height: 600 })
+    await scroller.hover({ position: { x: 2, y: 60 } })
+    await page.mouse.wheel(0, -40)
+    const railScroller = rail.rail.locator(":scope > div")
+    expect(await railScroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
+    await railScroller.hover()
+    await page.mouse.wheel(0, 2_000)
+    await expect
+        .poll(() => railScroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
+        .toBeLessThanOrEqual(1)
+    const last = rail.bar(prompt(TURN_COUNT - 1))
+    await last.hover()
+    await expect(sidebar.getByTestId("trajectory-turn-preview").filter({ hasText: prompt(TURN_COUNT - 1) })).toBeVisible()
+    await expectHit(last)
+    await last.click()
+    await expect(sidebar.locator(`[data-message-ts="${base + (TURN_COUNT - 1) * 10}"]`)).toBeInViewport()
+    await expect(last).toHaveAttribute("aria-current", "location")
+    // Move straight to Expand, without detouring to dismiss the open preview first.
+    const expand = foldButton(sidebar)
+    const expandBox = await expand.boundingBox()
+    expect(expandBox).not.toBeNull()
+    await page.mouse.move(expandBox!.x + expandBox!.width / 2, expandBox!.y + expandBox!.height / 2, { steps: 8 })
+    await capture(sidebar, testInfo, "direct-preview-to-expand")
+    await expect
+        .poll(() =>
+            expand.evaluate((element) => {
+                const box = element.getBoundingClientRect()
+                return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+            }),
+        )
+        .toBe(true)
+    await expand.click()
+    await expect(sidebar.getByRole("button", { name: "Collapse all activity", exact: true })).toBeAttached()
+    await scroller.hover({ position: { x: 2, y: 60 } })
+    await page.mouse.wheel(0, -150)
+    const top = sidebar.getByRole("button", { name: "Scroll to top", exact: true })
+    await expectHit(top)
+    await top.click()
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeLessThanOrEqual(1)
+    await scroller.hover({ position: { x: 2, y: 60 } })
+    await page.mouse.wheel(0, 150)
+    const bottom = sidebar.getByRole("button", { name: "Scroll to bottom", exact: true })
+    await expectHit(bottom)
+    await bottom.click()
+    await expect
+        .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
+        .toBeLessThanOrEqual(10)
+}
 
-floatingE2e("Floating controls - keyboard focus reveals hidden controls and keeps them reachable off hover", async ({ chat }) => {
+async function checkKeyboardReveal(chat: FloatingChat) {
     const { page, sidebar } = chat
     await pointerOutside(page, sidebar)
     await expectHidden(sidebar)
@@ -322,4 +316,33 @@ floatingE2e("Floating controls - keyboard focus reveals hidden controls and keep
     await expectShown(sidebar)
     await pointerOutside(page, sidebar)
     await expectHidden(sidebar)
-})
+}
+
+async function resetControls({ page, sidebar }: FloatingChat) {
+    await page.setViewportSize({ width: 1200, height: 900 })
+    const collapse = sidebar.getByRole("button", { name: "Collapse all activity", exact: true })
+    if (await collapse.count()) await collapse.press("Enter")
+    await expect(sidebar.getByRole("button", { name: "Expand all activity", exact: true })).toBeAttached()
+    const scroller = chatScroller(sidebar)
+    await scroller.evaluate((element) => {
+        element.scrollTop = element.scrollHeight
+    })
+    await expect
+        .poll(() => scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
+        .toBeLessThanOrEqual(10)
+    await pointerOutside(page, sidebar)
+    await expectHidden(sidebar)
+}
+
+floatingE2e(
+    "Floating controls respond to scroll, keyboard focus, and viewport changes in one conversation",
+    async ({ chat }, testInfo) => {
+        await e2e.step("scrolling reveals controls and message hover does not retain them", () =>
+            checkScrollReveal(chat, testInfo),
+        )
+        await resetControls(chat)
+        await e2e.step("keyboard focus reveals and operates controls off hover", () => checkKeyboardReveal(chat))
+        await resetControls(chat)
+        await e2e.step("resize keeps the trajectory and controls separate and clickable", () => checkLayout(chat, testInfo))
+    },
+)

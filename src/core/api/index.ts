@@ -54,6 +54,7 @@ import { applyTaskRuntimeOverrides } from "./runtime-profile"
 import { withCrossModelHistory } from "./transform/cross-model-history-handler"
 
 export * from "./ApiHandler"
+export { resolveProvider, resolveProviderFromProfile } from "./provider-resolution"
 
 /**
  * Pure dispatch — each handler receives the full ApiHandlerContext and reads
@@ -205,19 +206,6 @@ function createHandlerForProvider(ctx: ApiHandlerContext): ApiHandler {
         getDisabledServerTools: () => resolveProfileDisabledServerTools(profile),
     })
     return instrumentApiHandler(withCrossModelHistory(handler), ctx)
-}
-
-export function resolveProviderFromProfile(profileName?: string): string | undefined {
-    if (!profileName) return undefined
-    const profile = findEnabledProfileByName(profileName)
-    return profile?.provider
-}
-
-export function resolveProvider(config: ApiConfiguration, mode: Mode): string | undefined {
-    const profileName = mode === "plan" ? config.planModeProfile : config.actModeProfile
-    if (!profileName) return undefined
-    const profile = findEnabledProfileByName(profileName)
-    return profile?.provider
 }
 
 /**

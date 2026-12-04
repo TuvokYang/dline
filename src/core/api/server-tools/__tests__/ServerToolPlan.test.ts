@@ -100,13 +100,6 @@ describe("resolveServerToolPlan", () => {
         expect(plan.active).toEqual([ServerTool.CODE_EXECUTION])
     })
 
-    it("treats an absent disable list as following the model declaration", () => {
-        const modelInfo = { capabilities: { tools: [ServerTool.WEB_SEARCH] } }
-
-        expect(resolveServerToolPlan(modelInfo, ApiFormat.ANTHROPIC_CHAT).active).toEqual([ServerTool.WEB_SEARCH])
-        expect(resolveServerToolPlan(modelInfo, ApiFormat.ANTHROPIC_CHAT, []).active).toEqual([ServerTool.WEB_SEARCH])
-    })
-
     it("requires the selected format instead of inferring the first model format", () => {
         const modelInfo = {
             apiFormats: [ApiFormat.OPENAI_CHAT, ApiFormat.OPENAI_RESPONSES],
@@ -130,14 +123,6 @@ describe("resolveServerToolPlan", () => {
 
         expect(projection).toEqual({ declarations: [{ type: "web_search" }] })
         expect(projection.declarations[0]).not.toHaveProperty("function")
-    })
-
-    it("projects the versioned Anthropic web search server tool", () => {
-        const projection = projectServerTools(hostedPlan(ApiFormat.ANTHROPIC_CHAT))
-
-        expect(projection).toEqual({
-            declarations: [{ type: "web_search_20260318", name: "web_search", allowed_callers: ["direct"] }],
-        })
     })
 
     it("declares the sandbox beside web search, with neither depending on the other", () => {

@@ -1,6 +1,7 @@
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
+import { composerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
-import { expect, type Frame, type Page } from "@playwright/test"
+import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 
 /**
  * Chat rendering journey.
@@ -335,16 +336,27 @@ e2e(
             await expect(sidebar.getByTestId("latex-block")).toHaveCount(2)
             expect(await sidebar.getByTestId("latex-block").nth(1).isVisible()).toBe(false)
 
-            // Copying yields the raw TeX source, not the rendered SVG, in both states.
-            const readClipboard = () => app.evaluate(({ clipboard }) => clipboard.readText())
-            const copyButtons = sidebar.getByRole("button", { name: "Copy LaTeX source" })
-            await expect(copyButtons).toHaveCount(2)
-
-            await copyButtons.first().click()
-            await expect.poll(readClipboard, { timeout: 10_000 }).toBe(RENDERABLE_FORMULA)
-
-            await copyButtons.nth(1).click()
-            await expect.poll(readClipboard, { timeout: 10_000 }).toBe(BROKEN_FORMULA)
+            await expect(sidebar.getByRole("button", { name: "Copy LaTeX source" })).toHaveCount(2)
+            const expectCopiedSource = async (block: Locator, source: string) => {
+                const controls = block.locator("..")
+                const copy = controls.getByRole("button", { name: /^(Copy LaTeX source|Copied)$/ })
+                await page.bringToFront()
+                await copy.click()
+                await expect(controls.getByRole("button", { name: "Copied", exact: true })).toBeVisible({ timeout: 1_000 })
+                const nativeMatch = await app.evaluate(({ clipboard }, text) => clipboard.readText() === text, source)
+                const input = sidebar.getByTestId("chat-input")
+                const pasteKey = process.platform === "darwin" ? "Meta+V" : "Control+V"
+                let pasteMatch: boolean
+                try {
+                    await input.press(pasteKey)
+                    pasteMatch = (await composerText(input)) === source
+                } finally {
+                    await input.fill("")
+                }
+                expect({ nativeMatch, pasteMatch }).toEqual({ nativeMatch: true, pasteMatch: true })
+            }
+            await expectCopiedSource(renderedBlock, RENDERABLE_FORMULA)
+            await expectCopiedSource(failedBlock, BROKEN_FORMULA)
 
             // A non-math fenced block keeps the ordinary highlighted <pre> rendering.
             const shellCode = sidebar.locator("pre code.language-bash").filter({ hasText: shellMarker })

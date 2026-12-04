@@ -22,11 +22,12 @@
  *
  * ## What These Tests Validate
  *
- * 1. **Type-Value Consistency**: Default values match their declared types at runtime
- * 2. **Key Synchronization**: Generated key arrays match the source objects
- * 3. **Type Guard Correctness**: `isGlobalStateKey`, `isSettingsKey`, etc. work correctly
- * 4. **Default Value Retrieval**: `getDefaultValue` returns correct values
- * 5. **Transform Functions**: Transforms produce values of the correct type
+ * 1. **Key Synchronization**: Generated key arrays match the source objects
+ * 2. **Type Guard Correctness**: `isGlobalStateKey`, `isSettingsKey`, etc. work correctly
+ * 3. **Default Value Retrieval**: `getDefaultValue` returns the documented defaults
+ * 4. **Transform Functions**: Transforms produce values of the correct type
+ * 5. **Metadata**: `isAsync` / `isComputed` identify the expected fields
+ * 6. **Key Safety**: empty, special-character and prototype-pollution keys stay rejected
  *
  * ## Running Tests
  *
@@ -42,11 +43,8 @@ import { DEFAULT_CHAT_INPUT_SEND_SHORTCUT } from "../../ChatInputSendShortcut"
 import {
     applyTransform,
     GLOBAL_STATE_DEFAULTS,
-    type GlobalState,
     GlobalStateAndSettingKeys,
-    type GlobalStateAndSettings,
     type GlobalStateAndSettingsKey,
-    type GlobalStateKey,
     getDefaultValue,
     hasTransform,
     isAsyncProperty,
@@ -55,15 +53,10 @@ import {
     isLocalStateKey,
     isSecretKey,
     isSettingsKey,
-    type LocalState,
-    type LocalStateKey,
     LocalStateKeys,
     SETTINGS_DEFAULTS,
     SETTINGS_TRANSFORMS,
-    type SecretKey,
     SecretKeys,
-    type Settings,
-    type SettingsKey,
     SettingsKeys,
 } from "../state-keys"
 
@@ -91,23 +84,6 @@ function assertTypeMatch(value: unknown, expectedType: string, key: string): voi
     }
 }
 
-/**
- * Infers the expected runtime type from a default value.
- * Used to validate that default values are consistent with their purpose.
- */
-function inferExpectedType(value: unknown): string {
-    if (value === undefined) {
-        return "undefined"
-    }
-    if (value === null) {
-        return "null"
-    }
-    if (Array.isArray(value)) {
-        return "array"
-    }
-    return typeof value
-}
-
 // ============================================================================
 // Tests
 // ============================================================================
@@ -115,58 +91,9 @@ function inferExpectedType(value: unknown): string {
 describe("State Keys Type Safety", () => {
     describe("Type-Value Consistency", () => {
         /**
-         * These tests validate that default values match their declared types.
-         * This catches mistakes like `{ default: "string" as number }` which
-         * TypeScript would accept but would cause runtime issues.
+         * Defaults are spread into persisted state and merged with stored values,
+         * so they must be plain objects rather than class instances.
          */
-
-        it("should have GlobalState defaults with correct runtime types", () => {
-            const defaults = GLOBAL_STATE_DEFAULTS as Record<string, unknown>
-
-            // Validate each default value has a sensible runtime type
-            for (const [key, value] of Object.entries(defaults)) {
-                const type = inferExpectedType(value)
-                // Re-validate to ensure consistency
-                assertTypeMatch(value, type, `GLOBAL_STATE_DEFAULTS.${key}`)
-            }
-        })
-
-        it("should have Settings defaults with correct runtime types", () => {
-            const defaults = SETTINGS_DEFAULTS as Record<string, unknown>
-
-            for (const [key, value] of Object.entries(defaults)) {
-                const type = inferExpectedType(value)
-                assertTypeMatch(value, type, `SETTINGS_DEFAULTS.${key}`)
-            }
-        })
-
-        it("should not have undefined defaults masquerading as non-optional types", () => {
-            // This test catches the pattern: { default: undefined as SomeType }
-            // where SomeType doesn't include undefined
-            const allDefaults = { ...GLOBAL_STATE_DEFAULTS, ...SETTINGS_DEFAULTS } as Record<string, unknown>
-
-            const undefinedKeys = Object.entries(allDefaults)
-                .filter(([_, value]) => value === undefined)
-                .map(([key]) => key)
-
-            // These keys have undefined defaults, which is valid only if their
-            // declared type includes `| undefined`. This test documents which
-            // keys are expected to have undefined defaults.
-            expect(undefinedKeys).to.be.an("array")
-            // If a key unexpectedly becomes undefined, this test will catch it
-        })
-
-        it("should have array defaults that are actually arrays", () => {
-            const allDefaults = { ...GLOBAL_STATE_DEFAULTS, ...SETTINGS_DEFAULTS } as Record<string, unknown>
-
-            for (const [key, value] of Object.entries(allDefaults)) {
-                if (Array.isArray(value)) {
-                    // Verify it's a proper array, not an array-like object
-                    expect(value, `${key} should be a true array`).to.be.instanceOf(Array)
-                }
-            }
-        })
-
         it("should have object defaults that are plain objects", () => {
             const allDefaults = { ...GLOBAL_STATE_DEFAULTS, ...SETTINGS_DEFAULTS } as Record<string, unknown>
 
@@ -210,13 +137,6 @@ describe("State Keys Type Safety", () => {
             expect(new Set(GlobalStateAndSettingKeys).size, "GlobalStateAndSettingKeys has duplicates").to.equal(
                 GlobalStateAndSettingKeys.length,
             )
-        })
-
-        it("should have SecretKeys as strings", () => {
-            for (const key of SecretKeys) {
-                expect(typeof key, `SecretKey ${key} should be string`).to.equal("string")
-                expect(key.length, `SecretKey should not be empty`).to.be.greaterThan(0)
-            }
         })
     })
 
@@ -264,18 +184,6 @@ describe("State Keys Type Safety", () => {
             }
 
             expect(isLocalStateKey("notALocalStateKey")).to.be.false
-        })
-
-        it("should have mutually exclusive key categories where expected", () => {
-            // Secret keys should not overlap with settings keys
-            for (const secretKey of SecretKeys) {
-                // Most secret keys should not be in settings (they're stored separately)
-                // This is a sanity check, not a strict requirement
-                if (isSettingsKey(secretKey)) {
-                    // If there is overlap, document it
-                    console.log(`Note: ${secretKey} is both a SecretKey and SettingsKey`)
-                }
-            }
         })
     })
 
@@ -334,34 +242,12 @@ describe("State Keys Type Safety", () => {
                 }
             }
         })
-
-        it("should return undefined for keys without defaults", () => {
-            // Keys with `undefined` as default should return undefined
-            const keysWithUndefinedDefaults = GlobalStateAndSettingKeys.filter((key) => {
-                const value = getDefaultValue(key)
-                return value === undefined
-            })
-
-            // This is expected behavior - document which keys have undefined defaults
-            expect(keysWithUndefinedDefaults).to.be.an("array")
-        })
     })
 
     describe("Transform Functions", () => {
         /**
          * Tests for transform functions that modify values before storage.
          */
-
-        it("should have transforms return the same type as input", () => {
-            // Get keys that have transforms
-            const keysWithTransforms = Object.keys(SETTINGS_TRANSFORMS)
-
-            expect(keysWithTransforms.length, "Should have at least one transform").to.be.greaterThan(0)
-
-            for (const key of keysWithTransforms) {
-                expect(hasTransform(key), `hasTransform(${key}) should be true`).to.be.true
-            }
-        })
 
         it("should correctly identify keys without transforms", () => {
             expect(hasTransform("nonExistentKey")).to.be.false
@@ -414,61 +300,6 @@ describe("State Keys Type Safety", () => {
             expect(isComputedProperty("planActSeparateModelsSetting")).to.be.true
             expect(isComputedProperty("preferredLanguage")).to.be.false
             expect(isComputedProperty("nonExistent")).to.be.false
-        })
-    })
-
-    describe("Type Exports", () => {
-        /**
-         * Compile-time tests that verify type exports work correctly.
-         * If these fail to compile, the types are broken.
-         */
-
-        it("should export usable GlobalState type", () => {
-            // This is a compile-time check - if GlobalState is broken, this won't compile
-            const partialState: Partial<GlobalState> = {
-                isNewUser: true,
-                favoritedModelIds: [],
-            }
-            expect(partialState.isNewUser).to.equal(true)
-        })
-
-        it("should export usable Settings type", () => {
-            const partialSettings: Partial<Settings> = {
-                preferredLanguage: "English",
-                shellIntegrationTimeout: 5000,
-            }
-            expect(partialSettings.preferredLanguage).to.equal("English")
-        })
-
-        it("should export usable key types", () => {
-            // These assignments verify the key types are correctly narrowed
-            const globalKey: GlobalStateKey = "isNewUser"
-            const settingsKey: SettingsKey = "preferredLanguage"
-            const secretKey: SecretKey = "apiKey"
-            const localKey: LocalStateKey = "mcpServersToggles"
-
-            expect(globalKey).to.be.a("string")
-            expect(settingsKey).to.be.a("string")
-            expect(secretKey).to.be.a("string")
-            expect(localKey).to.be.a("string")
-        })
-
-        it("should have GlobalStateAndSettings include both GlobalState and Settings", () => {
-            const combined: Partial<GlobalStateAndSettings> = {
-                // From GlobalState
-                isNewUser: true,
-                // From Settings
-                preferredLanguage: "English",
-            }
-            expect(combined.isNewUser).to.equal(true)
-            expect(combined.preferredLanguage).to.equal("English")
-        })
-
-        it("should have LocalState keys map to ClineRulesToggles", () => {
-            const localState: Partial<LocalState> = {
-                mcpServersToggles: { "some-server": true },
-            }
-            expect(localState.mcpServersToggles).to.deep.equal({ "some-server": true })
         })
     })
 

@@ -1,10 +1,12 @@
-import { Controller } from "@core/controller"
+import type { Controller } from "@core/controller"
 import { serviceHandlers } from "@generated/hosts/vscode/protobus-services"
-import { GrpcCancel, GrpcRequest } from "@shared/WebviewMessage"
+import type { GrpcCancel, GrpcRequest } from "@shared/WebviewMessage"
 import { expect } from "chai"
 import { afterEach, beforeEach, describe, it, vi } from "vitest"
-// sinon import removed
 import { getRequestRegistry, handleGrpcRequest, handleGrpcRequestCancel } from "./grpc-handler"
+
+// These tests register a synthetic service and exercise dispatch and cancellation.
+vi.mock("@generated/hosts/vscode/protobus-services", () => ({ serviceHandlers: {} }))
 
 describe("grpc-handler", () => {
     let sandbox: any /* sinon.SinonSandbox → vitest */

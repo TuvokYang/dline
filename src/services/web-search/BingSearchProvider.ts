@@ -1,14 +1,9 @@
 import { BrowserHtmlSearchProvider } from "./BrowserHtmlSearchProvider"
 import { type BrowserSearchPageLoader, PuppeteerBrowserSearchPageLoader } from "./BrowserSearchPageLoader"
+import { localSearchDescriptors } from "./LocalSearchProvider"
 
 export class BingSearchProvider extends BrowserHtmlSearchProvider {
-    static readonly descriptor = {
-        id: "bing" as const,
-        label: "Browser / Bing",
-        execution: "dline" as const,
-        supportsPrompt: false,
-    }
-    readonly descriptor = BingSearchProvider.descriptor
+    readonly descriptor = localSearchDescriptors.bing
     protected readonly selectors = {
         result: "li.b_algo",
         link: "h2 a",

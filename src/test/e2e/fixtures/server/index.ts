@@ -129,6 +129,8 @@ interface MockResponseOptions {
     /** Keep a chat-family stream open after its first content or tool-call chunk. */
     afterChatContentDelayMs?: number
     afterReasoningDelayMs?: number
+    /** Hold after the first streamed reasoning output. */
+    afterReasoningGate?: string
     /**
      * Emit this many distinct Responses `reasoning` items carrying `encrypted_content`
      * before any other output item. Long high-effort reasoning turns produce hundreds of
@@ -155,8 +157,11 @@ interface MockResponseOptions {
     afterToolCompletionHoldMs?: number
     /** Delay the final Provider usage event after all response content is emitted. */
     beforeUsageDelayMs?: number
+    /** Hold Responses or Messages after emitting content and before final usage. */
+    beforeUsageGate?: string
     /** Keep the stream open after the final Provider usage event. */
     afterUsageHoldMs?: number
+    afterUsageGate?: string
     /** Split native tool arguments into multiple provider stream events. */
     toolArgumentChunkSize?: number
     /** Delay between native tool argument stream events. */
@@ -246,6 +251,7 @@ export type OpenAiMockResponse =
           message: string
           code?: string
           delayMs?: number
+          holdUntilReleased?: string
           disconnect?: boolean
           requestId?: string
           details?: Readonly<Record<string, string | number | boolean>>
@@ -1379,6 +1385,7 @@ export class ClineApiServerMock {
                         model,
                         protocol,
                         stream: parsed.stream,
+                        waitForGate: (name) => controller.responseGateReleased(name),
                     })
                     return
                 }

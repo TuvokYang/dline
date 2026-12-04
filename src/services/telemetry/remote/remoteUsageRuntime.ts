@@ -10,7 +10,7 @@ import { installTaskUsageAccountingSink } from "@/core/task/observability/task-u
 import type { DeviceTokenBroker } from "./auth/DeviceTokenBroker"
 import { createDeviceTokenBroker } from "./auth/exchangeRuntime"
 import { sanitizeUsageClient, type UsageClientWire } from "./contracts/usageBody"
-import { DlineOtelHttpClient } from "./transport/DlineOtelHttpClient"
+import { DlineOtelHttpClient, loopbackEndpointOverride } from "./transport/DlineOtelHttpClient"
 import { RemoteUsageCoordinator } from "./usage/RemoteUsageCoordinator"
 import { UsageDeliveryWorker } from "./usage/UsageDeliveryWorker"
 import type { RemoteUsageLog } from "./usage/usageCycleLog"
@@ -54,6 +54,12 @@ export async function startRemoteUsage(options: RemoteUsageRuntimeOptions): Prom
             `[RemoteUsage] ${documentName} could not be read (damaged, or written by an incompatible Dline build) and was moved to quarantine; its state starts over`,
         )
     const transport = new DlineOtelHttpClient({ clientVersion: client.version, endpoint: options.endpoint })
+    const fastInterval =
+        process.env.E2E_TEST === "true" &&
+        process.env.DLINE_E2E_FAST_USAGE === "true" &&
+        loopbackEndpointOverride(options.endpoint)
+            ? 5_000
+            : undefined
     const credentials = new DeviceCredentialRepository(layout, { onQuarantine })
     const outbox = new UsageOutboxRepository(layout, {
         onQuarantine,
@@ -83,6 +89,7 @@ export async function startRemoteUsage(options: RemoteUsageRuntimeOptions): Prom
         transport,
         client,
         ownerId,
+        maxOpenBucketAgeMs: fastInterval,
         readAttemptGrant: async () => {
             const grant = await credentials.readActiveDeviceGrant(Date.now(), "usage")
             return grant ? { contract: grant.usageContract } : undefined
@@ -95,6 +102,7 @@ export async function startRemoteUsage(options: RemoteUsageRuntimeOptions): Prom
         spool,
         finalization: new UsageAttemptFinalizationStore(layout, ownerId, { onQuarantine }),
         worker,
+        cycleIntervalMs: fastInterval,
         readPolicyInputs: options.readPolicyInputs,
         log: options.log,
         onReportingChanged: notifyReportingListeners,

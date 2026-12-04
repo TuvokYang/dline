@@ -28,6 +28,7 @@ export interface TaskRuntimeOptions {
     readonly holdRestoredCommands?: boolean
     readonly automaticResponses?: AutomaticDialogDeliveryPort
     readonly deadlineClock?: TaskDeadlineClock
+    readonly awayTimeoutMs?: number
 }
 
 export class TaskRuntime implements RuntimeFacade {
@@ -59,7 +60,7 @@ export class TaskRuntime implements RuntimeFacade {
         )
         this.commits = new CommitPipeline(options.vault, options.taskView, options.diagnostics)
         this.outbox = new DurableCommandOutbox(this.router, options.publications, options.diagnostics)
-        this.events = new EventLoop(options.initialState, this.commits, this.outbox)
+        this.events = new EventLoop(options.initialState, this.commits, this.outbox, options.awayTimeoutMs)
         this.writable = options.deferRestoredCommands !== true
         this.restoredReleaseAllowed = options.holdRestoredCommands !== true
         this.deadlineClock = options.deadlineClock ?? systemTaskDeadlineClock
