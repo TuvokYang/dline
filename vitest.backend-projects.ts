@@ -81,11 +81,6 @@ export function createBackendProject(name: string, include: string[], exclude: s
 export const backendProjects = [
     createBackendProject("backend-task", ["src/core/task/**/*.test.ts"]),
     createBackendProject("backend-prompts", ["src/core/prompts/**/*.test.ts"]),
-    createBackendProject("backend-hooks", ["src/core/hooks/**/*.test.ts"]),
-    createBackendProject(
-        "backend-core",
-        ["src/core/**/*.test.ts"],
-        ["src/core/task/**", "src/core/prompts/**", "src/core/hooks/**"],
-    ),
+    createBackendProject("backend-core", ["src/core/**/*.test.ts"], ["src/core/task/**", "src/core/prompts/**"]),
     createBackendProject("backend", ["src/**/*.test.ts", "src/**/__tests__/**/*.test.ts"], ["src/core/**"]),
 ]

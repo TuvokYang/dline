@@ -11,9 +11,7 @@ const REQUIRED_CHECKS = [
     "TypeScript",
     "Biome",
     "Smoke",
-    ...["backend-task", "backend-prompts", "backend-hooks", "backend-core", "backend", "webview"].map(
-        (project) => `Vitest (${project})`,
-    ),
+    ...["backend-task", "backend-prompts", "backend-core", "backend", "webview"].map((project) => `Vitest (${project})`),
 ]
 
 export function assertTagHead({ tag, sha, main, tagged }) {
