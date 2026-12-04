@@ -300,7 +300,9 @@ export class E2ETestHelper {
         const bringYourOwnKey = webview.getByText("Bring my own API key")
         const chatInput = webview.getByTestId("chat-input")
         try {
-            await expect(bringYourOwnKey.or(chatInput)).toBeVisible()
+            // The webview may need longer than the 5s expect default to mount on a loaded
+            // CI runner; every functional job shares the same runner pool.
+            await expect(bringYourOwnKey.or(chatInput)).toBeVisible({ timeout: 30_000 })
 
             if (await bringYourOwnKey.isVisible()) {
                 await bringYourOwnKey.click()
