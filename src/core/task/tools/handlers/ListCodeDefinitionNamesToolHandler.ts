@@ -1,4 +1,4 @@
-import { resolveProvider } from "@core/api"
+import { resolveProvider } from "@core/api/provider-resolution"
 import type { ToolUse } from "@core/assistant-message"
 import { resolveWorkspacePath } from "@core/workspace"
 import { parseSourceCodeForDefinitionsTopLevel } from "@services/tree-sitter"

@@ -1,5 +1,5 @@
 import path from "node:path"
-import { resolveProvider } from "@core/api"
+import { resolveProvider } from "@core/api/provider-resolution"
 import { isTaskReadScopePath } from "@core/artifacts/runtime"
 import type { ToolUse } from "@core/assistant-message"
 import { formatResponse } from "@core/prompts/responses"

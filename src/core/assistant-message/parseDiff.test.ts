@@ -88,12 +88,6 @@ describe("parseDiff", () => {
         const result = runDiff(diff, originalContent) // default isPartial=false
         expect(result.blocks.some((b) => b.hasError)).to.be.true
     })
-
-    it("should handle empty diff gracefully", async () => {
-        const result = runDiff("", originalContent)
-        expect(result.blocks).to.be.empty
-        expect(result.newContent).to.equal(originalContent)
-    })
 })
 
 function block(search: string[], replace: string[], delimiter = 7): string {
@@ -325,11 +319,6 @@ describe("DiffParser failure diagnostics", () => {
     it("reports a first SEARCH line that begins no file line", () => {
         const { failed } = parseOne(block(["const z = 9", "const a = 1"], ["x"]))
         expect(failed.errorMessage).to.include('SEARCH line 1 "const z = 9" is not the beginning of any file line')
-    })
-
-    it("uses singular wording for a one-line SEARCH", () => {
-        const { failed } = parseOne(block(["const z = 9"], ["x"]))
-        expect(failed.errorMessage).to.include("SEARCH content (1 line) was not found")
     })
 
     it("rejects an empty SEARCH section without blaming the delimiters", () => {

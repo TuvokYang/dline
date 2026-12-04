@@ -1,8 +1,8 @@
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import * as path from "node:path"
-import type { MockApiConsumption } from "@e2e/fixtures/server"
+import type { MockApiConsumption, OpenAiMockResponse } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
-import { type ComposerTextReaderWindow, expectComposerText, installComposerTextReader } from "@e2e/utils/composer"
+import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { readTaskConversationText, readTaskUiMessagesText, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import {
@@ -61,57 +61,11 @@ function expectRequestUserFeedbackOnce(consumption: MockApiConsumption, ...marke
     }
 }
 
-async function startEchoOverlapObserver(sidebar: Frame, marker: string): Promise<void> {
-    await installComposerTextReader(sidebar)
-    await sidebar.evaluate((submittedText) => {
-        const scope = window as typeof window &
-            ComposerTextReaderWindow & {
-                __dlineEchoOverlap?: boolean
-                __dlineEchoObserver?: MutationObserver
-            }
-        const readDraft = scope.__dlineE2EComposerText
-        if (!readDraft) throw new Error("composer text reader is not installed")
-        scope.__dlineEchoObserver?.disconnect()
-        scope.__dlineEchoOverlap = false
-        const checkForOverlap = () => {
-            const input = document.querySelector('[data-testid="chat-input"]')
-            const echoedFeedback = Array.from(
-                document.querySelectorAll('[data-testid="direct-user-input"], [data-testid="queued-user-input"]'),
-            ).some((element) => element.textContent?.includes(submittedText))
-            if (echoedFeedback && input && readDraft(input) === submittedText) {
-                scope.__dlineEchoOverlap = true
-            }
-        }
-        const observer = new MutationObserver(checkForOverlap)
-        observer.observe(document.body, { childList: true, characterData: true, subtree: true })
-        scope.__dlineEchoObserver = observer
-        checkForOverlap()
-    }, marker)
-}
-
-async function stopEchoOverlapObserver(sidebar: Frame): Promise<{ inputValue: string; overlap: boolean }> {
-    return sidebar.evaluate(() => {
-        const scope = window as typeof window &
-            ComposerTextReaderWindow & {
-                __dlineEchoOverlap?: boolean
-                __dlineEchoObserver?: MutationObserver
-            }
-        scope.__dlineEchoObserver?.disconnect()
-        const input = document.querySelector('[data-testid="chat-input"]')
-        const result = {
-            inputValue: input && scope.__dlineE2EComposerText ? scope.__dlineE2EComposerText(input) : "",
-            overlap: scope.__dlineEchoOverlap === true,
-        }
-        delete scope.__dlineEchoObserver
-        delete scope.__dlineEchoOverlap
-        return result
-    })
-}
-
 async function closeCurrentTask(sidebar: Frame): Promise<void> {
     const closeButton = sidebar.getByRole("button", { name: "Close Task", exact: true })
     await expect(closeButton).toBeVisible()
     await closeButton.click()
+    await expect(closeButton).toHaveCount(0)
     await expect(sidebar.getByTestId("chat-input")).toBeVisible()
     await E2ETestHelper.dismissWhatsNewModal(sidebar)
 }
@@ -269,57 +223,6 @@ e2e(
         await expect(submittedFeedback).toHaveCount(0)
         expect(server.openAiRequestCount).toBe(1)
         expect(JSON.stringify(server.getOpenAiRequestBodies())).not.toContain(unsentDraft)
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-    },
-)
-
-e2e(
-    "Chat input - Enter, mouse, and keyboard send clear as soon as accepted feedback is echoed",
-    async ({ helper, server, sidebar, userDataDir }) => {
-        e2e.setTimeout(180_000)
-        await helper.signin(sidebar)
-        server.resetOpenAiMock()
-        server.enqueueOpenAiResponses(
-            { type: "tool", name: "qna_respond", arguments: { response: "E2E_ECHO_CLEAR_ENTER_PROMPT" } },
-            { type: "tool", name: "qna_respond", arguments: { response: "E2E_ECHO_CLEAR_MOUSE_PROMPT" } },
-            { type: "tool", name: "qna_respond", arguments: { response: "E2E_ECHO_CLEAR_KEYBOARD_PROMPT" } },
-            { type: "tool", name: "attempt_completion", arguments: { result: "E2E_ECHO_CLEAR_DONE" } },
-        )
-
-        await sendTask(sidebar, "E2E_ECHO_CLEAR_TASK")
-        await expect(sidebar.getByText("E2E_ECHO_CLEAR_ENTER_PROMPT", { exact: true })).toBeVisible({ timeout: 60_000 })
-
-        const input = sidebar.getByTestId("chat-input")
-        const enterFeedback = "E2E_ECHO_CLEAR_ENTER_FEEDBACK"
-        await input.fill(enterFeedback)
-        await startEchoOverlapObserver(sidebar, enterFeedback)
-        await input.press("Enter")
-        await expectSingleUserFeedback(sidebar, enterFeedback)
-        const enterObservation = await stopEchoOverlapObserver(sidebar)
-
-        await expect(sidebar.getByText("E2E_ECHO_CLEAR_MOUSE_PROMPT", { exact: true })).toBeVisible({ timeout: 60_000 })
-        const mouseFeedback = "E2E_ECHO_CLEAR_MOUSE_FEEDBACK"
-        await input.fill(mouseFeedback)
-        await startEchoOverlapObserver(sidebar, mouseFeedback)
-        await sidebar.getByTestId("send-button").click()
-        await expectSingleUserFeedback(sidebar, mouseFeedback)
-        const mouseObservation = await stopEchoOverlapObserver(sidebar)
-
-        await expect(sidebar.getByText("E2E_ECHO_CLEAR_KEYBOARD_PROMPT", { exact: true })).toBeVisible({ timeout: 60_000 })
-        const keyboardFeedback = "E2E_ECHO_CLEAR_KEYBOARD_FEEDBACK"
-        await input.fill(keyboardFeedback)
-        await startEchoOverlapObserver(sidebar, keyboardFeedback)
-        const sendButton = sidebar.getByRole("button", { name: "Send message", exact: true })
-        await input.press("Tab")
-        await expect(sendButton).toBeFocused()
-        await sendButton.press("Space")
-        await expectSingleUserFeedback(sidebar, keyboardFeedback)
-        const keyboardObservation = await stopEchoOverlapObserver(sidebar)
-
-        expect(enterObservation).toEqual({ inputValue: "", overlap: false })
-        expect(mouseObservation).toEqual({ inputValue: "", overlap: false })
-        expect(keyboardObservation).toEqual({ inputValue: "", overlap: false })
-        await expect(sidebar.getByText("E2E_ECHO_CLEAR_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
     },
 )
@@ -512,89 +415,88 @@ e2e(
     },
 )
 
-const waitingTurnEndDraftCases = [
-    {
-        name: "qna_respond",
-        response: {
-            type: "tool" as const,
-            name: "qna_respond",
-            arguments: { response: "E2E_UNSENT_QNA_TURN_END" },
-        },
-        visibleText: "E2E_UNSENT_QNA_TURN_END",
-    },
-    {
-        name: "generate_report",
-        response: {
-            type: "tool" as const,
-            name: "generate_report",
-            arguments: { title: "E2E_UNSENT_REPORT_TURN_END", content: "E2E_UNSENT_REPORT_CONTENT" },
-        },
-        visibleText: "E2E_UNSENT_REPORT_TURN_END",
-    },
-    {
-        name: "make_plan",
-        response: {
-            type: "tool" as const,
-            name: "make_plan",
-            arguments: { response: "E2E_UNSENT_PLAN_TURN_END", needs_more_exploration: false },
-        },
-        visibleText: "E2E_UNSENT_PLAN_TURN_END",
-    },
-    {
-        name: "ask_followup_question",
-        response: {
-            type: "tool" as const,
-            name: "ask_followup_question",
-            arguments: {
-                question: "E2E_UNSENT_FOLLOWUP_TURN_END",
-                options: ["E2E_UNSENT_FOLLOWUP_OPTION_A", "E2E_UNSENT_FOLLOWUP_OPTION_B"],
-            },
-        },
-        visibleText: "E2E_UNSENT_FOLLOWUP_TURN_END",
-    },
-] as const
+e2e(
+    "Chat input - unsent draft stays local when turn-end tools hand control back",
+    async ({ helper, page, server, sidebar, userDataDir }) => {
+        e2e.setTimeout(180_000)
+        await helper.signin(sidebar)
 
-for (const turnEndCase of waitingTurnEndDraftCases) {
-    e2e(
-        `Chat input - unsent draft stays local when ${turnEndCase.name} hands control back`,
-        async ({ helper, page, server, sidebar, userDataDir }) => {
-            e2e.setTimeout(180_000)
-            await helper.signin(sidebar)
-            server.resetOpenAiMock()
-            server.enqueueOpenAiResponses(
-                { ...turnEndCase.response, delayMs: 5_000 },
-                {
-                    type: "error",
-                    status: 500,
-                    code: `unexpected_unsent_${turnEndCase.name}_request`,
-                    message: `An unsent draft triggered a request after ${turnEndCase.name}`,
-                },
-            )
+        async function verifyDraft(response: Extract<OpenAiMockResponse, { type: "tool" }>, visibleText: string) {
+            const { name } = response
+            await e2e.step(`${name} leaves the current draft unsent`, async () => {
+                const input = sidebar.getByTestId("chat-input")
+                await expectComposerText(input, "")
+                server.resetOpenAiMock()
+                const replyGate = `unsent-draft-${name}`
+                server.enqueueOpenAiResponses(
+                    { ...response, holdUntilReleased: replyGate },
+                    {
+                        type: "error",
+                        status: 500,
+                        code: `unexpected_unsent_${name}_request`,
+                        message: `An unsent draft triggered a request after ${name}`,
+                    },
+                )
 
-            await sendTask(sidebar, `E2E_UNSENT_${turnEndCase.name.toUpperCase()}_TASK`)
-            await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
-            await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible({
-                timeout: 30_000,
+                await sendTask(sidebar, `E2E_UNSENT_${name.toUpperCase()}_TASK`)
+                await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
+                const cancelButton = sidebar.locator('[data-testid="send-button"][data-action="cancel"]')
+                await expect(cancelButton).toBeVisible({ timeout: 30_000 })
+
+                const unsentDraft = `E2E_${name.toUpperCase()}_DRAFT_MUST_STAY_LOCAL`
+                await input.click()
+                await input.pressSequentially(unsentDraft, { delay: 20 })
+                await expectComposerText(input, unsentDraft)
+                server.releaseResponseGate(replyGate)
+
+                await expect(sidebar.getByText(visibleText, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+                await page.waitForTimeout(1_000)
+                await expectComposerText(input, unsentDraft)
+                const submittedFeedback = sidebar.getByTestId(/^(?:direct|queued)-user-input$/).filter({ hasText: unsentDraft })
+                await expect(submittedFeedback).toHaveCount(0)
+                expect(server.openAiRequestCount).toBe(1)
+                expect(JSON.stringify(server.getOpenAiRequestBodies())).not.toContain(unsentDraft)
+
+                await input.fill("")
+                await closeCurrentTask(sidebar)
+                expect(server.openAiRequestCount).toBe(1)
             })
+        }
 
-            const unsentDraft = `E2E_${turnEndCase.name.toUpperCase()}_DRAFT_MUST_STAY_LOCAL`
-            const input = sidebar.getByTestId("chat-input")
-            await input.click()
-            await input.pressSequentially(unsentDraft, { delay: 20 })
-            await expectComposerText(input, unsentDraft)
-
-            await expect(sidebar.getByText(turnEndCase.visibleText, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-            await page.waitForTimeout(1_000)
-
-            await expectComposerText(input, unsentDraft)
-            const submittedFeedback = sidebar.getByTestId(/^(?:direct|queued)-user-input$/).filter({ hasText: unsentDraft })
-            await expect(submittedFeedback).toHaveCount(0)
-            expect(server.openAiRequestCount).toBe(1)
-            expect(JSON.stringify(server.getOpenAiRequestBodies())).not.toContain(unsentDraft)
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-        },
-    )
-}
+        await verifyDraft(
+            { type: "tool", name: "qna_respond", arguments: { response: "E2E_UNSENT_QNA_TURN_END" } },
+            "E2E_UNSENT_QNA_TURN_END",
+        )
+        await verifyDraft(
+            {
+                type: "tool",
+                name: "generate_report",
+                arguments: { title: "E2E_UNSENT_REPORT_TURN_END", content: "E2E_UNSENT_REPORT_CONTENT" },
+            },
+            "E2E_UNSENT_REPORT_TURN_END",
+        )
+        await verifyDraft(
+            {
+                type: "tool",
+                name: "make_plan",
+                arguments: { response: "E2E_UNSENT_PLAN_TURN_END", needs_more_exploration: false },
+            },
+            "E2E_UNSENT_PLAN_TURN_END",
+        )
+        await verifyDraft(
+            {
+                type: "tool",
+                name: "ask_followup_question",
+                arguments: {
+                    question: "E2E_UNSENT_FOLLOWUP_TURN_END",
+                    options: ["E2E_UNSENT_FOLLOWUP_OPTION_A", "E2E_UNSENT_FOLLOWUP_OPTION_B"],
+                },
+            },
+            "E2E_UNSENT_FOLLOWUP_TURN_END",
+        )
+        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+    },
+)
 
 e2e(
     "Task lifecycle - Cancel, Resume, and a post-completion turn preserve draft ownership",
@@ -602,12 +504,13 @@ e2e(
         e2e.setTimeout(180_000)
         await helper.signin(sidebar)
         server.resetOpenAiMock()
+        const replyGate = "cancel-before-output"
         server.enqueueOpenAiResponses(
             {
                 type: "tool",
                 name: "attempt_completion",
                 arguments: { result: "E2E_CANCELLED_RESPONSE_MUST_NOT_RENDER" },
-                delayMs: 30_000,
+                holdUntilReleased: replyGate,
             },
             {
                 type: "tool",
@@ -633,6 +536,8 @@ e2e(
         const cancelButton = sidebar.locator('[data-testid="send-button"][data-action="cancel"]')
         await expect(cancelButton).toBeVisible({ timeout: 30_000 })
         await cancelButton.click()
+        await expect.poll(() => server.getMockConsumptions("openai-compatible-chat")[0]?.abortedAtMs).toEqual(expect.any(Number))
+        server.releaseResponseGate(replyGate)
 
         const resumeButton = sidebar.locator('[data-testid="send-button"][data-action="resume"]').first()
         await expect(resumeButton).toBeVisible({ timeout: 30_000 })
@@ -679,6 +584,7 @@ e2e(
         await helper.signin(sidebar)
         await selectProfile(sidebar, E2E_PROFILE_NAMES.mockDeepSeek)
         server.resetOpenAiMock()
+        const tailGate = "cancel-after-reasoning"
         server.enqueueResponses(
             "deepseek-chat",
             {
@@ -687,7 +593,7 @@ e2e(
                 name: "attempt_completion",
                 arguments: { result: "E2E_STREAM_CANCELLED_TOOL_MUST_NOT_RENDER" },
                 reasoning: "E2E_STREAM_PARTIAL_BEFORE_CANCEL",
-                afterReasoningDelayMs: 30_000,
+                afterReasoningGate: tailGate,
             },
             {
                 type: "tool",
@@ -712,6 +618,8 @@ e2e(
         const footerStabilityEvents = await stopFooterActionStabilityObserver(sidebar)
         expect(footerStabilityEvents).toEqual([])
         await cancelButton.click()
+        await expect.poll(() => server.getMockConsumptions("deepseek-chat")[0]?.abortedAtMs).toEqual(expect.any(Number))
+        server.releaseResponseGate(tailGate)
 
         const resumeButton = taskFooter.locator('[data-testid="send-button"][data-action="resume"]')
         await expect(resumeButton).toBeVisible({ timeout: 30_000 })
@@ -808,235 +716,238 @@ e2e(
 )
 
 e2e(
-    "Follow-up options - History restore preserves selection and combines the current draft",
+    "Follow-up replies - restored options and free text and live replies each reach the provider once",
     async ({ helper, page, server, sidebar, userDataDir }) => {
         e2e.setTimeout(180_000)
         await helper.signin(sidebar)
-        server.resetOpenAiMock()
-        server.enqueueOpenAiResponses(
-            {
-                type: "tool",
-                id: "call_followup_history",
-                name: "ask_followup_question",
-                arguments: {
-                    question: "E2E_FOLLOWUP_HISTORY_QUESTION",
-                    options: ["E2E_FOLLOWUP_OPTION_A", "E2E_FOLLOWUP_OPTION_B"],
-                },
-            },
-            {
-                type: "tool",
-                id: "call_followup_qna",
-                name: "qna_respond",
-                arguments: { response: "E2E_FOLLOWUP_SELECTION_ACCEPTED" },
-                expectedRequestIncludes: ["E2E_FOLLOWUP_OPTION_B", "E2E_FOLLOWUP_DRAFT_NOTE"],
-                expectedToolResultCount: 1,
-                // The restored follow-up settles its call without repeating the reply body.
-                expectedToolResults: [{ callId: "call_followup_history", contentIncludes: "<feedback>" }],
-                requireCompleteToolPairing: true,
-            },
-            {
-                type: "tool",
-                id: "call_followup_completion",
-                name: "attempt_completion",
-                arguments: { result: "E2E_FOLLOWUP_HISTORY_OK" },
-                expectedRequestIncludes: ["E2E_FOLLOWUP_QNA_FEEDBACK"],
-                expectedToolResultCount: 2,
-                // This reopened Q&A already owns a durable cancellation result; its reply is a new user input.
-                expectedToolResults: [
-                    {
-                        callId: "call_followup_qna",
-                        contentIncludes: "Tool call cancelled before a canonical result was accepted.",
+
+        const finishStage = async (requests: number) => {
+            await closeCurrentTask(sidebar)
+            const input = sidebar.getByTestId("chat-input")
+            await expect(input).toBeEnabled()
+            await expectComposerText(input, "")
+            await expect(sidebar.getByTestId("direct-user-input")).toHaveCount(0)
+            expect(server.openAiRequestCount).toBe(requests)
+            const consumptions = server.getMockConsumptions("openai-compatible-chat")
+            expect(consumptions).toHaveLength(requests)
+            expect(consumptions.filter((entry) => entry.contractError !== undefined)).toEqual([])
+        }
+
+        await e2e.step("History restore preserves selection and combines the current draft", async () => {
+            server.resetOpenAiMock()
+            server.enqueueOpenAiResponses(
+                {
+                    type: "tool",
+                    id: "call_followup_history",
+                    name: "ask_followup_question",
+                    arguments: {
+                        question: "E2E_FOLLOWUP_HISTORY_QUESTION",
+                        options: ["E2E_FOLLOWUP_OPTION_A", "E2E_FOLLOWUP_OPTION_B"],
                     },
-                ],
-                requireCompleteToolPairing: true,
-            },
-        )
-
-        const taskText = "E2E_FOLLOWUP_HISTORY_TASK"
-        await sendTask(sidebar, taskText)
-        await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_QUESTION", { exact: true })).toBeVisible({ timeout: 60_000 })
-        await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_A", { exact: true })).toBeVisible()
-        await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_B", { exact: true })).toBeVisible()
-        await expectNoDecisionButtons(sidebar)
-
-        await closeCurrentTask(sidebar)
-        await reopenTask(sidebar, taskText)
-        await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_QUESTION", { exact: true })).toBeVisible()
-        await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_A", { exact: true })).toBeVisible()
-        const selectedOption = sidebar.getByRole("button", { name: "E2E_FOLLOWUP_OPTION_B", exact: true })
-        await expect(selectedOption).toBeEnabled()
-        await expectNoDecisionButtons(sidebar)
-        await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
-        await page.waitForTimeout(500)
-        expect(server.openAiRequestCount).toBe(1)
-
-        const input = sidebar.getByTestId("chat-input")
-        await input.fill("E2E_FOLLOWUP_DRAFT_NOTE")
-        await selectedOption.click()
-        await expectComposerText(input, "")
-        await expect(sidebar.getByText("E2E_FOLLOWUP_SELECTION_ACCEPTED", { exact: true })).toBeVisible({ timeout: 60_000 })
-        await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_B: E2E_FOLLOWUP_DRAFT_NOTE")
-        await expect(selectedOption).toHaveAttribute("aria-pressed", "true")
-        await expect.poll(() => server.openAiRequestCount).toBe(2)
-        expectRequestUserFeedbackOnce(
-            server.getMockConsumptions("openai-compatible-chat")[1],
-            "E2E_FOLLOWUP_OPTION_B: E2E_FOLLOWUP_DRAFT_NOTE",
-        )
-
-        await closeCurrentTask(sidebar)
-        await reopenTask(sidebar, taskText)
-        await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_B: E2E_FOLLOWUP_DRAFT_NOTE")
-        await expect(selectedOption).toHaveAttribute("aria-pressed", "true")
-        expect(server.openAiRequestCount).toBe(2)
-
-        await submitWithEnter(sidebar, "E2E_FOLLOWUP_QNA_FEEDBACK")
-        await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_OK", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-        await expect.poll(() => server.openAiRequestCount).toBe(3)
-        expectRequestUserFeedbackOnce(
-            server.getMockConsumptions("openai-compatible-chat")[2],
-            "E2E_FOLLOWUP_OPTION_B: E2E_FOLLOWUP_DRAFT_NOTE",
-            "E2E_FOLLOWUP_QNA_FEEDBACK",
-        )
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-    },
-)
-
-e2e(
-    "Follow-up replies - restored free-text Enter leaves no empty continuation row",
-    async ({ helper, server, sidebar, userDataDir }) => {
-        e2e.setTimeout(180_000)
-        await helper.signin(sidebar)
-        server.resetOpenAiMock()
-        server.enqueueOpenAiResponses(
-            {
-                type: "tool",
-                id: "call_restored_followup_free_text",
-                name: "ask_followup_question",
-                arguments: {
-                    question: "E2E_RESTORED_FOLLOWUP_FREE_TEXT_QUESTION",
-                    options: ["E2E_RESTORED_FOLLOWUP_A", "E2E_RESTORED_FOLLOWUP_B"],
                 },
-            },
-            {
-                type: "tool",
-                id: "call_restored_followup_free_text_done",
-                name: "attempt_completion",
-                arguments: { result: "E2E_RESTORED_FOLLOWUP_FREE_TEXT_OK" },
-                expectedRequestIncludes: ["E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY"],
-                expectedToolResultCount: 1,
-                expectedToolResults: [{ callId: "call_restored_followup_free_text", contentIncludes: "<feedback>" }],
-                requireCompleteToolPairing: true,
-            },
-        )
+                {
+                    type: "tool",
+                    id: "call_followup_qna",
+                    name: "qna_respond",
+                    arguments: { response: "E2E_FOLLOWUP_SELECTION_ACCEPTED" },
+                    expectedRequestIncludes: ["E2E_FOLLOWUP_OPTION_B", "E2E_FOLLOWUP_DRAFT_NOTE"],
+                    expectedToolResultCount: 1,
+                    // The restored follow-up settles its call without repeating the reply body.
+                    expectedToolResults: [{ callId: "call_followup_history", contentIncludes: "<feedback>" }],
+                    requireCompleteToolPairing: true,
+                },
+                {
+                    type: "tool",
+                    id: "call_followup_completion",
+                    name: "attempt_completion",
+                    arguments: { result: "E2E_FOLLOWUP_HISTORY_OK" },
+                    expectedRequestIncludes: ["E2E_FOLLOWUP_QNA_FEEDBACK"],
+                    expectedToolResultCount: 2,
+                    // This reopened Q&A already owns a durable cancellation result; its reply is a new user input.
+                    expectedToolResults: [
+                        {
+                            callId: "call_followup_qna",
+                            contentIncludes: "Tool call cancelled before a canonical result was accepted.",
+                        },
+                    ],
+                    requireCompleteToolPairing: true,
+                },
+            )
 
-        const taskText = "E2E_RESTORED_FOLLOWUP_FREE_TEXT_TASK"
-        await sendTask(sidebar, taskText)
-        await expect(sidebar.getByText("E2E_RESTORED_FOLLOWUP_FREE_TEXT_QUESTION", { exact: true })).toBeVisible({
-            timeout: 60_000,
+            const taskText = "E2E_FOLLOWUP_HISTORY_TASK"
+            await sendTask(sidebar, taskText)
+            await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_QUESTION", { exact: true })).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_A", { exact: true })).toBeVisible()
+            await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_B", { exact: true })).toBeVisible()
+            await expectNoDecisionButtons(sidebar)
+
+            await closeCurrentTask(sidebar)
+            await reopenTask(sidebar, taskText)
+            await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_QUESTION", { exact: true })).toBeVisible()
+            await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_A", { exact: true })).toBeVisible()
+            const selectedOption = sidebar.getByRole("button", { name: "E2E_FOLLOWUP_OPTION_B", exact: true })
+            await expect(selectedOption).toBeEnabled()
+            await expectNoDecisionButtons(sidebar)
+            await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
+            await page.waitForTimeout(500)
+            expect(server.openAiRequestCount).toBe(1)
+
+            const input = sidebar.getByTestId("chat-input")
+            await input.fill("E2E_FOLLOWUP_DRAFT_NOTE")
+            await selectedOption.click()
+            await expectComposerText(input, "")
+            await expect(sidebar.getByText("E2E_FOLLOWUP_SELECTION_ACCEPTED", { exact: true })).toBeVisible({ timeout: 60_000 })
+            await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_B: E2E_FOLLOWUP_DRAFT_NOTE")
+            await expect(selectedOption).toHaveAttribute("aria-pressed", "true")
+            await expect.poll(() => server.openAiRequestCount).toBe(2)
+            expectRequestUserFeedbackOnce(
+                server.getMockConsumptions("openai-compatible-chat")[1],
+                "E2E_FOLLOWUP_OPTION_B: E2E_FOLLOWUP_DRAFT_NOTE",
+            )
+
+            await closeCurrentTask(sidebar)
+            await reopenTask(sidebar, taskText)
+            await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_B: E2E_FOLLOWUP_DRAFT_NOTE")
+            await expect(selectedOption).toHaveAttribute("aria-pressed", "true")
+            expect(server.openAiRequestCount).toBe(2)
+
+            await submitWithEnter(sidebar, "E2E_FOLLOWUP_QNA_FEEDBACK")
+            await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_OK", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect.poll(() => server.openAiRequestCount).toBe(3)
+            expectRequestUserFeedbackOnce(
+                server.getMockConsumptions("openai-compatible-chat")[2],
+                "E2E_FOLLOWUP_OPTION_B: E2E_FOLLOWUP_DRAFT_NOTE",
+                "E2E_FOLLOWUP_QNA_FEEDBACK",
+            )
+            await finishStage(3)
         })
 
-        await closeCurrentTask(sidebar)
-        await reopenTask(sidebar, taskText)
-        await submitWithEnter(sidebar, "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY")
-        await expect(sidebar.getByText("E2E_RESTORED_FOLLOWUP_FREE_TEXT_OK", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
-        })
-        expectRequestUserFeedbackOnce(
-            server.getMockConsumptions("openai-compatible-chat")[1],
-            "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY",
-        )
-        await expectSingleUserFeedback(sidebar, "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY")
-        const directInputs = sidebar.getByTestId("direct-user-input")
-        await expect(directInputs).toHaveCount(2)
-        expect((await directInputs.allTextContents()).map((text) => text.trim())).toEqual([
-            taskText,
-            "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY",
-        ])
-
-        await closeCurrentTask(sidebar)
-        await reopenTask(sidebar, taskText)
-        await expectSingleUserFeedback(sidebar, "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY")
-        await expect(directInputs).toHaveCount(2)
-        expect((await directInputs.allTextContents()).map((text) => text.trim())).toEqual([
-            taskText,
-            "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY",
-        ])
-        expect(server.getMockConsumptions("openai-compatible-chat").every((entry) => entry.contractError === undefined)).toBe(
-            true,
-        )
-        expect(await readBlankMessageRows(sidebar)).toEqual([])
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-    },
-)
-
-e2e(
-    "Follow-up replies - option and free-text Enter render once and reach the next user input",
-    async ({ helper, server, sidebar, userDataDir }) => {
-        e2e.setTimeout(180_000)
-        await helper.signin(sidebar)
-        server.resetOpenAiMock()
-        server.enqueueOpenAiResponses(
-            {
-                type: "tool",
-                id: "call_followup_option_only",
-                name: "ask_followup_question",
-                arguments: {
-                    question: "E2E_FOLLOWUP_OPTION_ONLY_QUESTION",
-                    options: ["E2E_FOLLOWUP_OPTION_ONLY_A", "E2E_FOLLOWUP_OPTION_ONLY_B"],
+        await e2e.step("Restored free-text Enter leaves no empty continuation row", async () => {
+            server.resetOpenAiMock()
+            server.enqueueOpenAiResponses(
+                {
+                    type: "tool",
+                    id: "call_restored_followup_free_text",
+                    name: "ask_followup_question",
+                    arguments: {
+                        question: "E2E_RESTORED_FOLLOWUP_FREE_TEXT_QUESTION",
+                        options: ["E2E_RESTORED_FOLLOWUP_A", "E2E_RESTORED_FOLLOWUP_B"],
+                    },
                 },
-            },
-            {
-                type: "tool",
-                id: "call_followup_free_text",
-                name: "ask_followup_question",
-                arguments: {
-                    question: "E2E_FOLLOWUP_FREE_TEXT_QUESTION",
-                    options: ["E2E_FOLLOWUP_FREE_TEXT_A", "E2E_FOLLOWUP_FREE_TEXT_B"],
+                {
+                    type: "tool",
+                    id: "call_restored_followup_free_text_done",
+                    name: "attempt_completion",
+                    arguments: { result: "E2E_RESTORED_FOLLOWUP_FREE_TEXT_OK" },
+                    expectedRequestIncludes: ["E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY"],
+                    expectedToolResultCount: 1,
+                    expectedToolResults: [{ callId: "call_restored_followup_free_text", contentIncludes: "<feedback>" }],
+                    requireCompleteToolPairing: true,
                 },
-                expectedRequestIncludes: ["E2E_FOLLOWUP_OPTION_ONLY_B"],
-                expectedToolResultCount: 1,
-                expectedToolResults: [
-                    { callId: "call_followup_option_only", contentIncludes: "The user response was received." },
-                ],
-                requireCompleteToolPairing: true,
-            },
-            {
-                type: "tool",
-                id: "call_followup_visible_completion",
-                name: "attempt_completion",
-                arguments: { result: "E2E_FOLLOWUP_VISIBLE_FEEDBACK_OK" },
-                expectedRequestIncludes: ["E2E_FOLLOWUP_CUSTOM_FEEDBACK"],
-                expectedToolResultCount: 2,
-                expectedToolResults: [{ callId: "call_followup_free_text", contentIncludes: "The user response was received." }],
-                requireCompleteToolPairing: true,
-            },
-        )
+            )
 
-        const taskText = "E2E_FOLLOWUP_VISIBLE_FEEDBACK_TASK"
-        await sendTask(sidebar, taskText)
-        await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_ONLY_QUESTION", { exact: true })).toBeVisible({ timeout: 60_000 })
+            const taskText = "E2E_RESTORED_FOLLOWUP_FREE_TEXT_TASK"
+            await sendTask(sidebar, taskText)
+            await expect(sidebar.getByText("E2E_RESTORED_FOLLOWUP_FREE_TEXT_QUESTION", { exact: true })).toBeVisible({
+                timeout: 60_000,
+            })
 
-        await sidebar.getByRole("button", { name: "E2E_FOLLOWUP_OPTION_ONLY_B", exact: true }).click()
-        await expect(sidebar.getByText("E2E_FOLLOWUP_FREE_TEXT_QUESTION", { exact: true })).toBeVisible({ timeout: 60_000 })
-        await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_ONLY_B")
+            await closeCurrentTask(sidebar)
+            await reopenTask(sidebar, taskText)
+            await submitWithEnter(sidebar, "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY")
+            await expect(sidebar.getByText("E2E_RESTORED_FOLLOWUP_FREE_TEXT_OK", { exact: false }).last()).toBeVisible({
+                timeout: 60_000,
+            })
+            expectRequestUserFeedbackOnce(
+                server.getMockConsumptions("openai-compatible-chat")[1],
+                "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY",
+            )
+            await expectSingleUserFeedback(sidebar, "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY")
+            const directInputs = sidebar.getByTestId("direct-user-input")
+            await expect(directInputs).toHaveCount(2)
+            expect((await directInputs.allTextContents()).map((text) => text.trim())).toEqual([
+                taskText,
+                "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY",
+            ])
 
-        await submitWithEnter(sidebar, "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
-        await expect(sidebar.getByText("E2E_FOLLOWUP_VISIBLE_FEEDBACK_OK", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
+            await closeCurrentTask(sidebar)
+            await reopenTask(sidebar, taskText)
+            await expectSingleUserFeedback(sidebar, "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY")
+            await expect(directInputs).toHaveCount(2)
+            expect((await directInputs.allTextContents()).map((text) => text.trim())).toEqual([
+                taskText,
+                "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY",
+            ])
+            expect(await readBlankMessageRows(sidebar)).toEqual([])
+            await finishStage(2)
         })
-        await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
-        await expect.poll(() => server.openAiRequestCount).toBe(3)
-        const consumptions = server.getMockConsumptions("openai-compatible-chat")
-        expectRequestUserFeedbackOnce(consumptions[1], "E2E_FOLLOWUP_OPTION_ONLY_B")
-        expectRequestUserFeedbackOnce(consumptions[2], "E2E_FOLLOWUP_OPTION_ONLY_B", "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
 
-        await closeCurrentTask(sidebar)
-        await reopenTask(sidebar, taskText)
-        await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_ONLY_B")
-        await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
-        expect(server.getMockConsumptions("openai-compatible-chat").every((entry) => entry.contractError === undefined)).toBe(
-            true,
-        )
+        await e2e.step("Live option and free-text Enter render once and reach the next user input", async () => {
+            server.resetOpenAiMock()
+            server.enqueueOpenAiResponses(
+                {
+                    type: "tool",
+                    id: "call_followup_option_only",
+                    name: "ask_followup_question",
+                    arguments: {
+                        question: "E2E_FOLLOWUP_OPTION_ONLY_QUESTION",
+                        options: ["E2E_FOLLOWUP_OPTION_ONLY_A", "E2E_FOLLOWUP_OPTION_ONLY_B"],
+                    },
+                },
+                {
+                    type: "tool",
+                    id: "call_followup_free_text",
+                    name: "ask_followup_question",
+                    arguments: {
+                        question: "E2E_FOLLOWUP_FREE_TEXT_QUESTION",
+                        options: ["E2E_FOLLOWUP_FREE_TEXT_A", "E2E_FOLLOWUP_FREE_TEXT_B"],
+                    },
+                    expectedRequestIncludes: ["E2E_FOLLOWUP_OPTION_ONLY_B"],
+                    expectedToolResultCount: 1,
+                    expectedToolResults: [
+                        { callId: "call_followup_option_only", contentIncludes: "The user response was received." },
+                    ],
+                    requireCompleteToolPairing: true,
+                },
+                {
+                    type: "tool",
+                    id: "call_followup_visible_completion",
+                    name: "attempt_completion",
+                    arguments: { result: "E2E_FOLLOWUP_VISIBLE_FEEDBACK_OK" },
+                    expectedRequestIncludes: ["E2E_FOLLOWUP_CUSTOM_FEEDBACK"],
+                    expectedToolResultCount: 2,
+                    expectedToolResults: [
+                        { callId: "call_followup_free_text", contentIncludes: "The user response was received." },
+                    ],
+                    requireCompleteToolPairing: true,
+                },
+            )
+
+            const taskText = "E2E_FOLLOWUP_VISIBLE_FEEDBACK_TASK"
+            await sendTask(sidebar, taskText)
+            await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_ONLY_QUESTION", { exact: true })).toBeVisible({ timeout: 60_000 })
+
+            await sidebar.getByRole("button", { name: "E2E_FOLLOWUP_OPTION_ONLY_B", exact: true }).click()
+            await expect(sidebar.getByText("E2E_FOLLOWUP_FREE_TEXT_QUESTION", { exact: true })).toBeVisible({ timeout: 60_000 })
+            await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_ONLY_B")
+
+            await submitWithEnter(sidebar, "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
+            await expect(sidebar.getByText("E2E_FOLLOWUP_VISIBLE_FEEDBACK_OK", { exact: false }).last()).toBeVisible({
+                timeout: 60_000,
+            })
+            await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
+            await expect.poll(() => server.openAiRequestCount).toBe(3)
+            const consumptions = server.getMockConsumptions("openai-compatible-chat")
+            expectRequestUserFeedbackOnce(consumptions[1], "E2E_FOLLOWUP_OPTION_ONLY_B")
+            expectRequestUserFeedbackOnce(consumptions[2], "E2E_FOLLOWUP_OPTION_ONLY_B", "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
+
+            await closeCurrentTask(sidebar)
+            await reopenTask(sidebar, taskText)
+            await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_ONLY_B")
+            await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
+            await finishStage(3)
+        })
+
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
     },
 )

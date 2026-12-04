@@ -1,7 +1,8 @@
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
-import type { MockApiConsumption } from "@e2e/fixtures/server"
+import type { ClineApiServerMock, MockApiConsumption } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
+import { COMPACT_REQUEST_MARKER as COMPACT_INSTRUCTION_MARKER } from "@e2e/utils/compaction-markers"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { pauseTaskBetweenTurns, seedTaskConversation } from "@e2e/utils/task-instance-store"
@@ -50,7 +51,6 @@ interface TurnEndPairingScenario {
     action: "submit_text" | "select_option" | "reject_new_task"
 }
 
-const COMPACT_INSTRUCTION_MARKER = "The current conversation is rapidly running out of context"
 const profilesPath = (dlineDir: string): string => path.join(dlineDir, "data", "settings", "api_profiles.json")
 const settingsPath = (dlineDir: string): string => path.join(dlineDir, "data", "settings", "settings.json")
 
@@ -426,68 +426,89 @@ function expectTurnEndAnswerDeliveredOnce(consumption: MockApiConsumption, scena
     }
 }
 
-for (const scenario of turnEndScenarios) {
+async function checkLivePairing(sidebar: Frame, server: ClineApiServerMock, scenario: TurnEndPairingScenario): Promise<void> {
+    const target = "openai-compatible-responses"
+    const pauseText = `E2E_COMPACTION_PAIRING_PAUSE_${scenario.id.toUpperCase()}`
+    const summary = `E2E_TURN_END_PAIRING_SUMMARY_${scenario.id.toUpperCase()}`
+    await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
+    await expectComposerText(sidebar.getByTestId("chat-input"), "")
+    expect(server.getRequestCount(target)).toBe(0)
+    server.enqueueResponses(
+        target,
+        {
+            type: "tool",
+            id: `call_pairing_turn_end_${scenario.id}`,
+            name: scenario.tool.name,
+            arguments: scenario.tool.arguments,
+        },
+        {
+            type: "tool",
+            id: `call_pairing_pause_${scenario.id}`,
+            name: "qna_respond",
+            arguments: { response: pauseText },
+            expectedRequestIncludes: [scenario.feedback],
+            expectedToolResultCount: 1,
+            requireCompleteToolPairing: true,
+        },
+        {
+            type: "message",
+            text: `<thinking>Validate canonical tool pairing.</thinking><summarize_task><context>${summary}</context></summarize_task>`,
+            expectedRequestIncludes: [COMPACT_INSTRUCTION_MARKER],
+            requireCompleteToolPairing: true,
+        },
+    )
+
+    await submitText(sidebar, scenario.initialTaskText)
+    await expect(sidebar.getByText(scenario.tool.visibleText, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await submitTurnEndFeedback(sidebar, scenario)
+    await expect(sidebar.getByText(pauseText, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect.poll(() => server.getRequestCount(target)).toBe(2)
+    expectTurnEndAnswerDeliveredOnce(server.getMockConsumptions(target)[1], scenario)
+    await triggerTaskHeaderCompaction(sidebar)
+    await expect.poll(() => server.getRequestCount(target), { timeout: 90_000 }).toBe(3)
+    expectCompletePairing(server.getMockConsumptions(target)[2], scenario)
+
+    const review = sidebar.getByTestId("summary-scroll-container").filter({ hasText: summary })
+    await expect(review).toBeVisible({ timeout: 60_000 })
+    // Settle the review before closing so the next task starts without an interrupted Pass.
+    const confirm = sidebar.locator('vscode-button[aria-label="Condense Conversation"]')
+    await confirm.click()
+    const pass = sidebar.getByTestId("compaction-pass")
+    await expect(pass).toHaveAttribute("data-compaction-status", "completed", { timeout: 60_000 })
+    await expect(pass.getByTestId("compaction-summary-content")).toContainText(summary)
+    await expect(confirm).toHaveCount(0)
+    await closeCurrentTask(sidebar)
+    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toHaveCount(0)
+    const input = sidebar.getByTestId("chat-input")
+    await expect(input).toBeEnabled()
+    await expectComposerText(input, "")
+    await expect(review).toHaveCount(0)
+    const requests = server.getMockConsumptions(target)
+    expect(requests).toHaveLength(3)
+    for (const request of requests) {
+        expect(request.contractError).toBeUndefined()
+        expect(request.completedAtMs).toBeDefined()
+        expect(request.abortedAtMs).toBeUndefined()
+    }
+    server.resetOpenAiMock()
+}
+
+for (const group of [turnEndScenarios.slice(0, 3), turnEndScenarios.slice(3)]) {
     e2e(
-        `Compaction tool pairing - ${scenario.label} keeps every Provider call paired with exactly one output`,
+        `Compaction tool pairing - live ${group.map(({ label }) => label).join(", ")}`,
         async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
-            e2e.setTimeout(180_000)
-            e2e.fail(
-                scenario.knownSplitRegression,
-                "Known regression: tagged Turn-end feedback is indexed after its matching call, so the hidden Pass can contain a call without output.",
-            )
+            e2e.setTimeout(240_000)
             await configureManualCompaction(dlineDir)
             server.resetOpenAiMock()
-            const pauseText = `E2E_COMPACTION_PAIRING_PAUSE_${scenario.id.toUpperCase()}`
-            server.enqueueResponses(
-                "openai-compatible-responses",
-                {
-                    type: "tool",
-                    id: `call_pairing_turn_end_${scenario.id}`,
-                    name: scenario.tool.name,
-                    arguments: scenario.tool.arguments,
-                },
-                {
-                    type: "tool",
-                    id: `call_pairing_pause_${scenario.id}`,
-                    name: "qna_respond",
-                    arguments: { response: pauseText },
-                    // The turn-end call's answer reaches the model as this round's own
-                    // user input, not inside the paired result, so only the pairing and
-                    // the answer's presence are stable here. Its exactly-once delivery is
-                    // asserted on the consumption below.
-                    expectedRequestIncludes: [scenario.feedback],
-                    expectedToolResultCount: 1,
-                    requireCompleteToolPairing: true,
-                },
-                {
-                    type: "message",
-                    text: `<thinking>Validate canonical tool pairing.</thinking><summarize_task><context>E2E_TURN_END_PAIRING_SUMMARY_${scenario.id.toUpperCase()}</context></summarize_task>`,
-                    expectedRequestIncludes: [COMPACT_INSTRUCTION_MARKER],
-                    // The hidden Pass must keep every call paired with one output.
-                    requireCompleteToolPairing: true,
-                },
-            )
-
             const app = await openVSCode(workspaceDir)
             try {
                 const { sidebar } = await openSidebar(app, helper)
-                await submitText(sidebar, scenario.initialTaskText)
-                await expect(sidebar.getByText(scenario.tool.visibleText, { exact: false }).last()).toBeVisible({
-                    timeout: 60_000,
-                })
-                await submitTurnEndFeedback(sidebar, scenario)
-                await expect(sidebar.getByText(pauseText, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-                await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(2)
-                const pauseRequest = server.getMockConsumptions("openai-compatible-responses")[1]
-                expect(pauseRequest, "The request answering the turn-end call was not captured").toBeDefined()
-                expectTurnEndAnswerDeliveredOnce(pauseRequest, scenario)
-                await triggerTaskHeaderCompaction(sidebar)
-                await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 90_000 }).toBe(3)
-
-                const compactionRequest = server.getMockConsumptions("openai-compatible-responses")[2]
-                expect(compactionRequest, "The hidden compaction request was not captured").toBeDefined()
-                expectCompletePairing(compactionRequest, scenario)
-                await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+                for (const scenario of group) {
+                    await e2e.step(`${scenario.label} keeps every Provider call paired with exactly one output`, async () => {
+                        await checkLivePairing(sidebar, server, scenario)
+                        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+                    })
+                }
             } finally {
                 await app.close()
             }

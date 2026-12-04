@@ -1,4 +1,4 @@
-import { resolveProvider } from "@core/api"
+import { resolveProvider } from "@core/api/provider-resolution"
 import { parseYamlFrontmatter } from "@core/context/instructions/user-instructions/frontmatter"
 import {
     discoverAvailableSkills,

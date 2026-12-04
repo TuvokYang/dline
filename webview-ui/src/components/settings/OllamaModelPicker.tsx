@@ -3,7 +3,7 @@ import Fuse from "fuse.js"
 import React, { KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from "react"
 import styled from "styled-components"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
-import { highlight } from "../history/HistoryView"
+import { highlight } from "@/utils/highlightSearch"
 
 export const OLLAMA_MODEL_PICKER_Z_INDEX = 1_000
 

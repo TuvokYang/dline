@@ -150,5 +150,5 @@ vi.mock("@services/telemetry", () => {
     }
 })
 
-// Required for String.prototype.toPosix
-import "../utils/path"
+// Register String.prototype.toPosix without loading workspace services.
+import "../utils/posix-path"

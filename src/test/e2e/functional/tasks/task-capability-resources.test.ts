@@ -82,6 +82,14 @@ async function readPromptContext(dlineDocsDir: string, taskId: string): Promise<
     return JSON.parse(await readFile(path.join(dlineDocsDir, "tasks", taskId, "context.json"), "utf8"))
 }
 
+async function returnToWelcome(sidebar: Frame, input: Locator): Promise<void> {
+    await sidebar.locator('vscode-button[aria-label="Start New Task"]').click()
+    await expectComposerText(input, "")
+    // The cleared-task placeholder arrives after the previous task finishes closing.
+    await expectComposerPlaceholder(input, "Type your task here...", { timeout: 30_000 })
+    await expect(input).toBeEnabled()
+}
+
 function capabilityRow(sidebar: Frame, name: string): Locator {
     return sidebar.getByText(name, { exact: true }).locator("xpath=ancestor::div[contains(@class, 'mb-2.5')][1]")
 }
@@ -230,7 +238,7 @@ function expectCapabilityState(
 }
 
 e2e(
-    "Task capability resources scan live, persist per task, and enter the prompt only after refresh",
+    "Task capabilities persist per task and resource or Rules changes apply at prompt refresh",
     async ({ dlineDocsDir, helper, page, server, sidebar, userDataDir, workspaceDir }) => {
         e2e.setTimeout(300_000)
         const webviewErrors: string[] = []
@@ -377,17 +385,7 @@ e2e(
         })
         expect(server.getMockConsumptions("openai-compatible-chat")[1].contractError).toBeUndefined()
 
-        const startNewTask = sidebar.locator('vscode-button[aria-label="Start New Task"]')
-        await expect(startNewTask).toBeVisible()
-        // Start New Task closes the current task and returns to the RECENT
-        // welcome screen; the user then explicitly submits the next task.
-        await startNewTask.click()
-        await expectComposerText(input, "")
-        // Task termination can consume the full five-second backend fence before
-        // the Webview receives the cleared Task state. Wait beyond that boundary
-        // so the next submission cannot race the previous Task's shutdown.
-        await expectComposerPlaceholder(input, "Type your task here...", { timeout: 30_000 })
-        await expect(input).toBeEnabled()
+        await returnToWelcome(sidebar, input)
         await input.fill("E2E_CAPABILITY_WORKSPACE_DEFAULT_TASK")
         await input.press("Enter")
         await expect(sidebar.getByText("E2E_CAPABILITY_WORKSPACE_DEFAULT_TASK_READY", { exact: false }).last()).toBeVisible({
@@ -439,6 +437,122 @@ e2e(
                 }
             })
             .toEqual({ skill: false, workflow: false, subagent: false, mcp: false })
+        expect(server.getRequestCount("openai-compatible-chat")).toBe(3)
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+
+        await e2e.step("Rules edits mark the frozen prompt stale before another API request", async () => {
+            await returnToWelcome(sidebar, input)
+            await expect(sidebar.getByText("E2E_CAPABILITY_WORKSPACE_DEFAULT_TASK_READY", { exact: false })).toHaveCount(0)
+            const previousIds = await taskIds(dlineDocsDir)
+            expect(previousIds).toEqual(newTaskIds)
+
+            const rulesV1 = "E2E_PROMPT_INPUT_RULES_V1"
+            const rulesV2 = "E2E_PROMPT_INPUT_RULES_V2"
+            const rulesDirectory = path.join(workspaceDir, ".agents", "rules")
+            const rulesPath = path.join(rulesDirectory, "e2e-prompt-input-freshness.md")
+            await mkdir(rulesDirectory, { recursive: true })
+            await writeFile(rulesPath, `# Prompt input freshness\n\n${rulesV1}\n`, "utf8")
+
+            server.resetOpenAiMock()
+            server.enqueueOpenAiResponses(
+                {
+                    type: "tool",
+                    name: "attempt_completion",
+                    arguments: { result: "E2E_PROMPT_INPUT_FRESHNESS_READY" },
+                    expectedRequestIncludes: [rulesV1],
+                    expectedRequestExcludes: [rulesV2],
+                },
+                {
+                    type: "tool",
+                    name: "qna_respond",
+                    arguments: { response: "E2E_PROMPT_INPUT_STILL_FROZEN" },
+                    expectedRequestIncludes: [rulesV1, "E2E_PROMPT_INPUT_BEFORE_REFRESH"],
+                    expectedRequestExcludes: [rulesV2],
+                },
+                {
+                    type: "tool",
+                    name: "attempt_completion",
+                    arguments: { result: "E2E_PROMPT_INPUT_REFRESH_APPLIED" },
+                    expectedRequestIncludes: [rulesV2, "E2E_PROMPT_INPUT_AFTER_REFRESH"],
+                    expectedRequestExcludes: [rulesV1],
+                },
+            )
+
+            const sendRulesInput = async (text: string) => {
+                await expect(input).toBeEnabled()
+                await input.fill(text)
+                await sidebar.getByTestId("send-button").click()
+                await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible()
+            }
+            await sendRulesInput("Create a frozen prompt using the first Rules version.")
+            await expect(sidebar.getByText("E2E_PROMPT_INPUT_FRESHNESS_READY", { exact: false }).last()).toBeVisible({
+                timeout: 60_000,
+            })
+            await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(1)
+
+            const rulesIds = (await taskIds(dlineDocsDir)).filter((id) => !previousIds.includes(id))
+            expect(rulesIds).toHaveLength(1)
+            const rulesTaskId = rulesIds[0]
+            await expect
+                .poll(async () => Boolean((await readPromptContext(dlineDocsDir, rulesTaskId)).systemPrompt?.frozen))
+                .toBe(true)
+            const initialFrozen = (await readPromptContext(dlineDocsDir, rulesTaskId)).systemPrompt?.frozen
+            if (!initialFrozen) throw new Error("Initial Rules prompt cache was not persisted")
+            expect(initialFrozen.text).toContain(rulesV1)
+            expect(initialFrozen.text).not.toContain(rulesV2)
+
+            const rulesRefresh = sidebar.locator("button:has(svg.lucide-refresh-cw)").first()
+            const rulesWarning = rulesRefresh.getByTestId("prompt-freshness-warning")
+            await expect(rulesRefresh).toBeVisible()
+            await expect(rulesWarning).toHaveCount(0)
+
+            await writeFile(rulesPath, `# Prompt input freshness\n\n${rulesV2}\n`, "utf8")
+            await expect(rulesWarning).toBeVisible({ timeout: 30_000 })
+            expect(server.getRequestCount("openai-compatible-chat")).toBe(1)
+            const staleFrozen = (await readPromptContext(dlineDocsDir, rulesTaskId)).systemPrompt?.frozen
+            expect(staleFrozen?.refreshedAt).toBe(initialFrozen.refreshedAt)
+            expect(staleFrozen?.text).toContain(rulesV1)
+            expect(staleFrozen?.text).not.toContain(rulesV2)
+            await rulesRefresh.hover()
+            await expect(sidebar.getByRole("tooltip").filter({ hasText: "Prompt update available" })).toContainText(
+                "Rules changed",
+            )
+
+            await sendRulesInput("E2E_PROMPT_INPUT_BEFORE_REFRESH")
+            await expect(sidebar.getByText("E2E_PROMPT_INPUT_STILL_FROZEN", { exact: true })).toBeVisible({ timeout: 60_000 })
+            await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(2)
+            await expect(rulesWarning).toBeVisible()
+            const beforeManual = (await readPromptContext(dlineDocsDir, rulesTaskId)).systemPrompt?.frozen
+            expect(beforeManual?.refreshedAt).toBe(initialFrozen.refreshedAt)
+
+            await rulesRefresh.click()
+            const rulesDialog = sidebar.getByRole("dialog")
+            const rulesHeading = rulesDialog.getByRole("heading", { name: "Refresh Prompt Cache", exact: true })
+            await expect(rulesHeading).toBeVisible()
+            await rulesDialog.getByRole("button", { name: "Confirm", exact: true }).click()
+            await expect(rulesHeading).not.toBeVisible()
+            await expect
+                .poll(async () => (await readPromptContext(dlineDocsDir, rulesTaskId)).systemPrompt?.frozen)
+                .toMatchObject({ refreshReason: "manual" })
+            const refreshedFrozen = (await readPromptContext(dlineDocsDir, rulesTaskId)).systemPrompt?.frozen
+            if (!refreshedFrozen) throw new Error("Manual refresh did not persist the Rules prompt cache")
+            expect(refreshedFrozen.refreshedAt).toBeGreaterThan(initialFrozen.refreshedAt)
+            expect(refreshedFrozen.text).toContain(rulesV2)
+            expect(refreshedFrozen.text).not.toContain(rulesV1)
+            await expect(rulesWarning).toHaveCount(0)
+            expect(server.getRequestCount("openai-compatible-chat")).toBe(2)
+
+            await sendRulesInput("E2E_PROMPT_INPUT_AFTER_REFRESH")
+            await expect(sidebar.getByText("E2E_PROMPT_INPUT_REFRESH_APPLIED", { exact: false }).last()).toBeVisible({
+                timeout: 60_000,
+            })
+            await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(3)
+            expect(server.getMockConsumptions("openai-compatible-chat").map(({ contractError }) => contractError)).toEqual([
+                undefined,
+                undefined,
+                undefined,
+            ])
+            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+        })
     },
 )

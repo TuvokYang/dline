@@ -15,6 +15,7 @@ import {
     settingsPath,
     submitTask,
 } from "@e2e/utils/compaction-fixture"
+import { COMPACT_REQUEST_MARKER } from "@e2e/utils/compaction-markers"
 import { countOccurrences, estimateTokens, expectCompactionBudgetFormula } from "@e2e/utils/compaction-request-oracle"
 import { PASTED_PNG_CHIP_NAME } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
@@ -234,7 +235,7 @@ e2e(
                 type: "message",
                 text: `<thinking>E2E summary analysis</thinking><summarize_task><context>${summaryText}</context></summarize_task>`,
                 expectedRequestIncludes: [
-                    "The current conversation is rapidly running out of context",
+                    COMPACT_REQUEST_MARKER,
                     "# Compaction Window Budget",
                     "Estimated available context-window remainder:",
                     "Hard limit for the complete response:",
@@ -379,7 +380,7 @@ e2e(
                 name: "attempt_completion",
                 arguments: { result: "E2E_IMAGE_PROJECTION_OK" },
                 expectedRequestIncludes: [continuationMarker, "image/png", ONE_PIXEL_PNG_BASE64_PREFIX],
-                expectedRequestExcludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestExcludes: [COMPACT_REQUEST_MARKER],
                 matchRequestContract: true,
             },
         )
@@ -441,7 +442,7 @@ e2e(
                 name: "summarize_task",
                 arguments: { context: `${summaryMarker} preserves the complete prior turn.` },
                 delayMs: 2_000,
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context", "E2E_442_7K_TASK"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER, "E2E_442_7K_TASK"],
                 expectedRequestExcludes: [continuationMarker],
                 matchRequestContract: true,
             },
@@ -451,7 +452,7 @@ e2e(
                 name: "attempt_completion",
                 arguments: { result: "E2E_442_7K_OK" },
                 expectedRequestIncludes: [summaryMarker, continuationMarker],
-                expectedRequestExcludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestExcludes: [COMPACT_REQUEST_MARKER],
                 matchRequestContract: true,
             },
         )
@@ -681,7 +682,7 @@ e2e(
                 name: "summarize_task",
                 arguments: { context: `${summaryMarker} preserves the pending continuation.` },
                 beforeUsageDelayMs: 30_000,
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 expectedRequestExcludes: [continuationMarker],
             },
             {
@@ -751,7 +752,7 @@ e2e(
                 arguments: {
                     context: "E2E_TERMINAL_FAILURE_RECOVERED_SUMMARY preserves the failed turn and the pending continuation.",
                 },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 expectedRequestExcludes: ["E2E_TERMINAL_FAILURE_CONTINUE", retryDraft],
             },
             {
@@ -849,7 +850,7 @@ e2e(
                 arguments: { context: damagedSummary },
                 reasoning: interruptedThinking,
                 truncateAfter: serializedArguments.length - 1,
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 expectedRequestExcludes: ["E2E_RESPONSES_RETRY_CONTINUE"],
             },
             {
@@ -857,7 +858,7 @@ e2e(
                 id: "call_responses_recovered_summary",
                 name: "summarize_task",
                 arguments: { context: recoveredSummary },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 expectedRequestExcludes: [damagedSummary, interruptedThinking, "E2E_RESPONSES_RETRY_CONTINUE"],
             },
             {
@@ -939,14 +940,14 @@ e2e(
                 name: "qna_respond",
                 arguments: { response: "E2E_EQUAL_CAP_EXACT_READY" },
                 usage: { inputTokens: triggerPreviousTokens - 100, outputTokens: 100 },
-                expectedRequestExcludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestExcludes: [COMPACT_REQUEST_MARKER],
             },
             {
                 type: "tool",
                 id: "call_equal_cap_summary",
                 name: "summarize_task",
                 arguments: { context: "E2E_EQUAL_CAP_SUMMARY" },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 expectedRequestExcludes: [triggerFeedback],
             },
             {
@@ -1007,14 +1008,14 @@ e2e(
                 name: "qna_respond",
                 arguments: { response: "E2E_ABSOLUTE_EXACT_READY" },
                 usage: { inputTokens: triggerPreviousTokens - 100, outputTokens: 100 },
-                expectedRequestExcludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestExcludes: [COMPACT_REQUEST_MARKER],
             },
             {
                 type: "tool",
                 id: "call_absolute_summary",
                 name: "summarize_task",
                 arguments: { context: "E2E_ABSOLUTE_TOLERANCE_SUMMARY" },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 expectedRequestExcludes: [triggerFeedback],
             },
             {
@@ -1083,7 +1084,7 @@ e2e(
     async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
         e2e.setTimeout(360_000)
         await configureTriggerBoundary(dlineDir, 1_000_000, 272_000)
-        const compactionInstruction = "The current conversation is rapidly running out of context"
+        const compactionInstruction = COMPACT_REQUEST_MARKER
         const belowFeedback = "E2E_POST_COMPACTION_RETRY_BELOW_CONTINUE"
         const triggerFeedback = "E2E_POST_COMPACTION_RETRY_TRIGGER_CONTINUE"
         const summaryMarker = "E2E_POST_COMPACTION_RETRY_SUMMARY"
@@ -1421,20 +1422,14 @@ e2e(
                 type: "truncated-message",
                 text: `<thinking>incomplete summary</thinking><summarize_task><context>${TRUNCATED_SUMMARY_MARKER}`,
                 usage: { inputTokens: 125_000, outputTokens: 100 },
-                expectedRequestIncludes: [
-                    "The current conversation is rapidly running out of context",
-                    "Hard limit for the complete response:",
-                ],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER, "Hard limit for the complete response:"],
             },
             {
                 type: "message",
                 text: "<thinking>recovered summary</thinking><summarize_task><context>E2E_CHAT_COMPACTION_RETRY_SUMMARY is complete.</context></summarize_task>\nLet me know if anything else is needed.",
                 delayMs: 2_000,
                 usage: { inputTokens: 125_000, outputTokens: 100 },
-                expectedRequestIncludes: [
-                    "The current conversation is rapidly running out of context",
-                    "Hard limit for the complete response:",
-                ],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER, "Hard limit for the complete response:"],
                 expectedRequestExcludes: [TRUNCATED_SUMMARY_MARKER],
             },
             {
@@ -1503,14 +1498,14 @@ e2e(
                 type: "message",
                 text: `<summarize_task>\n<context>\n${unclosedMarker}\n</context>\n`,
                 usage: { inputTokens: 125_000, outputTokens: 100 },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 expectedRequestExcludes: ["# Retry Reminder"],
             },
             {
                 type: "message",
                 text: "<summarize_task>\n<context>\nE2E_CHAT_UNCLOSED_RECOVERED_SUMMARY is complete.\n</context>\n</summarize_task>\nDone.",
                 usage: { inputTokens: 125_000, outputTokens: 100 },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context", "# Retry Reminder"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER, "# Retry Reminder"],
                 expectedRequestExcludes: [unclosedMarker],
             },
             {
@@ -1577,7 +1572,7 @@ e2e(
                 name: "summarize_task",
                 arguments: { context: damagedSummary },
                 truncateAfter: serializedArguments.length - 1,
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 usage: { inputTokens: 500_000, outputTokens: 100 },
             },
             {
@@ -1590,7 +1585,7 @@ e2e(
                 id: "call_reduced_cap_recovered",
                 name: "summarize_task",
                 arguments: { context: recoveredSummary },
-                expectedRequestIncludes: ["The current conversation is rapidly running out of context"],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 usage: { inputTokens: 400_000, outputTokens: 100 },
             },
             {

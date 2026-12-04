@@ -20,11 +20,11 @@ e2e(
             id: "call_usage_schema5_complete",
             name: "attempt_completion",
             arguments: { result: "USAGE_SCHEMA5_E2E_COMPLETE" },
-            delayMs: 61_000,
+            delayMs: 5_000,
             usage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 0, cacheWriteTokens: 0 },
         })
 
-        const app = await openVSCode(workspaceDir, { DLINE_OTEL_ENDPOINT: endpoint })
+        const app = await openVSCode(workspaceDir, { DLINE_OTEL_ENDPOINT: endpoint, DLINE_E2E_FAST_USAGE: "true" })
         try {
             const page = await app.firstWindow()
             await E2ETestHelper.openClineSidebar(page)
@@ -73,7 +73,7 @@ e2e(
             })
             expect(String(fact.model_id)).toMatch(/^(catalog:|custom:|state:(private|unknown)$)/u)
             expect(["number", "string"]).toContain(typeof fact.thinking)
-            expect((fact.duration_ms as Record<string, number>).sum).toBeGreaterThanOrEqual(60_000)
+            expect((fact.duration_ms as Record<string, number>).sum).toBeGreaterThanOrEqual(5_000)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
             await app.close()

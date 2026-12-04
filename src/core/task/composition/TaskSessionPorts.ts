@@ -3,6 +3,7 @@ import type { ClineRulesToggles } from "@shared/cline-rules"
 import type { UiMessage } from "@shared/ExtensionMessage"
 import type { CatalogConflict, InputSemanticCatalog } from "@shared/input-semantics/catalog"
 import type { GetHostVersionResponse } from "@shared/proto/dline/host/env"
+import type { ActiveTasksSnapshot } from "../active-tasks/ActiveTaskContextProvider"
 import type { TaskCollaborationRuntime } from "../collaboration/TaskCollaborationRuntime"
 import type { NewTaskHandoff } from "../new-task/new-task-handoff"
 
@@ -34,7 +35,7 @@ export interface TaskEnvironmentHost {
     getHostVersion(): Promise<GetHostVersionResponse>
     getVisibleFiles(): Promise<readonly string[]>
     getOpenTabs(): Promise<readonly string[]>
-    buildActiveTasksSection(input: { readonly currentCwd: string; readonly excludeTaskId: string }): string
+    captureActiveTasks(input: { readonly currentCwd: string; readonly excludeTaskId: string }): ActiveTasksSnapshot | undefined
     /** How many task surfaces this window has open; request diagnostics report it. */
     activeTaskCount(): number
 }

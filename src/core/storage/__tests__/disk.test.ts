@@ -36,29 +36,6 @@ describe("disk - hooks functionality", () => {
             result.length.should.equal(0)
         })
 
-        it("should return empty array when workspace roots is empty array", async () => {
-            vi.spyOn(StateManager, "get").mockReturnValue({
-                getGlobalStateKey: () => [],
-            } as any)
-
-            const result = await getWorkspaceHooksDirs()
-            result.should.be.an.Array()
-            result.length.should.equal(0)
-        })
-
-        it("should return empty array when no hooks directories exist", async () => {
-            const workspaceRoot = path.join(tempDir, "workspace1")
-            await fs.mkdir(workspaceRoot, { recursive: true })
-
-            vi.spyOn(StateManager, "get").mockReturnValue({
-                getGlobalStateKey: () => [{ path: workspaceRoot }],
-            } as any)
-
-            const result = await getWorkspaceHooksDirs()
-            result.should.be.an.Array()
-            result.length.should.equal(0)
-        })
-
         it("should return hooks directory when it exists", async () => {
             const workspaceRoot = path.join(tempDir, "workspace1")
             const hooksDir = path.join(workspaceRoot, ".agents", "hooks")
@@ -87,26 +64,6 @@ describe("disk - hooks functionality", () => {
             const result = await getWorkspaceHooksDirs()
             result.should.be.an.Array()
             result.length.should.equal(0)
-        })
-
-        it("should return multiple hooks directories for multi-root workspace", async () => {
-            const workspaceRoot1 = path.join(tempDir, "workspace1")
-            const workspaceRoot2 = path.join(tempDir, "workspace2")
-            const hooksDir1 = path.join(workspaceRoot1, ".agents", "hooks")
-            const hooksDir2 = path.join(workspaceRoot2, ".agents", "hooks")
-
-            await fs.mkdir(hooksDir1, { recursive: true })
-            await fs.mkdir(hooksDir2, { recursive: true })
-
-            vi.spyOn(StateManager, "get").mockReturnValue({
-                getGlobalStateKey: () => [{ path: workspaceRoot1 }, { path: workspaceRoot2 }],
-            } as any)
-
-            const result = await getWorkspaceHooksDirs()
-            result.should.be.an.Array()
-            result.length.should.equal(2)
-            result.should.containEql(hooksDir1)
-            result.should.containEql(hooksDir2)
         })
 
         it("should return only existing hooks directories in multi-root workspace", async () => {

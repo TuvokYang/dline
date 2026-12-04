@@ -333,7 +333,8 @@ export class E2ETestHelper {
     }
 
     public static async openClineSidebar(page: Page): Promise<void> {
-        const dlineTab = page.getByRole("tab", { name: /Dline/ })
+        const activityBar = page.locator('[id="workbench.parts.activitybar"]')
+        const dlineTab = activityBar.getByRole("tab", { name: /Dline/ })
         await expect(dlineTab).toBeVisible({ timeout: 60_000 })
         for (let attempt = 1; attempt <= 3; attempt++) {
             if ((await dlineTab.getAttribute("aria-expanded")) === "true") {

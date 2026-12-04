@@ -2,8 +2,8 @@
 
 const prompts: Record<string, string> = {
     summarizeMain: `<explicit_instructions type="summarize_task">
-@COMPACTION_WINDOW_BUDGET@The current conversation is rapidly running out of context. Now, your urgent task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests and your previous actions.
-This summary should capture the technical details, code patterns, and architectural decisions needed to continue development work without losing context, while staying concise enough to fit the budget.
+@COMPACTION_WINDOW_BUDGET@Summarize the task state needed to continue, including the user's goal, applicable constraints, technical decisions, verified progress, and next actions. Keep the summary within the budget.
+Omit instructions for producing this summary. Preserve task requirements from the latest user message that still apply, giving them priority over conflicting earlier requests.
 
 @SUMMARY_DECISION@
 
@@ -40,7 +40,7 @@ Your summary should include the following sections. Record each fact once, in th
    - Task-owned modified or created files: maintain the complete cumulative active set, not only recent files or files needed for the next step. For each path, record the owned symbol or region when known, what changed, and whether it is uncommitted, staged, committed, reverted, deleted, or ownership-unverified. A path that may still contain this Task's workspace changes is required continuation state, not optional history.
    - Read-only or reference files: list only files whose inspected content is still needed to continue, with why they matter. Keep these separate from Task-owned files so a later commit boundary can be reconstructed safely.
    Give paths and symbols for code that can be re-read from the workspace; include a snippet only when it cannot be re-read, such as removed code, an unapplied design, or exact error output.
-5. Problem Solving: Document problems solved and any ongoing troubleshooting. Record verification as one line per check with only its latest result. Record a failed or rejected approach only when it must not be retried, as one line with the reason.
+5. Problem Solving: Document problems solved and any ongoing troubleshooting. Give one line per relevant check with its latest observed result and any command, required setup, or diagnostic clue needed to reproduce or interpret it. Record a failed or rejected approach only when it must not be retried, as one line with the reason.
 6. Pending Tasks: Outline any pending tasks that you have explicitly been asked to work on, and any question or decision still awaiting the user.
 7. Task Evolution: If the user provided additional requests or modified the original task during the conversation, document this progression:
    - Original Task: [Summary of the initial user request, including copying verbatim any relevant information/steps required to continue working]
@@ -52,8 +52,6 @@ Your summary should include the following sections. Record each fact once, in th
    If there is a next step, include direct quotes from the most recent conversation showing exactly what task you were working on and where you left off. This should be verbatim to ensure there's no drift in task interpretation.
 10. Required Files: List the most important files needed for continuing the work you laid out in Next Step. This is optional and if no files are required or there is no next step then simply don't include this section. List each file path on a new line starting with "- " such as: - src/main.js. List the files from most important to least important. You must list the minimum number of files necessary to continue with the task.
    Only list files you know will for sure be necessary, rather than speculating. This section never replaces the complete Task-owned file set in section 4. @WORKSPACE_PATH_RULE@
-
-Pay special attention to the most recent user message, as it indicates the user's most recent intent.
 
 When space is limited, keep content in this order: user requests, constraints, and quoted user text; the complete active Task-owned modified/created file set; Current Work and Next Step; Pending Tasks; verification results; history. Shorten Previous Conversation, Key Technical Concepts, and read-only/reference file detail first. Never truncate the active Task-owned file set to only recent or next-step files.
 
@@ -126,10 +124,10 @@ There is an optional task_progress parameter. If a checklist exists, report the 
 </task_progress>`,
 
     summarizeDecisionWithFocus:
-        "You must invoke summarize_task as this explicit instruction specifies whether you are in PLAN or ACT mode, regardless of whether prior work or every task_progress item appears complete. Do not call attempt_completion or any other tool. Treat the latest user-authored input as authoritative context that must be preserved in the summary and subsequent continuation.",
+        "You must invoke summarize_task as this explicit instruction specifies whether you are in PLAN or ACT mode, regardless of whether prior work or every task_progress item appears complete. Do not call attempt_completion or any other tool.",
 
     summarizeDecisionWithoutFocus:
-        "You must invoke summarize_task as this explicit instruction specifies whether you are in PLAN or ACT mode, even if prior work appears complete. Do not call attempt_completion or any other tool. Treat the latest user-authored input as authoritative context that must be preserved in the summary and subsequent continuation.",
+        "You must invoke summarize_task as this explicit instruction specifies whether you are in PLAN or ACT mode, even if prior work appears complete. Do not call attempt_completion or any other tool.",
 
     previousCompactionSummaryNotice:
         "This is the task compaction summary written by the previous compaction. It stands in for the earlier conversation and is not a user message.",

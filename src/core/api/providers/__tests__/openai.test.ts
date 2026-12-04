@@ -1,4 +1,4 @@
-import { ApiHandler, type ProviderAttemptObserver, type ProviderAttemptTerminalStatus } from "@core/api"
+import { ApiHandler, type ProviderAttemptObserver, type ProviderAttemptTerminalStatus } from "@core/api/ApiHandler"
 import { ApiFormat, type ModelCapabilities, ServerTool } from "@shared/proto/dline/models/metadata"
 import { ApiProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
@@ -57,36 +57,6 @@ describe("OpenAiHandler", () => {
     })
 
     describe("getModel", () => {
-        it("should build model info from provider capability and pricing overrides", () => {
-            const handler = new OpenAiHandler({
-                profile: ApiProfile.create({
-                    provider: "openai",
-                    apiKey: "test-api-key",
-                    modelId: "custom-openai-compatible-model",
-                    openai: OpenAiProviderConfig.create({
-                        capabilities: {
-                            maxTokens: 12_345,
-                            supportsPromptCache: true,
-                            temperature: 0.7,
-                        },
-                        pricing: flatMeteredPricing(0.5, 1.5),
-                    }),
-                }),
-                mode: "act",
-            })
-
-            const result = handler.getModel()
-
-            result.id.should.equal("custom-openai-compatible-model")
-            result.info.id.should.equal("custom-openai-compatible-model")
-            should(result.info.capabilities?.maxTokens).equal(12_345)
-            should(result.info.capabilities?.supportsPromptCache).equal(true)
-            should(result.info.capabilities?.temperature).equal(0.7)
-            // `metered` is the deprecated envelope; the current contract keeps the
-            // strategy at the top level, and the handler no longer copies it back.
-            should(readPriceSet(result.info.pricing?.strategy?.flat?.prices).inputPrice).equal(0.5)
-        })
-
         it("reports hosted web search unavailable for the Chat transport", () => {
             const handler = new OpenAiHandler({
                 profile: ApiProfile.create({
@@ -354,7 +324,7 @@ describe("OpenAiHandler", () => {
             expect(client.maxRetries).to.equal(0)
         })
 
-        it("should use provider capabilities for request max tokens and temperature", async () => {
+        it("uses custom Profile overrides in model metadata and the Chat request", async () => {
             const handler = new OpenAiHandler({
                 profile: ApiProfile.create({
                     provider: "openai",
@@ -363,12 +333,20 @@ describe("OpenAiHandler", () => {
                     openai: OpenAiProviderConfig.create({
                         capabilities: {
                             maxTokens: 12_345,
+                            supportsPromptCache: true,
                             temperature: 0.7,
                         },
+                        pricing: flatMeteredPricing(0.5, 1.5),
                     }),
                 }),
                 mode: "act",
             })
+            const model = handler.getModel()
+            expect(model.id).to.equal("custom-openai-compatible-model")
+            expect(model.info.id).to.equal("custom-openai-compatible-model")
+            expect(model.info.capabilities).to.include({ maxTokens: 12_345, supportsPromptCache: true, temperature: 0.7 })
+            expect(readPriceSet(model.info.pricing?.strategy?.flat?.prices).inputPrice).to.equal(0.5)
+
             const create = vi.fn().mockResolvedValue(createAsyncIterable())
 
             vi.spyOn(handler as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({

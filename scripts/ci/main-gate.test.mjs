@@ -19,9 +19,7 @@ const jobs = [
     "TypeScript",
     "Biome",
     "Smoke",
-    ...["backend-task", "backend-prompts", "backend-hooks", "backend-core", "backend", "webview"].map(
-        (project) => `Vitest (${project})`,
-    ),
+    ...["backend-task", "backend-prompts", "backend-core", "backend", "webview"].map((project) => `Vitest (${project})`),
 ].map((name) => ({ name: `Main source checks / ${name}`, conclusion: "success" }))
 
 test("production reuses only an exact successful main push, not dev or a tag's old Tests", () => {

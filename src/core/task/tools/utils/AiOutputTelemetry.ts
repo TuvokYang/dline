@@ -1,4 +1,4 @@
-import { resolveProvider } from "@core/api"
+import { resolveProvider } from "@core/api/provider-resolution"
 import { telemetryService } from "@/services/telemetry"
 import type { TaskConfig } from "../types/TaskConfig"
 import { computeLineDiffStats } from "./lineDiffStats"

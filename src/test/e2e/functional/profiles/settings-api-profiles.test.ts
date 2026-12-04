@@ -103,26 +103,50 @@ async function expandProfileCard(card: Locator): Promise<void> {
     await expect(card.getByRole("button", { name: /^Collapse / })).toBeVisible()
 }
 
-/** Expands the named profile and returns its editable name field. */
-async function openProfileNameInput(sidebar: Frame, profileName: string): Promise<Locator> {
-    const card = getProfileCard(sidebar, profileName)
-    await expect(card).toHaveCount(1)
-    await expandProfileCard(card)
-    const nameInput = card.locator('input[aria-label="Profile name"]')
-    await expect(nameInput).toBeVisible()
-    return nameInput
+async function addProfile(sidebar: Frame, profilesPath: string) {
+    const existingIds = new Set((await readJson<StoredProfile[]>(profilesPath)).map((profile) => profile.id))
+    await sidebar.getByRole("button", { name: "Add profile" }).click()
+    const id = await E2ETestHelper.waitForValue(async () => {
+        const profiles = await readJson<StoredProfile[]>(profilesPath)
+        return profiles.find((profile) => !existingIds.has(profile.id))?.id
+    })
+    return { id, card: sidebar.getByTestId("api-profile-card").last() }
 }
 
+const BEDROCK_FIELDS = [
+    ["AWS Access Key", "E2E_BEDROCK_ACCESS", "awsAccessKey"],
+    ["AWS Secret Key", "E2E_BEDROCK_SECRET", "awsSecretKey"],
+    ["AWS Session Token", "E2E_BEDROCK_SESSION", "awsSessionToken"],
+] as const
+
 e2e(
-    "Settings API Config - preserves an API key across an ordinary Profile edit and VS Code restart",
+    "Settings API Config - restores API keys and structured credentials after one VS Code restart",
     async ({ dlineDir, helper, openVSCode, userDataDir, workspaceDir }) => {
         e2e.setTimeout(180_000)
         const profilesPath = path.join(dlineDir, "data", "settings", "api_profiles.json")
         const apiKeysPath = path.join(dlineDir, "data", "secrets", "api_keys.json")
-        const apiKey = "e2e-profile-preserved-key"
-        const renamedProfile = "Anthropic key persistence"
+        const providerSecretsPath = path.join(dlineDir, "data", "secrets", "provider_secrets.json")
+        const anthropicKey = "e2e-profile-preserved-key"
+        const anthropicName = "Anthropic key persistence"
+        const sapClientId = "E2E_SAP_CLIENT_ID"
+        const sapTokenUrl = "https://auth.example.test/oauth/token"
+        const sapSecret = "E2E_SAP_CLIENT_SECRET"
         let firstApp: ElectronApplication | undefined
         let reopenedApp: ElectronApplication | undefined
+
+        const readProfile = async (id: string) =>
+            (await readJson<StoredProfile[]>(profilesPath)).find((profile) => profile.id === id)
+        const readApiKey = async (id: string) => (await readJson<Record<string, { apiKey?: string }>>(apiKeysPath))[id]?.apiKey
+        const readProviderSecret = async (id: string, field: string) => {
+            try {
+                const secrets = await readJson<Record<string, StoredProviderSecret>>(providerSecretsPath)
+                return secrets[id]?.secrets[field]
+            } catch (error) {
+                // The first structured credential creates the file asynchronously.
+                if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
+                throw error
+            }
+        }
 
         try {
             firstApp = await openVSCode(workspaceDir)
@@ -133,56 +157,101 @@ e2e(
             await firstPage.getByRole("button", { name: "Settings", exact: true }).click()
             await expect(firstSidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
 
-            const existingProfileIds = new Set((await readJson<StoredProfile[]>(profilesPath)).map((profile) => profile.id))
-            await firstSidebar.getByRole("button", { name: "Add profile" }).click()
-            const profileCard = firstSidebar.getByTestId("api-profile-card").last()
-            const profileId = await E2ETestHelper.waitForValue(async () => {
-                const profiles = await readJson<StoredProfile[]>(profilesPath)
-                return profiles.find((profile) => !existingProfileIds.has(profile.id))?.id
-            })
-            await profileCard.getByRole("combobox", { name: "Provider", exact: true }).selectOption("anthropic")
-            await E2ETestHelper.waitUntil(async () => {
-                const profile = (await readJson<StoredProfile[]>(profilesPath)).find((candidate) => candidate.id === profileId)
-                return profile?.provider === "anthropic"
+            const selectProvider = async (provider: string) => {
+                const { card, id } = await addProfile(firstSidebar, profilesPath)
+                await card.getByRole("combobox", { name: "Provider", exact: true }).selectOption(provider)
+                const stored = await E2ETestHelper.waitForValue(async () => {
+                    const profile = await readProfile(id)
+                    return profile?.provider === provider ? profile : undefined
+                })
+                return { card, id, name: stored.name }
+            }
+
+            const anthropicId = await e2e.step("Save an Anthropic API key and rename its Profile", async () => {
+                const { card, id } = await selectProvider("anthropic")
+                const key = card.getByRole("textbox", { name: "Anthropic API Key", exact: true })
+                await key.fill(anthropicKey)
+                await key.press("Tab")
+                await E2ETestHelper.waitUntil(async () => (await readApiKey(id)) === anthropicKey)
+                const name = card.locator('input[aria-label="Profile name"]')
+                await name.fill(anthropicName)
+                await name.blur()
+                await E2ETestHelper.waitUntil(async () => (await readProfile(id))?.name === anthropicName)
+                expect((await readApiKey(id)) === anthropicKey, "API key survives the Profile rename").toBe(true)
+                return id
             })
 
-            const apiKeyInput = profileCard.getByRole("textbox", { name: "Anthropic API Key", exact: true })
-            await apiKeyInput.fill(apiKey)
-            await apiKeyInput.press("Tab")
-            await E2ETestHelper.waitUntil(async () => {
-                const apiKeys = await readJson<Record<string, { apiKey?: string }>>(apiKeysPath)
-                return apiKeys[profileId]?.apiKey === apiKey
+            const bedrock = await e2e.step("Save the three Bedrock credentials", async () => {
+                const { card, id, name } = await selectProvider("bedrock")
+                for (const [label, value, field] of BEDROCK_FIELDS) {
+                    const input = card.getByRole("textbox", { name: label, exact: true })
+                    await expect(input).toBeVisible()
+                    await input.fill(value)
+                    await input.press("Tab")
+                    await E2ETestHelper.waitUntil(async () => (await readProviderSecret(id, field)) === value)
+                }
+                return { id, name }
             })
 
-            const storedProfile = (await readJson<StoredProfile[]>(profilesPath)).find((profile) => profile.id === profileId)
-            if (!storedProfile) throw new Error("Created Anthropic Profile is missing")
-            const profileNameInput = profileCard.locator('input[aria-label="Profile name"]')
-            await profileNameInput.fill(renamedProfile)
-            await profileNameInput.blur()
-            await E2ETestHelper.waitUntil(async () => {
-                const profiles = await readJson<StoredProfile[]>(profilesPath)
-                return profiles.find((profile) => profile.id === profileId)?.name === renamedProfile
+            const sap = await e2e.step("Save SAP configuration and its separate client secret", async () => {
+                const { card, id, name } = await selectProvider("sapaicore")
+                for (const [label, value] of [
+                    ["Client ID", sapClientId],
+                    ["Token URL", sapTokenUrl],
+                    ["Client Secret", sapSecret],
+                ]) {
+                    const input = card.getByRole("textbox", { name: label, exact: true })
+                    await input.fill(value)
+                    await input.press("Tab")
+                }
+                await E2ETestHelper.waitUntil(async () => (await readProviderSecret(id, "clientSecret")) === sapSecret)
+                await E2ETestHelper.waitUntil(async () => {
+                    const profile = await readProfile(id)
+                    return profile?.sapaicore?.clientId === sapClientId && profile.sapaicore.tokenUrl === sapTokenUrl
+                })
+                return { id, name }
             })
-            expect((await readJson<Record<string, { apiKey?: string }>>(apiKeysPath))[profileId]?.apiKey).toBe(apiKey)
-            expect(await readFile(profilesPath, "utf8")).not.toContain(apiKey)
+
+            const profilesOnDisk = await readFile(profilesPath, "utf8")
+            expect(profilesOnDisk.includes(anthropicKey), "API key excluded from the Profile catalog").toBe(false)
+            for (const [label, value] of BEDROCK_FIELDS) {
+                expect(profilesOnDisk.includes(value), `${label} excluded from the Profile catalog`).toBe(false)
+            }
+            expect(profilesOnDisk.includes(sapSecret), "SAP Client Secret excluded from the Profile catalog").toBe(false)
 
             await firstApp.close()
             firstApp = undefined
             helper.clearCachedFrame()
-
             reopenedApp = await openVSCode(workspaceDir)
             const reopenedPage = await reopenedApp.firstWindow()
             await E2ETestHelper.openClineSidebar(reopenedPage)
             const reopenedSidebar = await helper.getSidebar(reopenedPage)
             await helper.signin(reopenedSidebar)
             await reopenedPage.getByRole("button", { name: "Settings", exact: true }).click()
+            await expect(reopenedSidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
 
-            const reopenedCard = getProfileCard(reopenedSidebar, renamedProfile)
-            await expect(reopenedCard).toHaveCount(1)
-            await expandProfileCard(reopenedCard)
-            await expect(reopenedCard.getByRole("combobox", { name: "Provider", exact: true })).toBeVisible()
-            await expect(reopenedCard.getByRole("textbox", { name: "Anthropic API Key", exact: true })).toHaveValue(apiKey)
-            expect((await readJson<Record<string, { apiKey?: string }>>(apiKeysPath))[profileId]?.apiKey).toBe(apiKey)
+            const anthropicCard = getProfileCard(reopenedSidebar, anthropicName)
+            await expect(anthropicCard).toHaveCount(1)
+            await expandProfileCard(anthropicCard)
+            await expect(anthropicCard.getByRole("combobox", { name: "Provider", exact: true })).toHaveValue("anthropic")
+            await expect(anthropicCard.getByRole("textbox", { name: "Anthropic API Key", exact: true })).toHaveValue(anthropicKey)
+            expect((await readApiKey(anthropicId)) === anthropicKey, "API key retained by Profile ID").toBe(true)
+
+            const bedrockCard = getProfileCard(reopenedSidebar, bedrock.name)
+            await expect(bedrockCard).toHaveCount(1)
+            await expandProfileCard(bedrockCard)
+            for (const [label, value, field] of BEDROCK_FIELDS) {
+                await expect(bedrockCard.getByRole("textbox", { name: label, exact: true })).toHaveValue(value)
+                expect((await readProviderSecret(bedrock.id, field)) === value, `Bedrock Profile retained ${label}`).toBe(true)
+            }
+
+            const sapCard = getProfileCard(reopenedSidebar, sap.name)
+            await expect(sapCard).toHaveCount(1)
+            await expandProfileCard(sapCard)
+            await expect(sapCard.getByRole("textbox", { name: "Client ID", exact: true })).toHaveValue(sapClientId)
+            await expect(sapCard.getByRole("textbox", { name: "Client Secret", exact: true })).toHaveValue(sapSecret)
+            await expect(sapCard.getByRole("textbox", { name: "Token URL", exact: true })).toHaveValue(sapTokenUrl)
+            expect((await readProviderSecret(sap.id, "clientSecret")) === sapSecret, "SAP Profile retained its secret").toBe(true)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
             await reopenedApp?.close()
@@ -192,130 +261,8 @@ e2e(
 )
 
 e2e(
-    "Settings API Config - stores Bedrock and SAP structured credentials only in provider secrets and restores them",
-    async ({ dlineDir, helper, openVSCode, workspaceDir }) => {
-        e2e.setTimeout(180_000)
-        const profilesPath = path.join(dlineDir, "data", "settings", "api_profiles.json")
-        const providerSecretsPath = path.join(dlineDir, "data", "secrets", "provider_secrets.json")
-        let firstApp: ElectronApplication | undefined
-        let reopenedApp: ElectronApplication | undefined
-
-        const readProviderSecrets = async () =>
-            readFile(providerSecretsPath, "utf8")
-                .then((contents) => JSON.parse(contents) as Record<string, StoredProviderSecret>)
-                .catch(() => ({}))
-
-        try {
-            firstApp = await openVSCode(workspaceDir)
-            const firstPage = await firstApp.firstWindow()
-            await E2ETestHelper.openClineSidebar(firstPage)
-            const firstSidebar = await helper.getSidebar(firstPage)
-            await helper.signin(firstSidebar)
-            await firstPage.getByRole("button", { name: "Settings", exact: true }).click()
-            await expect(firstSidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
-
-            const addProviderProfile = async (provider: string) => {
-                const existingIds = new Set((await readJson<StoredProfile[]>(profilesPath)).map((profile) => profile.id))
-                await firstSidebar.getByRole("button", { name: "Add profile" }).click()
-                const card = firstSidebar.getByTestId("api-profile-card").last()
-                const id = await E2ETestHelper.waitForValue(async () => {
-                    const profiles = await readJson<StoredProfile[]>(profilesPath)
-                    return profiles.find((profile) => !existingIds.has(profile.id))?.id
-                })
-                await card.getByRole("combobox", { name: "Provider", exact: true }).selectOption(provider)
-                const stored = await E2ETestHelper.waitForValue(async () => {
-                    const profile = (await readJson<StoredProfile[]>(profilesPath)).find((candidate) => candidate.id === id)
-                    return profile?.provider === provider ? profile : undefined
-                })
-                return { card, id, name: stored.name }
-            }
-
-            const bedrock = await addProviderProfile("bedrock")
-            for (const [name, value, secretField] of [
-                ["AWS Access Key", "E2E_BEDROCK_ACCESS", "awsAccessKey"],
-                ["AWS Secret Key", "E2E_BEDROCK_SECRET", "awsSecretKey"],
-                ["AWS Session Token", "E2E_BEDROCK_SESSION", "awsSessionToken"],
-            ] as const) {
-                const field = bedrock.card.getByRole("textbox", { name, exact: true })
-                await expect(field).toBeVisible()
-                await field.fill(value)
-                await field.press("Tab")
-                await E2ETestHelper.waitUntil(
-                    async () => (await readProviderSecrets())[bedrock.id]?.secrets[secretField] === value,
-                )
-            }
-
-            const sap = await addProviderProfile("sapaicore")
-            const sapClientId = sap.card.getByRole("textbox", { name: "Client ID", exact: true })
-            await sapClientId.fill("E2E_SAP_CLIENT_ID")
-            await sapClientId.press("Tab")
-            const sapTokenUrl = sap.card.getByRole("textbox", { name: "Token URL", exact: true })
-            await sapTokenUrl.fill("https://auth.example.test/oauth/token")
-            await sapTokenUrl.press("Tab")
-            const sapSecret = sap.card.getByRole("textbox", { name: "Client Secret", exact: true })
-            await sapSecret.fill("E2E_SAP_CLIENT_SECRET")
-            await sapSecret.press("Tab")
-            await E2ETestHelper.waitUntil(
-                async () => (await readProviderSecrets())[sap.id]?.secrets.clientSecret === "E2E_SAP_CLIENT_SECRET",
-            )
-            await E2ETestHelper.waitUntil(async () => {
-                const profile = (await readJson<StoredProfile[]>(profilesPath)).find((candidate) => candidate.id === sap.id)
-                return (
-                    profile?.sapaicore?.clientId === "E2E_SAP_CLIENT_ID" &&
-                    profile.sapaicore.tokenUrl === "https://auth.example.test/oauth/token"
-                )
-            })
-
-            const profilesOnDisk = await readFile(profilesPath, "utf8")
-            expect(profilesOnDisk).not.toContain("E2E_BEDROCK_ACCESS")
-            expect(profilesOnDisk).not.toContain("E2E_BEDROCK_SECRET")
-            expect(profilesOnDisk).not.toContain("E2E_BEDROCK_SESSION")
-            expect(profilesOnDisk).not.toContain("E2E_SAP_CLIENT_SECRET")
-
-            await firstApp.close()
-            firstApp = undefined
-            helper.clearCachedFrame()
-
-            reopenedApp = await openVSCode(workspaceDir)
-            const reopenedPage = await reopenedApp.firstWindow()
-            await E2ETestHelper.openClineSidebar(reopenedPage)
-            const reopenedSidebar = await helper.getSidebar(reopenedPage)
-            await helper.signin(reopenedSidebar)
-            await reopenedPage.getByRole("button", { name: "Settings", exact: true }).click()
-
-            const reopenedBedrock = getProfileCard(reopenedSidebar, bedrock.name)
-            await expect(reopenedBedrock).toHaveCount(1)
-            await expandProfileCard(reopenedBedrock)
-            await expect(reopenedBedrock.getByRole("textbox", { name: "AWS Access Key", exact: true })).toHaveValue(
-                "E2E_BEDROCK_ACCESS",
-            )
-            await expect(reopenedBedrock.getByRole("textbox", { name: "AWS Secret Key", exact: true })).toHaveValue(
-                "E2E_BEDROCK_SECRET",
-            )
-            await expect(reopenedBedrock.getByRole("textbox", { name: "AWS Session Token", exact: true })).toHaveValue(
-                "E2E_BEDROCK_SESSION",
-            )
-
-            const reopenedSap = getProfileCard(reopenedSidebar, sap.name)
-            await expect(reopenedSap).toHaveCount(1)
-            await expandProfileCard(reopenedSap)
-            await expect(reopenedSap.getByRole("textbox", { name: "Client ID", exact: true })).toHaveValue("E2E_SAP_CLIENT_ID")
-            await expect(reopenedSap.getByRole("textbox", { name: "Client Secret", exact: true })).toHaveValue(
-                "E2E_SAP_CLIENT_SECRET",
-            )
-            await expect(reopenedSap.getByRole("textbox", { name: "Token URL", exact: true })).toHaveValue(
-                "https://auth.example.test/oauth/token",
-            )
-        } finally {
-            await reopenedApp?.close()
-            await firstApp?.close()
-        }
-    },
-)
-
-e2e(
-    "Settings API Config - upgrades legacy DeepSeek metadata while preserving user-defined models",
-    async ({ dlineHomeDir, helper, openVSCode, userDataDir, workspaceDir }) => {
+    "Settings API Config - upgrades and hot reloads the DeepSeek catalog in one VS Code session",
+    async ({ dlineDir, dlineHomeDir, helper, openVSCode, userDataDir, workspaceDir }) => {
         e2e.setTimeout(150_000)
         const providerPath = path.join(dlineHomeDir, "providers", "deepseek.json")
         const builtInModelId = "deepseek-v4-pro"
@@ -347,10 +294,15 @@ e2e(
             const sidebar = await helper.getSidebar(page)
             await helper.signin(sidebar)
             await page.getByRole("button", { name: "Settings", exact: true }).click()
+            await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
 
-            await sidebar.getByRole("button", { name: "Add profile" }).click()
-            const profileCard = sidebar.getByTestId("api-profile-card").last()
+            const profilesPath = path.join(dlineDir, "data", "settings", "api_profiles.json")
+            const { card: profileCard, id: profileId } = await addProfile(sidebar, profilesPath)
+            await expect(profileCard.locator('input[aria-label="Profile name"]')).toHaveValue("New Model")
             await profileCard.getByRole("combobox", { name: "Provider", exact: true }).selectOption("deepseek")
+            const readProfile = async () =>
+                (await readJson<StoredProfile[]>(profilesPath)).find((profile) => profile.id === profileId)
+            await E2ETestHelper.waitUntil(async () => (await readProfile())?.modelId === builtInModelId)
             const apiFormatSelector = profileCard.getByRole("combobox", { name: "API Format" })
             await expect(apiFormatSelector).toBeVisible()
             await expect(apiFormatSelector.getByRole("option", { name: "OpenAI Responses" })).toHaveCount(1)
@@ -366,69 +318,38 @@ e2e(
                 name: "DeepSeek User Model",
                 userDefined: true,
             })
+
+            await e2e.step("Persist the API format change", async () => {
+                await expect(apiFormatSelector).toHaveValue(String(ApiFormat.OPENAI_CHAT))
+                await apiFormatSelector.selectOption(String(ApiFormat.OPENAI_RESPONSES))
+                await E2ETestHelper.waitUntil(async () => (await readProfile())?.deepseek?.apiFormat === "OPENAI_RESPONSES")
+                await apiFormatSelector.selectOption(String(ApiFormat.OPENAI_CHAT))
+                await E2ETestHelper.waitUntil(async () => (await readProfile())?.deepseek?.apiFormat === "OPENAI_CHAT")
+            })
+
+            await e2e.step("Add and select a model in the running host", async () => {
+                const modelId = "deepseek-e2e-hot-reload"
+                updatedCatalog.models[modelId] = {
+                    ...updatedCatalog.models[builtInModelId],
+                    id: modelId,
+                    name: modelId,
+                    userDefined: true,
+                }
+                await writeFile(providerPath, `${JSON.stringify(updatedCatalog, null, 2)}\n`, "utf8")
+
+                const modelSearch = profileCard.locator(
+                    'vscode-text-field[placeholder="Search, select, or enter a model ID..."] input',
+                )
+                await modelSearch.click()
+                await modelSearch.fill(modelId)
+                await sidebar.getByRole("option", { name: new RegExp(`^${modelId}( (New|Custom))?$`) }).click({ timeout: 15_000 })
+                await expect(modelSearch).toHaveValue(modelId)
+                await E2ETestHelper.waitUntil(async () => (await readProfile())?.modelId === modelId)
+            })
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
             await app.close()
         }
-    },
-)
-
-e2e(
-    "Settings API Config - hot reloads provider models and persists the selected model",
-    async ({ dlineDir, dlineHomeDir, helper, page, sidebar }) => {
-        e2e.setTimeout(120_000)
-        await helper.signin(sidebar)
-        await page.getByRole("button", { name: "Settings", exact: true }).click()
-        await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
-
-        const profilesPath = path.join(dlineDir, "data", "settings", "api_profiles.json")
-        const existingProfileIds = new Set((await readJson<StoredProfile[]>(profilesPath)).map((profile) => profile.id))
-        await sidebar.getByRole("button", { name: "Add profile" }).click()
-        const profileCard = sidebar.getByTestId("api-profile-card").last()
-        await expect(profileCard.locator('input[aria-label="Profile name"]')).toHaveValue("New Model")
-        const profileId = await E2ETestHelper.waitForValue(async () => {
-            const profiles = await readJson<StoredProfile[]>(profilesPath)
-            return profiles.find((profile) => !existingProfileIds.has(profile.id))?.id
-        })
-        await profileCard.getByRole("combobox", { name: "Provider" }).selectOption("deepseek")
-        await E2ETestHelper.waitUntil(async () => {
-            const profiles = await readJson<StoredProfile[]>(profilesPath)
-            return profiles.find((profile) => profile.id === profileId)?.modelId === "deepseek-v4-pro"
-        })
-
-        const apiFormatSelector = profileCard.getByRole("combobox", { name: "API Format" })
-        await expect(apiFormatSelector).toHaveValue(String(ApiFormat.OPENAI_CHAT))
-        await expect(apiFormatSelector.getByRole("option", { name: "OpenAI Responses" })).toHaveCount(1)
-        await apiFormatSelector.selectOption(String(ApiFormat.OPENAI_RESPONSES))
-        await E2ETestHelper.waitUntil(async () => {
-            const profiles = await readJson<StoredProfile[]>(profilesPath)
-            return profiles.find((profile) => profile.id === profileId)?.deepseek?.apiFormat === "OPENAI_RESPONSES"
-        })
-        await apiFormatSelector.selectOption(String(ApiFormat.OPENAI_CHAT))
-
-        const providerPath = path.join(dlineHomeDir, "providers", "deepseek.json")
-        const catalog = await readJson<ProviderCatalog>(providerPath)
-        const templateModel = catalog.models[catalog.defaultModelId ?? ""] ?? Object.values(catalog.models)[0]
-        if (!templateModel) throw new Error("DeepSeek provider catalog has no model template")
-
-        const modelId = `deepseek-e2e-hot-reload-${Date.now()}`
-        catalog.models[modelId] = { ...templateModel, id: modelId, name: modelId }
-        await writeFile(providerPath, `${JSON.stringify(catalog, null, 2)}\n`, "utf8")
-
-        // The model picker is searchable: typing filters the merged catalog and
-        // remote list, and the reloaded entry must appear without a restart.
-        const modelSearch = profileCard.locator('vscode-text-field[placeholder="Search, select, or enter a model ID..."] input')
-        await modelSearch.click()
-        await modelSearch.fill(modelId)
-        // A row's accessible name is the model id plus an optional origin badge.
-        await sidebar.getByRole("option", { name: new RegExp(`^${modelId}( (New|Custom))?$`) }).click({ timeout: 15_000 })
-        await expect(modelSearch).toHaveValue(modelId)
-
-        await E2ETestHelper.waitUntil(async () => {
-            const profiles = await readJson<StoredProfile[]>(profilesPath)
-            return profiles.find((profile) => profile.id === profileId)?.modelId === modelId
-        })
-        expect((await readJson<StoredProfile[]>(profilesPath)).find((profile) => profile.id === profileId)?.modelId).toBe(modelId)
     },
 )
 

@@ -99,8 +99,9 @@ describe("OcaHandler.createMessage", () => {
             effort: "low",
         },
     ]
-    for (const apiFormat of [ApiFormat.OPENAI_CHAT, ApiFormat.OPENAI_RESPONSES, ApiFormat.ANTHROPIC_CHAT]) {
-        it.each(reasoningCases)(`encodes $name from final declarations on protocol ${apiFormat}`, async ({
+    // Only Chat and Messages carry OCA's budget form; Responses uses the shared OpenAI encoder.
+    describe.each([ApiFormat.OPENAI_CHAT, ApiFormat.ANTHROPIC_CHAT])("declared reasoning on protocol %s", (apiFormat) => {
+        it.each(reasoningCases)("encodes $name from final declarations", async ({
             capabilities,
             overrides,
             modelInfoId,
@@ -125,7 +126,6 @@ describe("OcaHandler.createMessage", () => {
                     return this
                 },
                 chat: { completions: { create } },
-                responses: { create },
             })
             vi.spyOn(clientPorts, "ensureAnthropicClient").mockReturnValue({
                 withOptions() {
@@ -137,21 +137,52 @@ describe("OcaHandler.createMessage", () => {
             const body = create.mock.calls[0][0]
             expect(body.model).to.equal(id)
             expect(body.thinking).to.deep.equal(
-                apiFormat === ApiFormat.OPENAI_RESPONSES
-                    ? undefined
-                    : budget !== undefined
-                      ? { type: "enabled", budget_tokens: budget }
-                      : effort && apiFormat === ApiFormat.ANTHROPIC_CHAT
-                        ? { type: "adaptive" }
-                        : undefined,
+                budget !== undefined
+                    ? { type: "enabled", budget_tokens: budget }
+                    : effort && apiFormat === ApiFormat.ANTHROPIC_CHAT
+                      ? { type: "adaptive" }
+                      : undefined,
             )
             expect(body.reasoning_effort).to.equal(apiFormat === ApiFormat.OPENAI_CHAT ? effort : undefined)
-            expect(body.reasoning).to.deep.equal(
-                apiFormat === ApiFormat.OPENAI_RESPONSES && effort ? { effort, summary: "auto" } : undefined,
-            )
+            expect(body.reasoning).to.equal(undefined)
             expect(body.output_config).to.deep.equal(apiFormat === ApiFormat.ANTHROPIC_CHAT && effort ? { effort } : undefined)
         })
-    }
+    })
+
+    it("omits Chat budget controls from a real Responses request", async () => {
+        const id = "oca-responses-budget"
+        const handler = new OcaHandler({
+            profile: ApiProfile.create({
+                provider: "oca",
+                modelId: id,
+                modelInfo: {
+                    id,
+                    apiFormats: [ApiFormat.OPENAI_RESPONSES],
+                    capabilities: { thinking: { supported: true, mode: "budget", minBudget: 17, maxBudget: 101 } },
+                },
+                oca: { reasoning: { thinkingBudget: 3 } },
+            }),
+            mode: "act",
+        })
+        const create = vi.fn().mockResolvedValue(emptyStream)
+        vi.spyOn(handler as any, "ensureOpenAIClient").mockReturnValue({
+            withOptions() {
+                return this
+            },
+            responses: { create },
+        })
+
+        await collectChunks(handler.createMessage("system", messages))
+
+        const body = create.mock.calls[0][0]
+        expect(body.model).to.equal(id)
+        expect(body.thinking).to.equal(undefined)
+        expect(body.reasoning).to.equal(undefined)
+        expect(body.reasoning_effort).to.equal(undefined)
+        expect(body.enable_thinking).to.equal(undefined)
+        expect(body.thinking_budget).to.equal(undefined)
+        expect(body.output_config).to.equal(undefined)
+    })
 
     it.each([
         ApiFormat.OPENAI_CHAT,
@@ -205,58 +236,6 @@ describe("OcaHandler.createMessage", () => {
         )
         expect(body.thinking).to.deep.equal(apiFormat === ApiFormat.ANTHROPIC_CHAT ? { type: "adaptive" } : undefined)
         expect(body.output_config).to.deep.equal(apiFormat === ApiFormat.ANTHROPIC_CHAT ? { effort: "low" } : undefined)
-    })
-
-    it("routes OPENAI_RESPONSES models to createMessageResponsesApi", async () => {
-        const handler = new OcaHandler({
-            profile: ApiProfile.create({ provider: "oca", modelInfo: { apiFormats: [ApiFormat.OPENAI_RESPONSES] } as any }),
-            mode: "act",
-        })
-
-        const chatStub = vi.spyOn(handler as any, "createMessageChatApi").mockImplementation(async function* () {
-            yield { type: "text", text: "chat" }
-        })
-        const responsesStub = vi.spyOn(handler as any, "createMessageResponsesApi").mockImplementation(async function* () {
-            yield { type: "text", text: "responses" }
-        })
-        const messagesStub = vi.spyOn(handler as any, "createMessageMessagesApi").mockImplementation(async function* () {
-            yield { type: "text", text: "messages" }
-        })
-
-        const options = { serverTools: [ServerTool.WEB_SEARCH] as const }
-        const chunks = await collectChunks(handler.createMessage("system", messages, tools, options))
-
-        expect(chunks).to.deep.equal([{ type: "text", text: "responses" }])
-        expect(chatStub.mock.calls).to.have.length(0)
-        expect(responsesStub.mock.calls).to.have.length(1)
-        expect(responsesStub.mock.calls[0]?.[3]).to.deep.equal(options)
-        expect(messagesStub.mock.calls).to.have.length(0)
-    })
-
-    it("routes ANTHROPIC_CHAT models to createMessageMessagesApi", async () => {
-        const handler = new OcaHandler({
-            profile: ApiProfile.create({ provider: "oca", modelInfo: { apiFormats: [ApiFormat.ANTHROPIC_CHAT] } as any }),
-            mode: "act",
-        })
-
-        const chatStub = vi.spyOn(handler as any, "createMessageChatApi").mockImplementation(async function* () {
-            yield { type: "text", text: "chat" }
-        })
-        const responsesStub = vi.spyOn(handler as any, "createMessageResponsesApi").mockImplementation(async function* () {
-            yield { type: "text", text: "responses" }
-        })
-        const messagesStub = vi.spyOn(handler as any, "createMessageMessagesApi").mockImplementation(async function* () {
-            yield { type: "text", text: "messages" }
-        })
-
-        const options = { serverTools: [ServerTool.WEB_SEARCH] as const }
-        const chunks = await collectChunks(handler.createMessage("system", messages, tools, options))
-
-        expect(chunks).to.deep.equal([{ type: "text", text: "messages" }])
-        expect(chatStub.mock.calls).to.have.length(0)
-        expect(responsesStub.mock.calls).to.have.length(0)
-        expect(messagesStub.mock.calls).to.have.length(1)
-        expect(messagesStub.mock.calls[0]?.[3]).to.deep.equal(options)
     })
 
     it("defaults to createMessageChatApi for OPENAI_CHAT and undefined apiFormat", async () => {

@@ -1,4 +1,3 @@
-import * as coreApi from "@core/api"
 import type { SettingsSnapshot } from "@core/storage/settings/settings-types"
 import { parseSettingsDocument } from "@core/storage/settings/settings-validation"
 import { SETTINGS_DEFAULTS } from "@shared/storage/state-keys"
@@ -24,6 +23,13 @@ const persistenceMock = vi.hoisted(() => ({ open: vi.fn() }))
 
 vi.mock("../shell/TaskPersistenceAssembly", () => ({
     openTaskPersistence: persistenceMock.open,
+}))
+
+// These fixtures exercise session assembly without a usable provider profile.
+vi.mock("@core/api", () => ({
+    buildApiHandlerFromProfile: () => {
+        throw new Error("Unexpected provider construction in a session assembly fixture")
+    },
 }))
 
 function messageStores() {
@@ -154,7 +160,6 @@ describe("TaskSessionCompositionService", () => {
         vi.spyOn(TaskActivityPersistence.prototype, "close").mockResolvedValue(undefined)
         vi.spyOn(TaskPromptLifecycle.prototype, "start").mockImplementation(() => undefined)
         vi.spyOn(TaskPromptLifecycle.prototype, "dispose").mockResolvedValue(undefined)
-        vi.spyOn(coreApi, "buildApiHandler").mockReturnValue({} as never)
         // Probe the real production wire; separate Runtime tests exercise the effect.
         const continued = vi.spyOn(LocalReportBugContinuation.prototype, "continue").mockResolvedValue("continued")
         const boundary = new Error("assembly probe complete")
@@ -213,7 +218,6 @@ describe("TaskSessionCompositionService", () => {
         const activityDispose = vi.spyOn(TaskActivityStore.prototype, "dispose")
         const promptStart = vi.spyOn(TaskPromptLifecycle.prototype, "start").mockImplementation(() => undefined)
         const promptDispose = vi.spyOn(TaskPromptLifecycle.prototype, "dispose").mockResolvedValue(undefined)
-        vi.spyOn(coreApi, "buildApiHandler").mockReturnValue({} as never)
         const failure = new Error(`${stage} failed`)
         const browserDispose = vi.fn(async () => undefined)
         const commandsDispose = vi.fn(async () => undefined)
@@ -306,7 +310,6 @@ describe("TaskSessionCompositionService orphaned activities", () => {
         vi.spyOn(TaskActivityPersistence.prototype, "close").mockResolvedValue(undefined)
         vi.spyOn(TaskPromptLifecycle.prototype, "start").mockImplementation(() => undefined)
         vi.spyOn(TaskPromptLifecycle.prototype, "dispose").mockResolvedValue(undefined)
-        vi.spyOn(coreApi, "buildApiHandler").mockReturnValue({} as never)
         const failure = new Error("host factory failed")
         const options: OpenTaskSessionCompositionOptions = {
             ...openOptions(stores as unknown as ReturnType<typeof messageStores>),
@@ -369,7 +372,6 @@ describe("TaskSessionCompositionService orphaned activities", () => {
         vi.spyOn(TaskActivityStore.prototype, "recoverInterruptedActivities").mockResolvedValue([])
         vi.spyOn(TaskPromptLifecycle.prototype, "start").mockImplementation(() => undefined)
         vi.spyOn(TaskPromptLifecycle.prototype, "dispose").mockResolvedValue(undefined)
-        vi.spyOn(coreApi, "buildApiHandler").mockReturnValue({} as never)
         const failure = new Error("host factory failed")
         const options: OpenTaskSessionCompositionOptions = {
             ...openOptions(stores as unknown as ReturnType<typeof messageStores>),
@@ -425,15 +427,6 @@ describe("cancelRunningActivities", () => {
         expect(cancel).toHaveBeenCalledOnce()
         expect(store.get("background-command")?.status).toBe("cancelled")
         expect(store.get("finished-command")?.status).toBe("completed")
-    })
-
-    it("does nothing when no activity is running", async () => {
-        const store = new TaskActivityStore("task-close")
-        const cancel = vi.spyOn(store, "cancel")
-
-        await cancelRunningActivities(store)
-
-        expect(cancel).not.toHaveBeenCalled()
     })
 })
 

@@ -525,6 +525,7 @@ describe("AIhubmix Gemini metadata authority", () => {
         return { handler, request: generateContentStream.mock.calls[0][0] }
     }
 
+    // Gemini owns the budget matrix; this route only needs positive, negative and missing declarations.
     const cases: {
         name: string
         capabilities: ModelCapabilities
@@ -538,50 +539,10 @@ describe("AIhubmix Gemini metadata authority", () => {
             reasoning: { thinkingBudget: 23 },
         },
         {
-            name: "coarse false veto",
-            capabilities: { ...budgetCapabilities, supportsReasoning: false },
-            reasoning: { thinkingBudget: 23 },
-        },
-        {
             name: "minimum clamp",
             capabilities: budgetCapabilities,
             reasoning: { thinkingBudget: 8 },
             thinkingConfig: { thinkingBudget: 17, includeThoughts: true },
-        },
-        {
-            name: "maximum clamp",
-            capabilities: budgetCapabilities,
-            reasoning: { thinkingBudget: 50 },
-            thinkingConfig: { thinkingBudget: 31, includeThoughts: true },
-        },
-        {
-            name: "invalid bounds",
-            capabilities: { thinking: { supported: true, mode: "budget", minBudget: 31, maxBudget: 17 } },
-            reasoning: { thinkingBudget: 23 },
-        },
-        { name: "fractional budget", capabilities: budgetCapabilities, reasoning: { thinkingBudget: 20.5 } },
-        {
-            name: "explicit zero disables",
-            capabilities: budgetCapabilities,
-            reasoning: { thinkingBudget: 0 },
-            thinkingConfig: { thinkingBudget: 0, includeThoughts: false },
-        },
-        {
-            name: "dynamic budget",
-            capabilities: budgetCapabilities,
-            reasoning: { thinkingBudget: -1 },
-            thinkingConfig: { thinkingBudget: -1, includeThoughts: true },
-        },
-        {
-            name: "explicit disable vetoes positive preference",
-            capabilities: budgetCapabilities,
-            reasoning: { enableThinking: false, thinkingBudget: 23 },
-            thinkingConfig: { thinkingBudget: 0, includeThoughts: false },
-        },
-        {
-            name: "declared default without manufactured budget",
-            capabilities: { thinking: { ...budgetCapabilities.thinking, defaultEnabled: true } },
-            thinkingConfig: { includeThoughts: true },
         },
     ]
 
@@ -612,11 +573,12 @@ describe("AIhubmix Gemini metadata authority", () => {
         expect(request.config).not.toHaveProperty("thinkingConfig")
     })
 
-    it("uses a profile-carried selection for both routing and metadata", async () => {
+    it("uses the AIhubmix-owned configuration with a profile-carried selection", async () => {
         const profile = ApiProfile.create({
             provider: "aihubmix",
             modelInfo: { id: "gemini-private-test", capabilities: budgetCapabilities },
             aihubmix: { reasoning: { thinkingBudget: 23 } },
+            gemini: { reasoning: { thinkingBudget: 31 } },
         })
         const { handler, request } = await captureRequest(profile)
         expect(handler.getModel()).toEqual({ id: "gemini-private-test", info: profile.modelInfo })

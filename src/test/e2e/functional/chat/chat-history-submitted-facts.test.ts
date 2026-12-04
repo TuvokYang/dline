@@ -1,7 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { seedLegacyTaskHistory } from "@e2e/utils/task-history-store"
 import { expect, type Frame, type Page } from "@playwright/test"
+import type { HistoryItem } from "@shared/HistoryItem"
 
 // History renders a user's row from the facts fixed when it was submitted, never
 // by reading its text against today's command catalog (WS-041 AC-20). Both tasks
@@ -36,11 +38,8 @@ const LEGACY_TASK: SeededTask = {
     text: "/explain-changes E2E_LEGACY_ROW_MARKER @/src/index.ts",
 }
 
-async function seedHistoryTask(dlineDocsDir: string, task: SeededTask): Promise<void> {
-    const tasksDir = path.join(dlineDocsDir, "tasks")
-    const taskDir = path.join(tasksDir, task.id)
-    await mkdir(taskDir, { recursive: true })
-    const historyItem = {
+function historyItem(task: SeededTask): HistoryItem {
+    return {
         id: task.id,
         ts: Number(task.id),
         task: task.text,
@@ -52,6 +51,11 @@ async function seedHistoryTask(dlineDocsDir: string, task: SeededTask): Promise<
         size: 1,
         isFavorited: false,
     }
+}
+
+async function seedConversation(dlineDocsDir: string, task: SeededTask): Promise<void> {
+    const taskDir = path.join(dlineDocsDir, "tasks", task.id)
+    await mkdir(taskDir, { recursive: true })
     const apiHistory = [
         { role: "user", content: [{ type: "text", text: task.text }], ts: 1 },
         { role: "assistant", content: [{ type: "text", text: "E2E_SUBMITTED_FACTS_ANSWER" }], ts: 2 },
@@ -68,7 +72,6 @@ async function seedHistoryTask(dlineDocsDir: string, task: SeededTask): Promise<
         { ts: Number(task.id) + 1, type: "say", say: "text", text: "E2E_SUBMITTED_FACTS_ANSWER", conversationHistoryIndex: 1 },
     ]
     await Promise.all([
-        writeFile(path.join(tasksDir, "taskHistory.jsonl"), `${JSON.stringify(historyItem)}\n`, "utf8"),
         writeFile(
             path.join(taskDir, "api_conversation_history.jsonl"),
             `${apiHistory.map((row) => JSON.stringify(row)).join("\n")}\n`,
@@ -98,39 +101,62 @@ function taskHeaderText(sidebar: Frame, marker: string) {
     return sidebar.locator(".ph-no-capture").filter({ hasText: marker }).first()
 }
 
-for (const scenario of [
-    {
-        title: "Submitted facts - history highlights only the command the submission ran",
-        task: FACTS_TASK,
-        marker: "E2E_SUBMITTED_FACTS_MARKER",
-        highlighted: ["/retired-workflow"],
-    },
-    {
-        title: "Submitted facts - a legacy row without facts is shown as typed, not re-read against the catalog",
-        task: LEGACY_TASK,
-        marker: "E2E_LEGACY_ROW_MARKER",
-        highlighted: [] as string[],
-    },
-]) {
-    e2e(scenario.title, async ({ dlineDocsDir, helper, openVSCode, userDataDir, workspaceDir }) => {
+e2e(
+    "History first launch imports legacy completion and displays submitted facts",
+    async ({ dlineDocsDir, helper, openVSCode, userDataDir, workspaceDir }) => {
         e2e.setTimeout(180_000)
-        await seedHistoryTask(dlineDocsDir, scenario.task)
+        const completionMarker = "E2E_LEGACY_UNREVISIONED_COMPLETION"
+        await seedLegacyTaskHistory(dlineDocsDir, [
+            historyItem(FACTS_TASK),
+            historyItem(LEGACY_TASK),
+            {
+                id: "e2e-legacy-unrevisioned-completion",
+                ts: Date.now(),
+                task: completionMarker,
+                cwdOnTaskInitialization: workspaceDir,
+                isCompleted: true,
+            },
+        ])
+        await Promise.all([seedConversation(dlineDocsDir, FACTS_TASK), seedConversation(dlineDocsDir, LEGACY_TASK)])
 
         const app = await openVSCode(workspaceDir)
         try {
             const page = await app.firstWindow()
             await E2ETestHelper.openClineSidebar(page)
             const sidebar = await helper.getSidebar(page)
+            await E2ETestHelper.dismissWhatsNewModal(sidebar)
             await helper.signin(sidebar)
-            await openHistoryTask(page, sidebar, scenario.marker)
 
-            const header = taskHeaderText(sidebar, scenario.marker)
-            await expect(header).toBeVisible({ timeout: 30_000 })
-            await expect(header).toContainText(scenario.task.text)
-            await expect(header.locator(".mention-context-highlight")).toHaveText(scenario.highlighted)
+            await e2e.step("ignore an imported completion boolean without a runtime revision", async () => {
+                const preview = sidebar.locator(".history-preview-item").filter({ hasText: completionMarker })
+                await expect(preview).toHaveCount(1, { timeout: 30_000 })
+                await expect(preview.getByLabel("Completed")).toHaveCount(0)
+            })
+
+            await e2e.step("highlight only the command that ran at submission", async () => {
+                const marker = "E2E_SUBMITTED_FACTS_MARKER"
+                await openHistoryTask(page, sidebar, marker)
+                const header = taskHeaderText(sidebar, marker)
+                await expect(header).toBeVisible({ timeout: 30_000 })
+                await expect(header).toContainText(FACTS_TASK.text)
+                await expect(header.locator(".mention-context-highlight")).toHaveText(["/retired-workflow"])
+            })
+
+            const closeTask = sidebar.getByRole("button", { name: "Close Task", exact: true })
+            await closeTask.click()
+            await expect(closeTask).toHaveCount(0, { timeout: 30_000 })
+
+            await e2e.step("display an older row without submitted facts as typed", async () => {
+                const marker = "E2E_LEGACY_ROW_MARKER"
+                await openHistoryTask(page, sidebar, marker)
+                const header = taskHeaderText(sidebar, marker)
+                await expect(header).toBeVisible({ timeout: 30_000 })
+                await expect(header).toContainText(LEGACY_TASK.text)
+                await expect(header.locator(".mention-context-highlight")).toHaveCount(0)
+            })
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
             await app.close()
         }
-    })
-}
+    },
+)

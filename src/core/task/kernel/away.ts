@@ -117,21 +117,25 @@ export function validDeadline(interaction: DialogInteraction, configuration: Awa
     )
 }
 
-function commandApprovalDeadline(state: TaskState, now: number | undefined): InteractionDeadline | undefined {
+function commandApprovalDeadline(
+    state: TaskState,
+    now: number | undefined,
+    timeoutMs: number | undefined,
+): InteractionDeadline | undefined {
     const configuration = state.away?.configuration
     if (!configuration?.enabled || typeof now !== "number" || !Number.isFinite(now)) return undefined
     const active = isAway(state)
     if (!active && !configuration.automatic) return undefined
     return {
         kind: active ? "external_command" : "command_approval",
-        deadlineAt: now + (active ? EXTERNAL_COMMAND_TIMEOUT_MS : ASK_AWAY_TIMEOUT_MS),
+        deadlineAt: now + (timeoutMs ?? (active ? EXTERNAL_COMMAND_TIMEOUT_MS : ASK_AWAY_TIMEOUT_MS)),
         modeRevocation: configuration.modeRevocation,
         automaticRevocation: configuration.automaticRevocation,
     }
 }
 
 /** A configuration update invalidates old qualifications; enabling never arms an existing interaction. */
-export function reduceAway(state: TaskState, event: TaskEvent): TaskState {
+export function reduceAway(state: TaskState, event: TaskEvent, timeoutMs?: number): TaskState {
     const now = event.now
     if (event.type === "away.configured") {
         const previous = state.away?.configuration ?? DISABLED_AWAY_CONFIGURATION
@@ -178,7 +182,7 @@ export function reduceAway(state: TaskState, event: TaskEvent): TaskState {
         )
     if (event.type === "user.submit" || event.type === "dialog.responded") return applyControl(state, event.userControl)
     if (event.type === "provider.turn_ready") {
-        const deadline = commandApprovalDeadline(state, now)
+        const deadline = commandApprovalDeadline(state, now, timeoutMs)
         if (!deadline) return state
         const commands = new Set(
             event.turnPlan.blocks
@@ -207,7 +211,7 @@ export function reduceAway(state: TaskState, event: TaskEvent): TaskState {
         (event.kind === "command_approval" || event.externalCommand)
     ) {
         const interaction = state.dialog.primary
-        const deadline = commandApprovalDeadline(state, now)
+        const deadline = commandApprovalDeadline(state, now, timeoutMs)
         if (!interaction || interaction.interactionId !== event.interactionId || !deadline) return state
         return { ...state, dialog: { ...state.dialog, primary: { ...interaction, deadline } } }
     }
@@ -224,7 +228,7 @@ export function reduceAway(state: TaskState, event: TaskEvent): TaskState {
                     ...interaction,
                     deadline: {
                         kind: "ask",
-                        deadlineAt: now + ASK_AWAY_TIMEOUT_MS,
+                        deadlineAt: now + (timeoutMs ?? ASK_AWAY_TIMEOUT_MS),
                         modeRevocation: configuration.modeRevocation,
                         automaticRevocation: configuration.automaticRevocation,
                     },

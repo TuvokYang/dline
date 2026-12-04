@@ -5,6 +5,7 @@ import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { startSettingControlStabilityObserver, stopSettingControlStabilityObserver } from "@e2e/utils/ui-stability"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
+import { checkAcceptedFeedback } from "./shortcut-feedback"
 
 interface StoredSettings {
     chatInputSendShortcut?: string
@@ -26,11 +27,12 @@ async function readGlobalState(dlineDir: string): Promise<StoredGlobalState> {
     return JSON.parse(await readFile(path.join(dlineDir, "data", "globalState.json"), "utf8"))
 }
 
+function shellTimeoutField(sidebar: Frame): Locator {
+    return sidebar.getByText("Shell integration timeout (seconds)", { exact: true }).locator("..").locator("vscode-text-field")
+}
+
 async function setShellIntegrationTimeout(sidebar: Frame, seconds: string): Promise<void> {
-    const input = sidebar
-        .getByText("Shell integration timeout (seconds)", { exact: true })
-        .locator("..")
-        .locator("vscode-text-field input")
+    const input = shellTimeoutField(sidebar).locator("input")
     await input.fill(seconds)
     await expect(input).toHaveValue(seconds)
     await input.blur()
@@ -194,7 +196,7 @@ async function expectShortcutTurn(
 }
 
 e2e(
-    "Settings - persists input shortcuts and terminal limits, then applies all send shortcut modes",
+    "Settings - persists terminal limits and applies send shortcuts through accepted feedback",
     async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
         e2e.setTimeout(240_000)
         let firstApp: ElectronApplication | undefined
@@ -224,6 +226,29 @@ e2e(
                 }),
             ).toBeVisible()
             await expect(firstSidebar.getByText(/Cline/)).toHaveCount(0)
+            await e2e.step("commit shell integration timeout without reverting typed digits", async () => {
+                const timeoutField = shellTimeoutField(firstSidebar)
+                await timeoutField.evaluate((element) => {
+                    element.id = "e2e-shell-integration-timeout"
+                })
+                const timeout = timeoutField.locator("input")
+                await startSettingControlStabilityObserver(
+                    firstSidebar,
+                    { selector: "#e2e-shell-integration-timeout input" },
+                    "value",
+                )
+                await timeout.selectText()
+                await timeout.pressSequentially("15")
+                await expect(timeout).toHaveValue("15")
+                await timeout.press("Tab")
+                await expect.poll(async () => (await readSettings(dlineDir)).shellIntegrationTimeout).toBe(15_000)
+                await firstSidebar.page().waitForTimeout(300)
+                const samples = await stopSettingControlStabilityObserver(firstSidebar)
+                const firstFinalValue = samples.indexOf("15")
+                expect(firstFinalValue).toBeGreaterThanOrEqual(0)
+                expect(samples.slice(firstFinalValue)).not.toContain("1")
+                expect(samples.slice(firstFinalValue)).not.toContain("4")
+            })
             const timeout = firstSidebar.locator("#terminal-command-timeout input")
             await startSettingControlStabilityObserver(firstSidebar, { selector: "#terminal-command-timeout input" }, "value")
             await timeout.fill("0.5")
@@ -257,6 +282,7 @@ e2e(
                 .poll(async () => await readSettings(dlineDir))
                 .toMatchObject({
                     chatInputSendShortcut: "ctrlEnter",
+                    shellIntegrationTimeout: 15_000,
                     terminalCommandTimeoutSeconds: 2_520,
                     terminalOutputLineLimit: 900,
                 })
@@ -279,6 +305,7 @@ e2e(
                 )
                 .toBe("ctrlEnter")
             await reopenedSidebar.getByTestId("tab-terminal").click()
+            await expect(shellTimeoutField(reopenedSidebar).locator("input")).toHaveValue("15")
             await expect(reopenedSidebar.locator("#terminal-command-timeout input")).toHaveValue("42")
             await expect(reopenedSidebar.locator("#terminal-output-limit")).toHaveValue("900")
             await expect
@@ -323,42 +350,37 @@ e2e(
             await expect.poll(async () => (await readSettings(dlineDir)).chatInputSendShortcut).toBe("enter")
             await returnToChat(reopenedSidebar)
             await expectShortcutTurn(reopenedSidebar, server, "E2E_ENTER_INPUT", "Shift+Enter", "Enter", "E2E_ENTER_COMPLETE")
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+
+            async function closeAndCheckRequests(toolNames: string[]) {
+                const close = reopenedSidebar.getByRole("button", { name: "Close Task", exact: true })
+                await expect(close).toBeVisible()
+                await close.click()
+                await expect(close).toHaveCount(0)
+                await E2ETestHelper.dismissWhatsNewModal(reopenedSidebar)
+                const input = reopenedSidebar.getByTestId("chat-input")
+                await expect(input).toBeEnabled()
+                await expectComposerText(input, "")
+                const consumptions = server.getMockConsumptions()
+                expect(consumptions.map((entry) => entry.toolName)).toEqual(toolNames)
+                for (const entry of consumptions) {
+                    expect(entry.target).toBe("openai-compatible-chat")
+                    expect(entry.completedAtMs).toBeGreaterThanOrEqual(entry.receivedAtMs)
+                    expect(entry.abortedAtMs).toBeUndefined()
+                    expect(entry.contractError).toBeUndefined()
+                }
+                await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+            }
+
+            await closeAndCheckRequests(["attempt_completion", "attempt_completion", "attempt_completion"])
+            server.resetOpenAiMock()
+            await e2e.step("clear the draft when Enter, click, and Space submissions are echoed", async () => {
+                await checkAcceptedFeedback(reopenedSidebar, server)
+                await closeAndCheckRequests(["qna_respond", "qna_respond", "qna_respond", "attempt_completion"])
+            })
         } finally {
             await reopenedApp?.close()
             await firstApp?.close()
         }
-    },
-)
-
-e2e(
-    "Settings - shell integration timeout remains stable while entering multiple digits",
-    async ({ dlineDir, helper, page, sidebar, userDataDir }) => {
-        await helper.signin(sidebar)
-        await openSettings(page, sidebar)
-        await sidebar.getByTestId("tab-terminal").click()
-
-        const timeoutField = sidebar
-            .getByText("Shell integration timeout (seconds)", { exact: true })
-            .locator("..")
-            .locator("vscode-text-field")
-        await timeoutField.evaluate((element) => {
-            element.id = "e2e-shell-integration-timeout"
-        })
-        const timeoutInput = timeoutField.locator("input")
-        await startSettingControlStabilityObserver(sidebar, { selector: "#e2e-shell-integration-timeout input" }, "value")
-        await timeoutInput.selectText()
-        await timeoutInput.pressSequentially("15")
-        await expect(timeoutInput).toHaveValue("15")
-        await timeoutInput.press("Tab")
-        await expect.poll(async () => (await readSettings(dlineDir)).shellIntegrationTimeout).toBe(15_000)
-        await sidebar.page().waitForTimeout(300)
-        const timeoutSamples = await stopSettingControlStabilityObserver(sidebar)
-        const firstFinalValue = timeoutSamples.indexOf("15")
-        expect(firstFinalValue).toBeGreaterThanOrEqual(0)
-        expect(timeoutSamples.slice(firstFinalValue)).not.toContain("1")
-        expect(timeoutSamples.slice(firstFinalValue)).not.toContain("4")
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
     },
 )
 
@@ -700,7 +722,7 @@ e2e(
         await setAutoApproveAction(sidebar, "Execute safe commands", false)
 
         const outputPrefix = "E2E_TIMEOUT_LOG_LINE_"
-        const command = `node -e "setTimeout(()=>{for(let i=0;i<120;i++) console.log('${outputPrefix}'+i)},2000); setInterval(() => {}, 1000)"`
+        const command = `node -e "for(let i=0;i<120;i++) console.log('${outputPrefix}'+i); setInterval(() => {}, 1000)"`
         server.resetOpenAiMock()
         server.enqueueOpenAiResponses(
             {
@@ -712,7 +734,7 @@ e2e(
                     workdirectory: ".",
                     requires_approval: true,
                     synchronous: true,
-                    timeout: 10,
+                    timeout: 5,
                 },
             },
             {
@@ -723,7 +745,7 @@ e2e(
                 expectedToolResults: [
                     {
                         callId: "call_timeout_log_contract",
-                        contentIncludes: "Command reached its 10-second timeout and was terminated.",
+                        contentIncludes: "Command reached its 5-second timeout and was terminated.",
                     },
                 ],
             },
@@ -739,7 +761,7 @@ e2e(
         const continuation = server.getMockConsumptions("openai-compatible-chat")[1]
         expect(continuation.contractError).toBeUndefined()
         const timeoutResult = continuation.requestToolResults.find(({ callId }) => callId === "call_timeout_log_contract")
-        expect(timeoutResult?.content).toContain("Command reached its 10-second timeout and was terminated.")
+        expect(timeoutResult?.content).toContain("Command reached its 5-second timeout and was terminated.")
         const timeoutLogPath = timeoutResult?.content.match(/Full output saved to:\s*([^\r\n]+)/)?.[1]?.trim()
         if (!timeoutLogPath) throw new Error("Timed out command result did not include its full-output log path")
         expect(timeoutResult?.content.split("\n").at(-1)).toBe(`Full output saved to: ${timeoutLogPath}`)
@@ -758,22 +780,40 @@ e2e(
 
 e2e(
     "Terminal - automatic handoff exposes a background Activity and injects only status plus log metadata",
-    async ({ helper, page, server, sidebar, userDataDir }, testInfo) => {
+    async ({ helper, page, server, sidebar, userDataDir, workspaceDir }, testInfo) => {
         e2e.setTimeout(240_000)
         await helper.signin(sidebar)
         await openSettings(page, sidebar)
         await sidebar.getByTestId("tab-terminal").click()
         await setDropdownValue(sidebar, sidebar.locator("#terminal-execution-mode"), "backgroundExec", "Background Exec")
+        if (process.platform === "win32") {
+            await setDropdownValue(sidebar, sidebar.locator("#default-terminal-profile"), "cmd", "Command Prompt")
+        }
+        const handoffInput = sidebar.locator("#terminal-command-handoff input")
+        await handoffInput.fill("5")
+        await expect(handoffInput).toHaveValue("5")
         await returnToChat(sidebar)
         await setAutoApproveAction(sidebar, "Execute safe commands", false)
+        const releaseFile = "automatic-handoff-release.txt"
         const startedMarker = "E2E_AUTO_BACKGROUND_OUTPUT_STARTED"
         const finishedMarker = "E2E_AUTO_BACKGROUND_OUTPUT_FINISHED"
         const overwrittenProgress = "E2E_OLD_PROGRESS"
         const renderedText = "E2E_ACTIVITY_RENDER_中文_🚀"
-        const startedCodePoints = [...startedMarker].map((character) => character.codePointAt(0)).join(",")
-        const finishedCodePoints = [...finishedMarker].map((character) => character.codePointAt(0)).join(",")
-        const renderedCodePoints = [...renderedText].map((character) => character.codePointAt(0)).join(",")
-        const command = `node -e "const s=String.fromCodePoint(${startedCodePoints}); const f=String.fromCodePoint(${finishedCodePoints}); const r=String.fromCodePoint(${renderedCodePoints}); console.log(s); process.stdout.write('${overwrittenProgress}'+String.fromCodePoint(13)+String.fromCodePoint(27)+'[31m'+r+String.fromCodePoint(27)+'[0m'+String.fromCodePoint(9)+'COLUMN'+String.fromCodePoint(8)+'\\n'); setTimeout(()=>console.log(f),45000)"`
+        const script = "automatic-handoff.cjs"
+        const progress = `${overwrittenProgress}\r\u001b[31m${renderedText}\u001b[0m\tCOLUMN\b\n`
+        await writeFile(
+            path.join(workspaceDir, script),
+            `const { existsSync } = require('node:fs')
+console.log(${JSON.stringify(startedMarker)})
+process.stdout.write(${JSON.stringify(progress)})
+const gate = setInterval(() => {
+    if (!existsSync(${JSON.stringify(releaseFile)})) return
+    clearInterval(gate)
+    console.log(${JSON.stringify(finishedMarker)})
+}, 100)
+`,
+        )
+        const command = `node ${script}`
         server.resetOpenAiMock()
         server.enqueueOpenAiResponses(
             {
@@ -792,11 +832,12 @@ e2e(
                 id: "call_terminal_automatic_background_qna",
                 name: "qna_respond",
                 arguments: { response: "E2E_AUTO_BACKGROUND_HANDOFF_READY" },
+                holdUntilReleased: "automatic-handoff-qna",
                 expectedToolResults: [
                     {
                         callId: "call_terminal_automatic_background",
                         contentIncludes: [
-                            "Command is still running after 10 seconds and is now tracked in the background.",
+                            "Command is still running after 5 seconds and is now tracked in the background.",
                             "Its final status will be available only in a later model request.",
                             "Log file:",
                         ],
@@ -833,7 +874,7 @@ e2e(
         )
 
         const input = sidebar.getByTestId("chat-input")
-        await input.fill("Run a command that should hand off automatically after ten seconds.")
+        await input.fill("Run a command that should hand off automatically after five seconds.")
         await sidebar.getByTestId("send-button").click()
         await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible({ timeout: 60_000 })
         await sidebar.getByText("Approve", { exact: true }).click()
@@ -900,15 +941,13 @@ e2e(
         await testInfo.attach("activity-command-layout", { path: activityScreenshotPath, contentType: "image/png" })
 
         await sidebar.getByRole("tab", { name: "Work", exact: true }).click()
-        await expect(sidebar.getByText("E2E_AUTO_BACKGROUND_HANDOFF_READY", { exact: true })).toBeVisible({
-            timeout: 60_000,
-        })
-        const runningStatus = sidebar.getByText("Running", { exact: true })
-        await expect(runningStatus).toBeVisible()
-        // The chat viewport continuously follows background activity output, so invoke
-        // the already-visible header action without waiting for a stationary bounding box.
-        await runningStatus.evaluate((element) => element.parentElement?.click())
+        await expect.poll(() => server.openAiRequestCount).toBe(2)
         const collapsedCommand = sidebar.getByRole("button", { name: command, exact: true })
+        if (!(await collapsedCommand.isVisible())) {
+            const runningStatus = sidebar.getByTestId("command-card").getByText("Running", { exact: true })
+            // The chat viewport can still be moving while the command is running.
+            await runningStatus.evaluate((element) => element.parentElement?.click())
+        }
         await expect(collapsedCommand).toBeVisible()
         const commandSummary = collapsedCommand.getByTestId("command-output-summary")
         await expect(commandSummary).toHaveText(expectedCollapsedOutput)
@@ -919,6 +958,10 @@ e2e(
         await testInfo.attach("collapsed-command-output", { path: commandScreenshotPath, contentType: "image/png" })
         const handoff = server.getMockConsumptions("openai-compatible-chat")[1]
         expect(handoff.contractError).toBeUndefined()
+        server.releaseResponseGate("automatic-handoff-qna")
+        await expect(sidebar.getByText("E2E_AUTO_BACKGROUND_HANDOFF_READY", { exact: true })).toBeVisible({
+            timeout: 60_000,
+        })
 
         await sidebar.getByRole("tab", { name: /^Activities(?: \d+)?$/ }).click()
         await sidebar.getByRole("button", { name: "All", exact: true }).first().click()
@@ -943,6 +986,7 @@ e2e(
                 return Boolean(link && output.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING)
             })
         expect(outputBeforeLog).toBe(true)
+        await writeFile(path.join(workspaceDir, releaseFile), "complete")
 
         await sidebar.getByRole("tab", { name: /^Activities(?: \d+)?$/ }).click()
         await sidebar.getByRole("button", { name: "All", exact: true }).first().click()
@@ -1050,7 +1094,7 @@ e2e(
 
 e2e(
     "Terminal - task Cancel preserves a manually handed-off command after its tool result reaches the API",
-    async ({ helper, page, server, sidebar, userDataDir }) => {
+    async ({ helper, page, server, sidebar, userDataDir, workspaceDir }) => {
         e2e.setTimeout(240_000)
         await helper.signin(sidebar)
         await openSettings(page, sidebar)
@@ -1064,7 +1108,8 @@ e2e(
 
         const startedMarker = "E2E_TASK_CANCEL_HANDOFF_STARTED"
         const finishedMarker = "E2E_TASK_CANCEL_HANDOFF_FINISHED"
-        const command = `node -e "console.log('${startedMarker}'); setTimeout(()=>console.log('${finishedMarker}'),12000)"`
+        const releaseFile = "task-cancel-handoff-release.txt"
+        const command = `node -e "console.log('${startedMarker}'); const gate=setInterval(()=>{if(!require('node:fs').existsSync('${releaseFile}'))return;clearInterval(gate);console.log('${finishedMarker}')},100)"`
         server.resetOpenAiMock()
         server.enqueueOpenAiResponses(
             {
@@ -1084,7 +1129,7 @@ e2e(
                 id: "call_task_cancel_handoff_interrupted",
                 name: "attempt_completion",
                 arguments: { result: "E2E_TASK_CANCEL_HANDOFF_MUST_NOT_RENDER" },
-                delayMs: 30_000,
+                holdUntilReleased: "task-cancel-handoff-response",
                 expectedToolResults: [
                     {
                         callId: "call_task_cancel_handoff_command",
@@ -1132,6 +1177,7 @@ e2e(
         await taskCancelButton.click()
         await expect(taskFooter.locator('[data-testid="send-button"][data-action="resume"]')).toBeVisible({ timeout: 30_000 })
         await expect(sidebar.getByText("E2E_TASK_CANCEL_HANDOFF_MUST_NOT_RENDER", { exact: false })).toHaveCount(0)
+        await writeFile(path.join(workspaceDir, releaseFile), "complete")
 
         await expect
             .poll(async () => readFile(logPath, "utf8").catch(() => ""), { timeout: 30_000 })

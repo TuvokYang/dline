@@ -40,4 +40,5 @@ export const commonEn = {
     "chatRows.common.status.timeout": "Timed out",
     "chatRows.common.status.awaiting_approval": "Awaiting approval",
     "chatRows.common.status.unknown": "Unknown",
+    "chatRows.completion.elapsedTitle": "Elapsed time",
 } as const

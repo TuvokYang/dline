@@ -6,9 +6,15 @@ import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { expectComposerPlaceholder, expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { seedLegacyHostedWebApproval } from "@e2e/utils/legacy-hosted-approval"
-import { readTaskConversation, readTaskUiMessagesText } from "@e2e/utils/task-instance-store"
+import {
+    readTaskConversation,
+    readTaskUiMessages,
+    readTaskUiMessagesText,
+    waitForTaskRelease,
+} from "@e2e/utils/task-instance-store"
 import { prepareWebFetchBrowser, webFetchE2e } from "@e2e/utils/web-fetch-browser-fixture"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
+import type { UiSayTool } from "@shared/ExtensionMessage"
 import { ServerTool } from "@shared/proto/dline/models/metadata"
 import type { ElectronApplication } from "playwright"
 
@@ -1766,12 +1772,24 @@ e2e(
             expect(server.getWebFetchPageRequests()).toHaveLength(0)
             expect(server.getMockConsumptions("openai-compatible-responses")).toHaveLength(1)
 
+            const taskId = await onlyTaskId(dlineDocsDir)
             await closeCurrentTask(opened.sidebar)
+            await waitForTaskRelease(dlineDocsDir, taskId, 5_000)
+            const savedCards = (await readTaskUiMessages(dlineDocsDir, taskId)).flatMap((row) => {
+                if (row.type !== "say" || row.say !== "tool" || !row.text) return []
+                const tool = JSON.parse(row.text) as UiSayTool
+                return tool.tool === "webFetch" && tool.path === url ? [tool] : []
+            })
+            expect(savedCards, "Web Fetch card persisted on close").toHaveLength(1)
+            expect(savedCards[0].webFetch).toMatchObject({ status: "failed", error: errorMessage, url })
+
             await reopenTask(opened.sidebar, taskText)
             const restoredCard = opened.sidebar.getByTestId("web-fetch-card").filter({ hasText: url })
             await expect(restoredCard).toHaveCount(1)
             await expect(restoredCard.getByText(errorMessage, { exact: true })).toBeVisible()
             await expect(restoredCard.getByTestId("web-fetch-results")).toHaveCount(0)
+            expect(server.getWebFetchPageRequests()).toHaveLength(0)
+            expect(server.getMockConsumptions("openai-compatible-responses")).toHaveLength(1)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
             await app?.close()

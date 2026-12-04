@@ -1,4 +1,5 @@
 import type { MockApiConsumption, MockTokenUsage } from "@e2e/fixtures/server"
+import { COMPACT_REQUEST_MARKER, COMPACT_VISIBLE_TEXT } from "@e2e/utils/compaction-markers"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import {
     captureWorkScroller,
@@ -41,7 +42,6 @@ const PROFILE_SWITCH_INPUT = "WORK_CONTEXT_PROFILE_SWITCH_INPUT"
 const PROFILE_SWITCH_READY = "WORK_CONTEXT_PROFILE_SWITCH_READY"
 const RESTART_RESUME_INPUT = "WORK_CONTEXT_RESTART_RESUME_INPUT"
 const FINAL_COMPLETE = "WORK_DAILY_CONTEXT_RECOVERY_COMPLETE"
-const COMPACT_INSTRUCTION_MARKER = "The current conversation is rapidly running out of context"
 
 const COLD_USAGE: MockTokenUsage = {
     inputTokens: 7_000,
@@ -126,7 +126,7 @@ e2e(
                 name: "summarize_task",
                 arguments: { context: AUTO_COMPACT_SUMMARY },
                 usage: WARM_USAGE,
-                expectedRequestIncludes: [COMPACT_INSTRUCTION_MARKER],
+                expectedRequestIncludes: [COMPACT_REQUEST_MARKER],
                 expectedRequestExcludes: [AUTO_COMPACT_CONTINUE],
             },
             {
@@ -136,7 +136,7 @@ e2e(
                 arguments: { response: POST_COMPACTION_READY },
                 usage: WARM_USAGE,
                 expectedRequestIncludes: [AUTO_COMPACT_SUMMARY, AUTO_COMPACT_CONTINUE],
-                expectedRequestExcludes: [COMPACT_INSTRUCTION_MARKER],
+                expectedRequestExcludes: [COMPACT_REQUEST_MARKER],
             },
             {
                 type: "error",
@@ -248,7 +248,7 @@ e2e(
             await expect(sidebar.getByText(POST_COMPACTION_READY, { exact: true })).toBeVisible({ timeout: 60_000 })
             await expect(sidebar.locator('vscode-button[aria-label="Condense Conversation"]')).toHaveCount(0)
             await expect(sidebar.locator('vscode-button[aria-label="Regenerate Summary"]')).toHaveCount(0)
-            expect(await sidebar.locator("body").innerText()).not.toContain(COMPACT_INSTRUCTION_MARKER)
+            expect(await sidebar.locator("body").innerText()).not.toContain(COMPACT_VISIBLE_TEXT)
             await expect.poll(() => server.getRequestCount(SOURCE_TARGET), { timeout: 60_000 }).toBe(4)
 
             const sourceConsumptions = server.getMockConsumptions(SOURCE_TARGET)

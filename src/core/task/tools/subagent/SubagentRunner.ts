@@ -34,6 +34,7 @@ import {
     type TurnFailureKind,
 } from "@core/prompts/turn-diagnosis"
 import { isRetryableProviderError } from "@core/task/auto-retry"
+import { limitRetryDelay } from "@core/task/auto-retry-schedule"
 import { resolveRequestWebSearchRoutingPlan } from "@core/task/RequestApiScope"
 import { StreamResponseHandler } from "@core/task/StreamResponseHandler"
 import { DEFAULT_API_PROVIDER } from "@shared/api"
@@ -1916,8 +1917,9 @@ export class SubagentRunner {
                     throw error
                 }
 
-                const delayMs = INITIAL_STREAM_RETRY_DELAYS_MS[attempt - 1]
-                if (delayMs === undefined) throw error
+                const scheduledDelay = INITIAL_STREAM_RETRY_DELAYS_MS[attempt - 1]
+                if (scheduledDelay === undefined) throw error
+                const delayMs = limitRetryDelay(scheduledDelay)
                 onReplayableAttemptDiscarded()
                 cumulativeRetryDelayMs += delayMs
                 onProgress({

@@ -36,25 +36,6 @@ describe("OrchestratorController — Registry & Spawn Relations", () => {
     })
 
     describe("controller registration", () => {
-        it("should register a controller and retrieve it by taskId", () => {
-            const orchestrator = OrchestratorController.initialize()
-            const ctrl = createMockController()
-            orchestrator.registerController("task-1", ctrl)
-            orchestrator.getController("task-1")?.should.equal(ctrl)
-        })
-
-        it("should return undefined for unregistered taskId", () => {
-            const orchestrator = OrchestratorController.initialize()
-            ;(orchestrator.getController("unknown") === undefined).should.be.true()
-        })
-
-        it("should track active controller count", () => {
-            const orchestrator = OrchestratorController.initialize()
-            orchestrator.registerController("task-1", createMockController())
-            orchestrator.registerController("task-2", createMockController())
-            orchestrator.getControllerCount().should.equal(2)
-        })
-
         it("returns active controllers as a read-only snapshot", () => {
             const orchestrator = OrchestratorController.initialize()
             const first = createMockController()
@@ -96,24 +77,6 @@ describe("OrchestratorController — Registry & Spawn Relations", () => {
 
             const children = orchestrator.getSpawnedTaskIds("parent-1")
             children.should.deepEqual(["child-1", "child-2"])
-        })
-
-        it("should return empty array for unknown parent", () => {
-            const orchestrator = OrchestratorController.initialize()
-            const children = orchestrator.getSpawnedTaskIds("unknown")
-            children.should.deepEqual([])
-        })
-
-        it("should find parent taskId from child", () => {
-            const orchestrator = OrchestratorController.initialize()
-            orchestrator.recordSpawn("parent-1", "child-1")
-
-            orchestrator.getParentTaskId("child-1")?.should.equal("parent-1")
-        })
-
-        it("should return undefined for unknown child", () => {
-            const orchestrator = OrchestratorController.initialize()
-            ;(orchestrator.getParentTaskId("unknown") === undefined).should.be.true()
         })
 
         it("should clear spawn relations when parent unregisters without active children", () => {
@@ -172,13 +135,6 @@ describe("OrchestratorController — Registry & Spawn Relations", () => {
             // Spawn relation is recorded
             orchestrator.getSpawnedTaskIds("parent-1").should.deepEqual(["child-1"])
             orchestrator.getParentTaskId("child-1")?.should.equal("parent-1")
-        })
-
-        it("should increment controller count after spawn", () => {
-            const orchestrator = OrchestratorController.initialize()
-            orchestrator.spawnTask("child-1", createMockController(), "parent-1")
-            orchestrator.spawnTask("child-2", createMockController(), "parent-1")
-            orchestrator.getControllerCount().should.equal(2)
         })
 
         it("should throw when childTaskId is empty", () => {

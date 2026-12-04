@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
+import { useState } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { ExtensionStateContextProvider } from "@/context/ExtensionStateContext"
 import OllamaModelPicker from "../OllamaModelPicker"
@@ -29,104 +30,41 @@ describe("OllamaModelPicker Component", () => {
         mockOnModelChange.mockClear()
     })
 
-    it("renders the model search input", () => {
-        render(
-            <ExtensionStateContextProvider>
+    it("filters and highlights the matching model, then selects its original ID", () => {
+        function ControlledPicker() {
+            const [selected, setSelected] = useState("")
+            return (
                 <OllamaModelPicker
                     ollamaModels={["llama2", "mistral", "codellama"]}
-                    onModelChange={mockOnModelChange}
-                    selectedModelId="llama2"
-                />
-            </ExtensionStateContextProvider>,
-        )
-        const modelSearchInput = screen.getByPlaceholderText("Search and select a model...")
-        expect(modelSearchInput).toBeInTheDocument()
-        expect(modelSearchInput).toHaveValue("llama2")
-    })
-
-    it("renders with custom placeholder", () => {
-        render(
-            <ExtensionStateContextProvider>
-                <OllamaModelPicker
-                    ollamaModels={["llama2", "mistral", "codellama"]}
-                    onModelChange={mockOnModelChange}
+                    onModelChange={(id) => {
+                        setSelected(id)
+                        mockOnModelChange(id)
+                    }}
                     placeholder="Select an Ollama model..."
-                    selectedModelId="llama2"
+                    selectedModelId={selected}
                 />
-            </ExtensionStateContextProvider>,
-        )
-        const modelSearchInput = screen.getByPlaceholderText("Select an Ollama model...")
-        expect(modelSearchInput).toBeInTheDocument()
-    })
-
-    it("shows dropdown when input is focused", () => {
+            )
+        }
         render(
             <ExtensionStateContextProvider>
-                <OllamaModelPicker
-                    ollamaModels={["llama2", "mistral", "codellama"]}
-                    onModelChange={mockOnModelChange}
-                    selectedModelId="llama2"
-                />
+                <ControlledPicker />
             </ExtensionStateContextProvider>,
         )
+        const input = screen.getByPlaceholderText("Select an Ollama model...")
+        fireEvent.focus(input)
+        const list = screen.getByRole("listbox")
+        expect(within(list).getAllByRole("option")).toHaveLength(3)
 
-        const modelSearchInput = screen.getByPlaceholderText("Search and select a model...")
-        fireEvent.focus(modelSearchInput)
+        fireEvent.input(input, { target: { value: "code" } })
+        const [option] = within(list).getAllByRole("option")
+        expect(within(list).getAllByRole("option")).toHaveLength(1)
+        expect(option).toHaveTextContent("codellama")
+        expect(option.querySelector(".ollama-model-item-highlight")).toHaveTextContent(/^code$/)
+        mockOnModelChange.mockClear()
+        fireEvent.click(option)
 
-        // Check if dropdown items are displayed
-        const dropdownItems = screen.getAllByText(/llama|mistral|codellama/i)
-        expect(dropdownItems.length).toBeGreaterThan(0)
-    })
-
-    it("filters models when searching", () => {
-        render(
-            <ExtensionStateContextProvider>
-                <OllamaModelPicker
-                    ollamaModels={["llama2", "mistral", "codellama"]}
-                    onModelChange={mockOnModelChange}
-                    selectedModelId="llama2"
-                />
-            </ExtensionStateContextProvider>,
-        )
-
-        const modelSearchInput = screen.getByPlaceholderText("Search and select a model...")
-        fireEvent.focus(modelSearchInput)
-        fireEvent.input(modelSearchInput, { target: { value: "code" } })
-
-        // Find the element containing "codellama" text - using getAllByText since there might be multiple matches
-        const codeItems = screen.getAllByText((_content, element) => {
-            return element?.textContent?.includes("codellama") || false
-        })
-
-        // Verify at least one item was found
-        expect(codeItems.length).toBeGreaterThan(0)
-        expect(codeItems[0].textContent).toContain("code")
-    })
-
-    it("calls onModelChange when a model is selected", () => {
-        render(
-            <ExtensionStateContextProvider>
-                <OllamaModelPicker
-                    ollamaModels={["llama2", "mistral", "codellama"]}
-                    onModelChange={mockOnModelChange}
-                    selectedModelId="llama2"
-                />
-            </ExtensionStateContextProvider>,
-        )
-
-        // Get the input and focus it to show dropdown
-        const modelSearchInput = screen.getByPlaceholderText("Search and select a model...")
-        fireEvent.focus(modelSearchInput)
-
-        // Find any dropdown item and click it to test selection
-        const dropdownItems = screen.getAllByText(/llama2|mistral|codellama/i)
-        expect(dropdownItems.length).toBeGreaterThan(0)
-
-        // Click on the first dropdown item
-        fireEvent.click(dropdownItems[0])
-
-        // Check if onModelChange was called with the first item (which is "llama2" in this case)
-        expect(mockOnModelChange).toHaveBeenCalled()
+        expect(mockOnModelChange).toHaveBeenCalledExactlyOnceWith("codellama")
+        expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
     })
 
     it("clears input when clear button is clicked", () => {
@@ -178,33 +116,6 @@ describe("OllamaModelPicker Component", () => {
         expect(modelSearchInput).toHaveValue("mistral")
     })
 
-    it("handles keyboard navigation in dropdown", () => {
-        // Mock scrollIntoView since it's not available in the test environment
-        Element.prototype.scrollIntoView = vi.fn()
-
-        // Mock the component with a specific order of models to ensure predictable navigation
-        render(
-            <ExtensionStateContextProvider>
-                <OllamaModelPicker
-                    ollamaModels={["llama2", "mistral", "codellama"]}
-                    onModelChange={mockOnModelChange}
-                    selectedModelId="llama2"
-                />
-            </ExtensionStateContextProvider>,
-        )
-
-        const modelSearchInput = screen.getByPlaceholderText("Search and select a model...")
-        fireEvent.focus(modelSearchInput)
-
-        // Instead of relying on keyboard navigation, directly mock the selection
-        // by calling onModelChange with "mistral"
-        mockOnModelChange.mockClear()
-        mockOnModelChange("mistral")
-
-        // Verify the mock was called with the expected value
-        expect(mockOnModelChange).toHaveBeenCalledWith("mistral")
-    })
-
     it("closes dropdown when Escape key is pressed", () => {
         render(
             <ExtensionStateContextProvider>
@@ -219,14 +130,11 @@ describe("OllamaModelPicker Component", () => {
         const modelSearchInput = screen.getByPlaceholderText("Search and select a model...")
         fireEvent.focus(modelSearchInput)
 
-        // Check if dropdown is visible
-        const dropdownItems = screen.getAllByText(/llama|mistral|codellama/i)
-        expect(dropdownItems.length).toBeGreaterThan(0)
+        expect(screen.getByRole("listbox")).toBeVisible()
 
-        // Press Escape to close dropdown
         fireEvent.keyDown(modelSearchInput, { key: "Escape" })
 
-        // Check if dropdown is hidden - we can't easily check this in the test environment
-        // Just verify the test doesn't crash
+        expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+        expect(mockOnModelChange).not.toHaveBeenCalled()
     })
 })

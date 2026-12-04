@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import * as path from "node:path"
 import type { ClineApiServerMock, MockThinkingConfig } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
+import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { expect, type Frame, type Locator, type Page, type TestInfo } from "@playwright/test"
 import type { ApiProfile } from "@shared/proto/dline/profile"
@@ -378,6 +379,7 @@ async function completeTask(
     testInfo: TestInfo,
     stage: string,
     choice: RequestChoice,
+    previousStages: readonly string[] = [],
 ): Promise<void> {
     const inputMarker = `E2E_ANTHROPIC_${stage}_INPUT`
     const resultMarker = `E2E_ANTHROPIC_${stage}_DONE`
@@ -388,6 +390,7 @@ async function completeTask(
         name: "attempt_completion",
         arguments: { result: resultMarker },
         expectedRequestIncludes: [inputMarker],
+        expectedRequestExcludes: previousStages.map((previous) => `E2E_ANTHROPIC_${previous}_`),
     })
     await selectProfile(host.sidebar)
     const input = host.sidebar.getByTestId("chat-input")
@@ -454,10 +457,29 @@ async function completeTask(
     }
 }
 
-thinkingE2e(
-    "Anthropic Profile thinking - untouched and cancelled manual choices stay undeclared on disk and on the wire",
-    async ({ dlineDir, host, server, userDataDir }, testInfo) => {
-        thinkingE2e.setTimeout(120_000)
+async function closeCompletedTask(host: ThinkingHost, server: ClineApiServerMock): Promise<void> {
+    const close = host.sidebar.getByRole("button", { name: "Close Task", exact: true })
+    await close.click()
+    await expect(close).toHaveCount(0)
+    const input = host.sidebar.getByTestId("chat-input")
+    await expect(input).toBeEditable()
+    await expectComposerText(input, "")
+    const consumptions = server.getMockConsumptions()
+    expect(consumptions).toHaveLength(1)
+    const [request] = consumptions
+    expect(request.target).toBe("anthropic-messages")
+    expect(request.completedAtMs).toBeGreaterThanOrEqual(request.receivedAtMs)
+    expect(request.abortedAtMs).toBeUndefined()
+    expect(request.contractError).toBeUndefined()
+}
+
+async function checkUndeclared(
+    dlineDir: string,
+    host: ThinkingHost,
+    server: ClineApiServerMock,
+    testInfo: TestInfo,
+): Promise<void> {
+    await thinkingE2e.step("Keep untouched and cancelled choices undeclared on disk and on the wire", async () => {
         let card = await openProfile(host)
         const before = await readProfile(dlineDir)
         expectUndeclared(before)
@@ -469,6 +491,7 @@ thinkingE2e(
         expectUndeclared(untouched)
         await attachProfile(testInfo, "untouched-profile", untouched)
         await completeTask(host, server, testInfo, "UNTOUCHED", { modelId: MANUAL_MODEL })
+        await closeCompletedTask(host, server)
 
         card = await openProfile(host)
         await setThinking(card, true)
@@ -499,15 +522,18 @@ thinkingE2e(
         expectUndeclared(final)
         await attachProfile(testInfo, "cancelled-profile", final)
         await closeSettings(host)
-        await completeTask(host, server, testInfo, "CANCELLED", { modelId: MANUAL_MODEL })
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-    },
-)
+        await completeTask(host, server, testInfo, "CANCELLED", { modelId: MANUAL_MODEL }, ["UNTOUCHED"])
+        await closeCompletedTask(host, server)
+    })
+}
 
-thinkingE2e(
-    "Anthropic Profile thinking - manual Effort clears Budget, preserves display and survives host restart into a High request",
-    async ({ dlineDir, host, server, userDataDir }, testInfo) => {
-        thinkingE2e.setTimeout(180_000)
+async function checkManualEffort(
+    dlineDir: string,
+    host: ThinkingHost,
+    server: ClineApiServerMock,
+    testInfo: TestInfo,
+): Promise<void> {
+    await thinkingE2e.step("Clear Budget, preserve Omitted and restart into a High request", async () => {
         let card = await openProfile(host)
         const before = await readProfile(dlineDir)
         const catalog = await readCatalog(dlineDir)
@@ -565,11 +591,25 @@ thinkingE2e(
         await attachProfile(testInfo, "manual-effort-reopened", reopened)
         await attachShot(testInfo, "manual-effort-reopened-settings", host.page)
         await closeSettings(host)
-        await completeTask(host, server, testInfo, "MANUAL_EFFORT", {
-            modelId: MANUAL_MODEL,
-            thinking: { mode: "effort", effort: "high" },
-            display: "omitted",
-        })
+        await completeTask(
+            host,
+            server,
+            testInfo,
+            "MANUAL_EFFORT",
+            { modelId: MANUAL_MODEL, thinking: { mode: "effort", effort: "high" }, display: "omitted" },
+            ["UNTOUCHED", "CANCELLED"],
+        )
+        await closeCompletedTask(host, server)
+    })
+}
+
+thinkingE2e(
+    "Anthropic Profile thinking - keeps choices undeclared until manual Effort and restores High after a restart",
+    async ({ dlineDir, host, server, userDataDir }, testInfo) => {
+        thinkingE2e.setTimeout(180_000)
+        await checkUndeclared(dlineDir, host, server, testInfo)
+        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+        await checkManualEffort(dlineDir, host, server, testInfo)
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
     },
 )

@@ -4,6 +4,14 @@ import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { e2e } from "@e2e/utils/helpers"
 import { MultiInstanceLauncher, type MultiInstanceSurface } from "@e2e/utils/multi-instance"
 import { expect } from "@playwright/test"
+import {
+    changeShortcut,
+    checkSettingsConvergence,
+    checkSettingsMerge,
+    expectShortcut,
+    openGeneral,
+    readSettings,
+} from "./settings-instance-scenarios"
 
 interface StoredProfile {
     id: string
@@ -60,11 +68,18 @@ async function expectResponsiveProfileLayout(surface: MultiInstanceSurface): Pro
         )
     }
 
-    await surface.sidebar.evaluate(() => document.documentElement.style.setProperty("--vscode-font-size", "16px"))
-    const scaledMetrics = await surface.sidebar.evaluate(() => ({
-        clientWidth: document.documentElement.clientWidth,
-        scrollWidth: document.documentElement.scrollWidth,
-    }))
+    const scaledMetrics = await surface.sidebar.evaluate(() => {
+        const root = document.documentElement
+        const previous = root.style.getPropertyValue("--vscode-font-size")
+        const priority = root.style.getPropertyPriority("--vscode-font-size")
+        try {
+            root.style.setProperty("--vscode-font-size", "16px")
+            return { clientWidth: root.clientWidth, scrollWidth: root.scrollWidth }
+        } finally {
+            if (previous) root.style.setProperty("--vscode-font-size", previous, priority)
+            else root.style.removeProperty("--vscode-font-size")
+        }
+    })
     expect(scaledMetrics.scrollWidth, "Profile settings should not overflow at 16px UI font size").toBeLessThanOrEqual(
         scaledMetrics.clientWidth + 1,
     )
@@ -101,8 +116,14 @@ async function selectColorTheme(surface: MultiInstanceSurface, themeSettingsId: 
         .toBe(themeKind)
 }
 
+async function closeInstance(surface: MultiInstanceSurface): Promise<void> {
+    const process = surface.app.process()
+    await surface.app.close()
+    expect(process.exitCode).toBe(0)
+}
+
 e2e(
-    "Profile Catalog - concurrent stale-list edits merge and external rename converges across VS Code instances",
+    "Settings and Profile Catalog converge across VS Code instances and persist on restart",
     async ({ dlineDir, dlineDocsDir, extensionsDir, server, workspaceDir }, testInfo) => {
         e2e.setTimeout(240_000)
         const launcher = new MultiInstanceLauncher({
@@ -117,80 +138,65 @@ e2e(
             const instanceA = await launcher.launch("profile-instance-a")
             const instanceB = await launcher.launch("profile-instance-b")
             await Promise.all([openApiSettings(instanceA), openApiSettings(instanceB)])
-            await Promise.all([enterManageMode(instanceA), enterManageMode(instanceB)])
-
-            const profileAName = E2E_PROFILE_NAMES.persistence
-            const profileBName = E2E_PROFILE_NAMES.mockDeepSeek
-            const initialProfiles = await readProfiles(dlineDir)
-            const profileAId = initialProfiles.find((profile) => profile.name === profileAName)?.id
-            const profileBId = initialProfiles.find((profile) => profile.name === profileBName)?.id
-            if (!profileAId || !profileBId) throw new Error("Required E2E Profiles are missing")
-
-            const profileAConcurrentName = `${profileAName} Concurrent A`
-            const profileBConcurrentName = `${profileBName} Concurrent B`
-            await Promise.all([
-                renameProfile(instanceA, profileAName, profileAConcurrentName),
-                renameProfile(instanceB, profileBName, profileBConcurrentName),
-            ])
-
-            await expect
-                .poll(
-                    async () => {
-                        const profiles = await readProfiles(dlineDir)
-                        return {
-                            profileA: profiles.find((profile) => profile.id === profileAId)?.name,
-                            profileB: profiles.find((profile) => profile.id === profileBId)?.name,
-                        }
-                    },
-                    { timeout: 15_000 },
-                )
-                .toEqual({
-                    profileA: profileAConcurrentName,
-                    profileB: profileBConcurrentName,
-                })
+            await e2e.step("Apply a committed setting to the already-open second instance", () =>
+                checkSettingsConvergence(dlineDir, instanceA, instanceB),
+            )
+            await e2e.step("Preserve settings edited by separate live instances", () =>
+                checkSettingsMerge(dlineDir, instanceA, instanceB),
+            )
 
             for (const surface of [instanceA, instanceB]) {
-                await expect(profileNameInput(surface, profileAConcurrentName)).toBeVisible({ timeout: 15_000 })
-                await expect(profileNameInput(surface, profileBConcurrentName)).toBeVisible({ timeout: 15_000 })
+                await surface.sidebar.getByTestId("tab-api-config").click()
+                await expect(surface.sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
             }
+            await e2e.step("Merge concurrent Profile renames and apply a later rename in the second instance", async () => {
+                await Promise.all([enterManageMode(instanceA), enterManageMode(instanceB)])
 
-            const externallyRenamedProfile = `${profileAName} External Commit`
-            await renameProfile(instanceA, profileAConcurrentName, externallyRenamedProfile)
-            await expect
-                .poll(async () => (await readProfiles(dlineDir)).find((profile) => profile.id === profileAId)?.name, {
-                    timeout: 15_000,
-                })
-                .toBe(externallyRenamedProfile)
+                const profileAName = E2E_PROFILE_NAMES.persistence
+                const profileBName = E2E_PROFILE_NAMES.mockDeepSeek
+                const initialProfiles = await readProfiles(dlineDir)
+                const profileAId = initialProfiles.find((profile) => profile.name === profileAName)?.id
+                const profileBId = initialProfiles.find((profile) => profile.name === profileBName)?.id
+                if (!profileAId || !profileBId) throw new Error("Required E2E Profiles are missing")
 
-            await expect(profileNameInput(instanceB, externallyRenamedProfile)).toBeVisible({ timeout: 15_000 })
-            await expect(profileNameInput(instanceB, profileAConcurrentName)).toHaveCount(0)
-        } finally {
-            await launcher.dispose()
-        }
-    },
-)
+                const profileAConcurrentName = `${profileAName} Concurrent A`
+                const profileBConcurrentName = `${profileBName} Concurrent B`
+                await Promise.all([
+                    renameProfile(instanceA, profileAName, profileAConcurrentName),
+                    renameProfile(instanceB, profileBName, profileBConcurrentName),
+                ])
 
-e2e(
-    "Profile Catalog - keyboard reorder persists, converges across instances, and remains responsive",
-    async ({ dlineDir, dlineDocsDir, extensionsDir, server, workspaceDir }, testInfo) => {
-        e2e.setTimeout(240_000)
-        const launcher = new MultiInstanceLauncher({
-            dlineDir,
-            dlineDocsDir,
-            extensionsDir,
-            server,
-            testInfo,
-            workspaceDir,
-        })
-        try {
-            const instanceA = await launcher.launch("profile-sort-instance-a")
-            const instanceB = await launcher.launch("profile-sort-instance-b")
-            await Promise.all([openApiSettings(instanceA), openApiSettings(instanceB)])
-            await Promise.all(
-                [instanceA, instanceB].map((surface) =>
-                    expect(surface.sidebar.getByRole("button", { name: /^Reorder / }).first()).toBeVisible({ timeout: 30_000 }),
-                ),
-            )
+                await expect
+                    .poll(
+                        async () => {
+                            const profiles = await readProfiles(dlineDir)
+                            return {
+                                profileA: profiles.find((profile) => profile.id === profileAId)?.name,
+                                profileB: profiles.find((profile) => profile.id === profileBId)?.name,
+                            }
+                        },
+                        { timeout: 15_000 },
+                    )
+                    .toEqual({ profileA: profileAConcurrentName, profileB: profileBConcurrentName })
+
+                for (const surface of [instanceA, instanceB]) {
+                    await expect(profileNameInput(surface, profileAConcurrentName)).toBeVisible({ timeout: 15_000 })
+                    await expect(profileNameInput(surface, profileBConcurrentName)).toBeVisible({ timeout: 15_000 })
+                }
+
+                const externallyRenamedProfile = `${profileAName} External Commit`
+                await renameProfile(instanceA, profileAConcurrentName, externallyRenamedProfile)
+                await expect
+                    .poll(async () => (await readProfiles(dlineDir)).find((profile) => profile.id === profileAId)?.name, {
+                        timeout: 15_000,
+                    })
+                    .toBe(externallyRenamedProfile)
+                await expect(profileNameInput(instanceB, externallyRenamedProfile)).toBeVisible({ timeout: 15_000 })
+                await expect(profileNameInput(instanceB, profileAConcurrentName)).toHaveCount(0)
+            })
+            for (const surface of [instanceA, instanceB]) {
+                await surface.sidebar.getByRole("button", { name: "Done managing profiles" }).click()
+            }
 
             const initialProfiles = await readProfiles(dlineDir)
             const [activeProfile, overProfile] = initialProfiles
@@ -199,29 +205,44 @@ e2e(
             const expectedIds = expectedProfiles.map((profile) => profile.id)
             const expectedNames = expectedProfiles.map((profile) => profile.name)
 
-            const dragHandle = instanceA.sidebar.getByRole("button", { name: `Reorder ${activeProfile.name}` })
-            await dragHandle.focus()
-            await dragHandle.press("Space")
-            await expect(dragHandle).toHaveAttribute("aria-pressed", "true")
-            await dragHandle.press("ArrowDown")
-            await expect(instanceA.sidebar.getByRole("status").filter({ hasText: overProfile.id })).toHaveCount(1)
-            await dragHandle.press("Space")
+            await e2e.step("Reorder Profiles by keyboard and verify both instance views and themes", async () => {
+                const dragHandle = instanceA.sidebar.getByRole("button", { name: `Reorder ${activeProfile.name}` })
+                await dragHandle.focus()
+                await dragHandle.press("Space")
+                await expect(dragHandle).toHaveAttribute("aria-pressed", "true")
+                await dragHandle.press("ArrowDown")
+                await expect(instanceA.sidebar.getByRole("status").filter({ hasText: overProfile.id })).toHaveCount(1)
+                await dragHandle.press("Space")
 
-            await expect
-                .poll(async () => (await readProfiles(dlineDir)).map((profile) => profile.id), { timeout: 15_000 })
-                .toEqual(expectedIds)
-            await expectProfileOrder(instanceA, expectedNames)
-            await expectProfileOrder(instanceB, expectedNames)
-            await expectResponsiveProfileLayout(instanceB)
-            await selectColorTheme(instanceB, "Default Light Modern", "vscode-light")
-            await expectResponsiveProfileLayout(instanceB)
-            await selectColorTheme(instanceB, "Default High Contrast", "vscode-high-contrast")
-            await expectResponsiveProfileLayout(instanceB)
+                await expect
+                    .poll(async () => (await readProfiles(dlineDir)).map((profile) => profile.id), { timeout: 15_000 })
+                    .toEqual(expectedIds)
+                await expectProfileOrder(instanceA, expectedNames)
+                await expectProfileOrder(instanceB, expectedNames)
+                await expectResponsiveProfileLayout(instanceB)
+                await selectColorTheme(instanceB, "Default Light Modern", "vscode-light")
+                await expectResponsiveProfileLayout(instanceB)
+                await selectColorTheme(instanceB, "Default High Contrast", "vscode-high-contrast")
+                await expectResponsiveProfileLayout(instanceB)
+            })
 
-            await launcher.close(instanceA)
-            const reopened = await launcher.launch("profile-sort-reopened")
-            await openApiSettings(reopened)
-            await expectProfileOrder(reopened, expectedNames)
+            await e2e.step("Exit immediately after a shortcut change and recover settings and Profile order", async () => {
+                await closeInstance(instanceB)
+                await openGeneral(instanceA)
+                expect((await readSettings(dlineDir)).chatInputSendShortcut).toBe("shiftEnter")
+                await changeShortcut(instanceA, "enter")
+                await closeInstance(instanceA)
+
+                const reopened = await launcher.launch("profile-instance-reopened")
+                await openApiSettings(reopened)
+                await expectProfileOrder(reopened, expectedNames)
+                await openGeneral(reopened)
+                await expectShortcut(reopened, "enter")
+                expect(await readSettings(dlineDir)).toMatchObject({
+                    chatInputSendShortcut: "enter",
+                    terminalOutputLineLimit: 900,
+                })
+            })
         } finally {
             await launcher.dispose()
         }

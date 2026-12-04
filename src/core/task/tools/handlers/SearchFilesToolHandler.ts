@@ -1,4 +1,4 @@
-import { resolveProvider } from "@core/api"
+import { resolveProvider } from "@core/api/provider-resolution"
 import type { ToolUse } from "@core/assistant-message"
 import { getPrompt } from "@core/prompts/i18n"
 import { isExpectedRipgrepFailure, RipgrepSearchTimeoutError, regexSearchFiles } from "@services/ripgrep"

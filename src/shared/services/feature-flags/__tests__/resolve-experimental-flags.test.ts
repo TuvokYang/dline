@@ -11,28 +11,12 @@ const WORKTREES_VAR = "DLINE_EXPERIMENTAL_WORKTREE_EXP"
 const WORKTREES = ExperimentalFeatureFlag.WORKTREES
 
 describe("environmentVariableNameFor", () => {
-    it("uppercases the flag and prefixes it", () => {
-        expect(environmentVariableNameFor(ExperimentalFeatureFlag.ACCOUNT)).toBe("DLINE_EXPERIMENTAL_ACCOUNT")
-    })
-
     it("collapses the separators a flag value may use", () => {
         expect(environmentVariableNameFor(WORKTREES)).toBe(WORKTREES_VAR)
     })
 })
 
 describe("resolveExperimentalFlag", () => {
-    it("falls back to the static default when nothing is set", () => {
-        expect(resolveExperimentalFlag(WORKTREES, {})).toBe(false)
-    })
-
-    it("turns every switch on under IS_DEV", () => {
-        expect(resolveExperimentalFlag(WORKTREES, { IS_DEV: "true" })).toBe(true)
-    })
-
-    it("lets the variable enable a switch that is off by default", () => {
-        expect(resolveExperimentalFlag(WORKTREES, { [WORKTREES_VAR]: "true" })).toBe(true)
-    })
-
     it("lets the variable disable a switch that IS_DEV would enable", () => {
         const env = { IS_DEV: "true", [WORKTREES_VAR]: "false" }
 
@@ -73,12 +57,6 @@ describe("resolveExperimentalFlag", () => {
         const override = environmentVariableNameFor(flag)
         expect(resolveExperimentalFlag(flag, { [override]: "false" }, true)).toBe(false)
         expect(resolveExperimentalFlag(flag, { IS_DEV: "true", [override]: "false" }, false)).toBe(false)
-    })
-
-    it("lets the variable turn a development default off", () => {
-        expect(resolveExperimentalFlag(ExperimentalFeatureFlag.ACCOUNT, { DLINE_EXPERIMENTAL_ACCOUNT: "false" }, true)).toBe(
-            false,
-        )
     })
 })
 

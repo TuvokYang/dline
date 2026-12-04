@@ -79,11 +79,8 @@ describe("ModelRegistry", () => {
     })
 
     describe("version", () => {
-        it("should start at 0", () => {
+        it("advances the initial version when the catalog first loads", async () => {
             expect(registry.version).to.equal(0)
-        })
-
-        it("should increment after reload", async () => {
             // Write a provider JSON file
             const config = {
                 provider: "test-provider",
@@ -111,6 +108,7 @@ describe("ModelRegistry", () => {
 
         it("should increment on each reload", async () => {
             await registry.initialize()
+            expect(registry.getAllProviders()).to.deep.equal([])
             const v1 = registry.version
 
             // Write another file and reload
@@ -472,6 +470,8 @@ describe("ModelRegistry", () => {
             await registry.initialize()
 
             const result = registry.getProviderModels("anthropic")
+            expect(result?.provider).to.equal("anthropic")
+            expect(result?.defaultModelId).to.equal("claude-sonnet-4-6")
             expect(result?.models["claude-sonnet-4-6"].capabilities?.supportsTools).to.equal(true)
             expect(result?.models["claude-opus-4-6"].capabilities?.supportsTools).to.equal(false)
             expect(result?.models["private-model"].capabilities?.supportsTools).to.equal(undefined)
@@ -553,34 +553,6 @@ describe("ModelRegistry", () => {
             expect(model?.userDefined).to.equal(true)
             expect(model?.capabilities?.supportsTools).to.equal(false)
             expect(model?.apiFormats).to.equal(undefined)
-        })
-
-        it("should return config for existing provider", async () => {
-            const config = {
-                provider: "anthropic",
-                providerName: "Anthropic",
-                defaultModelId: "claude-sonnet-4-6",
-                models: {
-                    "claude-sonnet-4-6": {
-                        id: "claude-sonnet-4-6",
-                        name: "Claude Sonnet 4.6",
-                        capabilities: {
-                            maxTokens: 8192,
-                            contextWindow: 200000,
-                            supportsImages: true,
-                            supportsPromptCache: true,
-                        },
-                    },
-                },
-            }
-            await fsPromises.writeFile(path.join(tempDir, "anthropic.json"), JSON.stringify(config))
-            await registry.initialize()
-
-            const result = registry.getProviderModels("anthropic")
-            expect(result).to.not.be.undefined
-            expect(result?.provider).to.equal("anthropic")
-            expect(result?.defaultModelId).to.equal("claude-sonnet-4-6")
-            expect(Object.keys(result?.models ?? {})).to.have.lengthOf(1)
         })
 
         it("should return undefined for unknown provider", async () => {
@@ -699,11 +671,6 @@ describe("ModelRegistry", () => {
             expect(all).to.have.lengthOf(2)
             const providers = all.map((p) => p.provider).sort()
             expect(providers).to.deep.equal(["gemini", "openai"])
-        })
-
-        it("should return empty array when no providers", async () => {
-            await registry.initialize()
-            expect(registry.getAllProviders()).to.deep.equal([])
         })
     })
 

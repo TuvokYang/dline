@@ -168,7 +168,7 @@ async function harness(native: boolean, approval: boolean) {
         payloads,
         journal,
         readState: () => runtime.getState(),
-        environment: { render: async () => "environment" },
+        environment: { render: async () => ({ text: "environment" }) },
         subagentsAvailable: async () => false,
     })
     const sent: ProviderDraftEnvelope[] = []

@@ -1066,7 +1066,7 @@ function isCommittedCompactionCompletionDuringHalt(state: TaskState, event: Task
     )
 }
 
-export function transition(state: TaskState, event: TaskEvent): TransitionResult {
+export function transition(state: TaskState, event: TaskEvent, awayTimeoutMs?: number): TransitionResult {
     if (event.generation !== state.generation && !isCommittedCompactionCompletionDuringHalt(state, event))
         return reject(state, "generation_mismatch", `Event generation ${event.generation} does not match ${state.generation}`)
     if (state.flow.phase === "terminated" && event.type !== "lifecycle.open")
@@ -1192,7 +1192,7 @@ export function transition(state: TaskState, event: TaskEvent): TransitionResult
     if (event.type === "dialog.resolved" && retriesPreparedRound(state, event.interactionId)) {
         next = { ...next, flow: { ...next.flow, phase: "running", error: undefined } }
     }
-    next = reduceRoundMaterial(state, reduceAway(reduceTransitionDraft(next, event), event), event)
+    next = reduceRoundMaterial(state, reduceAway(reduceTransitionDraft(next, event), event, awayTimeoutMs), event)
     next = settleCompactionContinuation(next, event)
     const commands = [
         ...flow.commands,
