@@ -344,6 +344,16 @@ export function ProviderUsageDetails({
         <>
             <div className="flex flex-col gap-2 text-xs">
                 {retrievedAt ? <span className="text-[10px] text-description">{retrievedAt}</span> : null}
+                {usage.lastError ? (
+                    <div className="flex flex-col gap-0.5" role="status">
+                        <span
+                            className="text-[10px] text-error"
+                            title={usage.lastAttemptAt ? formatTime(usage.lastAttemptAt) : undefined}>
+                            {t("settings.ui.usage.queryFailed")}
+                        </span>
+                        <span className="break-words text-[10px] text-description">{usage.lastError}</span>
+                    </div>
+                ) : null}
                 {planLabel ? (
                     <div className="flex items-center justify-between gap-2">
                         <span className="text-description">{t("settings.ui.opencode.plan")}</span>

@@ -44,6 +44,12 @@ export interface StreamIdleWatchdogOptions {
     readonly idleTimeoutMs: number
     /** Stop the transport, so a stalled request does not keep its socket open. */
     readonly abort: () => void
+    /**
+     * Optional transport-level liveness subscription for multi-step setup phases
+     * (such as sequential context upload batches) that make observable progress
+     * before the first model output chunk arrives.
+     */
+    readonly subscribeActivity?: (reset: () => void) => () => void
 }
 
 /**
@@ -58,28 +64,48 @@ function nextWithinIdleWindow<T>(
 ): Promise<IteratorResult<T>> {
     return new Promise<IteratorResult<T>>((resolve, reject) => {
         let settled = false
-        const timer = setTimeout(() => {
-            if (settled) return
-            settled = true
-            pending.catch(() => undefined)
-            try {
-                options.abort()
-            } catch {
-                // The stall is the failure the caller acts on; a transport that refuses to stop does not change it.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let unsubscribeActivity: (() => void) | undefined
+
+        const cleanup = () => {
+            if (timer !== undefined) {
+                clearTimeout(timer)
+                timer = undefined
             }
-            reject(new StreamIdleTimeoutError(options.idleTimeoutMs))
-        }, options.idleTimeoutMs)
+            unsubscribeActivity?.()
+            unsubscribeActivity = undefined
+        }
+
+        const armTimer = () => {
+            if (settled) return
+            if (timer !== undefined) clearTimeout(timer)
+            timer = setTimeout(() => {
+                if (settled) return
+                settled = true
+                cleanup()
+                pending.catch(() => undefined)
+                try {
+                    options.abort()
+                } catch {
+                    // The stall is the failure the caller acts on; a transport that refuses to stop does not change it.
+                }
+                reject(new StreamIdleTimeoutError(options.idleTimeoutMs))
+            }, options.idleTimeoutMs)
+        }
+
+        armTimer()
+        unsubscribeActivity = options.subscribeActivity?.(armTimer)
         pending.then(
             (result) => {
                 if (settled) return
                 settled = true
-                clearTimeout(timer)
+                cleanup()
                 resolve(result)
             },
             (error: unknown) => {
                 if (settled) return
                 settled = true
-                clearTimeout(timer)
+                cleanup()
                 reject(error)
             },
         )

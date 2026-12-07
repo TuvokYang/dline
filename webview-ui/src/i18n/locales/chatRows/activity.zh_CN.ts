@@ -163,6 +163,7 @@ export const activityZhCN = {
     "chatRows.usage.heading": "用量",
     "chatRows.usage.refresh": "刷新提供方用量",
     "chatRows.usage.refreshFailed": "无法刷新提供方用量。",
+    "chatRows.usage.queryFailed": "用量查询失败",
     "chatRows.usage.resetFailed": "无法完成提供方速率限制重置。",
     "chatRows.tips.doubleCheck": "在设置中启用“双重检查完成”，让 Dline 在结束任务前验证其工作。",
     "chatRows.tips.rules": "在项目根目录添加 .clinerules 文件，为 Dline 提供项目专属说明。",

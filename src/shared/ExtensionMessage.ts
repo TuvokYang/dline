@@ -288,6 +288,15 @@ export interface AccountUsageData {
      * record, and a surface must be able to show one while the other is unavailable.
      */
     local?: AccountUsageLocalData
+    /**
+     * Why the latest read failed, when it did.
+     *
+     * A failed read says nothing about the account, so the snapshot above keeps
+     * standing and a surface reports the failure beside it instead of hiding it.
+     */
+    lastError?: string
+    /** ISO timestamp of the failed attempt, so the failure can be placed in time. */
+    lastAttemptAt?: string
 }
 
 /**

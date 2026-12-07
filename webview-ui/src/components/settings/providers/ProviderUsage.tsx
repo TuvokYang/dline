@@ -22,16 +22,21 @@ export function ProviderUsage({
     const [expanded, setExpanded] = useState(false)
     const usage = state.usage
     const effectiveQuota = selectEffectiveUsageQuota(usage?.quotas ?? [])
-    const canExpand = usage?.isAvailable === true
+    const remainingBalance = !usage?.planType ? usage?.remainingBalance : undefined
+    const hasBalance = remainingBalance !== undefined
+    const hasQueryError = Boolean(usage?.lastError)
+    const canExpand = usage?.isAvailable === true || hasQueryError
     const summary = state.loading
         ? t("settings.ui.usage.loading")
         : state.error
           ? t("settings.ui.usage.unavailable")
           : effectiveQuota
             ? providerUsageRemainingLabel(effectiveQuota)
-            : !usage?.planType && usage?.remainingBalance !== undefined
-              ? formatCurrencyAmount(usage.remainingBalance, usage.currency)
-              : t("settings.ui.usage.empty")
+            : remainingBalance !== undefined
+              ? formatCurrencyAmount(remainingBalance, usage?.currency ?? "")
+              : hasQueryError
+                ? t("settings.ui.usage.queryFailed")
+                : t("settings.ui.usage.empty")
     const retrievedAt = formatUsageRetrievedAt(usage?.retrievedAt, t)
 
     return (
@@ -82,6 +87,10 @@ export function ProviderUsage({
             {state.error ? (
                 <div className="text-xs text-error" role="alert">
                     {state.error}
+                </div>
+            ) : !expanded && usage?.lastError ? (
+                <div className="text-xs text-error" role="status" title={usage.lastError}>
+                    {effectiveQuota || hasBalance ? t("settings.ui.usage.queryFailed") : usage.lastError}
                 </div>
             ) : null}
         </div>

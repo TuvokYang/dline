@@ -179,28 +179,43 @@ export function advanceUsageLimitWait(
     return { ...wait, check: state.checks }
 }
 
+/** One post-reset grant: how long to wait, and whether it starts a fresh attempt budget. */
+export interface QuotaResetRetryPlan {
+    readonly delayMs: number
+    /** True for the single retry granted after the ordinary budget was spent. */
+    readonly final: boolean
+    /** True when the grant starts a new ordinary budget, so the caller must reset its counter. */
+    readonly resetAttempts: boolean
+}
+
 /**
  * Grant the ordinary retries a quota turn is still entitled to after its reset.
  *
  * Once the reset is reached, the provider is retried like any other failure: a
- * full ordinary budget right away, then — if every attempt still fails — one
- * final ordinary retry 15 minutes later. Each grant is spent once, so the turn
- * never loops.
+ * full ordinary budget right away, then — only after every attempt of that
+ * budget failed — one final retry 15 minutes later. Sponsoring the final grant
+ * earlier would skip the retries the turn is still entitled to. Each grant is
+ * spent once, so the turn never loops.
  *
  * @param state The turn's spent quota state; updated when a grant is returned.
- * @returns The wait before that ordinary retry, or undefined when none remains.
+ * @param budget The turn's ordinary attempt counter, read but never written here.
+ * @returns The wait before that retry, or undefined when none remains.
  */
 export function planQuotaResetRetry(
     state: UsageLimitWaitState,
-): { readonly delayMs: number; readonly final: boolean } | undefined {
+    budget: { readonly attempts: number; readonly maxAttempts: number },
+): QuotaResetRetryPlan | undefined {
     if (state.checks === 0 || !state.pastReset) return undefined
     if (!state.resetRearmed) {
         state.resetRearmed = true
-        return { delayMs: 0, final: false }
+        return { delayMs: 0, final: false, resetAttempts: true }
     }
+    // The final grant belongs to an exhausted ordinary budget; a single failure
+    // right after the reset is still the ordinary path's to retry.
+    if (budget.attempts < budget.maxAttempts) return undefined
     if (!state.finalRearmed) {
         state.finalRearmed = true
-        return { delayMs: USAGE_LIMIT_RECHECK_MS, final: true }
+        return { delayMs: USAGE_LIMIT_RECHECK_MS, final: true, resetAttempts: false }
     }
     return undefined
 }

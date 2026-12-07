@@ -2,6 +2,7 @@ import type { ChildProcess } from "node:child_process"
 import os from "node:os"
 import type { AccountUsageData, AccountUsageQuotaData } from "@/shared/ExtensionMessage"
 import { probeAntigravityBinary, spawnAntigravityProcess, terminateProcessTree } from "./binary"
+import { isAuthRequiredError, sanitizeAcpText } from "./protocol-client"
 
 const DEFAULT_USAGE_TIMEOUT_MS = 15_000
 const FIVE_HOUR_SECONDS = 5 * 60 * 60
@@ -229,6 +230,7 @@ export async function fetchAntigravityUsage(options: FetchAntigravityUsageOption
     const binaryPath = probe.binaryPath
     return await new Promise<AccountUsageData | undefined>((resolve, reject) => {
         let stdout = ""
+        let stderr = ""
         let settled = false
         let child: ChildProcess | undefined
 
@@ -249,9 +251,14 @@ export async function fetchAntigravityUsage(options: FetchAntigravityUsageOption
                 cwd: os.tmpdir(),
                 env: process.env,
             })
-        } catch {
+        } catch (error) {
             cleanupAbortListener()
-            resolve(undefined)
+            const detail = sanitizeAcpText(error instanceof Error ? error.message : String(error))
+            reject(
+                new Error(
+                    detail ? `Failed to start Antigravity usage query: ${detail}` : "Failed to start Antigravity usage query.",
+                ),
+            )
             return
         }
 
@@ -260,7 +267,7 @@ export async function fetchAntigravityUsage(options: FetchAntigravityUsageOption
             settled = true
             cleanupAbortListener()
             void terminateProcessTree(child)
-            resolve(undefined)
+            reject(new Error(`Antigravity usage query timed out after ${Math.ceil(timeoutMs / 1_000)}s.`))
         }, timeoutMs)
         timer.unref?.()
 
@@ -278,12 +285,19 @@ export async function fetchAntigravityUsage(options: FetchAntigravityUsageOption
             }
         })
 
-        child.on("error", () => {
+        child.stderr?.on("data", (chunk: Buffer) => {
+            if (stderr.length < 8_192) {
+                stderr += chunk.toString("utf8")
+            }
+        })
+
+        child.on("error", (error) => {
             if (settled) return
             settled = true
             clearTimeout(timer)
             cleanupAbortListener()
-            resolve(undefined)
+            const detail = sanitizeAcpText(error instanceof Error ? error.message : String(error))
+            reject(new Error(detail ? `Antigravity usage query failed: ${detail}` : "Antigravity usage query failed."))
         })
 
         child.on("close", (code) => {
@@ -292,10 +306,28 @@ export async function fetchAntigravityUsage(options: FetchAntigravityUsageOption
             clearTimeout(timer)
             cleanupAbortListener()
             if (code !== 0) {
-                resolve(undefined)
+                const detail = sanitizeAcpText(stderr)
+                // Signed-out accounts have no usage to poll; return undefined instead of
+                // triggering an endless query-failure retry loop.
+                if (detail && isAuthRequiredError(new Error(detail))) {
+                    resolve(undefined)
+                    return
+                }
+                reject(
+                    new Error(
+                        detail
+                            ? `Antigravity usage query failed (exit ${code ?? "unknown"}): ${detail}`
+                            : `Antigravity usage query failed (exit ${code ?? "unknown"}).`,
+                    ),
+                )
                 return
             }
-            resolve(parseAntigravityUsageOutput(stdout, options.modelId))
+            const parsed = parseAntigravityUsageOutput(stdout, options.modelId)
+            if (!parsed) {
+                reject(new Error("Antigravity usage output could not be parsed."))
+                return
+            }
+            resolve(parsed)
         })
     })
 }

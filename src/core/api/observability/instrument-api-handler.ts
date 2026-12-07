@@ -35,12 +35,36 @@ export function instrumentApiHandler(handler: ApiHandler, context: ApiHandlerCon
                 ...(adapter ? { adapter } : {}),
             }
             const attemptObserver = task?.providerAttemptObserver?.(attemptScope)
+            const configuredTimeoutMs = resolveStreamIdleTimeoutMs(context.streamIdleTimeoutSeconds)
+            const providerTimeoutMs = handler.resolveStreamIdleTimeoutMs?.(configuredTimeoutMs)
+            const idleTimeoutMs =
+                providerTimeoutMs !== undefined && Number.isFinite(providerTimeoutMs) && providerTimeoutMs > 0
+                    ? providerTimeoutMs
+                    : configuredTimeoutMs
+            let resetIdleTimer: (() => void) | undefined
+            const invokeSend = (): ApiStream => {
+                const [systemPrompt, reqMessages, reqTools, reqOptions] = args
+                const nextOptions = {
+                    ...reqOptions,
+                    onStreamActivity: () => {
+                        reqOptions?.onStreamActivity?.()
+                        resetIdleTimer?.()
+                    },
+                }
+                return send(systemPrompt, reqMessages, reqTools, nextOptions)
+            }
             // A stream that stops producing without failing is never retried on its own, so the
             // silence window is enforced here, once, for every Provider and every owner.
             const watch = (stream: ApiStream): ApiStream =>
                 withStreamIdleWatchdog(stream, {
-                    idleTimeoutMs: resolveStreamIdleTimeoutMs(context.streamIdleTimeoutSeconds),
+                    idleTimeoutMs,
                     abort: () => handler.abort?.(),
+                    subscribeActivity: (reset) => {
+                        resetIdleTimer = reset
+                        return () => {
+                            if (resetIdleTimer === reset) resetIdleTimer = undefined
+                        }
+                    },
                 })
             const bindAttempts = (stream: ApiStream): ApiStream => {
                 const bound = attemptObserver
@@ -48,15 +72,15 @@ export function instrumentApiHandler(handler: ApiHandler, context: ApiHandlerCon
                     : stream
                 return observeExactUsage(bound, task, attemptScope)
             }
-            if (!isSignalRecordingEnabled()) return bindAttempts(watch(send(...args)))
+            if (!isSignalRecordingEnabled()) return bindAttempts(watch(invokeSend()))
             try {
                 const metadata = requestMetadata(handler, context, messages.length, tools?.length ?? 0, options)
                 const observation = new ApiRequestObservation(metadata, taskId, () => active.delete(observation))
                 active.add(observation)
-                return bindAttempts(watch(observation.wrap(() => send(...args))))
+                return bindAttempts(watch(observation.wrap(invokeSend)))
             } catch {
                 Logger.debug("[ApiRequestObservation] Request metadata unavailable")
-                return bindAttempts(watch(send(...args)))
+                return bindAttempts(watch(invokeSend()))
             }
         }
         let closedBeforeStart = false

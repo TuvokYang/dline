@@ -21,7 +21,7 @@ import {
 } from "@integrations/antigravity-acp"
 import { ClineError } from "@/services/error"
 import { isAttachedDocumentBlock } from "@/shared/messages/attached-documents"
-import type { ClineStorageMessage } from "@/shared/messages/content"
+import { type ClineStorageMessage, projectAgentsInstructionsText } from "@/shared/messages/content"
 import { ApiFormat } from "@/shared/proto/dline/models/metadata"
 import { AntigravityExecutionMode } from "@/shared/proto/dline/provider/antigravity"
 import { resolveProfileModelId } from "@/shared/providers/profile-model-info"
@@ -45,6 +45,9 @@ import {
 } from "../usage-limit"
 
 const CANCEL_KILL_GRACE_MS = 2500
+/** Dedicated stream idle timeout floor for Antigravity ACP turns (large contexts and cold starts). */
+export const ANTIGRAVITY_STREAM_IDLE_TIMEOUT_SECONDS = 300
+const ANTIGRAVITY_STREAM_IDLE_TIMEOUT_MS = ANTIGRAVITY_STREAM_IDLE_TIMEOUT_SECONDS * 1_000
 /** Safe per-prompt UTF-8 payload budget below agy CLI's ~191.6 KB single-prompt truncation limit. */
 export const MAX_ACP_PROMPT_TEXT_BYTES = 150_000
 const ACP_CHUNK_FRAME_RESERVE_BYTES = 256
@@ -61,7 +64,7 @@ interface CachedSessionState {
     syncedInputHash: string
 }
 
-type AntigravitySessionRole = "task" | "subagent" | "ephemeral"
+type AntigravitySessionRole = "task" | "subagent" | "compaction" | "ephemeral"
 
 /**
  * Task-scoped ACP sessions keyed by pooled `AntigravityAcpClient` so Dline's per-turn
@@ -80,13 +83,16 @@ function getSharedTaskSessionStates(client: AntigravityAcpClient): Map<string, C
 }
 
 function resolveSessionRole(options: ApiRequestOptions | undefined): AntigravitySessionRole {
+    // A request with no task of its own has nothing to share, so it stays isolated.
+    if (options?.telemetryRole === "other") return "ephemeral"
+    // Compaction keeps its own role: it may ride the task session, but only while the
+    // request extends the prefix that session already holds.
     if (
         options?.telemetryRole === "compaction" ||
-        options?.telemetryRole === "other" ||
         options?.generation?.purpose === "compaction" ||
         options?.retryOwner === "compaction"
     ) {
-        return "ephemeral"
+        return "compaction"
     }
     if (options?.telemetryRole === "subagent" || options?.retryOwner === "subagent") {
         return "subagent"
@@ -240,6 +246,8 @@ function serializeMessageToContentBlocks(message: ClineStorageMessage, supportsI
             } else {
                 textParts.push("[Image attachment omitted: image capability unsupported]")
             }
+        } else if (entry.type === "agents_instructions") {
+            textParts.push(projectAgentsInstructionsText(part as never))
         } else if (isAttachedDocumentBlock(part as never)) {
             const doc = part as { path: string; fallback_text: string }
             textParts.push(doc.fallback_text || `[Attached PDF: ${doc.path}]`)
@@ -508,6 +516,10 @@ export class AntigravityHandler extends ApiHandler {
         return ApiFormat.ACP
     }
 
+    override resolveStreamIdleTimeoutMs(configuredTimeoutMs: number): number {
+        return Math.max(configuredTimeoutMs, ANTIGRAVITY_STREAM_IDLE_TIMEOUT_MS)
+    }
+
     override getModel(): ApiHandlerModel {
         const configuredModelId = resolveProfileModelId(this.ctx.profile).trim()
         const baseModelInfo = getProfileModelInfo(this.ctx.profile)
@@ -676,7 +688,9 @@ export class AntigravityHandler extends ApiHandler {
         const isolatedWorkspace = customAgentName ? undefined : ensureAntigravityProviderWorkspace(providerWorkspaceBaseDir)
         const sessionRole = resolveSessionRole(options)
         const baseScopeKey = options?.taskNamespace ?? this.ctx.ulid ?? "default"
-        const sessionScopeKey = `${sessionRole}:${baseScopeKey}`
+        // Compaction looks up the task's own entry: that session already carries the
+        // conversation, and re-sending it is what loses the cache and the window.
+        const sessionScopeKey = sessionRole === "compaction" ? `task:${baseScopeKey}` : `${sessionRole}:${baseScopeKey}`
         const cwd = isolatedWorkspace ? isolatedWorkspace.cwd : process.cwd()
         const agentName = customAgentName || isolatedWorkspace?.agentName
         const lease = await antigravityAcpProcessPool.acquire({
@@ -690,7 +704,7 @@ export class AntigravityHandler extends ApiHandler {
         })
 
         const activeSessionStates =
-            sessionRole === "task"
+            sessionRole === "task" || sessionRole === "compaction"
                 ? getSharedTaskSessionStates(lease.client)
                 : sessionRole === "subagent"
                   ? this.localSessionStates
@@ -721,6 +735,16 @@ export class AntigravityHandler extends ApiHandler {
         this.activeAbortCleanup = cleanupAbort
 
         let unregisterHandlers: (() => void) | undefined
+        // Declared before the attempt so the cleanup below can see how this request
+        // owned its session, however the attempt ended.
+        let reusesTaskSession = false
+        let ownsIsolatedSession = sessionRole === "ephemeral"
+        let promptSentToTaskSession = false
+        const invalidateOwnedSession = () => {
+            if (!ownsIsolatedSession) {
+                activeSessionStates?.delete(sessionScopeKey)
+            }
+        }
 
         try {
             const supportsImages = Boolean(lease.initResponse.agentCapabilities?.promptCapabilities?.image)
@@ -740,6 +764,11 @@ export class AntigravityHandler extends ApiHandler {
                 messages[prevState.syncedInputCount]?.role === "assistant" &&
                 hashMessages(messages.slice(0, prevState.syncedInputCount)) === prevState.syncedInputHash
 
+            // Compaction only rides the task session when the request really extends the
+            // prefix it already holds; otherwise it keeps the isolated session behaviour.
+            reusesTaskSession = sessionRole === "compaction" && canSendDelta
+            ownsIsolatedSession = sessionRole === "ephemeral" || (sessionRole === "compaction" && !canSendDelta)
+
             let promptBlocks: ContentBlock[]
             if (canSendDelta) {
                 activeSessionId = prevState.sessionId
@@ -749,7 +778,9 @@ export class AntigravityHandler extends ApiHandler {
                     promptBlocks = [{ type: "text", text: "Continue." }]
                 }
             } else {
-                if (prevState && prevState.clientRef === lease.client && lease.client.isAlive()) {
+                // Only a scope this request is replacing may be closed. A compaction
+                // fallback leaves the task session intact for the turns that follow it.
+                if (!ownsIsolatedSession && prevState && prevState.clientRef === lease.client && lease.client.isAlive()) {
                     await lease.client.closeSession(prevState.sessionId)
                 }
                 const systemInstructionsText =
@@ -792,38 +823,63 @@ export class AntigravityHandler extends ApiHandler {
             let emitOutput = promptBatches.length <= 1
             const queue = createAsyncQueue<ApiProviderStreamChunk>(cleanupAbort)
             let lastUsage: { used: number; size: number } | undefined
-            // The CLI reports an exhausted quota as assistant text. The first
-            // content chunk is held for verification instead of being shown.
+            // The CLI reports an exhausted quota as assistant text. On the final
+            // batch, hold the first matching chunk (and preserve any subsequent
+            // chunks in order) until verified against `agy usage --json`. On
+            // intermediate context-upload batches, capture any quota warning so
+            // remaining batches stop immediately instead of burning time/tokens.
             let sawAssistantContent = false
-            let quotaWarning: string | undefined
+            let heldQuotaWarning: string | undefined
+            const pendingPostWarningChunks: ApiProviderStreamChunk[] = []
+            let intermediateQuotaWarning: string | undefined
 
             unregisterHandlers = lease.client.registerSessionHandlers(sessionId, {
                 onPermission: async (req) => rejectAllAcpPermissions(req),
                 onUpdate: (update: SessionUpdate) => {
                     if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") {
-                        sawAssistantContent = true
-                        if (emitOutput) {
-                            queue.push({
-                                type: "reasoning",
-                                reasoning: update.content.text,
-                            })
+                        // A batch that only uploads context is not the reply, so nothing it
+                        // says may count as content of this request, but it still proves the
+                        // transport is actively advancing.
+                        if (!emitOutput) {
+                            options?.onStreamActivity?.()
+                            return
                         }
-                    } else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
-                        // The CLI writes an exhausted quota as assistant text, not as an
-                        // error. Only the first content chunk can be that warning; a reply
-                        // that quotes it comes after prose or reasoning.
-                        if (!sawAssistantContent && quotaWarning === undefined && isQuotaWarningText(update.content.text)) {
-                            quotaWarning = update.content.text
+                        const chunk: ApiProviderStreamChunk = {
+                            type: "reasoning",
+                            reasoning: update.content.text,
+                        }
+                        if (heldQuotaWarning !== undefined) {
+                            pendingPostWarningChunks.push(chunk)
                             return
                         }
                         sawAssistantContent = true
-                        if (emitOutput) {
-                            queue.push({
-                                type: "text",
-                                text: update.content.text,
-                            })
+                        queue.push(chunk)
+                    } else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+                        if (!emitOutput) {
+                            options?.onStreamActivity?.()
+                            if (intermediateQuotaWarning === undefined && isQuotaWarningText(update.content.text)) {
+                                intermediateQuotaWarning = update.content.text
+                            }
+                            return
                         }
+                        if (!sawAssistantContent && heldQuotaWarning === undefined && isQuotaWarningText(update.content.text)) {
+                            heldQuotaWarning = update.content.text
+                            return
+                        }
+                        const chunk: ApiProviderStreamChunk = {
+                            type: "text",
+                            text: update.content.text,
+                        }
+                        if (heldQuotaWarning !== undefined) {
+                            pendingPostWarningChunks.push(chunk)
+                            return
+                        }
+                        sawAssistantContent = true
+                        queue.push(chunk)
                     } else if (update.sessionUpdate === "usage_update") {
+                        if (!emitOutput) {
+                            options?.onStreamActivity?.()
+                        }
                         if (typeof update.used === "number" && Number.isFinite(update.used)) {
                             lastUsage = {
                                 used: Math.max(0, update.used),
@@ -844,40 +900,56 @@ export class AntigravityHandler extends ApiHandler {
                             break
                         }
                         emitOutput = batchIndex === promptBatches.length - 1
+                        intermediateQuotaWarning = undefined
+                        if (reusesTaskSession) {
+                            promptSentToTaskSession = true
+                        }
                         finalResponse = await lease.client.prompt(sessionId, promptBatches[batchIndex]!, {
                             cancellationSignal: abortController.signal,
                         })
                         if (finalResponse.stopReason === "cancelled" || abortController.signal.aborted) {
                             break
                         }
+                        if (!emitOutput) {
+                            options?.onStreamActivity?.()
+                            if (intermediateQuotaWarning !== undefined) {
+                                const limit = await this.verifyUsageLimit(intermediateQuotaWarning, abortController.signal)
+                                if (limit) {
+                                    invalidateOwnedSession()
+                                    queue.fail(new UsageLimitError(limit))
+                                    return
+                                }
+                            }
+                        }
                     }
-                    if (quotaWarning !== undefined && !abortController.signal.aborted) {
-                        const limit = await this.verifyUsageLimit(quotaWarning, abortController.signal)
+                    if (heldQuotaWarning !== undefined && !abortController.signal.aborted) {
+                        const limit = await this.verifyUsageLimit(heldQuotaWarning, abortController.signal)
                         if (limit) {
-                            activeSessionStates?.delete(sessionScopeKey)
+                            invalidateOwnedSession()
                             queue.fail(new UsageLimitError(limit))
                             return
                         }
                         // The warning did not agree with the account's usage, so it is
-                        // ordinary model output and must reach the reply unchanged.
-                        queue.push({ type: "text", text: quotaWarning })
+                        // ordinary model output and must reach the reply in exact order.
+                        queue.push({ type: "text", text: heldQuotaWarning })
+                        for (const chunk of pendingPostWarningChunks) {
+                            queue.push(chunk)
+                        }
                     }
-                    if (
-                        quotaWarning === undefined &&
-                        finalResponse.stopReason !== "cancelled" &&
-                        !abortController.signal.aborted
-                    ) {
-                        activeSessionStates?.set(sessionScopeKey, {
-                            sessionId,
-                            clientRef: lease.client,
-                            systemPromptHash: systemHash,
-                            modelId: model.id,
-                            reasoningSignature,
-                            syncedInputCount: messages.length,
-                            syncedInputHash: hashMessages(messages),
-                        })
-                    } else {
-                        activeSessionStates?.delete(sessionScopeKey)
+                    if (!ownsIsolatedSession && !reusesTaskSession) {
+                        if (finalResponse.stopReason !== "cancelled" && !abortController.signal.aborted) {
+                            activeSessionStates?.set(sessionScopeKey, {
+                                sessionId,
+                                clientRef: lease.client,
+                                systemPromptHash: systemHash,
+                                modelId: model.id,
+                                reasoningSignature,
+                                syncedInputCount: messages.length,
+                                syncedInputHash: hashMessages(messages),
+                            })
+                        } else {
+                            activeSessionStates?.delete(sessionScopeKey)
+                        }
                     }
                     const promptUsage = extractAcpPromptUsage(finalResponse)
                     const hasMeasuredPromptUsage =
@@ -944,7 +1016,7 @@ export class AntigravityHandler extends ApiHandler {
                     }
                     queue.finish()
                 } catch (error) {
-                    activeSessionStates?.delete(sessionScopeKey)
+                    invalidateOwnedSession()
                     const stderrInfo = lease.client.getSanitizedStderr()
                     const enriched =
                         stderrInfo && !isAuthRequiredError(error) && error instanceof Error && !error.message.includes(stderrInfo)
@@ -967,7 +1039,7 @@ export class AntigravityHandler extends ApiHandler {
                 yield chunk
             }
         } catch (error) {
-            activeSessionStates?.delete(sessionScopeKey)
+            invalidateOwnedSession()
             throw this.parseError(error, model.id)
         } finally {
             settled = true
@@ -979,8 +1051,16 @@ export class AntigravityHandler extends ApiHandler {
                 this.activeAbortCleanup = undefined
             }
             unregisterHandlers?.()
-            if (sessionRole === "ephemeral" && activeSessionId && !evicted && lease.client.isAlive()) {
+            if (ownsIsolatedSession && activeSessionId && !evicted && lease.client.isAlive()) {
                 await lease.client.closeSession(activeSessionId)
+            }
+            if (reusesTaskSession && promptSentToTaskSession) {
+                // The compaction turn now belongs to the task session, so the recorded
+                // prefix no longer describes it: the next task turn builds its own.
+                activeSessionStates?.delete(sessionScopeKey)
+                if (activeSessionId && !evicted && lease.client.isAlive()) {
+                    await lease.client.closeSession(activeSessionId)
+                }
             }
             if (!evicted) {
                 lease.release()

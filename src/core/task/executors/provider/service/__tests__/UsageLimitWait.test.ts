@@ -1,13 +1,19 @@
+import type { ApiHandler } from "@core/api"
 import {
     advanceUsageLimitWait,
     MAX_USAGE_LIMIT_CHECKS,
     planQuotaResetRetry,
     planUsageLimitWait,
     USAGE_LIMIT_RECHECK_MS,
+    UsageLimitError,
     type UsageLimitExhaustion,
     type UsageLimitWaitState,
 } from "@core/api/usage-limit"
-import { describe, expect, it } from "vitest"
+import { DISABLED_WEB_SEARCH_ROUTING_PLAN } from "@core/prompts/__tests__/web-search-routing-fixtures"
+import { PromptProfile } from "@core/prompts/profiles/types"
+import { describe, expect, it, vi } from "vitest"
+import { DefaultProductionProviderService } from "../DefaultProductionProviderService"
+import type { PreparedProviderRequest } from "../ProviderRequest"
 
 const START = Date.parse("2026-12-07T07:31:09.000Z")
 const MINUTE = 60_000
@@ -55,17 +61,31 @@ describe("quota wait scheduling", () => {
         expect(advance(wait, fiveHour, START + 25 * MINUTE)).toBeUndefined()
     })
 
-    it("grants a plain retry at the reset and one final retry 15 minutes later", () => {
+    it("grants a plain retry at the reset, and the final one only after the ordinary budget is spent", () => {
         const wait = { checks: 2, pastReset: true, resetRearmed: false, finalRearmed: false }
 
-        expect(planQuotaResetRetry(wait)).toEqual({ delayMs: 0, final: false })
-        expect(planQuotaResetRetry(wait)).toEqual({ delayMs: USAGE_LIMIT_RECHECK_MS, final: true })
-        expect(planQuotaResetRetry(wait)).toBeUndefined()
+        expect(planQuotaResetRetry(wait, { attempts: 0, maxAttempts: 5 })).toEqual({
+            delayMs: 0,
+            final: false,
+            resetAttempts: true,
+        })
+        // One failure after the reset is still an ordinary retry, not the final grant.
+        expect(planQuotaResetRetry(wait, { attempts: 1, maxAttempts: 5 })).toBeUndefined()
+        expect(planQuotaResetRetry(wait, { attempts: 4, maxAttempts: 5 })).toBeUndefined()
+        expect(planQuotaResetRetry(wait, { attempts: 5, maxAttempts: 5 })).toEqual({
+            delayMs: USAGE_LIMIT_RECHECK_MS,
+            final: true,
+            resetAttempts: false,
+        })
+        expect(planQuotaResetRetry(wait, { attempts: 5, maxAttempts: 5 })).toBeUndefined()
     })
 
     it("grants no plain retry before a quota wait ever reached its reset", () => {
-        expect(planQuotaResetRetry(state())).toBeUndefined()
-        expect(planQuotaResetRetry({ checks: 2, pastReset: false, resetRearmed: false, finalRearmed: false })).toBeUndefined()
+        const budget = { attempts: 0, maxAttempts: 5 }
+        expect(planQuotaResetRetry(state(), budget)).toBeUndefined()
+        expect(
+            planQuotaResetRetry({ checks: 2, pastReset: false, resetRearmed: false, finalRearmed: false }, budget),
+        ).toBeUndefined()
     })
 
     it("does not wait for a window resetting beyond five hours", () => {
@@ -137,5 +157,127 @@ describe("usage limit card payload", () => {
             check: 1,
             maxChecks: 21,
         })
+    })
+})
+
+function preparedRequest(api: ApiHandler): PreparedProviderRequest {
+    return {
+        api,
+        systemPrompt: "sys",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        turnId: "turn-1",
+        nativeTools: false,
+        delegationAvailable: false,
+        mode: "serial",
+        profile: PromptProfile.Standard,
+        serverToolContext: {
+            webSearchRoutingPlan: DISABLED_WEB_SEARCH_ROUTING_PLAN,
+            providerId: "antigravity",
+            imageGeneration: { enabled: false, providerId: "antigravity", modelId: "gemini-4-neon" },
+        },
+        modelInfo: { modelId: "gemini-4-neon", providerId: "antigravity", mode: "act" },
+        isCurrent: () => true,
+        planTool: async () => {
+            throw new Error("unexpected tool call")
+        },
+    }
+}
+
+describe("DefaultProductionProviderService usage-limit retries", () => {
+    it("stops immediately without ordinary retries when a recognized quota cannot be waited out", async () => {
+        const weekly = limit({
+            quotaType: "weekly",
+            label: "Weekly",
+            resetAt: new Date(Date.now() + 3 * 24 * 60 * MINUTE).toISOString(),
+        })
+        let calls = 0
+        const api = {
+            getProviderId: () => "antigravity",
+            getModel: () => ({ id: "gemini-4-neon", info: {} }),
+            recognizeUsageLimit: async (err: unknown) => (err instanceof UsageLimitError ? err.limit : undefined),
+            createMessage: async function* () {
+                calls += 1
+                throw new UsageLimitError(weekly)
+            },
+        } as unknown as ApiHandler
+        const waits: number[] = []
+        const service = new DefaultProductionProviderService({
+            requests: { prepare: async () => preparedRequest(api) },
+            retry: {
+                maxAttempts: 5,
+                delayMs: (attempt) => attempt * 1_000,
+                wait: async (delayMs) => {
+                    waits.push(delayMs)
+                    return "send"
+                },
+            },
+        })
+
+        const stream = service.start({
+            draftRef: "draft-1",
+            draft: { kind: "provider_draft", inputPayloadRefs: [], admittedEntryIds: [] },
+            signal: new AbortController().signal,
+        })
+        await expect(
+            (async () => {
+                for await (const _ of stream) {
+                    // consume
+                }
+            })(),
+        ).rejects.toThrow("quota reached")
+        expect(calls).toBe(1)
+        expect(waits).toEqual([])
+    })
+
+    it("grants maxAttempts ordinary retries after reset followed by exactly one final retry 15 minutes later", async () => {
+        vi.useFakeTimers()
+        try {
+            const baseNow = START
+            vi.setSystemTime(baseNow)
+            const resetAt = new Date(baseNow + 10 * MINUTE).toISOString()
+            const fiveHour = limit({ resetAt })
+            let calls = 0
+            const api = {
+                getProviderId: () => "antigravity",
+                getModel: () => ({ id: "gemini-4-neon", info: {} }),
+                recognizeUsageLimit: async (err: unknown) => (err instanceof UsageLimitError ? err.limit : undefined),
+                createMessage: async function* () {
+                    calls += 1
+                    throw new UsageLimitError(fiveHour)
+                },
+            } as unknown as ApiHandler
+            const retryDelays: number[] = []
+            const service = new DefaultProductionProviderService({
+                requests: { prepare: async () => preparedRequest(api) },
+                retry: {
+                    maxAttempts: 3,
+                    delayMs: (attempt) => attempt * 1_000,
+                    wait: async (delayMs) => {
+                        retryDelays.push(delayMs)
+                        vi.setSystemTime(Date.now() + delayMs)
+                        return "send"
+                    },
+                },
+            })
+
+            const stream = service.start({
+                draftRef: "draft-2",
+                draft: { kind: "provider_draft", inputPayloadRefs: [], admittedEntryIds: [] },
+                signal: new AbortController().signal,
+            })
+            await expect(
+                (async () => {
+                    for await (const _ of stream) {
+                        // consume
+                    }
+                })(),
+            ).rejects.toThrow("quota reached")
+
+            // 1 initial check wait (10m) + 3 ordinary retries (0ms, 2s, 3s) + 1 final retry (15m) = 5 waits / 6 calls total.
+            expect(retryDelays).toEqual([10 * MINUTE, 0, 2_000, 3_000, USAGE_LIMIT_RECHECK_MS])
+            expect(calls).toBe(6)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })

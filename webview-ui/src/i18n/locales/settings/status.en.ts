@@ -48,6 +48,7 @@ export const en = {
         "Dline will stop local capture, clear issue-only access and delete the local authorization. Nothing is sent to the service or the issue; the server ends the authorization when the issue closes or it expires.",
     "settings.ui.support.nextQuery": ({ time }: { time: string }) => `Next query in ${time}.`,
     "settings.ui.usage.updatedNow": "Updated just now",
+    "settings.ui.usage.queryFailed": "Usage lookup failed; retrying",
     "settings.ui.usage.updatedMinutes": ({ count }: { count: number }) => `Updated ${count}m ago`,
     "settings.ui.usage.updatedHours": ({ count }: { count: number }) => `Updated ${count}h ago`,
     "settings.ui.usage.updatedDays": ({ count }: { count: number }) => `Updated ${count}d ago`,

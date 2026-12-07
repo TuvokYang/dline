@@ -45,6 +45,12 @@ interface ProfileUsageSlot {
     supportsUsage: boolean | undefined
     pollingAllowed: boolean | undefined
     singleReadCompleted: boolean
+    /** Why the latest read failed; cleared by the next successful read. */
+    lastError: string | undefined
+    /** When the latest attempt started; `0` before any attempt. */
+    lastAttemptAt: number
+    /** Consecutive failed reads, which select the retry delay. */
+    failures: number
     inFlight: Promise<void> | undefined
     activeHandler: WorkspaceAccountUsageHandler | undefined
     timer: NodeJS.Timeout | undefined
@@ -64,6 +70,9 @@ function createProfileUsageSlot(target: WorkspaceAccountUsageTarget): ProfileUsa
         supportsUsage: undefined,
         pollingAllowed: undefined,
         singleReadCompleted: false,
+        lastError: undefined,
+        lastAttemptAt: 0,
+        failures: 0,
         inFlight: undefined,
         activeHandler: undefined,
         timer: undefined,
@@ -74,6 +83,55 @@ function createProfileUsageSlot(target: WorkspaceAccountUsageTarget): ProfileUsa
 
 function serializeUsage(usage: AccountUsage | undefined): string {
     return usage === undefined ? "undefined" : JSON.stringify(usage)
+}
+
+/**
+ * Delays after a failed usage read.
+ *
+ * A failed read is not an empty account, so the slot keeps its last snapshot and
+ * retries on this schedule until a read succeeds. The last delay repeats, which
+ * keeps a broken provider from turning into a request storm.
+ */
+const USAGE_RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000, 300_000] as const
+
+function nextUsageRetryDelayMs(failures: number): number {
+    const index = Math.min(USAGE_RETRY_DELAYS_MS.length - 1, Math.max(0, failures - 1))
+    return USAGE_RETRY_DELAYS_MS[index] ?? USAGE_RETRY_DELAYS_MS[0]
+}
+
+/** Remove credential-shaped fragments before a failure text reaches a surface. */
+function describeUsageFailure(error: unknown): string {
+    const raw = error instanceof Error ? error.message : String(error)
+    const sanitized = raw
+        .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*/gi, "$1")
+        .replace(/\b(sk|pk|ghp|glpat)-[A-Za-z0-9_-]{8,}/gi, "")
+        .replace(/\b(token|key|secret|password)=[^\s&]+/gi, "$1=")
+        .replace(/\s+/g, " ")
+        .trim()
+    return sanitized.length > 0 ? sanitized.slice(0, 200) : "Usage read failed"
+}
+
+/**
+ * What a surface receives: the last successful reading plus the state of the
+ * latest attempt.
+ *
+ * A provider that cannot answer says nothing about the account, so the previous
+ * numbers keep standing and the failure is reported beside them instead of
+ * replacing them.
+ */
+function withSlotStatus(slot: ProfileUsageSlot): AccountUsage | undefined {
+    if (!slot.usage && slot.lastError === undefined) return undefined
+    const base: AccountUsage = slot.usage ?? {
+        profileId: slot.profileId,
+        providerId: slot.providerId,
+        currency: "",
+        isAvailable: false,
+    }
+    return {
+        ...base,
+        ...(slot.lastError === undefined ? {} : { lastError: slot.lastError }),
+        ...(slot.lastAttemptAt === 0 ? {} : { lastAttemptAt: new Date(slot.lastAttemptAt).toISOString() }),
+    }
 }
 
 /**
@@ -168,12 +226,17 @@ export class WorkspaceAccountUsageService {
         }
     }
 
-    /** Synchronously read cached usage for `profileKey`, never returning a previous profile's snapshot. */
+    /**
+     * Synchronously read cached usage for `profileKey`, never returning a previous
+     * profile's snapshot.
+     *
+     * An expired reading is still returned with its own age: dropping it here is
+     * what made the surface disappear between polls and after a failed read.
+     */
     getCachedUsage(profileKey: string): AccountUsage | undefined {
         const slot = this.slots.get(profileKey)
         if (!slot?.hasReading) return undefined
-        if (slot.pollingAllowed === false) return slot.usage
-        return this.now() - slot.fetchedAt < this.pollIntervalMs ? slot.usage : undefined
+        return withSlotStatus(slot)
     }
 
     /**
@@ -219,8 +282,13 @@ export class WorkspaceAccountUsageService {
 
         if (this.shouldFetchSlot(slot, options.allowOptedOutRetry === true)) {
             void this.fetchSlot(slot).catch(() => undefined)
-        } else if (slot.pollingAllowed === true && !slot.inFlight && !slot.timer) {
-            this.scheduleSlotTimer(slot)
+        } else if (!slot.inFlight && !slot.timer) {
+            if (slot.failures > 0) {
+                const remainingMs = Math.max(1, nextUsageRetryDelayMs(slot.failures) - (this.now() - slot.lastAttemptAt))
+                this.scheduleSlotRetry(slot, remainingMs)
+            } else if (slot.pollingAllowed === true) {
+                this.scheduleSlotTimer(slot)
+            }
         }
     }
 
@@ -263,6 +331,7 @@ export class WorkspaceAccountUsageService {
         const pollingAllowed = allowsAccountUsagePolling(handler)
         slot.pollingAllowed = pollingAllowed
         slot.activeHandler = handler
+        slot.lastAttemptAt = this.now()
 
         let settledRun: Promise<void> | undefined
         const run = (async (): Promise<AccountUsage | undefined> => {
@@ -273,14 +342,26 @@ export class WorkspaceAccountUsageService {
                 if (slot.generation !== generation || this.slots.get(slot.profileKey) !== slot) {
                     return usage
                 }
-                slot.usage = usage
-                slot.hasReading = true
-                slot.fetchedAt = this.now()
-                if (!pollingAllowed && usage !== undefined) {
-                    slot.singleReadCompleted = true
+                if (usage === undefined) {
+                    if (slot.usage !== undefined) {
+                        this.recordSlotFailure(slot, "Provider returned no usage reading")
+                    } else {
+                        this.recordSlotAbsent(slot, pollingAllowed)
+                    }
+                } else {
+                    this.recordSlotSuccess(slot, usage, pollingAllowed)
                 }
                 await this.fanOutSlotUsage(slot)
-                return usage
+                return withSlotStatus(slot)
+            } catch (error) {
+                if (slot.generation === generation && this.slots.get(slot.profileKey) === slot) {
+                    this.recordSlotFailure(slot, describeUsageFailure(error))
+                    await this.fanOutSlotUsage(slot)
+                }
+                Logger.warn(`[UsagePoll] Manual refresh failed: ${error}`)
+                // Return the status-enriched snapshot so Controller/UI keep any
+                // preserved reading and the failure status intact.
+                return withSlotStatus(slot)
             } finally {
                 if (slot.activeHandler === handler) {
                     handler.abort?.()
@@ -290,13 +371,8 @@ export class WorkspaceAccountUsageService {
                     slot.inFlight = undefined
                 }
                 slot.explicitRefreshCount = Math.max(0, slot.explicitRefreshCount - 1)
-                if (
-                    slot.generation === generation &&
-                    this.slots.get(slot.profileKey) === slot &&
-                    pollingAllowed &&
-                    this.hasVisibleSubscriber(slot.profileKey)
-                ) {
-                    this.scheduleSlotTimer(slot)
+                if (slot.generation === generation && this.slots.get(slot.profileKey) === slot) {
+                    this.scheduleAfterSlotRead(slot, pollingAllowed)
                 }
             }
         })()
@@ -417,6 +493,12 @@ export class WorkspaceAccountUsageService {
     private shouldFetchSlot(slot: ProfileUsageSlot, allowOptedOutRetry: boolean): boolean {
         if (slot.inFlight || slot.supportsUsage === false) return false
         if (!slot.hasReading) return true
+        // A failed read owns its own retry schedule, whatever the polling mode is.
+        // Without this, a provider that does not poll would wait for a manual
+        // refresh before showing usage again.
+        if (slot.failures > 0) {
+            return this.now() - slot.lastAttemptAt >= nextUsageRetryDelayMs(slot.failures)
+        }
         if (slot.pollingAllowed === false) {
             return allowOptedOutRetry && !slot.singleReadCompleted
         }
@@ -453,6 +535,58 @@ export class WorkspaceAccountUsageService {
         }
     }
 
+    /** Retry a failed read on the backoff schedule, independent of the poll interval. */
+    private scheduleSlotRetry(slot: ProfileUsageSlot, delayMsOverride?: number): void {
+        this.stopSlotTimer(slot)
+        if (slot.supportsUsage === false) return
+        const generation = slot.generation
+        const delayMs = delayMsOverride ?? nextUsageRetryDelayMs(slot.failures)
+        const timer = setTimeout(() => {
+            if (slot.timer === timer) {
+                slot.timer = undefined
+            }
+            if (slot.generation !== generation || this.slots.get(slot.profileKey) !== slot) return
+            if (!this.hasVisibleSubscriber(slot.profileKey)) return
+            void this.fetchSlot(slot).catch(() => undefined)
+        }, delayMs)
+        timer.unref?.()
+        slot.timer = timer
+    }
+
+    private recordSlotSuccess(slot: ProfileUsageSlot, usage: AccountUsage, pollingAllowed: boolean): void {
+        slot.usage = usage
+        slot.hasReading = true
+        slot.fetchedAt = this.now()
+        slot.lastError = undefined
+        slot.failures = 0
+        if (!pollingAllowed) slot.singleReadCompleted = true
+    }
+
+    private recordSlotAbsent(slot: ProfileUsageSlot, pollingAllowed: boolean): void {
+        slot.hasReading = true
+        slot.fetchedAt = this.now()
+        slot.lastError = undefined
+        slot.failures = 0
+        if (!pollingAllowed) slot.singleReadCompleted = true
+    }
+
+    private recordSlotFailure(slot: ProfileUsageSlot, message: string): void {
+        slot.lastError = message
+        slot.lastAttemptAt = this.now()
+        slot.failures += 1
+        slot.hasReading = true
+    }
+
+    /** One decision for both the poll cadence and the failure retry cadence. */
+    private scheduleAfterSlotRead(slot: ProfileUsageSlot, pollingAllowed: boolean): void {
+        if (!this.hasVisibleSubscriber(slot.profileKey)) return
+        if (slot.failures > 0) {
+            this.scheduleSlotRetry(slot)
+            return
+        }
+        if (pollingAllowed) this.scheduleSlotTimer(slot)
+    }
+
     private async fetchSlot(slot: ProfileUsageSlot): Promise<void> {
         if (slot.inFlight) return this.slots.get(slot.profileKey)?.inFlight
         const generation = slot.generation
@@ -475,38 +609,41 @@ export class WorkspaceAccountUsageService {
         const pollingAllowed = allowsAccountUsagePolling(handler)
         slot.pollingAllowed = pollingAllowed
         slot.activeHandler = handler
+        slot.lastAttemptAt = this.now()
 
         let run: Promise<void> | undefined
         run = (async () => {
             try {
+                if (slot.failures > 0) {
+                    this.coordinator.deleteByPrefix(`${slot.profileId}:`)
+                }
                 const usage = await this.coordinator.get(slot.profileKey, async () =>
                     decorateProviderAccountUsage(slot.target.profile, await loadAccountUsage()),
                 )
                 if (slot.generation !== generation || this.slots.get(slot.profileKey) !== slot) {
                     return
                 }
-                slot.usage = usage
-                slot.hasReading = true
-                slot.fetchedAt = this.now()
-                if (!pollingAllowed && usage !== undefined) {
-                    slot.singleReadCompleted = true
+                if (usage === undefined) {
+                    // Preserve an established reading when a subsequent read drops to undefined;
+                    // treat an initial undefined as legitimately absent (e.g. signed-out or unsupported mode).
+                    if (slot.usage !== undefined) {
+                        this.recordSlotFailure(slot, "Provider returned no usage reading")
+                    } else {
+                        this.recordSlotAbsent(slot, pollingAllowed)
+                    }
+                } else {
+                    this.recordSlotSuccess(slot, usage, pollingAllowed)
                 }
                 await this.fanOutSlotUsage(slot)
-                if (pollingAllowed && this.hasVisibleSubscriber(slot.profileKey)) {
-                    this.scheduleSlotTimer(slot)
-                }
+                this.scheduleAfterSlotRead(slot, pollingAllowed)
             } catch (error) {
                 if (slot.generation !== generation || this.slots.get(slot.profileKey) !== slot) {
                     return
                 }
-                slot.usage = undefined
-                slot.hasReading = true
-                slot.fetchedAt = this.now()
+                this.recordSlotFailure(slot, describeUsageFailure(error))
                 await this.fanOutSlotUsage(slot)
+                this.scheduleAfterSlotRead(slot, pollingAllowed)
                 Logger.warn(`[UsagePoll] Failed: ${error}`)
-                if (pollingAllowed && this.hasVisibleSubscriber(slot.profileKey)) {
-                    this.scheduleSlotTimer(slot)
-                }
             } finally {
                 if (slot.activeHandler === handler) {
                     handler.abort?.()
@@ -545,10 +682,11 @@ export class WorkspaceAccountUsageService {
     }
 
     private async fanOutSlotUsage(slot: ProfileUsageSlot): Promise<void> {
+        const snapshot = withSlotStatus(slot)
         const deliveries: Promise<void>[] = []
         for (const sub of this.subscribers.values()) {
             if (sub.profileKey !== slot.profileKey) continue
-            const pending = this.deliverToSubscriber(sub, slot.usage, slot.profileKey)
+            const pending = this.deliverToSubscriber(sub, snapshot, slot.profileKey)
             if (pending) deliveries.push(pending)
         }
         if (deliveries.length > 0) {

@@ -144,11 +144,14 @@ export const UsageBar = () => {
     const effectiveQuota = selectEffectiveUsageQuota(quotas)
     // The provider names its own window: a calendar week and a rolling seven
     // days are different things, so the bar no longer derives "7d" from a type.
-    const summary = effectiveQuota
+    const quotaSummary = effectiveQuota
         ? `${effectiveQuota.shortLabel ?? effectiveQuota.label}: ${usageRemainingPercent(effectiveQuota).toFixed(0)}%`
         : !usage.planType && usage.remainingBalance !== undefined
           ? formatCurrencyAmount(usage.remainingBalance, usage.currency)
           : undefined
+    // A failed read that has no numbers yet still has to say so: hiding the bar is
+    // what made a failed lookup look like the account surface had been removed.
+    const summary = quotaSummary ?? (usage.lastError ? t("chatRows.usage.queryFailed") : undefined)
     if (!summary) return null
 
     const refresh = async () => {

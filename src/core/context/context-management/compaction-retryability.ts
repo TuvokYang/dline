@@ -1,10 +1,40 @@
+import { UsageLimitError } from "@core/api/usage-limit"
+import { ClineError, ClineErrorType } from "@/services/error"
+
 const RETRYABLE_HTTP_STATUSES = new Set([408, 409, 425, 429])
+
+const NON_RETRYABLE_PROVIDER_CODES: ReadonlySet<string> = new Set([
+    "antigravity_usage_limit",
+    "antigravity_auth_required",
+    "antigravity_cli_missing",
+    "antigravity_version_too_old",
+    "antigravity_subagent_only",
+    "antigravity_keyring_locked",
+])
 
 /** Decide whether replaying the same immutable compaction Pass can recover from an error. */
 export function isRetryableCompactionError(error: unknown): boolean {
+    if (error instanceof UsageLimitError) return false
+    const code = extractErrorCode(error)
+    if (code !== undefined && NON_RETRYABLE_PROVIDER_CODES.has(code)) return false
+    const parsed = ClineError.transform(error)
+    if (
+        parsed.isErrorType(ClineErrorType.Balance) ||
+        parsed.isErrorType(ClineErrorType.SpendLimit) ||
+        parsed.isErrorType(ClineErrorType.QuotaExceeded)
+    ) {
+        return false
+    }
     const status = extractHttpStatus(error)
     if (status === undefined) return true
     return RETRYABLE_HTTP_STATUSES.has(status) || status >= 500
+}
+
+function extractErrorCode(error: unknown): string | undefined {
+    const record = asRecord(error)
+    const nested = asRecord(record?._error) ?? asRecord(record?.error)
+    const candidate = record?.code ?? nested?.code
+    return typeof candidate === "string" ? candidate.toLowerCase() : undefined
 }
 
 /** Identify a deterministic Provider rejection caused by invalid tool-use/result pairing. */

@@ -110,6 +110,13 @@ export interface ApiRequestOptions {
     readonly telemetryRequestId?: string
     /** Zero-based caller retry index; real sends are still counted independently by the Provider boundary. */
     readonly telemetryAttempt?: number
+    /**
+     * Request-scoped transport heartbeat injected by the stream idle watchdog.
+     * Adapters performing multi-step pre-output work (such as sequential context
+     * uploads) call this on each forward step so active progress resets the idle
+     * timer without emitting synthetic stream chunks.
+     */
+    readonly onStreamActivity?: () => void
 }
 
 export interface ApiHandlerModel {
@@ -266,4 +273,12 @@ export abstract class ApiHandler {
     getSelectedApiFormat?(): ApiFormat | undefined
     getDisabledServerTools?(): readonly ServerTool[] | undefined
     getImageGenerationSource?(): ImageGenerationSource | undefined
+    /**
+     * Adjust the stream idle timeout window for this Provider.
+     *
+     * Providers whose transport needs a larger silence window than the global
+     * default return their effective timeout in milliseconds without overriding
+     * larger user-configured values.
+     */
+    resolveStreamIdleTimeoutMs?(configuredTimeoutMs: number): number
 }

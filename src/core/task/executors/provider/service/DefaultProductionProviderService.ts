@@ -607,13 +607,25 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         quota: UsageLimitWaitState,
     ): Promise<ProviderRetryNoticeInput | undefined> {
         const provider: ProviderIdentity = { providerId: request.api.getProviderId?.(), modelId: request.api.getModel().id }
-        const quotaNotice = await this.usageLimitFailure(request, error, provider, quota)
-        if (quotaNotice) return quotaNotice
-        const rearm = planQuotaResetRetry(quota)
-        if (rearm) budget.attempts = 0
-        if (!isRetryableProviderError(error, provider)) return undefined
+        const quotaOutcome = await this.usageLimitFailure(request, error, provider, quota)
+        if (quotaOutcome.kind === "wait") return quotaOutcome.notice
+        if (quotaOutcome.kind === "stop") return undefined
+        // Retryability is decided before the grant is spent: a terminal failure must
+        // not consume the retry a later one is entitled to.
+        const retryable = quotaOutcome.kind === "past_reset" || isRetryableProviderError(error, provider)
+        if (!retryable) return undefined
+        const rearm = planQuotaResetRetry(quota, {
+            attempts: budget.attempts,
+            maxAttempts: this.retry.maxAttempts,
+        })
         if (!rearm && budget.attempts >= this.retry.maxAttempts) return undefined
-        budget.attempts++
+        if (rearm?.resetAttempts) {
+            budget.attempts = 1
+        } else if (rearm?.final) {
+            budget.attempts = this.retry.maxAttempts
+        } else {
+            budget.attempts++
+        }
         const delayMs = rearm ? rearm.delayMs : this.retry.delayMs(budget.attempts)
         Logger.warn(`[provider] stream failed after its first chunk; retry ${budget.attempts} in ${delayMs}ms`, error)
         return {
@@ -625,38 +637,57 @@ export class DefaultProductionProviderService implements ProductionProviderServi
     }
 
     /**
-     * The card of a quota this turn may wait out.
+     * Classify a recognized quota exhaustion for this turn.
      *
-     * A quota whose reset is beyond the hold horizon, or one that was already
-     * probed after its reset, takes the ordinary failure path instead.
+     * A holdable window before its reset returns `wait`; a window whose reset
+     * time has arrived returns `past_reset` so post-reset retries can run; an
+     * unholdable or check-exhausted quota returns `stop` instead of burning
+     * ordinary retries against an exhausted multi-day window.
      */
     private async usageLimitFailure(
         request: PreparedProviderRequest,
         failure: unknown,
         provider: ProviderIdentity,
         quota: UsageLimitWaitState,
-    ): Promise<ProviderRetryNoticeInput | undefined> {
+    ): Promise<
+        | { readonly kind: "none" }
+        | { readonly kind: "wait"; readonly notice: ProviderRetryNoticeInput }
+        | { readonly kind: "past_reset" }
+        | { readonly kind: "stop" }
+    > {
         const limit = await request.api.recognizeUsageLimit?.(failure)
-        if (!limit) return undefined
+        if (!limit) return { kind: "none" }
         const now = Date.now()
+        const hadPastReset = quota.pastReset
         const wait = advanceUsageLimitWait(limit, now, quota)
-        if (!wait) return undefined
+        if (!wait) {
+            const resetAtMs = limit.resetAt ? Date.parse(limit.resetAt) : Number.NaN
+            const reachedThisReset =
+                Number.isFinite(resetAtMs) &&
+                now >= resetAtMs &&
+                (quota.pastReset || hadPastReset) &&
+                quota.checks < MAX_USAGE_LIMIT_CHECKS
+            return reachedThisReset ? { kind: "past_reset" } : { kind: "stop" }
+        }
         const delayMs = Math.max(0, wait.nextCheckAtMs - now)
         Logger.warn(`[provider] quota ${limit.quotaType} is exhausted; recheck ${wait.check} in ${delayMs}ms`)
         return {
-            attempt: wait.check,
-            maxAttempts: MAX_USAGE_LIMIT_CHECKS,
-            delayMs,
-            errorMessage: describeProviderError(request, failure, provider),
-            usageLimit: {
-                quotaType: limit.quotaType,
-                label: limit.label,
-                ...(wait.resetAtMs !== undefined ? { resetAt: new Date(wait.resetAtMs).toISOString() } : {}),
-                ...(limit.windowSeconds !== undefined ? { windowSeconds: limit.windowSeconds } : {}),
-                nextCheckAt: new Date(wait.nextCheckAtMs).toISOString(),
-                check: wait.check,
-                maxChecks: MAX_USAGE_LIMIT_CHECKS,
-                failed: false,
+            kind: "wait",
+            notice: {
+                attempt: wait.check,
+                maxAttempts: MAX_USAGE_LIMIT_CHECKS,
+                delayMs,
+                errorMessage: describeProviderError(request, failure, provider),
+                usageLimit: {
+                    quotaType: limit.quotaType,
+                    label: limit.label,
+                    ...(wait.resetAtMs !== undefined ? { resetAt: new Date(wait.resetAtMs).toISOString() } : {}),
+                    ...(limit.windowSeconds !== undefined ? { windowSeconds: limit.windowSeconds } : {}),
+                    nextCheckAt: new Date(wait.nextCheckAtMs).toISOString(),
+                    check: wait.check,
+                    maxChecks: MAX_USAGE_LIMIT_CHECKS,
+                    failed: false,
+                },
             },
         }
     }
@@ -723,10 +754,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                 if (signal.aborted) return undefined
                 throw failure
             }
-            const quotaNotice = await this.usageLimitFailure(request, failure, provider, quota)
-            if (quotaNotice) {
-                yield { kind: "retry", notice: quotaNotice }
-                const waited = await this.retry.wait(quotaNotice.delayMs, signal)
+            const quotaOutcome = await this.usageLimitFailure(request, failure, provider, quota)
+            if (quotaOutcome.kind === "wait") {
+                yield { kind: "retry", notice: quotaOutcome.notice }
+                const waited = await this.retry.wait(quotaOutcome.notice.delayMs, signal)
                 if (waited === "cancelled" || signal.aborted) return undefined
                 if (waited === "handed_back") throw failure
                 if (turn.stale) {
@@ -735,11 +766,23 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                 }
                 continue
             }
-            const rearm = planQuotaResetRetry(quota)
-            if (rearm) budget.attempts = 0
-            if (!isRetryableProviderError(failure, provider)) throw failure
+            if (quotaOutcome.kind === "stop") throw failure
+            // Retryability is decided before the grant is spent: a terminal failure must
+            // not consume the retry a later one is entitled to.
+            const retryable = quotaOutcome.kind === "past_reset" || isRetryableProviderError(failure, provider)
+            if (!retryable) throw failure
+            const rearm = planQuotaResetRetry(quota, {
+                attempts: budget.attempts,
+                maxAttempts: this.retry.maxAttempts,
+            })
             if (!rearm && budget.attempts >= this.retry.maxAttempts) throw failure
-            budget.attempts++
+            if (rearm?.resetAttempts) {
+                budget.attempts = 1
+            } else if (rearm?.final) {
+                budget.attempts = this.retry.maxAttempts
+            } else {
+                budget.attempts++
+            }
             const retries = budget.attempts
             const delayMs = rearm ? rearm.delayMs : this.retry.delayMs(retries)
             Logger.warn(`[provider] request failed before its first chunk; retry ${retries} in ${delayMs}ms`, failure)

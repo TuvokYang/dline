@@ -100,4 +100,30 @@ describe("Antigravity quota warning in the ACP stream", () => {
         expect(failure).toBeUndefined()
         expect(texts.join("")).toContain("Individual quota reached")
     })
+
+    it("detects a confirmed quota warning on an intermediate upload batch and stops immediately", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "quota_warning"
+        vi.mocked(fetchAntigravityUsage).mockResolvedValue(usage(100))
+
+        const handler = new AntigravityHandler({ profile: buildProfile(), mode: "act", ulid: "quota-multibatch-test" })
+        const texts: string[] = []
+        let failure: unknown
+        try {
+            for await (const chunk of handler.createMessage("SYS", [{ role: "user", content: "X".repeat(220_000) }])) {
+                if (chunk.type === "text") texts.push(chunk.text)
+            }
+        } catch (error) {
+            failure = error
+        }
+
+        expect(texts).toEqual([])
+        expect(failure).toBeInstanceOf(Error)
+        expect(await handler.recognizeUsageLimit(failure)).toMatchObject({
+            quotaType: "5hour",
+            label: "5h",
+            windowSeconds: 18_000,
+        })
+        expect(vi.mocked(fetchAntigravityUsage)).toHaveBeenCalledTimes(1)
+    })
 })

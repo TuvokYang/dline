@@ -159,4 +159,43 @@ describe("Provider usage summary and Codex plan presentation", () => {
 
         expect(screen.getByText("opencode-go")).toBeVisible()
     })
+
+    it("shows failure status and detail in chat bar and settings when initial usage query fails", () => {
+        renderUsageSurfaces({
+            profileId: "profile-usage",
+            providerId: "antigravity",
+            currency: "",
+            isAvailable: false,
+            lastError: "Antigravity usage query timed out after 15s.",
+            lastAttemptAt: "2026-12-07T15:00:00.000Z",
+        })
+
+        expect(screen.getByRole("button", { name: "Provider usage" })).toHaveTextContent("Usage lookup failed")
+        const settingsTrigger = screen.getByRole("button", { name: /Usage Usage lookup failed; retrying/i })
+        expect(settingsTrigger).not.toBeDisabled()
+        expect(screen.getByText("Antigravity usage query timed out after 15s.")).toBeVisible()
+
+        fireEvent.click(settingsTrigger)
+        expect(screen.getByText("Antigravity usage query timed out after 15s.")).toBeVisible()
+    })
+
+    it("keeps preserved quota and retrievedAt while displaying refresh failure detail", () => {
+        renderUsageSurfaces({
+            profileId: "profile-usage",
+            providerId: "antigravity",
+            currency: "",
+            isAvailable: true,
+            retrievedAt: new Date(Date.now() - 120_000).toISOString(),
+            quotas: [{ type: "5hour", label: "Antigravity 5h", shortLabel: "5h", used: 25, limit: 100 }],
+            lastError: "Antigravity usage query timed out after 15s.",
+            lastAttemptAt: new Date().toISOString(),
+        })
+
+        expect(screen.getByRole("button", { name: "Provider usage" })).toHaveTextContent("5h: 75%")
+        expect(screen.getByText(/2m ago/i)).toBeVisible()
+
+        fireEvent.click(screen.getByRole("button", { name: "Usage Antigravity 5h 75%" }))
+        expect(screen.getByText("Antigravity usage query timed out after 15s.")).toBeVisible()
+        expect(screen.getByText(/2m ago/i)).toBeVisible()
+    })
 })

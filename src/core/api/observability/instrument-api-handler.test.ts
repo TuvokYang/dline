@@ -102,4 +102,67 @@ describe("instrumentApiHandler stream liveness", () => {
             vi.useRealTimers()
         }
     })
+
+    it("honors a provider's resolveStreamIdleTimeoutMs window over the default 120s timeout", async () => {
+        vi.useFakeTimers()
+        try {
+            const { handler, abort } = stalledHandler()
+            handler.resolveStreamIdleTimeoutMs = (configuredMs) => Math.max(configuredMs, 300_000)
+            const instrumented = instrumentApiHandler(handler, contextWith(120))
+            const outcome = instrumented
+                .createMessage("system", [])
+                .next()
+                .then(
+                    () => undefined,
+                    (error: unknown) => error,
+                )
+
+            await vi.advanceTimersByTimeAsync(299_999)
+            expect(abort.mock.calls).to.have.length(0)
+            await vi.advanceTimersByTimeAsync(1)
+
+            expect(await outcome).to.be.instanceOf(StreamIdleTimeoutError)
+            expect(abort.mock.calls).to.have.length(1)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("resets the idle window when onStreamActivity signals transport progress without emitting chunks", async () => {
+        vi.useFakeTimers()
+        try {
+            const abort = vi.fn()
+            const handler = {
+                createMessage: (
+                    _sys: string,
+                    _msgs: unknown[],
+                    _tools?: unknown[],
+                    options?: { onStreamActivity?: () => void },
+                ) => ({
+                    [Symbol.asyncIterator]: async function* () {
+                        await new Promise((resolve) => setTimeout(resolve, 700))
+                        options?.onStreamActivity?.()
+                        await new Promise((resolve) => setTimeout(resolve, 700))
+                        options?.onStreamActivity?.()
+                        await new Promise((resolve) => setTimeout(resolve, 700))
+                        yield { type: "text", text: "after multi-batch upload" }
+                    },
+                }),
+                abort,
+            } as unknown as ApiHandler
+            const instrumented = instrumentApiHandler(handler, contextWith(1))
+            const chunks: unknown[] = []
+            const drained = (async () => {
+                for await (const chunk of instrumented.createMessage("system", [])) chunks.push(chunk)
+            })()
+
+            await vi.advanceTimersByTimeAsync(2_200)
+            await drained
+
+            expect(chunks).to.deep.equal([{ type: "text", text: "after multi-batch upload" }])
+            expect(abort.mock.calls).to.have.length(0)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
 })

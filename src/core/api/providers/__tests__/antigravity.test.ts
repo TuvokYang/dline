@@ -837,4 +837,96 @@ describe("AntigravityHandler (Mode A)", () => {
         expect(typeof fallbackUsage?.totalCost).toBe("number")
         expect(Number(fallbackUsage?.totalCost)).toBeGreaterThan(0)
     })
+
+    it("enforces a 300s stream idle timeout floor and reports transport activity across multi-batch uploads", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+
+        const handler = new AntigravityHandler({
+            profile: buildProfile({ modelId: "gemini-4-neon" }),
+            mode: "act",
+            ulid: "task-timeout-and-heartbeat",
+        })
+        expect(handler.resolveStreamIdleTimeoutMs(120_000)).toBe(300_000)
+        expect(handler.resolveStreamIdleTimeoutMs(600_000)).toBe(600_000)
+
+        let activitySignals = 0
+        const bigText = "X".repeat(220_000)
+        const chunks = await collectChunks(
+            handler.createMessage("SYS_HEARTBEAT", [{ role: "user", content: bigText }], undefined, {
+                taskNamespace: "task-timeout-and-heartbeat",
+                telemetryRole: "task",
+                onStreamActivity: () => {
+                    activitySignals += 1
+                },
+            }),
+        )
+        const replyText = chunks
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(replyText).toContain("turn=3")
+        expect(activitySignals).toBeGreaterThan(0)
+    })
+
+    it("reuses the live task ACP session for matching-prefix compaction and closes it afterward", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_ECHO_CLOSED = "1"
+
+        const taskNamespace = "task-compaction-reuse"
+        const profile = buildProfile({ modelId: "gemini-4-neon" })
+        const systemPrompt = "SYS_COMPACTION_REUSE"
+        const turn1Messages = [{ role: "user" as const, content: "First task request" }]
+
+        const handler1 = new AntigravityHandler({ profile, mode: "act", ulid: taskNamespace })
+        const turn1Text = (
+            await collectChunks(
+                handler1.createMessage(systemPrompt, turn1Messages, undefined, { taskNamespace, telemetryRole: "task" }),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(turn1Text).toContain("turn=1")
+
+        // Compaction extending the exact task prefix rides the existing task ACP session as turn=2.
+        const compactionHandler = new AntigravityHandler({ profile, mode: "act", ulid: taskNamespace })
+        const compactionText = (
+            await collectChunks(
+                compactionHandler.createMessage(
+                    systemPrompt,
+                    [
+                        ...turn1Messages,
+                        { role: "assistant", content: turn1Text },
+                        { role: "user", content: "Summarize the conversation so far." },
+                    ],
+                    undefined,
+                    { taskNamespace, telemetryRole: "compaction", retryOwner: "compaction" },
+                ),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(compactionText).toContain("turn=2")
+        expect(compactionText).toContain("Summarize the conversation so far.")
+        expect(compactionText).not.toContain("First task request")
+
+        // After compaction rides the task session, the next task turn starts cleanly on a new session.
+        const handler2 = new AntigravityHandler({ profile, mode: "act", ulid: taskNamespace })
+        const nextTaskText = (
+            await collectChunks(
+                handler2.createMessage(systemPrompt, [{ role: "user", content: "Post-compaction summary" }], undefined, {
+                    taskNamespace,
+                    telemetryRole: "task",
+                }),
+            )
+        )
+            .filter((c) => c.type === "text")
+            .map((c) => String(c.text))
+            .join("")
+        expect(nextTaskText).toContain("turn=1")
+        expect(nextTaskText).toContain("[closed=1]")
+    })
 })
