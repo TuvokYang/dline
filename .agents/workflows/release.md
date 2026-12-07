@@ -5,17 +5,16 @@ description: Use when a verified dev candidate is ready for production promotion
 
 # Production Release
 
-Squash a verified release candidate from `dev` into one `main` commit, back-merge it into `dev`, create the production tag, and observe the actual validation/publication chain. `main` keeps one commit per release, not the `dev` history. Version selection and writing the bilingual release files belong to `dev-version-bump`; this workflow verifies those prepared files, not a second copy of their writing procedure.
+Squash a verified `dev` candidate onto `main`, finalize the production version, bilingual changelogs, and bilingual What's New on `main` relative to the preceding production release, commit `release: X.Y.Z`, back-merge into `dev`, create the production tag, and observe the validation/publication chain. `main` keeps one commit per release, not the `dev` history. Do not bump the production version or freeze production release notes on `dev` beforehand; finalizing release files on `main` after the squash prevents conflicts with `dev`'s rolling `Unreleased` and odd-minor pre-release line.
 
-Follow `repository-and-release`. Discover repository identity, remote URLs and writable destinations from the current checkout.
+Follow `repository-and-release`, and follow the shared release-file formatting and consistency rules in `dev-version-bump` when writing the production files on `main`. Discover repository identity, remote URLs and writable destinations from the current checkout.
 
 ## Preconditions
 
-- `dev-version-bump` preparation was completed on `dev`, either directly or through an ordinary PR from an independent source branch.
 - The integrated `dev` commit is unambiguous and the working tree used for verification is clean.
-- `package.json`, `package-lock.json`, the single current changelog section in `CHANGELOG.md` and `docs/changelog/CHANGELOG_en.md`, `docs/whats-new/WHATS_NEW.md`, and `docs/whats-new/WHATS_NEW_en.md` describe the same target version.
+- `dev` remains on its development state (`## [Unreleased]` or its odd-minor pre-release line); production even-minor version bumps are not pre-committed on `dev`.
+- The target production version `X.Y.Z` has an even minor, follows the non-decreasing version policy in `repository-and-release`, and has no existing local or remote `vX.Y.Z` tag.
 - No unresolved release blocker or unrelated work is being included.
-- The release version has an even minor, as the version bump rules in repository-and-release require; stop and prepare a new version with dev-version-bump when it is odd.
 - The user has not yet implicitly authorized any commit, push, merge, tag, Release edit, or Marketplace publication.
 
 ## 1. Discover repository state
@@ -49,19 +48,23 @@ git merge-base --is-ancestor refs/remotes/<remote>/main refs/remotes/<remote>/de
 
 A failure means the previous release's back-merge is missing. Stop and complete that back-merge on `dev` first; squashing on top of it would reapply already-released changes.
 
-## 2. Verify the release contract on dev
+## 2. Establish the production baseline and target version
+
+Resolve the preceding production release tag `<previous-release-tag>` (matching `vX.Y.Z`) in verified `main` history (`refs/remotes/<remote>/main`). Never use a `dev-vX.Y.Z` tag as the production baseline.
 
 Confirm:
 
-- the target version matches `X.Y.Z`;
-- both current changelog bodies contain the single `## [X.Y.Z]` section (one frozen version, no `Unreleased` beside it and no concatenated history) with equivalent factual change records;
-- both What's New editions start with a `## X.Y.Z` section that stands alone for this release and has the same number of items, as dev-version-bump requires; the What's New Vitest file passes on the candidate;
-- `package.json` and `package-lock.json` use `X.Y.Z`;
-- the release candidate is not marked as preview;
+- the target version `X.Y.Z` has an even minor (`scripts/release-version-policy.mjs`) and does not decrease the minor relative to `<previous-release-tag>`;
 - no production `vX.Y.Z` tag already exists locally or remotely;
-- any development release tag such as `dev-vX.Y.Z` belongs to the `dev` pre-release chain (the `Publish Pre-release` workflow) and is never a production baseline.
+- `package.json` on the candidate is not marked as preview;
+- the net change range to document on `main` is strictly `<previous-release-tag>..<verified-dev-sha>` (equivalently `refs/remotes/<remote>/main..<verified-dev-sha>`), verified with:
 
-Do not repair a version mismatch directly on `main`. Fix it on `dev` directly, or use an independent release-preparation branch and merge it into `dev` first.
+```text
+git --no-pager log --oneline <previous-release-tag>..<verified-dev-sha>
+git --no-pager diff --stat <previous-release-tag>..<verified-dev-sha>
+```
+
+Inspect the current `CHANGELOG.md`, `docs/changelog/CHANGELOG_en.md`, `docs/changelog/history.zh-CN.md`, `docs/changelog/history.en.md`, `docs/whats-new/WHATS_NEW.md`, and `docs/whats-new/WHATS_NEW_en.md` on both `refs/remotes/<remote>/main` and `<verified-dev-sha>` so you know whether `<previous-release-tag>` still needs to be archived into history and what exact user-visible delta enters `X.Y.Z`.
 
 ## 3. Complete the integrated dev gate
 
@@ -88,31 +91,52 @@ Equivalent successful CI evidence from the exact `dev` commit may satisfy a chec
 Show the user:
 
 - `<repository>` and the resolved destination URL;
-- verified `dev` SHA and current remote `main` SHA;
-- the squash method and the release commit message `release: X.Y.Z`, whose body summarizes the release from the bilingual changelog;
+- verified `dev` SHA, current remote `main` SHA, preceding production tag `<previous-release-tag>`, and target production version `X.Y.Z`;
+- the squash method (`git merge --squash <verified-dev-sha>` onto `main`), followed by finalizing `package.json`, `package-lock.json`, bilingual `CHANGELOG` (`## [X.Y.Z]`), history archive (if `<previous-release-tag>` is not yet archived), and bilingual `WHATS_NEW` (`## X.Y.Z`) on `main` strictly relative to `<previous-release-tag>`;
+- the release commit message `release: X.Y.Z`, whose body summarizes the release from the bilingual changelog;
 - `git diff --stat refs/remotes/<remote>/main <verified-dev-sha>`, the change set entering `main`;
-- the back-merge that will follow on `dev`;
+- the `ours` back-merge that will follow on `dev` (preserving `dev`'s own version and `Unreleased` changelog without conflict);
 - verification evidence;
 - recovery approach if the destination changes before the write.
 
-Confirm explicit authorization for the `main` squash/commit, `main` push, `dev` back-merge, and `dev` push as distinct operations. Approval for one does not cover the others; a user instruction can explicitly authorize several, and an already granted scope need not be asked again. This workflow grants none. If a hosting platform represents promotion as a PR, use its squash-merge mode with head `dev` and base `main`; this is a release promotion, not an ordinary feature PR, and the back-merge below is still required.
+Confirm explicit authorization for the `main` squash/commit, `main` push, `dev` back-merge, and `dev` push as distinct operations. Approval for one does not cover the others; a user instruction can explicitly authorize several, and an already granted scope need not be asked again. This workflow grants none. If a hosting platform represents promotion as a PR, ensure the production release metadata is finalized on the squashed `main` candidate rather than pre-bumping production files on `dev`, and complete the `ours` back-merge into `dev` afterward.
 
-## 5. Squash, back-merge, and re-verify
+## 5. Squash onto main, finalize release files, back-merge, and re-verify
 
-Perform only the approved operations in the examples below, stopping before any write not covered by the user's authorization. Preview each push as `repository-and-release` requires. Do not merge a feature or bugfix branch directly to `main`, and never fast-forward or `--no-ff` merge `dev` into `main`.
+Perform only the approved operations in the steps below, stopping before any write not covered by the user's authorization. Preview each push as `repository-and-release` requires. Do not merge a feature or bugfix branch directly to `main`, and never fast-forward or `--no-ff` merge `dev` into `main`.
 
 On a checkout of `main` that matches `refs/remotes/<remote>/main`:
 
+1. Archive the preceding production release version `<previous-version>` into `docs/changelog/history.zh-CN.md` and `docs/changelog/history.en.md` if `main`'s pre-squash current changelog holds `## [<previous-version>]` and it is not already recorded in history (`npm run changelog:append -- --version <previous-version> --dry-run`, then without `--dry-run`; never archive `Unreleased` or unshipped dev pre-releases).
+2. Squash the verified `dev` commit onto `main` without committing yet:
+
 ```text
 git merge --squash <verified-dev-sha>
+```
+
+3. Finalize the six production release facts on `main` (following the formatting, curation, and budget rules in `dev-version-bump` and `repository-and-release`), strictly relative to `<previous-release-tag>`:
+   - `CHANGELOG.md` and `docs/changelog/CHANGELOG_en.md`: single frozen `## [X.Y.Z]` section listing only the final net changes in `<previous-release-tag>..<verified-dev-sha>` (verified against code at both refs; no `Unreleased` section beside it, no repeated entries already shipped in `<previous-release-tag>`, and no rollout-gated features). Keep any newly archived `<previous-version>` entry intact in `docs/changelog/history.zh-CN.md` and `docs/changelog/history.en.md`.
+   - `docs/whats-new/WHATS_NEW.md` and `docs/whats-new/WHATS_NEW_en.md`: standalone top `## X.Y.Z` section curated from `## [X.Y.Z]` (at most five entries, <= 128 characters each, matching bilingual order and item count, never reusing the preceding release's highlights).
+   - `package.json` and `package-lock.json`: synchronize version to `X.Y.Z` (even minor, non-preview) without changing dependency ranges.
+4. Verify product-code tree equality and release-metadata consistency on `main` before committing:
+
+```text
+git diff --quiet <verified-dev-sha> -- . ':!package.json' ':!package-lock.json' ':!CHANGELOG.md' ':!docs/changelog/CHANGELOG_en.md' ':!docs/changelog/history.zh-CN.md' ':!docs/changelog/history.en.md' ':!docs/whats-new/WHATS_NEW.md' ':!docs/whats-new/WHATS_NEW_en.md'
+npm run changelog:check
+npm --prefix webview-ui test -- src/__tests__/vite-whats-new.test.ts
+npm run check-types
+```
+
+`git diff --quiet` over all non-release-metadata files must succeed: no unverified product code, test, or workflow change may differ from `<verified-dev-sha>`. Any difference outside those eight release-metadata files blocks commit and push.
+5. Stage the squashed tree and finalized release files, commit `release: X.Y.Z`, and push `main` once authorized:
+
+```text
+git add -A
 git commit -m "release: X.Y.Z" -m "<summary from the changelog>"
-git diff --quiet <verified-dev-sha> HEAD
 git push <remote> HEAD:refs/heads/main
 ```
 
-`git diff --quiet` must succeed: the squash commit's tree has to equal the verified `dev` tree. Any difference blocks the push, because the tested artifact would no longer describe what `main` ships.
-
-Then back-merge on `dev` so the squash commit becomes an ancestor of `dev` without changing `dev` content:
+Then back-merge on `dev` so the `main` squash commit becomes an ancestor of `dev` without overwriting `dev`'s own rolling version or `Unreleased` changelog:
 
 ```text
 git switch dev
@@ -131,11 +155,13 @@ git rev-parse refs/remotes/<remote>/main
 git merge-base --is-ancestor refs/remotes/<remote>/main refs/remotes/<remote>/dev
 ```
 
-- the final `main` SHA is the squash commit and its parent is the previous `main` head;
-- the squash commit's tree equals the verified `dev` tree;
-- `main` is an ancestor of `dev`, so the back-merge landed;
-- version, changelog, and What's New files are unchanged;
+- the final `main` SHA is the `release: X.Y.Z` squash commit and its parent is the previous `main` head;
+- every non-release-metadata file on `main` equals `<verified-dev-sha>`;
+- `package.json`, `package-lock.json`, bilingual `CHANGELOG` (`## [X.Y.Z]`), and bilingual `WHATS_NEW` (`## X.Y.Z`) on `main` agree on `X.Y.Z` and pass `changelog:check` and `vite-whats-new.test.ts`;
+- `main` is an ancestor of `dev`, so the `ours` back-merge landed without disturbing `dev`'s version files;
 - the production tag does not yet exist.
+
+After actual production publication of `vX.Y.Z` is verified in step 7, follow-up maintenance on `dev` may archive `X.Y.Z` into `docs/changelog/history.*.md` (if needed) and trim already-shipped entries from `dev`'s `## [Unreleased]` while retaining newer `dev` changes.
 
 If remote `main` or `dev` moved unexpectedly, stop instead of overwriting it.
 

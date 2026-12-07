@@ -7,7 +7,7 @@ description: Use when a production defect needs an urgent patch and the fix must
 
 Ship an urgent patch through the same protected branch and release path as ordinary development.
 
-Follow `repository-and-release`. This workflow owns the production-symptom and releasable-dev decision; use `dev-version-bump` for version files in step 3 and `release` for production promotion in step 4.
+Follow `repository-and-release`. This workflow owns the production-symptom and releasable-dev decision; use `release` in step 3 to squash verified `dev` onto `main`, finalize the production patch version and bilingual release files on `main` relative to the preceding production release, and complete promotion.
 
 ## Default path
 
@@ -16,7 +16,8 @@ fix directly on dev, or use an independent bugfix branch
   -> focused verification
   -> if using a PR: independent source branch -> dev
   -> complete integrated dev gate
-  -> squash promotion to main and back-merge into dev
+  -> squash dev onto main, then update patch version/changelog/What's New on main and commit
+  -> back-merge main into dev with -s ours
   -> vX.Y.Z on the verified main squash commit
 ```
 
@@ -40,17 +41,20 @@ Validate the original production symptom and add regression coverage when the be
 
 Commit, push, and PR creation are separate operations. The ordinary hotfix PR base is `dev`, not `main`.
 
-## 3. Prepare the patch version
+## 3. Complete the dev gate, promote, and finalize patch release files on main
 
-Load `dev-version-bump` on `dev` or an independent release-preparation branch. It owns the package/lockfile, paired changelogs, cumulative scope and bilingual What's New edits; do not duplicate that writing procedure here. A normal production hotfix targets the next patch of the current even production minor, subject to the non-decreasing version policy and the releasable-dev decision above.
+Do not bump the production patch version or freeze production changelog/What's New on `dev`; keep `dev` on `## [Unreleased]` (or its odd-minor line) so it does not conflict with `dev` versions.
 
-Ensure both the fix and version preparation are integrated into `dev`, directly or through independent PRs, then run the complete integrated gate on the exact resulting commit.
+Ensure the fix is integrated into `dev` (directly or through an independent PR) and passes the complete integrated `dev` gate on the exact candidate commit.
 
-## 4. Promote and release
+Only after the `dev` gate passes, load `release` to:
 
-Only after the `dev` gate passes, load `release` to squash `dev` into one `main` commit, back-merge it into `dev`, re-verify the final `main` commit, and create the production `vX.Y.Z` tag.
+1. squash the verified `dev` commit onto `main`;
+2. finalize the patch version (`X.Y.(Z+1)` — the next patch of the current even production minor), bilingual `CHANGELOG` (`## [X.Y.(Z+1)]`), and bilingual `WHATS_NEW` (`## X.Y.(Z+1)`) **on `main`** strictly relative to the preceding production release `vX.Y.Z`;
+3. verify non-release-metadata tree equality against `<verified-dev-sha>`, `changelog:check`, `vite-whats-new.test.ts`, and `check-types`, then commit `release: X.Y.(Z+1)` and push `main`;
+4. back-merge `main` into `dev` with `-s ours` so `dev` keeps its own rolling state untouched, and create/push the production `vX.Y.(Z+1)` tag at the verified `main` head.
 
-Follow the automatic validation, functional-test, GitHub Release and enabled-registry stages in `release`. Open VSX is currently enabled by default; Marketplace is not an automatic guaranteed target. Do not rebuild or manually replace the release VSIX, or invoke the separate manual override as a normal hotfix step.
+Follow the automatic validation, functional-test, GitHub Release and enabled-registry stages in `release`. Do not rebuild or manually replace the release VSIX, or invoke the separate manual override as a normal hotfix step.
 
 ## 5. When dev contains changes that cannot ship
 
