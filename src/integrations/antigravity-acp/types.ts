@@ -19,6 +19,8 @@ export interface AntigravityAcpLaunchConfig {
     readonly binaryPath?: string
     readonly mode: AntigravityAcpMode
     readonly cwd: string
+    /** Owning VS Code workspace root used to scope persisted PID cleanup. */
+    readonly workspacePath?: string
     readonly additionalDirectories?: readonly string[]
     readonly agentName?: string
     readonly enableSandbox?: boolean

@@ -1,3 +1,18 @@
+export {
+    type AcpProcessActivityState,
+    AcpProcessRegistry,
+    type AcpWorkspaceMaintenanceHandle,
+    type CleanupIdleAcpProcessesOptions,
+    type CleanupIdleAcpProcessesResult,
+    cleanupIdleWorkspaceAcpProcesses,
+    DEFAULT_ACP_IDLE_CLEANUP_MS,
+    disposeAllWorkspaceAcpProcesses,
+    getDefaultAcpProcessRegistryDir,
+    type PersistedAcpProcessRecord,
+    startWorkspaceAcpProcessMaintenance,
+    WorkspaceAcpProcessManager,
+    workspaceAcpProcessManager,
+} from "../acp"
 export { AntigravityAcpAuthManager, type AntigravityAuthHostAdapter, antigravityAcpAuthManager } from "./auth"
 export {
     type BinarySearchOptions,
@@ -5,12 +20,15 @@ export {
     compareSemver,
     expandHomePath,
     getAntigravityBinarySearchDirectories,
+    isProcessAlive,
     MIN_ANTIGRAVITY_CLI_VERSION,
+    matchesExpectedAcpProcess,
     parseCliVersion,
     probeAntigravityBinary,
     resolveAntigravityBinary,
     spawnAntigravityProcess,
     terminateProcessTree,
+    terminateProcessTreeByPid,
     validateBinaryPath,
 } from "./binary"
 export {
@@ -26,6 +44,7 @@ export {
 export {
     type AntigravityAcpLease,
     AntigravityAcpProcessPool,
+    type AntigravityAcpProcessPoolOptions,
     antigravityAcpProcessPool,
     disposeAllAntigravityAcpProcesses,
     evictAntigravityAcpProcessesUnder,

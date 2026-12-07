@@ -375,8 +375,23 @@ export class AntigravityAcpClient {
         })
     }
 
+    get pid(): number | undefined {
+        return this.child.pid
+    }
+
     isAlive(): boolean {
         return !this.disposed && this.child.exitCode === null && !this.child.killed && !this.connection.signal.aborted
+    }
+
+    onExit(listener: () => void): () => void {
+        if (this.child.exitCode !== null) {
+            listener()
+            return () => undefined
+        }
+        this.child.once("exit", listener)
+        return () => {
+            this.child.off("exit", listener)
+        }
     }
 
     getSanitizedStderr(): string {

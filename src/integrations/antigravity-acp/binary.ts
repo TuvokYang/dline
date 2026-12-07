@@ -2,7 +2,10 @@ import { type ChildProcess, type SpawnOptionsWithoutStdio, spawn } from "node:ch
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { isProcessAlive, matchesExpectedProcess, terminateProcessTree, terminateProcessTreeByPid } from "../acp/process-utils"
 import type { AntigravityAcpLaunchConfig, AntigravityBinaryProbeResult } from "./types"
+
+export { isProcessAlive, terminateProcessTree, terminateProcessTreeByPid }
 
 /** Minimum CLI release with the session/request_permission deduplication fix. */
 export const MIN_ANTIGRAVITY_CLI_VERSION = "1.5.5"
@@ -425,64 +428,7 @@ export async function probeAntigravityBinary(customPath?: string, timeoutMs = 50
     })
 }
 
-/** Terminate a spawned ACP process and any descendant processes without external dependencies. */
-export async function terminateProcessTree(child: ChildProcess | undefined): Promise<void> {
-    if (!child || child.exitCode !== null || child.killed) {
-        return
-    }
-    const pid = child.pid
-    if (!pid) {
-        return
-    }
-
-    if (process.platform === "win32") {
-        await new Promise<void>((resolve) => {
-            try {
-                const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-                    windowsHide: true,
-                    stdio: "ignore",
-                })
-                killer.on("error", () => resolve())
-                killer.on("close", () => resolve())
-            } catch {
-                try {
-                    child.kill()
-                } catch {
-                    // Already terminated.
-                }
-                resolve()
-            }
-        })
-        return
-    }
-
-    try {
-        child.kill("SIGTERM")
-    } catch {
-        return
-    }
-
-    await new Promise<void>((resolve) => {
-        if (child.exitCode !== null) {
-            resolve()
-            return
-        }
-        const onExit = () => {
-            clearTimeout(forceTimer)
-            resolve()
-        }
-        const forceTimer = setTimeout(() => {
-            child.off("exit", onExit)
-            if (child.exitCode === null) {
-                try {
-                    child.kill("SIGKILL")
-                } catch {
-                    // Ignore already exited process.
-                }
-            }
-            resolve()
-        }, 500)
-        forceTimer.unref?.()
-        child.once("exit", onExit)
-    })
+/** Verify that a live persisted PID still corresponds to the expected Antigravity ACP binary. */
+export async function matchesExpectedAcpProcess(pid: number, binaryPath: string): Promise<boolean> {
+    return await matchesExpectedProcess(pid, binaryPath, "acp")
 }
