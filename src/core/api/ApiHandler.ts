@@ -25,6 +25,7 @@ import { selectPrices } from "./billing/selection"
 import type { BillingResult, BillingTokens } from "./billing/types"
 import { validateInstant, validateModelPricing, validateTokens } from "./billing/validation"
 import type { ApiStream, ApiStreamUsageChunk } from "./transform/stream"
+import type { UsageLimitExhaustion } from "./usage-limit"
 
 const TOKENS_PER_PRICE_UNIT = 1_000_000
 
@@ -238,6 +239,16 @@ export abstract class ApiHandler {
     getDocumentInputLimits?(): DocumentInputLimits | undefined
     getApiStreamUsage?(): Promise<ApiStreamUsageChunk | undefined>
     getAccountUsage?(): Promise<AccountUsage | undefined>
+    /**
+     * Recognize an exhausted account quota in a Provider failure.
+     *
+     * A limit means a quota window is used up, not that the transport,
+     * credentials or request is wrong. Providers that expose quota windows
+     * implement this so the quota path never shares the generic rate-limit or
+     * billing classification. May read account usage to verify the window, the
+     * exhaustion and its reset.
+     */
+    recognizeUsageLimit?(_error: unknown): Promise<UsageLimitExhaustion | undefined>
     declare readonly supportsAccountUsagePolling?: boolean
     consumeAccountUsageResetCredit?(creditId: string): Promise<AccountUsageResetResult>
     /**

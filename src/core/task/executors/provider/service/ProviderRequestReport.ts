@@ -28,6 +28,22 @@ export interface ProviderRequestReportPort {
  */
 export type ProviderRequestOutcome = "completed" | "cancelled" | "failed" | "generation_loop"
 
+/** The exhausted quota a retry card shows while it waits for the window to reset. */
+export interface ProviderUsageLimitNotice {
+    readonly quotaType: string
+    readonly label: string
+    /** ISO 8601 reset of the exhausted window. */
+    readonly resetAt?: string
+    readonly windowSeconds?: number
+    /** ISO 8601 moment the request probes the account again. */
+    readonly nextCheckAt: string
+    /** One-based recheck count within the hold. */
+    readonly check: number
+    readonly maxChecks: number
+    /** The hold already stopped; the card no longer counts down. */
+    readonly failed: boolean
+}
+
 /** One automatic replay of a request that failed before its first chunk. */
 export interface ProviderRetryNotice {
     /** One-based retry attempt within the request's retry budget. */
@@ -37,6 +53,8 @@ export interface ProviderRetryNotice {
     readonly delayMs: number
     /** Serialized provider error, for display only; it never enters the conversation. */
     readonly errorMessage: string
+    /** Present when this retry waits for an exhausted quota window instead of backing off. */
+    readonly usageLimit?: ProviderUsageLimitNotice
 }
 
 /**

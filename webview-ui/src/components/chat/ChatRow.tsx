@@ -88,6 +88,7 @@ import SearchResultsDisplay from "./SearchResultsDisplay"
 import SubagentStatusRow from "./SubagentStatusRow"
 import { SummaryScrollContainer } from "./SummaryScrollContainer"
 import { ThinkingRow } from "./ThinkingRow"
+import { parseUsageLimitPayload, UsageLimitCard } from "./UsageLimitCard"
 import UserMessage from "./UserMessage"
 import WebFetchRow from "./WebFetchRow"
 import WebSearchRow from "./WebSearchRow"
@@ -1401,13 +1402,16 @@ export const ChatRowContent = memo(
                                 </div>
                             </div>
                         )
-                    case "error_retry":
+                    case "error_retry": {
+                        const usageLimit = parseUsageLimitPayload(message.text)
+                        if (usageLimit) return <UsageLimitCard payload={usageLimit} />
                         try {
                             return <AutoRetryErrorBox info={JSON.parse(message.text || "{}")} startedAt={message.ts} />
                         } catch (_e) {
                             // Fallback if JSON parsing fails
                             return <ApiFailureContent error={message.text} testId="error-retry-box" />
                         }
+                    }
                     case "hook_status":
                         return <HookMessage CommandOutput={CommandOutputContent} message={message} />
                     case "hook_output_stream":

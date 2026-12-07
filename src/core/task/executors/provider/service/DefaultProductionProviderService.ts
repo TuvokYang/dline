@@ -7,6 +7,12 @@ import { createIdentityFactory, type IdentityFactory } from "@core/api/transform
 import type { ApiStreamChunk, ApiStreamToolCallsChunk } from "@core/api/transform/stream"
 import { createStreamNormalizer, normalizeApiStream } from "@core/api/transform/stream-identity-normalizer"
 import { createZaiToolMarkup, type ZaiToolMarkupOptions } from "@core/api/transform/zai-format"
+import {
+    advanceUsageLimitWait,
+    MAX_USAGE_LIMIT_CHECKS,
+    planQuotaResetRetry,
+    type UsageLimitWaitState,
+} from "@core/api/usage-limit"
 import { parseAssistantMessage, type ToolUse } from "@core/assistant-message"
 import { isDeterministicToolPairingError } from "@core/context/context-management/compaction-retryability"
 import { checkContextWindowExceededError } from "@core/context/context-management/context-error-handling"
@@ -115,6 +121,9 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         // A manual Retry owns this request, so its failure returns to the user
         // rather than opening a second automatic sequence.
         const retryBudget: RetryBudget = { attempts: this.retry.claimManualTakeover?.() ? this.retry.maxAttempts : 0 }
+        // Quota rechecks are their own budget: waiting for a window to reset must
+        // not spend the attempts that cover ordinary transient failures.
+        const quotaWait: UsageLimitWaitState = { checks: 0, pastReset: false, resetRearmed: false, finalRearmed: false }
         // Prepared once: every retry below replays exactly this request, so a
         // prompt refresh or a newer journal entry cannot change a turn in flight.
         // Only a replaced handler prepares it again, for the same turn.
@@ -188,7 +197,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             turn.carriedServerToolTraceIds =
                 (await serverTools?.resumeDeferred?.(deferredHostedResumeRequest(turn.request))) ?? new Map()
             for (;;) {
-                const stream = yield* this.openStream(turn, input.signal, retryBudget, clock)
+                const stream = yield* this.openStream(turn, input.signal, retryBudget, clock, quotaWait)
                 if (!stream) return
                 try {
                     for await (const chunk of stream) {
@@ -335,7 +344,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                     if (input.signal.aborted) throw error
                     // A provider can refuse a request for length after its first chunk too.
                     const overflow = checkContextWindowExceededError(error) && this.options.contextRecovery !== undefined
-                    const notice = overflow ? undefined : this.midStreamRetry(error, turn.request, retryBudget)
+                    const notice = overflow ? undefined : await this.midStreamRetry(error, turn.request, retryBudget, quotaWait)
                     if (!overflow && !notice) throw error
                     // The rows the failed stream showed are transient and keyed by this
                     // turn's stream, so the resent stream rewrites them from scratch.
@@ -490,9 +499,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         signal: AbortSignal,
         budget: RetryBudget,
         clock: AttemptClock,
+        quota: UsageLimitWaitState,
     ): AsyncGenerator<ProductionProviderChunk, AsyncIterable<ApiStreamChunk> | undefined> {
         try {
-            return yield* this.sendUntilFirstChunk(turn, signal, budget, clock)
+            return yield* this.sendUntilFirstChunk(turn, signal, budget, clock, quota)
         } finally {
             // However the loop ends, no countdown remains for the chat to show.
             this.retry.settled?.()
@@ -590,16 +600,21 @@ export class DefaultProductionProviderService implements ProductionProviderServi
      * budget makes the failure final. Returns the notice to show, or undefined
      * when the failure is final.
      */
-    private midStreamRetry(
+    private async midStreamRetry(
         error: unknown,
         request: PreparedProviderRequest,
         budget: RetryBudget,
-    ): ProviderRetryNoticeInput | undefined {
-        if (budget.attempts >= this.retry.maxAttempts) return undefined
+        quota: UsageLimitWaitState,
+    ): Promise<ProviderRetryNoticeInput | undefined> {
         const provider: ProviderIdentity = { providerId: request.api.getProviderId?.(), modelId: request.api.getModel().id }
+        const quotaNotice = await this.usageLimitFailure(request, error, provider, quota)
+        if (quotaNotice) return quotaNotice
+        const rearm = planQuotaResetRetry(quota)
+        if (rearm) budget.attempts = 0
         if (!isRetryableProviderError(error, provider)) return undefined
+        if (!rearm && budget.attempts >= this.retry.maxAttempts) return undefined
         budget.attempts++
-        const delayMs = this.retry.delayMs(budget.attempts)
+        const delayMs = rearm ? rearm.delayMs : this.retry.delayMs(budget.attempts)
         Logger.warn(`[provider] stream failed after its first chunk; retry ${budget.attempts} in ${delayMs}ms`, error)
         return {
             attempt: budget.attempts,
@@ -609,11 +624,49 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         }
     }
 
+    /**
+     * The card of a quota this turn may wait out.
+     *
+     * A quota whose reset is beyond the hold horizon, or one that was already
+     * probed after its reset, takes the ordinary failure path instead.
+     */
+    private async usageLimitFailure(
+        request: PreparedProviderRequest,
+        failure: unknown,
+        provider: ProviderIdentity,
+        quota: UsageLimitWaitState,
+    ): Promise<ProviderRetryNoticeInput | undefined> {
+        const limit = await request.api.recognizeUsageLimit?.(failure)
+        if (!limit) return undefined
+        const now = Date.now()
+        const wait = advanceUsageLimitWait(limit, now, quota)
+        if (!wait) return undefined
+        const delayMs = Math.max(0, wait.nextCheckAtMs - now)
+        Logger.warn(`[provider] quota ${limit.quotaType} is exhausted; recheck ${wait.check} in ${delayMs}ms`)
+        return {
+            attempt: wait.check,
+            maxAttempts: MAX_USAGE_LIMIT_CHECKS,
+            delayMs,
+            errorMessage: describeProviderError(request, failure, provider),
+            usageLimit: {
+                quotaType: limit.quotaType,
+                label: limit.label,
+                ...(wait.resetAtMs !== undefined ? { resetAt: new Date(wait.resetAtMs).toISOString() } : {}),
+                ...(limit.windowSeconds !== undefined ? { windowSeconds: limit.windowSeconds } : {}),
+                nextCheckAt: new Date(wait.nextCheckAtMs).toISOString(),
+                check: wait.check,
+                maxChecks: MAX_USAGE_LIMIT_CHECKS,
+                failed: false,
+            },
+        }
+    }
+
     private async *sendUntilFirstChunk(
         turn: TurnRequest,
         signal: AbortSignal,
         budget: RetryBudget,
         clock: AttemptClock,
+        quota: UsageLimitWaitState,
     ): AsyncGenerator<ProductionProviderChunk, AsyncIterable<ApiStreamChunk> | undefined> {
         let pairingRebuilt = false
         const messagesOf = (request: PreparedProviderRequest): ClineStorageMessage[] =>
@@ -670,10 +723,25 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                 if (signal.aborted) return undefined
                 throw failure
             }
-            if (budget.attempts >= this.retry.maxAttempts || !isRetryableProviderError(failure, provider)) throw failure
+            const quotaNotice = await this.usageLimitFailure(request, failure, provider, quota)
+            if (quotaNotice) {
+                yield { kind: "retry", notice: quotaNotice }
+                const waited = await this.retry.wait(quotaNotice.delayMs, signal)
+                if (waited === "cancelled" || signal.aborted) return undefined
+                if (waited === "handed_back") throw failure
+                if (turn.stale) {
+                    if (!(yield* this.reprepare(turn, signal, budget))) return undefined
+                    messages = messagesOf(turn.request)
+                }
+                continue
+            }
+            const rearm = planQuotaResetRetry(quota)
+            if (rearm) budget.attempts = 0
+            if (!isRetryableProviderError(failure, provider)) throw failure
+            if (!rearm && budget.attempts >= this.retry.maxAttempts) throw failure
             budget.attempts++
             const retries = budget.attempts
-            const delayMs = this.retry.delayMs(retries)
+            const delayMs = rearm ? rearm.delayMs : this.retry.delayMs(retries)
             Logger.warn(`[provider] request failed before its first chunk; retry ${retries} in ${delayMs}ms`, failure)
             yield {
                 kind: "retry",

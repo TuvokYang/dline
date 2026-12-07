@@ -256,6 +256,20 @@ const server = agent({ name: "fake-agy-acp" })
             return { stopReason: "cancelled" }
         }
 
+        if (scenario === "quota_warning") {
+            await client.notify(CLIENT_METHODS.session_update, {
+                sessionId,
+                update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: {
+                        type: "text",
+                        text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h11m26s.\n",
+                    },
+                },
+            })
+            return { stopReason: "end_turn" }
+        }
+
         if (scenario === "permission_probe") {
             const rawToolCall = process.env.FAKE_PERMISSION_TOOL_CALL
                 ? JSON.parse(process.env.FAKE_PERMISSION_TOOL_CALL)

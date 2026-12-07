@@ -398,13 +398,20 @@ class RetryCard {
     }
 }
 
-/** The card payload the chat's retry box renders. */
-function cardText(notice: ProviderRequestReport.ProviderRetryNotice, failed = false): string {
+/**
+ * The card payload the chat's retry box renders.
+ *
+ * `failed` stays at the top level for the ordinary retry box, and is repeated
+ * inside `usageLimit` because the quota card reads its own stopped state there:
+ * the executor always writes `failed: false` when it first reports a window.
+ */
+export function cardText(notice: ProviderRequestReport.ProviderRetryNotice, failed = false): string {
     return JSON.stringify({
         attempt: notice.attempt,
         maxAttempts: notice.maxAttempts,
         delaySeconds: failed ? 0 : notice.delayMs / 1000,
         errorMessage: notice.errorMessage,
+        ...(notice.usageLimit ? { usageLimit: failed ? { ...notice.usageLimit, failed: true } : notice.usageLimit } : {}),
         ...(failed ? { failed: true } : {}),
     })
 }

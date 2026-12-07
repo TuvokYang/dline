@@ -40,6 +40,7 @@ import { convertToOpenAIResponsesInput } from "../transform/openai-response-form
 import type { ApiStream } from "../transform/stream"
 import { getOpenAIToolParams, ToolCallProcessor } from "../transform/tool-call-processor"
 import { chatReasoningTokens, splitInclusiveInputUsage } from "../transform/usage-normalization"
+import { blockingUsageQuota, type UsageLimitExhaustion, usageLimitFromQuota } from "../usage-limit"
 import { streamAnthropicMessagesEndpoint } from "../utils/anthropic-messages-endpoint"
 import { handleResponsesApiStreamResponse } from "../utils/responses_api_support"
 import { createAnthropicClient } from "./anthropic/client-factory"
@@ -658,6 +659,28 @@ export class OpenCodeHandler extends ApiHandler {
         const parsed = ClineError.transform(error, modelId, "opencode")
         Logger.debug(`[OpenCode] request failed status=${status ?? "unknown"} type=${ClineError.getErrorType(parsed) ?? "other"}`)
         return parsed
+    }
+
+    /**
+     * Report an exhausted OpenCode window.
+     *
+     * The gateway reuses 429 for short-term throttling, so a window counts as
+     * exhausted only when the account's own usage reading says so.
+     */
+    override async recognizeUsageLimit(error: unknown): Promise<UsageLimitExhaustion | undefined> {
+        const raw = (error ?? {}) as { status?: unknown; statusCode?: unknown; response?: { status?: unknown } }
+        const status = raw.status ?? raw.statusCode ?? raw.response?.status
+        if (status !== 429) return undefined
+        let usage: AccountUsage | undefined
+        try {
+            usage = await this.getAccountUsage()
+        } catch {
+            return undefined
+        }
+        const exhausted = blockingUsageQuota(usage, Date.now())
+        return exhausted
+            ? usageLimitFromQuota(exhausted, readProviderMessage(error) || "OpenCode usage limit reached.")
+            : undefined
     }
 }
 

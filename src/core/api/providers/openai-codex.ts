@@ -33,6 +33,7 @@ import {
 } from "../transform/openai-prompt-cache"
 import { convertToOpenAIResponsesInput, declaredResponsesHostedToolNames } from "../transform/openai-response-format"
 import { ApiStream } from "../transform/stream"
+import { blockingUsageQuota, type UsageLimitExhaustion, usageLimitFromQuota } from "../usage-limit"
 import { handleResponsesApiStreamResponse } from "../utils/responses_api_support"
 import { openAiCodexModelInfoSaneDefaults } from "./models/openai-codex"
 import { resolveCodexReasoning } from "./openai-codex/reasoning"
@@ -40,6 +41,7 @@ import { canonicalizeOpenAiCodexResponseEvents } from "./openai-codex-response-e
 
 const SAFE_CODEX_ERROR_CODES = new Set([
     "authentication_error",
+    "insufficient_quota",
     "invalid_request_error",
     "invalid_token",
     "previous_response_not_found",
@@ -350,6 +352,26 @@ export class OpenAiCodexHandler extends ApiHandler {
             }
             releaseRuntime()
         }
+    }
+
+    /**
+     * Report an exhausted Codex quota window.
+     *
+     * A 429 alone can be short-term throttling, so a window counts as exhausted
+     * only when the account's own usage reading says so.
+     */
+    override async recognizeUsageLimit(error: unknown): Promise<UsageLimitExhaustion | undefined> {
+        const status = this.safeErrorStatus(error)
+        const code = this.safeErrorCode(error)
+        if (status !== 429 && code !== "rate_limit_exceeded" && code !== "insufficient_quota") return undefined
+        let usage: AccountUsage | undefined
+        try {
+            usage = await this.getAccountUsage()
+        } catch {
+            return undefined
+        }
+        const exhausted = blockingUsageQuota(usage, Date.now())
+        return exhausted ? usageLimitFromQuota(exhausted, this.getProviderErrorMessage(error)) : undefined
     }
 
     override async consumeAccountUsageResetCredit(creditId: string): Promise<AccountUsageResetResult> {
