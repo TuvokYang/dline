@@ -1,3 +1,9 @@
+import {
+    formatLocalFileLinkTarget,
+    type LocalFileLinkTarget,
+    normalizeLocalPath,
+    parseAbsoluteLocalLink,
+} from "@shared/file-link"
 import { StringRequest } from "@shared/proto/dline/common"
 import { SquareArrowOutUpRightIcon } from "lucide-react"
 import { marked } from "marked"
@@ -81,64 +87,15 @@ function parseMarkdownIntoBlocks(markdown: string): string[] {
 }
 
 /**
- * Prefix of a local absolute path: a Windows drive letter, a UNC share or a
- * POSIX root. A protocol-relative `//host/path` is deliberately absent - it is
- * a URL, not a file.
- */
-const ABSOLUTE_PATH_PATTERN = /^(?:[a-zA-Z]:[\\/]|\\\\|\/)/
-
-const LINE_AND_COLUMN_SUFFIX = /^(.*):(\d+):(\d+)$/
-const LINE_SUFFIX = /^(.*):(\d+)$/
-
-interface AbsoluteLocalLink {
-    /** Absolute path with any position suffix removed, as the link wrote it. */
-    path: string
-    /** 1-based line from a trailing `:<line>`, handed to the editor unchanged. */
-    line?: number
-    /**
-     * Column from a `:line:column` suffix. The extension positions an editor on
-     * a line only, so the line travels and the column is informational.
-     */
-    column?: number
-}
-
-/**
- * Reads a Markdown link that names a file by absolute path.
+ * Keeps local absolute paths and `file://` URIs as link destinations.
  *
- * Chat emits these when a tool reports a path outside the workspace root, for
- * example `E:/repo/.memory-bank/index.md:9820` or `/repo/index.md:9820:7`.
- * Anything else - a URL, an anchor, a project-relative path - is not an
- * absolute local link.
- */
-function parseAbsoluteLocalLink(value: string): AbsoluteLocalLink | undefined {
-    if (!ABSOLUTE_PATH_PATTERN.test(value) || value.startsWith("//")) {
-        return undefined
-    }
-
-    const withColumn = LINE_AND_COLUMN_SUFFIX.exec(value)
-    if (withColumn) {
-        const [, path, line, column] = withColumn
-        return { path, line: Number.parseInt(line, 10), column: Number.parseInt(column, 10) }
-    }
-
-    const withLine = LINE_SUFFIX.exec(value)
-    if (withLine) {
-        const [, path, line] = withLine
-        return { path, line: Number.parseInt(line, 10) }
-    }
-
-    return { path: value }
-}
-
-/**
- * Keeps a local absolute path as the link's destination.
- *
- * The default transform reads the `E:` of a drive path as a URL scheme and
- * blanks the href, which leaves the click handler nothing to open. Every other
- * destination keeps that sanitizer, so external and anchor links are unchanged.
+ * react-markdown's default sanitizer blanks both `file:` URIs and Windows drive
+ * paths (reading `E:` as an unknown URL scheme), leaving the click handler with
+ * an empty href. Every other destination still passes through `defaultUrlTransform`,
+ * so unsafe schemes such as `javascript:` remain stripped.
  */
 function transformLinkDestination(value: string): string {
-    return parseAbsoluteLocalLink(normalizeLocalPath(value)) ? value : defaultUrlTransform(value)
+    return parseAbsoluteLocalLink(value) ? value : defaultUrlTransform(value)
 }
 
 /**
@@ -150,8 +107,8 @@ function transformLinkDestination(value: string): string {
  * no-op, and a click that does nothing is the failure this path must not
  * reproduce.
  */
-async function openAbsoluteLocalLink(link: AbsoluteLocalLink): Promise<boolean> {
-    const value = link.line ? `${link.path}:${link.line}` : link.path
+async function openAbsoluteLocalLink(link: LocalFileLinkTarget): Promise<boolean> {
+    const value = formatLocalFileLinkTarget(link)
     const exists = await FileServiceClient.ifFileExistsRelativePath(StringRequest.create({ value }))
     if (!exists.value) {
         return false
@@ -517,18 +474,6 @@ const PreWithCopyButton = ({ children, ...preProps }: React.HTMLAttributes<HTMLP
     )
 }
 
-const BIDI_CONTROL_REGEX = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
-
-function normalizeLocalPath(value: string): string {
-    let decoded = value
-    try {
-        decoded = decodeURI(value)
-    } catch {
-        // Preserve malformed URI text so opening fails at the file-service boundary.
-    }
-    return decoded.replace(BIDI_CONTROL_REGEX, "").trim()
-}
-
 function isProjectRelativeLink(value: string): boolean {
     return (
         value.length > 0 &&
@@ -553,18 +498,20 @@ const MarkdownLink = ({
     const entity = submittedEntities ? parseSubmittedEntityLink(href) : undefined
     if (entity?.role === "resource") return <LinkedResourceChip displayName={entity.text} entityKey={entity.key} />
     if (entity) return <SubmittedEntity role={entity.role} text={entity.text} />
-    const localPath = typeof href === "string" ? normalizeLocalPath(href) : ""
+    const rawHref = typeof href === "string" ? href : ""
+    const localPath = normalizeLocalPath(rawHref)
     const isLocal = isProjectRelativeLink(localPath)
-    const absoluteLink = isLocal ? undefined : parseAbsoluteLocalLink(localPath)
+    const absoluteLink = isLocal ? undefined : parseAbsoluteLocalLink(rawHref)
     const isRelative = isLocal || absoluteLink !== undefined
+    const targetPath = absoluteLink ? formatLocalFileLinkTarget(absoluteLink) : localPath
 
     return (
         <LocalFileLink
             absoluteLink={absoluteLink}
-            href={isRelative ? localPath : href}
+            href={isRelative ? targetPath : href}
             isRelative={isRelative}
             linkProps={props}
-            localPath={localPath}
+            localPath={targetPath}
             onClick={onClick}
         />
     )
@@ -586,7 +533,7 @@ const LocalFileLink = ({
     localPath,
     onClick,
 }: {
-    absoluteLink?: AbsoluteLocalLink
+    absoluteLink?: LocalFileLinkTarget
     href: string | undefined
     isRelative: boolean
     linkProps: Omit<ComponentProps<"a">, "href" | "onClick">
@@ -635,7 +582,7 @@ const LocalFileLink = ({
 // It accepts the link grammar the extension resolves: an optional multi-root
 // `@<workspace>:` hint (a workspace name or path, as tools emit it) and an
 // optional `:<line>` suffix. The extension's existence check stays authoritative.
-const FILE_PATH_REGEX = /^(?:@[^:\n]+:)?(?!\/)[\w\-./]+(?<!\/)(?::\d+)?$/
+const FILE_PATH_REGEX = /^(?:@[^:\n]+:)?(?!\/)[\w\-./]+(?<!\/)(?::\d+(?::\d+)?|#L\d+(?:(?:C|:)\d+)?(?:-L?\d+(?:(?:C|:)\d+)?)?)?$/i
 
 /**
  * Custom remark plugin that marks potential file paths in inline code blocks
