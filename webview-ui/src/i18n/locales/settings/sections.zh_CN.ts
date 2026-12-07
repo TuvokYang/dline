@@ -140,6 +140,8 @@ export const zhCN = {
     "settings.ui.api.imageLoading": "正在加载图像配置…",
     "settings.ui.api.imageLoadError": "无法加载图像配置。",
     "settings.ui.about.reporting": "错误与用量报告",
+    "settings.ui.about.reportingHelp":
+        "开启用量与错误报告有助于统计 Provider 与模型性能、修复 Dline 的错误并提升性能。只有同时开启以下两项，才会接收实验性功能推送。",
     "settings.ui.about.usageHelp": "汇总请求、Token、缓存、费用和模型统计信息。",
     "settings.ui.about.usage": "允许用量报告",
     "settings.ui.about.errorHelp": "允许列表中的故障和运行时健康事件。",

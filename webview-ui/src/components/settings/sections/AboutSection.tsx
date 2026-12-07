@@ -100,6 +100,8 @@ function ReportingConsent() {
         <div>
             <h3 className="text-md font-semibold">{t("settings.ui.about.reporting")}</h3>
 
+            <p className="text-sm mt-[5px] text-description">{t("settings.ui.about.reportingHelp")}</p>
+
             <ConsentCheckbox
                 description={t("settings.ui.about.usageHelp")}
                 label={t("settings.ui.about.usage")}
