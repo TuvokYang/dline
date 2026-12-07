@@ -92,6 +92,9 @@ export const en = {
     "settings.general.preferredLanguage.option.zh-TW": "Traditional Chinese",
     "settings.general.preferredLanguage.option.tr": "Turkish",
     "settings.general.chatInputSendShortcut.label": "Send messages with",
+    "settings.general.streamIdleTimeout.label": "Stream idle timeout (seconds)",
+    "settings.general.streamIdleTimeout.description":
+        "How long a model response may produce nothing before Dline treats it as stalled, stops it and sends the request again.",
     "settings.general.chatInputSendShortcut.enter": "Enter",
     "settings.general.chatInputSendShortcut.ctrlEnter": "Ctrl + Enter",
     "settings.general.chatInputSendShortcut.shiftEnter": "Shift + Enter",

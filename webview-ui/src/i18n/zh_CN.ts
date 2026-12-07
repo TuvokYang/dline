@@ -89,6 +89,8 @@ export const zhCN = {
     "settings.general.preferredLanguage.option.zh-TW": "繁体中文",
     "settings.general.preferredLanguage.option.tr": "土耳其语",
     "settings.general.chatInputSendShortcut.label": "发送消息快捷键",
+    "settings.general.streamIdleTimeout.label": "流空闲超时（秒）",
+    "settings.general.streamIdleTimeout.description": "模型响应在多久内没有任何输出时，Dline 判定为卡住、停止该请求并重新发送。",
     "settings.general.chatInputSendShortcut.enter": "Enter",
     "settings.general.chatInputSendShortcut.ctrlEnter": "Ctrl + Enter",
     "settings.general.chatInputSendShortcut.shiftEnter": "Shift + Enter",

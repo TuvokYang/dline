@@ -67,8 +67,6 @@ export const en = {
     "settings.ui.openai.headerValue": "Header value",
     "settings.ui.openai.azureVersion": "Set Azure API version",
     "settings.ui.openai.azureIdentity": "Use Azure Identity Authentication",
-    "settings.ui.openai.idleHelp": "Abort and retry when no Responses streaming event is received for this many seconds.",
-    "settings.ui.openai.idleTimeout": "Responses stream idle timeout (seconds)",
     "settings.ui.serviceTier.enable": "Enable Service Tier",
     "settings.ui.serviceTier.label": "Service Tier",
     "settings.ui.serviceTier.autoLabel": "Auto",

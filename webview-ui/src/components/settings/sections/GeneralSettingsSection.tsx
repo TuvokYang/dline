@@ -4,6 +4,7 @@ import ChatInputSendShortcutSetting from "../ChatInputSendShortcutSetting"
 import PreferredLanguageSetting from "../PreferredLanguageSetting"
 import { ProfileForm } from "../profile-ui"
 import Section from "../Section"
+import StreamIdleTimeoutSetting from "../StreamIdleTimeoutSetting"
 import UiLanguageSetting from "../UiLanguageSetting"
 import { updateSetting } from "../utils/settingsHandlers"
 
@@ -31,6 +32,7 @@ const GeneralSettingsSection = ({ renderSectionHeader }: GeneralSettingsSectionP
                         preference={uiLanguage}
                     />
                     <PreferredLanguageSetting />
+                    <StreamIdleTimeoutSetting />
                     <ChatInputSendShortcutSetting />
                     <AggressiveRenderingSetting />
                 </ProfileForm>

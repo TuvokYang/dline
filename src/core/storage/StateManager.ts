@@ -1838,6 +1838,7 @@ export class StateManager {
             ...(planModeServiceTierOverride && { planModeServiceTierOverride }),
             ...(actModeServiceTierOverride && { actModeServiceTierOverride }),
             requestTimeoutMs: this.getSettingWithOverrideForTask("requestTimeoutMs", taskId),
+            streamIdleTimeoutSeconds: this.getSettingWithOverrideForTask("streamIdleTimeoutSeconds", taskId),
             enableParallelToolCalling: this.getSettingWithOverrideForTask("enableParallelToolCalling", taskId),
         } satisfies ApiConfiguration
     }

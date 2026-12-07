@@ -45,6 +45,8 @@ export interface ApiHandlerContext {
     ulid?: string
     onRetryAttempt?: (attempt: number, maxRetries: number, delay: number, error: unknown) => void
     requestTimeoutMs?: number
+    /** How long a provider stream may stay silent before it is treated as stalled. */
+    streamIdleTimeoutSeconds?: number
     enableParallelToolCalling?: boolean
     onStreamEstimatedTokens?: (tokens: number) => void
 }

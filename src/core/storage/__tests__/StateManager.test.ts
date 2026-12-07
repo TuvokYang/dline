@@ -51,6 +51,16 @@ describe("StateManager — Per-Task Settings Isolation", () => {
         })
     })
 
+    describe("stream idle timeout setting", () => {
+        it("should read the declared default before anything is written", () => {
+            expect(sm.getGlobalSettingsKey("streamIdleTimeoutSeconds")).toBe(120)
+        })
+        it("should read back a written value", () => {
+            sm.setGlobalState("streamIdleTimeoutSeconds", 45)
+            expect(sm.getGlobalSettingsKey("streamIdleTimeoutSeconds")).toBe(45)
+        })
+    })
+
     describe("setActiveTask and loadTaskSettings", () => {
         it("should set activeTaskId when loading task settings", async () => {
             await sm.loadTaskSettings("task-1")

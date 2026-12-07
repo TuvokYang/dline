@@ -6,6 +6,7 @@ import {
 } from "@/services/telemetry/service/task-trace-context"
 import { Logger } from "@/shared/services/Logger"
 import { type ApiAbortReason, ApiHandler, type ApiHandlerContext, type ProviderTelemetryRole } from "../ApiHandler"
+import { resolveStreamIdleTimeoutMs, withStreamIdleWatchdog } from "../stream/stream-idle-watchdog"
 import type { ApiProviderStreamChunk, ApiStream } from "../transform/stream"
 import { ApiUsageAccumulator } from "../transform/usage-accumulator"
 import { ApiRequestObservation } from "./api-request-observation"
@@ -34,21 +35,28 @@ export function instrumentApiHandler(handler: ApiHandler, context: ApiHandlerCon
                 ...(adapter ? { adapter } : {}),
             }
             const attemptObserver = task?.providerAttemptObserver?.(attemptScope)
+            // A stream that stops producing without failing is never retried on its own, so the
+            // silence window is enforced here, once, for every Provider and every owner.
+            const watch = (stream: ApiStream): ApiStream =>
+                withStreamIdleWatchdog(stream, {
+                    idleTimeoutMs: resolveStreamIdleTimeoutMs(context.streamIdleTimeoutSeconds),
+                    abort: () => handler.abort?.(),
+                })
             const bindAttempts = (stream: ApiStream): ApiStream => {
                 const bound = attemptObserver
                     ? (ApiHandler.bindProviderAttemptScope(stream, attemptObserver, adapter) as ApiStream)
                     : stream
                 return observeExactUsage(bound, task, attemptScope)
             }
-            if (!isSignalRecordingEnabled()) return bindAttempts(send(...args))
+            if (!isSignalRecordingEnabled()) return bindAttempts(watch(send(...args)))
             try {
                 const metadata = requestMetadata(handler, context, messages.length, tools?.length ?? 0, options)
                 const observation = new ApiRequestObservation(metadata, taskId, () => active.delete(observation))
                 active.add(observation)
-                return bindAttempts(observation.wrap(() => send(...args)))
+                return bindAttempts(watch(observation.wrap(() => send(...args))))
             } catch {
                 Logger.debug("[ApiRequestObservation] Request metadata unavailable")
-                return bindAttempts(send(...args))
+                return bindAttempts(watch(send(...args)))
             }
         }
         let closedBeforeStart = false

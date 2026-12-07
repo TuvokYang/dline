@@ -254,6 +254,7 @@ message Settings {
   optional bool away_mode_enabled = 259;
   optional bool auto_away_mode_enabled = 260;
   optional string ui_language = 261;
+  optional int32 stream_idle_timeout_seconds = 262;
 }
 
 // Account usage quota for rate-limited providers (e.g., Codex, Copilot)
@@ -562,6 +563,7 @@ message UpdateSettingsRequest {
   optional bool away_mode_enabled = 69;
   optional bool auto_away_mode_enabled = 70;
   optional string ui_language = 71;
+  optional int32 stream_idle_timeout_seconds = 72;
 }
 
 message UpdateTerminalConnectionTimeoutRequest {

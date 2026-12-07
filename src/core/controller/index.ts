@@ -3593,6 +3593,7 @@ export class Controller {
             onboardingModels,
             mcpResponsesCollapsed,
             terminalOutputLineLimit,
+            streamIdleTimeoutSeconds: this.stateManager.getGlobalSettingsKey("streamIdleTimeoutSeconds"),
             terminalCommandTimeoutSeconds,
             terminalCommandHandoffSeconds,
             maxConsecutiveMistakes,

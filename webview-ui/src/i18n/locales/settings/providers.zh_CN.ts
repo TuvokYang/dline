@@ -65,8 +65,6 @@ export const zhCN = {
     "settings.ui.openai.headerValue": "请求头值",
     "settings.ui.openai.azureVersion": "设置 Azure API 版本",
     "settings.ui.openai.azureIdentity": "使用 Azure Identity 身份验证",
-    "settings.ui.openai.idleHelp": "连续这么多秒未收到 Responses 流事件时中止并重试。",
-    "settings.ui.openai.idleTimeout": "Responses 流空闲超时（秒）",
     "settings.ui.serviceTier.enable": "启用服务层级",
     "settings.ui.serviceTier.label": "服务层级",
     "settings.ui.serviceTier.autoLabel": "自动",
