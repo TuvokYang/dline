@@ -300,14 +300,31 @@ async function appendMessage(busDir, record) {
     return updateChannel(busDir, storageChannelOf(record), () => record)
 }
 
-/** Replace a file through a sibling temp file so a partial write never lands. */
+/**
+ * Replace a file through a sibling temp file so a partial write never lands.
+ *
+ * Windows refuses to replace a target that another process currently holds open (a reader such as
+ * `presence`, or a second daemon for the same role) and reports EPERM, EBUSY or EACCES instead of
+ * waiting. The competing handle belongs to one open() call, so a short bounded retry lands once
+ * that call returns; without it a command exits and the channel keeps its stale content.
+ */
+const RETRYABLE_REPLACE = new Set(["EPERM", "EBUSY", "EACCES"])
+
 async function writeAtomic(target, content) {
     const temp = `${target}.tmp-${String(process.pid)}`
     try {
         await writeFile(temp, content, "utf8")
-        await rename(temp, target)
+        for (let attempt = 0; ; attempt += 1) {
+            try {
+                await rename(temp, target)
+                return
+            } catch (error) {
+                if (!RETRYABLE_REPLACE.has(error?.code) || attempt >= 40) throw error
+                await new Promise((resolve) => setTimeout(resolve, 5 + attempt * 5))
+            }
+        }
     } finally {
-        await rm(temp, { force: true })
+        await rm(temp, { force: true }).catch(() => {})
     }
 }
 
