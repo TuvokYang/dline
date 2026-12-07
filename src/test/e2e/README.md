@@ -129,6 +129,42 @@ E2E_WORKSPACE_TYPES.forEach(({ title, workspaceType }) => {
 })
 ```
 
+### Aggregating a Functional File
+
+Every `e2e(...)` test launches its own VS Code window, so Electron start-up and extension activation
+dominate the functional tier: 151 scenarios meant 151 launches. Related scenarios that do not need a
+fresh installation share one launch through `functionalJourney` from
+`@e2e/utils/functional-steps`, which runs each scenario as a named Playwright step:
+
+```typescript
+e2e("Chat input queue", async ({ helper, server, sidebar, userDataDir }) => {
+    await helper.signin(sidebar)
+    await functionalJourney(
+        [
+            { name: "retains queued input", run: async () => { /* assertions */ } },
+            { name: "delivers at the turn end", run: async () => { /* assertions */ } },
+        ],
+        { timeoutMs: 600_000 },
+    )
+})
+```
+
+A step owns its setup because the launch is not repeated:
+
+- sign in once, in the journey, not in each step;
+- reset the mock queue (`server.resetOpenAiMock()`) and enqueue only that step's responses;
+- return to an empty composer between steps (Close Task plus dismissing What's New), and assert the
+  composer is enabled again before the next step types;
+- keep `E2ETestHelper.expectNoUnexpectedDlineErrors` at the end of each step so the failing scenario
+  keeps its own diagnostic.
+
+Keep a scenario as its own `e2e(...)` test when it needs a fresh installation or a different launch:
+first-launch history import, welcome and onboarding, a restart that the scenario itself performs,
+another workspace type, another locale, or another extension source. Steps run in order and stop at the
+first failure, so folding a scenario that needs a pristine state into a journey silently weakens it.
+Record the launch count when converting a file: the aggregation is only progress if scenarios per
+launch goes up and every original assertion still runs.
+
 ### Available Fixtures
 
 The test fixtures provide the following objects:
@@ -243,7 +279,7 @@ The test environment includes:
    ```
 
 3. **Keep tests isolated:**
-   - Use the run-scoped user-data directory and workspace fixtures.
+   - Use the run-scoped user-data directory (`tmp/e2e-user-data/<run-id>/`) and workspace fixtures.
    - Do not depend on state left by an earlier test.
 
 4. **Handle async operations:**

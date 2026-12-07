@@ -1,10 +1,13 @@
+import { existsSync, rmSync } from "node:fs"
 import * as path from "node:path"
 import { E2ETestHelper } from "@e2e/utils/helpers"
 import { E2E_OUTPUT_ROOT, E2E_RUN_ID } from "@e2e/utils/run-context"
 import {
+    createLaunchIsolation,
     createVSCodeExtensionInstallArguments,
     createVSCodeExtensionLaunchArguments,
     E2E_EXTENSIONS_ROOT,
+    E2E_LAUNCH_ROOT,
     resolveDlineVsixPath,
     resolveWorkerExtensionsSlot,
     shouldPreinstallDlineVsix,
@@ -28,6 +31,17 @@ test("E2E fixture isolates run, worker, task, retry, and artifact directories", 
     expect(E2ETestHelper.getResultsDir("same title", "recordings", "task-a-retry-0")).not.toBe(
         E2ETestHelper.getResultsDir("same title", "recordings", "task-b-retry-0"),
     )
+})
+
+test("E2E fixture keeps one launch's user data inside the checkout tmp directory", () => {
+    const isolation = createLaunchIsolation("dline-e2e-user-data-")
+    try {
+        expect(E2E_LAUNCH_ROOT).toContain(path.join("tmp", "e2e-user-data", E2E_RUN_ID))
+        expect(path.dirname(isolation.portableRoot)).toBe(E2E_LAUNCH_ROOT)
+        expect(existsSync(isolation.userDataDir)).toBe(true)
+    } finally {
+        rmSync(isolation.portableRoot, { recursive: true, force: true })
+    }
 })
 
 test("E2E fixture installs the packaged extension before launching VS Code", () => {

@@ -17,6 +17,7 @@ import { reduceTurn, toolTerminalManifestPayload } from "./machines/turn"
 import { mistakeLimitPresentation } from "./mistake-limit-presentation"
 import { reduceRoundMaterial, retriesPreparedRound, roundMaterialReceipt } from "./round-material"
 import {
+    activePrimary,
     allBlocksTerminal,
     canOpenNextRound,
     hasActiveRound,
@@ -371,8 +372,9 @@ function validateEvent(state: TaskState, event: TaskEvent): ValidationFailure | 
     if (event.type === "dialog.requested" || event.type === "dialog.interrupt_requested") {
         if (findInteraction(state, event.interactionId))
             return { reason: "duplicate", message: `Interaction ${event.interactionId} already exists` }
-        if (event.type === "dialog.requested" && state.dialog.primary)
-            return { reason: "phase_invalid", message: `Primary interaction ${state.dialog.primary.interactionId} is active` }
+        const occupied = activePrimary(state)
+        if (event.type === "dialog.requested" && occupied)
+            return { reason: "phase_invalid", message: `Primary interaction ${occupied.interactionId} is active` }
         const resumingAutomatic =
             event.kind === "cancelled_resume" &&
             state.flow.phase === "paused" &&
@@ -760,7 +762,7 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
             // from the turn in progress: an open dialog waits for the user's answer
             // and running tools compose their own continuation, and both of those
             // rounds carry the pending intake with them.
-            if (previous.dialog.primary || hasRunningBlocks(previous)) return []
+            if (activePrimary(previous) || hasRunningBlocks(previous)) return []
         }
         return [
             composeRoundCommand(commandBase(next, 0), {
@@ -812,7 +814,7 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
             if (pending.length > 0 && canOpenNextRound(next)) {
                 return [composeRoundCommand(commandBase(next, 0), { admittedEntryIds: pending })]
             }
-            if (!previous.dialog.primary && next.dialog.primary?.kind === MISTAKE_LIMIT_DIALOG_KIND) {
+            if (!activePrimary(previous) && next.dialog.primary?.kind === MISTAKE_LIMIT_DIALOG_KIND) {
                 return [{ ...commandBase(next, 0), type: "dialog.prepare", ...dialogCommandInput(next.dialog.primary) }]
             }
             return continuesWithoutTools(next)
@@ -880,7 +882,7 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
     }
     if (
         (event.type === "provider.failed" || event.type === "compose.failed") &&
-        !previous.dialog.primary &&
+        !activePrimary(previous) &&
         next.dialog.primary
     ) {
         return [{ ...commandBase(next, 0), type: "dialog.prepare", ...dialogCommandInput(next.dialog.primary) }]
@@ -890,7 +892,7 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
 
 function installArrivalWakeup(state: TaskState, event: TaskEvent, nextRevision: number): TaskState {
     if (event.type !== "background.ready" && event.type !== "cotask.received") return state
-    if (!["idle", "paused", "completed"].includes(state.flow.phase) || state.dialog.primary) return state
+    if (!["idle", "paused", "completed"].includes(state.flow.phase) || activePrimary(state)) return state
     const interactionId = `arrival:${event.type}:${event.entryId}:${nextRevision}`
     return {
         ...state,
@@ -1049,7 +1051,7 @@ function withoutAnsweredCompletion(dialog: TaskState["dialog"]): TaskState["dial
 
 /** The mistake-limit recovery this settling event opened, which must be prepared before anything else. */
 function openedMistakeLimit(previous: TaskState, next: TaskState, event: TaskEvent): DialogInteraction | undefined {
-    if (!settlesTurn(previous, next, event) || previous.dialog.primary) return undefined
+    if (!settlesTurn(previous, next, event) || activePrimary(previous)) return undefined
     return next.dialog.primary?.kind === MISTAKE_LIMIT_DIALOG_KIND ? next.dialog.primary : undefined
 }
 

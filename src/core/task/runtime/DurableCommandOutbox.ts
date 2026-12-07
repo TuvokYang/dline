@@ -171,7 +171,19 @@ export class DurableCommandOutbox {
 
     private dispatchImmediate(command: Command): void {
         try {
-            this.router.dispatch(command)
+            const dispatch = this.router.dispatch(command)
+            // Nothing awaits this completion, so a rejected execution has to be
+            // observed here. Without it the rejection escapes as an unhandled
+            // promise and the failure is invisible to the runtime diagnostics.
+            void dispatch.completion.catch((error: unknown) => {
+                this.diagnostics?.record({
+                    source: "outbox",
+                    code: "immediate_dispatch_failed",
+                    message: error instanceof Error ? error.message : String(error),
+                    revision: command.originRevision,
+                    commandId: command.commandId,
+                })
+            })
         } catch (error) {
             this.diagnostics?.record({
                 source: "outbox",

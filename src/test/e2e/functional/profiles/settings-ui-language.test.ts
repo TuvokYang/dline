@@ -378,7 +378,12 @@ async function generalLayout(frame: Frame) {
         const ids = ["ui-language-dropdown", "preferred-language-dropdown", "chat-input-send-shortcut", "aggressive-rendering"]
         const controls = ids.map((id) => document.getElementById(id)!)
         const labels = ids.map((id) => document.querySelector(`label[for="${id}"]`)!)
-        const fields = controls.map((control) => control.closest(".profile-field")!)
+        // Every rendered field belongs to the same spacing contract, so a field this scenario does
+        // not drive must still be measured; otherwise its height lands inside a neighbour's gap.
+        const formRoot = controls[0]?.closest(".profile-field")?.parentElement ?? document.body
+        const fields = Array.from(formRoot.children).filter((element) =>
+            element.classList.contains("profile-field"),
+        ) as HTMLElement[]
         const descriptions = [
             "ui-language-description",
             "ui-language-auto-description",

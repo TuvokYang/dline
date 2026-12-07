@@ -16,5 +16,6 @@ export async function sendTask(sidebar: Frame, text: string): Promise<void> {
     const input = sidebar.getByTestId("chat-input")
     await input.fill(text)
     await sidebar.getByTestId("send-button").click()
-    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible()
+    // Four parallel VS Code windows make the first render slower than the default 5s assertion budget.
+    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
 }

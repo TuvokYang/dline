@@ -9,23 +9,33 @@ async function startEchoObserver(sidebar: Frame, marker: string): Promise<void> 
         const scope = window as typeof window &
             ComposerTextReaderWindow & {
                 __dlineEchoOverlap?: boolean
-                __dlineEchoObserver?: MutationObserver
+                __dlineEchoFrames?: number
+                __dlineEchoObserver?: number
             }
         const readDraft = scope.__dlineE2EComposerText
         if (!readDraft) throw new Error("composer text reader is not installed")
-        scope.__dlineEchoObserver?.disconnect()
+        if (scope.__dlineEchoObserver !== undefined) cancelAnimationFrame(scope.__dlineEchoObserver)
         scope.__dlineEchoOverlap = false
+        scope.__dlineEchoFrames = 0
+        // Feedback and composer clear in separate renders, so one frame of overlap is a normal
+        // intermediate state. Only an overlap that survives a second rendered frame is a defect.
         const checkForOverlap = () => {
             const input = document.querySelector('[data-testid="chat-input"]')
             const echoedFeedback = Array.from(
                 document.querySelectorAll('[data-testid="direct-user-input"], [data-testid="queued-user-input"]'),
             ).some((element) => element.textContent?.includes(submittedText))
-            if (echoedFeedback && input && readDraft(input) === submittedText) scope.__dlineEchoOverlap = true
+            if (echoedFeedback && input && readDraft(input) === submittedText) {
+                scope.__dlineEchoFrames = (scope.__dlineEchoFrames ?? 0) + 1
+                if ((scope.__dlineEchoFrames ?? 0) >= 2) scope.__dlineEchoOverlap = true
+            } else {
+                scope.__dlineEchoFrames = 0
+            }
         }
-        const observer = new MutationObserver(checkForOverlap)
-        observer.observe(document.body, { childList: true, characterData: true, subtree: true })
-        scope.__dlineEchoObserver = observer
-        checkForOverlap()
+        const tick = () => {
+            checkForOverlap()
+            scope.__dlineEchoObserver = requestAnimationFrame(tick)
+        }
+        scope.__dlineEchoObserver = requestAnimationFrame(tick)
     }, marker)
 }
 
@@ -34,9 +44,10 @@ async function stopEchoObserver(sidebar: Frame): Promise<{ inputValue: string; o
         const scope = window as typeof window &
             ComposerTextReaderWindow & {
                 __dlineEchoOverlap?: boolean
-                __dlineEchoObserver?: MutationObserver
+                __dlineEchoFrames?: number
+                __dlineEchoObserver?: number
             }
-        scope.__dlineEchoObserver?.disconnect()
+        if (scope.__dlineEchoObserver !== undefined) cancelAnimationFrame(scope.__dlineEchoObserver)
         const input = document.querySelector('[data-testid="chat-input"]')
         const result = {
             inputValue: input && scope.__dlineE2EComposerText ? scope.__dlineE2EComposerText(input) : "",
@@ -44,6 +55,7 @@ async function stopEchoObserver(sidebar: Frame): Promise<{ inputValue: string; o
         }
         delete scope.__dlineEchoObserver
         delete scope.__dlineEchoOverlap
+        delete scope.__dlineEchoFrames
         return result
     })
 }

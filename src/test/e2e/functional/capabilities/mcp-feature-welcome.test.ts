@@ -41,8 +41,20 @@ async function openSidebar(
 }
 
 async function openFeatureSettings(page: Page, sidebar: Frame): Promise<void> {
-    await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+    const settingsHeading = sidebar.getByRole("heading", { name: "API Configuration" })
+    const composer = sidebar.getByRole("textbox", { name: "Message input" })
+
+    // A window that has just opened can swallow the first click because the webview is still
+    // attaching its handlers, which leaves the Welcome view in place. Retry the click only
+    // while the composer is still showing, so a navigation that did succeed is never toggled
+    // back off, and the wait stays tied to an observable view instead of a fixed delay.
+    await expect(async () => {
+        if (await composer.isVisible()) {
+            await page.getByRole("button", { name: "Settings", exact: true }).click()
+        }
+        await expect(settingsHeading).toBeVisible({ timeout: 5_000 })
+    }).toPass({ timeout: 45_000 })
+
     await sidebar.getByTestId("tab-features").click()
     await expect(sidebar.getByRole("heading", { name: "Feature Settings" })).toBeVisible()
 }
@@ -196,7 +208,8 @@ async function sendTask(sidebar: Frame, text: string): Promise<void> {
     await expect(input).toBeEnabled()
     await input.fill(text)
     await sidebar.getByTestId("send-button").click()
-    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible()
+    // Four parallel VS Code windows make the first render slower than the default 5s assertion budget.
+    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
 }
 
 async function waitForMcp(sidebar: Frame, name: string): Promise<void> {

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { resolveCliPathFromVSCodeExecutablePath } from "@vscode/test-electron"
-import { E2E_RUN_ID } from "./run-context"
+import { E2E_CODEBASE_ROOT, E2E_RUN_ID } from "./run-context"
 
 /**
  * Filesystem locations that hold the machine state of a single test VS Code launch.
@@ -19,6 +19,13 @@ export interface VSCodeLaunchIsolation {
 }
 
 export const E2E_EXTENSIONS_ROOT = path.join(os.tmpdir(), "dline-e2e-extensions", E2E_RUN_ID)
+/**
+ * Parent of every portable root this run creates for its VS Code launches.
+ *
+ * Launch state lives inside the checkout's ignored `tmp` directory, so an interrupted worker leaves
+ * nothing behind in the machine temp directory and teardown can remove the whole run at once.
+ */
+export const E2E_LAUNCH_ROOT = path.join(E2E_CODEBASE_ROOT, "tmp", "e2e-user-data", E2E_RUN_ID)
 const DLINE_EXTENSION_DIRECTORY_PATTERN = /^tuvokyang(?:dline)?\.dline-/i
 export const E2E_VSIX_INSTALL_TIMEOUT_MS = 120_000
 const INSTALL_DIAGNOSTIC_LIMIT = 4_000
@@ -196,9 +203,13 @@ export function ensureDlineVsixInstalled(executablePath: string, extensionsDir: 
  *
  * The `tmp` subdirectory is deliberately not created: VS Code redirects `TMP`/`TEMP` to it when
  * present, which would move temporary files that tests and mocked tooling rely on.
+ *
+ * Every root is created beneath {@link E2E_LAUNCH_ROOT}, which keeps one run's launch state in the
+ * checkout instead of the machine temp directory.
  */
 export function createLaunchIsolation(prefix: string): VSCodeLaunchIsolation {
-    const portableRoot = mkdtempSync(path.join(os.tmpdir(), prefix))
+    mkdirSync(E2E_LAUNCH_ROOT, { recursive: true })
+    const portableRoot = mkdtempSync(path.join(E2E_LAUNCH_ROOT, prefix))
     const userDataDir = path.join(portableRoot, "user-data")
     mkdirSync(userDataDir, { recursive: true })
     return { portableRoot, userDataDir }

@@ -23,4 +23,6 @@ export function resolveE2ERunId(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export const E2E_RUN_ID = resolveE2ERunId()
-export const E2E_OUTPUT_ROOT = path.resolve(__dirname, "..", "..", "..", "..", "tmp", "test-result", E2E_RUN_ID)
+/** Checkout root that owns every run-scoped artifact directory. */
+export const E2E_CODEBASE_ROOT = path.resolve(__dirname, "..", "..", "..", "..")
+export const E2E_OUTPUT_ROOT = path.join(E2E_CODEBASE_ROOT, "tmp", "test-result", E2E_RUN_ID)

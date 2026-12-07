@@ -1251,8 +1251,22 @@ async function commandWait(busDir, flags, probe = false) {
         const [original] = await readAfter(busDir, role, seq - 1)
         const request =
             original?.seq === seq && original.from === role && (original.kind === "question" || requests.has(original.kind))
-        if (request) replyTo = seq
-        else if (requestedReply !== undefined) throw new UsageError(`no matching outgoing request at ${role}#${seq}`)
+        if (request) {
+            // Only a typed request — one that named an item and revision — can be answered
+            // through `--reply-to`. A question posted without them has no typed reply to
+            // match, so pinning it would hide every plain answer and leave the wait asleep;
+            // such a wait must accept the next message addressed to the role instead.
+            //
+            // `--after` may also point at a typed request that a peer already answered.
+            // Pinning replyTo to that seq would then hide every later peer message and
+            // leave the wait asleep, so only pin while the request is still unanswered.
+            const typed = original.item !== undefined && typeof original.rev === "number"
+            const later = requestedReply === undefined ? await readAfter(busDir, role, seq) : []
+            const answered = later.some(
+                (message) => message.from !== role && (message.to === role || String(message.to ?? "").startsWith("group:")),
+            )
+            if (typed && !answered) replyTo = seq
+        } else if (requestedReply !== undefined) throw new UsageError(`no matching outgoing request at ${role}#${seq}`)
     }
     const criteria = { after, kinds, group, replyTo }
     if (role !== COORDINATOR) await beginWait(busDir, role, criteria, reason)
