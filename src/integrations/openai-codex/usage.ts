@@ -1,6 +1,7 @@
 import { buildExternalBasicHeaders } from "@/services/EnvUtils"
 import type { AccountUsageData, AccountUsageQuotaData } from "@/shared/ExtensionMessage"
 import { fetch as proxyFetch } from "@/shared/net"
+import { Logger } from "@/shared/services/Logger"
 import { type OpenAiCodexCredentialContext, openAiCodexOAuthManager } from "./oauth"
 import { type OpenAiCodexRuntimeConfig, resolveOpenAiCodexRuntimeConfig } from "./runtime-config"
 
@@ -138,7 +139,10 @@ export function parseOpenAiCodexResetCredits(value: unknown): OpenAiCodexResetCr
               ]
           })
         : []
-    return { credits, totalCount: Math.max(nonNegativeInteger(value.total_count), credits.length) }
+    return {
+        credits,
+        totalCount: Math.max(nonNegativeInteger(value.available_count), nonNegativeInteger(value.total_count), credits.length),
+    }
 }
 
 export function parseOpenAiCodexUsage(value: unknown): OpenAiCodexUsageSnapshot {
@@ -163,7 +167,7 @@ export function parseOpenAiCodexUsage(value: unknown): OpenAiCodexUsageSnapshot 
 
 export function parseOpenAiCodexResetCreditResult(value: unknown): OpenAiCodexResetCreditResult {
     if (!isRecord(value)) throw new Error("OpenAI Codex reset-credit response must be an object.")
-    const outcome = optionalString(value.result)
+    const outcome = optionalString(value.code) ?? optionalString(value.result)
     if (!outcome || !RESET_OUTCOMES.has(outcome as OpenAiCodexResetOutcome)) {
         throw new Error("OpenAI Codex reset-credit response has an unknown outcome.")
     }
@@ -236,18 +240,34 @@ export class OpenAiCodexUsageClient {
         const usagePayload = await this.requestJson(profileId, this.runtimeConfig.usageUrl, { method: "GET" }, options.signal)
         if (usagePayload === undefined) return undefined
         const usage = parseOpenAiCodexUsage(usagePayload)
-        const resetCreditsPayload = await this.requestJson(
-            profileId,
-            this.runtimeConfig.resetCreditsUrl,
-            { method: "GET" },
-            options.signal,
-        )
+        let resetCreditsPayload: unknown
+        try {
+            resetCreditsPayload = await this.requestJson(
+                profileId,
+                this.runtimeConfig.resetCreditsUrl,
+                { method: "GET" },
+                options.signal,
+            )
+        } catch (error) {
+            if (options.signal?.aborted) throw error
+            Logger.warn(
+                `[OpenAiCodexUsage] Reset-credit details unavailable; returning main usage snapshot: ${error instanceof Error ? error.message : String(error)}`,
+            )
+            return usage
+        }
         if (resetCreditsPayload === undefined) return usage
-        const resetCredits = parseOpenAiCodexResetCredits(resetCreditsPayload)
-        return {
-            ...usage,
-            resetCredits: resetCredits.credits,
-            resetCreditsAvailableCount: Math.max(usage.resetCreditsAvailableCount, resetCredits.totalCount),
+        try {
+            const resetCredits = parseOpenAiCodexResetCredits(resetCreditsPayload)
+            return {
+                ...usage,
+                resetCredits: resetCredits.credits,
+                resetCreditsAvailableCount: Math.max(usage.resetCreditsAvailableCount, resetCredits.totalCount),
+            }
+        } catch (error) {
+            Logger.warn(
+                `[OpenAiCodexUsage] Reset-credit details could not be parsed; returning main usage snapshot: ${error instanceof Error ? error.message : String(error)}`,
+            )
+            return usage
         }
     }
 
@@ -299,12 +319,16 @@ export class OpenAiCodexUsageClient {
                     signal: controller.signal,
                 })
                 if (response.status === 401 && attempt === 0) {
+                    await response.body?.cancel().catch(() => undefined)
                     const refreshed = await this.credentialProvider.forceRefreshCredentialContext(profileId)
                     if (!refreshed) return undefined
                     credential = refreshed
                     continue
                 }
-                if (!response.ok) throw new Error(`OpenAI Codex account request failed with status ${response.status}.`)
+                if (!response.ok) {
+                    await response.body?.cancel().catch(() => undefined)
+                    throw new Error(`OpenAI Codex account request failed with status ${response.status}.`)
+                }
                 return response.json()
             }
             return undefined

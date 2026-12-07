@@ -1,5 +1,6 @@
 import type { AccountUsageData, AccountUsageQuotaData } from "@shared/ExtensionMessage"
 import type { AccountUsageResetResult } from "@shared/proto/dline/account"
+import { formatCodexPlan } from "@shared/providers/codex-plan"
 import { TriangleAlertIcon } from "lucide-react"
 import { useState } from "react"
 import {
@@ -62,14 +63,46 @@ export function formatUsageRetrievedAt(
     return t("settings.ui.usage.updatedDays", { count: Math.floor(elapsedHours / 24) })
 }
 
+function quotaOrder(type: string): number {
+    switch (type) {
+        case "5hour":
+            return 0
+        case "daily":
+            return 1
+        case "weekly":
+            return 2
+        case "weekly_scoped":
+            return 3
+        case "monthly":
+            return 4
+        default:
+            return 5
+    }
+}
+
+function displayedRemainingPercent(quota: AccountUsageQuotaData): number {
+    return Number(usageRemainingPercent(quota).toFixed(0))
+}
+
+/**
+ * Select the single quota shown by summary surfaces (chat bar and settings card).
+ *
+ * Exhausted windows (`0%` remaining) always win because they actively block
+ * requests. Otherwise windows are evaluated in fixed priority order (`5h`,
+ * `daily`, `weekly`, `monthly`), picking the first window whose displayed
+ * remaining percentage is below `100%` and falling back to the first window in
+ * that order when all windows are full.
+ */
 export function selectEffectiveUsageQuota(quotas: readonly AccountUsageQuotaData[]): AccountUsageQuotaData | undefined {
-    return quotas.filter(isReadableUsageQuota).sort((left, right) => {
-        const remainingDifference = usageRemainingPercent(left) - usageRemainingPercent(right)
-        if (remainingDifference !== 0) return remainingDifference
-        if (left.type === "5hour") return -1
-        if (right.type === "5hour") return 1
-        return 0
-    })[0]
+    const ordered = quotas.filter(isReadableUsageQuota).sort((left, right) => {
+        const orderDifference = quotaOrder(left.type) - quotaOrder(right.type)
+        if (orderDifference !== 0) return orderDifference
+        return usageRemainingPercent(left) - usageRemainingPercent(right)
+    })
+    if (ordered.length === 0) return undefined
+    const exhausted = ordered.find((quota) => usageRemainingPercent(quota) <= 0)
+    if (exhausted) return exhausted
+    return ordered.find((quota) => displayedRemainingPercent(quota) < 100) ?? ordered[0]
 }
 
 export function providerUsageProgressTone(remainingPercent: number): ProviderUsageProgressTone {
@@ -305,15 +338,16 @@ export function ProviderUsageDetails({
     // Shown by both the chat tooltip and the expanded menu, because the reading
     // is only as current as the last refresh in either surface.
     const retrievedAt = showRetrievedAt ? formatUsageRetrievedAt(usage.retrievedAt, t) : undefined
+    const planLabel = usage.providerId === "openai-codex" ? formatCodexPlan(usage.planType) : usage.planType
 
     return (
         <>
             <div className="flex flex-col gap-2 text-xs">
                 {retrievedAt ? <span className="text-[10px] text-description">{retrievedAt}</span> : null}
-                {usage.planType ? (
+                {planLabel ? (
                     <div className="flex items-center justify-between gap-2">
                         <span className="text-description">{t("settings.ui.opencode.plan")}</span>
-                        <span className="font-medium text-foreground">{usage.planType}</span>
+                        <span className="font-medium text-foreground">{planLabel}</span>
                     </div>
                 ) : null}
                 {!usage.planType && usage.remainingBalance !== undefined ? (

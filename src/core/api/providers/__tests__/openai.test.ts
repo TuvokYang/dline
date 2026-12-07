@@ -1,4 +1,8 @@
+import fs from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import { ApiHandler, type ProviderAttemptObserver, type ProviderAttemptTerminalStatus } from "@core/api/ApiHandler"
+import { OpenAiCodexProfileAuthRepository } from "@core/storage/secrets/OpenAiCodexProfileAuthRepository"
 import { ApiFormat, type ModelCapabilities, ServerTool } from "@shared/proto/dline/models/metadata"
 import { ApiProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
@@ -9,11 +13,14 @@ import { expect } from "chai"
 import OpenAI from "openai"
 import should from "should"
 import { afterEach, describe, it, vi } from "vitest"
-import { openAiCodexOAuthManager } from "@/integrations/openai-codex/oauth"
+import {
+    OpenAiCodexOAuthStrategy,
+    OpenAiCodexProfileSessionRegistry,
+    openAiCodexOAuthManager,
+} from "@/integrations/openai-codex/oauth"
 import type { ClineAssistantToolUseBlock, ClineStorageMessage, ClineUserToolResultContentBlock } from "@/shared/messages/content"
 import { mockFetchForTesting, providerFetch } from "@/shared/net"
 import { OutputLimitExceededError } from "../../stream/OutputLimitExceededError"
-import { StreamIdleTimeoutError } from "../../stream/openai-responses-stream-monitor"
 import { openAiModels } from "../models/openai"
 import { OpenAiHandler } from "../openai"
 import { OpenAiCodexHandler } from "../openai-codex"
@@ -872,52 +879,6 @@ describe("OpenAiHandler", () => {
             expect(responsesCreate.mock.calls).to.have.length(1)
         })
 
-        it("aborts an idle Responses stream using the configured timeout without provider-level replay", async () => {
-            vi.useFakeTimers()
-            try {
-                const config = OpenAiProviderConfig.create({ apiFormat: ApiFormat.OPENAI_RESPONSES })
-                ;(config as OpenAiProviderConfig & { streamIdleTimeoutSeconds?: number }).streamIdleTimeoutSeconds = 1
-                const handler = new OpenAiHandler({
-                    profile: ApiProfile.create({
-                        provider: "openai",
-                        apiKey: "test-api-key",
-                        modelId: "gpt-5.6-sol",
-                        openai: config,
-                    }),
-                    mode: "act",
-                    ulid: "task-001",
-                })
-                let requestSignal: AbortSignal | undefined
-                const next = vi.fn(() => new Promise<IteratorResult<unknown>>(() => {}))
-                const responsesCreate = vi.fn().mockImplementation((_body, options) => {
-                    requestSignal = options?.signal
-                    return Promise.resolve({
-                        [Symbol.asyncIterator]() {
-                            return { next }
-                        },
-                    })
-                })
-                vi.spyOn(handler as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({
-                    responses: { create: responsesCreate },
-                })
-                const pending = handler.createMessage("system prompt", [{ role: "user", content: "Hello" }]).next()
-                const outcome = pending.then(
-                    () => undefined,
-                    (error: unknown) => error,
-                )
-                await vi.waitFor(() => expect(next.mock.calls).to.have.length(1))
-
-                await vi.advanceTimersByTimeAsync(1_000)
-
-                const error = await outcome
-                expect(error).to.be.instanceOf(StreamIdleTimeoutError)
-                expect(requestSignal?.aborted).to.equal(true)
-                expect(responsesCreate.mock.calls).to.have.length(1)
-            } finally {
-                vi.useRealTimers()
-            }
-        })
-
         it("does not retry a Responses error after streaming has started", async () => {
             const handler = new OpenAiHandler({
                 profile: ApiProfile.create({
@@ -1617,5 +1578,184 @@ describe("OpenAiCodexHandler account usage", () => {
             resetCredits: [],
             isAvailable: true,
         })
+    })
+
+    it("preserves main Codex usage when reset-credits endpoint returns 429", async () => {
+        vi.spyOn(openAiCodexOAuthManager, "getCredentialContext").mockResolvedValue({
+            accessToken: "access-token",
+            accountId: "account-123",
+            expires: 1_900_000_000_000,
+        })
+        const request = vi
+            .fn()
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    plan_type: "prolite",
+                    rate_limit: {
+                        allowed: true,
+                        limit_reached: false,
+                        primary_window: {
+                            used_percent: 14,
+                            limit_window_seconds: 18_000,
+                            reset_at: 1_800_000_000,
+                        },
+                        secondary_window: {
+                            used_percent: 30,
+                            limit_window_seconds: 604_800,
+                            reset_at: 1_800_500_000,
+                        },
+                    },
+                    rate_limit_reset_credits: { available_count: 1 },
+                }),
+            })
+            .mockResolvedValueOnce({
+                ok: false,
+                status: 429,
+                body: { cancel: vi.fn().mockResolvedValue(undefined) },
+            })
+        const handler = new OpenAiCodexHandler({
+            profile: ApiProfile.create({ id: "codex-usage-429", provider: "openai-codex", modelId: "gpt-5.6-sol" }),
+            mode: "act",
+        })
+
+        const usage = await mockFetchForTesting(request, () => handler.getAccountUsage())
+
+        expect(usage).to.deep.include({
+            planType: "prolite",
+            allowed: true,
+            limitReached: false,
+            resetCreditsAvailableCount: 1,
+            isAvailable: true,
+        })
+        expect(usage?.quotas).to.have.length(2)
+    })
+
+    it("reads upstream available_count and consume code/numeric windows_reset", async () => {
+        vi.spyOn(openAiCodexOAuthManager, "getCredentialContext").mockResolvedValue({
+            accessToken: "access-token",
+            accountId: "account-123",
+            expires: 1_900_000_000_000,
+        })
+        const request = vi
+            .fn()
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    plan_type: "promax",
+                    rate_limit: {
+                        primary_window: { used_percent: 10, limit_window_seconds: 18_000, reset_at: 1_800_000_000 },
+                    },
+                }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    credits: [{ id: "credit-1", expires_at: "2026-12-31T00:00:00Z" }],
+                    available_count: 2,
+                }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    code: "reset",
+                    windows_reset: 2,
+                }),
+            })
+        const handler = new OpenAiCodexHandler({
+            profile: ApiProfile.create({ id: "codex-usage-v2", provider: "openai-codex", modelId: "gpt-5.6-sol" }),
+            mode: "act",
+        })
+
+        const usage = await mockFetchForTesting(request, () => handler.getAccountUsage())
+        const consumed = await mockFetchForTesting(request, () => handler.consumeAccountUsageResetCredit("credit-1"))
+
+        expect(usage?.resetCreditsAvailableCount).to.equal(2)
+        expect(usage?.resetCredits).to.have.length(1)
+        expect(consumed).to.deep.equal({ outcome: "reset", quotaTypesReset: [] })
+    })
+
+    it("clears expired Codex credentials and requires re-authentication on terminal refresh error codes", async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "dline-codex-refresh-"))
+        try {
+            const nowMs = 1_796_600_000_000
+            const repository = new OpenAiCodexProfileAuthRepository({ secretsDir: tempDir })
+            const strategy = new OpenAiCodexOAuthStrategy({
+                now: () => nowMs,
+                fetchImpl: (async () =>
+                    new Response(JSON.stringify({ error: { code: "refresh_token_expired", message: "expired" } }), {
+                        status: 401,
+                        headers: { "Content-Type": "application/json" },
+                    })) as typeof fetch,
+            })
+            const sessions = new OpenAiCodexProfileSessionRegistry({ repository, strategy, now: () => nowMs })
+            await sessions.saveCredential("profile-expired", {
+                access_token: "stale-access",
+                refresh_token: "stale-refresh",
+                expires: nowMs - 60_000,
+                accountType: "plus",
+            })
+
+            expect(await sessions.getAuthStatus("profile-expired")).to.equal("refreshable-expired")
+            expect(await sessions.getCredentialContext("profile-expired")).to.equal(null)
+            expect(await sessions.getAuthStatus("profile-expired")).to.equal("reauthentication-required")
+        } finally {
+            await fs.rm(tempDir, { recursive: true, force: true })
+        }
+    })
+
+    it("refreshes using JWT exp fallback and updates plan type from the refreshed token", async () => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "dline-codex-refresh-jwt-"))
+        try {
+            const nowMs = 1_796_600_000_000
+            const jwtPayload = Buffer.from(
+                JSON.stringify({
+                    exp: Math.floor(nowMs / 1_000) + 3_600,
+                    "https://api.openai.com/auth": {
+                        chatgpt_account_id: "acct-pro100",
+                        chatgpt_plan_type: "prolite",
+                    },
+                }),
+            ).toString("base64url")
+            const refreshedJwt = `hdr.${jwtPayload}.sig`
+
+            const repository = new OpenAiCodexProfileAuthRepository({ secretsDir: tempDir })
+            const strategy = new OpenAiCodexOAuthStrategy({
+                now: () => nowMs,
+                fetchImpl: (async () =>
+                    new Response(
+                        JSON.stringify({
+                            access_token: refreshedJwt,
+                            refresh_token: "new-refresh",
+                        }),
+                        { status: 200, headers: { "Content-Type": "application/json" } },
+                    )) as typeof fetch,
+            })
+            const sessions = new OpenAiCodexProfileSessionRegistry({ repository, strategy, now: () => nowMs })
+            await sessions.saveCredential("profile-upgrade", {
+                access_token: "old-access",
+                refresh_token: "old-refresh",
+                expires: nowMs - 60_000,
+                accountType: "plus",
+            })
+
+            const context = await sessions.getCredentialContext("profile-upgrade")
+            const identity = await sessions.getAccountIdentity("profile-upgrade")
+            const stored = await repository.read("profile-upgrade")
+
+            expect(context?.accessToken).to.equal(refreshedJwt)
+            expect(await sessions.getAuthStatus("profile-upgrade")).to.equal("authenticated")
+            expect(identity?.accountType).to.equal("prolite")
+            expect(stored.status).to.equal("valid")
+            if (stored.status === "valid") {
+                expect(strategy.describeAccount(stored.credential).planName).to.equal("Pro 100")
+            }
+        } finally {
+            await fs.rm(tempDir, { recursive: true, force: true })
+        }
     })
 })

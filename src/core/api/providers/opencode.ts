@@ -101,7 +101,7 @@ const OPENCODE_USAGE_WINDOWS: readonly {
     readonly shortLabel: string
     readonly windowSeconds: number
 }[] = [
-    { key: "rolling", type: "rolling-5h", label: "5 Hour", shortLabel: "5h", windowSeconds: 18_000 },
+    { key: "rolling", type: "5hour", label: "5 Hour", shortLabel: "5h", windowSeconds: 18_000 },
     { key: "weekly", type: "weekly", label: "Weekly", shortLabel: "week", windowSeconds: 604_800 },
     { key: "monthly", type: "monthly", label: "Monthly", shortLabel: "month", windowSeconds: 2_592_000 },
 ]

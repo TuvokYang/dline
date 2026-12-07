@@ -1,4 +1,4 @@
-import type { AccountUsageData, AccountUsageQuotaData } from "@shared/ExtensionMessage"
+import type { AccountUsageData } from "@shared/ExtensionMessage"
 import { AccountUsageResetCreditRequest, type AccountUsageResetResult, ProviderUsageRequest } from "@shared/proto/dline/account"
 import { protoToAccountUsage } from "@shared/proto-conversions/account-usage-conversion"
 import { LoaderIcon, RefreshCwIcon } from "lucide-react"
@@ -61,25 +61,6 @@ function calculateUsageClickMenuPosition(
 }
 
 const ignoreResetCredit = async (_creditId: string): Promise<AccountUsageResetResult | undefined> => undefined
-
-/**
- * Choose the one quota this bar can show.
- *
- * The five-hour window is the one a user acts on most often, so it wins while
- * it is the binding constraint. It must not win once another window is
- * exhausted: that window is what actually blocks the next request, and showing
- * plenty of five-hour headroom instead would contradict the blocked state.
- */
-function selectChatInputUsageQuota(quotas: readonly AccountUsageQuotaData[]): AccountUsageQuotaData | undefined {
-    const mostConstrainedQuota = selectEffectiveUsageQuota(quotas)
-    if (mostConstrainedQuota && usageRemainingPercent(mostConstrainedQuota) <= 0) {
-        return mostConstrainedQuota
-    }
-    const activeFiveHourQuota = quotas.find(
-        (quota) => quota.type === "5hour" && isReadableUsageQuota(quota) && usageRemainingPercent(quota) < 100,
-    )
-    return activeFiveHourQuota ?? mostConstrainedQuota
-}
 
 /** Existing account usage surface, enhanced by provider-owned capability data. */
 export const UsageBar = () => {
@@ -160,7 +141,7 @@ export const UsageBar = () => {
     // A quota without a usable bound or reading says nothing about the account,
     // so it is dropped rather than rendered as a number the user would act on.
     const quotas = usage.quotas?.filter(isReadableUsageQuota) ?? []
-    const effectiveQuota = selectChatInputUsageQuota(quotas)
+    const effectiveQuota = selectEffectiveUsageQuota(quotas)
     // The provider names its own window: a calendar week and a rolling seven
     // days are different things, so the bar no longer derives "7d" from a type.
     const summary = effectiveQuota

@@ -1,0 +1,162 @@
+import type { AccountUsageData } from "@shared/ExtensionMessage"
+import { OpenAiCodexAuthStatus, type OpenAiCodexAuthStatusResponse } from "@shared/proto/dline/account"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { UsageBar } from "@/components/chat/UsageBar"
+import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
+import { OpenAiCodexOAuthControl } from "../OpenAiCodexOAuthControl"
+import { ProviderUsage } from "../ProviderUsage"
+
+const mocks = vi.hoisted(() => ({
+    accountUsage: undefined as AccountUsageData | undefined,
+    getOpenAiCodexAuthStatus: vi.fn<() => Promise<OpenAiCodexAuthStatusResponse>>(),
+    getProviderUsage: vi.fn(),
+}))
+
+vi.mock("@/context/ExtensionStateContext", () => ({
+    useExtensionState: () => ({
+        accountUsage: mocks.accountUsage,
+        apiConfiguration: { actModeProfileId: "profile-usage", planModeProfileId: "profile-usage" },
+        mode: "act",
+    }),
+}))
+
+vi.mock("@/services/grpc-client", () => ({
+    AccountServiceClient: {
+        getOpenAiCodexAuthStatus: () => mocks.getOpenAiCodexAuthStatus(),
+        getProviderUsage: () => mocks.getProviderUsage(),
+        startOpenAiCodexSignIn: vi.fn(),
+        completeOpenAiCodexCallbackUri: vi.fn(),
+        importOpenAiCodexCredentialJson: vi.fn(),
+        cancelOpenAiCodexSignIn: vi.fn(),
+        signOutOpenAiCodexProfile: vi.fn(),
+        consumeAccountUsageResetCredit: vi.fn(),
+    },
+}))
+
+function buildOpenCodeUsage(used: { fiveHour: number; weekly: number; monthly: number }): AccountUsageData {
+    return {
+        profileId: "profile-usage",
+        providerId: "opencode",
+        currency: "USD",
+        planType: "opencode-go",
+        isAvailable: true,
+        quotas: [
+            { type: "5hour", label: "5 Hour", shortLabel: "5h", used: used.fiveHour, limit: 100 },
+            { type: "weekly", label: "Weekly", shortLabel: "week", used: used.weekly, limit: 100 },
+            { type: "monthly", label: "Monthly", shortLabel: "month", used: used.monthly, limit: 100 },
+        ],
+    }
+}
+
+function renderUsageSurfaces(usage: AccountUsageData) {
+    mocks.accountUsage = usage
+    return render(
+        <UiLanguageProvider language="en">
+            <UsageBar />
+            <ProviderUsage enabled pollIntervalMs={null} profileId="profile-usage" />
+        </UiLanguageProvider>,
+    )
+}
+
+describe("Provider usage summary and Codex plan presentation", () => {
+    beforeEach(() => {
+        vi.clearAllMocks()
+        mocks.accountUsage = undefined
+        mocks.getProviderUsage.mockResolvedValue({})
+    })
+
+    it.each([
+        {
+            name: "prefers active 5h over lower monthly remaining",
+            used: { fiveHour: 14, weekly: 5, monthly: 52 },
+            barText: "5h: 86%",
+            settingsSummary: "5 Hour 86%",
+        },
+        {
+            name: "advances to weekly when 5h is 100% remaining even if monthly is lower",
+            used: { fiveHour: 0, weekly: 5, monthly: 52 },
+            barText: "week: 95%",
+            settingsSummary: "Weekly 95%",
+        },
+        {
+            name: "advances to weekly when 5h rounds to 100% remaining",
+            used: { fiveHour: 0.2, weekly: 5, monthly: 52 },
+            barText: "week: 95%",
+            settingsSummary: "Weekly 95%",
+        },
+        {
+            name: "advances to monthly when both 5h and weekly are 100% remaining",
+            used: { fiveHour: 0, weekly: 0, monthly: 52 },
+            barText: "month: 48%",
+            settingsSummary: "Monthly 48%",
+        },
+        {
+            name: "falls back to 5h when all windows are 100% remaining",
+            used: { fiveHour: 0, weekly: 0, monthly: 0 },
+            barText: "5h: 100%",
+            settingsSummary: "5 Hour 100%",
+        },
+        {
+            name: "prioritizes a 0% blocking window ahead of active 5h",
+            used: { fiveHour: 14, weekly: 5, monthly: 100 },
+            barText: "month: 0%",
+            settingsSummary: "Monthly 0%",
+        },
+    ])("keeps chat bar and settings summary aligned: $name", ({ used, barText, settingsSummary }) => {
+        renderUsageSurfaces(buildOpenCodeUsage(used))
+
+        expect(screen.getByRole("button", { name: "Provider usage" })).toHaveTextContent(barText)
+        expect(screen.getByRole("button", { name: `Usage ${settingsSummary}` })).toBeVisible()
+    })
+
+    it.each([
+        { rawPlan: "plus", expectedLabel: "Plus" },
+        { rawPlan: "prolite", expectedLabel: "Pro 100" },
+        { rawPlan: "pro", expectedLabel: "Pro 200" },
+        { rawPlan: "promax", expectedLabel: "Pro 500" },
+    ])("formats ChatGPT plan tier $rawPlan as $expectedLabel in auth card and usage details", async ({
+        rawPlan,
+        expectedLabel,
+    }) => {
+        mocks.accountUsage = {
+            profileId: "profile-usage",
+            providerId: "openai-codex",
+            currency: "",
+            planType: rawPlan,
+            isAvailable: true,
+            quotas: [{ type: "weekly", label: "7 day", shortLabel: "7d", used: 20, limit: 100 }],
+        }
+        mocks.getOpenAiCodexAuthStatus.mockResolvedValue({
+            profileId: "profile-usage",
+            status: OpenAiCodexAuthStatus.OPEN_AI_CODEX_AUTH_STATUS_AUTHENTICATED,
+            flowId: "",
+            account: {
+                accountId: "acct-1",
+                displayName: "user@example.com",
+                email: "user@example.com",
+                accountType: rawPlan,
+                expiresAtMs: 1_900_000_000_000,
+            },
+        })
+
+        render(
+            <UiLanguageProvider language="en">
+                <OpenAiCodexOAuthControl profileId="profile-usage" />
+            </UiLanguageProvider>,
+        )
+
+        await waitFor(() => {
+            expect(screen.getByText(expectedLabel)).toBeVisible()
+        })
+        fireEvent.click(await screen.findByRole("button", { name: "Usage 7 day 80%" }))
+        expect(screen.getAllByText(expectedLabel)).toHaveLength(2)
+    })
+
+    it("preserves non-Codex provider plan labels verbatim in usage details", () => {
+        renderUsageSurfaces(buildOpenCodeUsage({ fiveHour: 14, weekly: 5, monthly: 52 }))
+        fireEvent.click(screen.getByRole("button", { name: "Usage 5 Hour 86%" }))
+
+        expect(screen.getByText("opencode-go")).toBeVisible()
+    })
+})
