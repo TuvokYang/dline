@@ -74,6 +74,10 @@ Three rules hold for every participant. Write them once here and enforce them fr
 2. **No turn-end exit from a domain without `dismiss`.** Only `bus may-finish` exiting 0 permits `attempt_completion`. `release` settles an
    item or batch while keeping the domain alive for follow-up assignments; only `dismiss` ends the domain task. A domain that ended its turn
    without a recorded `dismiss` delivered nothing you can accept; a summary, a silence, or a self-declared completion is not a delivery.
+   **Only the coordinator authorizes `completed`.** A domain must not write `completed` or `archived` into its Task record, `progress.md`,
+   `goals.yaml`, or `status.yml`, and must not claim the work is done, delivered, or complete. Read `release`, green suites, finished
+   checklists and domain summaries as evidence, then close the Task yourself once the acceptance and verification records agree. Treat a
+   domain that declared its own completion as an open item: record `--kind violation` and re-dispatch after acknowledgement.
 3. **Automatic compaction is never a reason to stop.** Context usage never justifies stopping, narrowing the approved scope,
    skipping verification, lowering acceptance, or declaring completion. Compaction hands off context; it is not a stop signal.
    After it, re-read the current step's records and the actual files, then continue. When the window runs high, shrink the read

@@ -28,6 +28,10 @@ These are not style preferences; they reflect Dline's Task loop and `[TURN-END]`
    `kill_command`). A completed `focus_chain` tracks local steps only — per Dline's completion contract it never means your domain task is
    done. Likewise, `release` settles an item or batch while keeping your Task alive for further assignments; only a `dismiss` record plus zero
    open items clears `may-finish`. Without a recorded dismiss you keep going: implement, verify, report evidence, wait.
+   Never mark the assignment finished yourself. Do not write `completed` or `archived` into your Task record, `progress.md`, `goals.yaml`, or
+   `status.yml`, and do not describe the work as done, delivered, or complete in a receipt. `completed` is a coordinator decision taken after
+   reviewing evidence: `release`, a green suite, a finished checklist, and your own summary are evidence offered to the coordinator, never
+   authorization to close the Task. A self-declared completion is recorded as `--kind violation`.
 3. **Automatic compaction is never a reason to stop.** Context usage never justifies stopping, narrowing the approved scope, skipping
    verification, lowering acceptance, or declaring completion. Compaction hands off context rather than ending the work; after it, run
    `$BUS resume --as <channel>` and `$BUS current --as <channel>`, re-read the current step's records and actual files, then continue.
@@ -35,6 +39,10 @@ These are not style preferences; they reflect Dline's Task loop and `[TURN-END]`
    research workers (keep subagents strictly for bounded internal read-only tasks; never register them on the bus).
 
 ## Work through the bus, then wait in the foreground
+
+Every report, execution update and coordination request goes through the bus to your coordinator. Direct point-to-point traffic to a peer is
+allowed only when the coordinator has explicitly permitted that exchange; without that permission a peer message is a protocol breach you
+must not send. Never ask the user, never report by ending your turn, and never substitute chat prose for a bus record.
 
 Every message you send goes through the script. A receipt written as chat prose is not a receipt: it has no `seq`, the coordinator cannot
 count it, and `may-finish` will still refuse you.
