@@ -248,4 +248,46 @@ describe("Workspace ACP process PID persistence and 24-hour idle cleanup", () =>
         await manager.disposeAll()
         expect(disposeOther).toHaveBeenCalledTimes(1)
     })
+
+    it("keeps the last issued activity transition when busy and idle writes overlap", async () => {
+        const rootDir = createTempDir("dline-acp-ordering-")
+        const registryDir = path.join(rootDir, "registry")
+        const registry = new AcpProcessRegistry(() => registryDir)
+        const pid = 42001
+
+        await registry.record({
+            provider: "antigravity",
+            pid,
+            ownerPid: process.pid,
+            workspacePath: rootDir,
+            cwd: rootDir,
+            binaryPath: "/usr/local/bin/agy",
+            commandHint: "acp",
+            state: "idle",
+            startedAtMs: 1_000,
+            lastActiveAtMs: 1_000,
+            idleSinceMs: 1_000,
+        })
+
+        // The process pool issues both transitions without awaiting them, so acquire/release of one
+        // pooled child can overlap here. The later transition must be the persisted state.
+        await Promise.all([registry.markBusy(pid, 2_000), registry.markIdle(pid, 3_000)])
+
+        expect(await registry.list()).toEqual([
+            {
+                version: 1,
+                provider: "antigravity",
+                pid,
+                ownerPid: process.pid,
+                workspacePath: rootDir,
+                cwd: rootDir,
+                binaryPath: "/usr/local/bin/agy",
+                commandHint: "acp",
+                state: "idle",
+                startedAtMs: 1_000,
+                lastActiveAtMs: 3_000,
+                idleSinceMs: 3_000,
+            },
+        ])
+    })
 })

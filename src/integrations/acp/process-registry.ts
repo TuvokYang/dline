@@ -141,17 +141,49 @@ export class AcpProcessRegistry {
         return path.join(this.dir, `${pid}.json`)
     }
 
+    /**
+     * Tail of the mutation chain for one PID record.
+     *
+     * Activity transitions arrive as fire-and-forget calls, and each one reads the current record
+     * before rewriting it. Two overlapping transitions could therefore install the earlier state
+     * last, so a released process could be persisted as busy with no idle timestamp. Chaining the
+     * mutations per PID keeps the last issued transition authoritative.
+     */
+    private readonly pendingMutations = new Map<number, Promise<void>>()
+
+    private mutateRecord(pid: number, operation: () => Promise<void>): Promise<void> {
+        const previous = this.pendingMutations.get(pid) ?? Promise.resolve()
+        const next = previous.then(operation, operation)
+        const tracked = next.catch(() => undefined)
+        this.pendingMutations.set(pid, tracked)
+        void tracked.then(() => {
+            if (this.pendingMutations.get(pid) === tracked) {
+                this.pendingMutations.delete(pid)
+            }
+        })
+        return next
+    }
+
+    private async awaitPendingMutation(pid: number): Promise<void> {
+        const pending = this.pendingMutations.get(pid)
+        if (pending) {
+            await pending
+        }
+    }
+
     async record(entry: Omit<PersistedAcpProcessRecord, "version">): Promise<void> {
         if (!Number.isInteger(entry.pid) || entry.pid <= 0) {
             return
         }
-        const dir = this.dir
-        await fs.mkdir(dir, { recursive: true })
-        const payload: PersistedAcpProcessRecord = {
-            version: 1,
-            ...entry,
-        }
-        await writeJsonAtomic(this.recordFilePath(entry.pid), payload)
+        await this.mutateRecord(entry.pid, async () => {
+            const dir = this.dir
+            await fs.mkdir(dir, { recursive: true })
+            const payload: PersistedAcpProcessRecord = {
+                version: 1,
+                ...entry,
+            }
+            await writeJsonAtomic(this.recordFilePath(entry.pid), payload)
+        })
     }
 
     async markBusy(pid: number, nowMs = Date.now()): Promise<void> {
@@ -171,22 +203,24 @@ export class AcpProcessRegistry {
         if (!Number.isInteger(pid) || pid <= 0) {
             return
         }
-        const filePath = this.recordFilePath(pid)
-        let existing: PersistedAcpProcessRecord | undefined
-        try {
-            const content = await fs.readFile(filePath, "utf8")
-            existing = parseRecord(JSON.parse(content))
-        } catch {
-            return
-        }
-        if (!existing) {
-            return
-        }
-        await writeJsonAtomic(filePath, {
-            ...existing,
-            state,
-            lastActiveAtMs,
-            idleSinceMs,
+        await this.mutateRecord(pid, async () => {
+            const filePath = this.recordFilePath(pid)
+            let existing: PersistedAcpProcessRecord | undefined
+            try {
+                const content = await fs.readFile(filePath, "utf8")
+                existing = parseRecord(JSON.parse(content))
+            } catch {
+                return
+            }
+            if (!existing) {
+                return
+            }
+            await writeJsonAtomic(filePath, {
+                ...existing,
+                state,
+                lastActiveAtMs,
+                idleSinceMs,
+            })
         })
     }
 
@@ -194,7 +228,9 @@ export class AcpProcessRegistry {
         if (!Number.isInteger(pid) || pid <= 0) {
             return
         }
-        await fs.rm(this.recordFilePath(pid), { force: true }).catch(() => undefined)
+        await this.mutateRecord(pid, async () => {
+            await fs.rm(this.recordFilePath(pid), { force: true }).catch(() => undefined)
+        })
     }
 
     async list(options?: { readonly provider?: string; readonly workspacePath?: string }): Promise<PersistedAcpProcessRecord[]> {
@@ -209,6 +245,7 @@ export class AcpProcessRegistry {
             if (!RECORD_FILE_PATTERN.test(name)) {
                 continue
             }
+            await this.awaitPendingMutation(Number.parseInt(name, 10))
             try {
                 const content = await fs.readFile(path.join(this.dir, name), "utf8")
                 const parsed = parseRecord(JSON.parse(content))
@@ -244,6 +281,7 @@ export class AcpProcessRegistry {
             if (!RECORD_FILE_PATTERN.test(name)) {
                 continue
             }
+            await this.awaitPendingMutation(Number.parseInt(name, 10))
             const filePath = path.join(this.dir, name)
             let record: PersistedAcpProcessRecord | undefined
             try {
