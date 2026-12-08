@@ -73,6 +73,21 @@ A user instruction may explicitly authorize several named operations; do not ask
 
 Never use unconditional `--force`. When history replacement is explicitly approved, refresh the remote SHA and bind an explicit `--force-with-lease` to that SHA.
 
+### Local verification precedes every push
+
+A shared branch is not a verification service. GitHub Actions reports whether a change works; it is never how a change is discovered to work. Verification is scoped to the change, not to the repository.
+
+- Reproduce a failure locally and state a concrete cause before editing the code that owns it.
+- Verify what the change touches: the tests of the fix plus the tests that cover behavior it can affect. A full-suite run is not a push requirement.
+- Code that already passed its relevant verification does not need to be tested again in order to push it. Re-run only what the new edits can invalidate.
+- After a reported failure or a red required check, run the fix's tests and the tests affected by it. Do not repeat untouched suites.
+- Never push a commit whose relevant tests fail locally, and never push an unverified change in order to read what CI says.
+- Never push successive speculative changes to a shared branch to narrow a guess. Diagnose with local reproduction, reading the code, or a throwaway branch that nobody else depends on.
+- Diagnostic instrumentation counts as a change: it needs the same scoped verification and a stated question it answers.
+- Disabling, skipping, or weakening a failing test to make a push green is prohibited. Report the failure instead.
+
+The only exception is a change whose own effect can only be observed on a hosted runner, and its push preview must say which local check is impossible and what the run is expected to prove.
+
 ## 4. Worktrees and independent branches
 
 - Every parallel worktree must use its own independent branch, never shared `dev` or `main`.
