@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { resolveCliPathFromVSCodeExecutablePath } from "@vscode/test-electron"
-import { E2E_CODEBASE_ROOT, E2E_RUN_ID } from "./run-context"
+import { E2E_RUN_ID } from "./run-context"
 
 /**
  * Filesystem locations that hold the machine state of a single test VS Code launch.
@@ -20,13 +20,45 @@ export interface VSCodeLaunchIsolation {
 
 export const E2E_EXTENSIONS_ROOT = path.join(os.tmpdir(), "dline-e2e-extensions", E2E_RUN_ID)
 /**
- * Parent of every portable root this run creates for its VS Code launches.
+ * Machine temp base that holds every portable root of this run.
  *
- * Launch state lives inside the checkout's ignored `tmp` directory, so an interrupted worker leaves
- * nothing behind in the machine temp directory and teardown can remove the whole run at once.
+ * VS Code serves single-instance IPC through `<user data>/<ipc version>-main.sock` on POSIX, and an
+ * `AF_UNIX` path is limited to 108 bytes on Linux and 104 on macOS. A checkout under a long path
+ * leaves no room for that socket, and the main process then exits with `listen EINVAL` before any
+ * window exists, which Playwright only reports as a closed browser. `/tmp` is short on both POSIX
+ * platforms. Windows uses named pipes instead of socket files and keeps the platform temp base.
  */
-export const E2E_LAUNCH_ROOT = path.join(E2E_CODEBASE_ROOT, "tmp", "e2e-user-data", E2E_RUN_ID)
+const E2E_LAUNCH_PARENT =
+    process.platform === "win32" ? path.join(os.tmpdir(), "dline-e2e-launch") : path.join("/tmp", "dline-e2e-launch")
+/** Parent of every portable root this run creates for its VS Code launches. */
+export const E2E_LAUNCH_ROOT = path.join(E2E_LAUNCH_PARENT, E2E_RUN_ID)
 const DLINE_EXTENSION_DIRECTORY_PATTERN = /^tuvokyang(?:dline)?\.dline-/i
+/** Socket name sample that covers the `<ipc version>-main.sock` file VS Code writes. */
+const VSCODE_SOCKET_NAME_SAMPLE = "999.99-main.sock"
+
+/** `sun_path` capacity; BSD systems, including macOS, reserve four bytes for the terminator. */
+function unixSocketPathLimit(platform: NodeJS.Platform): number {
+    return platform === "darwin" ? 104 : 108
+}
+
+/**
+ * Fail before launch when the user data path cannot hold VS Code's IPC socket.
+ *
+ * An over-long path terminates the Electron main process, so the budget is checked where the
+ * portable layout is created and reports the offending path instead of a closed browser.
+ */
+export function assertUserDataSocketBudget(userDataDir: string, platform: NodeJS.Platform = process.platform): void {
+    if (platform === "win32") return
+
+    const socketPath = path.join(userDataDir, VSCODE_SOCKET_NAME_SAMPLE)
+    const limit = unixSocketPathLimit(platform)
+    const size = Buffer.byteLength(socketPath)
+    if (size <= limit) return
+
+    throw new Error(
+        `VS Code cannot create its IPC socket: ${socketPath} needs ${size} bytes but a UNIX socket path allows ${limit}`,
+    )
+}
 export const E2E_VSIX_INSTALL_TIMEOUT_MS = 120_000
 const INSTALL_DIAGNOSTIC_LIMIT = 4_000
 const PACKAGED_E2E_LIFECYCLES = new Set(["test:e2e", "test:e2e:optimal", "test:e2e:pressure"])
@@ -204,14 +236,15 @@ export function ensureDlineVsixInstalled(executablePath: string, extensionsDir: 
  * The `tmp` subdirectory is deliberately not created: VS Code redirects `TMP`/`TEMP` to it when
  * present, which would move temporary files that tests and mocked tooling rely on.
  *
- * Every root is created beneath {@link E2E_LAUNCH_ROOT}, which keeps one run's launch state in the
- * checkout instead of the machine temp directory.
+ * Every root is created beneath {@link E2E_LAUNCH_ROOT}, whose short POSIX temp path leaves room
+ * for the IPC socket VS Code derives from `user-data`.
  */
 export function createLaunchIsolation(prefix: string): VSCodeLaunchIsolation {
     mkdirSync(E2E_LAUNCH_ROOT, { recursive: true })
     const portableRoot = mkdtempSync(path.join(E2E_LAUNCH_ROOT, prefix))
     const userDataDir = path.join(portableRoot, "user-data")
     mkdirSync(userDataDir, { recursive: true })
+    assertUserDataSocketBudget(userDataDir)
     return { portableRoot, userDataDir }
 }
 

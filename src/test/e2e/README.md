@@ -279,7 +279,8 @@ The test environment includes:
    ```
 
 3. **Keep tests isolated:**
-   - Use the run-scoped user-data directory (`tmp/e2e-user-data/<run-id>/`) and workspace fixtures.
+   - Use the run-scoped user-data directory (`/tmp/dline-e2e-launch/<run-id>/`) and workspace fixtures.
+   - Keep that path short: VS Code's POSIX IPC socket lives under `user-data` and is limited to 108 bytes.
    - Do not depend on state left by an earlier test.
 
 4. **Handle async operations:**
