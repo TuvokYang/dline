@@ -33,3 +33,4 @@
 - Healthy telemetry endpoints continue receiving live data when a local endpoint or organization log replay fails.
 - OpenCode Go 5-hour quotas participate properly in quota bar and settings summary selection.
 - OpenAI Codex (ChatGPT Subscription) recovers cleanly from expired refresh tokens, keeps main usage visible when reset-credits requests fail, and displays `Plus`, `Pro 100`, `Pro 200`, and `Pro 500` plan tiers accurately.
+- Released ACP child processes are no longer recorded as busy, so idle cleanup starts at the actual release time.
