@@ -108,10 +108,10 @@ export async function submitTask(sidebar: Frame, text: string): Promise<void> {
     await expectComposerText(input, "")
 }
 
-export async function sendTask(sidebar: Frame, text: string): Promise<void> {
+export async function sendTask(sidebar: Frame, text: string, timeout = 30_000): Promise<void> {
     await submitTask(sidebar, text)
     // A fast, long reply can move the duplicate body row out of view; the task title stays visible.
-    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible()
+    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible({ timeout })
 }
 
 export async function closeCurrentTask(sidebar: Frame): Promise<void> {

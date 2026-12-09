@@ -1,6 +1,6 @@
 ---
 name: e2e-validation
-description: Select and run the smallest Dline E2E tier that proves a change, preserving work-gate, diagnostic, and artifact boundaries.
+description: Use when a Dline change needs verification in VS Code or a packaged VSIX. Select the E2E tier for the affected user journey, regression, or release gate.
 ---
 
 # E2E Validation

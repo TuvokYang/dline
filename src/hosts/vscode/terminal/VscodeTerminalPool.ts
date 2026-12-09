@@ -7,8 +7,11 @@ import { Logger } from "@/shared/services/Logger"
 import { arePathsEqual } from "@/utils/path"
 import type { TerminalInfo } from "./VscodeTerminalRegistry"
 
-/** Idle terminals each partition keeps warm for the next command. */
-export const DEFAULT_TERMINAL_STANDBY_COUNT = 1
+/**
+ * Idle terminals each partition keeps warm for the next command, so that this
+ * many commands start without waiting for a shell to become ready.
+ */
+export const DEFAULT_TERMINAL_STANDBY_COUNT = 3
 /**
  * Commands one partition may run at once. It is independent of the standby
  * count: a command beyond the warm standby waits for a terminal to warm.

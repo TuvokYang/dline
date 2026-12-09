@@ -1,10 +1,12 @@
 import { WebviewProvider } from "./core/webview"
-import "./utils/path" // necessary to have access to String.prototype.toPosix
+// necessary to have access to String.prototype.toPosix
+import "./utils/path"
 
 import { HostProvider } from "@/hosts/host-provider"
 import { Logger } from "@/shared/services/Logger"
 import type { StorageContext } from "@/shared/storage/storage-context"
 import { FileContextTracker } from "./core/context/context-tracking/FileContextTracker"
+import { getRuleSourceCache } from "./core/context/instructions/user-instructions/RuleSourceCache"
 import { flushAllWorkspaceHistoryManagers } from "./core/controller/history/WorkspaceHistoryManager"
 import { HookDiscoveryCache } from "./core/hooks/HookDiscoveryCache"
 import { HookProcessRegistry } from "./core/hooks/HookProcessRegistry"
@@ -367,6 +369,9 @@ export async function tearDown(): Promise<void> {
         HookDiscoveryCache.getInstance().dispose()
         await observe("shutdown.prompt_input_monitors", () => getWorkspacePromptInputWatcherRegistry().disposeAll())
         getWorkspaceCapabilityCatalogRegistry().disposeAll()
+        // Process-wide rule bytes live only as long as the process; releasing them here keeps
+        // shutdown from leaving parsed rule content (and its frontmatter) resident.
+        getRuleSourceCache().disposeAll()
         DlineRuntimeFileManager.stopPeriodicCleanup()
         try {
             await observe("shutdown.state_final_flush", () => StateManager.get().flushPendingState())

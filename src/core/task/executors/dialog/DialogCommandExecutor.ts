@@ -151,6 +151,12 @@ export class DialogCommandExecutor implements CommandExecutor, HaltParticipant {
                 stage: command.type === "dialog.prepare" ? "prepare" : "reveal",
                 message: executorFailure("dialog", error),
             })
+            // The failure is committed as the interaction's outcome, but this
+            // command did not succeed. Reporting that to the caller is what keeps
+            // the outbox from recording the effect as published, so a task restored
+            // later can still attempt the same prepare instead of skipping it as
+            // already delivered.
+            throw error
         }
     }
 }

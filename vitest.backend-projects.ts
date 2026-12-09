@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 import type { Plugin } from "vite"
 import { defineProject } from "vitest/config"
+import { testWorkerCount } from "./vitest.worker-policy"
 
 /**
  * Resolve webview-local @ imports before the root @ alias handles backend imports.
@@ -31,7 +32,7 @@ const sharedTestConfig = {
     // threads reuse that cache while `isolate` still gives each file a fresh module
     // registry, keeping shared global state contained.
     pool: "threads" as const,
-    maxWorkers: 4,
+    maxWorkers: testWorkerCount,
     minWorkers: 1,
 }
 
@@ -80,11 +81,6 @@ export function createBackendProject(name: string, include: string[], exclude: s
 export const backendProjects = [
     createBackendProject("backend-task", ["src/core/task/**/*.test.ts"]),
     createBackendProject("backend-prompts", ["src/core/prompts/**/*.test.ts"]),
-    createBackendProject("backend-hooks", ["src/core/hooks/**/*.test.ts"]),
-    createBackendProject(
-        "backend-core",
-        ["src/core/**/*.test.ts"],
-        ["src/core/task/**", "src/core/prompts/**", "src/core/hooks/**"],
-    ),
+    createBackendProject("backend-core", ["src/core/**/*.test.ts"], ["src/core/task/**", "src/core/prompts/**"]),
     createBackendProject("backend", ["src/**/*.test.ts", "src/**/__tests__/**/*.test.ts"], ["src/core/**"]),
 ]

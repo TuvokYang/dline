@@ -1,5 +1,7 @@
-import type { UiAsk, UiMessage, UiSay, UiSayTool } from "@shared/ExtensionMessage"
-import { DlineDefaultTool } from "@shared/tools"
+import { COMPACTION_TOOL_NAME, declaredToolName } from "@shared/chat/messageTool"
+import type { UiAsk, UiMessage, UiSay } from "@shared/ExtensionMessage"
+
+export { messageToolKey as trajectoryToolKey } from "@shared/chat/messageTool"
 
 /**
  * The single rule set that divides committed chat rows into user turns and
@@ -74,23 +76,6 @@ const CONTEXT_IGNORED_SAYS: ReadonlySet<UiSay> = new Set<UiSay>([
     "error_retry",
 ])
 
-/** The tool name of the compaction card, a `say: "tool"` row written when the context is summarized. */
-const COMPACTION_TOOL_NAME = "summarizeTask"
-
-/** Tool rows that are not tool calls the user made the model perform. */
-const EXCLUDED_TOOL_NAMES: ReadonlySet<string> = new Set([COMPACTION_TOOL_NAME])
-
-/**
- * Row keys that still carry the name of a tool that has since been renamed.
- *
- * Their handlers keep writing the former key so recorded and new rows render
- * alike, but the rail reports the tool the model actually calls today.
- */
-const RENAMED_TOOL_ROW_KEYS: Readonly<Partial<Record<UiSayTool["tool"], DlineDefaultTool>>> = {
-    actModeRespond: DlineDefaultTool.WORKING_RESPOND,
-    statusUpdate: DlineDefaultTool.PHASE_REPORT,
-}
-
 /** Context the rules need from rows before the one being classified. */
 export interface TurnContext {
     /** Ask kind of the nearest preceding meaningful row, or null when it was a say row or none exists. */
@@ -147,63 +132,4 @@ export function isSuccessfulCompletion(row: UiMessage): boolean {
 /** Whether the row is one model round of the turn. */
 export function isCountedRound(row: UiMessage): boolean {
     return row.partial !== true && row.type === "say" && row.say === "api_req_started"
-}
-
-/**
- * The tool a row records as called, or undefined when the row is not a tool call.
- *
- * Generic tool rows name their tool in the JSON body; dedicated rows are keyed by
- * their row kind. Checkpoint rows, the compaction card (a `summarizeTask` tool
- * row), retries, deleted-request markers and helper output rows are not tools.
- */
-export function trajectoryToolKey(row: UiMessage): string | undefined {
-    if (row.partial === true) return undefined
-    const kind = row.type === "ask" ? row.ask : row.say
-    switch (kind) {
-        case "tool":
-            return toolNameOf(row.text)
-        case "command":
-            return "execute_command"
-        case "use_mcp_server":
-            return "use_mcp_tool"
-        case "browser_action_launch":
-            return "browser_action"
-        case "use_subagents":
-            return "use_subagents"
-        case "load_mcp_documentation":
-            return "load_mcp_documentation"
-        case "followup":
-            return row.type === "ask" ? "ask_followup_question" : undefined
-        case "make_plan":
-            return row.type === "ask" ? "make_plan" : undefined
-        case "generate_report":
-            return row.type === "ask" ? "generate_report" : undefined
-        case "new_task":
-            return row.type === "ask" ? "new_task" : undefined
-        case "spawn_task":
-            return row.type === "ask" ? "spawn_task" : undefined
-        case "change_todo_list":
-            return row.type === "ask" ? "change_todo_list" : undefined
-        default:
-            return undefined
-    }
-}
-
-function toolNameOf(text: string | undefined): string | undefined {
-    const name = declaredToolName(text)
-    if (name === undefined || EXCLUDED_TOOL_NAMES.has(name)) return undefined
-    return RENAMED_TOOL_ROW_KEYS[name as UiSayTool["tool"]] ?? name
-}
-
-/** The `tool` field of a generic tool row's JSON body, or undefined when it has none. */
-function declaredToolName(text: string | undefined): string | undefined {
-    if (!text) return undefined
-    try {
-        const parsed: unknown = JSON.parse(text)
-        if (typeof parsed !== "object" || parsed === null) return undefined
-        const name = (parsed as { tool?: unknown }).tool
-        return typeof name === "string" && name.length > 0 ? name : undefined
-    } catch {
-        return undefined
-    }
 }

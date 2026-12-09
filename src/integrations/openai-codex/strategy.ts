@@ -6,6 +6,7 @@ import type {
     OAuthCodeExchangeInput,
 } from "@/services/oauth"
 import { fetch as proxyFetch } from "@/shared/net"
+import { formatCodexPlan } from "@/shared/providers/codex-plan"
 
 /**
  * Authorization parameters mirror the current Codex CLI login flow.
@@ -83,13 +84,33 @@ function optionalString(value: unknown): string | undefined {
     return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
-function parseTokenResponse(value: unknown): TokenResponse {
+/**
+ * Machine-readable OAuth error codes that mean the stored refresh token can no
+ * longer be renewed and must be cleared for re-authentication.
+ */
+const TERMINAL_REFRESH_ERRORS =
+    /\b(?:invalid_grant|invalid_refresh_token|token_expired|refresh_token_expired|refresh_token_invalidated|refresh_token_reused)\b/i
+
+function resolveExpiresInSeconds(value: unknown, accessToken: string, nowMs: number): number | undefined {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return value
+    const exp = parseJwtClaims(accessToken)?.exp
+    if (typeof exp === "number" && Number.isFinite(exp)) {
+        const remaining = Math.floor(exp - nowMs / 1_000)
+        if (remaining > 0) return remaining
+    }
+    return undefined
+}
+
+function parseTokenResponse(value: unknown, nowMs: number): TokenResponse {
     if (!isRecord(value)) {
         throw new OpenAiCodexOAuthTokenError("INVALID_TOKEN_RESPONSE", "The OAuth token response was invalid.")
     }
     const accessToken = optionalString(value.access_token)
-    const expiresInSeconds = value.expires_in
-    if (!accessToken || typeof expiresInSeconds !== "number" || !Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) {
+    if (!accessToken) {
+        throw new OpenAiCodexOAuthTokenError("INVALID_TOKEN_RESPONSE", "The OAuth token response was invalid.")
+    }
+    const expiresInSeconds = resolveExpiresInSeconds(value.expires_in, accessToken, nowMs)
+    if (expiresInSeconds === undefined) {
         throw new OpenAiCodexOAuthTokenError("INVALID_TOKEN_RESPONSE", "The OAuth token response was invalid.")
     }
     return {
@@ -103,9 +124,13 @@ function parseTokenResponse(value: unknown): TokenResponse {
 
 function parseProviderErrorCode(value: unknown): string | undefined {
     if (!isRecord(value)) return undefined
-    if (typeof value.error === "string") return value.error
-    if (isRecord(value.error) && typeof value.error.type === "string") return value.error.type
-    return undefined
+    const topError = optionalString(value.error)
+    if (topError) return topError
+    if (isRecord(value.error)) {
+        const nested = optionalString(value.error.code) ?? optionalString(value.error.type)
+        if (nested) return nested
+    }
+    return optionalString(value.code)
 }
 
 function parseJwtClaims(token: string): Record<string, unknown> | undefined {
@@ -203,22 +228,8 @@ export function resolveOpenAiCodexStoredAccountIdentity(credential: OpenAiOAuthC
         accountId: tokenIdentity.accountId ?? credential.accountId,
         displayName: credential.displayName ?? tokenIdentity.displayName,
         email: credential.email ?? tokenIdentity.email,
-        accountType: credential.accountType ?? tokenIdentity.accountType,
+        accountType: tokenIdentity.accountType ?? credential.accountType,
     }
-}
-
-/**
- * Turn a raw plan claim such as `chatgpt_plan_type` into a display label.
- *
- * Upstream reports lowercase, sometimes delimited values like `pro` or
- * `team_admin`, which read poorly beside a provider name.
- */
-function formatPlanName(accountType: string): string {
-    return accountType
-        .split(/[\s_-]+/)
-        .filter((segment) => segment.length > 0)
-        .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
-        .join(" ")
 }
 
 export class OpenAiCodexOAuthStrategy implements OAuthAuthorizationStrategy<OpenAiOAuthCredentials> {
@@ -293,11 +304,12 @@ export class OpenAiCodexOAuthStrategy implements OAuthAuthorizationStrategy<Open
         const identity = resolveOpenAiCodexStoredAccountIdentity(credential)
         const accountName = identity.displayName ?? identity.email ?? identity.accountId
         const accountDetail = identity.displayName && identity.email ? identity.email : undefined
+        const planName = formatCodexPlan(identity.accountType)
         return {
             providerName: this.providerDisplayName,
             ...(accountName ? { accountName } : {}),
             ...(accountDetail ? { accountDetail } : {}),
-            ...(identity.accountType ? { planName: formatPlanName(identity.accountType) } : {}),
+            ...(planName ? { planName } : {}),
         }
     }
 
@@ -358,7 +370,8 @@ export class OpenAiCodexOAuthStrategy implements OAuthAuthorizationStrategy<Open
         if (!response.ok) {
             const providerCode = parseProviderErrorCode(payload)
             const invalidGrant =
-                (providerCode !== undefined && /invalid_grant/i.test(providerCode)) || /invalid_grant/i.test(responseText)
+                (providerCode !== undefined && TERMINAL_REFRESH_ERRORS.test(providerCode)) ||
+                TERMINAL_REFRESH_ERRORS.test(responseText)
             throw new OpenAiCodexOAuthTokenError(
                 invalidGrant ? "INVALID_GRANT" : operation === "exchange" ? "TOKEN_EXCHANGE_FAILED" : "TOKEN_REFRESH_FAILED",
                 invalidGrant
@@ -369,7 +382,7 @@ export class OpenAiCodexOAuthStrategy implements OAuthAuthorizationStrategy<Open
                 response.status,
             )
         }
-        return parseTokenResponse(payload)
+        return parseTokenResponse(payload, this.now())
     }
 
     private expiryFrom(expiresInSeconds: number): number {

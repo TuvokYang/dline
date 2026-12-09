@@ -297,8 +297,16 @@ function normalizeState(
     form: Exclude<HydrateForm, "new">,
     queueSettlements: HydrateInput["queueSettlements"] = [],
     unanchored: ReadonlySet<string> = NO_INTERACTION_IDS,
+    journaledStopAt: JournalWatermark | undefined = undefined,
 ): { readonly state: TaskState; readonly diagnostics: readonly Diagnostic[] } {
     const generation = snapshot.generation + 1
+    // The snapshot says what this process saw; the journal also covers a stop whose
+    // event never arrived. Both describe the same fact, so the newer position wins
+    // rather than recording one stop twice.
+    const stoppedReplyAt =
+        journaledStopAt && (!snapshot.flow.lastGenerationLoopAt || isAfter(journaledStopAt, snapshot.flow.lastGenerationLoopAt))
+            ? journaledStopAt
+            : snapshot.flow.lastGenerationLoopAt
     const revision = snapshot.revision + 1
     const executing = new Set(snapshot.turn.executingBlockIds)
     const blocks = snapshot.turn.blocks.map((block) =>
@@ -369,6 +377,17 @@ function normalizeState(
                       // the same explicit recovery choices it rendered before open.
                       ...terminalCompactionFailure,
                       ...(snapshot.flow.pendingQueueResponse ? { pendingQueueResponse: snapshot.flow.pendingQueueResponse } : {}),
+                      // A stopped reply is a fact of the conversation, not of the process
+                      // that watched it: the resumed task still owes the model its account,
+                      // and only the stop's own journal position can say which one. A stop
+                      // that committed before the kernel handled it never reached the
+                      // snapshot, so the shell's journal reading stands in for it.
+                      ...(stoppedReplyAt
+                          ? {
+                                lastGenerationLoopAt: stoppedReplyAt,
+                                generationLoopCount: snapshot.flow.generationLoopCount,
+                            }
+                          : {}),
                       ...(snapshot.flow.compose?.materialPlan
                           ? {
                                 compose: {
@@ -410,7 +429,30 @@ function normalizeState(
         }
         return { state: withoutClosedTransitionDraft(state), diagnostics: [] }
     }
-    if (form === "interrupted" && state.dialog.primary?.acceptedResponse?.origin === "timeout") {
+    // An interaction its own process gave up on is not an answerable dialog: its
+    // prepare already failed and nothing will ever prepare it again. Keeping it
+    // would leave the restored task with a primary that disables the composer and
+    // blocks every later round, so it is rolled back here and the task plans its
+    // recovery again. The conversation never saw a dialog from this attempt.
+    const abandoned = state.dialog.primary?.status === "failed" ? state.dialog.primary : undefined
+    // A failed prepare never reached `dialog.prepared`, so the turn it belonged to
+    // had no dialog to answer and remains interrupted. That failure also left the
+    // flow in `error`; restoring it as an errored task would offer a provider-failure
+    // retry instead of the resume the same process death would have offered a moment
+    // earlier. A turn that already completed keeps its own offer.
+    const recoveryForm: Exclude<HydrateForm, "new" | "consumed"> =
+        abandoned?.failure?.stage === "prepare" && !state.flow.completionId ? "interrupted" : form
+    if (abandoned) {
+        state = {
+            ...state,
+            flow:
+                recoveryForm === "interrupted" && form !== "interrupted"
+                    ? { ...state.flow, phase: "paused", error: undefined }
+                    : state.flow,
+            dialog: { ...state.dialog, primary: undefined },
+        }
+    }
+    if (recoveryForm === "interrupted" && state.dialog.primary?.acceptedResponse?.origin === "timeout") {
         state = {
             ...state,
             dialog: { ...state.dialog, interrupted: state.dialog.primary, primary: recoveryInteraction(state, form) },
@@ -421,17 +463,28 @@ function normalizeState(
     if (hasRestorableApproval) {
         state = {
             ...state,
-            flow: form === "interrupted" ? { phase: "waiting" } : state.flow,
+            flow: recoveryForm === "interrupted" ? { phase: "waiting" } : state.flow,
             dialog: { ...state.dialog, primary: undefined, approvalsByBlock: approvals },
         }
     } else if (!state.dialog.primary) {
-        state = { ...state, dialog: { ...state.dialog, primary: recoveryInteraction(state, form) } }
+        state = { ...state, dialog: { ...state.dialog, primary: recoveryInteraction(state, recoveryForm) } }
     }
     return {
         // A restored approval or recovery dialog replaces the primary, which ends any draft kept for it.
         state: withoutClosedTransitionDraft(state),
-        diagnostics:
-            executing.size > 0 ? [{ code: "inflight_cancelled", message: "In-flight blocks were cancelled during hydrate" }] : [],
+        diagnostics: [
+            ...(executing.size > 0
+                ? [{ code: "inflight_cancelled", message: "In-flight blocks were cancelled during hydrate" }]
+                : []),
+            ...(abandoned
+                ? [
+                      {
+                          code: "dialog_interaction_discarded",
+                          message: `Discarded ${abandoned.interactionId} after its ${abandoned.failure?.stage ?? "unknown"} stage failed`,
+                      },
+                  ]
+                : []),
+        ],
     }
 }
 
@@ -644,7 +697,13 @@ export function hydrate(input: HydrateInput): HydrateResult {
     const unusable = validateSnapshot(input, snapshot)
     if (unusable) return hydrateWithoutSnapshot(input, unusable)
     const form = classify(snapshot)
-    const normalized = normalizeState(snapshot, form, input.queueSettlements, input.unanchoredInteractionIds)
+    const normalized = normalizeState(
+        snapshot,
+        form,
+        input.queueSettlements,
+        input.unanchoredInteractionIds,
+        input.lastGenerationLoopAt,
+    )
     const commands = form === "consumed" ? [] : initialCommands(normalized.state)
     return {
         kind: "ready",

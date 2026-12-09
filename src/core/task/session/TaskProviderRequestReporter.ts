@@ -257,7 +257,9 @@ export class TaskProviderRequestReporter implements ProviderRequestReport.Provid
         tokens: SettledUsageTokens,
     ): void {
         const usage = settlement.usage
-        if (settlement.outcome !== "completed" || !usage) return
+        // A stopped generation was still charged for what the provider generated, so
+        // its usage is reported as it happened rather than dropped with the reply.
+        if ((settlement.outcome !== "completed" && settlement.outcome !== "generation_loop") || !usage) return
         try {
             const model = api.getModel()
             const thoughtsTokens = usageWasReported(usage, "thoughtsUsageReported", "thoughtsTokenCount")
@@ -396,13 +398,20 @@ class RetryCard {
     }
 }
 
-/** The card payload the chat's retry box renders. */
-function cardText(notice: ProviderRequestReport.ProviderRetryNotice, failed = false): string {
+/**
+ * The card payload the chat's retry box renders.
+ *
+ * `failed` stays at the top level for the ordinary retry box, and is repeated
+ * inside `usageLimit` because the quota card reads its own stopped state there:
+ * the executor always writes `failed: false` when it first reports a window.
+ */
+export function cardText(notice: ProviderRequestReport.ProviderRetryNotice, failed = false): string {
     return JSON.stringify({
         attempt: notice.attempt,
         maxAttempts: notice.maxAttempts,
         delaySeconds: failed ? 0 : notice.delayMs / 1000,
         errorMessage: notice.errorMessage,
+        ...(notice.usageLimit ? { usageLimit: failed ? { ...notice.usageLimit, failed: true } : notice.usageLimit } : {}),
         ...(failed ? { failed: true } : {}),
     })
 }
@@ -425,9 +434,14 @@ export function resolveCompactTriggerTokens(contextWindow: number, settings: Com
 /**
  * A request the user stopped or that never produced a turn is recorded with the
  * reason it ended, which is also what stops the chat row reading as still running.
+ *
+ * A stopped generation names its own reason: nothing failed, and the user did not
+ * cancel, so the row says what actually ended it. A completed request carries no
+ * reason, which is what settles the row as an ordinary answer.
  */
 function cancelReasonFor(outcome: ProviderRequestReport.ProviderRequestOutcome): UiApiReqCancelReason | undefined {
     if (outcome === "cancelled") return "user_cancelled"
+    if (outcome === "generation_loop") return "generation_loop"
     return outcome === "failed" ? "streaming_failed" : undefined
 }
 

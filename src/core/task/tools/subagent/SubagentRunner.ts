@@ -7,12 +7,19 @@ import {
     localizeHostedWebRoutes,
     type WebSearchRoutingPlan,
 } from "@core/api/server-tools"
-import { createIdentityFactory, type IdentityFactory } from "@core/api/transform/block-identity"
+import {
+    createGenerationLoopDetector,
+    type GenerationLoopChannel,
+    type GenerationLoopDetector,
+    type GenerationLoopVerdict,
+    readableReasoning,
+} from "@core/api/stream/generation-loop-detector"
+import { createIdentityFactory } from "@core/api/transform/block-identity"
 import type { ApiStopReason } from "@core/api/transform/stream"
 import { createStreamNormalizer, normalizeApiStream } from "@core/api/transform/stream-identity-normalizer"
 import { ApiUsageAccumulator } from "@core/api/transform/usage-accumulator"
 import { declaredAnthropicHostedToolNames } from "@core/api/utils/messages_api_support"
-import { parseAssistantMessage, ToolUse } from "@core/assistant-message"
+import { ToolUse } from "@core/assistant-message"
 import { createImageProfileResolverForProfile } from "@core/image-generation/runtime"
 import { PromptProfile } from "@core/prompts/profiles/types"
 import { formatResponse } from "@core/prompts/responses"
@@ -27,12 +34,12 @@ import {
     type TurnFailureKind,
 } from "@core/prompts/turn-diagnosis"
 import { isRetryableProviderError } from "@core/task/auto-retry"
+import { limitRetryDelay } from "@core/task/auto-retry-schedule"
 import { resolveRequestWebSearchRoutingPlan } from "@core/task/RequestApiScope"
 import { StreamResponseHandler } from "@core/task/StreamResponseHandler"
 import { DEFAULT_API_PROVIDER } from "@shared/api"
 import {
     ClineAssistantContent,
-    ClineAssistantToolUseBlock,
     ClineStorageMessage,
     ClineTextContentBlock,
     ClineUserContent,
@@ -81,6 +88,8 @@ import {
 } from "./SubagentContextCompaction"
 import { buildContextUsageSection, buildFinishReminder, exceedsContextConvergenceThreshold } from "./SubagentConvergenceGate"
 import type { SubagentFinishReason, SubagentProgressUpdate, SubagentRunStats } from "./SubagentExecutor"
+import { appendHostedServerToolFailureNotice, type HostedServerToolFailure } from "./SubagentHostedFailureNotice"
+import { appendLoopStopRecovery, appendUserFeedback, describeLoopStop, loopStopBackoffMs } from "./SubagentLoopRecovery"
 import {
     buildSubagentOutputBudgetPrompt,
     resolveSubagentOutputBudget,
@@ -89,6 +98,16 @@ import {
 import { SubagentProseStream } from "./SubagentProseStream"
 import { type FrozenSubagentRoundContext, SubagentRoundContextProjection } from "./SubagentRoundContextProjection"
 import { SubagentRoundUsageSettlement } from "./SubagentRoundUsageSettlement"
+import {
+    formatToolCallPreview,
+    normalizeToolCallArguments,
+    parseNonNativeToolCalls,
+    pushSubagentToolResultBlock,
+    type SubagentToolCall,
+    serializeToolResult,
+    toAssistantToolUseBlock,
+    toToolUseParams,
+} from "./SubagentToolCallMessages"
 import { observeSubagentToolExecution, reportSubagentPlainTextWarning } from "./SubagentTurnHealth"
 
 /**
@@ -117,6 +136,13 @@ const MAX_HOSTED_SERVER_TOOL_RECOVERIES = 2
  * `finalizeOpen` may close several calls of different tools at once.
  */
 const HOSTED_SERVER_TOOL_STREAM_FAILED_REASON = "Provider stream failed before this hosted tool call returned a result."
+/**
+ * A hosted call force-closed because the reply repeated itself.
+ *
+ * It is not a stream failure and not a cancellation: the provider may well have
+ * completed the call, so the reason must not tell the model the connection died.
+ */
+const HOSTED_SERVER_TOOL_LOOP_STOPPED_REASON = "Subagent reply repeated itself before this hosted tool call returned a result."
 const HOSTED_SERVER_TOOL_STREAM_ENDED_REASON = "Provider stream ended before this hosted tool call returned a result."
 const HOSTED_SERVER_TOOL_CANCELLED_REASON = "Subagent run cancelled before this hosted tool call returned a result."
 const HOSTED_SERVER_TOOL_DEFERRED_ABANDONED_REASON =
@@ -159,81 +185,6 @@ function buildConsecutiveFailureError(
     return lines.join("\n")
 }
 
-/**
- * Hand runtime feedback to the model without inventing an assistant turn.
- *
- * When the response produced nothing worth storing, the transcript still ends
- * in a user message, and the feedback joins it; otherwise it opens the next user
- * turn. Either way the user/assistant alternation providers require holds.
- */
-function appendUserFeedback(conversation: ClineStorageMessage[], text: string): void {
-    const block = { type: "text", text } as ClineTextContentBlock
-    const lastIndex = conversation.length - 1
-    const lastMessage = conversation[lastIndex]
-    if (lastMessage?.role === "user" && Array.isArray(lastMessage.content)) {
-        conversation[lastIndex] = { ...lastMessage, content: [...lastMessage.content, block] }
-        return
-    }
-    conversation.push({ role: "user", content: [block] })
-}
-
-/** One provider-hosted call that reached a failed terminal state this round. */
-export interface HostedServerToolFailure {
-    readonly tool: ServerTool
-    readonly query: string
-    readonly error: string
-}
-
-function hostedServerToolLabel(tool: ServerTool): string {
-    return tool === ServerTool.CODE_EXECUTION ? "code execution" : "web search"
-}
-
-/**
- * Describe failed hosted calls so the model can choose what to do next.
- *
- * A provider-hosted call is not replayable, so the runner cannot silently retry
- * it. Naming the tool, the attempted query, and the provider error gives the
- * model what it needs to retry differently, switch tools, or proceed without it.
- */
-export function buildHostedServerToolFailureNotice(failures: readonly HostedServerToolFailure[]): string {
-    const lines = failures.map((failure) => {
-        const label = hostedServerToolLabel(failure.tool)
-        const query = failure.query.trim()
-        const subject = query ? `${label} for "${query}"` : label
-        return `- Provider-hosted ${subject} failed: ${failure.error}`
-    })
-    return [
-        "The provider-hosted tool call(s) below ended without a result, and the response that contained them was lost:",
-        ...lines,
-        "",
-        "These results cannot be recovered automatically. Decide how to continue: retry with a different query, use another available tool, or proceed with what you already know. Do not repeat an identical failing call more than once.",
-    ].join("\n")
-}
-
-/**
- * Fold the failure notice into the trailing user message.
- *
- * Returns false when the transcript does not end in a user message. The caller
- * must treat that as a failed recovery rather than continuing, because a run
- * that resumed without the notice would retry blind. Appending a separate
- * message is not an option: it would break the user/assistant alternation
- * providers require.
- */
-export function appendHostedServerToolFailureNotice(
-    conversation: ClineStorageMessage[],
-    failures: readonly HostedServerToolFailure[],
-): boolean {
-    if (failures.length === 0) return false
-
-    const lastIndex = conversation.length - 1
-    const lastMessage = conversation[lastIndex]
-    if (!lastMessage || lastMessage.role !== "user" || !Array.isArray(lastMessage.content)) return false
-
-    const notice = { type: "text", text: buildHostedServerToolFailureNotice(failures) } as ClineTextContentBlock
-    conversation[lastIndex] = { ...lastMessage, content: [...lastMessage.content, notice] }
-    return true
-}
-
 export type SubagentRunStatus = "completed" | "failed" | "cancelled"
 
 export interface SubagentRunResult {
@@ -259,16 +210,6 @@ interface SubagentUsageState {
     lastRequest?: SubagentRequestUsageState
 }
 
-interface SubagentToolCall {
-    function_id: string
-    dline_tid: string
-    provider_metadata?: { item_id?: string }
-    signature?: string
-    name: string
-    input: unknown
-    isNativeToolCall: boolean
-}
-
 interface SubagentContextState {
     conversationHistoryDeletedRange?: [number, number]
     roundContexts: SubagentRoundContextProjection
@@ -282,65 +223,6 @@ function createEmptyRequestUsageState(): SubagentRequestUsageState {
         cacheReadTokens: 0,
         totalTokens: 0,
     }
-}
-
-function serializeToolResult(result: unknown): string {
-    if (typeof result === "string") {
-        return result
-    }
-
-    if (Array.isArray(result)) {
-        return result
-            .map((item) => {
-                if (!item || typeof item !== "object") {
-                    return String(item)
-                }
-
-                const maybeText = (item as { text?: string }).text
-                if (typeof maybeText === "string") {
-                    return maybeText
-                }
-
-                return JSON.stringify(item)
-            })
-            .join("\n")
-    }
-
-    return JSON.stringify(result, null, 2)
-}
-
-function toToolUseParams(input: unknown): Partial<Record<string, string>> {
-    if (!input || typeof input !== "object") {
-        return {}
-    }
-
-    const params: Record<string, string> = {}
-    for (const [key, value] of Object.entries(input)) {
-        params[key] = typeof value === "string" ? value : JSON.stringify(value)
-    }
-
-    return params
-}
-
-function formatToolArgPreview(value: string, maxLength = 48): string {
-    const normalized = value.replace(/\s+/g, " ").trim()
-    if (normalized.length <= maxLength) {
-        return normalized
-    }
-    return `${normalized.slice(0, maxLength - 3)}...`
-}
-
-function formatToolCallPreview(toolName: string, params: Partial<Record<string, string>>): string {
-    const entries = Object.entries(params).filter(([, value]) => value !== undefined)
-    const visibleEntries = entries.slice(0, 3)
-    const omittedCount = Math.max(0, entries.length - visibleEntries.length)
-
-    const args = visibleEntries
-        .map(([key, value]) => `${key}=${formatToolArgPreview(value ?? "")}`)
-        .concat(omittedCount > 0 ? [`...+${omittedCount}`] : [])
-        .join(", ")
-
-    return `${toolName}(${args})`
 }
 
 /**
@@ -373,83 +255,6 @@ function waitForSubagentRetry(delayMs: number, signal?: AbortSignal): Promise<vo
             resolve()
         }, delayMs)
         signal?.addEventListener("abort", onAbort, { once: true })
-    })
-}
-
-function normalizeToolCallArguments(argumentsPayload: unknown): string {
-    if (typeof argumentsPayload === "string") {
-        return argumentsPayload
-    }
-
-    try {
-        return JSON.stringify(argumentsPayload ?? {})
-    } catch {
-        return "{}"
-    }
-}
-
-function toAssistantToolUseBlock(call: SubagentToolCall): ClineAssistantToolUseBlock {
-    return {
-        type: "tool_use",
-        function_id: call.function_id,
-        dline_tid: call.dline_tid,
-        provider_metadata: call.provider_metadata,
-        name: call.name,
-        input: call.input,
-        signature: call.signature,
-    }
-}
-
-function parseNonNativeToolCalls(assistantText: string, identityFactory: IdentityFactory): SubagentToolCall[] {
-    let ephemeralTs = Date.now()
-    const identities = new Map<string, { function_id: string; dline_tid: string }>()
-    const registry = {
-        getOrCreateTsForBlock: (_key: string) => ++ephemeralTs,
-        getOrCreateToolIdentityForBlock: (key: string) => {
-            const existing = identities.get(key)
-            if (existing) return existing
-            const identity = {
-                function_id: identityFactory.nextFunctionId(),
-                dline_tid: identityFactory.nextTraceId(),
-            }
-            identities.set(key, identity)
-            return identity
-        },
-    }
-    const parsedBlocks = parseAssistantMessage(assistantText, registry)
-
-    return parsedBlocks
-        .filter((block): block is ToolUse => block.type === "tool_use")
-        .filter((block) => !block.partial)
-        .map((block) => ({
-            function_id: block.function_id,
-            dline_tid: block.dline_tid,
-            name: block.name,
-            input: block.params,
-            signature: block.signature,
-            isNativeToolCall: false,
-        }))
-}
-
-function pushSubagentToolResultBlock(
-    toolResultBlocks: ClineUserContent[],
-    call: SubagentToolCall,
-    label: string,
-    content: string,
-): void {
-    if (call.isNativeToolCall) {
-        toolResultBlocks.push({
-            type: "tool_result",
-            function_id: call.function_id,
-            dline_tid: call.dline_tid,
-            content,
-        })
-        return
-    }
-
-    toolResultBlocks.push({
-        type: "text",
-        text: `${label} Result:\n${content}`,
     })
 }
 
@@ -512,6 +317,27 @@ export class SubagentRunner {
      * shrink the allowance below the work that is genuinely outstanding.
      */
     private readonly claimedAbandonedWork = new Set<Promise<unknown>>()
+    /**
+     * Per-run detection of an attempt that stopped adding information.
+     *
+     * Each attempt feeds the readable output it produced, and only the attempt
+     * that tripped it is dropped. The state is request-local because a run's
+     * earlier turns are already part of its transcript: re-reading them would
+     * report a repetition that has already been answered.
+     */
+    private readonly loopDetector: GenerationLoopDetector = createGenerationLoopDetector()
+    /**
+     * Abort for the Provider send currently in flight, captured per send.
+     *
+     * A loop stop must end one stream without touching the run: the run-level
+     * controller would also cancel the parent's scope and the interruption
+     * signal, which loop recovery deliberately keeps alive.
+     */
+    private activeAttemptAbort: (() => void) | undefined
+    /** Consecutive loop-stopped attempts; reset by any turn that produced a usable result. */
+    private consecutiveLoopStops = 0
+    /** What the detector reported for the attempt in flight, handed to the stop branch after the stream closes. */
+    private pendingLoopVerdict: GenerationLoopVerdict | undefined
 
     constructor(
         private baseConfig: TaskConfig,
@@ -682,6 +508,47 @@ export class SubagentRunner {
         return true
     }
 
+    /**
+     * End the Provider send that is in flight, and nothing else.
+     *
+     * A stop is scoped to one send: the run keeps its controllers, its
+     * interruption signal and its parent's scope, because the next request of
+     * the same run still needs all three.
+     */
+    private interruptCurrentAttempt(): void {
+        try {
+            this.activeAttemptAbort?.()
+        } catch (error) {
+            Logger.error("[SubagentRunner] failed to stop the attempt that repeated itself", error)
+        }
+    }
+
+    /**
+     * Feed one attempt's readable output to the detector.
+     *
+     * Only the newest delta is offered, and only the readable part: a fenced
+     * block in the reply is data, and a redacted reasoning payload carries no
+     * words the model chose. The first verdict ends the attempt immediately —
+     * waiting for the stream to finish would pay for the rest of the repetition.
+     */
+    private observeLoopChunk(channel: GenerationLoopChannel, delta: string): void {
+        if (this.pendingLoopVerdict !== undefined) return
+        const verdict = this.loopDetector.observe(channel, delta)
+        if (verdict === undefined) return
+        this.pendingLoopVerdict = verdict
+        Logger.warn(
+            `[SubagentRunner] Stopping a repeating ${verdict.channel} (unit=${verdict.unitLength} chars, repeated=${verdict.repetitions}).`,
+        )
+        this.interruptCurrentAttempt()
+    }
+
+    /** Claim the verdict the stop branch acts on, clearing it in the same step. */
+    private takePendingLoopVerdict(): GenerationLoopVerdict | undefined {
+        const verdict = this.pendingLoopVerdict
+        this.pendingLoopVerdict = undefined
+        return verdict
+    }
+
     private async interruptActiveWork(action: "abort" | "finish"): Promise<void> {
         this.activeRetryAbortController?.abort()
         // Only an abort abandons an in-flight tool. `finish` is a cooperative
@@ -791,6 +658,9 @@ export class SubagentRunner {
             if (this.activeToolState !== state) return
             void this.abort().catch((error) => Logger.error("[SubagentRunner] Failed to cancel inherited operation scope", error))
         }
+        this.loopDetector.reset()
+        this.consecutiveLoopStops = 0
+        this.pendingLoopVerdict = undefined
         const turnFailures = new ConsecutiveTurnFailures(MAX_CONSECUTIVE_TURN_FAILURES)
         // Latest narrative text produced by the run, used to salvage findings if
         // the model never converts them into an attempt_completion result.
@@ -1097,6 +967,12 @@ export class SubagentRunner {
                     usageState.lastRequest = { ...requestUsage }
                 }
                 let recoveredFromHostedServerToolFailure = false
+                /** This attempt ended because it repeated itself, not because the transport failed. */
+                let stoppedForLoop = false
+                // Each turn judges only its own output: earlier turns are already
+                // answered, so re-reading them would report a repetition that is gone.
+                this.loopDetector.reset()
+                this.pendingLoopVerdict = undefined
 
                 let assistantText = ""
                 let assistantTextSignature: string | undefined
@@ -1202,6 +1078,9 @@ export class SubagentRunner {
                         proseStream = new SubagentProseStream()
                         requestId = undefined
                         hostedToolBlocks.length = 0
+                        // A discarded attempt's repetition says nothing about the retry.
+                        this.loopDetector.reset()
+                        this.pendingLoopVerdict = undefined
                     },
                     onProgress,
                 )
@@ -1271,6 +1150,8 @@ export class SubagentRunner {
                                 const proseDelta = proseStream.next(assistantText)
                                 if (proseDelta) {
                                     onProgress({ event: { kind: "assistant_message", phase: "delta", text: proseDelta } })
+                                    // Judge the prose the run would have shown, never the tool markup.
+                                    this.observeLoopChunk("text", proseDelta)
                                 }
                                 break
                             case "tool_calls":
@@ -1313,10 +1194,14 @@ export class SubagentRunner {
                                 if (chunk.reasoning) {
                                     onProgress({ event: { kind: "thinking", phase: "delta", text: chunk.reasoning } })
                                 }
+                                // Encrypted and signature-only payloads are not words the model wrote.
+                                const readable = readableReasoning(chunk.reasoning)
+                                if (readable) this.observeLoopChunk("reasoning", readable)
                                 break
                             }
                         }
 
+                        // A parent cancel outranks the stop: the run is over, not pausing.
                         if (this.shouldAbort()) {
                             await activeHostedServerToolLifecycle.finalizeOpen(HOSTED_SERVER_TOOL_CANCELLED_REASON)
                             await this.abort()
@@ -1324,38 +1209,92 @@ export class SubagentRunner {
                             onProgress({ status: "cancelled", error, stats: { ...stats } })
                             return { status: "cancelled", error, retryable: true, stats }
                         }
+                        if (this.pendingLoopVerdict !== undefined) {
+                            stoppedForLoop = true
+                            break
+                        }
                     }
                 } catch (streamError) {
-                    // A hosted call is unreplayable, so a stream dying after one started
-                    // used to end the entire run. Hand the failure back to the model
-                    // instead, but only when a hosted call actually failed: every other
-                    // error is an internal fault that must keep propagating rather than
-                    // be absorbed by this narrow recovery.
-                    if (this.shouldAbort()) throw streamError
+                    // The abort this runner issued itself is the stop, not a fault: an
+                    // interrupted send surfaces here as an abort error of the transport.
+                    if (this.pendingLoopVerdict !== undefined) {
+                        stoppedForLoop = true
+                    } else {
+                        // A hosted call is unreplayable, so a stream dying after one started
+                        // used to end the entire run. Hand the failure back to the model
+                        // instead, but only when a hosted call actually failed: every other
+                        // error is an internal fault that must keep propagating rather than
+                        // be absorbed by this narrow recovery.
+                        if (this.shouldAbort()) throw streamError
 
-                    // Close first, then decide. A call that was merely open has not
-                    // reported a failure yet, so testing the collected failures before
-                    // this would miss the very case this recovery exists for. Closing
-                    // routes it through the same callback a provider-sent failure uses.
-                    await activeHostedServerToolLifecycle.finalizeOpen(HOSTED_SERVER_TOOL_STREAM_FAILED_REASON)
+                        // Close first, then decide. A call that was merely open has not
+                        // reported a failure yet, so testing the collected failures before
+                        // this would miss the very case this recovery exists for. Closing
+                        // routes it through the same callback a provider-sent failure uses.
+                        await activeHostedServerToolLifecycle.finalizeOpen(HOSTED_SERVER_TOOL_STREAM_FAILED_REASON)
 
-                    if (failedHostedServerTools.length === 0) throw streamError
-                    if (hostedServerToolRecoveries >= MAX_HOSTED_SERVER_TOOL_RECOVERIES) throw streamError
-                    // The assistant message is only pushed after the stream drains, so a
-                    // mid-stream failure leaves a trailing user message to fold into.
-                    if (!appendHostedServerToolFailureNotice(conversation, failedHostedServerTools)) throw streamError
+                        if (failedHostedServerTools.length === 0) throw streamError
+                        if (hostedServerToolRecoveries >= MAX_HOSTED_SERVER_TOOL_RECOVERIES) throw streamError
+                        // The assistant message is only pushed after the stream drains, so a
+                        // mid-stream failure leaves a trailing user message to fold into.
+                        if (!appendHostedServerToolFailureNotice(conversation, failedHostedServerTools)) throw streamError
 
-                    hostedServerToolRecoveries += 1
-                    recoveredFromHostedServerToolFailure = true
-                    Logger.warn(
-                        `[SubagentRunner] Provider stream failed after ${failedHostedServerTools.length} hosted tool failure(s); returning control to the subagent model.`,
-                    )
+                        hostedServerToolRecoveries += 1
+                        recoveredFromHostedServerToolFailure = true
+                        Logger.warn(
+                            `[SubagentRunner] Provider stream failed after ${failedHostedServerTools.length} hosted tool failure(s); returning control to the subagent model.`,
+                        )
+                    }
                 }
                 contextState.roundContexts.commit(roundContext)
                 // Settle before looping so the recovered turn is billed and sampled
                 // exactly like a turn that drained normally.
                 if (recoveredFromHostedServerToolFailure) {
                     settleRequestUsage()
+                    continue
+                }
+                if (stoppedForLoop) {
+                    const loopVerdict = this.takePendingLoopVerdict()
+                    this.loopDetector.reset()
+                    // A parent cancel happened while the stop was unwinding: it owns the outcome.
+                    if (this.shouldAbort()) {
+                        await activeHostedServerToolLifecycle.finalizeOpen(HOSTED_SERVER_TOOL_CANCELLED_REASON)
+                        await this.abort()
+                        const error = "Subagent run cancelled."
+                        onProgress({ status: "cancelled", error, stats: { ...stats } })
+                        return { status: "cancelled", error, retryable: true, stats }
+                    }
+                    // Close what the Provider already ran, then bill it. A hosted call
+                    // cannot be asked for again, so its result survives the dropped reply.
+                    await activeHostedServerToolLifecycle.finalizeOpen(HOSTED_SERVER_TOOL_LOOP_STOPPED_REASON)
+                    deferredHostedCalls = activeHostedServerToolLifecycle.deferredCalls()
+                    settleRequestUsage()
+                    // The request asked for no tool of this run: nothing was admitted, so
+                    // its deferred settlement ends now instead of waiting for outcomes.
+                    this.releaseRoundToolDeferral()
+                    if (loopVerdict !== undefined) {
+                        this.consecutiveLoopStops += 1
+                        const channel = loopVerdict.channel
+                        const stopMessage = describeLoopStop(channel)
+                        // Non-terminal: the run is still working, so the notice is progress
+                        // and the entry keeps moving rather than reading as a failed run.
+                        onProgress({ error: stopMessage, stats: { ...stats } })
+                        // No stop count ends the run here: the existing turn-failure,
+                        // output-budget and parent-cancel owners keep that authority.
+                        if (failedHostedServerTools.length > 0) {
+                            appendHostedServerToolFailureNotice(conversation, failedHostedServerTools)
+                        }
+                        appendLoopStopRecovery(conversation, hostedToolBlocks, channel)
+                        const delayMs = loopStopBackoffMs(this.consecutiveLoopStops)
+                        if (delayMs > 0) {
+                            try {
+                                await waitForSubagentRetry(delayMs, this.activeRetryAbortController?.signal)
+                            } catch (waitError) {
+                                if (this.shouldAbort()) throw waitError
+                            }
+                        }
+                    }
+                    await Promise.resolve()
                     continue
                 }
 
@@ -1677,7 +1616,12 @@ export class SubagentRunner {
                     toolOutcomes.push({ outcome: toolError ? "failed" : "completed", toolName })
                     onProgress({ stats: { ...stats } })
 
-                    if (!toolError) turnFailures.reset()
+                    if (!toolError) {
+                        turnFailures.reset()
+                        // A usable tool call proves the run has moved on from the
+                        // repetition, so the next stop is a first stop again.
+                        this.consecutiveLoopStops = 0
+                    }
                     const serializedToolResult = serializeToolResult(toolResult)
                     const boundedToolResult = boundToolText(
                         { body: serializedToolResult },
@@ -1908,6 +1852,10 @@ export class SubagentRunner {
                 messages: providerConversation,
                 tools: nativeTools,
             })
+            // Capture the request-level abort before sending, so a stop ends this
+            // send and only this send. The run keeps its own controllers.
+            const attemptAbort = api.abort?.bind(api)
+            this.activeAttemptAbort = attemptAbort
             const stream = recordProviderAdapterOutput(
                 adapterRoundContext,
                 api.createMessage(systemPrompt, providerConversation, nativeTools, {
@@ -1931,6 +1879,12 @@ export class SubagentRunner {
                     if (!didYieldUnreplayableOutput) onReplayableAttemptDiscarded()
                     return
                 }
+
+                // The stop is the reason this attempt ended, so it must surface as that
+                // reason rather than as a transport fault the run would report as failed.
+                // The discarded attempt is not replayed: `onReplayableAttemptDiscarded`
+                // is deliberately skipped because it also clears the pending verdict.
+                if (this.pendingLoopVerdict !== undefined) throw error
 
                 // Usage and content-free scaffolding remain replayable.
                 // Once observable output exists, replay would duplicate content or tool lifecycles.
@@ -1963,8 +1917,9 @@ export class SubagentRunner {
                     throw error
                 }
 
-                const delayMs = INITIAL_STREAM_RETRY_DELAYS_MS[attempt - 1]
-                if (delayMs === undefined) throw error
+                const scheduledDelay = INITIAL_STREAM_RETRY_DELAYS_MS[attempt - 1]
+                if (scheduledDelay === undefined) throw error
+                const delayMs = limitRetryDelay(scheduledDelay)
                 onReplayableAttemptDiscarded()
                 cumulativeRetryDelayMs += delayMs
                 onProgress({
@@ -1983,6 +1938,9 @@ export class SubagentRunner {
                     if (startedBeforeFinish && this.finishRequested && !this.shouldAbort()) return
                     throw waitError
                 }
+            } finally {
+                // The send is over, so its abort must not be able to end a later one.
+                if (this.activeAttemptAbort === attemptAbort) this.activeAttemptAbort = undefined
             }
         }
     }

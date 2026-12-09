@@ -22,7 +22,7 @@ export function validateApiConfiguration(
         return t("runtime.validation.noProfile", { mode: currentMode })
     }
 
-    if (!matchingProfile.apiKey) {
+    if (matchingProfile.provider !== "antigravity" && !matchingProfile.apiKey) {
         return t("runtime.validation.apiKey")
     }
 

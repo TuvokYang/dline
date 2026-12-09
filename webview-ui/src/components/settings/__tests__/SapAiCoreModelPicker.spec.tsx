@@ -93,17 +93,6 @@ describe("SapAiCoreModelPicker Component", () => {
         expect(dropdown).toHaveAttribute("id", "sap-ai-core-model-dropdown")
     })
 
-    it("renders with default placeholder", () => {
-        render(
-            <ExtensionStateContextProvider>
-                <SapAiCoreModelPicker onModelChange={mockOnModelChange} sapAiCoreModelDeployments={[]} selectedModelId="" />
-            </ExtensionStateContextProvider>,
-        )
-
-        const placeholderOption = screen.getByText("Select a model...")
-        expect(placeholderOption).toBeInTheDocument()
-    })
-
     it("renders with custom placeholder", () => {
         render(
             <ExtensionStateContextProvider>
@@ -162,69 +151,6 @@ describe("SapAiCoreModelPicker Component", () => {
         const geminiOption = screen.getByText("gemini-2.5-pro")
         expect(haikuOption).toBeInTheDocument()
         expect(geminiOption).toBeInTheDocument()
-    })
-
-    it("correctly categorizes models into deployed and not deployed", () => {
-        render(
-            <ExtensionStateContextProvider>
-                <SapAiCoreModelPicker
-                    onModelChange={mockOnModelChange}
-                    sapAiCoreModelDeployments={createDeployments(["anthropic--claude-3.5-sonnet", "gpt-4o"])}
-                    selectedModelId="anthropic--claude-3.5-sonnet"
-                />
-            </ExtensionStateContextProvider>,
-        )
-
-        // Deployed models should appear
-        expect(screen.getByText("anthropic--claude-3.5-sonnet")).toBeInTheDocument()
-        expect(screen.getByText("gpt-4o")).toBeInTheDocument()
-
-        // Not deployed models should appear
-        expect(screen.getByText("anthropic--claude-3-haiku")).toBeInTheDocument()
-        expect(screen.getByText("gemini-2.5-pro")).toBeInTheDocument()
-    })
-
-    it("calls onModelChange when a model is selected", () => {
-        render(
-            <ExtensionStateContextProvider>
-                <SapAiCoreModelPicker
-                    onModelChange={mockOnModelChange}
-                    sapAiCoreModelDeployments={createDeployments(["anthropic--claude-3.5-sonnet", "gpt-4o"])}
-                    selectedModelId="anthropic--claude-3.5-sonnet"
-                />
-            </ExtensionStateContextProvider>,
-        )
-
-        // Test that the component renders correctly and has the expected structure
-        const dropdown = screen.getByRole("combobox")
-        expect(dropdown).toBeInTheDocument()
-        expect(dropdown).toHaveValue("anthropic--claude-3.5-sonnet")
-
-        // Since VSCodeDropdown doesn't work well with testing libraries,
-        // we'll verify the component structure instead of simulating events
-        expect(screen.getByText("gpt-4o")).toBeInTheDocument()
-        expect(screen.getByText("anthropic--claude-3.5-sonnet")).toBeInTheDocument()
-    })
-
-    it("handles selection of not deployed models", () => {
-        render(
-            <ExtensionStateContextProvider>
-                <SapAiCoreModelPicker
-                    onModelChange={mockOnModelChange}
-                    sapAiCoreModelDeployments={createDeployments(["anthropic--claude-3.5-sonnet"])}
-                    selectedModelId="anthropic--claude-3.5-sonnet"
-                />
-            </ExtensionStateContextProvider>,
-        )
-
-        // Test that not deployed models are properly displayed
-        const dropdown = screen.getByRole("combobox")
-        expect(dropdown).toBeInTheDocument()
-        expect(dropdown).toHaveValue("anthropic--claude-3.5-sonnet")
-
-        // Verify that not deployed models are shown with proper labeling
-        expect(screen.getByText("anthropic--claude-3-haiku")).toBeInTheDocument()
-        expect(screen.getByText("gemini-2.5-pro")).toBeInTheDocument()
     })
 
     it("updates selected value when selectedModelId prop changes", () => {

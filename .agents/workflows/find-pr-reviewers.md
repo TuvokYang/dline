@@ -1,6 +1,6 @@
 ---
 name: find-pr-reviewers
-description: Rank eligible pull request reviewers from actual PR metadata, domain ownership, file history, and recent architecture work without assuming a repository or remote.
+description: Use when asked who should review a pull request. Rank eligible reviewers by ownership of the changed code, file history, and relevant architecture work.
 ---
 
 # Find Pull Request Reviewers

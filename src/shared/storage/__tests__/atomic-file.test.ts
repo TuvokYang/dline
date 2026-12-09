@@ -141,6 +141,33 @@ describe("atomic-file", () => {
         expect(await directoryEntries()).toEqual(["state.json"])
     })
 
+    it("publishes nothing when the signal was already aborted", async () => {
+        await writeJsonAtomic(target, { version: 1 })
+        const controller = new AbortController()
+        controller.abort()
+
+        await expect(writeJsonAtomic(target, { version: 2 }, { signal: controller.signal })).rejects.toThrow()
+
+        expect(JSON.parse(await fsPromises.readFile(target, "utf8"))).toEqual({ version: 1 })
+        expect(await directoryEntries()).toEqual(["state.json"])
+    })
+
+    it("abandons the unpublished document at the commit fence and restores the rotated one", async () => {
+        await writeJsonAtomic(target, { version: 1 })
+        const controller = new AbortController()
+        // The rotation ran, so the abort below arrives inside the write but before the publish.
+        fsMock.rename.mockImplementation(async (source, destination) => {
+            if (String(destination).endsWith(".bak")) controller.abort()
+            return fsMock.actualRename!(source, destination)
+        })
+
+        await expect(writeJsonAtomic(target, { version: 2 }, { backup: true, signal: controller.signal })).rejects.toThrow()
+
+        // Nothing was published, the rotated document came back, and no temporary file survives.
+        expect(JSON.parse(await fsPromises.readFile(target, "utf8"))).toEqual({ version: 1 })
+        expect(await directoryEntries()).toEqual(["state.json"])
+    })
+
     it("reads the backup when the primary is missing, corrupt, or rejected by the parser", async () => {
         await fsPromises.writeFile(backupPathOf(target), '{ "version": 7 }\n')
 

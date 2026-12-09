@@ -1,15 +1,17 @@
 ---
 name: dev-version-bump
-description: Prepare a release version and bilingual notes on dev or an isolated branch; optionally create an authorized dev pre-release after integration. Production promotion remains in release.
+description: Use when preparing a development pre-release version and bilingual notes on dev, or as the release-file writing rules applied on main after squashing dev.
 ---
 
-# Version and Development Pre-release Preparation
+# Development Pre-release Preparation and Release-File Rules
 
-Prepare version files for a production release, patch or pre-release directly on `dev` or a recommended isolated branch. This is the shared version-writing procedure used by `release` and `hotfix-release`. The optional development-tag stage applies only when the user requests a pre-release; it does not promote `main` or create a production tag.
+Prepare odd-minor development pre-release version files and optional `dev-vX.Y.Z` tags on `dev` (or an isolated branch targeting `dev`), and define the shared bilingual changelog and What's New writing rules that `release` applies on `main` after squashing `dev`.
+
+Do not bump an even-minor production release version, freeze production changelogs, or write production What's New on `dev` before promotion. Production release metadata is finalized only on `main` after `git merge --squash <verified-dev-sha>` inside `release`, strictly relative to the preceding production release on `main`, so `dev` never conflicts with production version files.
 
 Follow `repository-and-release` for branch and version policy.
 
-## 1. Confirm the development branch
+## 1. Confirm branch and channel scope
 
 Inspect the current branch and working tree:
 
@@ -19,7 +21,8 @@ git status --short
 git branch -vv
 ```
 
-Stop on `main`. Direct preparation on `dev` is allowed. An independent branch such as `chore/release-X.Y.Z` is recommended for isolation and is mandatory only when the preparation will be submitted through a PR.
+- For a development pre-release (odd minor `dev-vX.Y.Z`): work on `dev` or an independent branch such as `chore/pre-release-X.Y.Z` (mandatory when submitted through a PR to `dev`); stop on `main`.
+- For a production release or production patch (even minor `vX.Y.Z`): stop here on `dev` and load `release` instead. `release` squashes verified `dev` onto `main` first, then applies steps 2–4 below on `main` before committing `release: X.Y.Z`.
 
 Do not include unrelated or unknown working-tree changes.
 
@@ -85,6 +88,7 @@ Either way current keeps exactly one section with the same name in both language
 
 - A pre-release snapshot covers the applicable delta established in step 2; do not clear the cumulative `Unreleased` record on each pre-release or preparation.
 - A production snapshot covers the final net changes since the preceding verified production publication, including the pre-release work and final dev changes. Reconcile against implementation and tests; neither the last delta alone nor a mechanical concatenation of historical snapshots is sufficient.
+- Verify the written section against that baseline before freezing: diff it against the preceding released section and walk every entry through `git log <previous-tag>..HEAD` plus the owning code at both refs. Remove entries the previous release already shipped, including a feature that exists in its release build but only now got a line. The same body, entry for entry, under two consecutive versions, and highlights copied from the preceding release, both block preparation.
 - After an actual production publication is verified, explicitly maintain the cumulative record against what that release shipped. Retain newer dev changes if development has continued. Neither append nor this preparation advances that baseline.
 
 Routine dev integrations update cumulative `Unreleased`; they do not create a permanent Insiders version or change package/What's New on each commit.
@@ -100,6 +104,7 @@ Add a What's New section for the exact target version at the top of both What's 
 - The webview build ships only the first `##` section, and its heading must be a bare `X.Y.Z`. `## Unreleased` is invalid here, not a draft section. Do not place any other `##` heading above it.
 - That section must stand alone for the version. For a patch, carry forward the highlights of the current minor line that still apply and add the patch's user-visible fixes; do not write only "bug fixes".
 - Independently select at most five highlights from the target changelog, each within 128 characters including its bold lead-in. Do not pad the list, insert placeholder highlights, or generate it by concatenating changelog entries. Allowed syntax is one flat `- ` list, two-space continuation lines, `**bold**`, `` `code` ``, and absolute `https://` links, without nesting; unsupported syntax fails the build.
+- The section states this version's delta against the preceding release. Do not reuse the previous version's highlights or edit its text into the new one; re-select from the new changelog entries.
 - The Chinese edition carries the same version, scope, number of items and order, with equivalent meaning.
 
 After the current content is written (and the older exact version is appended, when current held one), synchronize package/lock and both What's New editions to the target without changing dependency ranges. If using a package-manager command to synchronize versions, that dependency/tooling operation requires the applicable authorization and its resulting diff must be reviewed. Then run the read-only consistency check:
@@ -121,7 +126,7 @@ npm run check-types
 npm run lint
 npm run test:smoke
 npm run changelog:check
-npx vitest run webview-ui/src/__tests__/vite-whats-new.test.ts src/__tests__/changelog.test.ts src/__tests__/extract-changelog-section.test.ts
+npm --prefix webview-ui test -- src/__tests__/vite-whats-new.test.ts
 ```
 
 `changelog:check` uses the shared extraction CLI's read-only `--check` mode to validate current/manifest, bilingual versions and complete history, and it never writes. CI and E2E packaging use the same one read-only current body and report the effective manifest version. The What's New test fails when either edition is malformed, when the first section's version differs from `package.json`, or when the two editions differ in version or item count. Review scope, order, the five-item/128-character budgets and lockfile version separately; all six release facts must match the target. Missing or mismatched current content must block packaging, never select old history as fallback notes.
@@ -142,7 +147,7 @@ Do not create `vX.Y.Z` here. Preparation, commit, push and PR operations do not 
 
 ## 6. After merge to dev
 
-Re-run the integrated checks on exact `dev` head, whether preparation was direct or arrived through a PR. For production or a production patch, hand the prepared candidate to `release`; for a development pre-release, continue below only when that operation is requested.
+Re-run the integrated checks on exact `dev` head, whether preparation was direct or arrived through a PR. Continue to step 7 only when a development pre-release (`dev-vX.Y.Z`) was requested; for a production release or production patch, load `release` so the production version, changelog, and What's New are finalized on `main` after squashing `dev`.
 
 ## 7. Development pre-release only
 

@@ -25,6 +25,7 @@ export function extractScriptBindings(root, language) {
     if (!SCRIPT_LANGUAGES.has(language)) return null
     const imports = []
     const exports = []
+    const reexports = []
     const declarations = []
     const members = []
     const declare = (node, exported) => {
@@ -80,6 +81,14 @@ export function extractScriptBindings(root, language) {
         } else if (node.type === "export_statement") {
             const source = sourceOf(node)
             const clause = children(node).find((child) => child.type === "export_clause")
+            if (source) {
+                const specifiers = children(clause).filter((child) => child.type === "export_specifier")
+                const typedCount = specifiers.filter((child) => hasToken(child, "type")).length
+                let classification = "runtime"
+                if (hasToken(node, "type") || (typedCount > 0 && typedCount === specifiers.length)) classification = "type"
+                else if (typedCount > 0) classification = "mixed"
+                reexports.push({ specifier: source, classification, line: node.startPosition.row + 1, form: "reexport" })
+            }
             if (clause) {
                 for (const binding of children(clause)) {
                     exports.push({
@@ -110,16 +119,17 @@ export function extractScriptBindings(root, language) {
             }
         } else declare(node, false)
     }
-    return { imports, exports, declarations, members }
+    return { imports, exports, reexports, declarations, members }
 }
 
 /** Resolve the exact imported name. Incomplete, cyclic or ambiguous barrels stay unknown. */
 export function attachBindingProvenance(imports, modules) {
     const resolve = createScriptExportResolver(imports, modules)
     return imports.map((edge) => {
-        const declaration = modules
-            .get(edge.importer)
-            ?.imports.find((entry) => entry.source === edge.specifier && entry.line === edge.line)
+        const declaration =
+            edge.form === "reexport"
+                ? undefined
+                : modules.get(edge.importer)?.imports.find((entry) => entry.source === edge.specifier && entry.line === edge.line)
         return Object.freeze({
             ...edge,
             bindings: Object.freeze(

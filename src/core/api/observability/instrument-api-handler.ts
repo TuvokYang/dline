@@ -5,7 +5,8 @@ import {
     taskTraceSource,
 } from "@/services/telemetry/service/task-trace-context"
 import { Logger } from "@/shared/services/Logger"
-import { ApiHandler, type ApiHandlerContext, type ProviderTelemetryRole } from "../ApiHandler"
+import { type ApiAbortReason, ApiHandler, type ApiHandlerContext, type ProviderTelemetryRole } from "../ApiHandler"
+import { resolveStreamIdleTimeoutMs, withStreamIdleWatchdog } from "../stream/stream-idle-watchdog"
 import type { ApiProviderStreamChunk, ApiStream } from "../transform/stream"
 import { ApiUsageAccumulator } from "../transform/usage-accumulator"
 import { ApiRequestObservation } from "./api-request-observation"
@@ -34,21 +35,52 @@ export function instrumentApiHandler(handler: ApiHandler, context: ApiHandlerCon
                 ...(adapter ? { adapter } : {}),
             }
             const attemptObserver = task?.providerAttemptObserver?.(attemptScope)
+            const configuredTimeoutMs = resolveStreamIdleTimeoutMs(context.streamIdleTimeoutSeconds)
+            const providerTimeoutMs = handler.resolveStreamIdleTimeoutMs?.(configuredTimeoutMs)
+            const idleTimeoutMs =
+                providerTimeoutMs !== undefined && Number.isFinite(providerTimeoutMs) && providerTimeoutMs > 0
+                    ? providerTimeoutMs
+                    : configuredTimeoutMs
+            let resetIdleTimer: (() => void) | undefined
+            const invokeSend = (): ApiStream => {
+                const [systemPrompt, reqMessages, reqTools, reqOptions] = args
+                const nextOptions = {
+                    ...reqOptions,
+                    onStreamActivity: () => {
+                        reqOptions?.onStreamActivity?.()
+                        resetIdleTimer?.()
+                    },
+                }
+                return send(systemPrompt, reqMessages, reqTools, nextOptions)
+            }
+            // A stream that stops producing without failing is never retried on its own, so the
+            // silence window is enforced here, once, for every Provider and every owner.
+            const watch = (stream: ApiStream): ApiStream =>
+                withStreamIdleWatchdog(stream, {
+                    idleTimeoutMs,
+                    abort: () => handler.abort?.(),
+                    subscribeActivity: (reset) => {
+                        resetIdleTimer = reset
+                        return () => {
+                            if (resetIdleTimer === reset) resetIdleTimer = undefined
+                        }
+                    },
+                })
             const bindAttempts = (stream: ApiStream): ApiStream => {
                 const bound = attemptObserver
                     ? (ApiHandler.bindProviderAttemptScope(stream, attemptObserver, adapter) as ApiStream)
                     : stream
                 return observeExactUsage(bound, task, attemptScope)
             }
-            if (!isSignalRecordingEnabled()) return bindAttempts(send(...args))
+            if (!isSignalRecordingEnabled()) return bindAttempts(watch(invokeSend()))
             try {
                 const metadata = requestMetadata(handler, context, messages.length, tools?.length ?? 0, options)
                 const observation = new ApiRequestObservation(metadata, taskId, () => active.delete(observation))
                 active.add(observation)
-                return bindAttempts(observation.wrap(() => send(...args)))
+                return bindAttempts(watch(observation.wrap(invokeSend)))
             } catch {
                 Logger.debug("[ApiRequestObservation] Request metadata unavailable")
-                return bindAttempts(send(...args))
+                return bindAttempts(watch(invokeSend()))
             }
         }
         let closedBeforeStart = false
@@ -78,9 +110,12 @@ export function instrumentApiHandler(handler: ApiHandler, context: ApiHandlerCon
         }
     }
     if (abort) {
-        handler.abort = () => {
-            for (const observation of active) observation.cancel("handler_abort")
-            abort()
+        // The reason travels with the stop so a runtime-corrected generation is
+        // attributed as an owner abort, never as the user cancelling the request.
+        handler.abort = (reason?: ApiAbortReason) => {
+            for (const observation of active)
+                observation.cancel(reason === "generation_loop" ? "generation_loop" : "handler_abort")
+            abort(reason)
         }
     }
     return handler

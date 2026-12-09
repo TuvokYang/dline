@@ -1,6 +1,5 @@
 import path from "node:path"
 import type { ApiHandler } from "@core/api"
-import { readContextTokens } from "@core/context/context-management/context-pressure"
 import { getContextWindowInfo } from "@core/context/context-management/context-window-utils"
 import type { FileContextTracker, RecentlyModifiedFilesSnapshot } from "@core/context/context-tracking/FileContextTracker"
 import type { IgnoreController } from "@core/ignore/IgnoreController"
@@ -20,9 +19,6 @@ import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import type { TaskFileTracker } from "@integrations/checkpoints/TaskFileTracker"
 import type { ITerminalManager } from "@integrations/terminal/types"
 import { listTopLevelFilesSync } from "@services/glob/list-files"
-import { findLast } from "@shared/array"
-import { combineApiRequests } from "@shared/combineApiRequests"
-import { combineCommandSequences } from "@shared/combineCommandSequences"
 import { resolvePromptProfile } from "@shared/resolve-prompt-profile"
 import { Logger } from "@shared/services/Logger"
 import type { Mode } from "@shared/storage/types"
@@ -31,6 +27,7 @@ import { filterExistingFiles } from "@utils/tabFiltering"
 import type { CommandExecutor } from "@/integrations/terminal"
 import type { StateManager } from "../../storage/StateManager"
 import type { TaskEnvironmentHost } from "../composition/TaskSessionPorts"
+import { readLatestContextTokens } from "./contextUsage"
 import { formatMultiRootWorkingDirectoryHeader, formatWorkingDirectoryHeader } from "./working-directory-header"
 
 interface EnvironmentIdentity {
@@ -98,7 +95,11 @@ export class TaskEnvironmentProjection {
     constructor(private readonly options: TaskEnvironmentProjectionOptions) {}
 
     getActiveTaskSummary(): string {
-        const taskMessage = this.options.conversation.messages.clineMessages.find((message) => message.say === "task")
+        const messages = this.options.conversation.messages
+        const taskMessage =
+            typeof messages.getTaskTitleMessage === "function"
+                ? messages.getTaskTitleMessage()
+                : messages.clineMessages.find((message) => message.say === "task")
         return taskMessage?.text ?? ""
     }
 
@@ -121,11 +122,7 @@ export class TaskEnvironmentProjection {
         }
     }
 
-    async build(
-        includeFileDetails = false,
-        requestPromptProfile?: PromptProfile,
-        buildOptions: EnvironmentDetailsOptions = {},
-    ): Promise<string> {
+    async build(includeFileDetails = false, requestPromptProfile?: PromptProfile, buildOptions: EnvironmentDetailsOptions = {}) {
         const host = await this.options.host.getHostVersion()
         const effectiveApi = buildOptions.api ?? this.options.runtime.getApi()
         const effectiveMode = buildOptions.mode ?? this.options.runtime.getMode()
@@ -136,7 +133,8 @@ export class TaskEnvironmentProjection {
         details += this.formatWorkspaceRootsSection()
         details += await this.visibleFilesSection(platform)
         details += await this.openTabsSection(platform)
-        details += this.activeTasksSection()
+        const activeTasks = this.captureActiveTasks()
+        if (activeTasks) details += `\n\n${activeTasks.text}`
         details += this.terminalSection(buildOptions.preview === true)
         details += this.backgroundSection(buildOptions.preview === true)
         details += this.recentlyModifiedFilesSection(buildOptions.preview === true)
@@ -146,7 +144,10 @@ export class TaskEnvironmentProjection {
         details += this.contextUsageSection(effectiveApi)
         details += this.modeSection(effectiveMode)
         details += this.focusChainSection(effectiveApi, effectiveMode, requestPromptProfile, buildOptions.preview === true)
-        return `<environment_details>\n${details.trim()}\n</environment_details>`
+        return {
+            text: `<environment_details>\n${details.trim()}\n</environment_details>`,
+            acknowledge: activeTasks?.acknowledge,
+        }
     }
 
     private formatWorkspaceRootsSection(): string {
@@ -185,13 +186,12 @@ export class TaskEnvironmentProjection {
         return `\n\n# ${platform} ${title}\n${allowed || `(No ${title.toLowerCase()})`}`
     }
 
-    private activeTasksSection(): string {
-        if (this.options.workspace.stateManager.getGlobalSettingsKey("showActiveTasksInEnvDetails") === false) return ""
-        const section = this.options.host.buildActiveTasksSection({
+    private captureActiveTasks() {
+        if (this.options.workspace.stateManager.getGlobalSettingsKey("showActiveTasksInEnvDetails") === false) return undefined
+        return this.options.host.captureActiveTasks({
             currentCwd: this.options.identity.cwd,
             excludeTaskId: this.options.identity.taskId,
         })
-        return section ? `\n\n${section}` : ""
     }
 
     private terminalSection(preview: boolean): string {
@@ -279,9 +279,7 @@ export class TaskEnvironmentProjection {
 
     private contextUsageSection(api: ApiHandler): string {
         const { contextWindow } = getContextWindowInfo(api)
-        const messages = combineApiRequests(combineCommandSequences(this.options.conversation.messages.clineMessages.slice(1)))
-        const last = findLast(messages, (message) => message.say === "api_req_started" && readContextTokens(message.text) > 0)
-        const used = last ? readContextTokens(last.text) : 0
+        const used = readLatestContextTokens(this.options.conversation.messages.clineMessages)
         if (!showContextUsage({ contextWindow, lastApiReqTotalTokens: used, modelId: api.getModel().id })) return ""
         let section = `\n\n# Context Window Usage\n${used.toLocaleString()} / ${(contextWindow / 1000).toLocaleString()}K tokens used (${Math.round((used / contextWindow) * 100)}%)`
         if (this.options.workspace.stateManager.getGlobalSettingsKey("useAutoCondense")) {

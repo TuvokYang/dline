@@ -1,6 +1,7 @@
 import { estimateContextValueBreakdown } from "@core/context/context-management/context-window-projection"
 import type { ClineStorageMessage } from "@shared/messages/content"
 import {
+    type GenerationLoopChannel,
     mistakeLimit,
     type RoundMaterialPlan,
     roundMaterialReceipt,
@@ -28,6 +29,20 @@ import { materializeToolTerminalManifest, type ToolDenialPort } from "./ToolTerm
 /** Why a round opened only to carry out lifecycle commands, such as a bare `/compact`, settled without a request. */
 export const LIFECYCLE_ROUND_SETTLED = "lifecycle_round_settled"
 
+/** Durable record of a reply the runtime stopped for repeating itself. */
+const STOPPED_GENERATION_OPERATION = "provider.generation_loop:"
+
+/**
+ * Identity of the corrective input a stopped generation needed.
+ *
+ * Suffixed by the journal position of the stop it answers, so one stop has one
+ * correction and the conversation can tell whether that correction was already
+ * delivered. The position is the one fact that outlives the command which
+ * recorded the stop, so the same stop reached in a later generation or after a
+ * restart still finds its own correction and adds nothing.
+ */
+const LOOP_CORRECTION_OPERATION = "continuation:generation_loop:"
+
 /**
  * Renders the dynamic environment block for one provider round.
  *
@@ -35,7 +50,12 @@ export const LIFECYCLE_ROUND_SETTLED = "lifecycle_round_settled"
  * what goes into the snapshot belongs to the host-side projection.
  */
 export interface ComposeEnvironmentPort {
-    render(input: { readonly turnId?: string; readonly signal: AbortSignal }): Promise<string | undefined>
+    render(input: { readonly turnId?: string; readonly signal: AbortSignal }): Promise<RoundEnvironment | undefined>
+}
+
+export interface RoundEnvironment {
+    readonly text: string
+    acknowledge?(): void
 }
 
 /**
@@ -57,6 +77,8 @@ export interface TurnContinuationInput {
     readonly toollessStreak: number
     /** Streak at which the kernel stops continuing and hands the task back to the user. */
     readonly toollessLimit: number
+    /** Which channel repeated, when the reason is a corrected generation loop. */
+    readonly loopChannel?: GenerationLoopChannel
 }
 
 /**
@@ -123,7 +145,8 @@ export interface ComposeCompactionBarrierPort {
  * `presentation` is the failure as the user should read it.
  */
 export type RoundReadiness =
-    | { readonly kind: "ready" }
+    /** `manualCompacted`: a `/compact` this round owed has landed, so the round goes on from it. */
+    | { readonly kind: "ready"; readonly manualCompacted?: boolean }
     | { readonly kind: "withdrawn"; readonly reason: string }
     | { readonly kind: "failed"; readonly reason: string; readonly presentation?: string }
 
@@ -244,7 +267,18 @@ export class ProductionComposeAdapter implements ComposePort {
         }
         // The barrier carried the commands out; a round that held nothing else
         // has nothing to ask, and sending it would make an empty request.
-        if (this.options.compactionBarrier && lifecycle.length > 0 && carriesOnlyCommands(input, admitted.length, inputs)) {
+        //
+        // A manual `/compact` is the exception: the summary it produced is what
+        // the task goes on from, so the round continues with the condensed
+        // conversation instead of handing control back. Ending it there is why
+        // `/compact <instruction>` stopped after the summary and offered a new
+        // task while the instruction was never carried out.
+        if (
+            this.options.compactionBarrier &&
+            lifecycle.length > 0 &&
+            carriesOnlyCommands(input, admitted.length, inputs) &&
+            readiness.manualCompacted !== true
+        ) {
             return { withdrawn: { reason: LIFECYCLE_ROUND_SETTLED, carriedOut: true } }
         }
         // Read again: the compaction advanced the revision this round is keyed by.
@@ -260,6 +294,7 @@ export class ProductionComposeAdapter implements ComposePort {
         }
 
         await this.appendContinuation(input, state)
+        await this.appendGenerationLoopCorrection(input, state)
         // Tool feedback carries its model text in the paired result. These original
         // refs carry admission metadata only: never append their text a second time.
         const inputPayloadRefs: string[] = [...new Set([...respondedRefs, ...(terminals?.feedbackInputRefs ?? [])])]
@@ -287,7 +322,8 @@ export class ProductionComposeAdapter implements ComposePort {
             })
         }
         if (input.signal.aborted) throw input.signal.reason
-        const rendered = await this.options.environment?.render({ turnId: input.turnId, signal: input.signal })
+        const environment = await this.options.environment?.render({ turnId: input.turnId, signal: input.signal })
+        const rendered = environment?.text
         const admission = (await this.options.contextWindowGuard?.admit({
             signal: input.signal,
             ...(rendered ? { environment: rendered } : {}),
@@ -305,6 +341,7 @@ export class ProductionComposeAdapter implements ComposePort {
             kind: "provider_draft",
             admittedEntryIds: input.admittedEntryIds,
             ...(input.continuation === undefined ? {} : { continuation: input.continuation }),
+            ...(input.continuationChannel === undefined ? {} : { continuationChannel: input.continuationChannel }),
             inputPayloadRefs,
             journalThrough: this.options.journal.watermark(),
             turnId: input.turnId,
@@ -313,6 +350,7 @@ export class ProductionComposeAdapter implements ComposePort {
             decodeTaskPayload(await this.options.payloads.read(payloadRef))
         }
         const draftRef = await this.options.payloads.put(encodeTaskPayload(envelope))
+        if (admission.environment) environment?.acknowledge?.()
         this.draftedThrough = envelope.journalThrough
         return {
             draftRef,
@@ -336,6 +374,7 @@ export class ProductionComposeAdapter implements ComposePort {
     ): Promise<ComposeRoundResult> {
         try {
             await this.appendContinuation(input, this.options.readState())
+            await this.appendGenerationLoopCorrection(input, this.options.readState())
             const retainedBatches: RetainedBatchReceipt[] = []
             if (input.respondedQueue) {
                 retainedBatches.push(
@@ -375,9 +414,12 @@ export class ProductionComposeAdapter implements ComposePort {
                 entries.filter((entry) => entry.queue === undefined),
             )
             const environment = await this.options.environment?.render({ turnId: input.turnId, signal: input.signal })
-            const admission = (await this.options.contextWindowGuard?.admit({ signal: input.signal, environment })) ?? {
+            const admission = (await this.options.contextWindowGuard?.admit({
+                signal: input.signal,
+                environment: environment?.text,
+            })) ?? {
                 kind: "ready" as const,
-                environment,
+                environment: environment?.text,
             }
             if (admission.kind !== "ready") {
                 await this.materials.discard(plan)
@@ -386,7 +428,12 @@ export class ProductionComposeAdapter implements ComposePort {
             const subagentsAvailable = plan.activeAway
                 ? ((await this.options.subagentsAvailable?.(input.signal)) ?? false)
                 : false
-            await this.materials.appendTail(plan, admission.environment, subagentsAvailable, input.signal)
+            const environmentWritten = await this.materials.appendTail(
+                plan,
+                admission.environment,
+                subagentsAvailable,
+                input.signal,
+            )
             input.signal.throwIfAborted()
             const result = await this.materials.prepare(
                 input.composeCommandId!,
@@ -396,11 +443,13 @@ export class ProductionComposeAdapter implements ComposePort {
                     admittedEntryIds: input.admittedEntryIds,
                     inputPayloadRefs: [...new Set(plan.inputs.map((item) => item.payloadRef))],
                     ...(input.continuation ? { continuation: input.continuation } : {}),
+                    ...(input.continuationChannel ? { continuationChannel: input.continuationChannel } : {}),
                     materialPlan: plan,
                     materialReceipt: roundMaterialReceipt(plan),
                 },
                 queueJournalReceipt,
             )
+            if (environmentWritten) environment?.acknowledge?.()
             const draft = decodeTaskPayload<ProviderDraftEnvelope>(await this.options.payloads.read(result.draftRef))
             this.draftedThrough = draft.journalThrough
             return result
@@ -504,6 +553,11 @@ export class ProductionComposeAdapter implements ComposePort {
      * to answer differently.
      */
     private async appendContinuation(input: ComposeRoundInput, state: Readonly<TaskState>): Promise<void> {
+        // A stopped reply is answered by the correction path below, which is the
+        // only one that knows the stop being answered and therefore the only one
+        // that can name the answer the resumed task will recognise. Stating the
+        // reason here as well would duplicate it under a second identity.
+        if (input.continuation === "generation_loop") return
         if (!input.continuation) return
         const continuation = this.options.continuation
         if (!continuation) return
@@ -512,6 +566,7 @@ export class ProductionComposeAdapter implements ComposePort {
             previousResponse: await this.observePreviousResponse(),
             toollessStreak: state.flow.textOnlyTurnStreak ?? 0,
             toollessLimit: mistakeLimit(state),
+            ...(input.continuationChannel === undefined ? {} : { loopChannel: input.continuationChannel }),
         })
         if (!text) return
         const generation = state.generation
@@ -523,6 +578,95 @@ export class ProductionComposeAdapter implements ComposePort {
             source: "system",
             causation: { generation, turnId: input.turnId },
         })
+    }
+
+    /**
+     * Deliver the corrective input a stopped generation could not deliver itself.
+     *
+     * A reply stopped for repeating itself never lands in the journal as an
+     * assistant message: only the stop is durable. Its correction was meant for
+     * the round the kernel opened next, but a restart replaces that command, and
+     * Resume opens an ordinary submission round instead - so the conversation
+     * would resume the original task with no account of what was stopped, and
+     * the very payload that repeated would be sent again.
+     *
+     * The stop's own durable record is the trigger and its watermark is the
+     * identity, so the round the kernel opened live and a Resume of the same
+     * stop land on one correction: composing the round again adds nothing.
+     * A round continued for any other reason states why it opened itself, so
+     * this never adds a second reason.
+     */
+    private async appendGenerationLoopCorrection(input: ComposeRoundInput, state: Readonly<TaskState>): Promise<void> {
+        if (input.continuation !== undefined && input.continuation !== "generation_loop") return
+        if (!this.options.continuation) return
+        if (input.signal.aborted) throw input.signal.reason
+        // A task that never recorded a stop owes no correction, so an ordinary
+        // round settles this from one state field instead of a journal scan.
+        const stoppedAt = state.flow.lastGenerationLoopAt
+        if (!stoppedAt) return
+        const pending = await this.pendingLoopCorrection(stoppedAt)
+        if (!pending) return
+        const text = this.options.continuation.render({
+            reason: "generation_loop",
+            // The loop wording names the channel only: a reply that was stopped
+            // is not something the continuation text has to describe.
+            previousResponse: { kind: "unobserved" },
+            toollessStreak: state.flow.textOnlyTurnStreak ?? 0,
+            toollessLimit: mistakeLimit(state),
+            loopChannel: await this.stoppedChannel(pending.payloadRef),
+        })
+        if (!text) return
+        if (input.signal.aborted) throw input.signal.reason
+        const envelope: TurnContinuationEnvelope = { kind: "turn_continuation", reason: "generation_loop", text }
+        await this.options.journal.append({
+            operationId: pending.operationId,
+            payloadRef: await this.options.payloads.put(encodeTaskPayload(envelope)),
+            source: "system",
+            causation: { generation: state.generation, turnId: input.turnId },
+        })
+    }
+
+    /**
+     * The stop recorded at `at`, if nothing has answered it yet.
+     *
+     * The correction is named by the stop it answers rather than by the round
+     * that carries it, so the same stop reached twice - by the live
+     * continuation, by a Resume after the process died, or in a later
+     * generation - finds its own correction already appended and adds nothing.
+     * The stop's own journal position is that identity, so an already answered
+     * stop settles on the operation lookup alone, without reading the journal.
+     * A stop still owed an answer costs one bounded read of the single position
+     * it occupies, never the suffix every later round appends behind it.
+     */
+    private async pendingLoopCorrection(
+        at: JournalWatermark,
+    ): Promise<{ readonly operationId: string; readonly payloadRef: string } | undefined> {
+        const operationId = `${LOOP_CORRECTION_OPERATION}${at.seq}`
+        if (await this.options.journal.findByOperation(operationId)) return undefined
+        // `after` is exclusive and `through` inclusive: this reads the position
+        // the stop occupies, not every entry recorded since it.
+        const stop = await this.options.journal.read({ seq: Math.max(0, at.seq - 1) }, at)
+        const entry = stop.find(
+            (candidate) => candidate.watermark.seq === at.seq && candidate.operationId.startsWith(STOPPED_GENERATION_OPERATION),
+        )
+        if (!entry?.payloadRef) return undefined
+        return { operationId, payloadRef: entry.payloadRef }
+    }
+
+    /**
+     * Which channel the stopped reply repeated.
+     *
+     * The correction only names that channel, so a stop recorded without one
+     * falls back to the channel every reply carries. A payload that is not a
+     * stop at all is not that case - it is a broken record, and reporting the
+     * fallback instead would hide it behind a plausible sentence.
+     */
+    private async stoppedChannel(payloadRef: string): Promise<GenerationLoopChannel> {
+        const payload = decodeTaskPayload<{ readonly kind?: string; readonly channel?: GenerationLoopChannel }>(
+            await this.options.payloads.read(payloadRef),
+        )
+        if (payload.kind !== "provider_generation_loop") throw new Error("InvalidProviderGenerationLoopJournalEntry")
+        return payload.channel ?? "text"
     }
 
     /**

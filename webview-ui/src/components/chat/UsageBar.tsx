@@ -1,4 +1,4 @@
-import type { AccountUsageData, AccountUsageQuotaData } from "@shared/ExtensionMessage"
+import type { AccountUsageData } from "@shared/ExtensionMessage"
 import { AccountUsageResetCreditRequest, type AccountUsageResetResult, ProviderUsageRequest } from "@shared/proto/dline/account"
 import { protoToAccountUsage } from "@shared/proto-conversions/account-usage-conversion"
 import { LoaderIcon, RefreshCwIcon } from "lucide-react"
@@ -62,29 +62,15 @@ function calculateUsageClickMenuPosition(
 
 const ignoreResetCredit = async (_creditId: string): Promise<AccountUsageResetResult | undefined> => undefined
 
-/**
- * Choose the one quota this bar can show.
- *
- * The five-hour window is the one a user acts on most often, so it wins while
- * it is the binding constraint. It must not win once another window is
- * exhausted: that window is what actually blocks the next request, and showing
- * plenty of five-hour headroom instead would contradict the blocked state.
- */
-function selectChatInputUsageQuota(quotas: readonly AccountUsageQuotaData[]): AccountUsageQuotaData | undefined {
-    const mostConstrainedQuota = selectEffectiveUsageQuota(quotas)
-    if (mostConstrainedQuota && usageRemainingPercent(mostConstrainedQuota) <= 0) {
-        return mostConstrainedQuota
-    }
-    const activeFiveHourQuota = quotas.find(
-        (quota) => quota.type === "5hour" && isReadableUsageQuota(quota) && usageRemainingPercent(quota) < 100,
-    )
-    return activeFiveHourQuota ?? mostConstrainedQuota
-}
-
 /** Existing account usage surface, enhanced by provider-owned capability data. */
 export const UsageBar = () => {
     const { t } = useUiTranslation()
-    const { accountUsage } = useExtensionState()
+    const { accountUsage, apiConfiguration, mode } = useExtensionState()
+    const activeProfileId = mode === "plan" ? apiConfiguration?.planModeProfileId : apiConfiguration?.actModeProfileId
+    const matchedAccountUsage =
+        accountUsage && (!activeProfileId || !accountUsage.profileId || accountUsage.profileId === activeProfileId)
+            ? accountUsage
+            : undefined
     const [open, setOpen] = useState(false)
     const [tooltipOpen, setTooltipOpen] = useState(false)
     const [menuPosition, setMenuPosition] = useState<UsageClickMenuPosition>()
@@ -94,12 +80,16 @@ export const UsageBar = () => {
     const [resetting, setResetting] = useState(false)
     const [resetError, setResetError] = useState<UsageFailure>()
     const refreshSequence = useRef(0)
-    const accountUsageRef = useRef(accountUsage)
+    const accountUsageRef = useRef(matchedAccountUsage)
+    const lastProfileScopeRef = useRef(`${activeProfileId ?? ""}:${matchedAccountUsage?.profileId ?? ""}`)
     const containerRef = useRef<HTMLDivElement>(null)
     const menuRef = useRef<HTMLDivElement>(null)
-    accountUsageRef.current = accountUsage
+    accountUsageRef.current = matchedAccountUsage
 
     useEffect(() => {
+        const currentScope = `${activeProfileId ?? ""}:${matchedAccountUsage?.profileId ?? ""}`
+        if (lastProfileScopeRef.current === currentScope) return
+        lastProfileScopeRef.current = currentScope
         refreshSequence.current += 1
         setOpen(false)
         setTooltipOpen(false)
@@ -109,7 +99,7 @@ export const UsageBar = () => {
         setResetError(undefined)
         setRefreshing(false)
         setResetting(false)
-    }, [accountUsage?.profileId])
+    }, [activeProfileId, matchedAccountUsage?.profileId])
 
     useEffect(() => {
         if (!open) return
@@ -146,25 +136,28 @@ export const UsageBar = () => {
         }
     }, [open])
 
-    const usage = refreshOverlay && refreshOverlay.source === accountUsage ? refreshOverlay.value : accountUsage
+    const usage = refreshOverlay && refreshOverlay.source === matchedAccountUsage ? refreshOverlay.value : matchedAccountUsage
     if (!usage) return null
     // A quota without a usable bound or reading says nothing about the account,
     // so it is dropped rather than rendered as a number the user would act on.
     const quotas = usage.quotas?.filter(isReadableUsageQuota) ?? []
-    const effectiveQuota = selectChatInputUsageQuota(quotas)
+    const effectiveQuota = selectEffectiveUsageQuota(quotas)
     // The provider names its own window: a calendar week and a rolling seven
     // days are different things, so the bar no longer derives "7d" from a type.
-    const summary = effectiveQuota
+    const quotaSummary = effectiveQuota
         ? `${effectiveQuota.shortLabel ?? effectiveQuota.label}: ${usageRemainingPercent(effectiveQuota).toFixed(0)}%`
         : !usage.planType && usage.remainingBalance !== undefined
           ? formatCurrencyAmount(usage.remainingBalance, usage.currency)
           : undefined
+    // A failed read that has no numbers yet still has to say so: hiding the bar is
+    // what made a failed lookup look like the account surface had been removed.
+    const summary = quotaSummary ?? (usage.lastError ? t("chatRows.usage.queryFailed") : undefined)
     if (!summary) return null
 
     const refresh = async () => {
         if (!usage.profileId || refreshing) return
         const requestProfileId = usage.profileId
-        const sourceUsage = accountUsage
+        const sourceUsage = matchedAccountUsage
         if (!sourceUsage || sourceUsage.profileId !== requestProfileId) return
         const sequence = ++refreshSequence.current
         setRefreshError(undefined)
@@ -261,7 +254,7 @@ export const UsageBar = () => {
                         aria-expanded={open}
                         aria-haspopup="dialog"
                         aria-label={t("chatRows.usage.trigger")}
-                        className="chat-input-control-outline inline-flex h-[18.5px] shrink-0 cursor-pointer items-center rounded-sm border-0 bg-toolbar-hover px-1 py-0 text-xs font-medium leading-[18px] text-foreground shadow-none max-[420px]:hidden"
+                        className="chat-input-control-outline inline-flex h-[18.5px] shrink-0 cursor-pointer items-center rounded-sm border-0 bg-toolbar-hover px-1 py-0 text-xs font-medium leading-[18px] text-foreground shadow-none"
                         data-chat-input-slot="provider-usage"
                         onClick={handleDetailsClick}
                         onPointerDownCapture={() => setTooltipOpen(false)}

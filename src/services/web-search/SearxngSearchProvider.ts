@@ -1,4 +1,10 @@
-import type { LocalSearchProvider, LocalSearchRequest, LocalSearchResponse, LocalSearchResultItem } from "./LocalSearchProvider"
+import {
+    type LocalSearchProvider,
+    type LocalSearchRequest,
+    type LocalSearchResponse,
+    type LocalSearchResultItem,
+    localSearchDescriptors,
+} from "./LocalSearchProvider"
 
 interface SearxngResult {
     readonly title: string
@@ -52,13 +58,7 @@ function buildSearchUrl(baseUrl: string, query: string): string {
 }
 
 export class SearxngSearchProvider implements LocalSearchProvider {
-    static readonly descriptor = {
-        id: "searxng" as const,
-        label: "SearXNG",
-        execution: "dline" as const,
-        supportsPrompt: false,
-    }
-    readonly descriptor = SearxngSearchProvider.descriptor
+    readonly descriptor = localSearchDescriptors.searxng
 
     private readonly fetchImpl: typeof fetch
 

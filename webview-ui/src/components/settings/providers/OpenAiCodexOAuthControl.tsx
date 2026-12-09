@@ -1,4 +1,5 @@
 import { OpenAiCodexAuthStatus } from "@shared/proto/dline/account"
+import { formatCodexPlan } from "@shared/providers/codex-plan"
 import { CheckCircle2Icon, CircleDashedIcon, LoaderIcon, TriangleAlertIcon } from "lucide-react"
 import { type ReactNode, useEffect } from "react"
 import type { UiTranslator } from "@/i18n/messages"
@@ -65,22 +66,6 @@ function statusPresentation(status: OpenAiCodexAuthStatus, t: UiTranslator): Sta
     }
 }
 
-function accountTypeLabel(value: string | undefined): string | undefined {
-    const normalized = value?.trim().toLowerCase()
-    if (!normalized || normalized === "unknown") return undefined
-    return (
-        {
-            free: "Free",
-            plus: "Plus",
-            pro: "Pro",
-            team: "Team",
-            business: "Business",
-            enterprise: "Enterprise",
-            edu: "Edu",
-        }[normalized] ?? value?.trim()
-    )
-}
-
 function formatAccountExpiry(expiresAtMs: number | undefined): string | undefined {
     if (expiresAtMs === undefined) return undefined
     const date = new Date(expiresAtMs)
@@ -112,7 +97,7 @@ export function OpenAiCodexOAuthControl({
     const blockingError = flow.statusError ?? (flow.dialog.phase === "closed" ? flow.actionError : undefined)
     const accountName = flow.account?.displayName?.trim()
     const accountEmail = flow.account?.email?.trim()
-    const accountType = accountTypeLabel(flow.account?.accountType)
+    const accountType = formatCodexPlan(flow.account?.accountType)
     const accountExpiry = formatAccountExpiry(flow.account?.expiresAtMs)
 
     useEffect(() => {

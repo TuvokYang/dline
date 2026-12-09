@@ -1,6 +1,7 @@
+import { UsageLimitError } from "@core/api/usage-limit"
 import { DISABLED_WEB_SEARCH_ROUTING_PLAN } from "@core/prompts/__tests__/web-search-routing-fixtures"
 import { PromptProfile } from "@core/prompts/profiles/types"
-import type { ClineStorageMessage } from "@shared/messages/content"
+import { type ClineStorageMessage, projectInternalMessagesForProvider } from "@shared/messages/content"
 import { describe, expect, it, vi } from "vitest"
 import type { ProviderRequestFrame } from "../../executors/provider/service/ProviderRequest"
 import { CompactionRequestScopes } from "../CompactionRequestScopes"
@@ -470,5 +471,51 @@ describe("ProviderCompactionService", () => {
 
         await expect(run(service(frame), { mode: "summarize" })).rejects.toThrow("InvalidCompactionContext")
         expect(calls).toHaveLength(0)
+    })
+
+    it("projects agents_instructions identically to ordinary turns so provider prefix caches match", async () => {
+        const { frame, calls } = probe([{ type: "text", text: SUMMARY_TEXT }, USAGE])
+        const historyWithRules: ClineStorageMessage[] = [
+            {
+                role: "user",
+                content: [
+                    { type: "agents_instructions", turn_id: "turn-0", sources: [], content: "Follow repo rules." },
+                    { type: "text", text: "original task" },
+                ],
+            },
+            { role: "assistant", content: [{ type: "text", text: "first answer" }] },
+        ]
+
+        await run(service(frame), { sourceHistory: historyWithRules })
+
+        expect(calls).toHaveLength(1)
+        const sentMessages = calls[0]![1] as ClineStorageMessage[]
+        const ordinaryPrefix = projectInternalMessagesForProvider(historyWithRules)
+        expect(sentMessages.slice(0, historyWithRules.length)).toEqual(ordinaryPrefix)
+    })
+
+    it("stops immediately without retrying when compaction fails with UsageLimitError", async () => {
+        const { frame } = probe([])
+        let calls = 0
+        frame.api.createMessage = () => {
+            calls += 1
+            return (async function* () {
+                throw new UsageLimitError({
+                    quotaType: "5hour",
+                    label: "Antigravity 5h",
+                    message: "Individual quota reached.",
+                })
+            })()
+        }
+        const waitForRetry = vi.fn(async () => undefined)
+        const compaction = new ProviderCompactionService({
+            frames: { frame: async () => frame },
+            instruction: () => "SUMMARIZE_INSTRUCTION",
+            waitForRetry,
+        })
+
+        await expect(run(compaction, { sourceHistory: SOURCE })).rejects.toThrow("Individual quota reached.")
+        expect(calls).toBe(1)
+        expect(waitForRetry).not.toHaveBeenCalled()
     })
 })

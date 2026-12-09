@@ -98,6 +98,7 @@ A spec should express the real behavior and fix the owning cause. Avoid invented
 ## Test and verification contracts
 
 - Organize tests by module or business boundary, not by source file. Do not mechanically create one unit-test file for each implementation file; exercise the module's observable contract across its collaborating components.
+- Write unit tests only at module or feature boundaries. Exercise collaborating components through the module or feature entry point and assert the observable outcome. Tests targeting a single implementation file and repeated isolated tests of one function are prohibited. Delete existing single-file suites directly, without migrating their cases or assertions.
 - Prefer tests that detect a plausible behavior, boundary, failure or recovery defect. Choose coverage by risk rather than file counts or completion records.
 
 - Tests assert observable results against an independent oracle: inputs, parsed structure, ordering, state transitions or side effects. Each case must distinguish a plausible incorrect implementation.
@@ -105,6 +106,18 @@ A spec should express the real behavior and fix the owning cause. Avoid invented
 - Assigning the same source value to both sides, deriving expected and actual through the same implementation, or returning a mock value and only asserting that value is not an independent test.
 - In a relevant touched scope, prefer observable invariants over implementation-text assertions. Caller-visible text consumed as a protocol or compatibility contract remains useful to test.
 - Generated snapshots record intentional aggregate output; regenerate them with repository commands and pair them with focused semantic checks.
+
+### Growing and pruning the suite
+
+- Add a case when it catches a credible regression that existing cases would miss. Extend an existing scenario when it already reaches the right state. Use the lowest layer that can observe the failure and reserve Functional E2E for behavior that needs the real VS Code host. Keep changes within agreed suite-size and runtime budgets. When the suite grows, identify the new behavior or boundary covered and account for added runtime or host launches.
+- Review individual cases and parameter rows in the affected area. Remove self-confirming probes and duplicated coverage once the surviving scenario has the same guarantee. Move any unique assertion into an appropriate scenario and verify that scenario before removing the old entry. Preserve distinct failure, permission, security, recovery, persistence, protocol, timing, and release boundaries. Keep independent cases visible to the runner. Measure reductions with normal collection, including existing skips, and file isolation.
+- Keep Vitest dependencies local to the tested boundary. Prefer direct or type-only imports where applicable. If a suite already substitutes a heavy dependency, isolate it in that suite and keep real integration coverage at the owning layer. For suite-wide performance work, compare complete collection totals and command wall time at the same worker cap.
+
+### Functional E2E sessions
+
+- Group related scenarios with compatible launch settings into one real VS Code session with named steps. Preserve real restarts, multiple instances or windows, and fresh profiles when they are part of the behavior. Before retiring an entry file, map its scenarios to their new locations, verify the replacement, and check references. Compare distinct Electron launches and wall time under equivalent run conditions.
+- Between tasks sharing a host, use the real Close Task action and wait for an empty, ready composer and any relevant release or persistence signal. Check captured requests, terminal mock dispositions, and side effects before resetting fixtures for the next task.
+- Synchronize on observable state, request barriers, or explicit mock gates. For elapsed time exercised by the behavior, retain meaningful negative windows and retry counts. Use a bounded test-only timing override when a production delay merely holds up the scenario.
 
 Load `use-vitest` for execution/snapshot methods and `use-e2e` for host integration and diagnostics.
 

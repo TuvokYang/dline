@@ -1,4 +1,5 @@
 import type { ChatContent } from "@shared/ChatContent"
+import type { Mode } from "@shared/storage/types"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
     type ContextTransitionCompactionRequest,
@@ -29,6 +30,7 @@ interface TestOperation {
     operationId: string
     taskId: string
     chatContent?: ChatContent
+    modeTransition?: { readonly from: Mode; readonly to: Mode }
 }
 
 const DRAFT: ChatContent = { message: "E2E_DRAFT" }
@@ -39,6 +41,7 @@ function createPolicy(options: {
     confirm: boolean
     compacts: boolean
     log: string[]
+    modeTransition?: { readonly from: Mode; readonly to: Mode }
     commit?: () => Promise<void>
 }): ContextTransitionPolicy<TestRequest, TestOperation, ContextTransitionSnapshot> {
     return {
@@ -46,7 +49,12 @@ function createPolicy(options: {
         confirmationOrder: options.order,
         prepare: async (request, operationId) => ({
             kind: options.confirm ? "confirm" : "direct",
-            operation: { operationId, taskId: request.taskId, chatContent: request.chatContent },
+            operation: {
+                operationId,
+                taskId: request.taskId,
+                chatContent: request.chatContent,
+                ...(options.modeTransition ? { modeTransition: options.modeTransition } : {}),
+            },
         }),
         validate: () => true,
         ...(options.compacts
@@ -272,5 +280,41 @@ describe("ContextTransitionEngine draft carrier", () => {
 
         expect(failed.status).toBe("rejected")
         expect(deliver).not.toHaveBeenCalled()
+    })
+
+    it("forwards modeTransition after lease-free and compacted commits and omits draftDelivered on empty", async () => {
+        const modeTransition = { from: "plan" as const, to: "act" as const }
+        const directPolicy = createPolicy({
+            kind: "mode",
+            order: "compact_then_commit",
+            confirm: false,
+            compacts: false,
+            log,
+            modeTransition,
+        })
+        directPolicy.prepareWithoutLease = (request, operationId) => ({ operationId, ...request, modeTransition })
+        deliver.mockResolvedValueOnce("empty")
+
+        const directResult = await engine.request(directPolicy, { taskId: "task-1" })
+        expect(directResult).toEqual({ status: "switched", operationId: "operation-1" })
+        expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-1", modeTransition }))
+
+        log = []
+        deliver.mockReset()
+        deliver.mockResolvedValueOnce("empty")
+        const compactPolicy = createPolicy({
+            kind: "mode",
+            order: "compact_then_commit",
+            confirm: true,
+            compacts: true,
+            log,
+            modeTransition,
+        })
+        await engine.request(compactPolicy, { taskId: "task-1" })
+        const compactResult = await engine.confirm("operation-1")
+
+        expect(compactResult).toEqual({ status: "switched", operationId: "operation-1" })
+        expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ taskId: "task-1", modeTransition }))
+        expect(log.filter((step) => !step.startsWith("publish"))).toEqual(["hold", "compact", "commit", "release-barrier"])
     })
 })

@@ -27,7 +27,7 @@ import {
     McpToolCallResponse,
     MIN_MCP_TIMEOUT_SECONDS,
 } from "@shared/mcp"
-import { deriveUniqueMcpServerKey, type McpToolAddress, nativeMcpToolName, resolveMcpToolSegment } from "@shared/mcp-native-name"
+import { type McpToolAddress, nativeMcpToolName, resolveMcpToolSegment } from "@shared/mcp-native-name"
 import { secondsToMs } from "@utils/time"
 import chokidar, { FSWatcher } from "chokidar"
 import deepEqual from "fast-deep-equal"
@@ -49,6 +49,7 @@ import { DEFAULT_REQUEST_TIMEOUT_MS, MCP_CONNECT_TIMEOUT_MS } from "./constants"
 import { McpAuthentication } from "./McpAuthentication"
 import { type McpToolApprovalConfig, resolveMcpToolAutoApprove, updateMcpToolAutoApproveConfig } from "./mcp-auto-approval"
 import { McpCallObservation } from "./mcp-call-observation"
+import { forgetServerKey, registerServerKey, resolveServerName } from "./mcp-server-keys"
 import { mcpTransportObserver } from "./mcp-transport-observation"
 import { StreamableHttpReconnectHandler } from "./StreamableHttpReconnectHandler"
 import { BaseConfigSchema, McpSettingsSchema, ServerConfigSchema } from "./schemas"
@@ -114,11 +115,6 @@ export class McpHub {
 
     // Track when remote config is updating to prevent unnecessary watcher triggers
     private isUpdatingFromRemoteConfig = false
-
-    /**
-     * Map of unique keys to each connected server names
-     */
-    private static mcpServerKeys = new Map<string, string>()
 
     // Store notifications for display in chat
     private pendingNotifications: Array<{
@@ -280,40 +276,18 @@ export class McpHub {
     }
 
     /**
-     * Get the MCP server name from its unique key.
-     * If the key is not found, return the key itself.
-     */
-    public static getMcpServerByKey(key: string): string {
-        return McpHub.mcpServerKeys.get(key) || key
-    }
-
-    /**
      * Resolve the server and tool a native MCP function name addresses. The result
      * carries the configured server name and the real tool name, which is what
      * execution and per-tool auto-approval match against.
      */
     resolveNativeTool(serverKey: string, toolSegment: string): McpToolAddress {
+        const registeredName = resolveServerName(serverKey)
         const connection =
             this.connections.find((candidate) => candidate.server.uid === serverKey) ??
-            this.connections.find((candidate) => candidate.server.name === McpHub.getMcpServerByKey(serverKey))
-        const serverName = connection?.server.name ?? McpHub.getMcpServerByKey(serverKey)
+            this.connections.find((candidate) => candidate.server.name === registeredName)
+        const serverName = connection?.server.name ?? registeredName
         const toolNames = (connection?.server.tools ?? []).map((tool) => tool.name)
         return { serverName, toolName: resolveMcpToolSegment(toolSegment, toolNames) }
-    }
-
-    /**
-     * Return the key native MCP function names use for a server, registering it on first use.
-     * The key is derived from the server name, so it is the same in every process.
-     */
-    private getMcpServerKey(server: string): string {
-        for (const [existingKey, existingServer] of McpHub.mcpServerKeys.entries()) {
-            if (existingServer === server) {
-                return existingKey
-            }
-        }
-        const key = deriveUniqueMcpServerKey(server, (candidate) => McpHub.mcpServerKeys.has(candidate))
-        McpHub.mcpServerKeys.set(key, server)
-        return key
     }
 
     /**
@@ -541,7 +515,7 @@ export class McpHub {
                     status: "disconnected",
                     disabled: false,
                     error: `Not connected: no value was provided for \${env:${resolution.variable}}. Restart the server to enter it.`,
-                    uid: this.getMcpServerKey(name),
+                    uid: registerServerKey(name),
                 },
                 client: null as unknown as Client,
                 transport: null as unknown as Transport,
@@ -559,7 +533,7 @@ export class McpHub {
                     status: "disconnected",
                     disabled: false,
                     error: `Waiting for Dline to open: \${env:${resolution.variable}} has no saved value yet.`,
-                    uid: this.getMcpServerKey(name),
+                    uid: registerServerKey(name),
                 },
                 client: null as unknown as Client,
                 transport: null as unknown as Transport,
@@ -625,7 +599,7 @@ export class McpHub {
                         const connection = this.findConnection(name, source)
                         if (connection) {
                             connection.server.status = "disconnected"
-                            McpHub.mcpServerKeys.delete(connection.server.uid || name)
+                            forgetServerKey(connection.server.uid || name)
                             this.appendErrorMessage(connection, describeMcpConnectionError(error))
                         }
                         await this.notifyWebviewOfServerChanges()
@@ -637,7 +611,7 @@ export class McpHub {
                         const connection = this.findConnection(name, source)
                         if (connection) {
                             connection.server.status = "disconnected"
-                            McpHub.mcpServerKeys.delete(connection.server.uid || name)
+                            forgetServerKey(connection.server.uid || name)
                         }
                         await this.notifyWebviewOfServerChanges()
                         this.publishPromptCatalogIfChanged()
@@ -719,7 +693,7 @@ export class McpHub {
                         })
                         const connection = this.findConnection(name, source)
                         if (connection) {
-                            McpHub.mcpServerKeys.delete(connection.server.uid || name)
+                            forgetServerKey(connection.server.uid || name)
                             if (failure.kind === "authorization_required") {
                                 await this.transitionToAuthorizationRequired(connection, name, expandedConfig.url)
                             } else {
@@ -768,7 +742,7 @@ export class McpHub {
                         connectToServer: () => this.connectToServer(name, config, source, metadata),
                         notifyWebviewOfServerChanges: () => this.notifyWebviewOfServerChanges(),
                         appendErrorMessage: (conn, msg) => this.appendErrorMessage(conn as McpConnection, msg),
-                        deleteServerKey: (uid) => McpHub.mcpServerKeys.delete(uid),
+                        deleteServerKey: forgetServerKey,
                         delay: (ms) => setTimeoutPromise(ms),
                     })
 
@@ -779,7 +753,7 @@ export class McpHub {
                         }
                         const connection = this.findConnection(name, source)
                         if (connection) {
-                            McpHub.mcpServerKeys.delete(connection.server.uid || name)
+                            forgetServerKey(connection.server.uid || name)
                             await this.transitionToAuthorizationRequired(connection, name, expandedConfig.url)
                         }
                     }
@@ -796,7 +770,7 @@ export class McpHub {
                     config: configForStorage,
                     status: "connecting",
                     disabled: config.disabled,
-                    uid: this.getMcpServerKey(name),
+                    uid: registerServerKey(name),
                     oauthRequired: false,
                 },
                 client,

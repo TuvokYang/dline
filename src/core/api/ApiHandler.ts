@@ -25,6 +25,7 @@ import { selectPrices } from "./billing/selection"
 import type { BillingResult, BillingTokens } from "./billing/types"
 import { validateInstant, validateModelPricing, validateTokens } from "./billing/validation"
 import type { ApiStream, ApiStreamUsageChunk } from "./transform/stream"
+import type { UsageLimitExhaustion } from "./usage-limit"
 
 const TOKENS_PER_PRICE_UNIT = 1_000_000
 
@@ -45,6 +46,8 @@ export interface ApiHandlerContext {
     ulid?: string
     onRetryAttempt?: (attempt: number, maxRetries: number, delay: number, error: unknown) => void
     requestTimeoutMs?: number
+    /** How long a provider stream may stay silent before it is treated as stalled. */
+    streamIdleTimeoutSeconds?: number
     enableParallelToolCalling?: boolean
     onStreamEstimatedTokens?: (tokens: number) => void
 }
@@ -67,6 +70,15 @@ export interface ApiGenerationOptions {
 
 /** Owner responsible for retrying one logical Provider request. */
 export type ApiRetryOwner = "task" | "subagent" | "compaction"
+
+/**
+ * Why an owner stopped a request's transport.
+ *
+ * `generation_loop` says the runtime stopped a reply that kept repeating one
+ * unit without new information. That is an owner abort, never a user cancel, so
+ * the attempt's terminal status and Usage attribution stay `aborted`.
+ */
+export type ApiAbortReason = "generation_loop"
 
 export interface ApiImageArtifactReference {
     readonly artifactId: string
@@ -98,6 +110,13 @@ export interface ApiRequestOptions {
     readonly telemetryRequestId?: string
     /** Zero-based caller retry index; real sends are still counted independently by the Provider boundary. */
     readonly telemetryAttempt?: number
+    /**
+     * Request-scoped transport heartbeat injected by the stream idle watchdog.
+     * Adapters performing multi-step pre-output work (such as sequential context
+     * uploads) call this on each forward step so active progress resets the idle
+     * timer without emitting synthetic stream chunks.
+     */
+    readonly onStreamActivity?: () => void
 }
 
 export interface ApiHandlerModel {
@@ -227,9 +246,26 @@ export abstract class ApiHandler {
     getDocumentInputLimits?(): DocumentInputLimits | undefined
     getApiStreamUsage?(): Promise<ApiStreamUsageChunk | undefined>
     getAccountUsage?(): Promise<AccountUsage | undefined>
+    /**
+     * Recognize an exhausted account quota in a Provider failure.
+     *
+     * A limit means a quota window is used up, not that the transport,
+     * credentials or request is wrong. Providers that expose quota windows
+     * implement this so the quota path never shares the generic rate-limit or
+     * billing classification. May read account usage to verify the window, the
+     * exhaustion and its reset.
+     */
+    recognizeUsageLimit?(_error: unknown): Promise<UsageLimitExhaustion | undefined>
     declare readonly supportsAccountUsagePolling?: boolean
     consumeAccountUsageResetCredit?(creditId: string): Promise<AccountUsageResetResult>
-    abort?(): void
+    /**
+     * Stop the transport of the request this handler is serving.
+     *
+     * @param reason Why the owner stops it. `generation_loop` marks a reply the
+     *   runtime stopped because it kept repeating itself; that is an owner abort,
+     *   not a user cancel. Without a reason the stop means what it always did.
+     */
+    abort?(_reason?: ApiAbortReason): void
     parseError?(error: any, modelId?: string): ClineError
     getProviderId?(): string
     isCustomModel?(): boolean
@@ -237,4 +273,12 @@ export abstract class ApiHandler {
     getSelectedApiFormat?(): ApiFormat | undefined
     getDisabledServerTools?(): readonly ServerTool[] | undefined
     getImageGenerationSource?(): ImageGenerationSource | undefined
+    /**
+     * Adjust the stream idle timeout window for this Provider.
+     *
+     * Providers whose transport needs a larger silence window than the global
+     * default return their effective timeout in milliseconds without overriding
+     * larger user-configured values.
+     */
+    resolveStreamIdleTimeoutMs?(configuredTimeoutMs: number): number
 }

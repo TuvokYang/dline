@@ -68,7 +68,7 @@ async function captureFailure(page: Page | undefined, testInfo: TestInfo): Promi
 }
 
 e2e(
-    "UI language defaults to auto, switches live and survives settings reopen and host restart",
+    "UI language switches live, survives host restart and converges across editor panels",
     async ({ openVSCode, workspaceDir, helper, dlineDir, userDataDir, server }, testInfo) => {
         e2e.setTimeout(240_000)
         let app: ElectronApplication | undefined
@@ -120,45 +120,28 @@ e2e(
             await expectLanguage(reopened, "en")
             await expect.poll(async () => (await settings(dlineDir)).uiLanguage).toBe("auto")
             expect((await settings(dlineDir)).preferredLanguage ?? "English").toBe(modelPreference)
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-        } catch (error) {
-            await captureFailure(page, testInfo)
-            throw error
-        } finally {
-            await app?.close()
-        }
-    },
-)
 
-e2e(
-    "UI language converges across the sidebar, an existing editor panel and a newly opened panel",
-    async ({ openVSCode, workspaceDir, helper, dlineDir, userDataDir }, testInfo) => {
-        e2e.setTimeout(240_000)
-        let app: ElectronApplication | undefined
-        let page: Page | undefined
-        try {
-            app = await openVSCode(workspaceDir, {}, { locale: "en" })
-            page = await app.firstWindow()
-            await E2ETestHelper.openClineSidebar(page)
-            const sidebar = await helper.getSidebar(page)
-            await helper.signin(sidebar)
-            const existing = await newPanel(page)
-            await expect(existing.locator("html")).toHaveAttribute("lang", "en")
-            await general(page, sidebar)
-            await choose(sidebar, "zh-CN")
-            await expectLanguage(sidebar, "zh-CN")
-            await expect(existing.locator("html")).toHaveAttribute("lang", "zh-CN")
-            await expect.poll(async () => (await settings(dlineDir)).uiLanguage).toBe("zh-CN")
-            const fresh = await newPanel(page)
-            await expect(fresh.locator("html")).toHaveAttribute("lang", "zh-CN")
-            // VS Code owns navigation chrome; editor panels do not expose the standalone Navbar.
-            await choose(sidebar, "auto")
-            await expect(fresh.locator("html")).toHaveAttribute("lang", "en")
-            // Verify the covered Webview at its user-visible reveal boundary.
-            await page.locator(".part.editor").getByRole("tab", { name: "Dline", exact: true }).first().click()
-            await expect(existing.locator("html")).toHaveAttribute("lang", "en")
-            await expectLanguage(sidebar, "en")
-            await expect.poll(async () => (await settings(dlineDir)).uiLanguage).toBe("auto")
+            // Leave Settings before opening the first panel, as on a fresh English sidebar.
+            await reopened.getByRole("button", { name: "Done", exact: true }).click()
+            await e2e.step("an existing panel and a newly opened panel follow the sidebar language", async () => {
+                const currentPage = reopened.page()
+                const existing = await newPanel(currentPage)
+                await expect(existing.locator("html")).toHaveAttribute("lang", "en")
+                await general(currentPage, reopened)
+                await choose(reopened, "zh-CN")
+                await expectLanguage(reopened, "zh-CN")
+                await expect(existing.locator("html")).toHaveAttribute("lang", "zh-CN")
+                await expect.poll(async () => (await settings(dlineDir)).uiLanguage).toBe("zh-CN")
+                const fresh = await newPanel(currentPage)
+                await expect(fresh.locator("html")).toHaveAttribute("lang", "zh-CN")
+                await choose(reopened, "auto")
+                await expect(fresh.locator("html")).toHaveAttribute("lang", "en")
+                // Verify the covered Webview at its user-visible reveal boundary.
+                await currentPage.locator(".part.editor").getByRole("tab", { name: "Dline", exact: true }).first().click()
+                await expect(existing.locator("html")).toHaveAttribute("lang", "en")
+                await expectLanguage(reopened, "en")
+                await expect.poll(async () => (await settings(dlineDir)).uiLanguage).toBe("auto")
+            })
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } catch (error) {
             await captureFailure(page, testInfo)
@@ -395,7 +378,12 @@ async function generalLayout(frame: Frame) {
         const ids = ["ui-language-dropdown", "preferred-language-dropdown", "chat-input-send-shortcut", "aggressive-rendering"]
         const controls = ids.map((id) => document.getElementById(id)!)
         const labels = ids.map((id) => document.querySelector(`label[for="${id}"]`)!)
-        const fields = controls.map((control) => control.closest(".profile-field")!)
+        // Every rendered field belongs to the same spacing contract, so a field this scenario does
+        // not drive must still be measured; otherwise its height lands inside a neighbour's gap.
+        const formRoot = controls[0]?.closest(".profile-field")?.parentElement ?? document.body
+        const fields = Array.from(formRoot.children).filter((element) =>
+            element.classList.contains("profile-field"),
+        ) as HTMLElement[]
         const descriptions = [
             "ui-language-description",
             "ui-language-auto-description",

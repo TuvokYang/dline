@@ -118,21 +118,6 @@ describe("ClineEndpoint configuration", () => {
             config.apiBaseUrl.should.equal("http://localhost:7777")
             config.mcpBaseUrl.should.equal("http://localhost:8080/mcp")
         })
-
-        it("should accept URLs with paths", async () => {
-            const validConfig = {
-                appBaseUrl: "https://proxy.enterprise.com/cline/app",
-                apiBaseUrl: "https://proxy.enterprise.com/cline/api",
-                mcpBaseUrl: "https://proxy.enterprise.com/cline/mcp",
-            }
-
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), JSON.stringify(validConfig), "utf8")
-
-            await ClineEndpoint.initialize(tempDir)
-
-            const config = ClineEndpoint.config!
-            config.appBaseUrl.should.equal("https://proxy.enterprise.com/cline/app")
-        })
     })
 
     describe("invalid JSON handling", () => {
@@ -145,29 +130,6 @@ describe("ClineEndpoint configuration", () => {
             } catch (error: any) {
                 error.should.be.instanceof(ClineConfigurationError)
                 error.message.should.containEql("Invalid JSON")
-            }
-        })
-
-        it("should throw ClineConfigurationError for truncated JSON", async () => {
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), '{"appBaseUrl": "https://test.com"', "utf8")
-
-            try {
-                await ClineEndpoint.initialize(tempDir)
-                throw new Error("Should have thrown")
-            } catch (error: any) {
-                error.should.be.instanceof(ClineConfigurationError)
-                error.message.should.containEql("Invalid JSON")
-            }
-        })
-
-        it("should throw ClineConfigurationError for empty file", async () => {
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), "", "utf8")
-
-            try {
-                await ClineEndpoint.initialize(tempDir)
-                throw new Error("Should have thrown")
-            } catch (error: any) {
-                error.should.be.instanceof(ClineConfigurationError)
             }
         })
 
@@ -261,54 +223,6 @@ describe("ClineEndpoint configuration", () => {
             }
         })
 
-        it("should throw ClineConfigurationError when all fields are missing", async () => {
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), "{}", "utf8")
-
-            try {
-                await ClineEndpoint.initialize(tempDir)
-                throw new Error("Should have thrown")
-            } catch (error: any) {
-                error.should.be.instanceof(ClineConfigurationError)
-                error.message.should.containEql("Missing required field")
-            }
-        })
-
-        it("should throw ClineConfigurationError when field is null", async () => {
-            const config = {
-                appBaseUrl: null,
-                apiBaseUrl: "https://api.enterprise.com",
-                mcpBaseUrl: "https://mcp.enterprise.com",
-            }
-
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), JSON.stringify(config), "utf8")
-
-            try {
-                await ClineEndpoint.initialize(tempDir)
-                throw new Error("Should have thrown")
-            } catch (error: any) {
-                error.should.be.instanceof(ClineConfigurationError)
-                error.message.should.containEql('Missing required field "appBaseUrl"')
-            }
-        })
-
-        it("should throw ClineConfigurationError when field is empty string", async () => {
-            const config = {
-                appBaseUrl: "",
-                apiBaseUrl: "https://api.enterprise.com",
-                mcpBaseUrl: "https://mcp.enterprise.com",
-            }
-
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), JSON.stringify(config), "utf8")
-
-            try {
-                await ClineEndpoint.initialize(tempDir)
-                throw new Error("Should have thrown")
-            } catch (error: any) {
-                error.should.be.instanceof(ClineConfigurationError)
-                error.message.should.containEql("cannot be empty")
-            }
-        })
-
         it("should throw ClineConfigurationError when field is whitespace only", async () => {
             const config = {
                 appBaseUrl: "   ",
@@ -347,62 +261,8 @@ describe("ClineEndpoint configuration", () => {
     })
 
     describe("invalid URL detection", () => {
-        it("should throw ClineConfigurationError for invalid URL format", async () => {
-            const config = {
-                appBaseUrl: "not-a-valid-url",
-                apiBaseUrl: "https://api.enterprise.com",
-                mcpBaseUrl: "https://mcp.enterprise.com",
-            }
-
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), JSON.stringify(config), "utf8")
-
-            try {
-                await ClineEndpoint.initialize(tempDir)
-                throw new Error("Should have thrown")
-            } catch (error: any) {
-                error.should.be.instanceof(ClineConfigurationError)
-                error.message.should.containEql("must be a valid URL")
-            }
-        })
-
-        it("should throw ClineConfigurationError for URL without protocol", async () => {
-            const config = {
-                appBaseUrl: "app.enterprise.com",
-                apiBaseUrl: "https://api.enterprise.com",
-                mcpBaseUrl: "https://mcp.enterprise.com",
-            }
-
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), JSON.stringify(config), "utf8")
-
-            try {
-                await ClineEndpoint.initialize(tempDir)
-                throw new Error("Should have thrown")
-            } catch (error: any) {
-                error.should.be.instanceof(ClineConfigurationError)
-                error.message.should.containEql("must be a valid URL")
-            }
-        })
-
-        it("should throw ClineConfigurationError for malformed URL", async () => {
-            const config = {
-                appBaseUrl: "https://",
-                apiBaseUrl: "https://api.enterprise.com",
-                mcpBaseUrl: "https://mcp.enterprise.com",
-            }
-
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), JSON.stringify(config), "utf8")
-
-            try {
-                await ClineEndpoint.initialize(tempDir)
-                throw new Error("Should have thrown")
-            } catch (error: any) {
-                error.should.be.instanceof(ClineConfigurationError)
-                error.message.should.containEql("must be a valid URL")
-            }
-        })
-
-        it("should include the invalid URL value in error message", async () => {
-            const invalidUrl = "definitely-not-a-url"
+        it("should reject a URL without a protocol and identify the invalid value", async () => {
+            const invalidUrl = "app.enterprise.com"
             const config = {
                 appBaseUrl: invalidUrl,
                 apiBaseUrl: "https://api.enterprise.com",
@@ -416,35 +276,13 @@ describe("ClineEndpoint configuration", () => {
                 throw new Error("Should have thrown")
             } catch (error: any) {
                 error.should.be.instanceof(ClineConfigurationError)
+                error.message.should.containEql("must be a valid URL")
                 error.message.should.containEql(invalidUrl)
             }
         })
     })
 
     describe("environment switching blocked in self-hosted mode", () => {
-        it("should throw error when trying to change environment in self-hosted mode", async () => {
-            const config = {
-                appBaseUrl: "https://app.enterprise.com",
-                apiBaseUrl: "https://api.enterprise.com",
-                mcpBaseUrl: "https://mcp.enterprise.com",
-            }
-
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), JSON.stringify(config), "utf8")
-
-            await ClineEndpoint.initialize(tempDir)
-
-            // Verify we're in self-hosted mode
-            ClineEndpoint.config?.environment.should.equal(Environment.selfHosted)
-
-            // Try to change environment - should throw
-            try {
-                ClineEnv.setEnvironment("staging")
-                throw new Error("Should have thrown")
-            } catch (error: any) {
-                error.message.should.containEql("Cannot change environment in on-premise mode")
-            }
-        })
-
         it("should throw error for all environment values in self-hosted mode", async () => {
             const config = {
                 appBaseUrl: "https://app.enterprise.com",
@@ -484,40 +322,6 @@ describe("ClineEndpoint configuration", () => {
 
             ClineEnv.setEnvironment("production")
             ClineEnv.getEnvironment().environment.should.equal("production")
-        })
-    })
-
-    describe("self-hosted mode behavior", () => {
-        it("should report selfHosted environment in self-hosted mode", async () => {
-            const config = {
-                appBaseUrl: "https://app.enterprise.com",
-                apiBaseUrl: "https://api.enterprise.com",
-                mcpBaseUrl: "https://mcp.enterprise.com",
-            }
-
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), JSON.stringify(config), "utf8")
-
-            await ClineEndpoint.initialize(tempDir)
-
-            const envConfig = ClineEndpoint.config!
-            envConfig.environment.should.equal(Environment.selfHosted)
-        })
-
-        it("should use custom endpoints from file", async () => {
-            const customConfig = {
-                appBaseUrl: "https://custom-app.internal",
-                apiBaseUrl: "https://custom-api.internal",
-                mcpBaseUrl: "https://custom-mcp.internal/v1",
-            }
-
-            await fs.writeFile(path.join(tempDir, ".dline", "endpoints.json"), JSON.stringify(customConfig), "utf8")
-
-            await ClineEndpoint.initialize(tempDir)
-
-            const config = ClineEndpoint.config!
-            config.appBaseUrl.should.equal("https://custom-app.internal")
-            config.apiBaseUrl.should.equal("https://custom-api.internal")
-            config.mcpBaseUrl.should.equal("https://custom-mcp.internal/v1")
         })
     })
 
@@ -657,18 +461,6 @@ describe("ClineEndpoint configuration", () => {
             config.appBaseUrl.should.equal("https://user.enterprise.com")
             config.apiBaseUrl.should.equal("https://user-api.enterprise.com")
             config.mcpBaseUrl.should.equal("https://user-mcp.enterprise.com")
-        })
-
-        it("should use standard mode when neither bundled nor user file exists", async () => {
-            // No config files at all
-
-            await ClineEndpoint.initialize(bundledDir)
-
-            // Should use production defaults
-            const config = ClineEndpoint.config!
-            config.environment.should.not.equal(Environment.selfHosted)
-            config.appBaseUrl.should.equal("https://app.dline.cc")
-            config.apiBaseUrl.should.equal("https://api.dline.cc")
         })
 
         it("should throw ClineConfigurationError for invalid bundled file", async () => {

@@ -9,6 +9,7 @@ import { isCustomModel } from "./model-origin"
 import { instrumentApiHandler } from "./observability/instrument-api-handler"
 import { AIhubmixHandler } from "./providers/aihubmix"
 import { AnthropicHandler } from "./providers/anthropic"
+import { AntigravityHandler } from "./providers/antigravity"
 import { AskSageHandler } from "./providers/asksage"
 import { BasetenHandler } from "./providers/baseten"
 import { AwsBedrockHandler } from "./providers/bedrock"
@@ -53,6 +54,7 @@ import { applyTaskRuntimeOverrides } from "./runtime-profile"
 import { withCrossModelHistory } from "./transform/cross-model-history-handler"
 
 export * from "./ApiHandler"
+export { resolveProvider, resolveProviderFromProfile } from "./provider-resolution"
 
 /**
  * Pure dispatch — each handler receives the full ApiHandlerContext and reads
@@ -190,6 +192,9 @@ function createHandlerForProvider(ctx: ApiHandlerContext): ApiHandler {
         case "opencode":
             handler = new OpenCodeHandler(ctx)
             break
+        case "antigravity":
+            handler = new AntigravityHandler(ctx)
+            break
         default:
             throw new Error(`Unknown provider: ${profile.provider}`)
     }
@@ -201,19 +206,6 @@ function createHandlerForProvider(ctx: ApiHandlerContext): ApiHandler {
         getDisabledServerTools: () => resolveProfileDisabledServerTools(profile),
     })
     return instrumentApiHandler(withCrossModelHistory(handler), ctx)
-}
-
-export function resolveProviderFromProfile(profileName?: string): string | undefined {
-    if (!profileName) return undefined
-    const profile = findEnabledProfileByName(profileName)
-    return profile?.provider
-}
-
-export function resolveProvider(config: ApiConfiguration, mode: Mode): string | undefined {
-    const profileName = mode === "plan" ? config.planModeProfile : config.actModeProfile
-    if (!profileName) return undefined
-    const profile = findEnabledProfileByName(profileName)
-    return profile?.provider
 }
 
 /**
@@ -230,6 +222,7 @@ export function buildApiHandlerFromProfile(configuration: ApiConfiguration, mode
         ulid: configuration.ulid,
         onRetryAttempt: configuration.onRetryAttempt,
         requestTimeoutMs: configuration.requestTimeoutMs,
+        streamIdleTimeoutSeconds: configuration.streamIdleTimeoutSeconds,
         enableParallelToolCalling: configuration.enableParallelToolCalling,
         onStreamEstimatedTokens: configuration.onStreamEstimatedTokens,
     })

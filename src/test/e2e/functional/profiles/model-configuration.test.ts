@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises"
 import * as path from "node:path"
+import type { ClineApiServerMock } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
@@ -7,6 +8,7 @@ import { startSettingControlStabilityObserver, stopSettingControlStabilityObserv
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import { ApiFormat, type ModelPricing, type PriceSet } from "@shared/proto/dline/models/metadata"
 import type { ElectronApplication } from "playwright"
+import { expectRemovedTiers, removeModelTiers, seedModelTiers } from "./model-tier-scenario"
 
 type StoredPricing = Pick<ModelPricing, "currency" | "strategy">
 
@@ -42,6 +44,7 @@ interface StoredProfile {
     }
     anthropic?: {
         enableLongContext?: boolean
+        pricingTiersEnabled?: boolean
         reasoning?: {
             enableThinking?: boolean
             effort?: string
@@ -195,48 +198,45 @@ async function expectModelInfoValue(card: Locator, slot: "inputPrice" | "outputP
     await expect(price).toHaveText(value)
 }
 
-e2e(
-    "OpenAI provider - fetches remote models after entering Base URL and API key",
-    async ({ dlineDir, helper, page, server, sidebar, userDataDir }) => {
-        const profileName = E2E_PROFILE_NAMES.persistence
-        const modelDiscoveryBaseUrl = `${server.baseUrl}/mock/openai-compatible/chat`
-        const modelDiscoveryApiKey = "dline-e2e-entered-model-discovery-key"
+async function checkEnteredCredentials(sidebar: Frame, dlineDir: string, server: ClineApiServerMock): Promise<void> {
+    const profileName = E2E_PROFILE_NAMES.persistence
+    const modelDiscoveryBaseUrl = `${server.baseUrl}/mock/openai-compatible/chat`
+    const modelDiscoveryApiKey = "dline-e2e-entered-model-discovery-key"
+    const card = await openModelConfiguration(sidebar, profileName)
+    const profile = (await readProfiles(dlineDir)).find((candidate) => candidate.name === profileName)
+    if (!profile) throw new Error("OpenAI persistence profile is missing")
 
-        await helper.signin(sidebar)
-        await openApiSettings(page, sidebar)
-        const card = await openModelConfiguration(sidebar, profileName)
-        const profile = (await readProfiles(dlineDir)).find((candidate) => candidate.name === profileName)
-        if (!profile) throw new Error("OpenAI persistence profile is missing")
+    await setPlaceholderField(card, "Enter base URL...", modelDiscoveryBaseUrl)
+    await waitForProfile(dlineDir, profileName, (candidate) => candidate.baseUrl === modelDiscoveryBaseUrl)
+    await setPlaceholderField(card, "Enter API Key...", modelDiscoveryApiKey)
+    await waitForApiKey(dlineDir, profile.id, modelDiscoveryApiKey)
 
-        await setPlaceholderField(card, "Enter base URL...", modelDiscoveryBaseUrl)
-        await waitForProfile(dlineDir, profileName, (candidate) => candidate.baseUrl === modelDiscoveryBaseUrl)
-        await setPlaceholderField(card, "Enter API Key...", modelDiscoveryApiKey)
-        await waitForApiKey(dlineDir, profile.id, modelDiscoveryApiKey)
-
-        // The picker lists against the credentials the profile carried when it
-        // last rendered, so a listing issued while the key was still being
-        // saved sees the previous endpoint. Reopening re-runs discovery, which
-        // is also what a user does after finishing the form.
-        server.resetOpenAiMock()
-        await expect
-            .poll(
-                async () => {
-                    await openModelPicker(card)
-                    return sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") }).count()
-                },
-                { timeout: 30_000 },
-            )
-            .toBeGreaterThan(0)
-        expect(server.getModelListRequests().at(-1)).toMatchObject({
-            path: "/mock/openai-compatible/chat/v1/models",
-            authorization: `Bearer ${modelDiscoveryApiKey}`,
-        })
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-    },
-)
+    // Reopening discovers with the saved credentials. Use only requests after the edit.
+    const before = server.getModelListRequests().length
+    const discovered = sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })
+    await expect
+        .poll(
+            async () => {
+                await openModelPicker(card)
+                return (
+                    (await discovered.isVisible()) &&
+                    server
+                        .getModelListRequests()
+                        .slice(before)
+                        .some(
+                            (request) =>
+                                request.path === "/mock/openai-compatible/chat/v1/models" &&
+                                request.authorization === `Bearer ${modelDiscoveryApiKey}`,
+                        )
+                )
+            },
+            { timeout: 30_000 },
+        )
+        .toBe(true)
+}
 
 e2e(
-    "Model configuration - updates Model Info immediately and persists after reopening VS Code",
+    "Model configuration - updates Model Info immediately and preserves removed tiers after reopening VS Code",
     async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
         e2e.setTimeout(180_000)
         const profileName = E2E_PROFILE_NAMES.persistence
@@ -247,7 +247,11 @@ e2e(
         const persistenceProfile = profiles.find((profile) => profile.name === profileName)
         if (!persistenceProfile?.openai?.capabilities) throw new Error("OpenAI persistence profile is missing")
         delete persistenceProfile.openai.capabilities.supportsTools
+        const tierProfile = profiles.find((profile) => profile.name === E2E_PROFILE_NAMES.mockAnthropic)
+        if (!tierProfile) throw new Error("Anthropic tier removal profile is missing")
+        seedModelTiers(tierProfile)
         await writeFile(profilesPath(dlineDir), `${JSON.stringify(profiles, null, 2)}\n`, "utf8")
+        const readTierOverrides = async () => (await readProfiles(dlineDir)).find(({ id }) => id === tierProfile.id)?.anthropic
 
         try {
             firstApp = await openVSCode(workspaceDir)
@@ -398,6 +402,11 @@ e2e(
             await expect(card.getByText("Include usage stats in stream responses", { exact: true })).toHaveCount(0)
             await expect(card.getByText("Use explicit prompt cache controls", { exact: true })).toHaveCount(0)
 
+            await e2e.step("Remove Anthropic context tiers and reset pricing", async () => {
+                const tierCard = await openModelConfiguration(firstSidebar, tierProfile.name)
+                await removeModelTiers(tierCard, readTierOverrides)
+            })
+
             await firstApp.close()
             firstApp = undefined
             helper.clearCachedFrame()
@@ -452,6 +461,11 @@ e2e(
             await expect(reopenedCard.getByText("235K", { exact: true })).toBeVisible()
             await expectModelInfoValue(reopenedCard, "inputPrice", "$1.25")
             await expectModelInfoValue(reopenedCard, "outputPrice", "$2.5")
+            await e2e.step("Verify Anthropic tiers stay removed after restart", async () => {
+                const tierCard = await openModelConfiguration(reopenedSidebar, tierProfile.name)
+                await expectRemovedTiers(tierCard, await readTierOverrides())
+            })
+            expect(server.getMockConsumptions()).toHaveLength(0)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
             await reopenedApp?.close()
@@ -686,15 +700,28 @@ e2e(
             arguments: { response: "E2E_MODE_PROFILE_PLAN_OPENAI_OK" },
             expectedRequestIncludes: ["E2E_MODE_PROFILE_PLAN_TURN"],
         })
-        server.enqueueResponses("anthropic-messages", {
-            type: "tool",
-            id: "call_mode_profile_act_completion",
-            name: "attempt_completion",
-            arguments: { result: "E2E_MODE_PROFILE_ACT_ANTHROPIC_OK" },
-            // The Act turn must carry the Plan history plus the new Act message, so
-            // this proves the mode's own Profile served the follow-up request.
-            expectedRequestIncludes: ["E2E_MODE_PROFILE_PLAN_TURN", "E2E_MODE_PROFILE_ACT_TURN", "ACT MODE"],
-        })
+        server.enqueueResponses(
+            "anthropic-messages",
+            {
+                type: "tool",
+                id: "call_mode_profile_act_switch",
+                name: "attempt_completion",
+                arguments: { result: "E2E_MODE_PROFILE_ACT_SWITCH_OK" },
+                expectedRequestIncludes: [
+                    "E2E_MODE_PROFILE_PLAN_TURN",
+                    "ACT MODE",
+                    "[The user has switched to ACT MODE, so you may now proceed with the task.]",
+                ],
+                expectedRequestExcludes: ["E2E_MODE_PROFILE_ACT_TURN"],
+            },
+            {
+                type: "tool",
+                id: "call_mode_profile_act_completion",
+                name: "attempt_completion",
+                arguments: { result: "E2E_MODE_PROFILE_ACT_ANTHROPIC_OK" },
+                expectedRequestIncludes: ["E2E_MODE_PROFILE_PLAN_TURN", "E2E_MODE_PROFILE_ACT_TURN", "ACT MODE"],
+            },
+        )
 
         const input = sidebar.getByTestId("chat-input")
         await input.fill("E2E_MODE_PROFILE_PLAN_TURN")
@@ -719,16 +746,14 @@ e2e(
         await expect(actMode).toHaveAttribute("aria-checked", "true")
         await expect(modelSwitcher).toHaveText(E2E_PROFILE_NAMES.mockAnthropic)
 
-        // A Q&A answer is the user's to give, so switching to Act only rebinds the
-        // mode and its Profile. Sending the next message is what runs the Act turn,
-        // which is the routing this test covers.
-        await input.fill("E2E_MODE_PROFILE_ACT_TURN")
-        await sidebar.getByTestId("send-button").click()
-        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_ANTHROPIC_OK", { exact: false }).last()).toBeVisible({
+        // Switching with an empty composer answers the waiting Q&A with the switch
+        // notice. That request must already use the Act Profile, before a typed turn.
+        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_SWITCH_OK", { exact: false }).last()).toBeVisible({
             timeout: 60_000,
         })
         await expect.poll(() => server.getRequestCount("anthropic-messages")).toBe(1)
         const actRequest = server.getMockConsumptions("anthropic-messages")[0]
+        expect(actRequest.contractError).toBeUndefined()
         expect(actRequest).toMatchObject({
             protocol: "anthropic-messages",
             thinking: { mode: "effort", effort: "high" },
@@ -739,81 +764,82 @@ e2e(
             output_config: { effort: "high" },
         })
         expect(actRequest.requestHeaders["anthropic-beta"]).toBeUndefined()
+
+        await expect(input).toBeEnabled()
+        await input.fill("E2E_MODE_PROFILE_ACT_TURN")
+        await sidebar.getByTestId("send-button").click()
+        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_ANTHROPIC_OK", { exact: false }).last()).toBeVisible({
+            timeout: 60_000,
+        })
+        await expect.poll(() => server.getRequestCount("anthropic-messages")).toBe(2)
+        expect(server.getMockConsumptions("anthropic-messages")[1].contractError).toBeUndefined()
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
     },
 )
 
-e2e(
-    "Model configuration - OpenAI official models keep usage-based pricing tiers editable without context tiers",
-    async ({ dlineDir, helper, page, sidebar, userDataDir }) => {
-        const profileName = E2E_PROFILE_NAMES.mockOpenAiOfficialResponses
+async function checkPricingTiers(sidebar: Frame, dlineDir: string): Promise<void> {
+    const profileName = E2E_PROFILE_NAMES.mockOpenAiOfficialResponses
+    const card = await openModelConfiguration(sidebar, profileName)
 
-        await helper.signin(sidebar)
-        await openApiSettings(page, sidebar)
-        const card = await openModelConfiguration(sidebar, profileName)
+    // OpenAI models have no context-window tiers; context is controlled directly.
+    await expect(card.getByRole("button", { name: "Add Context Tier" })).toHaveCount(0)
 
-        // OpenAI models have no context-window tiers; context is controlled directly.
-        await expect(card.getByRole("button", { name: "Add Context Tier" })).toHaveCount(0)
+    // A flat declaration already prices one unbounded band. Adding a tier
+    // splits it into a bounded band and an unbounded tail, retaining the rates.
+    const pricingMode = card.getByRole("combobox", { name: "Pricing Mode", exact: true })
+    await expect(pricingMode).toHaveText("Flat rate")
+    const removePricingTier = card.getByRole("button", { name: "Remove Pricing Tier", exact: true })
+    await expect(removePricingTier).toHaveCount(0)
+    const initialBandCount = 1
+    const priceFields = [
+        { slot: "inputPrice", label: "Input Price ($/1M tokens)" },
+        { slot: "outputPrice", label: "Output Price ($/1M tokens)" },
+        { slot: "cacheWritePrice", label: "Cache Writes ($/1M tokens)" },
+        { slot: "cacheReadPrice", label: "Cache Reads ($/1M tokens)" },
+    ] as const
+    const initialPrices: PriceSet = {}
+    const initialValues = new Map<string, string>()
+    for (const { slot, label } of priceFields) {
+        const field = card.getByRole("textbox", { name: label, exact: true })
+        await expect(field).toHaveCount(1)
+        const value = await field.inputValue()
+        initialValues.set(label, value)
+        if (value !== "") initialPrices[slot] = Number(value)
+    }
+    expect(initialPrices.inputPrice).toBeGreaterThanOrEqual(0)
+    expect(initialPrices.outputPrice).toBeGreaterThanOrEqual(0)
 
-        // A flat declaration already prices one unbounded band. Adding a tier
-        // splits it into a bounded band and an unbounded tail, retaining the rates.
-        const pricingMode = card.getByRole("combobox", { name: "Pricing Mode", exact: true })
-        await expect(pricingMode).toHaveText("Flat rate")
-        const removePricingTier = card.getByRole("button", { name: "Remove Pricing Tier", exact: true })
-        await expect(removePricingTier).toHaveCount(0)
-        const initialBandCount = 1
-        const priceFields = [
-            { slot: "inputPrice", label: "Input Price ($/1M tokens)" },
-            { slot: "outputPrice", label: "Output Price ($/1M tokens)" },
-            { slot: "cacheWritePrice", label: "Cache Writes ($/1M tokens)" },
-            { slot: "cacheReadPrice", label: "Cache Reads ($/1M tokens)" },
-        ] as const
-        const initialPrices: PriceSet = {}
-        const initialValues = new Map<string, string>()
-        for (const { slot, label } of priceFields) {
-            const field = card.getByRole("textbox", { name: label, exact: true })
-            await expect(field).toHaveCount(1)
-            const value = await field.inputValue()
-            initialValues.set(label, value)
-            if (value !== "") initialPrices[slot] = Number(value)
-        }
-        expect(initialPrices.inputPrice).toBeGreaterThanOrEqual(0)
-        expect(initialPrices.outputPrice).toBeGreaterThanOrEqual(0)
-
-        const addPricingTier = card.getByRole("button", { name: "Add Pricing Tier", exact: true })
-        await expect(addPricingTier).toHaveCount(0)
-        await pricingMode.click()
-        await sidebar.getByRole("option", { name: "By context size", exact: true }).click()
-        await expect(pricingMode).toHaveText("By context size")
-        await expect(addPricingTier).toBeVisible()
-        await addPricingTier.click()
-        await expect(removePricingTier).toHaveCount(initialBandCount + 1)
-        await expect(card.getByRole("textbox", { name: "Up To Input Tokens", exact: true })).toHaveValue("128000")
-        await expect(card.getByText("No upper limit", { exact: true })).toHaveCount(1)
-        for (let tier = 1; tier <= initialBandCount + 1; tier++) {
-            for (const { label } of priceFields) {
-                await expect(card.getByRole("textbox", { name: `Tier ${tier} ${label}`, exact: true })).toHaveValue(
-                    initialValues.get(label)!,
-                )
-            }
-        }
-
-        // Edit the new tail through the UI, then compare the complete persisted
-        // bands with the independently observed UI count, bounds, and rates.
-        await setTextField(card, "Tier 2 Input Price ($/1M tokens)", "1.75")
-        await expect
-            .poll(
-                async () => {
-                    const profile = (await readProfiles(dlineDir)).find((candidate) => candidate.name === profileName)
-                    return profile?.openai?.pricing?.strategy?.contextWindow?.bands
-                },
-                { timeout: 15_000 },
+    const addPricingTier = card.getByRole("button", { name: "Add Pricing Tier", exact: true })
+    await expect(addPricingTier).toHaveCount(0)
+    await pricingMode.click()
+    await sidebar.getByRole("option", { name: "By context size", exact: true }).click()
+    await expect(pricingMode).toHaveText("By context size")
+    await expect(addPricingTier).toBeVisible()
+    await addPricingTier.click()
+    await expect(removePricingTier).toHaveCount(initialBandCount + 1)
+    await expect(card.getByRole("textbox", { name: "Up To Input Tokens", exact: true })).toHaveValue("128000")
+    await expect(card.getByText("No upper limit", { exact: true })).toHaveCount(1)
+    for (let tier = 1; tier <= initialBandCount + 1; tier++) {
+        for (const { label } of priceFields) {
+            await expect(card.getByRole("textbox", { name: `Tier ${tier} ${label}`, exact: true })).toHaveValue(
+                initialValues.get(label)!,
             )
-            .toEqual([{ maxInputTokens: 128_000, prices: initialPrices }, { prices: { ...initialPrices, inputPrice: 1.75 } }])
+        }
+    }
 
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-    },
-)
+    // Edit the new tail through the UI, then compare the complete persisted
+    // bands with the independently observed UI count, bounds, and rates.
+    await setTextField(card, "Tier 2 Input Price ($/1M tokens)", "1.75")
+    await expect
+        .poll(
+            async () => {
+                const profile = (await readProfiles(dlineDir)).find((candidate) => candidate.name === profileName)
+                return profile?.openai?.pricing?.strategy?.contextWindow?.bands
+            },
+            { timeout: 15_000 },
+        )
+        .toEqual([{ maxInputTokens: 128_000, prices: initialPrices }, { prices: { ...initialPrices, inputPrice: 1.75 } }])
+}
 
 /**
  * The picker merges catalog and listed models. Its placeholder differs per
@@ -864,110 +890,133 @@ function escapeRegExp(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+async function checkListedModels(sidebar: Frame, server: ClineApiServerMock): Promise<void> {
+    const before = server.getModelListRequests().length
+    const listedSinceStart = () => server.getModelListRequests().slice(before)
+
+    // OpenAI official profile: one picker covers catalog and remote models while
+    // the custom model ID switch stays available for ids no listing returns.
+    const openAiCard = await openModelConfiguration(sidebar, E2E_PROFILE_NAMES.mockOpenAiOfficialResponses)
+    await expect(openAiCard.locator("vscode-checkbox").filter({ hasText: "Use custom model ID" })).toHaveCount(1)
+    await openModelPicker(openAiCard)
+    await expect(sidebar.getByRole("option", { name: modelOptionName("gpt-5.4-mini") })).toBeVisible()
+    // Models only the provider lists are badged as newly discovered.
+    const discoveredOption = sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })
+    await expect(discoveredOption).toBeVisible()
+    await expect(discoveredOption).toContainText("New")
+    await expect
+        .poll(() => listedSinceStart().filter((request) => request.target === "openai-official-responses").length)
+        .toBeGreaterThan(0)
+
+    // Anthropic profile: same merged contract, listed with x-api-key.
+    const anthropicCard = await openModelConfiguration(sidebar, E2E_PROFILE_NAMES.mockAnthropic)
+    await openModelPicker(anthropicCard)
+    await expect(sidebar.getByRole("option", { name: modelOptionName("claude-sonnet-4-6") })).toBeVisible()
+    await expect(sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })).toBeVisible()
+    await expect
+        .poll(() => listedSinceStart().filter((request) => request.target === "anthropic-messages").length)
+        .toBeGreaterThan(0)
+    expect(listedSinceStart().find((request) => request.target === "anthropic-messages")).toMatchObject({
+        path: "/mock/anthropic/v1/models",
+        apiKey: "dline-e2e-api-key",
+    })
+
+    // DeepSeek profile: the vendor listing is an OpenAI-style `GET /models`.
+    // This provider has no Model Configuration disclosure, so expanding the card is enough.
+    const deepSeekCard = await openProfileEditor(sidebar, E2E_PROFILE_NAMES.mockDeepSeek)
+    await openModelPicker(deepSeekCard)
+    await expect(sidebar.getByRole("option", { name: modelOptionName("deepseek-flash") })).toBeVisible()
+    await expect(sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })).toBeVisible()
+    await expect.poll(() => listedSinceStart().filter((request) => request.target === "deepseek-chat").length).toBeGreaterThan(0)
+}
+
+async function checkNativeWindow(sidebar: Frame, dlineDir: string, server: ClineApiServerMock): Promise<void> {
+    const profileName = E2E_PROFILE_NAMES.mockAnthropic
+    const card = await openModelConfiguration(sidebar, profileName)
+    const webToolsMode = card.getByRole("combobox", { name: "Web Tools mode" })
+    await webToolsMode.selectOption({ label: "Off" })
+    await waitForProfile(dlineDir, profileName, (profile) => profile.webToolsMode === "WEB_TOOLS_MODE_FORCE_OFF")
+    await expect(card.locator("vscode-checkbox").filter({ hasText: "Enable Long Context" })).toHaveCount(0)
+    await expect(card.getByRole("button", { name: "Add Context Tier" })).toHaveCount(0)
+    const contextWindow = card.getByRole("textbox", { name: "Context Window Size" })
+    await expect(contextWindow).toHaveValue("1000000")
+    await setTextField(card, "Context Window Size", "1500000")
+    await waitForProfile(
+        dlineDir,
+        profileName,
+        (profile) =>
+            profile.anthropic?.capabilities?.contextWindow === 1_500_000 &&
+            profile.anthropic.capabilities.contextWindowTiers === undefined,
+    )
+
+    await finishModelSettings(sidebar, server)
+    const modelSwitcher = sidebar.getByRole("button", { name: "Select model" })
+    if ((await modelSwitcher.innerText()).trim() !== profileName) {
+        await modelSwitcher.click()
+        await sidebar
+            .getByRole("option")
+            .filter({ has: sidebar.getByText(profileName, { exact: true }) })
+            .click()
+    }
+
+    server.enqueueResponses("anthropic-messages", {
+        type: "tool",
+        name: "attempt_completion",
+        arguments: { result: "E2E_ANTHROPIC_NATIVE_DONE" },
+        expectedRequestIncludes: ["E2E_ANTHROPIC_NATIVE_TASK"],
+    })
+
+    const input = sidebar.getByTestId("chat-input")
+    await input.fill("E2E_ANTHROPIC_NATIVE_TASK")
+    await sidebar.getByTestId("send-button").click()
+    await expect(sidebar.getByText("E2E_ANTHROPIC_NATIVE_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    const expandTaskHeader = sidebar.getByLabel("Expand task header")
+    if (await expandTaskHeader.isVisible()) await expandTaskHeader.click()
+    await expect(sidebar.locator('[title="Maximum context window size for this model"]')).toHaveText("1.5m")
+    await expect.poll(() => server.getRequestCount("anthropic-messages")).toBe(1)
+    const requests = server.getMockConsumptions()
+    expect(requests).toHaveLength(1)
+    const [request] = requests
+    expect(request).toMatchObject({ target: "anthropic-messages", responseType: "tool", toolName: "attempt_completion" })
+    expect(request.contractError).toBeUndefined()
+    expect(request.completedAtMs).toBeDefined()
+    expect(request.requestBody).toMatchObject({ model: "claude-sonnet-4-6" })
+    expect(request.requestHeaders["anthropic-beta"]).toBeUndefined()
+}
+
+async function finishModelSettings(sidebar: Frame, server: ClineApiServerMock): Promise<void> {
+    await sidebar.getByRole("button", { name: "Done", exact: true }).click()
+    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toHaveCount(0)
+    const input = sidebar.getByTestId("chat-input")
+    await expect(input).toBeEnabled()
+    await expectComposerText(input, "")
+    expect(server.getMockConsumptions()).toHaveLength(0)
+}
+
 e2e(
-    "Model configuration - official model dropdown merges catalog and remote models without custom model ID",
-    async ({ helper, page, server, sidebar, userDataDir }) => {
-        e2e.setTimeout(180_000)
-
-        await helper.signin(sidebar)
-        await openApiSettings(page, sidebar)
-        server.resetOpenAiMock()
-
-        // OpenAI official profile: one picker covers catalog and remote models while
-        // the custom model ID switch stays available for ids no listing returns.
-        const openAiCard = await openModelConfiguration(sidebar, E2E_PROFILE_NAMES.mockOpenAiOfficialResponses)
-        await expect(openAiCard.locator("vscode-checkbox").filter({ hasText: "Use custom model ID" })).toHaveCount(1)
-        await openModelPicker(openAiCard)
-        await expect(sidebar.getByRole("option", { name: modelOptionName("gpt-5.4-mini") })).toBeVisible()
-        // Models only the provider lists are badged as newly discovered.
-        const discoveredOption = sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })
-        await expect(discoveredOption).toBeVisible()
-        await expect(discoveredOption).toContainText("New")
-        await expect
-            .poll(() => server.getModelListRequests().filter((request) => request.target === "openai-official-responses").length)
-            .toBeGreaterThan(0)
-
-        // Anthropic profile: same merged contract, listed with x-api-key.
-        const anthropicCard = await openModelConfiguration(sidebar, E2E_PROFILE_NAMES.mockAnthropic)
-        await openModelPicker(anthropicCard)
-        await expect(sidebar.getByRole("option", { name: modelOptionName("claude-sonnet-4-6") })).toBeVisible()
-        await expect(sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })).toBeVisible()
-        await expect
-            .poll(() => server.getModelListRequests().filter((request) => request.target === "anthropic-messages").length)
-            .toBeGreaterThan(0)
-        expect(server.getModelListRequests().find((request) => request.target === "anthropic-messages")).toMatchObject({
-            path: "/mock/anthropic/v1/models",
-            apiKey: "dline-e2e-api-key",
-        })
-
-        // DeepSeek profile: the vendor listing is an OpenAI-style `GET /models`.
-        // This provider has no Model Configuration disclosure, so expanding the card is enough.
-        const deepSeekCard = await openProfileEditor(sidebar, E2E_PROFILE_NAMES.mockDeepSeek)
-        await openModelPicker(deepSeekCard)
-        await expect(sidebar.getByRole("option", { name: modelOptionName("deepseek-flash") })).toBeVisible()
-        await expect(sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })).toBeVisible()
-        await expect
-            .poll(() => server.getModelListRequests().filter((request) => request.target === "deepseek-chat").length)
-            .toBeGreaterThan(0)
-
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-    },
-)
-
-e2e(
-    "Model configuration - official Anthropic models keep a native window and base API id",
+    "Model configuration - discovers models, edits pricing and uses the native window",
     async ({ dlineDir, helper, page, server, sidebar, userDataDir }) => {
         e2e.setTimeout(180_000)
-        const profileName = E2E_PROFILE_NAMES.mockAnthropic
-
         await helper.signin(sidebar)
-        await openApiSettings(page, sidebar)
-        const card = await openModelConfiguration(sidebar, profileName)
-        const webToolsMode = card.getByRole("combobox", { name: "Web Tools mode" })
-        await webToolsMode.selectOption({ label: "Off" })
-        await waitForProfile(dlineDir, profileName, (profile) => profile.webToolsMode === "WEB_TOOLS_MODE_FORCE_OFF")
-        await expect(card.locator("vscode-checkbox").filter({ hasText: "Enable Long Context" })).toHaveCount(0)
-        await expect(card.getByRole("button", { name: "Add Context Tier" })).toHaveCount(0)
-        const contextWindow = card.getByRole("textbox", { name: "Context Window Size" })
-        await expect(contextWindow).toHaveValue("1000000")
-        await setTextField(card, "Context Window Size", "1500000")
-        await waitForProfile(
-            dlineDir,
-            profileName,
-            (profile) =>
-                profile.anthropic?.capabilities?.contextWindow === 1_500_000 &&
-                profile.anthropic.capabilities.contextWindowTiers === undefined,
-        )
-
-        await sidebar.getByRole("button", { name: "Done" }).click()
-        const modelSwitcher = sidebar.getByRole("button", { name: "Select model" })
-        if ((await modelSwitcher.innerText()).trim() !== profileName) {
-            await modelSwitcher.click()
-            await sidebar
-                .getByRole("option")
-                .filter({ has: sidebar.getByText(profileName, { exact: true }) })
-                .click()
-        }
-
-        server.resetOpenAiMock()
-        server.enqueueResponses("anthropic-messages", {
-            type: "tool",
-            name: "attempt_completion",
-            arguments: { result: "E2E_ANTHROPIC_NATIVE_DONE" },
-            expectedRequestIncludes: ["E2E_ANTHROPIC_NATIVE_TASK"],
+        await e2e.step("Merge catalog and newly listed official models", async () => {
+            await openApiSettings(page, sidebar)
+            await checkListedModels(sidebar, server)
+            await finishModelSettings(sidebar, server)
         })
-
-        const input = sidebar.getByTestId("chat-input")
-        await input.fill("E2E_ANTHROPIC_NATIVE_TASK")
-        await sidebar.getByTestId("send-button").click()
-        await expect(sidebar.getByText("E2E_ANTHROPIC_NATIVE_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-        const expandTaskHeader = sidebar.getByLabel("Expand task header")
-        if (await expandTaskHeader.isVisible()) await expandTaskHeader.click()
-        await expect(sidebar.locator('[title="Maximum context window size for this model"]')).toHaveText("1.5m")
-        await expect.poll(() => server.getRequestCount("anthropic-messages")).toBe(1)
-        const request = server.getMockConsumptions("anthropic-messages")[0]
-        expect(request.requestBody).toMatchObject({ model: "claude-sonnet-4-6" })
-        expect(request.requestHeaders["anthropic-beta"]).toBeUndefined()
+        await e2e.step("Persist credentials and list against the entered endpoint", async () => {
+            await openApiSettings(page, sidebar)
+            await checkEnteredCredentials(sidebar, dlineDir, server)
+            await finishModelSettings(sidebar, server)
+        })
+        await e2e.step("Split and persist OpenAI usage-based pricing bands", async () => {
+            await openApiSettings(page, sidebar)
+            await checkPricingTiers(sidebar, dlineDir)
+            await finishModelSettings(sidebar, server)
+        })
+        await e2e.step("Apply the Anthropic native window and preserve the API model ID", async () => {
+            await openApiSettings(page, sidebar)
+            await checkNativeWindow(sidebar, dlineDir, server)
+        })
 
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
     },

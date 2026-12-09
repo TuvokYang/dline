@@ -8,7 +8,16 @@ export interface ActiveTaskDescriptor {
     taskId: string
     summary: string
     phase: string
-    editedFiles: string[]
+    files: ActiveTaskFiles
+}
+
+interface ActiveTaskFiles {
+    readFileChanges(after: number): readonly { readonly path: string; readonly seq: number }[]
+}
+
+export interface ActiveTasksSnapshot {
+    readonly text: string
+    acknowledge(): void
 }
 
 export interface ActiveTaskControllerSource {
@@ -22,29 +31,46 @@ export interface ActiveTasksSectionOptions {
     excludeTaskId?: string
 }
 
-/**
- * Build the Active Tasks environment details section.
- * @param options Active controller sources and current cwd for relative paths.
- * @returns Markdown section or an empty string when there are no active tasks.
- */
-export function buildActiveTasksSection(options: ActiveTasksSectionOptions): string {
-    const tasks = options.controllers
-        .map((controller) => controller.describeActiveTask?.())
-        .filter(isActiveTaskDescriptor)
-        .filter((task) => task.taskId !== options.excludeTaskId)
-    if (tasks.length === 0) {
-        return ""
-    }
+/** Tracks which peer edits have entered one receiving task's conversation. */
+export class ActiveTaskContext {
+    // The tracker object also distinguishes a reopened peer from its previous incarnation.
+    private readonly delivered = new WeakMap<ActiveTaskFiles, number>()
 
-    const lines = ["# Active Tasks"]
-    for (const task of tasks) {
-        lines.push(`- id: ${task.taskId}`)
-        lines.push(`  summary: ${truncateSummary(task.summary)}`)
-        lines.push(`  phase: ${task.phase}`)
-        appendEditedFiles(lines, task.editedFiles, options.currentCwd)
-    }
+    capture(options: ActiveTasksSectionOptions): ActiveTasksSnapshot | undefined {
+        const tasks = options.controllers
+            .map((controller) => controller.describeActiveTask?.())
+            .filter(isActiveTaskDescriptor)
+            .filter((task) => task.taskId !== options.excludeTaskId)
+        if (tasks.length === 0) return undefined
 
-    return lines.join("\n")
+        const lines = ["# Active Tasks"]
+        const changes = new Map<ActiveTaskFiles, number>()
+        for (const task of tasks) {
+            lines.push(`- id: ${task.taskId}`)
+            lines.push(`  summary: ${truncateSummary(task.summary)}`)
+            lines.push(`  phase: ${task.phase}`)
+            const edits = task.files.readFileChanges(this.delivered.get(task.files) ?? 0)
+            const shown = edits.slice(0, MAX_EDITED_FILES)
+            const last = shown.at(-1)
+            if (!last) continue
+            appendEditedFiles(
+                lines,
+                shown.map((edit) => edit.path),
+                edits.length - shown.length,
+                options.currentCwd,
+            )
+            changes.set(task.files, last.seq)
+        }
+
+        return {
+            text: lines.join("\n"),
+            acknowledge: () => {
+                for (const [files, seq] of changes) {
+                    this.delivered.set(files, Math.max(seq, this.delivered.get(files) ?? 0))
+                }
+            },
+        }
+    }
 }
 
 /**
@@ -73,19 +99,15 @@ function truncateSummary(summary: string): string {
  * Append edited-file lines for one task.
  * @param lines Mutable output lines.
  * @param files Absolute or relative edited file paths.
+ * @param remaining Number of edits left for later rounds.
  * @param currentCwd Current cwd used to produce readable relative paths.
  */
-function appendEditedFiles(lines: string[], files: string[], currentCwd: string): void {
+function appendEditedFiles(lines: string[], files: string[], remaining: number, currentCwd: string): void {
     lines.push("  editedFiles:")
-    const visibleFiles = files.slice(0, MAX_EDITED_FILES)
-    for (const file of visibleFiles) {
+    for (const file of files) {
         lines.push(`    - ${formatFilePath(file, currentCwd)}`)
     }
-
-    const hiddenCount = files.length - visibleFiles.length
-    if (hiddenCount > 0) {
-        lines.push(`    - ... ${hiddenCount} more`)
-    }
+    if (remaining > 0) lines.push(`    - ... ${remaining} more`)
 }
 
 /**

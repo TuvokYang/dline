@@ -10,6 +10,7 @@ interface ProviderResponseOptions {
     readonly model: unknown
     readonly protocol: MockApiProtocol
     readonly stream: unknown
+    readonly waitForGate: (name: string) => Promise<void>
 }
 
 type HostedContentBlock =
@@ -102,6 +103,7 @@ export async function writeProviderResponse({
     model,
     protocol,
     stream,
+    waitForGate,
 }: ProviderResponseOptions): Promise<void> {
     if (scriptedResponse.type === "usage-then-error" && protocol !== "anthropic-messages") {
         throw new Error(`usage-then-error is only supported for anthropic-messages, received ${protocol}`)
@@ -164,7 +166,32 @@ export async function writeProviderResponse({
         })
         return !(res.destroyed || res.writableEnded)
     }
-    const waitAfterReasoning = (): Promise<boolean> => waitForOpenConnection(scriptedResponse.afterReasoningDelayMs)
+    const waitForStreamGate = async (name?: string): Promise<boolean> => {
+        if (res.destroyed || res.writableEnded) return false
+        if (!name) return true
+        let onClose: (() => void) | undefined
+        try {
+            await Promise.race([
+                waitForGate(name),
+                new Promise<void>((resolve) => {
+                    onClose = resolve
+                    res.once("close", onClose)
+                }),
+            ])
+        } finally {
+            if (onClose) res.off("close", onClose)
+        }
+        return !(res.destroyed || res.writableEnded)
+    }
+    const waitAfterReasoning = async (): Promise<boolean> =>
+        (await waitForOpenConnection(scriptedResponse.afterReasoningDelayMs)) &&
+        (await waitForStreamGate(scriptedResponse.afterReasoningGate))
+    const waitBeforeUsage = async (): Promise<boolean> =>
+        (await waitForOpenConnection(scriptedResponse.beforeUsageDelayMs)) &&
+        (await waitForStreamGate(scriptedResponse.beforeUsageGate))
+    const waitAfterUsage = async (): Promise<boolean> =>
+        (await waitForOpenConnection(scriptedResponse.afterUsageHoldMs)) &&
+        (await waitForStreamGate(scriptedResponse.afterUsageGate))
 
     if (protocol === "openai-chat" || protocol === "deepseek-chat") {
         const toolCalls = responseToolCalls.map((tool, index) => ({
@@ -200,7 +227,7 @@ export async function writeProviderResponse({
                     choices,
                     ...(chunkUsage ? { usage: chunkUsage } : {}),
                 })
-            if (reasoningContent && scriptedResponse.afterReasoningDelayMs) {
+            if (reasoningContent && (scriptedResponse.afterReasoningDelayMs || scriptedResponse.afterReasoningGate)) {
                 writeChunk([
                     {
                         index: 0,
@@ -284,6 +311,7 @@ export async function writeProviderResponse({
                 res.destroy()
                 return
             }
+            if (!(await waitForStreamGate(scriptedResponse.beforeUsageGate))) return
             writeChunk(
                 [
                     {
@@ -782,9 +810,9 @@ export async function writeProviderResponse({
             res.end()
             return
         }
-        if (!(await waitForOpenConnection(scriptedResponse.beforeUsageDelayMs))) return
+        if (!(await waitBeforeUsage())) return
         writeSse({ type: "response.completed", response }, "response.completed")
-        if (!(await waitForOpenConnection(scriptedResponse.afterUsageHoldMs))) return
+        if (!(await waitAfterUsage())) return
         res.end()
         return
     }
@@ -989,7 +1017,7 @@ export async function writeProviderResponse({
         }
         writeSse({ type: "content_block_stop", index: contentBlockIndex }, "content_block_stop")
     }
-    if (!(await waitForOpenConnection(scriptedResponse.beforeUsageDelayMs))) return
+    if (!(await waitBeforeUsage())) return
     writeSse(
         {
             type: "message_delta",
@@ -998,7 +1026,7 @@ export async function writeProviderResponse({
         },
         "message_delta",
     )
-    if (!(await waitForOpenConnection(scriptedResponse.afterUsageHoldMs))) return
+    if (!(await waitAfterUsage())) return
     writeSse({ type: "message_stop" }, "message_stop")
     res.end()
     return

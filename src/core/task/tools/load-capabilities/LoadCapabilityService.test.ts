@@ -13,7 +13,7 @@ const telemetryMocks = vi.hoisted(() => ({
     safeCapture: vi.fn((capture: () => unknown) => capture()),
 }))
 
-vi.mock("@core/api", () => ({ resolveProvider: vi.fn().mockReturnValue("openai") }))
+vi.mock("@core/api/provider-resolution", () => ({ resolveProvider: vi.fn().mockReturnValue("openai") }))
 vi.mock("@/services/telemetry", () => ({ telemetryService: telemetryMocks }))
 
 function createConfig(remoteWorkflowEnabled: boolean, remoteSkillEnabled = true): TaskConfig {

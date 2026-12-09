@@ -17,6 +17,7 @@ export class EventLoop {
         private state: TaskState,
         private readonly commits: CommitPipeline,
         private readonly outbox: DurableCommandOutbox,
+        private readonly awayTimeoutMs?: number,
     ) {}
 
     getState(): Readonly<TaskState> {
@@ -37,7 +38,7 @@ export class EventLoop {
             while (this.queue.length > 0) {
                 const queued = this.queue.shift()!
                 try {
-                    const reduced = transition(this.state, queued.event)
+                    const reduced = transition(this.state, queued.event, this.awayTimeoutMs)
                     if (reduced.kind === "rejected") {
                         queued.result.resolve(reduced)
                         continue

@@ -5,7 +5,6 @@ import { openAiEndpointToApiFormat, resolveApiFormat } from "@shared/providers/a
 import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { resolveSearchModel, withSearchChoice } from "@shared/providers/model-web-search"
 import { resolveOpenAIModel } from "@shared/providers/openai-model-info"
-import { DEFAULT_OPENAI_RESPONSES_STREAM_IDLE_TIMEOUT_SECONDS } from "@shared/providers/openai-stream"
 import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { isServerToolEnabled, withServerToolSwitch } from "@shared/providers/server-tool-switches"
@@ -69,7 +68,6 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
      */
     const configToUpdate = useCallback(() => latest(), [latest])
     const fieldId = useId()
-    const streamIdleTimeoutId = `${fieldId}-stream-idle-timeout`
     const customModelFieldId = `${fieldId}-custom-model-id`
     const [customUrlToggle, setCustomUrlToggle] = useState<{ profileId: string; enabled: boolean }>()
     const customUrlEnabled = customUrlToggle?.profileId === profile.id ? customUrlToggle.enabled : !!profile.baseUrl
@@ -204,12 +202,6 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
                 disabledServerTools: withServerToolSwitch(current.disabledServerTools, ServerTool.WEB_SEARCH, enabled),
             },
         })
-    }
-
-    const handleStreamIdleTimeoutChange = (value: string) => {
-        const seconds = Number.parseInt(value, 10)
-        if (!Number.isSafeInteger(seconds) || seconds <= 0) return
-        onUpdate({ openai: { ...configToUpdate(), streamIdleTimeoutSeconds: seconds } })
     }
 
     /**
@@ -459,20 +451,6 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
                 }>
                 {t("settings.ui.openai.azureIdentity")}
             </VSCodeCheckbox>
-
-            <ProfileField
-                description={t("settings.ui.openai.idleHelp")}
-                htmlFor={streamIdleTimeoutId}
-                label={t("settings.ui.openai.idleTimeout")}>
-                <DebouncedTextField
-                    ariaLabel={t("settings.ui.openai.idleTimeout")}
-                    className="min-h-7 w-full"
-                    id={streamIdleTimeoutId}
-                    initialValue={String(pc.streamIdleTimeoutSeconds ?? DEFAULT_OPENAI_RESPONSES_STREAM_IDLE_TIMEOUT_SECONDS)}
-                    onChange={handleStreamIdleTimeoutChange}
-                    placeholder={String(DEFAULT_OPENAI_RESPONSES_STREAM_IDLE_TIMEOUT_SECONDS)}
-                />
-            </ProfileField>
 
             {compatibilityNotice ? (
                 <ProfileNotice title={compatibilityNotice.title} variant={compatibilityNotice.variant}>

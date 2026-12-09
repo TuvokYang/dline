@@ -9,7 +9,7 @@ import type { ApiProfile } from "@/components/settings/providers/ProviderProfile
  * Subscription providers sign in from their own settings panel rather than
  * through a credential field, so a profile is selectable before sign-in.
  */
-const ALWAYS_AVAILABLE: ApiProvider[] = ["cline", "openai-codex", "claude-code", "vscode-lm"]
+const ALWAYS_AVAILABLE: ApiProvider[] = ["cline", "openai-codex", "claude-code", "vscode-lm", "antigravity"]
 
 /**
  * Check whether a profile has the minimum required credentials for its provider.
@@ -85,8 +85,9 @@ function isProfileConfigured(profile: ApiProfile): boolean {
         case "litellm":
             return !!(profile.baseUrl || profile.apiKey || profile.modelId)
 
-        // Claude Code: a subscription OAuth session, not a stored credential field
+        // Claude Code & Antigravity: local subscription/ACP sessions, not an API key field
         case "claude-code":
+        case "antigravity":
             return true
 
         // OCA: requires baseUrl

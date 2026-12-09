@@ -254,6 +254,7 @@ message Settings {
   optional bool away_mode_enabled = 259;
   optional bool auto_away_mode_enabled = 260;
   optional string ui_language = 261;
+  optional int32 stream_idle_timeout_seconds = 262;
 }
 
 // Account usage quota for rate-limited providers (e.g., Codex, Copilot)
@@ -308,6 +309,10 @@ message AccountUsage {
   // is read from the provider, these numbers are this installation's record, and a
   // surface must be able to show one without implying the other is current.
   optional AccountUsageLocal local = 19;
+  // State of the latest read attempt. A failed read keeps the last snapshot, so
+  // these let a surface state the failure instead of hiding the reading it has.
+  optional string last_error = 20;
+  optional string last_attempt_at = 21;
 }
 
 // Usage measured locally, from facts this installation already committed.
@@ -562,6 +567,7 @@ message UpdateSettingsRequest {
   optional bool away_mode_enabled = 69;
   optional bool auto_away_mode_enabled = 70;
   optional string ui_language = 71;
+  optional int32 stream_idle_timeout_seconds = 72;
 }
 
 message UpdateTerminalConnectionTimeoutRequest {

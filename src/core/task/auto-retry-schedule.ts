@@ -12,6 +12,12 @@ export const AUTO_RETRY_DELAYS_MS: readonly number[] = [3_000, 5_000, 7_000, 15_
 
 export const MAX_AUTO_RETRY_ATTEMPTS = AUTO_RETRY_DELAYS_MS.length
 
+/** Limit the host's test backoff while preserving every scheduled retry. */
+export function limitRetryDelay(delayMs: number): number {
+    if (process.env.E2E_TEST !== "true" || process.env.DLINE_E2E_FAST_RETRIES !== "true") return delayMs
+    return Math.min(delayMs, 5_000)
+}
+
 /**
  * Read the auto-retry backoff for one attempt.
  *
@@ -24,5 +30,5 @@ export const MAX_AUTO_RETRY_ATTEMPTS = AUTO_RETRY_DELAYS_MS.length
  */
 export function getRetryDelay(attempt: number): number {
     const scheduleIndex = Math.min(Math.max(Math.trunc(attempt), 1), AUTO_RETRY_DELAYS_MS.length) - 1
-    return AUTO_RETRY_DELAYS_MS[scheduleIndex]
+    return limitRetryDelay(AUTO_RETRY_DELAYS_MS[scheduleIndex])
 }

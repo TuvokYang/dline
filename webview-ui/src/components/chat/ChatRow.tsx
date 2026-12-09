@@ -57,6 +57,7 @@ import { cancelTaskActivities } from "./activity/useTaskActivities"
 import { BrowserMessageSummary } from "./browser-session/BrowserMessageSummary"
 import CodeExecutionRow from "./CodeExecutionRow"
 import { CommandOutputContent, CommandOutputRow } from "./CommandOutputRow"
+import { CollapsedCompactionSummary, ExpandedCompactionSummary } from "./CompactionSummaryView"
 import { CompletionOutputRow } from "./CompletionOutputRow"
 import { ChatUiText } from "./chat-view/components/ChatUiText"
 import { CheckpointMarker } from "./chat-view/components/messages/CheckpointMarker"
@@ -87,6 +88,7 @@ import SearchResultsDisplay from "./SearchResultsDisplay"
 import SubagentStatusRow from "./SubagentStatusRow"
 import { SummaryScrollContainer } from "./SummaryScrollContainer"
 import { ThinkingRow } from "./ThinkingRow"
+import { parseUsageLimitPayload, UsageLimitCard } from "./UsageLimitCard"
 import UserMessage from "./UserMessage"
 import WebFetchRow from "./WebFetchRow"
 import WebSearchRow from "./WebSearchRow"
@@ -922,10 +924,24 @@ export const ChatRowContent = memo(
                                 )}
                                 data-testid="compaction-card-surface"
                                 style={isExpanded ? { maxHeight: "60vh" } : undefined}>
-                                <div className="flex shrink-0 items-center gap-2.5 px-2.5 py-2">
+                                {/* The header owns the disclosure, exactly like the reasoning row's
+                                    title button: the summary viewport below it must stay outside any
+                                    button, because a scroll container nested inside a button cannot
+                                    take wheel input. */}
+                                <button
+                                    aria-expanded={isExpanded}
+                                    aria-label={isExpanded ? t("chatRows.summary.collapse") : t("chatRows.summary.expand")}
+                                    className="flex shrink-0 cursor-pointer select-none items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left text-inherit w-full"
+                                    onClick={handleToggle}
+                                    type="button">
                                     <FoldVerticalIcon className="size-2" />
                                     <span className="min-w-0 flex-1 font-bold">{title}</span>
-                                </div>
+                                    {isExpanded ? (
+                                        <ChevronDownIcon className="my-0.5 shrink-0 size-4" />
+                                    ) : (
+                                        <ChevronRightIcon className="my-0.5 shrink-0 size-4" />
+                                    )}
+                                </button>
                                 {status === "retrying" &&
                                     tool.retryAttempt !== undefined &&
                                     tool.maxRetryAttempts !== undefined && (
@@ -943,41 +959,26 @@ export const ChatRowContent = memo(
                                 )}
                                 {content ? (
                                     <div
-                                        className={cn("px-2.5 pb-2.5", isExpanded && "min-h-0 flex-1 overflow-hidden")}
+                                        className={cn(
+                                            "px-2.5 pb-2.5",
+                                            isExpanded && "flex min-h-0 flex-1 flex-col overflow-hidden",
+                                        )}
                                         data-testid="compaction-summary-content">
-                                        <button
-                                            aria-expanded={isExpanded}
-                                            aria-label={
-                                                isExpanded ? t("chatRows.summary.collapse") : t("chatRows.summary.expand")
-                                            }
-                                            className={cn(
-                                                "text-description cursor-pointer select-none w-full bg-transparent border-0 p-0 text-inherit font-inherit text-left",
-                                                isExpanded && "flex h-full min-h-0 flex-col",
-                                            )}
-                                            onClick={handleToggle}
-                                            type="button">
-                                            {isExpanded ? (
-                                                <div className="flex h-full min-h-0 w-full flex-col">
-                                                    <div className="mb-2 flex shrink-0 items-center">
-                                                        <span className="font-bold mr-1">{contentLabel}</span>
-                                                        <div className="grow" />
-                                                        <ChevronDownIcon className="my-0.5 shrink-0 size-4" />
-                                                    </div>
-                                                    <SummaryScrollContainer className="min-h-0 flex-1">
-                                                        <span className="ph-no-capture break-words whitespace-pre-wrap">
-                                                            {content}
-                                                        </span>
-                                                    </SummaryScrollContainer>
+                                        {isExpanded ? (
+                                            <div className="flex min-h-0 flex-1 w-full flex-col">
+                                                <div className="mb-2 flex shrink-0 items-center">
+                                                    <span className="font-bold mr-1">{contentLabel}</span>
                                                 </div>
-                                            ) : (
-                                                <div className="flex items-center">
-                                                    <span className="ph-no-capture whitespace-nowrap overflow-hidden text-ellipsis text-left flex-1 mr-2 [direction:rtl]">
-                                                        {`${content}\u200E`}
-                                                    </span>
-                                                    <ChevronRightIcon className="my-0.5 shrink-0 size-4" />
-                                                </div>
-                                            )}
-                                        </button>
+                                                <SummaryScrollContainer className="min-h-0 flex-1">
+                                                    <ExpandedCompactionSummary content={content} />
+                                                </SummaryScrollContainer>
+                                            </div>
+                                        ) : (
+                                            <CollapsedCompactionSummary
+                                                content={content}
+                                                isStreaming={status === "receiving" || status === "running"}
+                                            />
+                                        )}
                                     </div>
                                 ) : null}
                             </div>
@@ -1401,13 +1402,16 @@ export const ChatRowContent = memo(
                                 </div>
                             </div>
                         )
-                    case "error_retry":
+                    case "error_retry": {
+                        const usageLimit = parseUsageLimitPayload(message.text)
+                        if (usageLimit) return <UsageLimitCard payload={usageLimit} />
                         try {
                             return <AutoRetryErrorBox info={JSON.parse(message.text || "{}")} startedAt={message.ts} />
                         } catch (_e) {
                             // Fallback if JSON parsing fails
                             return <ApiFailureContent error={message.text} testId="error-retry-box" />
                         }
+                    }
                     case "hook_status":
                         return <HookMessage CommandOutput={CommandOutputContent} message={message} />
                     case "hook_output_stream":

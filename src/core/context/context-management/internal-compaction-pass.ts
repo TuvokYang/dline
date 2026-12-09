@@ -461,6 +461,10 @@ export async function runInternalCompactionPassWithRetry(
                 reportAttempt("fail")
                 throw error
             }
+            if (!input.retryableFailure && (await input.api.recognizeUsageLimit?.(error))) {
+                reportAttempt("fail")
+                throw error
+            }
             const retryDecision = input.retryPolicy.registerFailure(input.passIdentity)
             if (retryDecision.action === "exhausted") {
                 reportAttempt("fail")

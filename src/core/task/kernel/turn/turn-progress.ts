@@ -1,4 +1,4 @@
-import type { TaskEvent, TaskState } from "../types"
+import type { DialogInteraction, TaskEvent, TaskState } from "../types"
 
 /** Block phases after which a block never runs again in its turn. */
 export const TERMINAL_BLOCK_PHASES: ReadonlySet<string> = new Set(["completed", "failed", "rejected", "skipped", "cancelled"])
@@ -15,12 +15,25 @@ export function hasActiveRound(state: TaskState): boolean {
     return state.flow.compose?.status === "running" || state.flow.provider?.status === "running"
 }
 
+/**
+ * The primary interaction that still owns the task.
+ *
+ * A failed interaction is not one: its prepare already failed and nothing will
+ * ever answer or prepare it again. It stays in the snapshot as the record of the
+ * attempt, but it must not occupy the slot that a new dialog or the next round
+ * needs — that is what left a restored task unable to move at all.
+ */
+export function activePrimary(state: TaskState): DialogInteraction | undefined {
+    const primary = state.dialog.primary
+    return primary && primary.status !== "failed" ? primary : undefined
+}
+
 /** Whether the kernel is free to open the next round itself. */
 export function canOpenNextRound(state: TaskState): boolean {
     if (state.halt.status === "stopping") return false
     if (["paused", "terminated", "completed", "error"].includes(state.flow.phase)) return false
     // An awaiting question is the user's turn; continuing would answer over them.
-    if (state.dialog.primary) return false
+    if (activePrimary(state)) return false
     // A round still in flight already owns the next request.
     return !hasActiveRound(state)
 }

@@ -260,6 +260,13 @@ export function createDiagram(file, line) {
         ignoreReason: null,
         cycleAllowed: [],
         modules: new Map(),
+        // %% refined: blocks. A node without one keeps the historical behavior:
+        // its artifacts stay audit subjects.
+        refined: new Map(),
+        // %% retired: blocks; each declares one scope-limited prohibition.
+        retired: [],
+        // Parser state for the multi-line declaration block currently open.
+        openBlock: null,
         // Repeatable node-to-code bindings. %% module: is projected into this
         // collection as declaration/present for backward compatibility.
         artifacts: new Map(),
@@ -313,10 +320,173 @@ function trackAnnotationTarget(diagram, nodeId, kind, line) {
     diagram.annotationTargets.push({ nodeId, kind, line })
 }
 
+const BLOCK_FIELDS = {
+    artifact: { required: ["role", "path"], optional: ["symbol", "expect", "source", "provenance"], repeatable: [] },
+    refined: { required: ["value"], optional: [], repeatable: [] },
+    retired: {
+        required: ["path", "scope", "expect", "owner"],
+        optional: ["symbol", "reason"],
+        repeatable: ["scope"],
+    },
+}
+const BLOCK_HEADER = /^(artifact|refined|retired):\s*([A-Za-z0-9_][A-Za-z0-9_.-]*)\s*$/i
+const PATH_LIKE = /^[A-Za-z0-9_@./-]+$/
+const IDENT_LIKE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
+
+function closeBlock(diagram) {
+    const block = diagram.openBlock
+    if (!block) return
+    diagram.openBlock = null
+    materializeBlock(diagram, block)
+}
+
+function openBlock(diagram, kind, id, line) {
+    closeBlock(diagram)
+    diagram.openBlock = { kind, id, line, fields: new Map() }
+}
+
+function addBlockField(diagram, key, value, line) {
+    const block = diagram.openBlock
+    if (!block) {
+        annotationFinding(diagram, line, "block-orphan", `%%+ ${key}: appears outside a declaration block`)
+        return
+    }
+    if ((BLOCK_FIELDS[block.kind]?.repeatable ?? []).includes(key)) {
+        if (!block.fields.has(key)) block.fields.set(key, [])
+        block.fields.get(key).push(value)
+        return
+    }
+    if (block.fields.has(key)) {
+        annotationFinding(diagram, line, "block-field-duplicate", `%% ${block.kind}: ${block.id} repeats field ${key}`)
+        return
+    }
+    block.fields.set(key, value)
+}
+
+function materializeBlock(diagram, block) {
+    const spec = BLOCK_FIELDS[block.kind]
+    if (!spec) return
+    for (const key of block.fields.keys()) {
+        if (spec.required.includes(key) || spec.optional.includes(key)) continue
+        annotationFinding(diagram, block.line, "block-field-unknown", `%% ${block.kind}: ${block.id} uses unknown field ${key}`)
+    }
+    for (const key of spec.required) {
+        if (block.fields.has(key)) continue
+        annotationFinding(diagram, block.line, "block-field-missing", `%% ${block.kind}: ${block.id} requires field ${key}`)
+    }
+    if (block.kind === "artifact") materializeArtifact(diagram, block)
+    if (block.kind === "refined") materializeRefined(diagram, block)
+    if (block.kind === "retired") materializeRetired(diagram, block)
+}
+
+function materializeArtifact(diagram, block) {
+    const attrs = Object.fromEntries(
+        [...block.fields.entries()].map(([key, value]) => [key, Array.isArray(value) ? value[0] : value]),
+    )
+    pushArtifact(diagram, block.id, attrs, block.line, "artifact")
+}
+
+function materializeRefined(diagram, block) {
+    const value = String(block.fields.get("value") ?? "")
+        .trim()
+        .toLowerCase()
+    if (!["true", "false"].includes(value)) {
+        annotationFinding(
+            diagram,
+            block.line,
+            "refined-value-invalid",
+            `%% refined: ${block.id} requires value: true or value: false`,
+        )
+        return
+    }
+    diagram.refined.set(block.id, { value: value === "true", line: block.line })
+    trackAnnotationTarget(diagram, block.id, "refined", block.line)
+}
+
+function materializeRetired(diagram, block) {
+    const path = String(block.fields.get("path") ?? "").trim()
+    const expect = String(block.fields.get("expect") ?? "")
+        .trim()
+        .toLowerCase()
+    const owner = String(block.fields.get("owner") ?? "").trim()
+    const symbol = String(block.fields.get("symbol") ?? "").trim() || null
+    const reason = String(block.fields.get("reason") ?? "").trim() || null
+    const scopes = (block.fields.get("scope") ?? []).map((entry) => String(entry).trim()).filter(Boolean)
+    if (path && !PATH_LIKE.test(path)) {
+        annotationFinding(diagram, block.line, "block-field-invalid", `%% retired: ${block.id} path must be a repository path`)
+    }
+    for (const scope of scopes) {
+        if (PATH_LIKE.test(scope)) continue
+        annotationFinding(diagram, block.line, "block-field-invalid", `%% retired: ${block.id} scope must be a repository path`)
+    }
+    if (expect && !["present", "absent"].includes(expect)) {
+        annotationFinding(
+            diagram,
+            block.line,
+            "retired-expect-invalid",
+            `%% retired: ${block.id} expect must be present or absent`,
+        )
+    }
+    if (owner && !IDENT_LIKE.test(owner)) {
+        annotationFinding(diagram, block.line, "block-field-invalid", `%% retired: ${block.id} owner must be a task id`)
+    }
+    diagram.retired.push({ id: block.id, path, scopes, expect, owner, symbol, reason, line: block.line })
+}
+
+function pushArtifact(diagram, nodeId, attrs, line, source) {
+    const role = attrs.role ?? ""
+    const expectation = attrs.expect ?? attrs.expectation ?? "present"
+    const artifact = {
+        role,
+        path: attrs.path ?? "",
+        symbol: attrs.symbol ?? null,
+        expectation,
+        canonicalSource: attrs.source ?? null,
+        provenance: attrs.provenance ?? null,
+        line,
+        source,
+    }
+    addArtifact(diagram, nodeId, artifact)
+    trackAnnotationTarget(diagram, nodeId, source === "module" ? "module" : "artifact", line)
+    if (!ARTIFACT_ROLES.has(role)) {
+        annotationFinding(
+            diagram,
+            line,
+            "artifact-role-unknown",
+            `%% artifact: ${nodeId} uses unknown role "${role || "missing"}"`,
+        )
+    }
+    if (!ARTIFACT_EXPECTATIONS.has(expectation)) {
+        annotationFinding(
+            diagram,
+            line,
+            "artifact-expectation-unknown",
+            `%% artifact: ${nodeId} uses unknown expectation "${expectation}"`,
+        )
+    }
+    if (!artifact.path) {
+        annotationFinding(diagram, line, "artifact-path-missing", `%% artifact: ${nodeId} requires path=<path>`)
+    }
+    if (expectation === "generated" && (!artifact.canonicalSource || !artifact.provenance)) {
+        annotationFinding(
+            diagram,
+            line,
+            "generated-provenance-missing",
+            `%% artifact: ${nodeId} expect=generated requires source= and provenance=`,
+        )
+    }
+    return artifact
+}
+
 function applyAnnotation(diagram, text, line) {
     const body = text.replace(/^%%\s*/, "").trim()
     if (body.startsWith("{")) return
     if (parsePortAnnotation(diagram, body, line)) return
+    const blockHeader = BLOCK_HEADER.exec(body)
+    if (blockHeader) {
+        openBlock(diagram, blockHeader[1].toLowerCase(), blockHeader[2], line)
+        return
+    }
     const idMatch = /^id:\s*([A-Za-z0-9_][A-Za-z0-9_.-]*)\s*$/i.exec(body)
     if (idMatch) {
         diagram.id = idMatch[1]
@@ -375,62 +545,12 @@ function applyAnnotation(diagram, text, line) {
         const nodeId = moduleMatch[1]
         const modulePath = moduleMatch[2].trim()
         diagram.modules.set(nodeId, modulePath)
-        addArtifact(diagram, nodeId, {
-            role: "declaration",
-            path: modulePath,
-            symbol: null,
-            expectation: "present",
-            line,
-            source: "module",
-        })
-        trackAnnotationTarget(diagram, nodeId, "module", line)
+        pushArtifact(diagram, nodeId, { role: "declaration", path: modulePath }, line, "module")
         return
     }
     const artifactMatch = /^artifact:\s*([A-Za-z0-9_][A-Za-z0-9_.-]*)\s*(.*)$/i.exec(body)
     if (artifactMatch) {
-        const nodeId = artifactMatch[1]
-        const attrs = parseAttributes(artifactMatch[2])
-        const role = attrs.role ?? ""
-        const expectation = attrs.expect ?? attrs.expectation ?? "present"
-        const artifact = {
-            role,
-            path: attrs.path ?? "",
-            symbol: attrs.symbol ?? null,
-            expectation,
-            canonicalSource: attrs.source ?? null,
-            provenance: attrs.provenance ?? null,
-            line,
-            source: "artifact",
-        }
-        addArtifact(diagram, nodeId, artifact)
-        trackAnnotationTarget(diagram, nodeId, "artifact", line)
-        if (!ARTIFACT_ROLES.has(role)) {
-            annotationFinding(
-                diagram,
-                line,
-                "artifact-role-unknown",
-                `%% artifact: ${nodeId} uses unknown role "${role || "missing"}"`,
-            )
-        }
-        if (!ARTIFACT_EXPECTATIONS.has(expectation)) {
-            annotationFinding(
-                diagram,
-                line,
-                "artifact-expectation-unknown",
-                `%% artifact: ${nodeId} uses unknown expectation "${expectation}"`,
-            )
-        }
-        if (!artifact.path) {
-            annotationFinding(diagram, line, "artifact-path-missing", `%% artifact: ${nodeId} requires path=<path>`)
-        }
-        if (expectation === "generated" && (!artifact.canonicalSource || !artifact.provenance)) {
-            annotationFinding(
-                diagram,
-                line,
-                "generated-provenance-missing",
-                `%% artifact: ${nodeId} expect=generated requires source= and provenance=`,
-            )
-        }
+        pushArtifact(diagram, artifactMatch[1], parseAttributes(artifactMatch[2]), line, "artifact")
         return
     }
     const localMatch = /^local-only:\s*([A-Za-z0-9_][A-Za-z0-9_.-]*)/i.exec(body)
@@ -469,10 +589,23 @@ export function parseFlowchart(lines, { file, firstLine }) {
         const line = firstLine + index
         const text = raw.trim()
         if (text.length === 0) continue
+        if (text.startsWith("%%+")) {
+            const continuation = /^%%\+\s*([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(text)
+            if (continuation) {
+                addBlockField(diagram, continuation[1].toLowerCase(), continuation[2], line)
+            } else {
+                annotationFinding(diagram, line, "block-field-unknown", `malformed continuation line: ${text}`)
+            }
+            continue
+        }
         if (text.startsWith("%%")) {
+            // Any annotation that does not open a block ends the open one, so a
+            // continuation line can never drift into the next declaration.
+            if (!BLOCK_HEADER.test(text.replace(/^%%\s*/, "").trim())) closeBlock(diagram)
             applyAnnotation(diagram, text, line)
             continue
         }
+        closeBlock(diagram)
         if (/^subgraph\b/.test(text)) {
             const headerInfo = readSubgraphHeader(text)
             if (!headerInfo) {
@@ -499,8 +632,22 @@ export function parseFlowchart(lines, { file, firstLine }) {
         }
     }
 
+    closeBlock(diagram)
     if (diagram.subgraphStack.length > 0) {
         problems.push({ file, line: firstLine + lines.length - 1, message: "unclosed subgraph" })
+    }
+    for (const [nodeId, artifacts] of diagram.artifacts) {
+        if (!artifacts.some((artifact) => artifact.source === "artifact")) continue
+        // An artifact on a node the diagram never draws is already reported; a
+        // missing switch there would only add noise.
+        if (!diagram.nodes.has(nodeId)) continue
+        if (diagram.refined.has(nodeId)) continue
+        annotationFinding(
+            diagram,
+            artifacts[0].line,
+            "refined-missing",
+            `%% artifact: ${nodeId} requires a %% refined: ${nodeId} block`,
+        )
     }
     for (const target of diagram.annotationTargets) {
         if (diagram.nodes.has(target.nodeId)) continue

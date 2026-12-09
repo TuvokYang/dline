@@ -3,7 +3,7 @@ import { refreshExternalRulesToggles } from "@core/context/instructions/user-ins
 import type { Controller } from "@core/controller"
 import { inputSemanticCatalogService } from "@core/controller/slash/input-semantic-catalog"
 import { OrchestratorController } from "@core/orchestrator/OrchestratorController"
-import { buildActiveTasksSection } from "@core/task/active-tasks/ActiveTaskContextProvider"
+import { ActiveTaskContext } from "@core/task/active-tasks/ActiveTaskContextProvider"
 import type { TaskSessionPorts } from "@core/task/composition/TaskSessionPorts"
 import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
 import { HostProvider } from "@/hosts/host-provider"
@@ -34,12 +34,13 @@ export class ControllerTaskSessionPorts implements TaskSessionPorts {
             getMcpServers: () => controller.getMcpServersForOwner(),
             getTaskMcpServers: () => controller.mcpHub.getServersForOwner(controller.mcpOwnerId),
         }
+        const activeTasks = new ActiveTaskContext()
         this.environment = {
             getHostVersion: () => HostProvider.env.getHostVersion({}),
             getVisibleFiles: async () => (await HostProvider.window.getVisibleTabs({})).paths,
             getOpenTabs: async () => (await HostProvider.window.getOpenTabs({})).paths,
-            buildActiveTasksSection: ({ currentCwd, excludeTaskId }) =>
-                buildActiveTasksSection({
+            captureActiveTasks: ({ currentCwd, excludeTaskId }) =>
+                activeTasks.capture({
                     controllers: OrchestratorController.getInstance().getActiveControllers(),
                     currentCwd,
                     excludeTaskId,

@@ -22,7 +22,7 @@ import { decideTargetWindowFitting } from "@core/context/context-management/Targ
 import type { TargetWindowFittingState } from "@core/context/context-management/target-window-fitting"
 import { buildCompactionPassHistory, buildTargetCandidateHistory } from "@core/context/context-management/target-window-fitting"
 import { resolveTokenPerByte } from "@core/context/context-management/token-estimation"
-import type { ClineContent, ClineStorageMessage } from "@shared/messages/content"
+import { type ClineContent, type ClineStorageMessage, projectInternalMessagesForProvider } from "@shared/messages/content"
 import { DlineDefaultTool } from "@shared/tools"
 import { getRetryDelay, MAX_AUTO_RETRY_ATTEMPTS } from "../auto-retry-schedule"
 import type {
@@ -312,8 +312,12 @@ export class ProviderCompactionService implements ProductionCompactionService {
                 const continuation: ClineStorageMessage[] = environment
                     ? [{ role: "user", content: [{ type: "text", text: environment }], ts: Date.now() }]
                     : []
-                const messages = repairProviderPairing(
-                    buildTargetCandidateHistory(state, [...(context.tail ?? []), ...continuation]),
+                const messages = projectInternalMessagesForProvider(
+                    repairProviderPairing(buildTargetCandidateHistory(state, [...(context.tail ?? []), ...continuation])),
+                    {
+                        hostedToolReplayProtocol: frame.api.getHostedToolReplayProtocol?.(),
+                        documentInput: frame.api.getDocumentInputLimits?.(),
+                    },
                 )
                 const providerInput = {
                     systemPrompt: frame.systemPrompt,
@@ -423,14 +427,24 @@ export class ProviderCompactionService implements ProductionCompactionService {
         try {
             const ts = Date.now()
             const closing = feedback ?? input.passGuidance ?? []
-            const buildMessages = (budgetGuidance: string): ClineStorageMessage[] => [
-                ...passHistory,
-                {
-                    role: "user",
-                    content: closingContentOf(this.options.instruction(frame, budgetGuidance), closing),
-                    ts,
-                },
-            ]
+            // Project internal blocks with the same endpoint policy ordinary turns use so
+            // compaction preserves provider prefix caches and Antigravity ACP session reuse.
+            const endpointProjection = {
+                hostedToolReplayProtocol: frame.api.getHostedToolReplayProtocol?.(),
+                documentInput: frame.api.getDocumentInputLimits?.(),
+            }
+            const buildMessages = (budgetGuidance: string): ClineStorageMessage[] =>
+                projectInternalMessagesForProvider(
+                    [
+                        ...passHistory,
+                        {
+                            role: "user",
+                            content: closingContentOf(this.options.instruction(frame, budgetGuidance), closing),
+                            ts,
+                        },
+                    ],
+                    endpointProjection,
+                )
             const policy = resolveCompactTriggerPolicy(
                 getContextWindowInfo(frame.api).contextWindow,
                 computeSummarizeBudget(),

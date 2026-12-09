@@ -76,6 +76,14 @@ async function collectChunks(
     return chunks
 }
 
+async function requestOutputCaps(handler: DeepSeekHandler): Promise<void> {
+    await collectChunks(handler, contextPressureHistory())
+    await collectChunks(handler, undefined, undefined, {
+        generation: { purpose: "compaction", maxOutputTokens: 30_000 },
+    })
+    await collectChunks(handler, contextPressureHistory())
+}
+
 function contextPressureHistory(): ClineStorageMessage[] {
     return [
         { role: "user", content: "initial task" },
@@ -372,7 +380,7 @@ describe("DeepSeekHandler", () => {
             expect(handler.supportsServerTool(ServerTool.WEB_SEARCH)).to.equal(true)
         })
 
-        it("keeps the Responses output ceiling independent from prior context usage", async () => {
+        it("keeps the Responses output ceiling independent of context usage and prior compaction", async () => {
             const profile = ApiProfile.create({
                 provider: "deepseek",
                 apiKey: "test-api-key",
@@ -385,34 +393,14 @@ describe("DeepSeekHandler", () => {
                 responses: { create: responsesCreate },
             })
 
-            await collectChunks(handler, contextPressureHistory())
+            await requestOutputCaps(handler)
 
-            expect(responsesCreate.mock.calls[0]?.[0]?.max_output_tokens).to.equal(384_000)
+            expect(responsesCreate.mock.calls.map(([request]) => request.max_output_tokens)).to.deep.equal([
+                384_000, 30_000, 384_000,
+            ])
         })
 
-        it("uses the request-scoped compaction cap for DeepSeek Responses", async () => {
-            const handler = new DeepSeekHandler({
-                profile: ApiProfile.create({
-                    provider: "deepseek",
-                    apiKey: "test-api-key",
-                    modelId: "deepseek-flash",
-                    deepseek: BaseProviderConfig.create({ apiFormat: ApiFormat.OPENAI_RESPONSES }),
-                }),
-                mode: "act",
-            })
-            const responsesCreate = vi.fn().mockResolvedValue(createStream())
-            vi.spyOn(handler as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({
-                responses: { create: responsesCreate },
-            })
-
-            await collectChunks(handler, undefined, undefined, {
-                generation: { purpose: "compaction", maxOutputTokens: 30_000 },
-            } as any)
-
-            expect(responsesCreate.mock.calls[0]?.[0]?.max_output_tokens).to.equal(30_000)
-        })
-
-        it("keeps the Chat output ceiling independent from prior context usage", async () => {
+        it("keeps the Chat output ceiling independent of context usage and prior compaction", async () => {
             const handler = new DeepSeekHandler({
                 profile: ApiProfile.create({
                     provider: "deepseek",
@@ -427,31 +415,9 @@ describe("DeepSeekHandler", () => {
                 chat: { completions: { create } },
             })
 
-            await collectChunks(handler, contextPressureHistory())
+            await requestOutputCaps(handler)
 
-            expect(create.mock.calls[0]?.[0]?.max_completion_tokens).to.equal(384_000)
-        })
-
-        it("uses the request-scoped compaction cap for DeepSeek Chat", async () => {
-            const handler = new DeepSeekHandler({
-                profile: ApiProfile.create({
-                    provider: "deepseek",
-                    apiKey: "test-api-key",
-                    modelId: "deepseek-flash",
-                    deepseek: BaseProviderConfig.create({ apiFormat: ApiFormat.OPENAI_CHAT }),
-                }),
-                mode: "act",
-            })
-            const create = vi.fn().mockResolvedValue(createStream())
-            vi.spyOn(handler as unknown as { ensureClient: () => FakeClient }, "ensureClient").mockReturnValue({
-                chat: { completions: { create } },
-            })
-
-            await collectChunks(handler, undefined, undefined, {
-                generation: { purpose: "compaction", maxOutputTokens: 30_000 },
-            } as any)
-
-            expect(create.mock.calls[0]?.[0]?.max_completion_tokens).to.equal(30_000)
+            expect(create.mock.calls.map(([request]) => request.max_completion_tokens)).to.deep.equal([384_000, 30_000, 384_000])
         })
 
         it("emits reasoning before tool calls when DeepSeek coalesces them in one Chat delta", async () => {
@@ -656,7 +622,7 @@ describe("DeepSeekHandler", () => {
             expect(handler.supportsServerTool(ServerTool.WEB_SEARCH)).to.equal(true)
         })
 
-        it("keeps the Anthropic output ceiling independent from prior context usage", async () => {
+        it("keeps the Anthropic output ceiling independent of context usage and prior compaction", async () => {
             const handler = new DeepSeekHandler({
                 profile: ApiProfile.create({
                     provider: "deepseek",
@@ -671,31 +637,9 @@ describe("DeepSeekHandler", () => {
                 messages: { create: messagesCreate },
             }
 
-            await collectChunks(handler, contextPressureHistory())
+            await requestOutputCaps(handler)
 
-            expect(messagesCreate.mock.calls[0]?.[0]?.max_tokens).to.equal(384_000)
-        })
-
-        it("uses the request-scoped compaction cap for DeepSeek Anthropic Messages", async () => {
-            const handler = new DeepSeekHandler({
-                profile: ApiProfile.create({
-                    provider: "deepseek",
-                    apiKey: "test-api-key",
-                    modelId: "deepseek-v4-pro",
-                    deepseek: BaseProviderConfig.create({ apiFormat: ApiFormat.ANTHROPIC_CHAT }),
-                }),
-                mode: "act",
-            })
-            const messagesCreate = vi.fn().mockResolvedValue(createStream())
-            ;(handler as unknown as { anthropicClient?: unknown }).anthropicClient = {
-                messages: { create: messagesCreate },
-            }
-
-            await collectChunks(handler, undefined, undefined, {
-                generation: { purpose: "compaction", maxOutputTokens: 30_000 },
-            } as any)
-
-            expect(messagesCreate.mock.calls[0]?.[0]?.max_tokens).to.equal(30_000)
+            expect(messagesCreate.mock.calls.map(([request]) => request.max_tokens)).to.deep.equal([384_000, 30_000, 384_000])
         })
 
         for (const [configuredEffort, expectedEffort] of [

@@ -1,13 +1,15 @@
 import { readdir } from "node:fs/promises"
 import * as path from "node:path"
 import type { MockApiConsumption } from "@e2e/fixtures/server"
+import { COMPACT_VISIBLE_TEXT } from "@e2e/utils/compaction-markers"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper } from "@e2e/utils/helpers"
 import { expect, type Frame, type Locator, type TestInfo } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
 
+export { COMPACT_REQUEST_MARKER as COMPACT_INSTRUCTION_MARKER } from "@e2e/utils/compaction-markers"
+
 export const COMPACT_SIGNAL = "__dline_mode_switch_compact__"
-export const COMPACT_INSTRUCTION_MARKER = "The current conversation is rapidly running out of context"
 export const INTERNAL_MODE_RESPONSE = "PLAN_MODE_TOGGLE_RESPONSE"
 
 export async function openSidebar(
@@ -47,7 +49,7 @@ export async function expectNoInternalCompactionEcho(sidebar: Frame): Promise<vo
     const visibleText = await sidebar.locator("body").innerText()
     expect(visibleText).not.toContain(COMPACT_SIGNAL)
     expect(visibleText).not.toContain(INTERNAL_MODE_RESPONSE)
-    expect(visibleText).not.toContain("The current conversation is rapidly running out of context")
+    expect(visibleText).not.toContain(COMPACT_VISIBLE_TEXT)
 }
 
 export async function expectCompactionSummary(sidebar: Frame, summary: string): Promise<void> {

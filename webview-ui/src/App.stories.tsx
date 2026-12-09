@@ -923,6 +923,67 @@ export const ErrorRetryFailed: Story = {
     },
 }
 
+/** The `error_retry` payload a subscription Provider sends for an exhausted window. */
+function usageLimitPayload(overrides: Record<string, unknown> = {}): string {
+    return JSON.stringify({
+        errorMessage: "Individual quota reached. Please upgrade your subscription to increase your limits.",
+        usageLimit: {
+            quotaType: "5hour",
+            label: "Antigravity 5h",
+            resetAt: new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString(),
+            windowSeconds: 18_000,
+            nextCheckAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+            check: 1,
+            maxChecks: 21,
+            failed: false,
+            ...overrides,
+        },
+    })
+}
+
+export const UsageLimitFiveHour: Story = {
+    decorators: [
+        createStoryDecorator({
+            clineMessages: [
+                createMessage(5, "say", "task", "Process a request"),
+                createMessage(4.7, "say", "text", "Attempting to process your request."),
+                createMessage(4.5, "say", "error_retry", usageLimitPayload()),
+            ],
+        }),
+    ],
+    parameters: {
+        docs: {
+            description: {
+                story: "Shows an exhausted five-hour quota counting down to its reset, with the next automatic check.",
+            },
+        },
+    },
+}
+
+export const UsageLimitStopped: Story = {
+    decorators: [
+        createStoryDecorator({
+            clineMessages: [
+                createMessage(5, "say", "task", "Process a request"),
+                createMessage(4.7, "say", "text", "Attempting to process your request."),
+                createMessage(
+                    4.5,
+                    "say",
+                    "error_retry",
+                    usageLimitPayload({ check: 21, failed: true, nextCheckAt: new Date().toISOString() }),
+                ),
+            ],
+        }),
+    ],
+    parameters: {
+        docs: {
+            description: {
+                story: "Shows a quota still exhausted after its reset, where automatic checks stop and the task waits for the user.",
+            },
+        },
+    },
+}
+
 export const GenerateExplanationInProgress: Story = {
     decorators: [
         createStoryDecorator({

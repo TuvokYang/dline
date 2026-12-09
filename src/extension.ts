@@ -59,6 +59,7 @@ import { VscodeDiffViewProvider } from "./hosts/vscode/VscodeDiffViewProvider"
 import { VscodeWebviewProvider } from "./hosts/vscode/VscodeWebviewProvider"
 import { VscodeWorkspaceTreeWatch } from "./hosts/vscode/VscodeWorkspaceTreeWatch"
 import { exportVSCodeStorageToSharedFiles } from "./hosts/vscode/vscode-to-file-migration"
+import { disposeAllWorkspaceAcpProcesses, startWorkspaceAcpProcessMaintenance } from "./integrations/acp"
 import { ExtensionRegistryInfo } from "./registry"
 import { AuthService } from "./services/auth/AuthService"
 import { LogoutReason } from "./services/auth/types"
@@ -187,6 +188,9 @@ export async function activate(context: vscode.ExtensionContext) {
         const control = await startTaskHistoryControl(webview.controller, process.env.DLINE_E2E_TASK_HISTORY_CONTROL_DIR)
         context.subscriptions.push({ dispose: () => void control.dispose() })
     }
+
+    // Persist ACP child process IDs and sweep processes idle for >= 24 hours per workspace.
+    context.subscriptions.push(startWorkspaceAcpProcessMaintenance(() => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath))
 
     // Initialize hook discovery cache for performance optimization
     HookDiscoveryCache.getInstance().initialize(
@@ -967,6 +971,7 @@ export async function deactivate() {
         await globalMetrics.release().catch(() => undefined)
     }
     // Dispose Non-VSCode-specific services
+    await disposeAllWorkspaceAcpProcesses().catch(() => undefined)
     await tearDown()
 
     // VSCode-specific services

@@ -1,25 +1,28 @@
+import {
+    createGenerationLoopDetector,
+    type GenerationLoopVerdict,
+    readableReasoning,
+} from "@core/api/stream/generation-loop-detector"
 import { createIdentityFactory, type IdentityFactory } from "@core/api/transform/block-identity"
-import type { ApiStreamChunk, ApiStreamServerToolChunk, ApiStreamToolCallsChunk } from "@core/api/transform/stream"
+import type { ApiStreamChunk, ApiStreamToolCallsChunk } from "@core/api/transform/stream"
 import { createStreamNormalizer, normalizeApiStream } from "@core/api/transform/stream-identity-normalizer"
 import { createZaiToolMarkup, type ZaiToolMarkupOptions } from "@core/api/transform/zai-format"
-import { declaredAnthropicHostedToolNames } from "@core/api/utils/messages_api_support"
+import {
+    advanceUsageLimitWait,
+    MAX_USAGE_LIMIT_CHECKS,
+    planQuotaResetRetry,
+    type UsageLimitWaitState,
+} from "@core/api/usage-limit"
 import { parseAssistantMessage, type ToolUse } from "@core/assistant-message"
 import { isDeterministicToolPairingError } from "@core/context/context-management/compaction-retryability"
 import { checkContextWindowExceededError } from "@core/context/context-management/context-error-handling"
-import type {
-    ClineAssistantContent,
-    ClineAssistantToolUseBlock,
-    ClineStorageMessage,
-    HostedToolReplayProtocol,
-} from "@shared/messages/content"
+import type { ClineAssistantContent, ClineAssistantToolUseBlock, ClineStorageMessage } from "@shared/messages/content"
 import { splitResumedHostedResults } from "@shared/messages/hosted-tool-deferral"
 import { Logger } from "@shared/services/Logger"
-import { ClineError } from "@/services/error"
 import { isTurnEndingToolName, orderTurnEndingContentBlocks } from "../../../assistant-message-order"
-import { isRetryableProviderError, type ProviderIdentity, waitRetryDelayUnlessAborted } from "../../../auto-retry"
-import { getRetryDelay, MAX_AUTO_RETRY_ATTEMPTS } from "../../../auto-retry-schedule"
+import { isRetryableProviderError, type ProviderIdentity } from "../../../auto-retry"
 import { ContextWindowReceivingTracker } from "../../../ContextWindowReceivingTracker"
-import { type ApiRequestTiming, calculateApiRequestTiming } from "../../../performance/api-request-timing"
+import { calculateApiRequestTiming } from "../../../performance/api-request-timing"
 import { ReasoningIndicator } from "../../../reasoning-indicator"
 import { StreamResponseHandler } from "../../../StreamResponseHandler"
 import type { JournalWatermark } from "../../../stores"
@@ -30,204 +33,44 @@ import type {
 } from "../../../stores/payload/TaskPayloadEnvelopes"
 import { describeExecutorFailure } from "../../contracts"
 import type { ProductionProviderChunk, ProductionProviderService } from "../ProductionProviderAdapter"
-import { ProviderFailure } from "../ProviderFailure"
 import { closeQuietly, detachOnAbort } from "./detachOnAbort"
 import { projectForEndpoint } from "./endpointMessages"
-import {
-    type McpToolResolver,
-    materializeNativeToolCall,
-    materializePartialNativeToolCall,
-} from "./NativeToolCallMaterialization"
+import { materializeNativeToolCall, materializePartialNativeToolCall } from "./NativeToolCallMaterialization"
 import { PartialParseTimer } from "./PartialParseTimer"
+import {
+    type AttemptClock,
+    attemptTimingOf,
+    CONTENT_CHUNK_TYPES,
+    continueFrom,
+    DEFAULT_PROVIDER_RETRY_POLICY,
+    type DefaultProductionProviderServiceOptions,
+    deferredHostedResumeRequest,
+    describedFailure,
+    describeProviderError,
+    type PendingNativeTool,
+    type ProviderRetryNoticeInput,
+    type ProviderRetryPolicy,
+    type ProviderServerToolPresentationSession,
+    type RetryBudget,
+} from "./ProductionProviderContracts"
 import { repairProviderPairing } from "./ProviderPairingRepair"
-import type { PreparedProviderRequest, ProviderRequestFactory, ProviderServerToolRequestContext } from "./ProviderRequest"
-import type { ProviderAttemptTiming } from "./ProviderRequestReport"
+import type { PreparedProviderRequest } from "./ProviderRequest"
 import { ProviderUsageIncrements } from "./ProviderUsageIncrements"
 import { TurnRequest } from "./TurnRequest"
 import { duplicateCallKey, mergeArguments, xmlCardProjection } from "./toolCallShape"
 import { assistantProse, mayPreviewToolCall, proseOf, XmlToolPreview } from "./XmlToolPreview"
 
-/** The automatic retries one turn may still spend, shared by every send of it. */
-interface RetryBudget {
-    attempts: number
-}
-
-/** When the attempt that produced a turn's stream was sent and first answered. */
-interface AttemptClock {
-    providerRequestStartedAtMs: number
-    firstChunkAtMs: number
-    /** The first chunk that carried content or reasoning; a usage-only opening chunk does not count. */
-    firstContentAtMs?: number
-}
-
-/** Stream chunks that carry what the model generated, as opposed to usage bookkeeping. */
-const CONTENT_CHUNK_TYPES: ReadonlySet<string> = new Set(["text", "reasoning", "tool_calls", "server_tool"])
-
-/** The completed attempt's own timing; earlier attempts and their backoff never enter it. */
-function attemptTimingOf(clock: AttemptClock, streamCompletedAtMs: number): ProviderAttemptTiming {
-    const sentAt = clock.providerRequestStartedAtMs
-    const durationMs = Math.max(0, Math.round(streamCompletedAtMs - sentAt))
-    const firstContentAt = clock.firstContentAtMs
-    if (firstContentAt === undefined) return { durationMs }
-    return {
-        durationMs,
-        ttftMs: Math.max(0, Math.round(firstContentAt - sentAt)),
-        generationMs: Math.max(0, Math.round(streamCompletedAtMs - firstContentAt)),
-    }
-}
-
-/** What a retry chunk tells the chat about the attempt being waited for. */
-type ProviderRetryNoticeInput = Extract<ProductionProviderChunk, { kind: "retry" }>["notice"]
-
-interface PendingNativeTool {
-    readonly functionId: string
-    readonly dlineTid: string
-    readonly presentationId: number
-    name: string
-    arguments: unknown
-    signature?: string
-}
-
-/**
- * How a retry wait ended: `send` the next attempt, `cancelled` by the request's
- * signal, or `handed_back` to the user, which ends the request with the failure
- * the countdown was retrying.
- */
-export type ProviderRetryWait = "send" | "cancelled" | "handed_back"
-
-/** How a request that failed before its first chunk is sent again. */
-export interface ProviderRetryPolicy {
-    readonly maxAttempts: number
-    /** Delay before one-based retry `attempt`. */
-    delayMs(attempt: number): number
-    /** Resolve `send` once the delay elapsed, `cancelled` as soon as the signal aborts. */
-    wait(delayMs: number, signal: AbortSignal): Promise<ProviderRetryWait>
-    /** The request left its retry loop: it produced a stream, failed for good, or was cancelled. */
-    settled?(): void
-    /** Whether the request starting now was opened by a manual Retry, which owns its failure. */
-    claimManualTakeover?(): boolean
-}
-
-/** The automatic retry schedule the chat presents: five attempts, bounded at one minute. */
-export const DEFAULT_PROVIDER_RETRY_POLICY: ProviderRetryPolicy = {
-    maxAttempts: MAX_AUTO_RETRY_ATTEMPTS,
-    delayMs: getRetryDelay,
-    wait: async (delayMs, signal) => ((await waitRetryDelayUnlessAborted(delayMs, signal)) ? "send" : "cancelled"),
-}
-
-/** The request a reply is about to answer, as the deferred hosted calls of earlier replies see it. */
-export interface DeferredHostedResumeRequest {
-    /** History exactly as the endpoint receives it. */
-    readonly history: readonly ClineStorageMessage[]
-    readonly protocol?: HostedToolReplayProtocol
-    /** Hosted tool names the request declares. */
-    readonly replayHostedTools?: ReadonlySet<string>
-}
-
-export interface ProviderServerToolPresentationSession {
-    consume(chunk: ApiStreamServerToolChunk): Promise<boolean>
-    finalizeOpen(reason: string): Promise<void>
-    /**
-     * Settle the calls earlier replies deferred before this request is sent: fail those it cannot resume and
-     * return, by provider call id, the trace id of each call it resumes, so the result completes the same row.
-     */
-    resumeDeferred?(request: DeferredHostedResumeRequest): Promise<ReadonlyMap<string, string>>
-}
-
-export interface ProviderServerToolPresentationPort {
-    begin(context: ProviderServerToolRequestContext): ProviderServerToolPresentationSession
-}
-
-export type { ProviderServerToolRequestContext }
-
-/**
- * How a request the provider refused as longer than its context window is recovered.
- *
- * Auto-compaction, when it is on, sizes the conversation from an estimate
- * before the request is sent, and nothing does when it is off; either way the
- * refusal is the first sign the request no longer fits. A compaction cannot
- * run inside the provider command that holds the turn, so the oldest settled
- * history is truncated and the request resent at once, instead of the user
- * reaching a dead end.
- */
-export interface ProviderContextRecoveryPort {
-    /** Remove settled history; resolves the position to resend through, or undefined when nothing is left to remove. */
-    truncate(signal: AbortSignal): Promise<JournalWatermark | undefined>
-}
-
-export interface DefaultProductionProviderServiceOptions {
-    readonly requests: ProviderRequestFactory
-    readonly identities?: IdentityFactory
-    readonly nextPresentationId?: () => number
-    readonly onUsage?: (usage: Readonly<Record<string, number>>) => void
-    readonly retry?: ProviderRetryPolicy
-    readonly serverTools?: ProviderServerToolPresentationPort
-    /** Resolve the server key and tool segment encoded in an advertised native MCP function name. */
-    readonly resolveMcpTool?: McpToolResolver
-    readonly contextRecovery?: ProviderContextRecoveryPort
-    /**
-     * Receives the phase timing of each request whose stream ran to its end.
-     *
-     * Local preparation covers everything before the attempt that answered was
-     * sent, retries included, so it separates time spent in Dline from upstream
-     * latency. A cancelled request reports nothing.
-     */
-    readonly onRequestTiming?: (timing: ApiRequestTiming) => void
-}
-
-/** What earlier deferred hosted calls need to know about the request this turn sends. */
-function deferredHostedResumeRequest(request: PreparedProviderRequest): DeferredHostedResumeRequest {
-    const protocol = request.api.getHostedToolReplayProtocol?.()
-    return {
-        history: projectForEndpoint(request, request.messages),
-        protocol,
-        // Only the Messages API defers a hosted call behind client tools.
-        ...(protocol === "anthropic_messages"
-            ? { replayHostedTools: declaredAnthropicHostedToolNames(request.options?.serverTools) }
-            : {}),
-    }
-}
-
-/** Yield a stream's first chunk again, then the rest of it, forwarding early close to the source. */
-async function* continueFrom<T>(first: T, rest: AsyncIterator<T>): AsyncGenerator<T> {
-    try {
-        yield first
-        yield* { [Symbol.asyncIterator]: () => rest }
-    } finally {
-        // A consumer that stops at the first chunk never reaches the delegation that would close the source.
-        await closeQuietly(rest)
-    }
-}
-
-/**
- * The failure as the chat's error box renders it.
- *
- * A provider's own parser knows its error shapes best; the generic transform
- * is the fallback. Describing a failure must never replace it with another.
- */
-function describeProviderError(request: PreparedProviderRequest, error: unknown, provider: ProviderIdentity): string {
-    try {
-        const parsed =
-            request.api.parseError?.(error, provider.modelId) ??
-            ClineError.transform(error, provider.modelId, provider.providerId)
-        return parsed.serialize()
-    } catch {
-        return ClineError.transform(error, provider.modelId, provider.providerId).serialize()
-    }
-}
-
-/**
- * The failure as it leaves this service: the original error, carrying how the
- * chat should explain it. Describing it must never replace it with another.
- */
-function describedFailure(request: PreparedProviderRequest, error: unknown): unknown {
-    try {
-        const provider: ProviderIdentity = { providerId: request.api.getProviderId?.(), modelId: request.api.getModel().id }
-        return new ProviderFailure(error, describeProviderError(request, error, provider))
-    } catch {
-        return error
-    }
-}
+export type {
+    DefaultProductionProviderServiceOptions,
+    DeferredHostedResumeRequest,
+    ProviderContextRecoveryPort,
+    ProviderRetryPolicy,
+    ProviderRetryWait,
+    ProviderServerToolPresentationPort,
+    ProviderServerToolPresentationSession,
+    ProviderServerToolRequestContext,
+} from "./ProductionProviderContracts"
+export { DEFAULT_PROVIDER_RETRY_POLICY } from "./ProductionProviderContracts"
 
 /** Closes a reply the user stopped, so the next request knows it was cut short on purpose. */
 export const USER_INTERRUPTION_NOTICE = "[Response interrupted by user]"
@@ -278,6 +121,9 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         // A manual Retry owns this request, so its failure returns to the user
         // rather than opening a second automatic sequence.
         const retryBudget: RetryBudget = { attempts: this.retry.claimManualTakeover?.() ? this.retry.maxAttempts : 0 }
+        // Quota rechecks are their own budget: waiting for a window to reset must
+        // not spend the attempts that cover ordinary transient failures.
+        const quotaWait: UsageLimitWaitState = { checks: 0, pastReset: false, resetRearmed: false, finalRearmed: false }
         // Prepared once: every retry below replays exactly this request, so a
         // prompt refresh or a newer journal entry cannot change a turn in flight.
         // Only a replaced handler prepares it again, for the same turn.
@@ -338,13 +184,20 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         let authoritativeContextTokens = 0
         const replyRows = { reasoning: this.nextPresentationId(), text: this.nextPresentationId() }
         const partialParse = new PartialParseTimer()
+        // One attempt's own bounded detector: prose and readable reasoning are the only
+        // output it judges, and a repeated unit is reported once for that channel.
+        const loopDetector = createGenerationLoopDetector()
+        // The detector judges only the prose each frame added: the preview owns the
+        // watermark, so a withheld tail tag that is taken back re-anchors instead of
+        // being fed again. One verdict per attempt, for one channel.
+        let loopVerdict: GenerationLoopVerdict | undefined
 
         try {
             serverTools = this.options.serverTools?.begin(turn.request.serverToolContext)
             turn.carriedServerToolTraceIds =
                 (await serverTools?.resumeDeferred?.(deferredHostedResumeRequest(turn.request))) ?? new Map()
             for (;;) {
-                const stream = yield* this.openStream(turn, input.signal, retryBudget, clock)
+                const stream = yield* this.openStream(turn, input.signal, retryBudget, clock, quotaWait)
                 if (!stream) return
                 try {
                     for await (const chunk of stream) {
@@ -369,6 +222,13 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                                     xmlPreview.read(replyMarkup(text, { holdOpenCall: true })),
                                 )
                                 prose = frame.prose
+                                // Judge this chunk's own prose. A verdict leaves before anything of
+                                // the stopped reply is shown: the check below the switch aborts the
+                                // transport and closes the stream, however much it still held.
+                                if (!loopVerdict && frame.proseDelta) {
+                                    loopVerdict = loopDetector.observe("text", frame.proseDelta)
+                                }
+                                if (loopVerdict) break
                                 // The prose first, so its row is opened above the cards of the calls it introduces.
                                 yield { kind: "partial", transientId, text: prose, replyRows }
                                 for (const card of frame.cards()) {
@@ -403,6 +263,12 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                                     hasPendingNativeToolUse: nativeTools.size > 0,
                                 })
                                 if (chunk.reasoning) reasoningText += chunk.reasoning
+                                // Encrypted or redacted payloads are not words the model wrote.
+                                if (!loopVerdict) {
+                                    const readable = readableReasoning(chunk.reasoning)
+                                    if (readable) loopVerdict = loopDetector.observe("reasoning", readable)
+                                }
+                                if (loopVerdict) break
                                 if (action === "open_placeholder") {
                                     yield { kind: "partial", transientId, text: prose, reasoning: "", replyRows }
                                 } else if (action === "publish_text") {
@@ -454,6 +320,14 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                                 }
                                 break
                         }
+                        if (loopVerdict) {
+                            // Abort first, before this frame settles anything and before the SDK
+                            // reports its own AbortError for a transport this stops. Leaving the
+                            // stream is the next statement, so a reply that repeated inside one
+                            // chunk still ends here instead of waiting for the provider's next read.
+                            turn.request.api.abort?.("generation_loop")
+                            break
+                        }
                         const estimate = receiving.apply(chunk)
                         if (
                             estimate.receivingTokens !== receivingTokens ||
@@ -470,7 +344,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                     if (input.signal.aborted) throw error
                     // A provider can refuse a request for length after its first chunk too.
                     const overflow = checkContextWindowExceededError(error) && this.options.contextRecovery !== undefined
-                    const notice = overflow ? undefined : this.midStreamRetry(error, turn.request, retryBudget)
+                    const notice = overflow ? undefined : await this.midStreamRetry(error, turn.request, retryBudget, quotaWait)
                     if (!overflow && !notice) throw error
                     // The rows the failed stream showed are transient and keyed by this
                     // turn's stream, so the resent stream rewrites them from scratch.
@@ -488,6 +362,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                     receivingTokens = 0
                     authoritativeContextTokens = 0
                     turnEnded = false
+                    // The resent stream starts the reply over, so it is judged from scratch.
+                    loopDetector.reset()
+                    xmlPreview.resetProse()
+                    loopVerdict = undefined
                     // Hosted calls the dropped stream left open get no result from it;
                     // the resent stream opens its own rows.
                     await serverTools?.finalizeOpen(DROPPED_HOSTED_CALL_REASON)
@@ -519,6 +397,15 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             // However the stream ends, no countdown remains for the chat to show.
             this.retry.settled?.()
             partialParse.flush()
+        }
+        if (loopVerdict && !input.signal.aborted) {
+            // The reply never settled, so it is not a turn: cancellation still wins, and
+            // what the provider already ran is carried as fact rather than replayed prose.
+            // Only the identity the provider signed survives: its readable reasoning is
+            // the very text that repeated, so replaying it would invite the same reply.
+            const content: ClineAssistantContent[] = [...hostedToolBlocks, ...reasoning.getRedactedThinking()]
+            yield { kind: "generation_loop", transientId, channel: loopVerdict.channel, content }
+            return
         }
         if (input.signal.aborted) {
             const reasoningContent: ClineAssistantContent[] = [...reasoning.getRedactedThinking()]
@@ -612,9 +499,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         signal: AbortSignal,
         budget: RetryBudget,
         clock: AttemptClock,
+        quota: UsageLimitWaitState,
     ): AsyncGenerator<ProductionProviderChunk, AsyncIterable<ApiStreamChunk> | undefined> {
         try {
-            return yield* this.sendUntilFirstChunk(turn, signal, budget, clock)
+            return yield* this.sendUntilFirstChunk(turn, signal, budget, clock, quota)
         } finally {
             // However the loop ends, no countdown remains for the chat to show.
             this.retry.settled?.()
@@ -712,16 +600,33 @@ export class DefaultProductionProviderService implements ProductionProviderServi
      * budget makes the failure final. Returns the notice to show, or undefined
      * when the failure is final.
      */
-    private midStreamRetry(
+    private async midStreamRetry(
         error: unknown,
         request: PreparedProviderRequest,
         budget: RetryBudget,
-    ): ProviderRetryNoticeInput | undefined {
-        if (budget.attempts >= this.retry.maxAttempts) return undefined
+        quota: UsageLimitWaitState,
+    ): Promise<ProviderRetryNoticeInput | undefined> {
         const provider: ProviderIdentity = { providerId: request.api.getProviderId?.(), modelId: request.api.getModel().id }
-        if (!isRetryableProviderError(error, provider)) return undefined
-        budget.attempts++
-        const delayMs = this.retry.delayMs(budget.attempts)
+        const quotaOutcome = await this.usageLimitFailure(request, error, provider, quota)
+        if (quotaOutcome.kind === "wait") return quotaOutcome.notice
+        if (quotaOutcome.kind === "stop") return undefined
+        // Retryability is decided before the grant is spent: a terminal failure must
+        // not consume the retry a later one is entitled to.
+        const retryable = quotaOutcome.kind === "past_reset" || isRetryableProviderError(error, provider)
+        if (!retryable) return undefined
+        const rearm = planQuotaResetRetry(quota, {
+            attempts: budget.attempts,
+            maxAttempts: this.retry.maxAttempts,
+        })
+        if (!rearm && budget.attempts >= this.retry.maxAttempts) return undefined
+        if (rearm?.resetAttempts) {
+            budget.attempts = 1
+        } else if (rearm?.final) {
+            budget.attempts = this.retry.maxAttempts
+        } else {
+            budget.attempts++
+        }
+        const delayMs = rearm ? rearm.delayMs : this.retry.delayMs(budget.attempts)
         Logger.warn(`[provider] stream failed after its first chunk; retry ${budget.attempts} in ${delayMs}ms`, error)
         return {
             attempt: budget.attempts,
@@ -731,11 +636,68 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         }
     }
 
+    /**
+     * Classify a recognized quota exhaustion for this turn.
+     *
+     * A holdable window before its reset returns `wait`; a window whose reset
+     * time has arrived returns `past_reset` so post-reset retries can run; an
+     * unholdable or check-exhausted quota returns `stop` instead of burning
+     * ordinary retries against an exhausted multi-day window.
+     */
+    private async usageLimitFailure(
+        request: PreparedProviderRequest,
+        failure: unknown,
+        provider: ProviderIdentity,
+        quota: UsageLimitWaitState,
+    ): Promise<
+        | { readonly kind: "none" }
+        | { readonly kind: "wait"; readonly notice: ProviderRetryNoticeInput }
+        | { readonly kind: "past_reset" }
+        | { readonly kind: "stop" }
+    > {
+        const limit = await request.api.recognizeUsageLimit?.(failure)
+        if (!limit) return { kind: "none" }
+        const now = Date.now()
+        const hadPastReset = quota.pastReset
+        const wait = advanceUsageLimitWait(limit, now, quota)
+        if (!wait) {
+            const resetAtMs = limit.resetAt ? Date.parse(limit.resetAt) : Number.NaN
+            const reachedThisReset =
+                Number.isFinite(resetAtMs) &&
+                now >= resetAtMs &&
+                (quota.pastReset || hadPastReset) &&
+                quota.checks < MAX_USAGE_LIMIT_CHECKS
+            return reachedThisReset ? { kind: "past_reset" } : { kind: "stop" }
+        }
+        const delayMs = Math.max(0, wait.nextCheckAtMs - now)
+        Logger.warn(`[provider] quota ${limit.quotaType} is exhausted; recheck ${wait.check} in ${delayMs}ms`)
+        return {
+            kind: "wait",
+            notice: {
+                attempt: wait.check,
+                maxAttempts: MAX_USAGE_LIMIT_CHECKS,
+                delayMs,
+                errorMessage: describeProviderError(request, failure, provider),
+                usageLimit: {
+                    quotaType: limit.quotaType,
+                    label: limit.label,
+                    ...(wait.resetAtMs !== undefined ? { resetAt: new Date(wait.resetAtMs).toISOString() } : {}),
+                    ...(limit.windowSeconds !== undefined ? { windowSeconds: limit.windowSeconds } : {}),
+                    nextCheckAt: new Date(wait.nextCheckAtMs).toISOString(),
+                    check: wait.check,
+                    maxChecks: MAX_USAGE_LIMIT_CHECKS,
+                    failed: false,
+                },
+            },
+        }
+    }
+
     private async *sendUntilFirstChunk(
         turn: TurnRequest,
         signal: AbortSignal,
         budget: RetryBudget,
         clock: AttemptClock,
+        quota: UsageLimitWaitState,
     ): AsyncGenerator<ProductionProviderChunk, AsyncIterable<ApiStreamChunk> | undefined> {
         let pairingRebuilt = false
         const messagesOf = (request: PreparedProviderRequest): ClineStorageMessage[] =>
@@ -792,10 +754,37 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                 if (signal.aborted) return undefined
                 throw failure
             }
-            if (budget.attempts >= this.retry.maxAttempts || !isRetryableProviderError(failure, provider)) throw failure
-            budget.attempts++
+            const quotaOutcome = await this.usageLimitFailure(request, failure, provider, quota)
+            if (quotaOutcome.kind === "wait") {
+                yield { kind: "retry", notice: quotaOutcome.notice }
+                const waited = await this.retry.wait(quotaOutcome.notice.delayMs, signal)
+                if (waited === "cancelled" || signal.aborted) return undefined
+                if (waited === "handed_back") throw failure
+                if (turn.stale) {
+                    if (!(yield* this.reprepare(turn, signal, budget))) return undefined
+                    messages = messagesOf(turn.request)
+                }
+                continue
+            }
+            if (quotaOutcome.kind === "stop") throw failure
+            // Retryability is decided before the grant is spent: a terminal failure must
+            // not consume the retry a later one is entitled to.
+            const retryable = quotaOutcome.kind === "past_reset" || isRetryableProviderError(failure, provider)
+            if (!retryable) throw failure
+            const rearm = planQuotaResetRetry(quota, {
+                attempts: budget.attempts,
+                maxAttempts: this.retry.maxAttempts,
+            })
+            if (!rearm && budget.attempts >= this.retry.maxAttempts) throw failure
+            if (rearm?.resetAttempts) {
+                budget.attempts = 1
+            } else if (rearm?.final) {
+                budget.attempts = this.retry.maxAttempts
+            } else {
+                budget.attempts++
+            }
             const retries = budget.attempts
-            const delayMs = this.retry.delayMs(retries)
+            const delayMs = rearm ? rearm.delayMs : this.retry.delayMs(retries)
             Logger.warn(`[provider] request failed before its first chunk; retry ${retries} in ${delayMs}ms`, failure)
             yield {
                 kind: "retry",

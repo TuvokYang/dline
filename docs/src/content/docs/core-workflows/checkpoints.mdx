@@ -78,6 +78,8 @@ If a checkpoint has no file snapshot, or it was created by context compaction (s
 
 After files are restored successfully, the marker reads **Checkpoint (restored)** and its **Restore Files Only** button is disabled. The state clears when a new checkpoint is saved.
 
+Any of the three options leaves the task paused when it finishes. No request is sent automatically: the composer accepts input, and **Resume** starts the next request from the restored conversation. The same checkpoint can be restored again, including after you close the task and reopen it from history.
+
 ### Restore rules
 
 Restoring files does not simply rewind the whole project. The scope depends on which files this task changed:

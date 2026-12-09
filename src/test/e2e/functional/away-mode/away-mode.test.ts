@@ -1,4 +1,4 @@
-import { access, readdir, readFile } from "node:fs/promises"
+import { access, readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
@@ -71,7 +71,7 @@ e2e(
         e2e.setTimeout(180_000)
         server.resetOpenAiMock()
         const command =
-            "node -e \"require('fs').writeFileSync('away-running.txt','started');setTimeout(()=>console.log('E2E_AWAY_COMMAND_FINISHED'),10000)\""
+            "node -e \"const fs=require('fs');fs.writeFileSync('away-running.txt','started');const timer=setInterval(()=>{if(fs.existsSync('away-release.txt')){clearInterval(timer);console.log('E2E_AWAY_COMMAND_FINISHED')}},50)\""
         server.enqueueOpenAiResponses(
             {
                 type: "tool",
@@ -118,6 +118,8 @@ e2e(
             await stop.click()
             await expect(stop).toHaveCount(0)
             await expectComposerText(input, "E2E_AWAY_UNSENT_DRAFT")
+            expect(server.openAiRequestCount).toBe(2)
+            await writeFile(path.join(workspaceDir, "away-release.txt"), "release")
             await expect(sidebar.getByText("E2E_AWAY_NORMAL_QUESTION", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
             expect(server.openAiRequestCount).toBe(3)
             const taskId = await singleTaskId(dlineDocsDir)
@@ -142,10 +144,9 @@ e2e(
 )
 
 e2e(
-    "Away - command approvals wait ten minutes to enter, then reject after sixty seconds without execution",
+    "Away - command approval enters automatically, then external approval expires without execution",
     async ({ helper, openVSCode, workspaceDir, dlineDocsDir, server, userDataDir }) => {
-        // The product deadlines run in real extension-host time, not a shortened test-only timer.
-        e2e.setTimeout(780_000)
+        e2e.setTimeout(120_000)
         server.resetOpenAiMock()
         const marker = path.join(workspaceDir, "approval-must-not-run.txt")
         const command = `node -e "require('fs').writeFileSync(${JSON.stringify(marker).replaceAll('"', "'")},'unexpected')"`
@@ -171,7 +172,10 @@ e2e(
                 expectedToolResults: [{ callId: "away-external-command", contentIncludes: "already authorized" }],
             },
         )
-        const app = await openVSCode(workspaceDir, { DLINE_EXPERIMENTAL_AWAY_MODE: "true" })
+        const app = await openVSCode(workspaceDir, {
+            DLINE_EXPERIMENTAL_AWAY_MODE: "true",
+            DLINE_E2E_FAST_AWAY: "true",
+        })
         try {
             const page = await app.firstWindow()
             await E2ETestHelper.openClineSidebar(page)
@@ -186,22 +190,22 @@ e2e(
                 "true",
             )
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()
-            const startedAt = Date.now()
             await sidebar.getByTestId("chat-input").fill("E2E_AUTO_AWAY_APPROVAL_TASK")
             await sidebar.getByTestId("send-button").click()
-            await expect(sidebar.getByRole("timer")).toContainText(/Automatic Away Mode: (10:00|9:\d{2})/, { timeout: 60_000 })
+            await expect(sidebar.getByRole("timer")).toContainText(/Automatic Away Mode: 0:0[1-5]\b/, { timeout: 30_000 })
             await expect(sidebar.locator('vscode-button[aria-label="Stop Away Mode"]')).toHaveCount(0)
-            await expect.poll(() => server.openAiRequestCount, { timeout: 660_000, intervals: [1000] }).toBe(2)
-            expect(Date.now() - startedAt).toBeGreaterThanOrEqual(600_000)
-            const awayStartedAt = Date.now()
+            await expect.poll(() => server.openAiRequestCount, { timeout: 20_000 }).toBe(2)
             await expect(sidebar.locator('vscode-button[aria-label="Stop Away Mode"]')).toBeVisible()
-            await expect(sidebar.getByRole("timer")).toContainText("External command approval timeout:")
-            await expect.poll(() => server.openAiRequestCount, { timeout: 120_000, intervals: [1000] }).toBe(3)
-            expect(Date.now() - awayStartedAt).toBeGreaterThanOrEqual(58_000)
+            await expect(sidebar.getByRole("timer")).toContainText(/External command approval timeout: 0:0[1-5]\b/, {
+                timeout: 20_000,
+            })
+            await expect.poll(() => server.openAiRequestCount, { timeout: 20_000 }).toBe(3)
             await expect(sidebar.getByText("E2E_AWAY_DEADLINES_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
             await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
             const requests = server.getMockConsumptions("openai-compatible-chat")
             expect(requests).toHaveLength(3)
+            expect(requests[1].receivedAtMs - requests[0].receivedAtMs).toBeGreaterThanOrEqual(5_000)
+            expect(requests[2].receivedAtMs - requests[1].receivedAtMs).toBeGreaterThanOrEqual(5_000)
             expect(requests.every((request) => request.contractError === undefined)).toBe(true)
             expect(requests[1].requestToolResults.map((result) => result.callId)).toEqual(["automatic-command"])
             expect(requests[2].requestToolResults.map((result) => result.callId)).toContain("away-external-command")
@@ -226,7 +230,7 @@ e2e(
                 id: "normal-qna",
                 name: "qna_respond",
                 arguments: { response: "E2E_AWAY_REVOKED_WAIT" },
-                delayMs: 12_000,
+                holdUntilReleased: "away-revoked-response",
             },
             { type: "tool", id: "revoked-done", name: "attempt_completion", arguments: { result: "E2E_AWAY_REVOKED_DONE" } },
         )
@@ -257,6 +261,7 @@ e2e(
             )
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()
             await expect(sidebar.locator('vscode-button[aria-label="Stop Away Mode"]')).toHaveCount(0)
+            server.releaseResponseGate("away-revoked-response")
             await expect(sidebar.getByText("E2E_AWAY_REVOKED_WAIT", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
             const waiting = server.getMockConsumptions("openai-compatible-chat")
             expect(waiting).toHaveLength(2)

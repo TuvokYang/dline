@@ -87,9 +87,6 @@ jobs:
           - project: backend-prompts
             config: vitest.backend.config.ts
             install_webview: "false"
-          - project: backend-hooks
-            config: vitest.backend.config.ts
-            install_webview: "false"
           - project: backend-core
             config: vitest.backend.config.ts
             install_webview: "false"

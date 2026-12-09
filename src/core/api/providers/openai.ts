@@ -13,7 +13,6 @@ import { OpenAiPromptCacheMode } from "@shared/proto/dline/provider/openai"
 import { openAiEndpointToApiFormat, prioritizeApiFormat, resolveApiFormat } from "@shared/providers/api-format"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { resolveOpenAIModel } from "@shared/providers/openai-model-info"
-import { normalizeOpenAIResponsesStreamIdleTimeoutSeconds } from "@shared/providers/openai-stream"
 import { normalizeOpenAiServiceTier } from "@shared/storage/types"
 import OpenAI from "openai"
 import type { ChatCompletionChunk, ChatCompletionFunctionTool, ChatCompletionTool } from "openai/resources/chat/completions"
@@ -27,7 +26,6 @@ import { ApiHandler, ApiHandlerContext, type ApiRequestOptions } from "../ApiHan
 import { openAiResponsesDocumentLimits } from "../document-input-limits"
 import { withRetry } from "../retry"
 import { getOpenAIChatOutputLimitError, isOutputLimitExceededError } from "../stream/OutputLimitExceededError"
-import { OpenAIResponsesStreamMonitor } from "../stream/openai-responses-stream-monitor"
 import { convertToO1Messages } from "../transform/o1-format"
 import { convertToOpenAiMessages } from "../transform/openai-format"
 import {
@@ -645,16 +643,6 @@ export class OpenAiHandler extends ApiHandler {
             }
         }
 
-        const idleTimeoutSeconds = normalizeOpenAIResponsesStreamIdleTimeoutSeconds(this.config?.streamIdleTimeoutSeconds)
-        const createMonitor = () =>
-            new OpenAIResponsesStreamMonitor({
-                idleTimeoutMs: idleTimeoutSeconds * 1_000,
-                abort: () => requestController.abort(),
-                log: (message) => Logger.debug(message),
-                requestLabel: this.ctx.ulid ? `Task ${this.ctx.ulid}` : "OpenAI",
-                onEstimatedTokens: this.ctx.onStreamEstimatedTokens,
-            })
-
         if (useWebsocketMode) {
             const runWebsocket = async function* (handler: OpenAiHandler, mode: OpenAIPromptCacheProjectionMode): ApiStream {
                 const primaryParams = buildParams(mode, primaryInput, previousResponseId, true)
@@ -666,11 +654,7 @@ export class OpenAiHandler extends ApiHandler {
                         requestController.signal,
                     )
                     try {
-                        for await (const chunk of handleResponsesApiStreamResponse(
-                            createMonitor().observe(stream),
-                            model.info,
-                            sentAtMs,
-                        )) {
+                        for await (const chunk of handleResponsesApiStreamResponse(stream, model.info, sentAtMs)) {
                             emitted = true
                             yield chunk
                         }
@@ -737,7 +721,7 @@ export class OpenAiHandler extends ApiHandler {
                 requestController.signal,
             ),
         )
-        yield* handleResponsesApiStreamResponse(createMonitor().observe(stream), model.info, sentAtMs)
+        yield* handleResponsesApiStreamResponse(stream, model.info, sentAtMs)
     }
 
     override abort(): void {

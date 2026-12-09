@@ -1,10 +1,14 @@
+import { existsSync, rmSync } from "node:fs"
 import * as path from "node:path"
 import { E2ETestHelper } from "@e2e/utils/helpers"
-import { E2E_OUTPUT_ROOT, E2E_RUN_ID } from "@e2e/utils/run-context"
+import { E2E_CODEBASE_ROOT, E2E_OUTPUT_ROOT, E2E_RUN_ID } from "@e2e/utils/run-context"
 import {
+    assertUserDataSocketBudget,
+    createLaunchIsolation,
     createVSCodeExtensionInstallArguments,
     createVSCodeExtensionLaunchArguments,
     E2E_EXTENSIONS_ROOT,
+    E2E_LAUNCH_ROOT,
     resolveDlineVsixPath,
     resolveWorkerExtensionsSlot,
     shouldPreinstallDlineVsix,
@@ -28,6 +32,54 @@ test("E2E fixture isolates run, worker, task, retry, and artifact directories", 
     expect(E2ETestHelper.getResultsDir("same title", "recordings", "task-a-retry-0")).not.toBe(
         E2ETestHelper.getResultsDir("same title", "recordings", "task-b-retry-0"),
     )
+})
+
+test("E2E fixture keeps one launch's user data on a short temp path", () => {
+    const isolation = createLaunchIsolation("dline-e2e-user-data-")
+    try {
+        // The run id is too long to repeat in the temporary root: a digest keeps it unique and short.
+        expect(path.basename(E2E_LAUNCH_ROOT)).toMatch(/^r[0-9a-f]{12}$/)
+        expect(E2E_LAUNCH_ROOT.startsWith(E2E_CODEBASE_ROOT)).toBe(false)
+        expect(path.dirname(isolation.portableRoot)).toBe(E2E_LAUNCH_ROOT)
+        expect(existsSync(isolation.userDataDir)).toBe(true)
+    } finally {
+        rmSync(isolation.portableRoot, { recursive: true, force: true })
+    }
+})
+
+test("E2E fixture keeps a long launch label inside the UNIX socket budget", () => {
+    // Multi-instance suites name each launch after its scenario, so the label length is caller
+    // controlled. The launch directory must stay bounded however long that label is.
+    const isolation = createLaunchIsolation("dline-e2e-profile-instance-reopened-user-data-")
+    try {
+        const posixUserDataDir = path.posix.join(
+            "/tmp/dline-e2e-launch",
+            path.basename(E2E_LAUNCH_ROOT),
+            path.basename(isolation.portableRoot),
+            "user-data",
+        )
+        for (const platform of ["linux", "darwin"] as const) {
+            expect(() => assertUserDataSocketBudget(posixUserDataDir, platform)).not.toThrow()
+        }
+    } finally {
+        rmSync(isolation.portableRoot, { recursive: true, force: true })
+    }
+})
+
+test("E2E fixture rejects a user data path that cannot hold the VS Code IPC socket", () => {
+    const readonlyRoot = "/home/runner/work/dline/dline/tmp/e2e-user-data/ci-48003701331-2-smoke"
+    expect(() => assertUserDataSocketBudget(`${readonlyRoot}/dline-e2e-user-data-x2AryK/user-data`, "linux")).toThrow(
+        /UNIX socket path allows 108/,
+    )
+    expect(() =>
+        assertUserDataSocketBudget("/tmp/dline-e2e-launch/run/dline-e2e-user-data-x2AryK/user-data", "linux"),
+    ).not.toThrow()
+    expect(() => assertUserDataSocketBudget(`/var/folders/zz/abcdefghijklmnopqrstuvwxyz/T/${"a".repeat(60)}`, "darwin")).toThrow(
+        /UNIX socket path allows 104/,
+    )
+    expect(() =>
+        assertUserDataSocketBudget("C:\\Users\\runneradmin\\AppData\\Local\\Temp\\dline-e2e-launch", "win32"),
+    ).not.toThrow()
 })
 
 test("E2E fixture installs the packaged extension before launching VS Code", () => {

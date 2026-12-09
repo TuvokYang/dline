@@ -49,6 +49,7 @@ export const zhCN = {
         "Dline 将停止本地采集，清除仅用于该问题的访问权限并删除本地授权。不会向服务或问题发送任何内容；服务器会在问题关闭或授权过期时结束授权。",
     "settings.ui.support.nextQuery": ({ time }) => `${time} 后再次查询。`,
     "settings.ui.usage.updatedNow": "刚刚更新",
+    "settings.ui.usage.queryFailed": "用量查询失败，正在重试",
     "settings.ui.usage.updatedMinutes": ({ count }) => `${count} 分钟前更新`,
     "settings.ui.usage.updatedHours": ({ count }) => `${count} 小时前更新`,
     "settings.ui.usage.updatedDays": ({ count }) => `${count} 天前更新`,

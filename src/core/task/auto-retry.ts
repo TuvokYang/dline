@@ -1,5 +1,6 @@
 import { setTimeout as setTimeoutPromise } from "node:timers/promises"
 import { isOutputLimitExceededError } from "@core/api/stream/OutputLimitExceededError"
+import { UsageLimitError } from "@core/api/usage-limit"
 import { checkContextWindowExceededError } from "@core/context/context-management/context-error-handling"
 import { ClineError, ClineErrorType } from "@/services/error"
 import { MAX_AUTO_RETRY_ATTEMPTS } from "./auto-retry-schedule"
@@ -104,12 +105,30 @@ const REJECTED_CREDENTIAL_CODES: ReadonlySet<string> = new Set([
     "unauthorized",
 ])
 
+const NON_RETRYABLE_PROVIDER_CODES: ReadonlySet<string> = new Set([
+    "antigravity_usage_limit",
+    "antigravity_auth_required",
+    "antigravity_cli_missing",
+    "antigravity_version_too_old",
+    "antigravity_subagent_only",
+    "antigravity_keyring_locked",
+])
+
 /** The error codes and types a provider error carries, wherever the provider nested them. */
 function nestedCodesOf(error: unknown): string[] {
     const raw = asRecord(error)
     const rawError = asRecord(raw?.error)
+    const clineError = asRecord(raw?._error)
     const messageError = asRecord(parseMessageRecord(error)?.error)
-    return [raw?.code, rawError?.code, rawError?.type, asRecord(rawError?.error)?.type, messageError?.code, messageError?.type]
+    return [
+        raw?.code,
+        clineError?.code,
+        rawError?.code,
+        rawError?.type,
+        asRecord(rawError?.error)?.type,
+        messageError?.code,
+        messageError?.type,
+    ]
         .filter((code): code is string => typeof code === "string")
         .map((code) => code.toLowerCase())
 }
@@ -142,6 +161,8 @@ export function isRetryableProviderError(error: unknown, provider: ProviderIdent
     if (error instanceof Error && error.name === "AbortError") return false
     // Only fixing or switching the Profile can admit this request.
     if (error instanceof ProfileNotValidError) return false
+    if (error instanceof UsageLimitError) return false
+    if (nestedCodesOf(error).some((code) => NON_RETRYABLE_PROVIDER_CODES.has(code))) return false
     if (isOutputLimitExceededError(error)) return false
     // The same frozen request cannot fit on a second attempt either.
     if (checkContextWindowExceededError(error)) return false

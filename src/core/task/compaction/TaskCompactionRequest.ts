@@ -23,6 +23,14 @@ export interface TaskCompactionRequestInput {
     /** What the user asked the summary to keep; sent with this request only. */
     readonly guidance?: string
     /**
+     * Whether the task goes on from this summary instead of waiting for the user.
+     *
+     * A `/compact` sent on its own opens no round, so without this the summary
+     * would land beside a task that never resumes. The guidance above belongs to
+     * the summary and is never a turn of its own.
+     */
+    readonly continuesAfter?: boolean
+    /**
      * The handler and Mode the summary is requested from, when not the task's own.
      *
      * A context transition sets it to the target it is about to adopt, so the
@@ -98,6 +106,7 @@ export async function requestTaskCompaction(
         compactionId,
         attempt: `${compactionId}:1`,
         contextRef,
+        ...(input.continuesAfter ? { continuesAfter: true } : {}),
     })
     if (submission.kind === "rejected") {
         scopes?.release(compactionId)

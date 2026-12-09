@@ -52,6 +52,7 @@ export interface UsageDeliveryWorkerOptions {
     /** Identity of this window in the sender lease. */
     readonly ownerId: string
     readonly clock?: () => number
+    readonly maxOpenBucketAgeMs?: number
     readonly newRequestId?: () => string
     /** Source of the 429 wait jitter. */
     readonly random?: () => number
@@ -156,7 +157,7 @@ export class UsageDeliveryWorker {
                 ...(attemptGrant ? { fits: usageBucketFitsGrant(attemptGrant, this.options.client) } : {}),
                 onRejected: (rejection) => rejected.push(rejection),
             })
-            const bounded = boundUsageAttemptBacklog(next, committedAt)
+            const bounded = boundUsageAttemptBacklog(next, committedAt, { maxOpenBucketAgeMs: this.options.maxOpenBucketAgeMs })
             await spool.quarantineRejectedAttempts(rejected)
             for (const loss of bounded.losses) {
                 await outbox.writeAttemptLoss({

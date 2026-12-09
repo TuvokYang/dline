@@ -1,4 +1,4 @@
-import { resolveProvider } from "@core/api"
+import { resolveProvider } from "@core/api/provider-resolution"
 import { TaskConfig } from "../types/TaskConfig"
 
 export * from "../types/TaskConfig"

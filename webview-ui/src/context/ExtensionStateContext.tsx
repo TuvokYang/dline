@@ -46,10 +46,14 @@ import {
 } from "../services/grpc-client"
 import { fetchTaskMessages, getTaskViewKey } from "../services/task-messages"
 import {
+    applyRealtimeFrame,
     canAppendRealtimeMessage,
+    createRealtimeFrameBuffer,
     isMessageWindowOverfull,
+    isTerminalRealtimeFrame,
     type MessageWindowReconciliationOptions,
-    realtimeFrameSupersedes,
+    mergeRealtimeFrames,
+    type RealtimeFrameBuffer,
     rebaseMessageWindow,
     reconcileMessageWindow,
 } from "./messageWindowSync"
@@ -69,31 +73,6 @@ function isExtensionStatePatch(payload: ExtensionStatePayload): payload is Exten
 export function shouldAcceptState(currentRevision: number, incomingRevision?: number): boolean {
     if (incomingRevision === undefined) return currentRevision === 0
     return incomingRevision > currentRevision
-}
-
-const mergeClineMessagesByTs = (existing: UiMessage[], incoming: UiMessage[]): UiMessage[] => {
-    const merged: UiMessage[] = []
-    const indexByTs = new Map<number, number>()
-    const appendOrReplace = (message: UiMessage) => {
-        const existingIndex = indexByTs.get(message.ts)
-        if (existingIndex === undefined) {
-            indexByTs.set(message.ts, merged.length)
-            merged.push(message)
-            return
-        }
-        if (!realtimeFrameSupersedes(merged[existingIndex], message)) {
-            return
-        }
-        merged[existingIndex] = message
-    }
-
-    for (const message of existing) {
-        appendOrReplace(message)
-    }
-    for (const message of incoming) {
-        appendOrReplace(message)
-    }
-    return merged.sort((left, right) => left.ts - right.ts)
 }
 
 /**
@@ -373,6 +352,7 @@ export const ExtensionStateContextProvider: React.FC<{
         browserSettings: DEFAULT_BROWSER_SETTINGS,
         focusChainSettings: DEFAULT_FOCUS_CHAIN_SETTINGS,
         preferredLanguage: "English",
+        streamIdleTimeoutSeconds: 120,
         uiLanguage: DEFAULT_UI_LANGUAGE_PREFERENCE,
         chatInputSendShortcut: DEFAULT_CHAT_INPUT_SEND_SHORTCUT,
         aggressiveRendering: DEFAULT_AGGRESSIVE_RENDERING_SETTING,
@@ -471,9 +451,17 @@ export const ExtensionStateContextProvider: React.FC<{
 
     // Atomic sliding window state via React 18 auto-batching
     const [clineMessages, setMessageWindow] = useState<UiMessage[]>([])
-    // Fetches, history jumps and realtime frames share the same presentation order.
+    // Fetches, history jumps and realtime frames share the same presentation order,
+    // so this entry point re-establishes it for callers handing over rows that may
+    // have been assembled from several positions.
     const setClineMessages = useCallback<React.Dispatch<React.SetStateAction<UiMessage[]>>>((update) => {
         setMessageWindow((current) => orderMessagesByTs(typeof update === "function" ? update(current) : update))
+    }, [])
+    // A realtime frame already knows its position, and `applyRealtimeFrame` keeps
+    // the window it narrows ordered. Re-checking that here was the second
+    // full-window scan every partial frame used to pay for nothing.
+    const commitRealtimeFrames = useCallback((update: (current: UiMessage[]) => UiMessage[]) => {
+        setMessageWindow(update)
     }, [])
     const [firstItemIndex, setFirstItemIndex] = useState(0)
     // This owner sits outside UiLanguageBridge. Resolve from the same committed
@@ -498,6 +486,11 @@ export const ExtensionStateContextProvider: React.FC<{
     // realtime partial arriving in that gap is staged instead of discarded.
     const windowWasAtTailRef = useRef(false)
     const bootstrapResolvedRef = useRef(false)
+    // The single authority for withholding streaming frames while the Webview is
+    // hidden. Keyed by row, so it is bounded by the rows in flight rather than
+    // by how long the view stayed hidden, and it never holds a settled row or an
+    // ask (`isTerminalRealtimeFrame`), which must become current state at once.
+    const hiddenPartialFramesRef = useRef<RealtimeFrameBuffer>(createRealtimeFrameBuffer())
     clineMessagesRef.current = clineMessages
     firstItemIndexRef.current = firstItemIndex
     totalMessageCountRef.current = state.totalMessageCount ?? 0
@@ -946,8 +939,52 @@ export const ExtensionStateContextProvider: React.FC<{
                 clearTimeout(cancelStabilizeTimerRef.current)
                 cancelStabilizeTimerRef.current = null
             }
+            // Buffered frames belong to the rows the view was showing.
+            hiddenPartialFramesRef.current.clear()
         }
     }, [])
+
+    // A task switch, reopen or promotion replaces the rows the buffer refers to,
+    // so a copy held for the previous view must not be drained into this one.
+    // The key is the only thing this effect cares about; it exists so the cleanup
+    // runs when it changes.
+    const bufferedTaskViewKey = initialTaskViewKey
+    useEffect(() => {
+        void bufferedTaskViewKey
+        return () => hiddenPartialFramesRef.current.clear()
+    }, [bufferedTaskViewKey])
+
+    // Frames withheld while hidden are committed in one batch, either because the
+    // view became visible or because the buffer reached its bound. Both cases run
+    // this drain: committing what is held loses no row, whereas holding past the
+    // bound accumulates a whole turn nobody can see.
+    const drainHiddenPartialFrames = useCallback(() => {
+        const held = hiddenPartialFramesRef.current.take()
+        if (held.length === 0) return
+        commitRealtimeFrames((prev) => {
+            const applied = mergeRealtimeFrames(prev, held)
+            if (applied !== prev) windowWasAtTailRef.current = true
+            return applied
+        })
+    }, [commitRealtimeFrames])
+
+    // The partial subscription is created once and must not be torn down and
+    // rebuilt per render, so the overflow path reaches the drain through a ref
+    // that always points at the current one.
+    const drainHiddenPartialFramesRef = useRef(drainHiddenPartialFrames)
+    drainHiddenPartialFramesRef.current = drainHiddenPartialFrames
+
+    // The reader sees the latest copy of every row that streamed in their absence.
+    // Drained rows take the same placement path as live frames, and a row that
+    // settled while hidden already discarded its older copy.
+    useEffect(() => {
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === "hidden") return
+            drainHiddenPartialFrames()
+        }
+        document.addEventListener("visibilitychange", handleVisibilityChange)
+        return () => document.removeEventListener("visibilitychange", handleVisibilityChange)
+    }, [drainHiddenPartialFrames])
 
     const [showWelcome, setShowWelcome] = useState(false)
     const [onboardingModels, setOnboardingModels] = useState<OnboardingModelGroup | undefined>(undefined)
@@ -1217,22 +1254,34 @@ export const ExtensionStateContextProvider: React.FC<{
                     const partialMessage = convertProtoToClineMessage(protoMessage)
                     const sourceKey = getTaskViewKey(protoMessage)
                     if (!sourceKey || sourceKey !== currentTaskViewKeyRef.current) return
-                    setClineMessages((prev) => {
+                    // Streaming frames cannot be seen while the view is hidden, so
+                    // only their latest copy is kept. A settled row or an ask is
+                    // current state the moment it arrives and is never held, which
+                    // is also what keeps a drain from restoring a copy that a
+                    // terminal frame has already replaced.
+                    if (!isTerminalRealtimeFrame(partialMessage) && document.visibilityState === "hidden") {
+                        const buffer = hiddenPartialFramesRef.current
+                        buffer.hold(partialMessage)
+                        // The bound is on the rows and text withheld, never on how
+                        // long the view stays hidden. Past it the batch is committed
+                        // instead of growing, which loses no row and leaves the
+                        // terminal rules untouched.
+                        if (buffer.overflowing) drainHiddenPartialFramesRef.current()
+                        return
+                    }
+                    commitRealtimeFrames((prev) => {
                         if (sourceKey !== currentTaskViewKeyRef.current) return prev
-                        const existingIndex = prev.findIndex((msg) => msg.ts === partialMessage.ts)
-                        if (existingIndex >= 0 && !realtimeFrameSupersedes(prev[existingIndex], partialMessage)) {
-                            return prev
-                        }
-                        if (
-                            existingIndex < 0 &&
-                            partialMessage.partial !== true &&
-                            !windowWasAtTailRef.current &&
-                            !canAppendRealtimeMessage(prev.length, firstItemIndexRef.current, totalMessageCountRef.current)
-                        ) {
-                            return prev
-                        }
-                        windowWasAtTailRef.current = true
-                        return mergeClineMessagesByTs(prev, [partialMessage])
+                        // The row is current now, so any copy held for it is older.
+                        hiddenPartialFramesRef.current.discard(partialMessage.ts)
+                        const applied = applyRealtimeFrame(
+                            prev,
+                            partialMessage,
+                            (window) =>
+                                windowWasAtTailRef.current ||
+                                canAppendRealtimeMessage(window.length, firstItemIndexRef.current, totalMessageCountRef.current),
+                        )
+                        if (applied !== prev) windowWasAtTailRef.current = true
+                        return applied
                     })
                 } catch (error) {
                     console.error("Failed to process partial message:", error, protoMessage)
@@ -1408,6 +1457,7 @@ export const ExtensionStateContextProvider: React.FC<{
         // A retry re-runs this effect, so the cleanup above tears down the
         // failed stream before a fresh subscription replaces it.
         hydrationAttempt,
+        commitRealtimeFrames,
     ])
 
     // Safety net for task switches while HistoryView is open. The primary

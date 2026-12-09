@@ -1,9 +1,15 @@
+import {
+    formatLocalFileLinkTarget,
+    type LocalFileLinkTarget,
+    normalizeLocalPath,
+    parseAbsoluteLocalLink,
+} from "@shared/file-link"
 import { StringRequest } from "@shared/proto/dline/common"
 import { SquareArrowOutUpRightIcon } from "lucide-react"
 import { marked } from "marked"
 import type { ComponentProps } from "react"
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import ReactMarkdown from "react-markdown"
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown"
 import rehypeHighlight, { Options } from "rehype-highlight"
 import remarkGfm from "remark-gfm"
 import type { Node } from "unist"
@@ -78,6 +84,37 @@ function parseMarkdownIntoBlocks(markdown: string): string[] {
     } catch {
         return [markdown]
     }
+}
+
+/**
+ * Keeps local absolute paths and `file://` URIs as link destinations.
+ *
+ * react-markdown's default sanitizer blanks both `file:` URIs and Windows drive
+ * paths (reading `E:` as an unknown URL scheme), leaving the click handler with
+ * an empty href. Every other destination still passes through `defaultUrlTransform`,
+ * so unsafe schemes such as `javascript:` remain stripped.
+ */
+function transformLinkDestination(value: string): string {
+    return parseAbsoluteLocalLink(value) ? value : defaultUrlTransform(value)
+}
+
+/**
+ * Opens a local absolute path and reports whether the editor reached the file.
+ *
+ * The file service resolves an absolute path unchanged and positions a text
+ * editor on a trailing `:<line>`, so no new host surface is involved. The
+ * existence check runs first because the open call treats a missing file as a
+ * no-op, and a click that does nothing is the failure this path must not
+ * reproduce.
+ */
+async function openAbsoluteLocalLink(link: LocalFileLinkTarget): Promise<boolean> {
+    const value = formatLocalFileLinkTarget(link)
+    const exists = await FileServiceClient.ifFileExistsRelativePath(StringRequest.create({ value }))
+    if (!exists.value) {
+        return false
+    }
+    await FileServiceClient.openFileRelativePath(StringRequest.create({ value }))
+    return true
 }
 
 const MemoizedMarkdownBlock = memo(
@@ -155,7 +192,8 @@ const MemoizedMarkdownBlock = memo(
                             })
                         }
                     },
-                ]}>
+                ]}
+                urlTransform={transformLinkDestination}>
                 {content}
             </ReactMarkdown>
         )
@@ -436,18 +474,6 @@ const PreWithCopyButton = ({ children, ...preProps }: React.HTMLAttributes<HTMLP
     )
 }
 
-const BIDI_CONTROL_REGEX = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
-
-function normalizeLocalPath(value: string): string {
-    let decoded = value
-    try {
-        decoded = decodeURI(value)
-    } catch {
-        // Preserve malformed URI text so opening fails at the file-service boundary.
-    }
-    return decoded.replace(BIDI_CONTROL_REGEX, "").trim()
-}
-
 function isProjectRelativeLink(value: string): boolean {
     return (
         value.length > 0 &&
@@ -472,24 +498,83 @@ const MarkdownLink = ({
     const entity = submittedEntities ? parseSubmittedEntityLink(href) : undefined
     if (entity?.role === "resource") return <LinkedResourceChip displayName={entity.text} entityKey={entity.key} />
     if (entity) return <SubmittedEntity role={entity.role} text={entity.text} />
-    const localPath = typeof href === "string" ? normalizeLocalPath(href) : ""
+    const rawHref = typeof href === "string" ? href : ""
+    const localPath = normalizeLocalPath(rawHref)
     const isLocal = isProjectRelativeLink(localPath)
+    const absoluteLink = isLocal ? undefined : parseAbsoluteLocalLink(rawHref)
+    const isRelative = isLocal || absoluteLink !== undefined
+    const targetPath = absoluteLink ? formatLocalFileLinkTarget(absoluteLink) : localPath
 
     return (
-        <a
-            {...props}
-            href={isLocal ? localPath : href}
-            onClick={(event) => {
-                onClick?.(event)
-                if (!isLocal || event.defaultPrevented) return
-                event.preventDefault()
-                void FileServiceClient.openFileRelativePath(StringRequest.create({ value: localPath })).catch(
-                    (error: unknown) => {
-                        console.error(`Failed to open project file ${localPath}:`, error)
-                    },
-                )
-            }}
+        <LocalFileLink
+            absoluteLink={absoluteLink}
+            href={isRelative ? targetPath : href}
+            isRelative={isRelative}
+            linkProps={props}
+            localPath={targetPath}
+            onClick={onClick}
         />
+    )
+}
+
+/**
+ * The anchor for a link that names a file, plus the notice shown when the file
+ * cannot be opened.
+ *
+ * A path the user can read but the editor will not open is a silent dead end;
+ * the notice names the link that failed and is a live region so it is announced
+ * rather than only drawn.
+ */
+const LocalFileLink = ({
+    absoluteLink,
+    href,
+    isRelative,
+    linkProps,
+    localPath,
+    onClick,
+}: {
+    absoluteLink?: LocalFileLinkTarget
+    href: string | undefined
+    isRelative: boolean
+    linkProps: Omit<ComponentProps<"a">, "href" | "onClick">
+    localPath: string
+    onClick?: ComponentProps<"a">["onClick"]
+}) => {
+    const { t } = useUiTranslation()
+    const [failedPath, setFailedPath] = useState<string>()
+
+    /** Opens the file and surfaces a failure instead of leaving the click inert. */
+    const handleClick = useCallback(
+        (event: React.MouseEvent<HTMLAnchorElement>) => {
+            onClick?.(event)
+            if (!isRelative || event.defaultPrevented) return
+            event.preventDefault()
+            setFailedPath(undefined)
+            const opening = absoluteLink
+                ? openAbsoluteLocalLink(absoluteLink)
+                : FileServiceClient.openFileRelativePath(StringRequest.create({ value: localPath })).then(() => true)
+            void opening
+                .then((opened) => {
+                    if (opened) return
+                    setFailedPath(localPath)
+                })
+                .catch((error: unknown) => {
+                    console.error(`Failed to open file ${localPath}:`, error)
+                    setFailedPath(localPath)
+                })
+        },
+        [absoluteLink, isRelative, localPath, onClick],
+    )
+
+    return (
+        <>
+            <a {...linkProps} href={href} onClick={handleClick} />
+            {failedPath && (
+                <span className="ml-1 text-xs text-error" role="alert">
+                    {t("shell.markdown.openAbsentFile", { path: failedPath })}
+                </span>
+            )}
+        </>
     )
 }
 
@@ -497,7 +582,7 @@ const MarkdownLink = ({
 // It accepts the link grammar the extension resolves: an optional multi-root
 // `@<workspace>:` hint (a workspace name or path, as tools emit it) and an
 // optional `:<line>` suffix. The extension's existence check stays authoritative.
-const FILE_PATH_REGEX = /^(?:@[^:\n]+:)?(?!\/)[\w\-./]+(?<!\/)(?::\d+)?$/
+const FILE_PATH_REGEX = /^(?:@[^:\n]+:)?(?!\/)[\w\-./]+(?<!\/)(?::\d+(?::\d+)?|#L\d+(?:(?:C|:)\d+)?(?:-L?\d+(?:(?:C|:)\d+)?)?)?$/i
 
 /**
  * Custom remark plugin that marks potential file paths in inline code blocks

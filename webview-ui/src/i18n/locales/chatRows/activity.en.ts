@@ -83,6 +83,11 @@ export const activityEn = {
     "chatRows.subagent.runtime.model": "Model",
     "chatRows.subagent.runtime.api": "API",
     "chatRows.subagent.runtime.thinking": "Thinking",
+    // The deadline applied to the run, kept short because it sits beside the
+    // other runtime facts on one line.
+    "chatRows.subagent.runtime.timeoutMinutes": ({ minutes }: { minutes: string }) => `Timeout ${minutes}m`,
+    "chatRows.subagent.runtime.timeoutSeconds": ({ seconds }: { seconds: string }) => `Timeout ${seconds}s`,
+    "chatRows.subagent.runtime.timeoutAria": ({ duration }: { duration: string }) => `Applied subagent timeout: ${duration}`,
     "chatRows.subagent.runtime.thinkingEnabled": "enabled",
     "chatRows.subagent.runtime.thinkingDisabled": "disabled",
     "chatRows.subagent.runtime.value": ({ label, value }: { label: string; value: string }) => `${label}: ${value}`,
@@ -168,6 +173,7 @@ export const activityEn = {
     "chatRows.usage.heading": "Usage",
     "chatRows.usage.refresh": "Refresh Provider usage",
     "chatRows.usage.refreshFailed": "Provider usage could not be refreshed.",
+    "chatRows.usage.queryFailed": "Usage lookup failed",
     "chatRows.usage.resetFailed": "The Provider rate-limit reset could not be completed.",
     "chatRows.tips.doubleCheck":
         'Enable "Double-Check Completion" in settings to have Dline verify its work before finishing a task.',

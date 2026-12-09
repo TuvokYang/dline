@@ -1,7 +1,7 @@
 import type { ApiStreamToolCallsChunk } from "@core/api/transform/stream"
 import type { ToolUse } from "@core/assistant-message"
 import { JSONParser } from "@streamparser/json"
-import { McpHub } from "@/services/mcp/McpHub"
+import { resolveServerName } from "@/services/mcp/mcp-server-keys"
 import { CLINE_MCP_TOOL_IDENTIFIER } from "@/shared/mcp"
 import {
     ClineAssistantRedactedThinkingBlock,
@@ -218,7 +218,7 @@ class ToolUseHandler {
                     type: "tool_use",
                     name: DlineDefaultTool.MCP_USE,
                     params: {
-                        server_name: McpHub.getMcpServerByKey(key),
+                        server_name: resolveServerName(key),
                         tool_name: toolName,
                         arguments: JSON.stringify(input),
                     },

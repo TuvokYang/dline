@@ -217,6 +217,15 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
         return this.transientClineMessages.has(ts) || this.findDurableByTs(ts) !== undefined
     }
 
+    /** Total rows in the presentation sequence without materializing or sorting the full history. */
+    getMessageCount(): number {
+        let count = typeof this.uiMessage?.count === "number" ? this.uiMessage.count : (this.uiMessage?.getAll().length ?? 0)
+        for (const ts of this.transientClineMessages.keys()) {
+            if (this.findDurableByTs(ts) === undefined) count++
+        }
+        return count
+    }
+
     /** Look up one durable row by timestamp, falling back gracefully for partial test doubles. */
     private findDurableByTs(ts: number): UiMessage | undefined {
         if (!this.uiMessage) return undefined
@@ -249,6 +258,73 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
         // A purely transient row has no committed ordinal in messages.db; skip the SQLite lookup on streaming updates.
         if (this.transientClineMessages.has(ts) && this.findDurableByTs(ts) === undefined) return undefined
         return await this.uiMessage.sourceIndexOfTimestamp(ts)
+    }
+
+    /**
+     * The row that titles this task, read without materializing the history.
+     *
+     * A task's task row is admitted before any other row and keeps its timestamp
+     * for the life of the task, so the store's leading row answers the question
+     * in one read. Reading the title through `clineMessages` instead ordered,
+     * merged and copied the whole history per call, and every active task asks
+     * every other active task for its title on each request.
+     *
+     * The answer is the earliest task row of the presentation sequence, which is
+     * what the merged view resolves to: a transient overlay replaces the durable
+     * row sharing its timestamp and can therefore hide it.
+     */
+    getTaskTitleMessage(): UiMessage | undefined {
+        const leading = this.uiMessage?.getAt(0)
+        const earliestTransientTaskTs = this.earliestTransientTaskTs()
+        // An overlay stamped before the leading row is presented first, so it
+        // decides the title even though the store still leads with its own row.
+        if (earliestTransientTaskTs !== undefined && (leading === undefined || earliestTransientTaskTs < leading.ts)) {
+            return this.transientClineMessages.get(earliestTransientTaskTs)
+        }
+        if (leading !== undefined) {
+            const shown = this.transientClineMessages.get(leading.ts) ?? leading
+            if (shown.say === "task") return shown
+        }
+        return this.findEarliestTaskRow()
+    }
+
+    /**
+     * Earliest timestamp of a transient row that titles the task.
+     *
+     * The overlay holds the rows a chat is still showing (one to three), so this
+     * stays proportional to what is unsettled rather than to the history.
+     */
+    private earliestTransientTaskTs(): number | undefined {
+        let earliest: number | undefined
+        for (const [ts, message] of this.transientClineMessages) {
+            if (message.say !== "task") continue
+            if (earliest === undefined || ts < earliest) earliest = ts
+        }
+        return earliest
+    }
+
+    /**
+     * The earliest task row of a history whose leading row is not one.
+     *
+     * Walks the stored rows once without ordering or copying them, and skips a
+     * task row that a transient overlay of the same timestamp has replaced.
+     */
+    private findEarliestTaskRow(): UiMessage | undefined {
+        let earliestTs: number | undefined
+        let earliestRow: UiMessage | undefined
+        for (const message of this.uiMessage?.getAll() ?? []) {
+            if (message.say !== "task") continue
+            const overlay = this.transientClineMessages.get(message.ts)
+            if (overlay !== undefined && overlay.say !== "task") continue
+            if (earliestTs !== undefined && message.ts >= earliestTs) continue
+            earliestTs = message.ts
+            earliestRow = overlay ?? message
+        }
+        const transientTs = this.earliestTransientTaskTs()
+        if (transientTs !== undefined && (earliestTs === undefined || transientTs < earliestTs)) {
+            earliestRow = this.transientClineMessages.get(transientTs)
+        }
+        return earliestRow
     }
 
     /**

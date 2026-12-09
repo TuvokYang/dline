@@ -7,6 +7,7 @@ import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { AIhubmixProvider } from "./AihubmixProvider"
 import { AnthropicProvider } from "./AnthropicProvider"
+import { AntigravityProvider } from "./AntigravityProvider"
 import { AskSageProvider } from "./AskSageProvider"
 import { BasetenProvider } from "./BasetenProvider"
 import { BedrockProvider } from "./BedrockProvider"
@@ -233,6 +234,15 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, o
         case "opencode":
             return (
                 <OpenCodeProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+            )
+        case "antigravity":
+            return (
+                <AntigravityProvider
+                    isPopup={isPopup}
+                    onUpdate={onUpdate}
+                    profile={profile}
+                    showModelOptions={showModelOptions}
+                />
             )
         default:
             return <div className="text-xs text-description">{t("settings.ui.configureProvider")}</div>

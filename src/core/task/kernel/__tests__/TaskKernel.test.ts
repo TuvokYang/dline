@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { createInitialTaskState, hydrate, type TaskEvent, type TaskState, type TransitionResult, transition } from ".."
+import { activePrimary, canOpenNextRound } from "../turn/turn-progress"
 
 function accepted(result: TransitionResult): Extract<TransitionResult, { kind: "accepted" }> {
     expect(result.kind).toBe("accepted")
@@ -280,6 +281,112 @@ describe("task kernel", () => {
         expect(result.state.turn.blocks[0].phase).toBe("cancelled")
         expect(result.initialCommands).toHaveLength(1)
         expect(result.initialCommands[0]).toMatchObject({ type: "dialog.reveal", interactionId: "i-1" })
+    })
+
+    describe("restored dialog liveness", () => {
+        const failedResume = {
+            interactionId: "interrupted:task-1:12607",
+            turnId: "turn-1",
+            kind: "resume",
+            status: "failed" as const,
+            createdRevision: 12_607,
+            presentationRef: "resume:task-1:12607",
+            actionRules: [{ actionId: "resume", payloadPolicy: "draft" as const }],
+            failure: { stage: "prepare" as const, message: "prepare failed" },
+        }
+
+        it("rolls back a dialog whose prepare failed and offers the resume again", () => {
+            const snapshot: TaskState = {
+                ...createInitialTaskState("task-1"),
+                revision: 12_607,
+                flow: { phase: "paused" },
+                dialog: { primary: failedResume, approvalsByBlock: {} },
+            }
+
+            const result = hydrate({ taskId: "task-1", snapshot, journalTail: { seq: 0 }, openReason: "crash_recovery" })
+
+            expect(result.kind).toBe("ready")
+            if (result.kind !== "ready") return
+            expect(result.state.flow.phase).toBe("paused")
+            expect(result.state.dialog.primary).toMatchObject({ kind: "resume", status: "planned" })
+            expect(result.state.dialog.primary?.interactionId).not.toBe(failedResume.interactionId)
+            expect(result.initialCommands).toEqual([expect.objectContaining({ type: "dialog.prepare" })])
+            expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("dialog_interaction_discarded")
+        })
+
+        it("restores a prepare failure as interrupted instead of a provider-failure retry", () => {
+            const snapshot: TaskState = {
+                ...createInitialTaskState("task-1"),
+                revision: 41,
+                // `dialog.failed` leaves the flow in error; the turn itself never started.
+                flow: { phase: "error", error: "prepare failed" },
+                dialog: { primary: failedResume, approvalsByBlock: {} },
+            }
+
+            const result = hydrate({ taskId: "task-1", snapshot, journalTail: { seq: 0 }, openReason: "crash_recovery" })
+
+            expect(result.kind).toBe("ready")
+            if (result.kind !== "ready") return
+            expect(result.state.flow).toMatchObject({ phase: "paused" })
+            expect(result.state.flow.error).toBeUndefined()
+            expect(result.state.dialog.primary?.kind).toBe("resume")
+            expect(result.initialCommands).toEqual([expect.objectContaining({ type: "dialog.prepare" })])
+        })
+
+        it("keeps the error form when the dialog itself was not what failed", () => {
+            const snapshot: TaskState = {
+                ...createInitialTaskState("task-1"),
+                revision: 42,
+                flow: { phase: "error", error: "provider exploded" },
+                dialog: {
+                    primary: { ...failedResume, failure: { stage: "reveal", message: "reveal failed" } },
+                    approvalsByBlock: {},
+                },
+            }
+
+            const result = hydrate({ taskId: "task-1", snapshot, journalTail: { seq: 0 }, openReason: "crash_recovery" })
+
+            expect(result.kind).toBe("ready")
+            if (result.kind !== "ready") return
+            expect(result.form).toBe("error")
+            expect(result.state.dialog.primary).toMatchObject({ kind: "error_retry", status: "planned" })
+        })
+
+        it("leaves a consumed task inert even when its dialog had failed", () => {
+            const snapshot: TaskState = {
+                ...createInitialTaskState("task-1"),
+                revision: 43,
+                flow: { phase: "terminated", terminalReason: "consumed", consumedRef: "block-1" },
+                dialog: { primary: failedResume, approvalsByBlock: {} },
+            }
+
+            const result = hydrate({ taskId: "task-1", snapshot, journalTail: { seq: 0 }, openReason: "crash_recovery" })
+
+            expect(result.kind).toBe("ready")
+            if (result.kind !== "ready") return
+            expect(result.state.dialog.primary).toBeUndefined()
+            expect(result.initialCommands).toEqual([])
+            expect(result.diagnostics).toEqual([])
+        })
+
+        it("does not let a failed primary keep the next round closed", () => {
+            const state: TaskState = {
+                ...createInitialTaskState("task-1"),
+                dialog: { primary: failedResume, approvalsByBlock: {} },
+            }
+            expect(canOpenNextRound(state)).toBe(true)
+            expect(activePrimary(state)).toBeUndefined()
+
+            const awaiting: TaskState = {
+                ...state,
+                dialog: {
+                    primary: { ...failedResume, status: "awaiting", failure: undefined },
+                    approvalsByBlock: {},
+                },
+            }
+            expect(canOpenNextRound(awaiting)).toBe(false)
+            expect(activePrimary(awaiting)?.interactionId).toBe(failedResume.interactionId)
+        })
     })
 
     it("has a replay oracle that fails under an intentionally mutated transition", () => {

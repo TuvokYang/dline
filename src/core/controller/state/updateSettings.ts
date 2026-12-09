@@ -247,6 +247,13 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         if (request.terminalOutputLineLimit !== undefined) {
             controller.stateManager.setGlobalState("terminalOutputLineLimit", Number(request.terminalOutputLineLimit))
         }
+        if (request.streamIdleTimeoutSeconds !== undefined) {
+            const seconds = Number(request.streamIdleTimeoutSeconds)
+            if (!Number.isSafeInteger(seconds) || seconds <= 0) {
+                throw new Error("Stream idle timeout must be a positive whole number of seconds")
+            }
+            controller.stateManager.setGlobalState("streamIdleTimeoutSeconds", seconds)
+        }
 
         if (request.terminalCommandTimeoutSeconds !== undefined) {
             const timeoutSeconds = Number(request.terminalCommandTimeoutSeconds)
@@ -609,6 +616,10 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         const configureStartedAt = performance.now()
         if (!isUiLanguageOnly) await controller.configureGlobalComponents()
         const configureMs = Math.round(performance.now() - configureStartedAt)
+
+        if (didChangeProfile || request.mode !== undefined) {
+            controller.restartAccountUsagePolling?.()
+        }
 
         // A running Task holds a frozen prompt. Settings that the freshness
         // projection represents must re-evaluate it here, or the next request

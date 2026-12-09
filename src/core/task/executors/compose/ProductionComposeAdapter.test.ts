@@ -237,6 +237,7 @@ describe("ProductionComposeAdapter background results", () => {
         async function composeAfterCompaction(
             admittedText: string,
             attached: { readonly images?: string[]; readonly context?: string } = {},
+            readiness: { readonly kind: "ready"; readonly manualCompacted?: boolean } = { kind: "ready" },
         ) {
             const store = payloadStore()
             const journal = new InMemoryConversationJournal()
@@ -250,7 +251,7 @@ describe("ProductionComposeAdapter background results", () => {
                 }),
             )
             const state = stateWithEntry(entryRef)
-            const settleBeforeRound = vi.fn(async () => ({ kind: "ready" as const }))
+            const settleBeforeRound = vi.fn(async () => readiness)
             const adapter = new ProductionComposeAdapter({
                 payloads: store,
                 journal,
@@ -267,6 +268,15 @@ describe("ProductionComposeAdapter background results", () => {
             expect(composed.settleBeforeRound).toHaveBeenCalledOnce()
             expect(composed.result).toEqual({ withdrawn: { reason: LIFECYCLE_ROUND_SETTLED, carriedOut: true } })
             expect(composed.kinds).toEqual([])
+        })
+
+        // A manual `/compact` summarized the conversation so the task could go
+        // on. Settling the round there left the task waiting for a new prompt.
+        it("goes on from a manual compaction the barrier landed", async () => {
+            const composed = await composeAfterCompaction("", {}, { kind: "ready", manualCompacted: true })
+
+            expect("draftRef" in composed.result).toBe(true)
+            expect(composed.kinds).toEqual(["user_input"])
         })
 
         it("still sends an image the user attached beside the command", async () => {
@@ -437,7 +447,7 @@ describe("ProductionComposeAdapter frozen retained material", () => {
             payloads: store,
             journal,
             readState: () => state,
-            environment: { render: async () => "ENVIRONMENT" },
+            environment: { render: async () => ({ text: "ENVIRONMENT" }) },
         }
         const input = {
             admittedEntryIds: point === "tool_round" ? delivered.map((entry) => entry.entryId) : [],
@@ -592,13 +602,39 @@ describe("ProductionComposeAdapter frozen retained material", () => {
         expect(JSON.stringify(frozen).match(/sent by the user while work was in progress/g)).toHaveLength(1)
     })
 
-    it("retracts all retained material after request admission refuses the prepared draft", async () => {
+    it("acknowledges the environment after the round is prepared and reuses it on replay", async () => {
         const h = await fixture("tool_round")
+        const confirmed: string[] = []
+        let text = "FIRST_ENV"
         const adapter = new ProductionComposeAdapter({
             ...h.options,
+            environment: {
+                render: async () => {
+                    const rendered = text
+                    return { text: rendered, acknowledge: () => confirmed.push(rendered) }
+                },
+            },
+        })
+        const first = await adapter.compose(h.input)
+        expect(first).toHaveProperty("draftRef")
+        expect(confirmed).toEqual(["FIRST_ENV"])
+        text = "LATER_ENV"
+        expect(await adapter.compose(h.input)).toEqual(first)
+        expect(confirmed).toEqual(["FIRST_ENV"])
+        expect(JSON.stringify(await h.view.messages())).toContain("FIRST_ENV")
+        expect(JSON.stringify(await h.view.messages())).not.toContain("LATER_ENV")
+    })
+
+    it("retracts all retained material after request admission refuses the prepared draft", async () => {
+        const h = await fixture("tool_round")
+        const acknowledge = vi.fn()
+        const adapter = new ProductionComposeAdapter({
+            ...h.options,
+            environment: { render: async () => ({ text: "ENVIRONMENT", acknowledge }) },
             contextWindowGuard: { admit: async () => ({ kind: "failed" as const, reason: "context-full" }) },
         })
         expect(await adapter.compose(h.input)).toEqual({ failed: { kind: "failed", reason: "context-full" } })
+        expect(acknowledge).not.toHaveBeenCalled()
         expect(await adapter.rollbackRetainedQueue(h.input)).toBe("released")
         const entries = (await h.view.entries()).filter((entry) => entry.messages.length > 0)
         expect(entries.map((entry) => entry.kind)).toEqual(["tool_terminal_manifest"])
@@ -624,7 +660,7 @@ describe("ProductionComposeAdapter draft", () => {
             payloads: store,
             journal,
             readState: () => state,
-            environment: { render: async () => "ENVIRONMENT" },
+            environment: { render: async () => ({ text: "ENVIRONMENT" }) },
         })
 
         const result = await adapter.compose({ admittedEntryIds: ["entry-1"], signal: new AbortController().signal })

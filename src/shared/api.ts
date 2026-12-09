@@ -47,6 +47,7 @@ export type ApiProvider =
     | "nousResearch"
     | "wandb"
     | "opencode"
+    | "antigravity"
 
 export const DEFAULT_API_PROVIDER = "openrouter" as ApiProvider
 
@@ -84,6 +85,8 @@ export interface ApiConfiguration {
     onRetryAttempt?: (attempt: number, maxRetries: number, delay: number, error: any) => void
     /** Global request timeout (ms) */
     requestTimeoutMs?: number
+    /** How long a provider stream may stay silent before it is treated as stalled (seconds). */
+    streamIdleTimeoutSeconds?: number
     /** Whether parallel tool calling is enabled */
     enableParallelToolCalling?: boolean
     /** Report estimated streaming token activity for Task-local rate metrics. */

@@ -189,6 +189,10 @@ function parseSubagentRowData(message: UiMessage): SubagentRowData | null {
                 subagentName: parsed.subagentName ?? structuredItems?.[index]?.subagentName,
                 task: parsed.task ?? structuredItems?.[index]?.task,
                 context: parsed.context ?? parsed.content ?? structuredItems?.[index]?.context,
+                // The planner has already applied batch inheritance, so the item
+                // value is the deadline this run gets. The batch value is only
+                // the fallback for a payload written before items carried one.
+                timeoutSeconds: structuredItems?.[index]?.timeoutSeconds ?? parsed.timeoutSeconds,
                 status: rowStatus,
                 error: errorText,
                 // Carry the run identity when the payload has one so the activity
@@ -218,7 +222,13 @@ function parseSubagentRowData(message: UiMessage): SubagentRowData | null {
 
         return {
             status: parsed.status,
-            items: parsed.items,
+            // A status payload from before items carried their own deadline
+            // still has the batch value; applying it here keeps the older row
+            // readable without re-deriving one from the current settings.
+            items: parsed.items.map((item) => ({
+                ...item,
+                timeoutSeconds: item.timeoutSeconds ?? parsed.timeoutSeconds,
+            })),
         }
     } catch {
         return null
@@ -321,6 +331,9 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                 error: activity.error || entry.error,
                 startedAt: activity.createdAt,
                 finishedAt: activity.finishedAt,
+                // The activity records what the run was actually given; the
+                // payload copy is the pre-start placeholder of the same value.
+                timeoutSeconds: activity.timeoutSeconds ?? entry.timeoutSeconds,
                 background: activity.executionMode === "background",
                 backgroundHandoffAvailable: entry.backgroundHandoffAvailable === true && activity.executionMode === "foreground",
                 toolCalls: activity.metrics?.toolCalls ?? entry.toolCalls,
@@ -600,7 +613,11 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                                         toolCalls={toolCount}
                                         totalCost={entry.totalCost}
                                     />
-                                    <SubagentRuntimeConfig className="basis-full pl-8" runtime={entry.runtime} />
+                                    <SubagentRuntimeConfig
+                                        className="basis-full pl-8"
+                                        runtime={entry.runtime}
+                                        timeoutSeconds={entry.timeoutSeconds}
+                                    />
                                     {entry.retryUnavailableReason && (
                                         <div
                                             className="basis-full pl-8 text-[11px] text-warning whitespace-pre-wrap break-words"

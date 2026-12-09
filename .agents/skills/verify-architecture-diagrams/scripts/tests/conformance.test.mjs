@@ -119,6 +119,8 @@ test("collects repeatable artifact annotations and keeps invalid node, role and 
             "    %% artifact: Missing role=reader path=src/missing.ts expect=present",
             "    %% artifact: Service role=owner path=src/service.ts expect=present",
             "    %% artifact: Service role=reader path=src/service.ts expect=sometimes",
+            "    %% refined: Service",
+            "    %%+ value: true",
             "    Service[Service] -->|hands| Ready[Ready]",
         ],
         { file: "plan.md", firstLine: 1 },

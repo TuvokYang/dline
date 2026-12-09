@@ -210,64 +210,6 @@ describe("AnthropicHandler", () => {
     })
 
     describe("getModel", () => {
-        it("should merge provider overrides into registry model metadata", () => {
-            const handler = new AnthropicHandler({
-                profile: ApiProfile.create({
-                    provider: "anthropic",
-                    apiKey: "test-api-key",
-                    modelId: "claude-opus-4-7",
-                    anthropic: {
-                        capabilities: {
-                            maxTokens: 12_345,
-                            supportsPromptCache: false,
-                        },
-                        pricing: flatMeteredPricing(0.5, 1.5),
-                    },
-                }),
-                mode: "act",
-            })
-
-            const result = handler.getModel()
-
-            result.id.should.equal("claude-opus-4-7")
-            result.info.id.should.equal("claude-opus-4-7")
-            // Long context defaults to on, resolving to the 1M tier.
-            should(result.info.capabilities?.contextWindow).equal(1_000_000)
-            should(result.info.capabilities?.maxTokens).equal(12_345)
-            should(result.info.capabilities?.supportsPromptCache).equal(false)
-            should(result.info.pricing?.strategy?.flat?.prices?.inputPrice).equal(0.5)
-        })
-
-        it("should preserve a custom model id when profile modelInfo is missing", () => {
-            const customModelId = "custom-claude-compatible-model"
-            const handler = new AnthropicHandler({
-                profile: ApiProfile.create({
-                    provider: "anthropic",
-                    apiKey: "test-api-key",
-                    modelId: customModelId,
-                    anthropic: {
-                        customModelEnabled: true,
-                        capabilities: {
-                            maxTokens: 12_345,
-                            contextWindow: 67_890,
-                            supportsImages: false,
-                            supportsPromptCache: false,
-                            supportsReasoning: false,
-                        },
-                        pricing: flatMeteredPricing(0.5, 1.5),
-                    },
-                }),
-                mode: "act",
-            })
-
-            const result = handler.getModel()
-
-            result.id.should.equal(customModelId)
-            result.info.id.should.equal(customModelId)
-            should(result.info.capabilities?.maxTokens).equal(12_345)
-            should(result.info.capabilities?.supportsPromptCache).equal(false)
-        })
-
         it("only reports the known hosted web search tool as supported", () => {
             const handler = new AnthropicHandler({
                 profile: ApiProfile.create({ provider: "anthropic", modelId: "claude-sonnet-4-6" }),
@@ -961,58 +903,37 @@ describe("AnthropicHandler", () => {
             expect(requestBody?.output_config).to.deep.equal({ effort: "max" })
         })
 
-        it("should use provider overrides for registry model request max tokens", async () => {
+        it("uses Profile model overrides for normal requests and the request-scoped cap for compaction", async () => {
             const handler = new AnthropicHandler({
                 profile: ApiProfile.create({
                     provider: "anthropic",
                     apiKey: "test-api-key",
                     modelId: "claude-opus-4-7",
                     anthropic: {
-                        capabilities: {
-                            maxTokens: 12_345,
-                            supportsPromptCache: false,
-                        },
+                        capabilities: { maxTokens: 12_345, supportsPromptCache: false },
+                        pricing: flatMeteredPricing(0.5, 1.5),
                     },
                 }),
                 mode: "act",
             })
-            const standardCreate = vi.fn().mockResolvedValue(createAsyncIterable())
-
-            vi.spyOn(handler as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({
-                messages: {
-                    create: standardCreate,
-                },
-                beta: {
-                    messages: {
-                        _client: {},
-                        create: vi.fn().mockResolvedValue(createAsyncIterable()),
-                    },
-                },
+            const model = handler.getModel()
+            expect(model.id).to.equal("claude-opus-4-7")
+            expect(model.info.id).to.equal("claude-opus-4-7")
+            expect(model.info.capabilities).to.include({
+                contextWindow: 1_000_000,
+                maxTokens: 12_345,
+                supportsPromptCache: false,
             })
+            expect(model.info.pricing?.strategy?.flat?.prices?.inputPrice).to.equal(0.5)
 
-            for await (const _chunk of handler.createMessage("system prompt", [{ role: "user", content: "Hello" }])) {
-            }
-
-            const requestBody = standardCreate.mock.calls[0]?.[0] as { max_tokens?: unknown } | undefined
-            expect(requestBody?.max_tokens).to.equal(12_345)
-        })
-
-        it("uses the request-scoped compaction cap for Anthropic Messages", async () => {
-            const handler = new AnthropicHandler({
-                profile: ApiProfile.create({
-                    provider: "anthropic",
-                    apiKey: "test-api-key",
-                    modelId: "claude-opus-4-7",
-                    anthropic: { capabilities: { maxTokens: 12_345, supportsPromptCache: false } },
-                }),
-                mode: "act",
-            })
-            const standardCreate = vi.fn().mockResolvedValue(createAsyncIterable())
+            const standardCreate = vi.fn().mockImplementation(async () => createAsyncIterable())
             vi.spyOn(handler as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({
                 messages: { create: standardCreate },
                 beta: { messages: { _client: {}, create: vi.fn().mockResolvedValue(createAsyncIterable()) } },
             })
 
+            for await (const _chunk of handler.createMessage("system prompt", [{ role: "user", content: "Hello" }])) {
+            }
             const requestOptions: ApiRequestOptions = {
                 generation: { purpose: "compaction", maxOutputTokens: 30_000 },
             }
@@ -1024,11 +945,11 @@ describe("AnthropicHandler", () => {
             )) {
             }
 
-            const requestBody = standardCreate.mock.calls[0]?.[0] as { max_tokens?: unknown } | undefined
-            expect(requestBody?.max_tokens).to.equal(30_000)
+            const caps = standardCreate.mock.calls.map(([body]) => (body as { max_tokens?: unknown }).max_tokens)
+            expect(caps).to.deep.equal([12_345, 30_000])
         })
 
-        it("should send the custom model id in Anthropic requests", async () => {
+        it("preserves the custom model and its capabilities in metadata and Anthropic requests", async () => {
             const customModelId = "custom-claude-compatible-model"
             const handler = new AnthropicHandler({
                 profile: ApiProfile.create({
@@ -1066,6 +987,11 @@ describe("AnthropicHandler", () => {
 
             for await (const _chunk of handler.createMessage("system prompt", [{ role: "user", content: "Hello" }])) {
             }
+
+            const model = handler.getModel()
+            expect(model.id).to.equal(customModelId)
+            expect(model.info.id).to.equal(customModelId)
+            expect(model.info.capabilities).to.include({ maxTokens: 12_345, supportsPromptCache: false })
 
             const requestBody = standardCreate.mock.calls[0]?.[0] as { model?: unknown; max_tokens?: unknown } | undefined
             expect(requestBody?.model).to.equal(customModelId)

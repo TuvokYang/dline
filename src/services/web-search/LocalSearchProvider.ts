@@ -9,6 +9,15 @@ export interface LocalSearchProviderDescriptor {
     readonly supportsPrompt: boolean
 }
 
+type SearchDescriptors = { readonly [Id in LocalSearchEngineId]: LocalSearchProviderDescriptor & { readonly id: Id } }
+
+/** Shared metadata for prompt assembly and local executors. */
+export const localSearchDescriptors = {
+    duckduckgo: { id: "duckduckgo", label: "Browser / DuckDuckGo", execution: "dline", supportsPrompt: false },
+    bing: { id: "bing", label: "Browser / Bing", execution: "dline", supportsPrompt: false },
+    searxng: { id: "searxng", label: "SearXNG", execution: "dline", supportsPrompt: false },
+} as const satisfies SearchDescriptors
+
 export interface LocalSearchRequest {
     readonly query: string
     readonly prompt?: string

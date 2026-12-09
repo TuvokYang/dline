@@ -11,7 +11,7 @@ import { expect } from "@playwright/test"
  * the Windows clipboard and records what the paste event actually carries.
  *
  * Native OS and Explorer drags cannot be automated: VS Code only lets them into a Webview while Shift
- * is held. The synthetic drop cases live in functional/chat/chat-input-file-drop.test.ts.
+ * is held. The synthetic drop cases live in functional/chat/completion-browser-rendering.test.ts.
  *
  * Windows only. The test overwrites the system clipboard, so it is never part of a required gate.
  */

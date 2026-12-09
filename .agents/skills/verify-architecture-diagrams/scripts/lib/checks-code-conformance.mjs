@@ -298,7 +298,17 @@ export function findAuthorityConflicts(claims) {
 function diagramArtifacts(diagram) {
     const records = []
     for (const [nodeId, artifacts] of diagram.artifacts ?? []) {
-        for (const artifact of artifacts) records.push({ nodeId, artifact, diagram })
+        // A declared black box keeps endpoint, writer and wiring proof but stops
+        // being an implementation-dependency emitter. That is the only difference
+        // between refined=false and refined=true.
+        const refined = diagram.refined?.get(nodeId)
+        for (const artifact of artifacts) {
+            records.push({
+                nodeId,
+                artifact: refined?.value === false ? { ...artifact, inspection: "support" } : artifact,
+                diagram,
+            })
+        }
     }
     return records
 }
@@ -336,6 +346,7 @@ function treeSitterImport(edge) {
         project: "tree-sitter",
         specifier: edge.specifier,
         kind: "tree_sitter_import",
+        form: edge.form,
         classification: edge.classification,
         typeOnly: !runtime,
         bindings: edge.bindings ?? Object.freeze([]),
@@ -572,6 +583,76 @@ function actualEdgeFindings({
     return findings
 }
 
+function retiredFindings({ imports, subjects, declarations, repoRoot }) {
+    const findings = []
+    for (const declaration of declarations) {
+        const target = canonicalPath(declaration.path)
+        if (!target) continue
+        const scopes = (declaration.scopes ?? []).map(canonicalPath).filter(Boolean)
+        const emptyScope = scopes.find(
+            (scope) => !subjects.some((subject) => canonicalPath(subject.file).startsWith(`${scope}/`)),
+        )
+        if (scopes.length === 0 || emptyScope) {
+            findings.push(
+                finding(
+                    "blocking",
+                    "retired-scope-empty",
+                    `%% retired: ${declaration.id} needs a scope that contains an audit subject${emptyScope ? ` (${emptyScope} contains none)` : ""}`,
+                    { task: declaration.task },
+                ),
+            )
+        }
+        let inScope = 0
+        let outOfScope = 0
+        for (const edge of imports.flatMap(referenceParts)) {
+            const importer = canonicalPath(edge.importer)
+            const resolved = canonicalPath(edge.target?.path)
+            if (!resolved || !(resolved === target || resolved.startsWith(`${target}/`))) continue
+            if (declaration.symbol) {
+                const reaches = (edge.bindings ?? []).some((binding) =>
+                    (binding.provenance?.declarations ?? []).some(
+                        (entry) => canonicalPath(entry.path) === resolved && entry.symbol === declaration.symbol,
+                    ),
+                )
+                if (!reaches) continue
+            }
+            const scoped = scopes.some((scope) => importer === scope || importer.startsWith(`${scope}/`))
+            if (!scoped) {
+                outOfScope += 1
+                continue
+            }
+            inScope += 1
+            findings.push(
+                finding(
+                    declaration.expect === "absent" ? "blocking" : "warning",
+                    "retired-dependency",
+                    `${edge.importer} still imports retired ${declaration.path} (${declaration.id}) inside scope ${declaration.scopes.join(", ")}`,
+                    { task: declaration.task, file: edge.importer, line: edge.line },
+                ),
+            )
+        }
+        if (declaration.expect === "absent" && fs.existsSync(path.resolve(repoRoot, declaration.path))) {
+            findings.push(
+                finding(
+                    "blocking",
+                    "retired-path-present",
+                    `retired ${declaration.path} (${declaration.id}) still exists but expect=absent`,
+                    { task: declaration.task },
+                ),
+            )
+        }
+        findings.push(
+            finding(
+                "not-checked",
+                "retired-scope-summary",
+                `${declaration.id}: ${inScope} in-scope reference(s), ${outOfScope} out-of-scope reference(s) not counted`,
+                { task: declaration.task },
+            ),
+        )
+    }
+    return findings
+}
+
 function dedupe(findings) {
     const seen = new Set()
     return findings.filter((entry) => {
@@ -742,6 +823,46 @@ export async function checkCodeConformance(context) {
 
     const bound = bindDiagramSources(sourceRecords, codeSnapshot, presentArtifacts)
     findings.push(...bound.findings)
+
+    const retiredDeclarations = []
+    for (const parsed of context.spec.diagrams) {
+        if (parsed.problems.length > 0 || parsed.diagram.ignored) continue
+        for (const entry of parsed.diagram.retired ?? []) retiredDeclarations.push({ ...entry, task: null })
+    }
+    for (const { task } of taskEntries) {
+        for (const parsed of task.diagrams) {
+            if (parsed.problems.length > 0 || parsed.diagram.ignored) continue
+            for (const entry of parsed.diagram.retired ?? []) retiredDeclarations.push({ ...entry, task: task.id })
+        }
+    }
+    findings.push(
+        ...retiredFindings({
+            imports: bound.imports,
+            subjects: bound.subjects,
+            declarations: retiredDeclarations,
+            repoRoot: context.repoRoot,
+        }),
+    )
+
+    // The two counts together are the top-down design score: every declared
+    // boundary is either refined and audited, or explicitly still a black box.
+    let refinedBoundaries = 0
+    let blackBoxBoundaries = 0
+    for (const parsed of [...context.spec.diagrams, ...taskEntries.flatMap(({ task }) => task.diagrams)]) {
+        if (parsed.problems.length > 0 || parsed.diagram.ignored) continue
+        for (const entry of parsed.diagram.refined?.values() ?? []) {
+            if (entry.value) refinedBoundaries += 1
+            else blackBoxBoundaries += 1
+        }
+    }
+    findings.push(
+        finding(
+            "not-checked",
+            "refined-summary",
+            `${refinedBoundaries} refined boundar(ies), ${blackBoxBoundaries} declared black box(es)`,
+            {},
+        ),
+    )
     for (const diagnostic of codeSnapshot.diagnostics) {
         if ((diagnostic.path || diagnostic.file) && !artifactPaths.has(canonicalPath(diagnostic.path ?? diagnostic.file)))
             continue

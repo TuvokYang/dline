@@ -96,6 +96,9 @@ export function protoToAccountUsage(proto?: ProtoAccountUsage): AccountUsageData
         dailyCacheHitTokens: proto.dailyCacheHitTokens ?? undefined,
         dailyCacheMissTokens: proto.dailyCacheMissTokens ?? undefined,
         local: protoToLocalUsage(proto.local),
+        // A failed read is carried with the snapshot it did not replace.
+        lastError: proto.lastError || undefined,
+        lastAttemptAt: proto.lastAttemptAt || undefined,
     }
 }
 
@@ -194,5 +197,7 @@ export function accountUsageToProto(data?: AccountUsageData): ProtoAccountUsage 
         dailyCacheHitTokens: data.dailyCacheHitTokens,
         dailyCacheMissTokens: data.dailyCacheMissTokens,
         local: localUsageToProto(data.local),
+        lastError: data.lastError,
+        lastAttemptAt: data.lastAttemptAt,
     }
 }

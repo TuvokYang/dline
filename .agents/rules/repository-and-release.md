@@ -1,6 +1,6 @@
 # Repository, Branch, and Release Contract
 
-This rule owns repository identity, branch roles, authorization, compatibility and release acceptance constraints. It does not duplicate execution procedures. Use `dev-version-bump` for version preparation and a development pre-release, `release` for production promotion, `hotfix-release` for urgent-fix coordination, and `create-pull-request` for ordinary PR work. These operations have different goals and are not one combined workflow.
+This rule owns repository identity, branch roles, authorization, compatibility and release acceptance constraints. It does not duplicate execution procedures. Use `dev-version-bump` for development pre-release preparation on `dev` (and shared release-file writing rules), `release` for squashing `dev` onto `main` and finalizing production release files on `main`, `hotfix-release` for urgent-fix coordination, and `create-pull-request` for ordinary PR work. These operations have different goals and are not one combined workflow.
 
 Reusable guidance must reference this contract rather than hard-code repository owners, remote aliases, URLs or personal branches.
 
@@ -9,7 +9,7 @@ Reusable guidance must reference this contract rather than hard-code repository 
 Only these branch roles are stable:
 
 - `dev`: the integration branch. Local development and authorized commits may occur directly on `dev`; the full integration gate still applies before production promotion.
-- `main`: the production branch. Direct development is prohibited; it only receives a release candidate after `dev` has passed the complete release gate.
+- `main`: the production branch. Direct development is prohibited; it only receives a release candidate after `dev` has passed the complete release gate. The sole direct-commit exception is the post-release test-only fix in §8.
 - Independent development branches: `feature/*`, `bugfix/*`, `docs/*`, `refactor/*`, `chore/*`, or another task-specific non-shared branch. They are recommended for isolation and mandatory when creating an ordinary PR.
 
 A remote name is never a branch role. Names such as `origin`, `upstream`, or any custom alias are not trusted facts.
@@ -73,6 +73,21 @@ A user instruction may explicitly authorize several named operations; do not ask
 
 Never use unconditional `--force`. When history replacement is explicitly approved, refresh the remote SHA and bind an explicit `--force-with-lease` to that SHA.
 
+### Local verification precedes every push
+
+A shared branch is not a verification service. GitHub Actions reports whether a change works; it is never how a change is discovered to work. Verification is scoped to the change, not to the repository.
+
+- Reproduce a failure locally and state a concrete cause before editing the code that owns it.
+- Verify what the change touches: the tests of the fix plus the tests that cover behavior it can affect. A full-suite run is not a push requirement.
+- Code that already passed its relevant verification does not need to be tested again in order to push it. Re-run only what the new edits can invalidate.
+- After a reported failure or a red required check, run the fix's tests and the tests affected by it. Do not repeat untouched suites.
+- Never push a commit whose relevant tests fail locally, and never push an unverified change in order to read what CI says.
+- Never push successive speculative changes to a shared branch to narrow a guess. Diagnose with local reproduction, reading the code, or a throwaway branch that nobody else depends on.
+- Diagnostic instrumentation counts as a change: it needs the same scoped verification and a stated question it answers.
+- Disabling, skipping, or weakening a failing test to make a push green is prohibited. Report the failure instead.
+
+The only exception is a change whose own effect can only be observed on a hosted runner, and its push preview must say which local check is impossible and what the run is expected to prove.
+
 ## 4. Worktrees and independent branches
 
 - Every parallel worktree must use its own independent branch, never shared `dev` or `main`.
@@ -107,17 +122,24 @@ After changes enter `dev`, run and record the checks required by the actual blas
 - one final VSIX per registry publisher, each packaged before its own required E2E gate: one Linux work smoke, then each of four daily workflows on Linux, macOS and Windows against that exact artifact;
 - full functional E2E only in production release validation or explicit investigation, and no dev-tier E2E in required CI or release gates;
 - VSIX identity, content, and tested-artifact verification;
-- version, lockfile, bilingual changelog, bilingual What's New, and manifest consistency for a release candidate.
+- version, lockfile, bilingual changelog, bilingual What's New, and manifest consistency when preparing a tagged `dev-vX.Y.Z` pre-release on `dev` (production release version files are finalized on `main` after squashing `dev`, not pre-bumped on `dev`).
 
-Promotion may be proposed only when the release candidate's required checks pass, blockers are resolved, and the target commit is unambiguous. Passing tests on one feature branch is not equivalent to passing the integrated `dev` gate.
+Promotion may be proposed only when the integrated `dev` candidate's required checks pass, blockers are resolved, and the target commit is unambiguous. Passing tests on one feature branch is not equivalent to passing the integrated `dev` gate.
 
 ## 7. Promotion from dev to main
 
-`main` keeps one squash commit per release, not the `dev` history. The production commit is `release: X.Y.Z`; its tree must equal the exact verified `dev` candidate. The release commit must become an ancestor of `dev` through an `ours` back-merge that leaves `dev` content unchanged. That back-merge must land before another promotion; otherwise a later squash can reapply already-released changes.
+`main` keeps one squash commit per release, titled `release: X.Y.Z (dev <short-dev-sha>)` and never carrying the `dev` history. The header names the promoted candidate: never reuse one `release: X.Y.Z` header for a different tree, so failed or repeated attempts stay distinguishable in `git log`.
+
+Instead, promotion follows this exact order on `main`:
+
+1. Squash the verified `dev` commit onto `main` (`git merge --squash <verified-dev-sha>`).
+2. On `main` after the squash, finalize only the production release metadata files (`package.json`, `package-lock.json`, `CHANGELOG.md`, `docs/changelog/CHANGELOG_en.md`, `docs/changelog/history.zh-CN.md`, `docs/changelog/history.en.md`, `docs/whats-new/WHATS_NEW.md`, `docs/whats-new/WHATS_NEW_en.md`) for the target even-minor version `X.Y.Z`, strictly as the net delta against the preceding production release on `main` (`v<prev-X.Y.Z>`).
+3. Verify that every file outside that release-metadata set is byte-identical to `<verified-dev-sha>`, and validate the finalized release metadata (`npm run changelog:check`, `vite-whats-new.test.ts`, and `npm run check-types`) before committing the `release: X.Y.Z (dev <short-dev-sha>)` squash commit on `main`.
+4. Back-merge the `main` release commit into `dev` through an `ours` merge (`git merge -s ours`) so `main` becomes an ancestor of `dev` while leaving `dev`'s own rolling version and `Unreleased` changelog untouched. The merge must leave `CHANGELOG.md`, `docs/changelog/CHANGELOG_en.md`, and both `WHATS_NEW` files in `dev`'s rolling format (`## [Unreleased]` and the top `## Unreleased` section); never let the frozen `main` sections enter `dev`.
 
 History that reached `main` before this rule (fast-forward promotions up to `v0.9.4`) stays as it is. Never rewrite `main` to remove it.
 
-Use `release` for the fetch, candidate verification, push previews, separately authorized squash/back-merge/tag operations and publication observation. Its evidence must bind explicit remote-tracking `dev`/`main` SHAs, the verified tree and the tested artifact; bare local branch names are not remote facts.
+Use `release` for the fetch, candidate verification, post-squash release-file finalization on `main`, push previews, separately authorized squash/back-merge/tag operations and publication observation. Its evidence must bind explicit remote-tracking `dev`/`main` SHAs, the verified non-metadata tree equality, and the tested artifact; bare local branch names are not remote facts.
 
 Test ownership has separate entrances: `test.yml` owns dev checks, packaging and work E2E; `test-main.yml` owns all main and production-tag tests. Ordinary main pushes and main-targeted PRs run only shared `checks.yml`, without packaging or work/full functional E2E. On an exact production tag at current main head, Main Tests reuses the successful same-SHA main source run, builds both final publisher packages, then runs their work and full functional gates and records the tested hashes.
 
@@ -127,15 +149,19 @@ Never:
 
 - merge a feature or bugfix branch directly to `main`;
 - fast-forward or `--no-ff` merge `dev` into `main`;
+- bump a production release version or freeze production changelog/What's New on `dev` before squashing onto `main`;
 - modify or push `main` before the integrated `dev` gate passes;
-- push a squash commit whose tree differs from the verified `dev` candidate;
+- push a `main` release squash commit whose non-release-metadata files differ from the verified `dev` candidate;
 - start a new promotion while the previous release's back-merge into `dev` is missing;
+- create, replace, or move a production tag while the remote `main` head is not an ancestor of the remote `dev` head;
 - create a production tag from a commit outside `main` history;
 - treat a release commit, main push, tag push, and external publication as one authorization.
 
+Apart from finalizing the release metadata inside the `release: X.Y.Z` squash commit after squashing `dev`, the post-release test-only fix in §8 is the only permitted direct commit on `main`. It does not change the already published release commit, its tag, or the artifacts built from them.
+
 ## 8. Hotfixes
 
-Hotfixes keep the same branch and acceptance contracts: the fix enters `dev` directly or through an independent bugfix PR, and production promotion still satisfies §6–§7. Use `hotfix-release` for the incident-specific checks; it delegates version files to `dev-version-bump` and production promotion to `release` rather than repeating those procedures.
+Hotfixes keep the same branch and acceptance contracts: the fix enters `dev` directly or through an independent bugfix PR, and production promotion still satisfies §6–§7. Use `hotfix-release` for the incident-specific checks; it delegates post-squash production patch version files and promotion to `release` rather than pre-bumping production versions on `dev`. A test-authoring defect is not a hotfix and is not routed through `dev`; classify it with the post-release triage below.
 
 Do not build a production side branch from an old release tag when that commit would not belong to `main` history.
 
@@ -147,6 +173,21 @@ If `dev` contains features that cannot ship with the hotfix, the default process
 - tag, verification, back-merge, and recovery order.
 
 Until that strategy is approved, the hotfix workflow must stop instead of inventing an old-tag cherry-pick path.
+
+### Insiders is published once per `dev` head
+
+An Insiders build belongs to one `dev` head. Once that head's Tests run succeeded and its Insiders build was published, do not re-push, re-run that run, re-tag or otherwise repeat the publication: the rolling artifact gains nothing a user can act on, and a repeated run publishes a duplicate. Continue from the existing run and artifact. A new Insiders build requires a new `dev` commit that changes content.
+
+### Post-release failure triage
+
+After a production release is published, classify the failure before choosing a branch.
+
+- Test authoring defect — a wrong expectation, fixture, mock, selector, timing assumption or harness detail, with no product behaviour, lifecycle, persistence, protocol or packaging change. Fix it directly on the production line: commit on `main` as an ordinary follow-up (`test:` or `fix(test):`) once the failure is reproduced locally and the changed test passes. Do not route it through `dev` or Insiders, do not bump the version, do not rewrite or move the release commit, and do not move the release tag.
+- Product defect — a real behaviour, lifecycle, persistence, protocol or packaging bug. It keeps the normal path: fix on `dev`, let the `dev` gate and the Insiders build carry it, then promote it to `main` under §7 as a new patch release. A regression test may accompany the fix, but the fix itself is never committed straight to `main`.
+
+A test-only fix committed on `main` must reach `dev` as an ordinary merge so the next promotion keeps it; the `-s ours` back-merge in §7 applies to the release commit, and using it here would drop the fix.
+
+The test-only exception never covers shipping product code, relaxing an assertion until it passes, or skipping a failing gate. If the nature of a failure is unclear, treat it as a product defect until evidence shows the product code is unaffected.
 
 ## 9. Tag semantics
 
@@ -180,11 +221,13 @@ Release-content invariants:
 - Use Fixed only for a defect present in the release baseline. Omit reverted experiments, intermediate implementations, and changes with no net difference from that release; commit history is evidence, not a changelog outline.
 - Rollout-gated (gray-release) features and their changes must not appear in either language of the changelog or What's New. Add them only when the rollout restriction is removed and they ship as regular released features.
 - Candidate and historical version sections are non-empty in both languages. Pre-release snapshots follow the applicable pre-release delta range; a production section covers the final net changes since the preceding verified production release, including the pre-release work. Do not copy only the last delta or mechanically concatenate history. Archiving and preparing a version neither prove publication nor assign a release date.
-- Version preparation replaces one section, not a stack of them. If current already holds an older exact version, append and confirm it in both history files first, then replace it with a genuinely curated target-version section. When preparing from cumulative `Unreleased`, verify the baseline and the final net change, then rename that section to the exact candidate. Never pass the old version off as the new one, and never leave `Unreleased` beside a frozen candidate. Then synchronize package, lockfile and both top What's New sections to the target and run `npm run changelog:check`; there is no generated index to refresh. What's New remains independently selected, with the same bilingual version, scope and item count and the parser's supported syntax; do not generate placeholders or concatenate changelog entries.
+- Production release metadata (`package.json`, `package-lock.json`, frozen bilingual `CHANGELOG` `## [X.Y.Z]`, and bilingual `WHATS_NEW` `## X.Y.Z`) is finalized only on `main` after `git merge --squash <verified-dev-sha>`, strictly relative to the preceding production release on `main`. Do not freeze a production version on `dev`; `dev` keeps `## [Unreleased]` (or odd-minor `dev-vX.Y.Z` pre-releases) so `dev` never conflicts with production release metadata.
+- Version preparation replaces one section, not a stack of them. If current already holds an older exact released version not yet archived in history, append and confirm it in both history files first, then replace it with a genuinely curated target-version section. When preparing from cumulative `Unreleased`, verify the preceding release baseline and the final net change, then replace that section with the exact target `## [X.Y.Z]`. Never pass the old version off as the new one, and never leave `Unreleased` beside a frozen version. Then synchronize package, lockfile and both top What's New sections to the target and run `npm run changelog:check`; there is no generated index to refresh. What's New remains independently selected, with the same bilingual version, scope and item count and the parser's supported syntax; do not generate placeholders or concatenate changelog entries.
+- A candidate section is the net delta against the preceding released version, never a copy of it. Version `X.Y.Z` lists only behaviour that differs from the previous release's shipped build; a section that repeats the preceding version's entries, keeps its body unchanged, or describes something that release already shipped is a release-blocking defect. Verify every entry against the preceding production tag: `git log <tag>..HEAD`, the owning code at both refs, and the behaviour that actually shipped. An entry with no difference in that range is removed, not reworded. The same rule governs the top What's New section, which additionally stays a curated subset of its own version's changelog.
 - Version preparation spans multiple files, not one atomic transaction. A partial update must preserve the complete history, report inconsistency and block packaging; do not fall back to old notes or claim that `finally` recovers a power interruption.
 - Insiders is rolling: an untagged integration does not create a permanent version section or bump package/What's New for each commit.
 
-Use `dev-version-bump` for base selection, explicit append before current replacement, cumulative notes, What's New writing and consistency checks. Keep the detailed procedure out of this rule and out of the production promotion steps.
+Use `dev-version-bump` for development pre-release preparation on `dev` and for the shared release-file writing and consistency rules that `release` applies on `main` after squashing `dev`.
 
 Version policy:
 
@@ -192,7 +235,7 @@ Version policy:
 - Production releases use an even minor (`0.10.0`, `0.10.1`, `0.12.0`). Pre-releases use an odd minor (`0.11.0`, `0.11.1`, `0.13.0`). A pre-release never reuses a number a production release needs.
 - Insiders follows the pre-release line: its major and minor are the package version's when the minor is odd, and the next odd minor when the package minor is even, with the patch replaced by a timestamp. Every Insiders build therefore sorts above the production release it follows.
 - Production preparation targets the next even minor, or the next patch of the current even minor for a fix release; a new pre-release line targets the next odd minor. The minor never decreases.
-- Every version bump includes a standalone top `## X.Y.Z` What's New section in both editions. `webview-ui/src/__tests__/vite-whats-new.test.ts` checks it against the package version and bilingual item count; a package-only bump does not satisfy the release contract.
+- Every version bump includes a standalone top `## X.Y.Z` What's New section in both editions. `webview-ui/src/__tests__/vite-whats-new.test.ts` checks it against the package version and bilingual item count; a package-only bump does not satisfy the release contract. Its top section states that version's own delta against the preceding release, never the preceding release's highlights.
 - `scripts/release-version-policy.mjs` is the single source of these rules. `scripts/package-vsix.mjs` rejects a `vX.Y.Z` tag with an odd minor and a `dev-vX.Y.Z` tag with an even minor before packaging.
 - Versions released before this rule, up to `0.9.4`, keep their numbers; `0.10.0` is the first release under it.
 
@@ -201,7 +244,7 @@ Packaging rules:
 - A tagged channel is a release candidate, so the tag version, `package.json`, and the single current section in both languages must already agree before packaging starts. Missing or empty exact-version current content in either language fails; history is not a fallback body. Normal packaging, CI and E2E packaging read that one read-only current body and report the effective `package.json` version; `--version current` reads the same section, while release queries keep requiring the exact `X.Y.Z` without falling back to `current` or history and a formal release tag still demands an accurate version heading. Normal packaging does not scan all history. `npm run changelog:check` is the explicit read-only maintenance check for current/manifest, bilingual versions and history consistency; neither check nor build may hide an archive write. Validate What's New separately as part of the prepared-state gate.
 - The untagged insiders channel is a rolling build and skips the versioned changelog gate, because it does not represent a documented release; its draft may still render the current `Unreleased` section.
 - An explicit `--channel insiders` (the dev push Tests run) ignores release tags at `HEAD`. A `dev-vX.Y.Z` tag must name the dev head, so the same commit is packaged both as the tagged pre-release and as a timestamped Insiders build; rejecting tagged commits would fail every pre-release's dev Tests run.
-- Reject rather than guess: `main` without a tag is the unfinished middle of a promotion, a `vX.Y.Z` tag outside `main` or a `dev-vX.Y.Z` tag outside `dev` means the tag was created on the wrong branch, and any other branch has no channel.
+- Reject rather than guess: `main` without a tag is the unfinished middle of a promotion, a `vX.Y.Z` tag outside `main` or a `dev-vX.Y.Z` tag outside `dev` means the tag was created on the wrong branch, and any other branch has no channel. A `main` head that only adds post-release test fixes (§8) has no tag and is not packaged; it is not an unfinished promotion.
 - Tag formats must be matched exactly (`^v\d+\.\d+\.\d+$` and `^dev-v\d+\.\d+\.\d+$`). An exact-match tag lookup without format validation makes a development tag package a production identity.
 - `package.json` and `README.md` are mutated during packaging and must be restored even when the run aborts.
 
@@ -240,6 +283,6 @@ After changing a Git workflow or skill, verify at least:
 8. rejection of an ordinary PR from `dev`;
 9. rejection of ordinary development or PR creation from `main`;
 10. rejection of promotion when the `dev` gate fails;
-11. authorized squash promotion after the complete `dev` gate passes, with a tree-equality check against the verified `dev` SHA and the `ours` back-merge into `dev`;
+11. authorized squash promotion after the complete `dev` gate passes, followed by finalizing production version, bilingual changelog, and bilingual What's New on `main` relative to the preceding production release, verifying non-release-metadata tree equality against the verified `dev` SHA, and completing the `ours` back-merge into `dev`;
 12. `dev-vX.Y.Z` development release tags only from exact `dev` head, with GitHub pre-release and enabled registry publication blocked until full Vitest and each registry publisher's final VSIX passes one Linux work smoke and all four daily workflows on all three platforms;
 13. production tag creation only from the final verified `main` commit.

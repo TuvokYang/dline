@@ -226,8 +226,12 @@ export class E2ETestHelper {
         }
 
         // Use a longer timeout (60s) for the sidebar: Windows and macOS CI runners can be slow.
+        let sidebar: Frame | null = null
         try {
-            await E2ETestHelper.waitUntil(async () => (await findSidebarFrame()) !== null, 60_000)
+            await E2ETestHelper.waitUntil(async () => {
+                sidebar = await findSidebarFrame()
+                return sidebar !== null
+            }, 60_000)
         } catch (error) {
             const observedFrames: Array<{ title?: string; url: string; rootCount?: number; error?: string }> = []
             for (const frame of page.frames()) {
@@ -267,7 +271,15 @@ export class E2ETestHelper {
             page.off("console", onConsole)
             page.off("pageerror", onPageError)
         }
-        return (await findSidebarFrame()) || page.mainFrame()
+        // Never fall back to the page's main frame: a workbench reload can detach the webview after
+        // the wait above succeeded, and the main frame can never hold the Dline sign-in UI. Returning
+        // it would surface as "sign-in UI unavailable" far away from the real cause.
+        if (!sidebar) {
+            throw new Error(
+                `Dline sidebar frame disappeared after it became available; observed=${JSON.stringify({ consoleErrors, pageErrors })}`,
+            )
+        }
+        return sidebar
     }
 
     public static async rmForRetries(path: PathLike, options?: RmOptions): Promise<void> {
@@ -297,28 +309,40 @@ export class E2ETestHelper {
         const onPageError = (error: Error) => pageErrors.push(error.stack ?? error.message)
         page.on("console", onConsole)
         page.on("pageerror", onPageError)
-        const bringYourOwnKey = webview.getByText("Bring my own API key")
-        const chatInput = webview.getByTestId("chat-input")
+        // A restarted window reloads the workbench webview after the caller resolved the sidebar
+        // frame, which detaches the handle it passed in. Re-resolve that frame while waiting so the
+        // assertion runs against the live sidebar instead of a detached one, and keep the wait tied
+        // to the observable sign-in or chat view rather than a fixed delay.
+        let sidebar = webview
         try {
-            await expect(bringYourOwnKey.or(chatInput)).toBeVisible()
+            await expect(async () => {
+                if (sidebar.isDetached() || sidebar.page().isClosed()) {
+                    sidebar = await this.getSidebar(page)
+                }
+                await expect(sidebar.getByText("Bring my own API key").or(sidebar.getByTestId("chat-input"))).toBeVisible({
+                    timeout: 30_000,
+                })
+            }).toPass({ timeout: 180_000 })
 
+            const bringYourOwnKey = sidebar.getByText("Bring my own API key")
+            const chatInput = sidebar.getByTestId("chat-input")
             if (await bringYourOwnKey.isVisible()) {
                 await bringYourOwnKey.click()
-                await webview.getByRole("button", { name: "Continue" }).click()
-                await webview.getByRole("button", { name: "Add API" }).click()
+                await sidebar.getByRole("button", { name: "Continue" }).click()
+                await sidebar.getByRole("button", { name: "Add API" }).click()
 
-                const providerSelector = webview.getByRole("combobox").first()
+                const providerSelector = sidebar.getByRole("combobox").first()
                 await providerSelector.selectOption("openrouter")
-                await webview.getByRole("textbox", { name: "OpenRouter API Key" }).fill("test-api-key")
-                await webview.getByRole("button", { name: "Continue" }).click()
+                await sidebar.getByRole("textbox", { name: "OpenRouter API Key" }).fill("test-api-key")
+                await sidebar.getByRole("button", { name: "Continue" }).click()
             }
 
             await expect(chatInput).toBeVisible()
 
             // Dismiss "What's New" version announcement if present
-            await E2ETestHelper.dismissWhatsNewModal(webview)
+            await E2ETestHelper.dismissWhatsNewModal(sidebar)
         } catch (error) {
-            const rootHtml = await webview
+            const rootHtml = await sidebar
                 .locator("#root")
                 .innerHTML()
                 .catch(() => "<root unavailable>")
@@ -333,7 +357,8 @@ export class E2ETestHelper {
     }
 
     public static async openClineSidebar(page: Page): Promise<void> {
-        const dlineTab = page.getByRole("tab", { name: /Dline/ })
+        const activityBar = page.locator('[id="workbench.parts.activitybar"]')
+        const dlineTab = activityBar.getByRole("tab", { name: /Dline/ })
         await expect(dlineTab).toBeVisible({ timeout: 60_000 })
         for (let attempt = 1; attempt <= 3; attempt++) {
             if ((await dlineTab.getAttribute("aria-expanded")) === "true") {

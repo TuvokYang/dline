@@ -1,4 +1,5 @@
 import { UrlContentFetcher } from "@/services/browser/UrlContentFetcher"
+import { browserFetchDescriptor } from "./browser-fetch-descriptor"
 
 export interface UrlContentFetcherPort {
     launchBrowser(signal?: AbortSignal): Promise<void>
@@ -16,11 +17,7 @@ export interface LocalWebFetchRequest {
 export interface LocalWebFetchResponse {
     readonly url: string
     readonly content: string
-    readonly source: {
-        readonly id: "browser"
-        readonly label: "Browser Web Fetch"
-        readonly execution: "dline"
-    }
+    readonly source: typeof browserFetchDescriptor.source
 }
 
 export interface LocalWebFetchProvider {
@@ -81,8 +78,7 @@ function createCancellationScope(externalSignal: AbortSignal | undefined, timeou
 
 /** Fetch and clean one webpage with an isolated browser lifecycle. */
 export class BrowserWebFetchProvider implements LocalWebFetchProvider {
-    static readonly supportsPrompt = false
-    readonly supportsPrompt = BrowserWebFetchProvider.supportsPrompt
+    readonly supportsPrompt = browserFetchDescriptor.supportsPrompt
 
     constructor(private readonly createFetcher: () => UrlContentFetcherPort = () => new UrlContentFetcher()) {}
 
@@ -104,11 +100,7 @@ export class BrowserWebFetchProvider implements LocalWebFetchProvider {
                     return {
                         url: request.url,
                         content,
-                        source: {
-                            id: "browser",
-                            label: "Browser Web Fetch",
-                            execution: "dline",
-                        },
+                        source: { ...browserFetchDescriptor.source },
                     }
                 })(),
                 cancellation.signal,

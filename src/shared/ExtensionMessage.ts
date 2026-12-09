@@ -134,6 +134,8 @@ export interface ExtensionState {
     terminalOutputLineLimit: number
     terminalCommandTimeoutSeconds: number
     terminalCommandHandoffSeconds: number
+    /** How long a provider stream may stay silent before it is treated as stalled (seconds). */
+    streamIdleTimeoutSeconds?: number
     maxConsecutiveMistakes: number
     defaultTerminalProfile?: string
     vscodeTerminalExecutionMode: string
@@ -286,6 +288,15 @@ export interface AccountUsageData {
      * record, and a surface must be able to show one while the other is unavailable.
      */
     local?: AccountUsageLocalData
+    /**
+     * Why the latest read failed, when it did.
+     *
+     * A failed read says nothing about the account, so the snapshot above keeps
+     * standing and a surface reports the failure beside it instead of hiding it.
+     */
+    lastError?: string
+    /** ISO timestamp of the failed attempt, so the failure can be placed in time. */
+    lastAttemptAt?: string
 }
 
 /**
@@ -987,6 +998,8 @@ export interface UiAskUseSubagents {
         /** Profile bound to this item, when one was resolved. */
         profileName?: string
         jobId?: string
+        /** Deadline seconds resolved for this item, after inheriting the batch option. */
+        timeoutSeconds?: number
     }>
     /**
      * Requested items that failed planning and will not run.
@@ -1095,6 +1108,13 @@ export interface UiSubagentUsageInfo {
     currency?: string
 }
 
-export type UiApiReqCancelReason = "streaming_failed" | "user_cancelled" | "retries_exhausted"
+/**
+ * Why a recorded request row did not settle as an ordinary answer.
+ *
+ * `generation_loop` is the runtime stopping a reply that kept repeating itself.
+ * It is recorded separately from `user_cancelled` because the user did not stop
+ * it, and the reason is what keeps an automatic stop from reading as a failure.
+ */
+export type UiApiReqCancelReason = "streaming_failed" | "user_cancelled" | "retries_exhausted" | "generation_loop"
 
 export const COMPLETION_RESULT_CHANGES_FLAG = "HAS_CHANGES"

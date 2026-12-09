@@ -275,6 +275,13 @@ export class ProviderJournalMessageMaterializer {
                 const content = [...(payload as ProviderInterruptedEnvelope).content]
                 return content.length === 0 ? undefined : { role: "assistant", content, ts: Date.now() }
             }
+            case "provider_generation_loop": {
+                // Only what already happened is replayed: hosted calls the provider
+                // ran and the reasoning it signed. The repeated prose added nothing,
+                // so replaying it would invite the same reply again.
+                const content = [...((payload as { readonly content?: readonly ClineContent[] }).content ?? [])]
+                return content.length === 0 ? undefined : { role: "assistant", content, ts: Date.now() }
+            }
             case "tool_result": {
                 const result = payload as ToolResultEnvelope
                 const content = replayDurableToolResult(result.content)

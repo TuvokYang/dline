@@ -145,6 +145,8 @@ export const en = {
     "settings.ui.api.imageLoading": "Loading image profiles…",
     "settings.ui.api.imageLoadError": "Failed to load image profiles.",
     "settings.ui.about.reporting": "Error and usage reporting",
+    "settings.ui.about.reportingHelp":
+        "Enabling usage and error reporting helps measure provider and model performance, fix bugs in Dline, and improve overall performance. Both options must be enabled to receive experimental features.",
     "settings.ui.about.usageHelp": "Aggregate request, token, cache, cost, and model statistics.",
     "settings.ui.about.usage": "Allow usage reporting",
     "settings.ui.about.errorHelp": "Allowlisted failure and runtime-health events.",

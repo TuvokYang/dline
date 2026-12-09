@@ -262,15 +262,21 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
         // Static callbacks that don't change
         const handleToggle = useCallback(() => setIsExpanded((prev) => !prev), [])
 
+        // One entry point for every affordance that opens the checklist file, so the
+        // empty placeholder and the expanded content cannot drift apart.
+        const openFocusChainFile = useCallback(() => {
+            if (currentTaskItemId) {
+                FileServiceClient.openFocusChainFile(StringRequest.create({ value: currentTaskItemId }))
+            }
+        }, [currentTaskItemId])
+
         const handleEditClick = useCallback(
             (e: React.MouseEvent) => {
                 e.preventDefault()
                 e.stopPropagation()
-                if (currentTaskItemId) {
-                    FileServiceClient.openFocusChainFile(StringRequest.create({ value: currentTaskItemId }))
-                }
+                openFocusChainFile()
             },
-            [currentTaskItemId],
+            [openFocusChainFile],
         )
 
         // Extract # Title for tooltip display
@@ -285,10 +291,31 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                 return null
             }
 
+            // The empty checklist is still the task's checklist file: an empty list is
+            // a real state the user may want to open and edit, not decoration. With no
+            // task to address there is nothing to open, so it stays inert text.
+            const canOpen = currentTaskItemId !== undefined && currentTaskItemId !== null
+            const openHandler = canOpen
+                ? {
+                      role: "button",
+                      tabIndex: 0,
+                      onClick: handleEditClick,
+                      onKeyDown: (e: React.KeyboardEvent) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              openFocusChainFile()
+                          }
+                      },
+                  }
+                : { "aria-hidden": true as const }
+
             return (
                 <div
-                    aria-hidden={true}
-                    className="relative rounded-sm bg-toolbar-hover/65 flex items-center gap-2 select-none overflow-hidden opacity-80 px-2.5 py-2">
+                    {...openHandler}
+                    className={`relative rounded-sm bg-toolbar-hover/65 flex items-center gap-2 select-none overflow-hidden opacity-80 px-2.5 py-2${
+                        canOpen ? " cursor-pointer hover:opacity-100 hover:bg-toolbar-hover" : ""
+                    }`}>
                     <span className="rounded-lg px-2 py-0.25 inline-block shrink-0 bg-badge-foreground/20 text-foreground text-sm">
                         0/0
                     </span>

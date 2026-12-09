@@ -16,6 +16,7 @@ import { ApiHandler, type ApiHandlerContext, type ApiRequestOptions } from "../A
 import { anthropicMessagesDocumentLimits } from "../document-input-limits"
 import { withRetry } from "../retry"
 import { type ApiStream } from "../transform/stream"
+import { blockingUsageQuota, type UsageLimitExhaustion, usageLimitFromQuota } from "../usage-limit"
 import { streamAnthropicMessagesEndpoint } from "../utils/anthropic-messages-endpoint"
 import { createAnthropicClient } from "./anthropic/client-factory"
 import { buildClaudeCodeIdentity, type ClaudeCodeIdentity } from "./anthropic/identity"
@@ -184,6 +185,28 @@ export class ClaudeCodeHandler extends ApiHandler {
         const accessToken = await this.resolveAccessToken()
         const clientVersion = (await getClaudeCodeClientVersionResolver().resolve()).version
         return toAccountUsage(await this.usageClient.fetchUsage(accessToken, clientVersion))
+    }
+
+    /**
+     * Report an exhausted Claude Code subscription window.
+     *
+     * The subscription reports 5-hour and weekly windows; only one the usage
+     * reading shows as used up counts, so an ordinary throttle keeps its own
+     * retry behavior.
+     */
+    override async recognizeUsageLimit(error: unknown): Promise<UsageLimitExhaustion | undefined> {
+        const status = (error as { status?: unknown } | undefined)?.status
+        const type = (error as { error?: { type?: unknown } } | undefined)?.error?.type
+        if (status !== 429 && type !== "rate_limit_error") return undefined
+        let usage: AccountUsageData | undefined
+        try {
+            usage = await this.getAccountUsage()
+        } catch {
+            return undefined
+        }
+        const exhausted = blockingUsageQuota(usage, Date.now())
+        const message = error instanceof Error ? error.message : String(error)
+        return exhausted ? usageLimitFromQuota(exhausted, message) : undefined
     }
 
     /**

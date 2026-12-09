@@ -1,0 +1,55 @@
+---
+title: Antigravity (ACP)
+description: Connect Dline to Google Antigravity CLI over ACP with zero-token-custody login and Mode A or Mode B execution.
+---
+
+import { Steps } from "@astrojs/starlight/components"
+
+Antigravity integrates the local Antigravity CLI (`agy acp`) with Dline using the Agent Client Protocol (ACP). It is an independent provider from Google Gemini (`GEMINI_API_KEY`) and GCP Vertex AI.
+
+## Prerequisites
+
+- Install Antigravity CLI (`agy`) version `1.5.5` or newer. Older CLI releases had a `session/request_permission` deduplication issue that can stall ACP turns.
+- Dline automatically searches `PATH`, `~/.gemini/bin`, `%LOCALAPPDATA%\agy\bin` (Windows) / `~/.local/bin` (macOS/Linux), and common Antigravity desktop client install locations. If `agy` is installed elsewhere, configure **Custom agy binary path** in the Antigravity profile settings.
+
+## Authentication (zero token custody)
+
+Dline never implements Google OAuth directly and never reads or stores Antigravity OAuth tokens. Authentication stays inside `agy` and your OS keyring.
+
+<Steps>
+
+1. Open **Settings** in Dline and create or select a profile with **Provider** set to **Antigravity**.
+
+2. Wait for the status bar to probe your local `agy` binary and version.
+
+3. Click **Sign in**:
+   - On local desktop sessions that advertise agent authentication, Dline triggers `authenticate` over ACP.
+   - Over Remote SSH or when terminal authentication is advertised, Dline opens an integrated terminal running `agy acp --login`. Complete sign-in there and close the terminal or click **Refresh status**.
+
+</Steps>
+
+On headless Linux systems without an unlocked D-Bus/Secret Service keyring, unlock your system keyring or run `agy acp --login` interactively in the environment where the session runs.
+
+## Execution modes
+
+Antigravity supports two explicit execution modes per profile:
+
+| Mode | Allowed scopes | Tool execution owner | Permission behavior |
+| --- | --- | --- | --- |
+| **Mode A: Standard Provider** | Plan, Act, Subagents | Dline XML tools | Runs in an isolated workspace with `--include-default-customizations=false` and Dline's zero-tool `dline-provider` agent (unless `--agent` is overridden), disables ACP `fs`/`terminal` capabilities, and rejects any `session/request_permission` request (`reject_once`). |
+| **Mode B: Delegated Subagent** | Subagents only | Antigravity CLI | ACP `session/request_permission` requests are bridged through Dline Auto-Approval settings, `.agentignore`, and command permission rules. |
+
+When **Mode B: Delegated Subagent** is selected:
+
+- Profile usage is locked to `subagents`. Assigning it to Plan or Act is blocked in both the settings UI and runtime guards.
+- Auto-approved scopes reply with `allow_once` (never `allow_always`) so every future action continues to follow live Dline policy.
+- Manual-approval scopes prompt the user only during a single foreground subagent run; background subagents and parallel batches fail closed (`reject_once`).
+- Targets blocked by `.agentignore` or `DLINE_COMMAND_PERMISSIONS` deny rules are rejected even when blanket auto-approval is active.
+
+## Configuration options
+
+- **Model**: Click **Refresh models** (or focus the model selector) to load models advertised by `agy acp` via session config options, or enter a custom/default model ID manually.
+- **Custom agy binary path**: Optional path to the `agy` executable or its containing directory (supports `~/` and `~\` prefixes) when not found in `PATH` or default install locations.
+- **Agent name override (`--agent`)**: Optional named Antigravity agent profile passed to `agy acp`.
+- **Enable CLI sandbox (`--sandbox`)**: Pass `--sandbox` to `agy acp`.
+- **Disable CLI telemetry (`--disable-telemetry`)**: Enabled by default; passes `--disable-telemetry` to `agy acp` unless unchecked.

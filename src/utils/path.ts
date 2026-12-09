@@ -28,28 +28,7 @@ Observations:
 - Macos isn't so flexible with mixed separators, whereas windows can handle both. ("Node.js does automatically handle path separators on Windows, converting forward slashes to backslashes as needed. However, on macOS and other Unix-like systems, the path separator is always a forward slash (/), and backslashes are treated as regular characters.")
 */
 
-export function toPosixPath(p: string) {
-    // Extended-Length Paths in Windows start with "\\?\" to allow longer paths and bypass usual parsing. If detected, we return the path unmodified to maintain functionality, as altering these paths could break their special syntax.
-    const isExtendedLengthPath = p.startsWith("\\\\?\\")
-
-    if (isExtendedLengthPath) {
-        return p
-    }
-
-    return p.replace(/\\/g, "/")
-}
-
-// Declaration merging allows us to add a new method to the String type
-// You must import this file in your entry point (extension.ts) to have access at runtime
-declare global {
-    interface String {
-        toPosix(): string
-    }
-}
-
-String.prototype.toPosix = function (this: string): string {
-    return toPosixPath(this)
-}
+export { toPosixPath } from "./posix-path"
 
 // Safe path comparison that works across different platforms
 export function arePathsEqual(path1?: string, path2?: string): boolean {

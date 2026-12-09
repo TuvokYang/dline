@@ -1,3 +1,4 @@
+import { getRuleSourceCache } from "@core/context/instructions/user-instructions/RuleSourceCache"
 import type { IgnoreController } from "@core/ignore/IgnoreController"
 import {
     getWorkspaceCapabilityCatalogRegistry,
@@ -151,8 +152,15 @@ export class TaskPromptLifecycle {
                 subagentDirectories: getSubagentsScanDirectories(this.options.cwd).map((directory) => directory.path),
                 invalidate: (change) => {
                     if (change.kind === "rule" || change.kind === "scoped_agents") {
+                        // Drop the changed rule's cached bytes and any listing or subtree the report
+                        // could have altered, so the next build re-reads exactly the affected
+                        // sources and leaves unrelated rule snapshots intact.
+                        getRuleSourceCache().invalidateChange(change.absolutePath)
                         this.invalidate("prompt_input_file")
                         return
+                    }
+                    if (change.kind === "workflow") {
+                        getRuleSourceCache().invalidateChange(change.absolutePath)
                     }
                     getWorkspaceCapabilityCatalogRegistry().invalidateWorkspace(this.options.cwd, change)
                 },

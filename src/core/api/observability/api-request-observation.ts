@@ -15,7 +15,13 @@ import { ApiRequestProgress } from "./api-request-snapshot"
 import { providerFailureAttributes } from "./provider-failure"
 
 type RequestOutcome = "completed" | "failed" | "cancelled"
-export type ApiCancellationReason = "handler_abort" | "consumer_closed" | "abort_error" | "unknown"
+/**
+ * Why an observed request ended without settling.
+ *
+ * `generation_loop` is the runtime stopping a reply that repeated itself: an
+ * owner abort, reported as such rather than as a user cancel.
+ */
+export type ApiCancellationReason = "handler_abort" | "consumer_closed" | "abort_error" | "generation_loop" | "unknown"
 
 /** Observes one adapter invocation, not a logical request or each SDK retry. */
 export class ApiRequestObservation {
