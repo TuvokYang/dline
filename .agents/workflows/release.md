@@ -5,7 +5,7 @@ description: Use when a verified dev candidate is ready for production promotion
 
 # Production Release
 
-Squash a verified `dev` candidate onto `main`, finalize the production version, bilingual changelogs, and bilingual What's New on `main` relative to the preceding production release, commit `release: X.Y.Z`, back-merge into `dev`, create the production tag, and observe the validation/publication chain. `main` keeps one commit per release, not the `dev` history. Do not bump the production version or freeze production release notes on `dev` beforehand; finalizing release files on `main` after the squash prevents conflicts with `dev`'s rolling `Unreleased` and odd-minor pre-release line.
+Squash a verified `dev` candidate onto `main`, finalize the production version, bilingual changelogs, and bilingual What's New on `main` relative to the preceding production release, commit `release: dev <short-dev-sha>`, back-merge into `dev`, create the production tag, and observe the validation/publication chain. `main` keeps one commit per release, not the `dev` history. Do not bump the production version or freeze production release notes on `dev` beforehand; finalizing release files on `main` after the squash prevents conflicts with `dev`'s rolling `Unreleased` and odd-minor pre-release line.
 
 Follow `repository-and-release`, and follow the shared release-file formatting and consistency rules in `dev-version-bump` when writing the production files on `main`. Discover repository identity, remote URLs and writable destinations from the current checkout.
 
@@ -93,7 +93,7 @@ Show the user:
 - `<repository>` and the resolved destination URL;
 - verified `dev` SHA, current remote `main` SHA, preceding production tag `<previous-release-tag>`, and target production version `X.Y.Z`;
 - the squash method (`git merge --squash <verified-dev-sha>` onto `main`), followed by finalizing `package.json`, `package-lock.json`, bilingual `CHANGELOG` (`## [X.Y.Z]`), history archive (if `<previous-release-tag>` is not yet archived), and bilingual `WHATS_NEW` (`## X.Y.Z`) on `main` strictly relative to `<previous-release-tag>`;
-- the release commit header `release: X.Y.Z (dev <short-dev-sha>)` and its body summary from the bilingual changelog; the header must name the promoted `dev` commit, because a bare repeated `release: X.Y.Z` header makes a failed attempt indistinguishable from the successful one in `git log`;
+- the release commit header `release: dev <short-dev-sha>` and its body summary from the bilingual changelog; the header must name the promoted `dev` commit, because a bare repeated `release: dev <short-dev-sha>` header makes a failed attempt indistinguishable from the successful one in `git log`;
 - `git diff --stat refs/remotes/<remote>/main <verified-dev-sha>`, the change set entering `main`;
 - the `ours` back-merge that will follow on `dev` (preserving `dev`'s own version and `Unreleased` changelog without conflict);
 - verification evidence;
@@ -128,11 +128,11 @@ npm run check-types
 ```
 
 `git diff --quiet` over all non-release-metadata files must succeed: no unverified product code, test, or workflow change may differ from `<verified-dev-sha>`. Any difference outside those eight release-metadata files blocks commit and push.
-5. Stage the squashed tree and finalized release files, commit `release: X.Y.Z`, and push `main` once authorized:
+5. Stage the squashed tree and finalized release files, commit `release: dev <short-dev-sha>`, and push `main` once authorized:
 
 ```text
 git add -A
-git commit -m "release: X.Y.Z (dev <short-dev-sha>)" -m "<summary from the changelog>"
+git commit -m "release: dev <short-dev-sha>" -m "<summary from the changelog>"
 git push <remote> HEAD:refs/heads/main
 ```
 
@@ -149,7 +149,7 @@ If remote `dev` moved after the verified SHA, merge the squash commit into the c
 
 The `ours` strategy keeps `dev`'s own tree unchanged, so `CHANGELOG.md`, `docs/changelog/CHANGELOG_en.md`, `docs/whats-new/WHATS_NEW.md`, and `docs/whats-new/WHATS_NEW_en.md` must still hold `dev`'s rolling format (`## [Unreleased]` in both changelogs and the top `## Unreleased` section in both What's New files) after the merge. Never resolve a back-merge by taking `main`'s frozen `## [X.Y.Z]` or `## X.Y.Z` sections into `dev`. If a real merge is used instead of `ours`, leave these four files untouched and verify them against `<verified-dev-sha>`.
 
-An `ours` back-merge covers exactly one `main` head. Amending, re-squashing, replacing, or force-pushing the `release: X.Y.Z` commit leaves that merge pointing at the obsolete commit, so `main` stops being an ancestor of `dev` and the next promotion is refused. Whenever such a rewrite happens, repeat the back-merge against the new `main` head before any tag or publication operation, and never treat an earlier back-merge as covering a later `main` commit.
+An `ours` back-merge covers exactly one `main` head. Amending, re-squashing, replacing, or force-pushing the `release: dev <short-dev-sha>` commit leaves that merge pointing at the obsolete commit, so `main` stops being an ancestor of `dev` and the next promotion is refused. Whenever such a rewrite happens, repeat the back-merge against the new `main` head before any tag or publication operation, and never treat an earlier back-merge as covering a later `main` commit.
 
 Fetch both refs again and verify:
 
@@ -159,7 +159,7 @@ git rev-parse refs/remotes/<remote>/main
 git merge-base --is-ancestor refs/remotes/<remote>/main refs/remotes/<remote>/dev
 ```
 
-- the final `main` SHA is the `release: X.Y.Z (dev <short-dev-sha>)` squash commit and its parent is the previous `main` head;
+- the final `main` SHA is the `release: dev <short-dev-sha>` squash commit and its parent is the previous `main` head;
 - every non-release-metadata file on `main` equals `<verified-dev-sha>`;
 - `package.json`, `package-lock.json`, bilingual `CHANGELOG` (`## [X.Y.Z]`), and bilingual `WHATS_NEW` (`## X.Y.Z`) on `main` agree on `X.Y.Z` and pass `changelog:check` and `vite-whats-new.test.ts`;
 - `main` is an ancestor of `dev`, so the `ours` back-merge landed without disturbing `dev`'s version files;
@@ -183,7 +183,7 @@ Pushing `vX.Y.Z` starts independent Main Tests (`test-main.yml`) and Publish Pro
 
 1. Main Tests `verify-tag` checks the exact tag format, package version and current `main` head, then reuses the successful same-SHA ordinary main source run. It waits within a bounded timeout and rejects failed or missing checks instead of dispatching replacements. Ordinary main pushes and main-targeted PRs still run source checks only.
 2. Main Tests `package` and `package-marketplace` each build one final production VSIX through `package.yml`, followed by their own `e2e` and `e2e-marketplace`: one Linux work smoke, then all four daily workflows on Linux, macOS and Windows.
-3. Main Tests `functional-e2e` runs the ten folders against both original packages only after both work gates pass. Its final `evidence` job records tag, SHA, run ID/attempt and both package hashes only after all tests succeed.
+3. Main Tests `functional-e2e` runs the six folders against both original packages only after both work gates pass, four jobs at a time in three serial batches.
 4. Publish Production `verify-tests` waits for that exact successful tag Main Tests run, validates its evidence, downloads both packages from its run ID and checks their SHA-256. It stages those unchanged bytes for the publisher; it does not build packages, call tests or run E2E.
 5. Publish Production `publish` calls `publish-production-release.yml`, publishes the default-publisher VSIX to the stable GitHub Release, and passes both verified original packages and their own hashes to `publish-vsix-registries.yml`. Missing, failed, cancelled or mismatched test evidence blocks publication. No tested VSIX is rebuilt.
 

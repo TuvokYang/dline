@@ -128,13 +128,13 @@ Promotion may be proposed only when the integrated `dev` candidate's required ch
 
 ## 7. Promotion from dev to main
 
-`main` keeps one squash commit per release, titled `release: X.Y.Z (dev <short-dev-sha>)` and never carrying the `dev` history. The header names the promoted candidate: never reuse one `release: X.Y.Z` header for a different tree, so failed or repeated attempts stay distinguishable in `git log`.
+`main` keeps one squash commit per release, titled `release: dev <short-dev-sha>` and never carrying the `dev` history. The subject must not contain a version number: the tag identifies the release, and a versioned subject repeats it in every `git log` line. The subject names the promoted candidate, so failed or repeated attempts stay distinguishable.
 
 Instead, promotion follows this exact order on `main`:
 
 1. Squash the verified `dev` commit onto `main` (`git merge --squash <verified-dev-sha>`).
 2. On `main` after the squash, finalize only the production release metadata files (`package.json`, `package-lock.json`, `CHANGELOG.md`, `docs/changelog/CHANGELOG_en.md`, `docs/changelog/history.zh-CN.md`, `docs/changelog/history.en.md`, `docs/whats-new/WHATS_NEW.md`, `docs/whats-new/WHATS_NEW_en.md`) for the target even-minor version `X.Y.Z`, strictly as the net delta against the preceding production release on `main` (`v<prev-X.Y.Z>`).
-3. Verify that every file outside that release-metadata set is byte-identical to `<verified-dev-sha>`, and validate the finalized release metadata (`npm run changelog:check`, `vite-whats-new.test.ts`, and `npm run check-types`) before committing the `release: X.Y.Z (dev <short-dev-sha>)` squash commit on `main`.
+3. Verify that every file outside that release-metadata set is byte-identical to `<verified-dev-sha>`, and validate the finalized release metadata (`npm run changelog:check`, `vite-whats-new.test.ts`, and `npm run check-types`) before committing the `release: dev <short-dev-sha>` squash commit on `main`.
 4. Back-merge the `main` release commit into `dev` through an `ours` merge (`git merge -s ours`) so `main` becomes an ancestor of `dev` while leaving `dev`'s own rolling version and `Unreleased` changelog untouched. The merge must leave `CHANGELOG.md`, `docs/changelog/CHANGELOG_en.md`, and both `WHATS_NEW` files in `dev`'s rolling format (`## [Unreleased]` and the top `## Unreleased` section); never let the frozen `main` sections enter `dev`.
 
 History that reached `main` before this rule (fast-forward promotions up to `v0.9.4`) stays as it is. Never rewrite `main` to remove it.
@@ -157,7 +157,7 @@ Never:
 - create a production tag from a commit outside `main` history;
 - treat a release commit, main push, tag push, and external publication as one authorization.
 
-Apart from finalizing the release metadata inside the `release: X.Y.Z` squash commit after squashing `dev`, the post-release test-only fix in §8 is the only permitted direct commit on `main`. It does not change the already published release commit, its tag, or the artifacts built from them.
+Apart from finalizing the release metadata inside the `release: dev <short-dev-sha>` squash commit after squashing `dev`, the post-release test-only fix in §8 is the only permitted direct commit on `main`. It does not change the already published release commit, its tag, or the artifacts built from them.
 
 ## 8. Hotfixes
 

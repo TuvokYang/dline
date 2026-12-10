@@ -2,8 +2,12 @@
 // Anything outside the subset is reported as a tooling problem, never as a design finding.
 
 import { normalizeArchitectureIdentity } from "./architecture-identity.mjs"
-import { ARTIFACT_EXPECTATIONS, ARTIFACT_ROLES } from "./evidence-model.mjs"
 import { createPortContracts, parsePortAnnotation } from "./port-contracts.mjs"
+
+// A diagram artifact declares one code identity the drawing stands for. Roles other
+// than `declaration` describe how that identity participates in a drawn relation.
+export const ARTIFACT_ROLES = new Set(["declaration", "assembly", "writer", "reader", "emitter", "receiver", "generated"])
+export const ARTIFACT_EXPECTATIONS = new Set(["present", "absent", "generated"])
 
 const NODE_ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]*/
 

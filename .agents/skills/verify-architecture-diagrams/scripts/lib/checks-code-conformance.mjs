@@ -6,7 +6,6 @@ import path from "node:path"
 import { createDiagramResolver, normalizeArchitectureIdentity } from "./architecture-identity.mjs"
 import { createCodeFactSnapshot } from "./code-facts.mjs"
 import { bindDiagramSources, expandDiagramSources } from "./diagram-sources.mjs"
-import { validateEvidenceAgainstDiagram } from "./evidence-model.mjs"
 import { counterpartAllows, declaredCounterparts, referenceParts, signalState } from "./reference-contracts.mjs"
 import { importsInScriptRegions, resolveScriptRegion } from "./script-regions.mjs"
 import { proveScriptWiring } from "./script-wiring.mjs"
@@ -45,10 +44,6 @@ function finding(severity, rule, message, { task = null, file = null, line = nul
 
 export function classifyExpectationMismatch(status) {
     return status === COMPLETED ? "blocking" : "warning"
-}
-
-function endpointPath(endpoint) {
-    return canonicalPath(endpoint?.path)
 }
 
 function importTargets(edge, targetPath, { runtime = false } = {}) {
@@ -107,6 +102,9 @@ function proofResult(status, adapter, reason) {
     return Object.freeze({ status, proven: status === "proven", adapter, reason })
 }
 
+// Proves one claimed code relationship against bounded code facts. No declaration source
+// reaches this function today; it stays the single place that answers "what does this
+// claimed edge mean in code", so a future diagram edge proof has one implementation.
 export function proveEvidenceEdge({ edge, codeSnapshot, presentArtifacts }) {
     const kind = edge.kind
     const contradicted = (reason) => proofResult("contradicted", kind, reason)
@@ -295,29 +293,29 @@ export function findAuthorityConflicts(claims) {
     return findings
 }
 
+// Whether a file sits inside the boundary a Task declares it owns. Used to tell a
+// Task's internal module wiring from an edge that really crosses its boundary.
+function ownsPath(task, file) {
+    return (task?.owns ?? []).some((owned) => {
+        const kind = owned.boundary?.kind ?? owned.kind
+        const ownedPath = canonicalPath(owned.path)
+        return kind === "module" ? file === ownedPath || file.startsWith(`${ownedPath}/`) : file === ownedPath
+    })
+}
+
+// A declared black box keeps endpoint, writer and wiring proof but stops being an
+// implementation-dependency emitter. That is the only difference between
+// refined=false and refined=true, and it must hold for both declaration sources.
+function inspectionArtifact(diagram, nodeId, artifact) {
+    return diagram.refined?.get(nodeId)?.value === false ? { ...artifact, inspection: "support" } : artifact
+}
+
 function diagramArtifacts(diagram) {
     const records = []
     for (const [nodeId, artifacts] of diagram.artifacts ?? []) {
-        // A declared black box keeps endpoint, writer and wiring proof but stops
-        // being an implementation-dependency emitter. That is the only difference
-        // between refined=false and refined=true.
-        const refined = diagram.refined?.get(nodeId)
         for (const artifact of artifacts) {
-            records.push({
-                nodeId,
-                artifact: refined?.value === false ? { ...artifact, inspection: "support" } : artifact,
-                diagram,
-            })
+            records.push({ nodeId, artifact: inspectionArtifact(diagram, nodeId, artifact), diagram })
         }
-    }
-    return records
-}
-
-function evidenceArtifacts(task, diagram) {
-    if (!task.architectureEvidence || task.architectureEvidence.diagramId !== diagram.id) return []
-    const records = []
-    for (const [nodeId, node] of task.architectureEvidence.nodes) {
-        for (const artifact of node.artifacts) records.push({ nodeId, artifact, diagram })
     }
     return records
 }
@@ -391,24 +389,6 @@ function declaredRelations(taskEntries) {
     return relations
 }
 
-function directRuntimeContracts(taskEntries) {
-    const contracts = []
-    for (const { task, status } of taskEntries) {
-        for (const edge of task.architectureEvidence?.edges ?? []) {
-            if (edge.kind !== "direct_import" || !edge.emit?.path || !edge.receive?.path) continue
-            contracts.push({
-                taskId: task.id,
-                status,
-                from: canonicalPath(edge.emit.path),
-                to: canonicalPath(edge.receive.path),
-                file: task.planPath,
-                edgeId: edge.id,
-            })
-        }
-    }
-    return contracts
-}
-
 function runtimeComponents(outgoing) {
     let index = 0
     const indices = new Map()
@@ -444,30 +424,8 @@ function runtimeComponents(outgoing) {
     return components
 }
 
-function runtimeContradictionFindings({
-    codeSnapshot,
-    artifactPaths,
-    tasksByPath,
-    taskStatusById,
-    contracts,
-    auditImports = null,
-}) {
+function runtimeContradictionFindings({ codeSnapshot, artifactPaths, tasksByPath, taskStatusById, auditImports = null }) {
     const findings = []
-    for (const contract of contracts) {
-        const reverse = codeSnapshot.imports.find(
-            (edge) => !edge.typeOnly && canonicalPath(edge.importer) === contract.to && importTargets(edge, contract.from),
-        )
-        if (!reverse) continue
-        findings.push(
-            finding(
-                contradictionSeverity(contract.status),
-                "runtime-edge-direction-contradiction",
-                `runtime edge ${reverse.importer} -> ${contract.from} reverses direct-import evidence ${contract.edgeId}`,
-                { task: contract.taskId, file: reverse.importer, line: reverse.line },
-            ),
-        )
-    }
-
     const outgoing = new Map()
     for (const edge of codeSnapshot.imports) {
         if (edge.typeOnly || edge.target.kind !== "workspace") continue
@@ -540,6 +498,15 @@ function actualEdgeFindings({
         const target = canonicalPath(edge.target.path)
         const taskId = edge.taskId ?? tasksByPath.get(importer) ?? null
         const owner = tasks.get(taskId)
+        // A declared module is one unit: an import that stays inside it is internal
+        // wiring, not a crossing of the boundary the module itself defines.
+        const internal = (owner?.owns ?? []).some((owned) => {
+            const kind = owned.boundary?.kind ?? owned.kind
+            if (kind !== "module") return false
+            const prefix = `${canonicalPath(owned.path)}/`
+            return importer.startsWith(prefix) && target.startsWith(prefix)
+        })
+        if (internal) continue
         // Reads provide inspection context, never import permission. Only this Task's
         // structural or evidence counterpart can authorize the emitting binding.
         const reference = { edge, importer, target }
@@ -562,10 +529,14 @@ function actualEdgeFindings({
         }
         const bound = artifactPaths.has(target)
         const status = taskId ? (taskStatusById?.get(taskId) ?? owner?.status ?? null) : null
+        // An edge whose target the same Task owns is wiring between its own modules,
+        // not a cross-task boundary. It stays visible, but as traceability rather
+        // than as a contradiction.
+        const intraTask = owner ? ownsPath(owner, target) : false
         findings.push(
             finding(
-                contradictionSeverity(status),
-                bound ? "actual-edge-undeclared" : "actual-edge-outbound-boundary",
+                intraTask ? "warning" : contradictionSeverity(status),
+                intraTask ? "intra-task-edge-undeclared" : bound ? "actual-edge-undeclared" : "actual-edge-outbound-boundary",
                 `${edge.typeOnly ? "type-only" : "runtime"} edge ${edge.importer} -> ${edge.target.path}${edge.bindings?.length ? ` (${edge.bindings.map((binding) => binding.imported).join(", ")})` : ""} has no diagram/evidence counterpart`,
                 { task: taskId, file: edge.importer, line: edge.line },
             ),
@@ -685,9 +656,6 @@ export async function checkCodeConformance(context) {
     }
     const tasksByPath = new Map()
     const authorityClaims = []
-    const edgeEvidence = []
-    const edgeIds = new Map()
-    const evidenceArtifactIds = new Map()
 
     for (const parsed of context.spec.diagrams) {
         if (parsed.problems.length > 0 || parsed.diagram.ignored) continue
@@ -699,36 +667,13 @@ export async function checkCodeConformance(context) {
     }
 
     for (const { task, status } of taskEntries) {
-        for (const evidenceProblem of task.evidenceProblems ?? []) {
-            findings.push(
-                finding(classifyExpectationMismatch(status), evidenceProblem.rule, evidenceProblem.message, {
-                    task: task.id,
-                    file: evidenceProblem.file,
-                    line: evidenceProblem.line,
-                    attribution: "record",
-                }),
-            )
-        }
-        for (const [artifactId] of task.architectureEvidence?.artifactById ?? []) {
-            const existing = evidenceArtifactIds.get(artifactId)
-            if (existing) {
-                findings.push(
-                    finding(
-                        status === COMPLETED && existing.status === COMPLETED ? "blocking" : "warning",
-                        "evidence-artifact-id-duplicate",
-                        `artifact evidence id ${artifactId} is used by both ${existing.task.id} and ${task.id}`,
-                        { task: task.id, file: task.planPath, attribution: "record" },
-                    ),
-                )
-            } else {
-                evidenceArtifactIds.set(artifactId, { task, status })
-            }
-        }
         for (const parsed of task.diagrams) {
             if (parsed.problems.length > 0 || parsed.diagram.ignored) continue
             const diagram = parsed.diagram
             findings.push(...(diagram.annotationFindings ?? []).map((entry) => ({ ...entry, task: task.id, diagram: task.id })))
-            const records = [...diagramArtifacts(diagram), ...evidenceArtifacts(task, diagram)]
+            // A drawn artifact is the only declaration an audit may act on: it names the
+            // code identity and the node that owns it, with no parallel data source.
+            const records = diagramArtifacts(diagram)
             for (const record of records) {
                 artifactRecords.push({ ...record, task, status })
                 const artifactPath = canonicalPath(record.artifact.path)
@@ -744,36 +689,6 @@ export async function checkCodeConformance(context) {
                         writer: `${record.artifact.path}${record.artifact.symbol ? `#${record.artifact.symbol}` : ""}`,
                         file: diagram.file,
                     })
-                }
-            }
-            if (task.architectureEvidence?.diagramId === diagram.id) {
-                for (const validation of validateEvidenceAgainstDiagram(task.architectureEvidence, diagram)) {
-                    findings.push(
-                        finding(classifyExpectationMismatch(status), validation.rule, validation.message, {
-                            task: task.id,
-                            file: validation.file,
-                            line: validation.line,
-                            attribution: "record",
-                        }),
-                    )
-                }
-                for (const edge of task.architectureEvidence.edges) {
-                    edgeEvidence.push({ task, status, edge, diagram })
-                    if (edge.id) {
-                        if (edgeIds.has(edge.id)) {
-                            findings.push(
-                                finding(
-                                    status === COMPLETED && edgeIds.get(edge.id).status === COMPLETED ? "blocking" : "warning",
-                                    "evidence-edge-id-duplicate",
-                                    `edge evidence id ${edge.id} is used by both ${edgeIds.get(edge.id).task.id} and ${task.id}`,
-                                    { task: task.id, file: task.planPath, attribution: "record" },
-                                ),
-                            )
-                        } else edgeIds.set(edge.id, { task, status })
-                    }
-                    for (const endpoint of [edge.emit, edge.receive, edge.contract, edge.assembly]) {
-                        addArtifactPath(endpoint?.path)
-                    }
                 }
             }
         }
@@ -904,65 +819,6 @@ export async function checkCodeConformance(context) {
         }
     }
 
-    for (const { task, edge } of edgeEvidence) {
-        if (!edge.emit || !edge.receive || edge.proof.length === 0) {
-            findings.push(
-                finding(
-                    "warning",
-                    "edge-evidence-incomplete",
-                    `edge ${edge.id || `${edge.from}->${edge.to}`} lacks emit, receive or proof`,
-                    {
-                        task: task.id,
-                        file: task.planPath,
-                        attribution: "record",
-                    },
-                ),
-            )
-        }
-        for (const proofId of edge.proof) {
-            if (!task.requiredVerification.has(proofId)) {
-                findings.push(
-                    finding(
-                        classifyExpectationMismatch(task.status),
-                        "edge-proof-unknown",
-                        `edge ${edge.id} references undeclared verification ${proofId}`,
-                        {
-                            task: task.id,
-                            file: task.planPath,
-                            attribution: "record",
-                        },
-                    ),
-                )
-            }
-        }
-        const proof = proveEvidenceEdge({ edge, codeSnapshot, presentArtifacts })
-        if (proof.status === "unverifiable") {
-            findings.push(
-                finding(
-                    "unverifiable",
-                    "edge-wiring-unverifiable",
-                    `edge ${edge.id || `${edge.from}->${edge.to}`} (${proof.adapter || "unknown"}) is unverifiable: ${proof.reason}`,
-                    {
-                        task: task.id,
-                        file: task.planPath,
-                    },
-                ),
-            )
-        } else if (proof.status === "contradicted") {
-            findings.push(
-                finding(
-                    classifyExpectationMismatch(task.status),
-                    "edge-wiring-contradiction",
-                    `edge ${edge.id || `${edge.from}->${edge.to}`} (${proof.adapter || "unknown"}) contradicts code facts: ${proof.reason}`,
-                    {
-                        task: task.id,
-                        file: task.planPath,
-                    },
-                ),
-            )
-        }
-    }
-
     findings.push(...resolver.findings, ...findAuthorityConflicts(authorityClaims))
     findings.push(
         ...findBoundaryConflicts(
@@ -993,7 +849,6 @@ export async function checkCodeConformance(context) {
             artifactPaths: proofPaths,
             tasksByPath,
             taskStatusById,
-            contracts: directRuntimeContracts(taskEntries),
             auditImports: auditSnapshot.imports,
         }),
     )

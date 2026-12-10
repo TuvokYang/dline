@@ -28,7 +28,7 @@ function taskDiagram(id, lines, file = `${id}/plan.md`) {
     return parsed
 }
 
-function taskRecord({ id = "TASK-A", status = "active", lines = [], owns = [], reads = [], evidence = null } = {}) {
+function taskRecord({ id = "TASK-A", status = "active", lines = [], owns = [], reads = [] } = {}) {
     return {
         id,
         status,
@@ -38,8 +38,6 @@ function taskRecord({ id = "TASK-A", status = "active", lines = [], owns = [], r
         diagrams: lines.length > 0 ? [taskDiagram(id, lines)] : [],
         owns,
         reads: reads.map((read) => (typeof read === "string" ? { path: read, kind: "module", selector: null } : read)),
-        architectureEvidence: evidence,
-        evidenceProblems: [],
         requiredVerification: new Map(),
         verification: [],
     }
@@ -63,30 +61,21 @@ const source = {
     "a.ts": 'import { b } from "./b"\nexport function a() { return b() }\n',
 }
 
-function evidenceFor(emitFile, emitSymbol, receivePath) {
-    return {
-        schemaVersion: 2,
-        diagramId: "TASK-A",
-        file: "TASK-A/plan.md",
-        nodes: new Map(),
-        artifactById: new Map(),
-        edges: [
-            {
-                id: "TASK-A/emit/receive",
-                from: "Source",
-                to: "Target",
-                style: "solid",
-                label: "hands",
-                kind: "direct_import",
-                emit: { path: emitFile, symbol: emitSymbol },
-                receive: { path: receivePath, symbol: null },
-                contract: null,
-                assembly: null,
-                rpc: null,
-                proof: [],
-            },
+// The drawn solid edge is the only thing that authorizes an emitting region. Its
+// counterpart is selected by origin so neither node's internal mapping can stand in.
+function counterpartFor(emitFile, emitSymbol, receivePath) {
+    const record = taskRecord({
+        lines: [
+            `%% artifact: Source role=declaration path=${emitFile}${emitSymbol ? ` symbol=${emitSymbol}` : ""}`,
+            `%% artifact: Target role=receiver path=${receivePath}`,
+            "%% refined: Source",
+            "%%+ value: true",
+            "%% refined: Target",
+            "%%+ value: true",
+            "Source[Source] -->|hands| Target[Target]",
         ],
-    }
+    })
+    return declaredCounterparts(record).find((entry) => entry.origin === "diagram:Source->Target")
 }
 
 test("a flow step is protocol order and grants no import permission", async (t) => {
@@ -175,13 +164,7 @@ test("two emitting functions in one file never share one reference permission", 
     const helperEdge = codeSnapshot.imports.find((edge) => String(edge.target.path).endsWith("helper.ts"))
     const reference = { edge: helperEdge, importer: "entry.ts", target: "helper.ts" }
     const permission = (emitSymbol) =>
-        counterpartAllows(
-            declaredCounterparts(taskRecord({ evidence: evidenceFor("entry.ts", emitSymbol, "helper.ts") }))[0],
-            reference,
-            {
-                codeSnapshot,
-            },
-        )
+        counterpartAllows(counterpartFor("entry.ts", emitSymbol, "helper.ts"), reference, { codeSnapshot })
     const changed = permission("changed")
     const missing = permission("missing")
     // The import exists in the file and names `helper`; declaring the other function's

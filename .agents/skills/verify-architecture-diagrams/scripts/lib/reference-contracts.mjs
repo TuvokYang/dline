@@ -68,24 +68,11 @@ function artifactCounterpart(from, target, origin) {
     }
 }
 
-function evidenceCounterparts(edge) {
-    if (["direct_import", "composition"].includes(edge.kind))
-        return [artifactCounterpart(edge.emit, edge.receive, `evidence:${edge.id}`)]
-    if (["injected_port", "event", "callback"].includes(edge.kind))
-        return [artifactCounterpart(edge.emit, edge.contract, `evidence:${edge.id}`)]
-    return []
-}
-
-function diagramCounterparts(diagram, evidence) {
+function diagramCounterparts(diagram) {
     if (!diagram || diagram.ignored || effectiveKind(diagram) !== "structure") return []
     const result = []
-    const internal = [...diagram.artifacts.values()].flat()
-    if (evidence?.diagramId === diagram.id) {
-        for (const [nodeId, node] of evidence.nodes ?? []) {
-            if (diagram.nodes.has(nodeId)) internal.push(...node.artifacts)
-        }
-    }
-    for (const artifact of internal) result.push(artifactCounterpart(artifact, artifact, "diagram:internal"))
+    for (const artifact of [...diagram.artifacts.values()].flat())
+        result.push(artifactCounterpart(artifact, artifact, "diagram:internal"))
     for (const edge of diagram.edges) {
         if (edge.style !== "solid" || edge.from === edge.to) continue
         for (const from of diagram.artifacts.get(edge.from) ?? []) {
@@ -97,12 +84,10 @@ function diagramCounterparts(diagram, evidence) {
 }
 
 export function declaredCounterparts(task) {
-    return [
-        ...(task?.architectureEvidence?.edges ?? []).flatMap(evidenceCounterparts),
-        ...(task?.diagrams ?? [])
-            .filter((parsed) => !parsed.problems?.length)
-            .flatMap((parsed) => diagramCounterparts(parsed.diagram, task.architectureEvidence)),
-    ].filter(Boolean)
+    return (task?.diagrams ?? [])
+        .filter((parsed) => !parsed.problems?.length)
+        .flatMap((parsed) => diagramCounterparts(parsed.diagram))
+        .filter(Boolean)
 }
 
 function modelOf(snapshot, file) {

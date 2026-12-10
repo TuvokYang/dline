@@ -5,7 +5,6 @@
 import fs from "node:fs"
 import path from "node:path"
 
-import { parseArchitectureEvidence } from "./evidence-model.mjs"
 import { extractMermaidBlocks, parseFlowchart } from "./mermaid-parse.mjs"
 import { parseYamlLite, readFrontmatterFile, YamlLiteError } from "./yaml-lite.mjs"
 
@@ -157,8 +156,6 @@ export function readTasks(workstreamDir) {
             changedFiles: [],
             changedRegions: [],
             diagrams: [],
-            architectureEvidence: null,
-            evidenceProblems: [],
             nextAction: null,
         }
 
@@ -211,9 +208,6 @@ export function readTasks(workstreamDir) {
             record.diagrams = extractMermaidBlocks(content, relative).map((block) =>
                 parseFlowchart(block.lines, { file: block.file, firstLine: block.firstLine }),
             )
-            const evidence = parseArchitectureEvidence(content, relative)
-            record.architectureEvidence = evidence.evidence
-            record.evidenceProblems = evidence.problems
             record.planPath = relative
         } else {
             record.planPath = null

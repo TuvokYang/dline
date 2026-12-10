@@ -36,12 +36,8 @@ export function hasNonZeroPath(outgoing, sources, targets) {
     return false
 }
 
-function nodeArtifacts(task, diagram, nodeId) {
-    const artifacts = [...(diagram.artifacts?.get(nodeId) ?? [])]
-    if (task.architectureEvidence?.diagramId === diagram.id) {
-        artifacts.push(...(task.architectureEvidence.nodes.get(nodeId)?.artifacts ?? []))
-    }
-    return artifacts
+function nodeArtifacts(diagram, nodeId) {
+    return [...(diagram.artifacts?.get(nodeId) ?? [])]
 }
 
 function taskOwnsPath(task, artifactPath) {
@@ -61,7 +57,7 @@ function taskOwnedIdentities(task, wsDiagrams, resolver) {
         const diagram = parsed.diagram
         for (const nodeId of graphNodeIds(diagram)) {
             if (diagram.localOnly.has(nodeId)) continue
-            const artifacts = nodeArtifacts(task, diagram, nodeId)
+            const artifacts = nodeArtifacts(diagram, nodeId)
             if (!artifacts.some((artifact) => artifact.path && taskOwnsPath(task, artifact.path))) continue
             const node = diagram.nodes.get(nodeId)
             const references = diagram.refines?.length
@@ -116,7 +112,7 @@ function checkConsumedTasks(tasks, planGraph, planPath) {
         task.diagrams.flatMap((parsed) => {
             if (parsed.problems.length || parsed.diagram.ignored) return []
             return [...parsed.diagram.nodes.keys()]
-                .flatMap((nodeId) => nodeArtifacts(task, parsed.diagram, nodeId))
+                .flatMap((nodeId) => nodeArtifacts(parsed.diagram, nodeId))
                 .filter(
                     (artifact) =>
                         ["declaration", "writer", "generated"].includes(artifact.role) &&
