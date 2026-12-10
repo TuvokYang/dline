@@ -22,7 +22,7 @@ The tier scripts build the extension and Webview through their `pre*` hooks befo
 ```bash
 npm run e2e:smoke
 npm run e2e:work
-npm run e2e:functional -- functional/api/api-runtime-observability.test.ts
+npm run e2e:functional -- functional/api/runtime-telemetry.test.ts
 npm run e2e:dev -- dev/bug-<behavior>.test.ts
 ```
 
@@ -37,7 +37,7 @@ For focused debugging, keep the tier configuration and append Playwright options
 
 ```bash
 npm run e2e:dev -- dev/bug-<behavior>.test.ts --debug
-npm run e2e:functional -- functional/tasks/task-runtime-controls.test.ts --headed
+npm run e2e:functional -- functional/tasks/task-tools.test.ts --headed
 npm run e2e:functional -- --grep "Chat"
 ```
 
@@ -317,7 +317,7 @@ The test environment includes:
 - `DLINE_E2E_CDP_PORT` - Set the first CDP port; each worker adds its worker index
 
 Each Playwright worker prepares one reusable state template. Mock tests use only generated mock profiles and never read
-`~/.dline/data` or live credential environment variables. `functional/harness/provider-live.test.ts` explicitly enables live preprocessing;
+`~/.dline/data` or live credential environment variables. Live preprocessing is enabled only by the explicit live-profile selection used by the work matrix;
 only that mode may copy `secrets/**` and `settings/api_profiles.json`. It never copies `secrets.json`, user settings,
 provider registry files, task history, or other user state. Before each test, the selected template is copied to that
 worker's `%TEMP%/.dline-e2e/worker-N` `DLINE_DIR`; `DLINE_HOME_DIR` uses the same path and `DLINE_DOCS_DIR` uses

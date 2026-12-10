@@ -117,8 +117,12 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      # Six folders x two registries = twelve jobs, four at a time in three serial
+      # batches. The batch stays below the account-wide runner ceiling so macOS
+      # work E2E jobs do not queue behind functional jobs.
+      max-parallel: 4
       matrix:
-        folder: [api, away-mode, capabilities, chat, context, harness, profiles, tasks, telemetry]
+        folder: [api, capabilities, chat, context, profiles, tasks]
         registry: [open-vsx, vscode-marketplace]
     env:
       DLINE_E2E_INSTALL_VSIX: "1"

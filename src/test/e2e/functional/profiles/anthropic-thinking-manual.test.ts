@@ -166,6 +166,43 @@ async function attachProfile(testInfo: TestInfo, name: string, profile: StoredPr
     })
 }
 
+const HOST_CLOSE_TIMEOUT_MS = 15_000
+const HOST_EXIT_TIMEOUT_MS = 15_000
+
+// Playwright's Electron close waits for the app to quit, which never settles when
+// window teardown hangs. Bound it and terminate the host, so a restart cannot
+// block on a host that still owns the profile lock.
+async function closeHost(app: ElectronApplication | undefined): Promise<void> {
+    if (!app) return
+    const host = app.process()
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    try {
+        const outcome = await Promise.race([
+            app.close().then(() => "closed" as const),
+            new Promise<"timeout">((resolve) => {
+                deadline = setTimeout(() => resolve("timeout"), HOST_CLOSE_TIMEOUT_MS)
+            }),
+        ])
+        if (outcome === "timeout") {
+            host.kill("SIGKILL")
+        }
+    } catch {
+        // Teardown must not replace the failure that ended the test.
+        host.kill("SIGKILL")
+    } finally {
+        clearTimeout(deadline)
+    }
+    if (host.exitCode === null && host.signalCode === null) {
+        await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, HOST_EXIT_TIMEOUT_MS)
+            host.once("exit", () => {
+                clearTimeout(timer)
+                resolve()
+            })
+        })
+    }
+}
+
 // This dependency runs before openVSCode (including its fixture setup). Never
 // destructure the base app/page/sidebar fixtures alongside this owned host.
 const thinkingE2e = e2e.extend<{ thinkingCase: ThinkingCase; host: ThinkingHost }>({
@@ -190,7 +227,7 @@ const thinkingE2e = e2e.extend<{ thinkingCase: ThinkingCase; host: ThinkingHost 
                 ...(await launch()),
                 restart: async () => {
                     if (!app) throw new Error("No VS Code host to restart")
-                    await app.close()
+                    await closeHost(app)
                     app = undefined
                     helper.clearCachedFrame()
                     const reopened = await launch()
@@ -206,7 +243,7 @@ const thinkingE2e = e2e.extend<{ thinkingCase: ThinkingCase; host: ThinkingHost 
                 }
             }
         } finally {
-            await app?.close()
+            await closeHost(app)
             helper.clearCachedFrame()
         }
     },

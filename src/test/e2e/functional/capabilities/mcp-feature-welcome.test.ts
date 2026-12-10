@@ -103,6 +103,9 @@ e2e(
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
             await app.close()
             app = undefined
+            // The restarted window has its own webview. Keep the cached frame from the closed
+            // host from being returned while the new sidebar is still attaching.
+            helper.clearCachedFrame()
 
             await e2e.step("the disabled setting and absent control survive a real restart", async () => {
                 app = await openVSCode(workspaceDir)
