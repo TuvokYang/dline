@@ -13,8 +13,10 @@ const STALE_CHROMIUM_CLAIM_MS = CHROMIUM_SEED_TIMEOUT_MS
 const CHROMIUM_READY_MARKER = "chromium.ready"
 const CHROMIUM_ATTEMPT_MARKER = "chromium-download-attempted"
 const CHROMIUM_POLL_INTERVAL_MS = 500
+// These E2E browsers only load mock pages on loopback. The pinned binary has no usable sandbox on Ubuntu CI.
+const LOOPBACK_CHROMIUM_ARGS = "--no-sandbox"
 /**
- * Pinned Chromium revision for the Web Fetch fixture.
+ * Pinned Chromium revision for the local browser fixtures.
  *
  * Without an explicit revision the resolver follows the newest snapshot, so each run downloaded a
  * different build and no cached copy could ever be reused. Update this together with the expected
@@ -125,12 +127,17 @@ async function prepareBrowserExecutable(dlineHomeDir: string, seedDir: string): 
 /** Seed the isolated host before launch; no live Settings mutation is needed by the rendering journey. */
 export async function prepareBrowserSession(dlineDir: string, dlineHomeDir: string, seedDir: string): Promise<void> {
     const chromeExecutablePath = await prepareBrowserExecutable(dlineHomeDir, seedDir)
-    await writeBrowserSettings(dlineDir, { chromeExecutablePath, disableToolUse: false, remoteBrowserEnabled: false })
+    await writeBrowserSettings(dlineDir, {
+        chromeExecutablePath,
+        customArgs: LOOPBACK_CHROMIUM_ARGS,
+        disableToolUse: false,
+        remoteBrowserEnabled: false,
+    })
 }
 
 export async function prepareWebFetchBrowser(dlineDir: string, dlineHomeDir: string, seedDir: string): Promise<void> {
     await prepareBrowserCache(dlineHomeDir, seedDir)
-    await writeBrowserSettings(dlineDir, { customArgs: "--no-sandbox" })
+    await writeBrowserSettings(dlineDir, { customArgs: LOOPBACK_CHROMIUM_ARGS })
 }
 
 async function writeBrowserSettings(dlineDir: string, patch: Partial<Omit<BrowserSettings, "viewport">>): Promise<void> {
