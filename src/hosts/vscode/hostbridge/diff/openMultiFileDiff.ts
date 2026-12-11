@@ -2,15 +2,13 @@ import path from "path"
 import * as vscode from "vscode"
 import { OpenMultiFileDiffRequest, OpenMultiFileDiffResponse } from "@/shared/proto/dline/host"
 import { Logger } from "@/shared/services/Logger"
-import { getCwd } from "@/utils/path"
-import { DIFF_VIEW_URI_SCHEME } from "../../VscodeDiffViewProvider"
+import { createDiffDocumentUri, DIFF_VIEW_URI_SCHEME } from "../../VscodeDiffViewProvider"
 
 const openedMultiDiffTabs = new Set<vscode.Tab>()
 const comparedFilePaths = new Set<string>()
 const DOCUMENT_CLOSE_TIMEOUT_MS = 2_000
 
 export async function openMultiFileDiff(request: OpenMultiFileDiffRequest): Promise<OpenMultiFileDiffResponse> {
-    const cwd = await getCwd()
     for (const diff of request.diffs) {
         if (diff.filePath) comparedFilePaths.add(normalizePath(diff.filePath))
     }
@@ -19,18 +17,11 @@ export async function openMultiFileDiff(request: OpenMultiFileDiffRequest): Prom
         "vscode.changes",
         request.title,
         request.diffs.map((diff) => {
-            const file = vscode.Uri.file(diff.filePath || "")
-            const relativePath = path.relative(cwd, diff.filePath || "")
-            const left = diff.leftContent ?? ""
-            const right = diff.rightContent ?? ""
+            const filePath = diff.filePath || ""
             return [
-                file,
-                vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${relativePath}`).with({
-                    query: Buffer.from(left).toString("base64"),
-                }),
-                vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${relativePath}`).with({
-                    query: Buffer.from(right).toString("base64"),
-                }),
+                vscode.Uri.file(filePath),
+                createDiffDocumentUri(filePath, diff.leftContent ?? ""),
+                createDiffDocumentUri(filePath, diff.rightContent ?? ""),
             ]
         }),
     )
