@@ -3,11 +3,10 @@ import * as path from "node:path"
 import type { ClineApiServerMock } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { type ComposerTextReaderWindow, composerAtoms, expectComposerText, installComposerTextReader } from "@e2e/utils/composer"
-import { type FolderHost, folderE2e } from "@e2e/utils/folder-host"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { readTaskUiMessagesText, snapshotTaskIds, waitForNewTaskId } from "@e2e/utils/task-instance-store"
-import { CHROMIUM_SEED_TIMEOUT_MS, prepareBrowserExecutable, resolveRunChromiumSeed } from "@e2e/utils/web-fetch-browser-fixture"
+import { CHROMIUM_SEED_TIMEOUT_MS, prepareBrowserSession, resolveRunChromiumSeed } from "@e2e/utils/web-fetch-browser-fixture"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import { URI } from "vscode-uri"
 
@@ -32,28 +31,6 @@ async function setAutoApproveAction(sidebar: Frame, label: string, enabled: bool
     }
     await expect.poll(isChecked).toBe(enabled)
     await sidebar.getByLabel("Close auto-approve settings").click()
-}
-
-async function configureBrowser({ page, sidebar, dlineDir }: FolderHost, executable: string): Promise<void> {
-    await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
-    await sidebar.getByTestId("tab-browser").click()
-    await expect(sidebar.getByRole("heading", { name: "Browser Settings" })).toBeVisible()
-
-    const disableBrowserTool = sidebar.getByRole("checkbox", { name: "Disable browser tool usage", exact: true })
-    await expect(disableBrowserTool).toBeVisible()
-    if (await disableBrowserTool.isChecked()) await disableBrowserTool.press("Space")
-    await expect(disableBrowserTool).not.toBeChecked()
-
-    const executableField = sidebar.locator("#chrome-executable-path").locator("input")
-    await executableField.fill(executable)
-    await executableField.press("Tab")
-    const settingsFile = path.join(dlineDir, "data", "settings", "settings.json")
-    await expect
-        .poll(async () => JSON.parse(await readFile(settingsFile, "utf8")).browserSettings?.chromeExecutablePath)
-        .toBe(executable)
-    await sidebar.getByRole("button", { name: "Done", exact: true }).click()
-    await expect(sidebar.getByTestId("chat-input")).toBeVisible()
 }
 
 async function closeTask(sidebar: Frame): Promise<void> {
@@ -137,9 +114,7 @@ async function checkReasoning(page: Page, sidebar: Frame, server: ClineApiServer
     await expect(sidebar.getByText("Waiting...", { exact: true })).toHaveCount(0)
 }
 
-async function checkBrowserSession(host: FolderHost, server: ClineApiServerMock, executable: string): Promise<void> {
-    const { page, sidebar, dlineDocsDir } = host
-    await configureBrowser(host, executable)
+async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiServerMock, dlineDocsDir: string): Promise<void> {
     await setAutoApproveAction(sidebar, "Use the browser", true)
 
     const taskText = "Use the local browser page, scroll down and up, then complete."
@@ -384,7 +359,7 @@ async function checkDraftRebound(sidebar: Frame, server: ClineApiServerMock): Pr
     )
 }
 
-const browserFolderE2e = folderE2e.extend<{ browserSeed: string }>({
+const browserE2e = e2e.extend<{ browserSeed: string }>({
     browserSeed: [
         async ({}, use) => {
             await use(await resolveRunChromiumSeed())
@@ -393,31 +368,49 @@ const browserFolderE2e = folderE2e.extend<{ browserSeed: string }>({
     ],
 })
 
-browserFolderE2e(
+browserE2e(
     "Chat - completion replies, restored reasoning, and Browser Session rendering",
-    async function checkCompletionRendering({ browserSeed, folderHost, server }) {
-        browserFolderE2e.setTimeout(180_000)
-        const { page, sidebar } = folderHost
-        await folderHost.closeOpenTask()
-        await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAi)
-        await folderE2e.step("Sent feedback never returns to the composer", () => checkDraftRebound(sidebar, server))
-        await closeTask(sidebar)
-        expectRequests(server, "openai-compatible-chat", 3)
+    async function checkCompletionRendering({
+        browserSeed,
+        dlineDir,
+        dlineDocsDir,
+        dlineHomeDir,
+        helper,
+        openVSCode,
+        server,
+        userDataDir,
+        workspaceDir,
+    }) {
+        browserE2e.setTimeout(180_000)
+        await prepareBrowserSession(dlineDir, dlineHomeDir, browserSeed)
+        const app = await openVSCode(workspaceDir)
+        try {
+            const page = await app.firstWindow()
+            await E2ETestHelper.openClineSidebar(page)
+            const sidebar = await helper.getSidebar(page)
+            await E2ETestHelper.dismissWhatsNewModal(sidebar)
+            await helper.signin(sidebar)
+            await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAi)
+            await browserE2e.step("Sent feedback never returns to the composer", () => checkDraftRebound(sidebar, server))
+            await closeTask(sidebar)
+            expectRequests(server, "openai-compatible-chat", 3)
 
-        server.resetOpenAiMock()
-        await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
-        await folderE2e.step("Reasoning precedes completion live and after reopening History", () =>
-            checkReasoning(page, sidebar, server),
-        )
-        await closeTask(sidebar)
-        expectRequests(server, "openai-compatible-responses", 1)
+            server.resetOpenAiMock()
+            await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
+            await browserE2e.step("Reasoning precedes completion live and after reopening History", () =>
+                checkReasoning(page, sidebar, server),
+            )
+            await closeTask(sidebar)
+            expectRequests(server, "openai-compatible-responses", 1)
 
-        server.resetOpenAiMock()
-        const executable = await prepareBrowserExecutable(folderHost.dlineHomeDir, browserSeed)
-        await browserFolderE2e.step("Browser navigation stays in its frame and ordinary text stays outside", () =>
-            checkBrowserSession(folderHost, server, executable),
-        )
-        await folderHost.expectNoNewDlineErrors()
+            server.resetOpenAiMock()
+            await browserE2e.step("Browser navigation stays in its frame and ordinary text stays outside", () =>
+                checkBrowserSession(page, sidebar, server, dlineDocsDir),
+            )
+            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+        } finally {
+            await closeElectronHost(app)
+        }
     },
 )
 

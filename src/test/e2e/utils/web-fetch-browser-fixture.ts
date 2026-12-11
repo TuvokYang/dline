@@ -110,7 +110,7 @@ async function prepareBrowserCache(dlineHomeDir: string, seedDir: string): Promi
 }
 
 /** Resolve the private copy explicitly so the host cannot choose a machine-installed Chrome instead. */
-export async function prepareBrowserExecutable(dlineHomeDir: string, seedDir: string): Promise<string> {
+async function prepareBrowserExecutable(dlineHomeDir: string, seedDir: string): Promise<string> {
     const { executablePath } = await PCR({ cacheDir: seedDir, downloadPath: seedDir, revision: CHROMIUM_REVISION, retry: 0 })
     const relative = path.relative(seedDir, executablePath)
     if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
@@ -122,9 +122,18 @@ export async function prepareBrowserExecutable(dlineHomeDir: string, seedDir: st
     return isolated
 }
 
+/** Seed the isolated host before launch; no live Settings mutation is needed by the rendering journey. */
+export async function prepareBrowserSession(dlineDir: string, dlineHomeDir: string, seedDir: string): Promise<void> {
+    const chromeExecutablePath = await prepareBrowserExecutable(dlineHomeDir, seedDir)
+    await writeBrowserSettings(dlineDir, { chromeExecutablePath, disableToolUse: false, remoteBrowserEnabled: false })
+}
+
 export async function prepareWebFetchBrowser(dlineDir: string, dlineHomeDir: string, seedDir: string): Promise<void> {
     await prepareBrowserCache(dlineHomeDir, seedDir)
+    await writeBrowserSettings(dlineDir, { customArgs: "--no-sandbox" })
+}
 
+async function writeBrowserSettings(dlineDir: string, patch: Partial<Omit<BrowserSettings, "viewport">>): Promise<void> {
     const file = path.join(dlineDir, "data", "settings", "settings.json")
     const settings = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>
     const browserSettings = (settings.browserSettings ?? {}) as Partial<BrowserSettings>
@@ -135,7 +144,7 @@ export async function prepareWebFetchBrowser(dlineDir: string, dlineHomeDir: str
             ...DEFAULT_BROWSER_SETTINGS.viewport,
             ...browserSettings.viewport,
         },
-        customArgs: "--no-sandbox",
+        ...patch,
     } satisfies BrowserSettings
     await writeFile(file, `${JSON.stringify(settings, null, 2)}\n`, "utf8")
 }
