@@ -4,6 +4,7 @@ import type { ClineApiServerMock, MockThinkingConfig } from "@e2e/fixtures/serve
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { expectComposerText } from "@e2e/utils/composer"
 import { type FolderHost, folderE2e } from "@e2e/utils/folder-host"
+import { E2ETestHelper } from "@e2e/utils/helpers"
 import { captureWindow } from "@e2e/utils/region-screenshot"
 import { snapshotTaskIds, waitForNewTaskId, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import { type ElectronApplication, expect, type Frame, type Locator, type Page, type TestInfo } from "@playwright/test"
@@ -242,14 +243,8 @@ function escapeName(value: string): string {
 async function openProfile(host: ThinkingHost): Promise<Locator> {
     const { page, sidebar } = host
     const heading = sidebar.getByRole("heading", { name: "API Configuration", exact: true })
-    const announcement = sidebar.getByRole("dialog", { name: /New in v/ })
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    // The release announcement can finish rendering after the shared host reports its composer ready.
-    await expect(heading.or(announcement).first()).toBeVisible()
-    if (await announcement.isVisible()) {
-        await announcement.getByRole("button", { name: "Close", exact: true }).click()
-    }
-    await expect(heading).toBeVisible()
+    await E2ETestHelper.revealSidebarControl(sidebar, heading)
     const card = sidebar.getByTestId("api-profile-card").filter({
         has: sidebar.getByRole("button", { name: new RegExp(`^(Expand|Collapse) ${escapeName(host.profileName)}$`) }),
     })

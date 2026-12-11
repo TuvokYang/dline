@@ -535,6 +535,16 @@ export class E2ETestHelper {
         this.cachedFrame = null
     }
 
+    /** Wait for a sidebar control even if a release announcement takes focus before it appears. */
+    public static async revealSidebarControl(sidebar: Frame, control: Locator): Promise<void> {
+        const announcement = sidebar.getByRole("dialog", { name: /New in v/ })
+        await expect(control.or(announcement).first()).toBeVisible()
+        if (await announcement.isVisible()) {
+            await announcement.getByRole("button", { name: "Close", exact: true }).click()
+        }
+        await expect(control).toBeVisible()
+    }
+
     /** Dismiss "What's New" version announcement modal if visible. */
     public static async dismissWhatsNewModal(sidebar: Frame): Promise<void> {
         const whatsNewDialog = sidebar.getByRole("heading", { name: /New in v/ })

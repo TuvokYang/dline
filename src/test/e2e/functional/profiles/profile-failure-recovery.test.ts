@@ -346,7 +346,10 @@ e2e(
             await helper.signin(sidebar)
             const context: CaseContext = { dlineDocsDir, server, sidebar, target }
             const selector = sidebar.getByRole("button", { name: "Select model", exact: true })
-            const expectSource = () => expect(selector).toHaveText(source.name)
+            const expectSource = async () => {
+                await E2ETestHelper.revealSidebarControl(sidebar, selector)
+                await expect(selector).toHaveText(source.name)
+            }
 
             await e2e.step("Switch after the retry interaction follows a real tool turn", async () => {
                 await expectSource()

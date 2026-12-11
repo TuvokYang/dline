@@ -7,7 +7,7 @@ import { type FolderHost, folderE2e } from "@e2e/utils/folder-host"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { readTaskUiMessagesText, snapshotTaskIds, waitForNewTaskId } from "@e2e/utils/task-instance-store"
-import { CHROMIUM_SEED_TIMEOUT_MS, prepareBrowserCache, resolveRunChromiumSeed } from "@e2e/utils/web-fetch-browser-fixture"
+import { CHROMIUM_SEED_TIMEOUT_MS, prepareBrowserExecutable, resolveRunChromiumSeed } from "@e2e/utils/web-fetch-browser-fixture"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import { URI } from "vscode-uri"
 
@@ -34,7 +34,7 @@ async function setAutoApproveAction(sidebar: Frame, label: string, enabled: bool
     await sidebar.getByLabel("Close auto-approve settings").click()
 }
 
-async function setBrowserToolEnabled(page: Page, sidebar: Frame, enabled: boolean): Promise<void> {
+async function configureBrowser({ page, sidebar, dlineDir }: FolderHost, executable: string): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
     await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
     await sidebar.getByTestId("tab-browser").click()
@@ -42,10 +42,16 @@ async function setBrowserToolEnabled(page: Page, sidebar: Frame, enabled: boolea
 
     const disableBrowserTool = sidebar.getByRole("checkbox", { name: "Disable browser tool usage", exact: true })
     await expect(disableBrowserTool).toBeVisible()
-    if ((await disableBrowserTool.isChecked()) === enabled) {
-        await disableBrowserTool.press("Space")
-    }
-    await expect(disableBrowserTool).toBeChecked({ checked: !enabled })
+    if (await disableBrowserTool.isChecked()) await disableBrowserTool.press("Space")
+    await expect(disableBrowserTool).not.toBeChecked()
+
+    const executableField = sidebar.locator("#chrome-executable-path").locator("input")
+    await executableField.fill(executable)
+    await executableField.press("Tab")
+    const settingsFile = path.join(dlineDir, "data", "settings", "settings.json")
+    await expect
+        .poll(async () => JSON.parse(await readFile(settingsFile, "utf8")).browserSettings?.chromeExecutablePath)
+        .toBe(executable)
     await sidebar.getByRole("button", { name: "Done", exact: true }).click()
     await expect(sidebar.getByTestId("chat-input")).toBeVisible()
 }
@@ -131,8 +137,9 @@ async function checkReasoning(page: Page, sidebar: Frame, server: ClineApiServer
     await expect(sidebar.getByText("Waiting...", { exact: true })).toHaveCount(0)
 }
 
-async function checkBrowserSession({ page, sidebar, dlineDocsDir }: FolderHost, server: ClineApiServerMock): Promise<void> {
-    await setBrowserToolEnabled(page, sidebar, true)
+async function checkBrowserSession(host: FolderHost, server: ClineApiServerMock, executable: string): Promise<void> {
+    const { page, sidebar, dlineDocsDir } = host
+    await configureBrowser(host, executable)
     await setAutoApproveAction(sidebar, "Use the browser", true)
 
     const taskText = "Use the local browser page, scroll down and up, then complete."
@@ -406,9 +413,9 @@ browserFolderE2e(
         expectRequests(server, "openai-compatible-responses", 1)
 
         server.resetOpenAiMock()
-        await prepareBrowserCache(folderHost.dlineHomeDir, browserSeed)
+        const executable = await prepareBrowserExecutable(folderHost.dlineHomeDir, browserSeed)
         await browserFolderE2e.step("Browser navigation stays in its frame and ordinary text stays outside", () =>
-            checkBrowserSession(folderHost, server),
+            checkBrowserSession(folderHost, server, executable),
         )
         await folderHost.expectNoNewDlineErrors()
     },

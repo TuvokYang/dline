@@ -102,10 +102,24 @@ export const webFetchE2e = e2e.extend<Record<never, never>, { webFetchChromiumSe
     ],
 })
 
-export async function prepareBrowserCache(dlineHomeDir: string, seedDir: string): Promise<void> {
+async function prepareBrowserCache(dlineHomeDir: string, seedDir: string): Promise<string> {
     const testPuppeteerDir = path.join(dlineHomeDir, "puppeteer")
     await rm(testPuppeteerDir, { recursive: true, force: true })
     await cp(seedDir, testPuppeteerDir, { recursive: true })
+    return testPuppeteerDir
+}
+
+/** Resolve the private copy explicitly so the host cannot choose a machine-installed Chrome instead. */
+export async function prepareBrowserExecutable(dlineHomeDir: string, seedDir: string): Promise<string> {
+    const { executablePath } = await PCR({ cacheDir: seedDir, downloadPath: seedDir, revision: CHROMIUM_REVISION, retry: 0 })
+    const relative = path.relative(seedDir, executablePath)
+    if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+        throw new Error("The pinned Chromium executable is outside the shared seed")
+    }
+    const dir = await prepareBrowserCache(dlineHomeDir, seedDir)
+    const isolated = path.join(dir, relative)
+    await access(isolated)
+    return isolated
 }
 
 export async function prepareWebFetchBrowser(dlineDir: string, dlineHomeDir: string, seedDir: string): Promise<void> {
