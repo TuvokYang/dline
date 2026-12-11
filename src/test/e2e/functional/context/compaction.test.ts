@@ -1370,7 +1370,7 @@ e2e(
  */
 e2e(
     "Auto compact - the absolute cap applies the shared 2K tolerance and a post-compaction Retry replays its request",
-    async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
+    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
         await configureTriggerBoundary(dlineDir, 1_000_000, 272_000)
         const app = await openVSCode(workspaceDir)
         try {
@@ -1381,7 +1381,7 @@ e2e(
                 [
                     {
                         name: "The absolute cap applies the shared 2K tolerance",
-                        run: () => checkAbsoluteCapTolerance(launch),
+                        run: () => checkAbsoluteCapTolerance(launch, dlineDocsDir),
                     },
                     {
                         name: "A manual Retry after a post-compaction Provider failure replays the request without recompacting",
@@ -1396,8 +1396,9 @@ e2e(
     },
 )
 
-async function checkAbsoluteCapTolerance(launch: JourneyLaunch): Promise<void> {
+async function checkAbsoluteCapTolerance(launch: JourneyLaunch, dlineDocsDir: string): Promise<void> {
     const { allowances, server, sidebar, userDataDir } = launch
+    const before = await snapshotTaskIds(dlineDocsDir)
     server.resetOpenAiMock()
     const belowFeedback = "E2E_ABSOLUTE_BELOW_CONTINUE"
     const triggerFeedback = "E2E_ABSOLUTE_TRIGGER_CONTINUE"
@@ -1452,7 +1453,7 @@ async function checkAbsoluteCapTolerance(launch: JourneyLaunch): Promise<void> {
     expect(
         server.getMockConsumptions("openai-compatible-responses").every((request) => request.contractError === undefined),
     ).toBe(true)
-    await closeCurrentTask(sidebar)
+    await closeScenarioTask(sidebar, dlineDocsDir, before)
     await expectNoNewDlineErrors(userDataDir, allowances)
 }
 

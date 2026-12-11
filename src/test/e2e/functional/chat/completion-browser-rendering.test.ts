@@ -7,6 +7,7 @@ import { type FolderHost, folderE2e } from "@e2e/utils/folder-host"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { readTaskUiMessagesText, snapshotTaskIds, waitForNewTaskId } from "@e2e/utils/task-instance-store"
+import { CHROMIUM_SEED_TIMEOUT_MS, prepareBrowserCache, resolveRunChromiumSeed } from "@e2e/utils/web-fetch-browser-fixture"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import { URI } from "vscode-uri"
 
@@ -377,10 +378,19 @@ async function checkDraftRebound(sidebar: Frame, server: ClineApiServerMock): Pr
     )
 }
 
-folderE2e(
+const browserFolderE2e = folderE2e.extend<{ browserSeed: string }>({
+    browserSeed: [
+        async ({}, use) => {
+            await use(await resolveRunChromiumSeed())
+        },
+        { timeout: CHROMIUM_SEED_TIMEOUT_MS },
+    ],
+})
+
+browserFolderE2e(
     "Chat - completion replies, restored reasoning, and Browser Session rendering",
-    async function checkCompletionRendering({ folderHost, server }) {
-        folderE2e.setTimeout(180_000)
+    async function checkCompletionRendering({ browserSeed, folderHost, server }) {
+        browserFolderE2e.setTimeout(180_000)
         const { page, sidebar } = folderHost
         await folderHost.closeOpenTask()
         await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAi)
@@ -397,7 +407,8 @@ folderE2e(
         expectRequests(server, "openai-compatible-responses", 1)
 
         server.resetOpenAiMock()
-        await folderE2e.step("Browser navigation stays in its frame and ordinary text stays outside", () =>
+        await prepareBrowserCache(folderHost.dlineHomeDir, browserSeed)
+        await browserFolderE2e.step("Browser navigation stays in its frame and ordinary text stays outside", () =>
             checkBrowserSession(folderHost, server),
         )
         await folderHost.expectNoNewDlineErrors()

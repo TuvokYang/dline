@@ -7,9 +7,9 @@ import { E2ETestHelper, e2e } from "./helpers"
 import { E2E_OUTPUT_ROOT } from "./run-context"
 
 /** Download outside the test budget so mirror latency does not consume its behavior timeout. */
-const WEB_FETCH_CHROMIUM_SEED_TIMEOUT_MS = 600_000
-/** A claim older than the worker fixture timeout is treated as abandoned. */
-const STALE_CHROMIUM_CLAIM_MS = WEB_FETCH_CHROMIUM_SEED_TIMEOUT_MS
+export const CHROMIUM_SEED_TIMEOUT_MS = 600_000
+/** A claim older than the fixture timeout is treated as abandoned. */
+const STALE_CHROMIUM_CLAIM_MS = CHROMIUM_SEED_TIMEOUT_MS
 const CHROMIUM_READY_MARKER = "chromium.ready"
 const CHROMIUM_ATTEMPT_MARKER = "chromium-download-attempted"
 const CHROMIUM_POLL_INTERVAL_MS = 500
@@ -35,7 +35,7 @@ export async function resolveChromiumSeed(seedDir: string, runDir: string, downl
     const readyMarker = path.join(seedDir, CHROMIUM_READY_MARKER)
     const attemptMarker = path.join(runDir, CHROMIUM_ATTEMPT_MARKER)
     const claimDir = `${seedDir}.claim`
-    const deadline = Date.now() + WEB_FETCH_CHROMIUM_SEED_TIMEOUT_MS
+    const deadline = Date.now() + CHROMIUM_SEED_TIMEOUT_MS
     const isReady = async () => {
         const revision = await readFile(readyMarker, "utf8").catch((error: NodeJS.ErrnoException) => {
             if (error.code === "ENOENT") return ""
@@ -89,19 +89,27 @@ export async function resolveChromiumSeed(seedDir: string, runDir: string, downl
     throw new Error(`Timed out waiting for the shared Chromium seed at ${seedDir}`)
 }
 
+export function resolveRunChromiumSeed(): Promise<string> {
+    return resolveChromiumSeed(CHROMIUM_SEED_ROOT, E2E_OUTPUT_ROOT)
+}
+
 export const webFetchE2e = e2e.extend<Record<never, never>, { webFetchChromiumSeed: string }>({
     webFetchChromiumSeed: [
         async ({}, use) => {
-            await use(await resolveChromiumSeed(CHROMIUM_SEED_ROOT, E2E_OUTPUT_ROOT))
+            await use(await resolveRunChromiumSeed())
         },
-        { scope: "worker", timeout: WEB_FETCH_CHROMIUM_SEED_TIMEOUT_MS },
+        { scope: "worker", timeout: CHROMIUM_SEED_TIMEOUT_MS },
     ],
 })
 
-export async function prepareWebFetchBrowser(dlineDir: string, dlineHomeDir: string, seedDir: string): Promise<void> {
+export async function prepareBrowserCache(dlineHomeDir: string, seedDir: string): Promise<void> {
     const testPuppeteerDir = path.join(dlineHomeDir, "puppeteer")
     await rm(testPuppeteerDir, { recursive: true, force: true })
     await cp(seedDir, testPuppeteerDir, { recursive: true })
+}
+
+export async function prepareWebFetchBrowser(dlineDir: string, dlineHomeDir: string, seedDir: string): Promise<void> {
+    await prepareBrowserCache(dlineHomeDir, seedDir)
 
     const file = path.join(dlineDir, "data", "settings", "settings.json")
     const settings = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>
