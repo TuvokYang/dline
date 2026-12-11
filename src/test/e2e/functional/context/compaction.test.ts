@@ -21,7 +21,7 @@ import { countOccurrences, estimateTokens, expectCompactionBudgetFormula } from 
 import { expectComposerPlaceholder, expectComposerText, PASTED_PNG_CHIP_NAME } from "@e2e/utils/composer"
 import { functionalJourney } from "@e2e/utils/functional-steps"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
-import { closeElectronHost, quitElectronHost } from "@e2e/utils/host-lifecycle"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { readTaskConversation, snapshotTaskIds, waitForNewTaskId, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import { expect, type Frame, type Locator, type TestInfo } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
@@ -1897,7 +1897,7 @@ e2e(
             expect(recoveredConversation).not.toContain(middleMarker)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, [/context window/i])
         } finally {
-            await quitElectronHost(app)
+            await closeElectronHost(app)
             helper.clearCachedFrame()
         }
     },

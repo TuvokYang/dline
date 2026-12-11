@@ -241,8 +241,15 @@ function escapeName(value: string): string {
 
 async function openProfile(host: ThinkingHost): Promise<Locator> {
     const { page, sidebar } = host
+    const heading = sidebar.getByRole("heading", { name: "API Configuration", exact: true })
+    const announcement = sidebar.getByRole("dialog", { name: /New in v/ })
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration", exact: true })).toBeVisible()
+    // The release announcement can finish rendering after the shared host reports its composer ready.
+    await expect(heading.or(announcement).first()).toBeVisible()
+    if (await announcement.isVisible()) {
+        await announcement.getByRole("button", { name: "Close", exact: true }).click()
+    }
+    await expect(heading).toBeVisible()
     const card = sidebar.getByTestId("api-profile-card").filter({
         has: sidebar.getByRole("button", { name: new RegExp(`^(Expand|Collapse) ${escapeName(host.profileName)}$`) }),
     })

@@ -40,13 +40,12 @@ async function setBrowserToolEnabled(page: Page, sidebar: Frame, enabled: boolea
     await sidebar.getByTestId("tab-browser").click()
     await expect(sidebar.getByRole("heading", { name: "Browser Settings" })).toBeVisible()
 
-    const disableBrowserTool = sidebar.locator("vscode-checkbox").filter({ hasText: "Disable browser tool usage" })
-    await expect(disableBrowserTool).toHaveCount(1)
-    const isDisabled = () => disableBrowserTool.evaluate((element) => Boolean((element as HTMLInputElement).checked))
-    if ((await isDisabled()) === enabled) {
-        await sidebar.getByText("Disable browser tool usage", { exact: true }).click()
+    const disableBrowserTool = sidebar.getByRole("checkbox", { name: "Disable browser tool usage", exact: true })
+    await expect(disableBrowserTool).toBeVisible()
+    if ((await disableBrowserTool.isChecked()) === enabled) {
+        await disableBrowserTool.press("Space")
     }
-    await expect.poll(isDisabled).toBe(!enabled)
+    await expect(disableBrowserTool).toBeChecked({ checked: !enabled })
     await sidebar.getByRole("button", { name: "Done", exact: true }).click()
     await expect(sidebar.getByTestId("chat-input")).toBeVisible()
 }
