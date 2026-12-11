@@ -17,6 +17,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { type ElectronApplication, expect, type Frame, type Locator, type Page, test } from "@playwright/test"
 import { downloadAndUnzipVSCode, SilentReporter } from "@vscode/test-electron"
+import distributions from "../../../shared/extension-distributions.json"
 import { ClineApiServerMock } from "../fixtures/server"
 import { type E2EProfileMode, type PreparedE2EState, prepareE2EState } from "./api-profile"
 import { recordFirstWindow, recordWindowReady } from "./functional-host-timing"
@@ -118,6 +119,9 @@ export interface DlineOutputBaseline {
 }
 
 const SIDEBAR_STARTUP_MS = 60_000
+const SIDEBAR_EXTENSION_SELECTOR = Object.values(distributions)
+    .map(({ packageName }) => `iframe[src*=".${packageName}&" i]`)
+    .join(", ")
 const initializedSidebars = new WeakSet<Page>()
 
 function sidebarTimeout(page: Page): number {
@@ -218,7 +222,7 @@ export class E2ETestHelper {
             // Dline contributes one webview view; editor tabs have a different purpose.
             const shell = page
                 .locator('iframe.webview[src^="vscode-webview://"][src*="purpose=webviewView"]')
-                .and(page.locator('iframe[src*=".dline&" i], iframe[src*=".dline-insiders&" i]'))
+                .and(page.locator(SIDEBAR_EXTENSION_SELECTOR))
             const root = shell.contentFrame().frameLocator("iframe#active-frame").locator("#root")
             // Callers need a Frame for the sign-in and interaction helpers. Resolve it from the
             // exact matched root; the locator can follow a shell replacement during the wait.
