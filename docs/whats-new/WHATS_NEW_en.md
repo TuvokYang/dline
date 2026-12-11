@@ -19,10 +19,10 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
 ## 0.14.5
 
 - **Run Antigravity** with your local `agy` sign-in and let subagents delegate tools under Dline’s approval settings.
-- **Check your quota** for the active Profile in the recent tasks view or a narrow sidebar.
+- **Retry after quota exhaustion**: control automatic retries in General settings and track recovery in the quota card.
 - **Recover from repetition** automatically when a reply or reasoning stream gets stuck repeating itself.
 - **Read compaction summaries** as scrollable Markdown with task progress listed separately.
-- **Resume when ready** after a manual checkpoint restore by selecting Resume to send the next request.
+- **Explain a completion**: open the VS Code diff from a completion card to see inline comments on that task's changes.
 
 ## 0.14.4
 

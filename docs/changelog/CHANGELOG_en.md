@@ -7,6 +7,7 @@
 - Antigravity Profiles offer model-specific reasoning effort, five-hour and weekly quotas, and cost estimates based on custom prices.
 - Main tasks and standard subagents stop a repeating reply or reasoning stream and automatically continue the task.
 - General settings add a stream idle timeout in seconds (120 by default); when a model response produces nothing within that window, Dline stops the request and sends it again.
+- General settings add a switch for automatic retries after quota exhaustion, and the quota card shows recheck and recovery status.
 
 ### Changed
 - Panels in the same workspace share quota readings for the active Profile, including the recent tasks view and narrow sidebars.
@@ -27,6 +28,9 @@
 - Tasks continue after a successful manual `/compact`.
 - Manually restoring a checkpoint pauses the task until you select Resume to send the next request.
 - Tasks that change workspace files show View Changes and Explain Changes as soon as they finish.
+- Explain Changes on a completion card reads only that task's snapshots for the selected completion interval and shows inline comments in the VS Code diff editor.
+- Antigravity tasks and ACP subagents no longer show confirmed quota failures as ordinary replies.
+- On Windows, warm PowerShell terminals use the configured launch settings.
 - Profile tooltips show the effective model ID, context window, and prices.
 - Local absolute paths, `file://` URIs, and `#L` line-fragment links in Markdown open in VS Code at the target line.
 - Subagent views show the timeout used for that run.
