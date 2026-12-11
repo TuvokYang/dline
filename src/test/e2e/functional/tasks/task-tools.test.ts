@@ -5,6 +5,7 @@ import { expectOwnedUserFeedback } from "@e2e/utils/compaction-request-oracle"
 import { expectComposerText } from "@e2e/utils/composer"
 import { type FunctionalStep, functionalJourney } from "@e2e/utils/functional-steps"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { captureRegion } from "@e2e/utils/region-screenshot"
 import { readTaskActivities, readTaskConversationText } from "@e2e/utils/task-instance-store"
 import { sendTask, setAutoApproveAction } from "@e2e/utils/task-tool-fixture"
 import { startFooterActionStabilityObserver, stopFooterActionStabilityObserver } from "@e2e/utils/ui-stability"
@@ -28,7 +29,7 @@ import {
  * checkpoint baseline, which is often still initializing when Approve is
  * clicked. The default 5 s poll left well under a second for all of that.
  */
-const APPROVED_WRITE_TIMEOUT_MS = 15_000
+const APPROVED_WRITE_TIMEOUT_MS = 10_000
 
 /** Terminal execution modes the settings dropdown offers for `execute_command`. */
 type TerminalExecutionMode = "vscodeTerminal" | "backgroundExec"
@@ -47,7 +48,7 @@ const TERMINAL_EXECUTION_MODE_LABELS: Record<TerminalExecutionMode, string> = {
  */
 async function selectTerminalExecutionMode(page: Page, sidebar: Frame, mode: TerminalExecutionMode): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
     await sidebar.getByTestId("tab-terminal").click()
     const dropdown = sidebar.locator("#terminal-execution-mode")
     const currentMode = () => dropdown.evaluate((element) => (element as HTMLSelectElement).value)
@@ -107,7 +108,7 @@ async function finishTaskStep(sidebar: Frame): Promise<void> {
 
 e2e(
     "Tools - approvals, drafts and parallel tool results share one session",
-    async ({ dlineDocsDir, helper, page, server, sidebar, userDataDir, workspaceDir }) => {
+    async ({ app, dlineDocsDir, helper, page, server, sidebar, userDataDir, workspaceDir }) => {
         await helper.signin(sidebar)
 
         const input = sidebar.getByTestId("chat-input")
@@ -186,12 +187,12 @@ e2e(
 
                     await sendTask(sidebar, "Read the requested project files and the external path in one batch.")
                     const rejectButton = sidebar.getByText("Reject", { exact: true })
-                    await expect(rejectButton).toBeVisible({ timeout: 60_000 })
+                    await expect(rejectButton).toBeVisible()
                     await rejectButton.click()
 
                     await expect(
                         sidebar.getByText("E2E_MISSING_EXTERNAL_REJECTION_CONTINUED", { exact: false }).last(),
-                    ).toBeVisible({ timeout: 30_000 })
+                    ).toBeVisible()
                     await expect.poll(() => server.openAiRequestCount).toBe(2)
 
                     const taskId = await E2ETestHelper.waitForValue(async () => {
@@ -256,7 +257,7 @@ e2e(
                         await sendTask(sidebar, "Read the project README and report that the read completed.")
                         await expect(
                             sidebar.getByText("E2E read completed after the tool result.", { exact: false }).last(),
-                        ).toBeVisible({ timeout: 60_000 })
+                        ).toBeVisible()
                         expect(server.getMockConsumptions("openai-compatible-chat").map((entry) => entry.toolName)).toEqual([
                             "read_file",
                             "attempt_completion",
@@ -293,7 +294,7 @@ e2e(
                             sidebar,
                             "Read mention-source.txt and confirm completion without following references inside it.",
                         )
-                        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+                        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
                         expect(server.getMockConsumptions("openai-compatible-chat").map((entry) => entry.toolName)).toEqual([
                             "read_file",
                             "attempt_completion",
@@ -316,7 +317,7 @@ e2e(
                         )
                         await sendTask(sidebar, "Request an explicitly approved project read.")
                         const approveButton = sidebar.getByText("Approve", { exact: true })
-                        await expect(approveButton).toBeVisible({ timeout: 60_000 })
+                        await expect(approveButton).toBeVisible()
                         await startFooterActionStabilityObserver(sidebar, ["Approve"])
                         await sidebar.page().waitForTimeout(750)
                         expect(await stopFooterActionStabilityObserver(sidebar)).toEqual([])
@@ -325,9 +326,7 @@ e2e(
 
                         await expectComposerText(input, "")
                         await expectSingleUserFeedback(sidebar, "E2E_READ_APPROVAL_NOTE")
-                        await expect(sidebar.getByText("E2E_READ_APPROVAL_DRAFT_OK", { exact: false }).last()).toBeVisible({
-                            timeout: 60_000,
-                        })
+                        await expect(sidebar.getByText("E2E_READ_APPROVAL_DRAFT_OK", { exact: false }).last()).toBeVisible()
                         await expect.poll(() => server.openAiRequestCount).toBe(2)
                         const continuation = server.getMockConsumptions("openai-compatible-chat")[1]
                         expect(continuation.requestToolResults).toContainEqual(
@@ -356,15 +355,13 @@ e2e(
                         )
                         await sendTask(sidebar, "Request a project read that will be rejected.")
                         const rejectButton = sidebar.getByText("Reject", { exact: true })
-                        await expect(rejectButton).toBeVisible({ timeout: 60_000 })
+                        await expect(rejectButton).toBeVisible()
                         await input.fill("E2E_READ_REJECT_FEEDBACK")
                         await rejectButton.click()
 
                         await expectComposerText(input, "")
                         await expectSingleUserFeedback(sidebar, "E2E_READ_REJECT_FEEDBACK")
-                        await expect(sidebar.getByText("E2E_READ_REJECTION_CONTINUED", { exact: false }).last()).toBeVisible({
-                            timeout: 60_000,
-                        })
+                        await expect(sidebar.getByText("E2E_READ_REJECTION_CONTINUED", { exact: false }).last()).toBeVisible()
                         await expect.poll(() => server.openAiRequestCount).toBe(2)
                         const continuation = server.getMockConsumptions("openai-compatible-chat")[1]
                         expect(continuation.requestToolResults).toContainEqual(
@@ -443,10 +440,10 @@ e2e(
                     )
 
                     await sendTask(sidebar, "Repeat the same project read until the mistake-limit recovery is required.")
-                    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(4)
+                    await expect.poll(() => server.openAiRequestCount).toBe(4)
 
                     const attention = sidebar.getByTestId("error-message-box")
-                    await expect(attention.getByText("Task Needs Attention", { exact: true })).toBeVisible({ timeout: 60_000 })
+                    await expect(attention.getByText("Task Needs Attention", { exact: true })).toBeVisible()
                     const processAnyway = sidebar.getByRole("contentinfo").locator('vscode-button[aria-label="Process Anyway"]')
                     await expect(processAnyway).toBeVisible()
 
@@ -456,7 +453,7 @@ e2e(
                     await expectSingleUserFeedback(sidebar, guidance)
                     await expect(
                         sidebar.getByText("E2E_PROCESS_ANYWAY_PRESERVED_RESULTS_OK", { exact: false }).last(),
-                    ).toBeVisible({ timeout: 60_000 })
+                    ).toBeVisible()
                     await expect.poll(() => server.openAiRequestCount).toBe(5)
 
                     const consumptions = server.getMockConsumptions("openai-compatible-chat")
@@ -573,9 +570,7 @@ e2e(
                     )
 
                     await sendTask(sidebar, "Run four independent tools in one parallel response.")
-                    await expect(sidebar.getByText("E2E_PARALLEL_TOOL_RESULTS_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 90_000,
-                    })
+                    await expect(sidebar.getByText("E2E_PARALLEL_TOOL_RESULTS_OK", { exact: false }).last()).toBeVisible()
                     expect((await readFile(writtenPath, "utf8")).replaceAll("\r\n", "\n")).toBe("parallel write persisted\n")
                     expect((await readFile(replacedPath, "utf8")).replaceAll("\r\n", "\n")).toBe("after\n")
 
@@ -633,10 +628,10 @@ e2e(
 
                     await sendTask(sidebar, "E2E_UNSENT_DRAFT_FOREGROUND_TASK")
                     const approveButton = sidebar.getByText("Approve", { exact: true })
-                    await expect(approveButton).toBeVisible({ timeout: 60_000 })
+                    await expect(approveButton).toBeVisible()
                     await approveButton.click()
                     const copyCommandButton = sidebar.getByRole("button", { name: "Copy command" }).last()
-                    await expect(copyCommandButton).toBeVisible({ timeout: 60_000 })
+                    await expect(copyCommandButton).toBeVisible()
                     const commandActions = copyCommandButton.locator(
                         "xpath=ancestor::div[.//button[normalize-space()='Cancel']][1]",
                     )
@@ -650,7 +645,7 @@ e2e(
 
                     await expect(
                         sidebar.getByTestId("completion-output-scroll").filter({ hasText: "E2E_UNSENT_DRAFT_FOREGROUND_DONE" }),
-                    ).toBeVisible({ timeout: 60_000 })
+                    ).toBeVisible()
                     await page.waitForTimeout(1_000)
 
                     await expectComposerText(input, unsentDraft)
@@ -723,8 +718,8 @@ e2e(
                     )
 
                     await sendTask(sidebar, "Run one successful muted command without a timeout, then one failing muted command.")
-                    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(3)
-                    await expect(sidebar.getByText(failureMarker, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+                    await expect.poll(() => server.openAiRequestCount).toBe(3)
+                    await expect(sidebar.getByText(failureMarker, { exact: false }).last()).toBeVisible()
                     await sidebar.getByRole("button", { name: successCommand, exact: true }).click()
                     await expect(sidebar.getByText(successMarker, { exact: false }).last()).toBeVisible()
 
@@ -832,8 +827,9 @@ e2e(
                     expect(activityHierarchy.outerBorderColor).not.toBe(activityHierarchy.innerBorderColor)
                     expect(activityHierarchy.overflows).toBe(false)
                     expect(activityHierarchy.commandBackground).not.toBe(activityHierarchy.headerBackground)
+                    const activityList = sidebar.getByTestId("activity-list")
                     const desktopActivityScreenshot = e2e.info().outputPath("activity-command-hierarchy-desktop.png")
-                    await sidebar.getByTestId("activity-list").screenshot({ path: desktopActivityScreenshot })
+                    await captureRegion(app, activityList, desktopActivityScreenshot)
                     await e2e.info().attach("activity-command-hierarchy-desktop", {
                         path: desktopActivityScreenshot,
                         contentType: "image/png",
@@ -870,7 +866,7 @@ e2e(
                     expect(narrowEnvironmentModeLayout.groupWidth).toBeLessThan(environmentModeLayout.groupWidth)
                     expect(narrowEnvironmentModeLayout.environmentWidth).toBeLessThan(environmentModeLayout.environmentWidth)
                     const narrowActivityScreenshot = e2e.info().outputPath("activity-command-hierarchy-narrow.png")
-                    await sidebar.getByTestId("activity-list").screenshot({ path: narrowActivityScreenshot })
+                    await captureRegion(app, activityList, narrowActivityScreenshot)
                     await e2e.info().attach("activity-command-hierarchy-narrow", {
                         path: narrowActivityScreenshot,
                         contentType: "image/png",
@@ -935,20 +931,20 @@ async function checkDraftRejections({ server, sidebar, workspaceDir }: ApprovalF
 
     await sendTask(sidebar, "Reject three approval tools by pressing Enter with feedback.")
     const input = sidebar.getByTestId("chat-input")
-    await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible()
     await expectComposerSendReady(sidebar)
     await input.fill("E2E_ENTER_READ_FEEDBACK")
     await input.press("Enter")
     await expectComposerText(input, "")
     await expectSingleUserFeedback(sidebar, "E2E_ENTER_READ_FEEDBACK")
-    await expect(sidebar.getByText(relativePath, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(relativePath, { exact: false }).last()).toBeVisible()
 
     await expectComposerSendReady(sidebar)
     await input.fill("E2E_ENTER_WRITE_FEEDBACK")
     await input.press("Enter")
     await expectComposerText(input, "")
     await expectSingleUserFeedback(sidebar, "E2E_ENTER_WRITE_FEEDBACK")
-    await expect(sidebar.getByRole("button", { name: "Copy command" }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByRole("button", { name: "Copy command" }).last()).toBeVisible()
     await expect
         .poll(() =>
             readFile(filePath, "utf8")
@@ -962,9 +958,7 @@ async function checkDraftRejections({ server, sidebar, workspaceDir }: ApprovalF
     await input.press("Enter")
     await expectComposerText(input, "")
     await expectSingleUserFeedback(sidebar, "E2E_ENTER_COMMAND_FEEDBACK")
-    await expect(sidebar.getByText("E2E_ENTER_APPROVAL_REJECTION_OK", { exact: false }).last()).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("E2E_ENTER_APPROVAL_REJECTION_OK", { exact: false }).last()).toBeVisible()
     const skippedCommand = sidebar.getByTestId("command-card").filter({ hasText: "Skipped" }).last()
     await expect(skippedCommand).toBeVisible()
     await expect(skippedCommand.getByTestId("command-status-icon")).toBeVisible()
@@ -1018,7 +1012,7 @@ async function checkWriteAndRetry({ server, sidebar, workspaceDir }: ApprovalFix
 
     await sendTask(sidebar, "Create and then edit a project file with explicit approval.")
     const approveButton = sidebar.getByText("Approve", { exact: true })
-    await expect(approveButton).toBeVisible({ timeout: 60_000 })
+    await expect(approveButton).toBeVisible()
     const input = sidebar.getByTestId("chat-input")
     await input.fill("E2E_WRITE_APPROVAL_NOTE")
     await approveButton.click()
@@ -1034,17 +1028,17 @@ async function checkWriteAndRetry({ server, sidebar, workspaceDir }: ApprovalFix
         )
         .toBe("alpha\n")
     const rejectButton = sidebar.getByText("Reject", { exact: true })
-    await expect(rejectButton).toBeVisible({ timeout: 60_000 })
+    await expect(rejectButton).toBeVisible()
     await input.fill("E2E_REPLACE_REJECT_FEEDBACK")
     await rejectButton.click()
     await expectComposerText(input, "")
     await expect.poll(async () => (await readFile(filePath, "utf8")).replaceAll("\r\n", "\n")).toBe("alpha\n")
-    await expect(approveButton).toBeVisible({ timeout: 60_000 })
+    await expect(approveButton).toBeVisible()
     await approveButton.click()
     await expect
         .poll(async () => (await readFile(filePath, "utf8")).replaceAll("\r\n", "\n"), { timeout: APPROVED_WRITE_TIMEOUT_MS })
         .toBe("beta\n")
-    await expect(sidebar.getByText("E2E_WRITE_REPLACE_OK", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_WRITE_REPLACE_OK", { exact: false }).last()).toBeVisible()
 
     await expect.poll(() => server.openAiRequestCount).toBe(4)
     const consumptions = server.getMockConsumptions("openai-compatible-chat")
@@ -1098,7 +1092,8 @@ e2e(
                 run: async () => {
                     await setAutoApproveAction(sidebar, "Execute safe commands", false)
                     server.resetOpenAiMock()
-                    const command = `node -e "process.stdout.write('E2E_COMMAND_STDOUT')"`
+                    // Copy must publish this run's command, not a value left on the shared OS clipboard.
+                    const command = `node -e "/* ${Date.now()} */ process.stdout.write('E2E_COMMAND_STDOUT')"`
                     server.enqueueOpenAiResponses(
                         {
                             type: "tool",
@@ -1129,7 +1124,7 @@ e2e(
 
                     await sendTask(sidebar, "Run a foreground command with explicit approval.")
                     const approveButton = sidebar.getByText("Approve", { exact: true })
-                    await expect(approveButton).toBeVisible({ timeout: 60_000 })
+                    await expect(approveButton).toBeVisible()
                     await startFooterActionStabilityObserver(sidebar, ["Approve"])
                     await sidebar.page().waitForTimeout(750)
                     const approvalStabilityEvents = await stopFooterActionStabilityObserver(sidebar)
@@ -1138,18 +1133,31 @@ e2e(
                     await input.fill("E2E_COMMAND_APPROVAL_NOTE")
                     await approveButton.click()
 
-                    await expect(sidebar.getByText("E2E_COMMAND_APPROVAL_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
+                    await expect(sidebar.getByText("E2E_COMMAND_APPROVAL_OK", { exact: false }).last()).toBeVisible()
+                    const commandCard = sidebar.getByTestId("command-card").filter({ hasText: "E2E_COMMAND_STDOUT" })
+                    // Observe the Webview's copy output without using the shared OS clipboard.
+                    const copies = await sidebar.evaluateHandle(() => {
+                        const clipboard = navigator.clipboard
+                        const original = clipboard.writeText
+                        const writes: string[] = []
+                        clipboard.writeText = async (text) => {
+                            writes.push(text)
+                        }
+                        return {
+                            writes,
+                            restore: () => {
+                                clipboard.writeText = original
+                            },
+                        }
                     })
-                    const copyCommandButton = sidebar.getByRole("button", { name: "Copy command" }).last()
-                    await expect(copyCommandButton).toBeVisible()
-                    await copyCommandButton.click()
-                    await expect(sidebar.getByRole("button", { name: "Copied" }).last()).toBeVisible()
-                    // The menu reports "Copied" before Electron finishes writing the clipboard, so poll
-                    // the clipboard itself instead of sampling it once.
-                    await expect
-                        .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 10_000 })
-                        .toBe(command)
+                    try {
+                        await commandCard.getByRole("button", { name: "Copy command", exact: true }).click()
+                        await expect(commandCard.getByRole("button", { name: "Copied", exact: true })).toBeVisible()
+                        expect(await copies.evaluate(({ writes }) => writes)).toEqual([command])
+                    } finally {
+                        await copies.evaluate(({ restore }) => restore())
+                        await copies.dispose()
+                    }
                     await expect.poll(() => server.openAiRequestCount).toBe(2)
                     const continuation = server.getMockConsumptions("openai-compatible-chat")[1]
                     expect(continuation.requestToolResults).toContainEqual(
@@ -1194,16 +1202,16 @@ e2e(
 
                     await sendTask(sidebar, "Run a foreground command and wait for command-specific cancellation.")
                     const approveButton = sidebar.getByText("Approve", { exact: true })
-                    await expect(approveButton).toBeVisible({ timeout: 60_000 })
+                    await expect(approveButton).toBeVisible()
                     await approveButton.click()
 
                     const copyCommandButton = sidebar.getByRole("button", { name: "Copy command" }).last()
-                    await expect(copyCommandButton).toBeVisible({ timeout: 60_000 })
+                    await expect(copyCommandButton).toBeVisible()
                     const commandActions = copyCommandButton.locator(
                         "xpath=ancestor::div[.//button[normalize-space()='Cancel']][1]",
                     )
                     const commandCancelButton = commandActions.getByRole("button", { name: "Cancel", exact: true })
-                    await expect(commandCancelButton).toBeVisible({ timeout: 60_000 })
+                    await expect(commandCancelButton).toBeVisible()
                     await commandCancelButton.evaluate((element) =>
                         element.setAttribute("data-e2e-footer-stability", "command-cancel"),
                     )
@@ -1214,17 +1222,15 @@ e2e(
                     await commandCancelButton.click()
 
                     const cancelledCommand = sidebar.getByTestId("command-card").filter({ hasText: "Cancelled" }).last()
-                    await expect(cancelledCommand).toBeVisible({ timeout: 30_000 })
+                    await expect(cancelledCommand).toBeVisible()
                     await expect(cancelledCommand.getByTestId("command-status-icon")).toBeVisible()
                     const cancelledScreenshotPath = e2e.info().outputPath("cancelled-command-neutral-icon.png")
-                    await cancelledCommand.screenshot({ path: cancelledScreenshotPath })
+                    await captureRegion(app, cancelledCommand, cancelledScreenshotPath)
                     await e2e.info().attach("cancelled-command-neutral-icon", {
                         path: cancelledScreenshotPath,
                         contentType: "image/png",
                     })
-                    await expect(sidebar.getByText("E2E_COMMAND_CANCEL_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_COMMAND_CANCEL_OK", { exact: false }).last()).toBeVisible()
                     const consumptions = server.getMockConsumptions("openai-compatible-chat")
                     expect(consumptions.map((entry) => entry.toolName)).toEqual(["execute_command", "attempt_completion"])
                     expect(consumptions[1].requestToolResults).toContainEqual(
@@ -1308,27 +1314,25 @@ e2e(
 
                     await sendTask(sidebar, "Start the terminal drain cancellation fixture.")
                     const approveButton = sidebar.getByText("Approve", { exact: true })
-                    await expect(approveButton).toBeVisible({ timeout: 60_000 })
+                    await expect(approveButton).toBeVisible()
                     await approveButton.click()
-                    await expect(sidebar.getByText("E2E_TERMINAL_CANCEL_DRAIN_READY", { exact: true })).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_TERMINAL_CANCEL_DRAIN_READY", { exact: true })).toBeVisible()
 
                     const copyCommandButton = sidebar.getByRole("button", { name: "Copy command" }).last()
                     const commandActions = copyCommandButton.locator(
                         "xpath=ancestor::div[.//button[normalize-space()='Cancel']][1]",
                     )
                     const commandCancelButton = commandActions.getByRole("button", { name: "Cancel", exact: true })
-                    await expect(commandCancelButton).toBeVisible({ timeout: 30_000 })
+                    await expect(commandCancelButton).toBeVisible()
                     // An explicit background start reports "running" after the first output or after
                     // EXPLICIT_BACKGROUND_START_WINDOW_MS, whichever comes first. Windows PowerShell can spend
                     // longer than that loading the user profile under a parallel run, so READY does not prove the
                     // fixture is alive. Cancel only once the child has confirmed an emitted line; otherwise the
                     // kill lands on the shell before the fixture exists and there is no tail to drain. The short
                     // interval keeps pre-cancel output far inside the persisted activity output cap.
-                    await expect.poll(readConfirmedSequence, { intervals: [50], timeout: 30_000 }).toBeGreaterThan(0)
+                    await expect.poll(readConfirmedSequence, { intervals: [50] }).toBeGreaterThan(0)
                     await commandCancelButton.click()
-                    await expect(commandCancelButton).toHaveCount(0, { timeout: 30_000 })
+                    await expect(commandCancelButton).toHaveCount(0)
                     // Let the force-killed child's final confirmation settle before fixing the oracle bound.
                     await page.waitForTimeout(500)
                     const emittedSequence = await readConfirmedSequence()
@@ -1336,9 +1340,7 @@ e2e(
                     const input = sidebar.getByTestId("chat-input")
                     await input.fill("E2E_TERMINAL_CANCEL_DRAIN_FEEDBACK")
                     await input.press("Enter")
-                    await expect(sidebar.getByText("E2E_TERMINAL_CANCEL_DRAIN_COMPLETE", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_TERMINAL_CANCEL_DRAIN_COMPLETE", { exact: false }).last()).toBeVisible()
 
                     const taskId = await E2ETestHelper.waitForValue(async () => {
                         const entries = await readdir(path.join(dlineDocsDir, "tasks"), { withFileTypes: true }).catch(() => [])
@@ -1422,11 +1424,9 @@ e2e(
 
                     await sendTask(sidebar, "Start an explicit background command and wait for command-specific cancellation.")
                     const approveButton = sidebar.getByText("Approve", { exact: true })
-                    await expect(approveButton).toBeVisible({ timeout: 60_000 })
+                    await expect(approveButton).toBeVisible()
                     await approveButton.click()
-                    await expect(sidebar.getByText("E2E_BACKGROUND_COMMAND_READY_TO_CANCEL", { exact: true })).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_BACKGROUND_COMMAND_READY_TO_CANCEL", { exact: true })).toBeVisible()
 
                     const copyCommandButton = sidebar.getByRole("button", { name: "Copy command" }).last()
                     await expect(copyCommandButton).toBeVisible()
@@ -1434,17 +1434,15 @@ e2e(
                         "xpath=ancestor::div[.//button[normalize-space()='Cancel']][1]",
                     )
                     const commandCancelButton = commandActions.getByRole("button", { name: "Cancel", exact: true })
-                    await expect(commandCancelButton).toBeVisible({ timeout: 30_000 })
+                    await expect(commandCancelButton).toBeVisible()
                     await commandCancelButton.click()
-                    await expect(sidebar.getByText("Cancelled", { exact: true }).last()).toBeVisible({ timeout: 30_000 })
+                    await expect(sidebar.getByText("Cancelled", { exact: true }).last()).toBeVisible()
 
                     const input = sidebar.getByTestId("chat-input")
                     await input.fill("E2E_BACKGROUND_COMMAND_CANCEL_FEEDBACK")
                     await input.press("Enter")
                     await expectComposerText(input, "")
-                    await expect(sidebar.getByText("E2E_BACKGROUND_COMMAND_CANCEL_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_BACKGROUND_COMMAND_CANCEL_OK", { exact: false }).last()).toBeVisible()
 
                     await expect.poll(() => server.openAiRequestCount).toBe(3)
                     const continuation = server.getMockConsumptions("openai-compatible-chat")[2]
@@ -1508,19 +1506,17 @@ e2e(
 
                     await sendTask(sidebar, "Start a background command, then terminate it with kill_command.")
                     const approveButton = sidebar.getByText("Approve", { exact: true })
-                    await expect(approveButton).toBeVisible({ timeout: 60_000 })
+                    await expect(approveButton).toBeVisible()
                     await approveButton.click()
 
                     const killResult = sidebar.getByTestId("kill-command-result")
                     // The row follows the targeted command activity: it shows the request only until the
                     // activity's terminal status arrives, then the outcome the command reached.
-                    await expect(killResult).toHaveAttribute("data-phase", "terminated", { timeout: 60_000 })
+                    await expect(killResult).toHaveAttribute("data-phase", "terminated")
                     await expect(killResult.getByText("Command terminated", { exact: true })).toBeVisible()
                     await expect(killResult.getByText(command, { exact: true })).toBeVisible()
                     await expect(killResult.getByText(executeFunctionId, { exact: true })).toHaveCount(0)
-                    await expect(sidebar.getByText("E2E_AI_KILL_COMMAND_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_AI_KILL_COMMAND_OK", { exact: false }).last()).toBeVisible()
                     await killResult.getByRole("button", { name: "View command activity", exact: true }).click()
                     await expect(sidebar.getByRole("tab", { name: /Activities/ })).toHaveAttribute("aria-selected", "true")
                     const commandActivity = sidebar.getByTestId("activity-item").filter({ hasText: "E2E_AI_KILL_STARTED" })
@@ -1628,31 +1624,27 @@ Remain active until the parent task is closed.`,
 
                     await sendTask(sidebar, taskText)
                     const commandApproveButton = sidebar.getByText("Approve", { exact: true })
-                    await expect(commandApproveButton).toBeVisible({ timeout: 60_000 })
+                    await expect(commandApproveButton).toBeVisible()
                     await commandApproveButton.click()
-                    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(2)
+                    await expect.poll(() => server.openAiRequestCount).toBe(2)
                     const subagentApproveButton = sidebar.getByText("Approve", { exact: true })
-                    await expect(subagentApproveButton).toBeVisible({ timeout: 60_000 })
+                    await expect(subagentApproveButton).toBeVisible()
                     await subagentApproveButton.click()
-                    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(3)
+                    await expect.poll(() => server.openAiRequestCount).toBe(3)
                     await expect
-                        .poll(
-                            () =>
-                                readFile(heartbeatPath, "utf8")
-                                    .then((text) => text.length)
-                                    .catch(() => 0),
-                            { timeout: 30_000 },
+                        .poll(() =>
+                            readFile(heartbeatPath, "utf8")
+                                .then((text) => text.length)
+                                .catch(() => 0),
                         )
                         .toBeGreaterThan(0)
-                    await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 60_000 }).toBe(1)
+                    await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(1)
                     const taskFooter = sidebar.getByRole("contentinfo")
                     const taskCancelButton = taskFooter.locator('[data-testid="send-button"][data-action="cancel"]')
-                    await expect(taskCancelButton).toBeVisible({ timeout: 30_000 })
+                    await expect(taskCancelButton).toBeVisible()
                     const heartbeatBeforeCancel = (await readFile(heartbeatPath, "utf8")).length
                     await taskCancelButton.click()
-                    await expect(taskFooter.locator('[data-testid="send-button"][data-action="resume"]')).toBeVisible({
-                        timeout: 30_000,
-                    })
+                    await expect(taskFooter.locator('[data-testid="send-button"][data-action="resume"]')).toBeVisible()
                     // Cancelling the task must leave the background command running. Poll the heartbeat
                     // instead of sleeping, so the assertion reacts to the next confirmed write rather than
                     // depending on how long that write takes after the cancel click.
@@ -1710,7 +1702,7 @@ Remain active until the parent task is closed.`,
                     expect(lifecycleResult).toEqual({ commandStopped: true, subagentAborted: true })
 
                     const historyTask = sidebar.getByText(taskText, { exact: true }).last()
-                    await expect(historyTask).toBeVisible({ timeout: 30_000 })
+                    await expect(historyTask).toBeVisible()
                     await historyTask.click()
                     await expect(sidebar.getByText(taskText, { exact: true }).first()).toBeVisible()
                     await sidebar.getByRole("tab", { name: /^Activities(?: \d+)?$/ }).click()
@@ -1719,8 +1711,8 @@ Remain active until the parent task is closed.`,
                         .getByTestId("activity-item")
                         .filter({ hasText: "close-task-background-heartbeat.log" })
                     const subagentActivity = sidebar.getByTestId("activity-item").filter({ hasText: "e2e-close-task" })
-                    await expect(commandActivity).toHaveAttribute("data-activity-status", "cancelled", { timeout: 30_000 })
-                    await expect(subagentActivity).toHaveAttribute("data-activity-status", "cancelled", { timeout: 30_000 })
+                    await expect(commandActivity).toHaveAttribute("data-activity-status", "cancelled")
+                    await expect(subagentActivity).toHaveAttribute("data-activity-status", "cancelled")
                     await expect(commandActivity).toContainText("Cancelled")
                     await expect(subagentActivity).toContainText("Cancelled")
                     await expect(commandActivity.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0)

@@ -1,7 +1,9 @@
-import { readFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { MultiInstanceLauncher } from "@e2e/utils/multi-instance"
+import { captureWindow } from "@e2e/utils/region-screenshot"
 import { resizePrimarySidebar } from "@e2e/utils/resize-primary-sidebar"
 import { expect, type Frame, type Page, type TestInfo } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
@@ -40,19 +42,16 @@ async function newPanel(page: Page): Promise<Frame> {
     await page.getByRole("button", { name: "New Task", exact: true }).click()
     let result: Frame | undefined
     await expect
-        .poll(
-            async () => {
-                for (const frame of page.frames()) {
-                    if (existing.has(frame) || frame.isDetached() || !frame.url().startsWith("vscode-webview://")) continue
-                    if ((await frame.locator("#root").count()) > 0) {
-                        result = frame
-                        return true
-                    }
+        .poll(async () => {
+            for (const frame of page.frames()) {
+                if (existing.has(frame) || frame.isDetached() || !frame.url().startsWith("vscode-webview://")) continue
+                if ((await frame.locator("#root").count()) > 0) {
+                    result = frame
+                    return true
                 }
-                return false
-            },
-            { timeout: 30_000 },
-        )
+            }
+            return false
+        })
         .toBe(true)
     if (!result) throw new Error("Dline editor panel was not created")
     await E2ETestHelper.dismissWhatsNewModal(result)
@@ -106,7 +105,7 @@ e2e(
             await expect.poll(async () => (await settings(dlineDir)).uiLanguage).toBe("zh-CN")
             expect((await settings(dlineDir)).preferredLanguage ?? "English").toBe(modelPreference)
             expect(server.openAiRequestCount).toBe(generationRequests)
-            await app.close()
+            await quitElectronHost(app)
             app = undefined
 
             app = await openVSCode(workspaceDir, {}, { locale: "en" })
@@ -147,7 +146,7 @@ e2e(
             await captureFailure(page, testInfo)
             throw error
         } finally {
-            await app?.close()
+            await quitElectronHost(app)
         }
     },
 )
@@ -216,7 +215,7 @@ e2e(
             await captureFailure(page, testInfo)
             throw error
         } finally {
-            await app?.close()
+            await quitElectronHost(app)
         }
     },
 )
@@ -255,7 +254,7 @@ e2e(
             await general(page, sidebar)
             await sidebar.getByTestId("tab-features").click()
             await expect(sidebar.getByRole("switch", { name: "自动压缩", exact: true })).toBeVisible()
-            await page.screenshot({ path: testInfo.outputPath("ui-language-zh-settings.png"), fullPage: true })
+            await writeFile(testInfo.outputPath("ui-language-zh-settings.png"), await captureWindow(browsing.app, page))
             await sidebar.getByTestId("tab-browser").click()
             await expect(sidebar.getByText("禁用浏览器工具", { exact: true })).toBeVisible()
             await sidebar.getByTestId("tab-terminal").click()
@@ -284,7 +283,7 @@ e2e(
             await expect(sidebar.getByRole("heading", { name: "MCP 服务器", exact: true })).toBeVisible()
             await sidebar.getByRole("button", { name: "配置", exact: true }).click()
             await expect(sidebar.getByRole("button", { name: "配置 MCP 服务器", exact: true })).toBeVisible()
-            await page.screenshot({ path: testInfo.outputPath("ui-language-zh-mcp.png"), fullPage: true })
+            await writeFile(testInfo.outputPath("ui-language-zh-mcp.png"), await captureWindow(browsing.app, page))
             await choose(panel, "en")
             await expect(sidebar.getByRole("heading", { name: "MCP Servers", exact: true })).toBeVisible()
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()
@@ -353,7 +352,7 @@ e2e(
             expect(system).not.toContain("# Preferred Language\\n\\nSpeak in en.")
             expect(JSON.stringify(body.messages.filter((message) => message.role === "user"))).toContain(userText)
             expect(request.contractError).toBeUndefined()
-            await app.close()
+            await quitElectronHost(app)
             app = undefined
             app = await openVSCode(workspaceDir, {}, { locale: "en" })
             page = await app.firstWindow()
@@ -368,7 +367,7 @@ e2e(
             await captureFailure(page, testInfo)
             throw error
         } finally {
-            await app?.close()
+            await quitElectronHost(app)
         }
     },
 )
@@ -481,7 +480,7 @@ e2e(
             await captureFailure(page, testInfo)
             throw error
         } finally {
-            await app?.close()
+            await quitElectronHost(app)
         }
     },
 )

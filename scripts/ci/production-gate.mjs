@@ -32,7 +32,8 @@ export function resolveTagTests(runs, { repository, sha, tag }) {
     return { status: "ready", id: latest.id, attempt: latest.run_attempt }
 }
 
-export async function awaitTagTests(context, ports, attempts = 600) {
+// Poll every 30 seconds for up to 330 minutes, below the release workflow's outer deadline.
+export async function awaitTagTests(context, ports, attempts = 660) {
     for (let attempt = 0; attempt < attempts; attempt++) {
         const gate = resolveTagTests(await ports.listRuns(), context)
         if (gate.status === "ready") {

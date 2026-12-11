@@ -3,7 +3,10 @@ import * as path from "node:path"
 import type { ClineApiServerMock } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { type ComposerTextReaderWindow, composerAtoms, expectComposerText, installComposerTextReader } from "@e2e/utils/composer"
+import { type FolderHost, folderE2e } from "@e2e/utils/folder-host"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
+import { readTaskUiMessagesText, snapshotTaskIds, waitForNewTaskId } from "@e2e/utils/task-instance-store"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import { URI } from "vscode-uri"
 
@@ -49,7 +52,7 @@ async function setBrowserToolEnabled(page: Page, sidebar: Frame, enabled: boolea
 
 async function closeTask(sidebar: Frame): Promise<void> {
     const close = sidebar.getByRole("button", { name: "Close Task", exact: true })
-    await expect(close).toBeVisible({ timeout: 30_000 })
+    await expect(close).toBeVisible()
     await close.click()
     await expect(close).toHaveCount(0)
     const input = sidebar.getByTestId("chat-input")
@@ -64,8 +67,8 @@ async function closeAndReopenTask(page: Page, sidebar: Frame, taskText: string):
     const historyTask = sidebar.locator(".history-item").filter({ hasText: taskText })
     await expect(historyTask).toHaveCount(1)
     await historyTask.click()
-    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(sidebar.getByText(taskText, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible()
+    await expect(sidebar.getByText(taskText, { exact: true }).first()).toBeVisible()
 }
 
 async function sendTask(sidebar: Frame, text: string): Promise<void> {
@@ -91,8 +94,8 @@ async function checkReasoning(page: Page, sidebar: Frame, server: ClineApiServer
     await sendTask(sidebar, taskText)
     const thinking = sidebar.getByRole("button", { name: "Thinking", exact: true }).last()
     const completionCards = sidebar.getByTestId("completion-output-scroll").filter({ hasText: completionMarker })
-    await expect(thinking).toBeVisible({ timeout: 60_000 })
-    await expect(completionCards).toHaveCount(1, { timeout: 60_000 })
+    await expect(thinking).toBeVisible()
+    await expect(completionCards).toHaveCount(1)
     const completion = completionCards.first()
 
     const reasoningPrecedesCompletion = await thinking.evaluate(
@@ -128,7 +131,7 @@ async function checkReasoning(page: Page, sidebar: Frame, server: ClineApiServer
     await expect(sidebar.getByText("Waiting...", { exact: true })).toHaveCount(0)
 }
 
-async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiServerMock): Promise<void> {
+async function checkBrowserSession({ page, sidebar, dlineDocsDir }: FolderHost, server: ClineApiServerMock): Promise<void> {
     await setBrowserToolEnabled(page, sidebar, true)
     await setAutoApproveAction(sidebar, "Use the browser", true)
 
@@ -171,8 +174,16 @@ async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiS
         },
     )
 
+    const tasksBefore = await snapshotTaskIds(dlineDocsDir)
     await sendTask(sidebar, taskText)
-    await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 120_000 }).toBe(5)
+    const taskId = await waitForNewTaskId(dlineDocsDir, tasksBefore)
+    // Navigation and each scroll start a new round, with a separate response budget.
+    const rounds = ["launch", "scroll down", "assistant text", "scroll up", "completion"]
+    for (const [index, round] of rounds.entries()) {
+        await expect
+            .poll(() => server.getRequestCount("openai-compatible-responses"), { message: `Browser round: ${round}` })
+            .toBeGreaterThanOrEqual(index + 1)
+    }
 
     // Ordinary assistant text ends a browser group; the later scroll opens a second group.
     const frames = sidebar.getByTestId("browser-session-frame")
@@ -197,11 +208,11 @@ async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiS
     await expect(frames.getByText(responseMarker, { exact: false })).toHaveCount(0)
     // Each round's thinking sits in the steps card under the frame, folded until the reader opens it.
     await expect(stepsToggle).toHaveAttribute("aria-expanded", "false")
-    await stepsToggle.click()
+    await stepsToggle.press("Enter")
     await expect(stepsToggle).toHaveAttribute("aria-expanded", "true")
     const thinking = steps.getByRole("button", { name: "Thinking", exact: true })
     await expect(thinking).toHaveCount(1)
-    await thinking.click()
+    await thinking.press("Enter")
     const reasoning = sidebar.getByText(reasoningMarker, { exact: false })
     await expect(reasoning).toHaveCount(1)
     await expect(steps.getByText(reasoningMarker, { exact: false })).toHaveCount(1)
@@ -226,16 +237,21 @@ async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiS
     )
     expect(framePrecedesReasoning).toBe(true)
 
-    // Reading expanded earlier steps deliberately leaves the transcript away from its live tail.
+    // Finish reading the earlier steps before returning to the tail for the live completion.
+    await stepsToggle.press("Enter")
+    await expect(stepsToggle).toHaveAttribute("aria-expanded", "false")
+    const scrollToBottom = sidebar.getByRole("button", { name: "Scroll to bottom", exact: true })
+    if (await scrollToBottom.isVisible()) await scrollToBottom.click()
     server.releaseResponseGate("browser-rendering-completion")
     await expect(
         sidebar.getByRole("contentinfo").getByRole("button", { name: "Start New Task", exact: true }).first(),
-    ).toBeVisible({
-        timeout: 120_000,
-    })
-    const scrollToBottom = sidebar.getByRole("button", { name: "Scroll to bottom", exact: true })
-    if (await scrollToBottom.isVisible()) await scrollToBottom.press("Enter")
-    await expect(sidebar.getByText(completionMarker, { exact: false }).last()).toBeVisible({ timeout: 120_000 })
+    ).toBeVisible()
+    await expect
+        .poll(async () => (await readTaskUiMessagesText(dlineDocsDir, taskId)).includes(completionMarker), {
+            message: "Completed browser task must persist the completion in its UI messages",
+        })
+        .toBe(true)
+    await expect(sidebar.getByTestId("completion-output-scroll").filter({ hasText: completionMarker })).toBeVisible()
     expectRequests(server, "openai-compatible-responses", 5)
     const consumptions = server.getMockConsumptions("openai-compatible-responses")
     expect(consumptions.slice(0, 2).map((entry) => entry.toolName)).toEqual(["browser_action", "browser_action"])
@@ -336,7 +352,7 @@ async function checkDraftRebound(sidebar: Frame, server: ClineApiServerMock): Pr
     )
 
     await sendTask(sidebar, "E2E_REBOUND_TASK")
-    await expect(sidebar.getByText("E2E_REBOUND_COMPLETION_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_REBOUND_COMPLETION_READY", { exact: false }).last()).toBeVisible()
     const taskFooter = sidebar.getByRole("contentinfo")
     const input = sidebar.getByTestId("chat-input")
     async function expectReply(marker: string, result: string, requestCount: number, submit: () => Promise<void>) {
@@ -345,7 +361,7 @@ async function checkDraftRebound(sidebar: Frame, server: ClineApiServerMock): Pr
         await input.fill(marker)
         await startReboundObserver(sidebar, marker)
         await submit()
-        await expect(sidebar.getByText(result, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(result, { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.openAiRequestCount).toBe(requestCount)
         expect(JSON.stringify(server.getOpenAiRequestBodies()[requestCount - 1])).toContain(marker)
         const feedback = sidebar.getByTestId(/^(?:user|queued)-input-markdown-scroll$/).filter({ hasText: marker })
@@ -361,29 +377,30 @@ async function checkDraftRebound(sidebar: Frame, server: ClineApiServerMock): Pr
     )
 }
 
-e2e(
+folderE2e(
     "Chat - completion replies, restored reasoning, and Browser Session rendering",
-    async ({ helper, page, server, sidebar, userDataDir }) => {
-        e2e.setTimeout(180_000)
-        await helper.signin(sidebar)
+    async function checkCompletionRendering({ folderHost, server }) {
+        folderE2e.setTimeout(180_000)
+        const { page, sidebar } = folderHost
+        await folderHost.closeOpenTask()
         await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAi)
-        await e2e.step("Sent feedback never returns to the composer", () => checkDraftRebound(sidebar, server))
+        await folderE2e.step("Sent feedback never returns to the composer", () => checkDraftRebound(sidebar, server))
         await closeTask(sidebar)
         expectRequests(server, "openai-compatible-chat", 3)
 
         server.resetOpenAiMock()
         await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
-        await e2e.step("Reasoning precedes completion live and after reopening History", () =>
+        await folderE2e.step("Reasoning precedes completion live and after reopening History", () =>
             checkReasoning(page, sidebar, server),
         )
         await closeTask(sidebar)
         expectRequests(server, "openai-compatible-responses", 1)
 
         server.resetOpenAiMock()
-        await e2e.step("Browser navigation stays in its frame and ordinary text stays outside", () =>
-            checkBrowserSession(page, sidebar, server),
+        await folderE2e.step("Browser navigation stays in its frame and ordinary text stays outside", () =>
+            checkBrowserSession(folderHost, server),
         )
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+        await folderHost.expectNoNewDlineErrors()
     },
 )
 
@@ -413,10 +430,10 @@ async function checkFileLink(page: Page, sidebar: Frame, server: ClineApiServerM
 
     await sendTask(sidebar, taskText)
     const link = sidebar.getByRole("link", { name: fileName })
-    await expect(link).toBeVisible({ timeout: 60_000 })
+    await expect(link).toBeVisible()
     await link.click()
-    await expect(page.getByRole("tab", { name: fileName })).toBeVisible({ timeout: 30_000 })
-    await expect(sidebar.getByTestId("completion-output-scroll").filter({ hasText: completion })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole("tab", { name: fileName })).toBeVisible()
+    await expect(sidebar.getByTestId("completion-output-scroll").filter({ hasText: completion })).toBeVisible()
 }
 
 const MINIMAL_PDF = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
@@ -462,9 +479,9 @@ async function checkFileDrops(sidebar: Frame, workspaceDir: string): Promise<voi
             [],
         )
         expect(dropReturned).toBe(false)
-        await expect(sidebar.getByTitle("os-drop-report.pdf")).toBeVisible({ timeout: 15_000 })
-        await expect(sidebar.getByTitle("os-drop-notes.txt")).toBeVisible({ timeout: 15_000 })
-        await expect(sidebar.getByTitle("os-drop-main.rs")).toBeVisible({ timeout: 15_000 })
+        await expect(sidebar.getByTitle("os-drop-report.pdf")).toBeVisible()
+        await expect(sidebar.getByTitle("os-drop-notes.txt")).toBeVisible()
+        await expect(sidebar.getByTitle("os-drop-main.rs")).toBeVisible()
         await expectComposerText(input, "")
     })
 
@@ -475,11 +492,11 @@ async function checkFileDrops(sidebar: Frame, workspaceDir: string): Promise<voi
             await writeFile(pdfPath, MINIMAL_PDF)
             await writeFile(sourcePath, "export const explorerDrop = 1\n")
             expect(await dispatchDrop(input, [], [URI.file(pdfPath).toString()])).toBe(false)
-            await expect(sidebar.getByTitle("explorer-drop-report.pdf")).toBeVisible({ timeout: 15_000 })
+            await expect(sidebar.getByTitle("explorer-drop-report.pdf")).toBeVisible()
             await expectComposerText(input, "")
 
             expect(await dispatchDrop(input, [], [URI.file(sourcePath).toString()])).toBe(false)
-            await expectComposerText(input, /@\/explorer-drop-source\.ts/, { timeout: 15_000 })
+            await expectComposerText(input, /@\/explorer-drop-source\.ts/)
             const atoms = await composerAtoms(input)
             expect(atoms).toContainEqual(expect.objectContaining({ kind: "mention", plainText: "@/explorer-drop-source.ts" }))
             expect(atoms.filter((atom) => atom.kind === "resource").map((atom) => atom.label)).toEqual([
@@ -520,7 +537,7 @@ e2e(
             expectRequests(server, "openai-compatible-chat", 2)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )

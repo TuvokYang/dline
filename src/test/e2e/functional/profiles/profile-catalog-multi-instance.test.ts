@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import * as path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { e2e } from "@e2e/utils/helpers"
+import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { MultiInstanceLauncher, type MultiInstanceSurface } from "@e2e/utils/multi-instance"
 import { expect } from "@playwright/test"
 import {
@@ -24,9 +25,7 @@ async function readProfiles(dlineDir: string): Promise<StoredProfile[]> {
 
 async function openApiSettings(surface: MultiInstanceSurface): Promise<void> {
     await surface.page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(surface.sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible({
-        timeout: 30_000,
-    })
+    await expect(surface.sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
 }
 
 function profileNameInput(surface: MultiInstanceSurface, profileName: string) {
@@ -53,7 +52,7 @@ async function profileCardNames(surface: MultiInstanceSurface): Promise<string[]
 }
 
 async function expectProfileOrder(surface: MultiInstanceSurface, expectedNames: readonly string[]): Promise<void> {
-    await expect.poll(() => profileCardNames(surface), { timeout: 15_000 }).toEqual(expectedNames)
+    await expect.poll(() => profileCardNames(surface)).toEqual(expectedNames)
 }
 
 async function expectResponsiveProfileLayout(surface: MultiInstanceSurface): Promise<void> {
@@ -111,14 +110,12 @@ async function selectColorTheme(surface: MultiInstanceSurface, themeSettingsId: 
         `${JSON.stringify({ ...settings, "workbench.colorTheme": themeSettingsId }, null, "\t")}\n`,
         "utf8",
     )
-    await expect
-        .poll(() => surface.sidebar.locator("body").getAttribute("data-vscode-theme-kind"), { timeout: 15_000 })
-        .toBe(themeKind)
+    await expect.poll(() => surface.sidebar.locator("body").getAttribute("data-vscode-theme-kind")).toBe(themeKind)
 }
 
 async function closeInstance(surface: MultiInstanceSurface): Promise<void> {
     const process = surface.app.process()
-    await surface.app.close()
+    await quitElectronHost(surface.app)
     expect(process.exitCode).toBe(0)
 }
 
@@ -167,31 +164,26 @@ e2e(
                 ])
 
                 await expect
-                    .poll(
-                        async () => {
-                            const profiles = await readProfiles(dlineDir)
-                            return {
-                                profileA: profiles.find((profile) => profile.id === profileAId)?.name,
-                                profileB: profiles.find((profile) => profile.id === profileBId)?.name,
-                            }
-                        },
-                        { timeout: 15_000 },
-                    )
+                    .poll(async () => {
+                        const profiles = await readProfiles(dlineDir)
+                        return {
+                            profileA: profiles.find((profile) => profile.id === profileAId)?.name,
+                            profileB: profiles.find((profile) => profile.id === profileBId)?.name,
+                        }
+                    })
                     .toEqual({ profileA: profileAConcurrentName, profileB: profileBConcurrentName })
 
                 for (const surface of [instanceA, instanceB]) {
-                    await expect(profileNameInput(surface, profileAConcurrentName)).toBeVisible({ timeout: 15_000 })
-                    await expect(profileNameInput(surface, profileBConcurrentName)).toBeVisible({ timeout: 15_000 })
+                    await expect(profileNameInput(surface, profileAConcurrentName)).toBeVisible()
+                    await expect(profileNameInput(surface, profileBConcurrentName)).toBeVisible()
                 }
 
                 const externallyRenamedProfile = `${profileAName} External Commit`
                 await renameProfile(instanceA, profileAConcurrentName, externallyRenamedProfile)
                 await expect
-                    .poll(async () => (await readProfiles(dlineDir)).find((profile) => profile.id === profileAId)?.name, {
-                        timeout: 15_000,
-                    })
+                    .poll(async () => (await readProfiles(dlineDir)).find((profile) => profile.id === profileAId)?.name)
                     .toBe(externallyRenamedProfile)
-                await expect(profileNameInput(instanceB, externallyRenamedProfile)).toBeVisible({ timeout: 15_000 })
+                await expect(profileNameInput(instanceB, externallyRenamedProfile)).toBeVisible()
                 await expect(profileNameInput(instanceB, profileAConcurrentName)).toHaveCount(0)
             })
             for (const surface of [instanceA, instanceB]) {
@@ -206,17 +198,22 @@ e2e(
             const expectedNames = expectedProfiles.map((profile) => profile.name)
 
             await e2e.step("Reorder Profiles by keyboard and verify both instance views and themes", async () => {
+                const page = instanceA.sidebar.page()
+                await page.bringToFront()
                 const dragHandle = instanceA.sidebar.getByRole("button", { name: `Reorder ${activeProfile.name}` })
                 await dragHandle.focus()
-                await dragHandle.press("Space")
+                await expect(dragHandle).toBeFocused()
+                await page.keyboard.press("Space")
                 await expect(dragHandle).toHaveAttribute("aria-pressed", "true")
-                await dragHandle.press("ArrowDown")
-                await expect(instanceA.sidebar.getByRole("status").filter({ hasText: overProfile.id })).toHaveCount(1)
-                await dragHandle.press("Space")
+                // The initial collision is announced after the keyboard drag has a measured drop target.
+                const dragStatus = instanceA.sidebar.getByRole("status")
+                await expect(dragStatus).toContainText(`droppable area ${activeProfile.id}`)
+                await expect(dragHandle).toBeFocused()
+                await page.keyboard.press("ArrowDown")
+                await expect(dragStatus).toContainText(`droppable area ${overProfile.id}`)
+                await page.keyboard.press("Space")
 
-                await expect
-                    .poll(async () => (await readProfiles(dlineDir)).map((profile) => profile.id), { timeout: 15_000 })
-                    .toEqual(expectedIds)
+                await expect.poll(async () => (await readProfiles(dlineDir)).map((profile) => profile.id)).toEqual(expectedIds)
                 await expectProfileOrder(instanceA, expectedNames)
                 await expectProfileOrder(instanceB, expectedNames)
                 await expectResponsiveProfileLayout(instanceB)

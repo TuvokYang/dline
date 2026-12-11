@@ -78,7 +78,7 @@ export async function checkAcceptedFeedback(sidebar: Frame, server: ClineApiServ
     const input = sidebar.getByTestId("chat-input")
 
     async function submitFeedback(prompt: string, marker: string, submit: () => Promise<void>) {
-        await expect(sidebar.getByText(prompt, { exact: true })).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(prompt, { exact: true })).toBeVisible()
         await input.fill(marker)
         await startEchoObserver(sidebar, marker)
         await submit()
@@ -96,5 +96,5 @@ export async function checkAcceptedFeedback(sidebar: Frame, server: ClineApiServ
         await expect(sendButton).toBeFocused()
         await sendButton.press("Space")
     })
-    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible()
 }

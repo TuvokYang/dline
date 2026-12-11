@@ -198,24 +198,8 @@ test("dev and main have separate entrances and only a production tag schedules m
         assert.equal(main.jobs[job].with.profile, "release")
         assert.equal(main.jobs[job].with.channel, "production")
     }
-    assert.equal(main.jobs.e2e.uses, "./.github/workflows/e2e.yml")
-    assert.equal(main.jobs["e2e-marketplace"].uses, "./.github/workflows/e2e.yml")
-    assert.deepEqual(main.jobs["functional-e2e"].needs, [
-        "verify-tag",
-        "package",
-        "package-marketplace",
-        "e2e",
-        "e2e-marketplace",
-    ])
-    assert.deepEqual(main.jobs["functional-e2e"].strategy.matrix.registry, ["open-vsx", "vscode-marketplace"])
-    assert.deepEqual(main.jobs.evidence.needs, [
-        "verify-tag",
-        "package",
-        "package-marketplace",
-        "e2e",
-        "e2e-marketplace",
-        "functional-e2e",
-    ])
+    assert.deepEqual(main.jobs["functional-e2e"].needs, ["verify-tag", "package", "package-marketplace", "e2e"])
+    assert.deepEqual(main.jobs.evidence.needs, ["verify-tag", "package", "package-marketplace", "e2e", "functional-e2e"])
     assert.equal(release.jobs.publish.needs, "verify-tests")
     const downloads = release.jobs["verify-tests"].steps.filter((step) => step.uses?.startsWith("actions/download-artifact@"))
     assert.equal(downloads.length, 3)
@@ -226,6 +210,65 @@ test("dev and main have separate entrances and only a production tag schedules m
         assert.notEqual(job.uses, "./.github/workflows/e2e.yml")
         assert.ok(!job.steps?.some((step) => /playwright test|npm run e2e:bundle/.test(step.run ?? "")))
     }
+})
+
+test("both packages keep all Work coverage with four macOS slots and one bounded functional wave", () => {
+    const workPath = "./.github/workflows/e2e.yml"
+    for (const name of ["test", "test-main"]) {
+        const workCalls = Object.entries(workflow(name).jobs).filter(([, job]) => job.uses === workPath)
+        assert.deepEqual(
+            workCalls.map(([id]) => id),
+            ["e2e"],
+        )
+        const [, work] = workCalls[0]
+        assert.ok(work.needs.includes("package") && work.needs.includes("package-marketplace"))
+        assert.equal(work.with.artifact_name, "${{ needs.package.outputs.artifact_name }}")
+        assert.equal(work.with.artifact_sha256, "${{ needs.package.outputs.sha256 }}")
+        assert.equal(work.with.marketplace_artifact_name, "${{ needs.package-marketplace.outputs.artifact_name }}")
+        assert.equal(work.with.marketplace_artifact_sha256, "${{ needs.package-marketplace.outputs.sha256 }}")
+    }
+
+    const work = workflow("e2e").jobs
+    const registries = ["open-vsx", "vscode-marketplace"]
+    const daily = work["work-daily"]
+    assert.deepEqual(daily.needs, ["smoke-open-vsx", "smoke-marketplace"])
+    const smokeJobs = daily.needs.map((id) => work[id])
+    assert.deepEqual(
+        smokeJobs.map((job) => job.env.SMOKE_REGISTRY),
+        registries,
+    )
+    for (const smoke of smokeJobs) assert.equal(smoke["runs-on"], "ubuntu-latest")
+    const { runner, shard } = daily.strategy.matrix
+    assert.deepEqual(Object.keys(daily.strategy.matrix).sort(), ["runner", "shard"])
+    assert.deepEqual([...runner].sort(), ["macos", "ubuntu", "windows"])
+    assert.equal(shard.length, 4)
+    assert.equal(new Set(shard.map((entry) => entry.project)).size, 4)
+    assert.ok(daily.strategy["max-parallel"] > 0 && daily.strategy["max-parallel"] <= 16)
+    const runs = daily.steps.filter((step) => step.uses === "./.github/actions/run-work-e2e")
+    assert.deepEqual(
+        runs.map((step) => step.with.registry),
+        registries,
+    )
+    assert.notEqual(runs[0].with["run-id"], runs[1].with["run-id"])
+    assert.ok(daily["timeout-minutes"] > runs.reduce((total, step) => total + step["timeout-minutes"], 0))
+
+    const functional = workflow("test-main").jobs["functional-e2e"]
+    const { folder, registry } = functional.strategy.matrix
+    assert.deepEqual([...folder].sort(), ["api", "capabilities", "chat", "context", "profiles", "tasks"])
+    assert.deepEqual(registry, registries)
+    assert.equal(functional["runs-on"], "ubuntu-latest")
+    assert.ok(functional.strategy["max-parallel"] >= folder.length * registry.length)
+    assert.ok(functional.strategy["max-parallel"] <= 16)
+})
+
+test("the publication watcher outlasts the configured production test stages", () => {
+    const main = workflow("test-main").jobs
+    const packageJob = workflow("package").jobs["package-release"]
+    const work = workflow("e2e").jobs
+    const smokeMinutes = Math.max(work["smoke-open-vsx"]["timeout-minutes"], work["smoke-marketplace"]["timeout-minutes"])
+    const serialStages = [main["verify-tag"], packageJob, work["work-daily"], main["functional-e2e"], main.evidence]
+    const testMinutes = smokeMinutes + serialStages.reduce((total, job) => total + job["timeout-minutes"], 0)
+    assert.ok(workflow("release").jobs["verify-tests"]["timeout-minutes"] > testMinutes)
 })
 
 test("normal successful dev Tests still automatically publish their tested Insiders artifacts", () => {

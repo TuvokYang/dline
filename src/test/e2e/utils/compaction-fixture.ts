@@ -7,6 +7,7 @@ import { pauseTaskBetweenTurns, readTaskUiMessagesText, seedTaskConversation } f
 import { expect, type Frame, type Page } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
 import { estimateTokens } from "./compaction-request-oracle"
+import { responseTimeout } from "./response-timeout"
 
 export interface StoredCompactionProfile {
     name: string
@@ -111,14 +112,15 @@ export async function submitTask(sidebar: Frame, text: string): Promise<void> {
 export async function sendTask(sidebar: Frame, text: string, timeout = 30_000): Promise<void> {
     await submitTask(sidebar, text)
     // A fast, long reply can move the duplicate body row out of view; the task title stays visible.
-    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible({ timeout })
+    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible({ timeout: responseTimeout(timeout) })
 }
 
 export async function closeCurrentTask(sidebar: Frame): Promise<void> {
     const closeButton = sidebar.getByRole("button", { name: "Close Task", exact: true })
-    await expect(closeButton).toBeVisible({ timeout: 30_000 })
+    const timeout = responseTimeout(30_000)
+    await expect(closeButton).toBeVisible({ timeout })
     await closeButton.click()
-    await expect(sidebar.getByTestId("chat-input")).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByTestId("chat-input")).toBeVisible({ timeout })
     await E2ETestHelper.dismissWhatsNewModal(sidebar)
 }
 
@@ -126,12 +128,13 @@ export async function reopenTask(page: Page, sidebar: Frame, taskText: string): 
     await page.getByRole("button", { name: "History", exact: true }).click()
     await E2ETestHelper.dismissWhatsNewModal(sidebar)
     const historyTask = sidebar.locator(".history-preview-item, .history-item").filter({ hasText: taskText })
-    await expect(historyTask).toHaveCount(1, { timeout: 30_000 })
+    const timeout = responseTimeout(30_000)
+    await expect(historyTask).toHaveCount(1, { timeout })
     await historyTask.click()
-    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(sidebar.getByText(taskText, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible({ timeout })
+    await expect(sidebar.getByText(taskText, { exact: true }).first()).toBeVisible({ timeout })
     // The message surface is published before resume preparation finishes, so wait until the task admits input.
-    await expect(sidebar.getByTestId("send-button")).toHaveAttribute("data-action", /^(?:send|resume)$/, { timeout: 30_000 })
+    await expect(sidebar.getByTestId("send-button")).toHaveAttribute("data-action", /^(?:send|resume)$/, { timeout })
 }
 
 export async function onlyTaskId(dlineDocsDir: string): Promise<string> {

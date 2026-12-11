@@ -1,6 +1,7 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { expect, type Frame } from "@playwright/test"
 
 interface StoredSettings {
@@ -163,13 +164,13 @@ e2e(
                 await newSkillInput.fill(skillName)
                 await newSkillInput.press("Enter")
 
-                await expect.poll(() => pathExists(canonicalSkillPath), { timeout: 30_000 }).toBe(true)
+                await expect.poll(() => pathExists(canonicalSkillPath)).toBe(true)
                 expect(await pathExists(legacySkillPath)).toBe(false)
             })
 
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )

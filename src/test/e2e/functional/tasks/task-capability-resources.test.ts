@@ -62,17 +62,14 @@ async function readTaskCapabilityToggles(dlineDocsDir: string, taskId: string): 
 async function waitForTaskCapabilityToggles(dlineDocsDir: string, taskId: string): Promise<TaskCapabilityToggles> {
     let toggles: TaskCapabilityToggles | undefined
     await expect
-        .poll(
-            async () => {
-                try {
-                    toggles = await readTaskCapabilityToggles(dlineDocsDir, taskId)
-                    return true
-                } catch {
-                    return false
-                }
-            },
-            { timeout: 30_000 },
-        )
+        .poll(async () => {
+            try {
+                toggles = await readTaskCapabilityToggles(dlineDocsDir, taskId)
+                return true
+            } catch {
+                return false
+            }
+        })
         .toBe(true)
     if (!toggles) throw new Error("Task capability toggles were not persisted")
     return toggles
@@ -86,7 +83,7 @@ async function returnToWelcome(sidebar: Frame, input: Locator): Promise<void> {
     await sidebar.locator('vscode-button[aria-label="Start New Task"]').click()
     await expectComposerText(input, "")
     // The cleared-task placeholder arrives after the previous task finishes closing.
-    await expectComposerPlaceholder(input, "Type your task here...", { timeout: 30_000 })
+    await expectComposerPlaceholder(input, "Type your task here...")
     await expect(input).toBeEnabled()
 }
 
@@ -254,11 +251,11 @@ e2e(
 
         const promptFiles = await createPromptCapabilities(workspaceDir)
         await selectCapabilityTab(sidebar, "Workflows")
-        await expect(capabilityRow(sidebar, `${WORKFLOW_NAME}.md`)).toBeVisible({ timeout: 30_000 })
+        await expect(capabilityRow(sidebar, `${WORKFLOW_NAME}.md`)).toBeVisible()
         await selectCapabilityTab(sidebar, "Skills")
-        await expect(capabilityRow(sidebar, SKILL_NAME)).toBeVisible({ timeout: 30_000 })
+        await expect(capabilityRow(sidebar, SKILL_NAME)).toBeVisible()
         await selectCapabilityTab(sidebar, "Subagents")
-        await expect(capabilityRow(sidebar, SUBAGENT_NAME)).toBeVisible({ timeout: 30_000 })
+        await expect(capabilityRow(sidebar, SUBAGENT_NAME)).toBeVisible()
 
         await selectCapabilityTab(sidebar, "Workflows")
         await setToggle(sidebar, `${WORKFLOW_NAME}.md`, false)
@@ -271,7 +268,7 @@ e2e(
         await openMcpModal(sidebar)
         await expect(sidebar.getByText(MCP_NAME, { exact: true })).toHaveCount(0)
         const mcp = await createMcpCapability(workspaceDir)
-        await expect(capabilityRow(sidebar, MCP_NAME)).toBeVisible({ timeout: 30_000 })
+        await expect(capabilityRow(sidebar, MCP_NAME)).toBeVisible()
         await setToggle(sidebar, MCP_NAME, false)
         await closeMcpModal(sidebar)
 
@@ -311,7 +308,7 @@ e2e(
         await expect(sendButton).toBeEnabled()
         await sendButton.click()
         await expectComposerText(input, "", { timeout: 5_000, message: `Webview errors: ${webviewErrors.join("\n")}` })
-        await expect(sidebar.getByText("E2E_CAPABILITY_TASK_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText("E2E_CAPABILITY_TASK_READY", { exact: false }).last()).toBeVisible()
         const taskId = await onlyTaskId(dlineDocsDir)
         const initialToggles = await waitForTaskCapabilityToggles(dlineDocsDir, taskId)
         const mcpInternalNames = Object.keys(initialToggles.mcpServers).filter((name) => name.startsWith(`${MCP_NAME}@`))
@@ -344,7 +341,7 @@ e2e(
             .toEqual(expect.objectContaining({ mcpServers: expect.objectContaining({ [mcpInternalName]: true }) }))
         expectCapabilityState(await readTaskCapabilityToggles(dlineDocsDir, taskId), files, mcpInternalName, true)
         await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(1)
-        await expect(freshnessWarning).toBeVisible({ timeout: 30_000 })
+        await expect(freshnessWarning).toBeVisible()
         await refreshButton.hover()
         const freshnessTooltip = sidebar.getByRole("tooltip").filter({ hasText: "Prompt update available" })
         await expect(freshnessTooltip).toContainText("Workflows changed")
@@ -380,17 +377,13 @@ e2e(
 
         await input.fill("E2E_CAPABILITY_REFRESH_FEEDBACK")
         await input.press("Enter")
-        await expect(sidebar.getByText("E2E_CAPABILITY_REFRESH_APPLIED", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_CAPABILITY_REFRESH_APPLIED", { exact: false }).last()).toBeVisible()
         expect(server.getMockConsumptions("openai-compatible-chat")[1].contractError).toBeUndefined()
 
         await returnToWelcome(sidebar, input)
         await input.fill("E2E_CAPABILITY_WORKSPACE_DEFAULT_TASK")
         await input.press("Enter")
-        await expect(sidebar.getByText("E2E_CAPABILITY_WORKSPACE_DEFAULT_TASK_READY", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_CAPABILITY_WORKSPACE_DEFAULT_TASK_READY", { exact: false }).last()).toBeVisible()
         const newTaskIds = await taskIds(dlineDocsDir)
         expect(newTaskIds).toHaveLength(2)
         const newTaskId = newTaskIds.find((candidate) => candidate !== taskId)
@@ -413,17 +406,17 @@ e2e(
         await openCapabilityModal(sidebar)
         await Promise.all([rm(files.skill), rm(files.workflow), rm(files.subagent)])
         await selectCapabilityTab(sidebar, "Subagents")
-        await expect(sidebar.getByText(SUBAGENT_NAME, { exact: true })).toHaveCount(0, { timeout: 30_000 })
+        await expect(sidebar.getByText(SUBAGENT_NAME, { exact: true })).toHaveCount(0)
         await selectCapabilityTab(sidebar, "Workflows")
-        await expect(sidebar.getByText(`${WORKFLOW_NAME}.md`, { exact: true })).toHaveCount(0, { timeout: 30_000 })
+        await expect(sidebar.getByText(`${WORKFLOW_NAME}.md`, { exact: true })).toHaveCount(0)
         await selectCapabilityTab(sidebar, "Skills")
-        await expect(sidebar.getByText(SKILL_NAME, { exact: true })).toHaveCount(0, { timeout: 30_000 })
+        await expect(sidebar.getByText(SKILL_NAME, { exact: true })).toHaveCount(0)
         await closeCapabilityModal(sidebar)
 
         await openMcpModal(sidebar)
         await expect(sidebar.getByText(MCP_NAME, { exact: true })).toBeVisible()
         await rm(files.mcp)
-        await expect(sidebar.getByText(MCP_NAME, { exact: true })).toHaveCount(0, { timeout: 30_000 })
+        await expect(sidebar.getByText(MCP_NAME, { exact: true })).toHaveCount(0)
         await closeMcpModal(sidebar)
 
         await expect
@@ -481,13 +474,13 @@ e2e(
             const sendRulesInput = async (text: string) => {
                 await expect(input).toBeEnabled()
                 await input.fill(text)
-                await sidebar.getByTestId("send-button").click()
+                const send = sidebar.getByTestId("send-button")
+                await expect(send).toHaveAttribute("data-action", "send")
+                await send.click()
                 await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible()
             }
             await sendRulesInput("Create a frozen prompt using the first Rules version.")
-            await expect(sidebar.getByText("E2E_PROMPT_INPUT_FRESHNESS_READY", { exact: false }).last()).toBeVisible({
-                timeout: 60_000,
-            })
+            await expect(sidebar.getByText("E2E_PROMPT_INPUT_FRESHNESS_READY", { exact: false }).last()).toBeVisible()
             await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(1)
 
             const rulesIds = (await taskIds(dlineDocsDir)).filter((id) => !previousIds.includes(id))
@@ -507,7 +500,7 @@ e2e(
             await expect(rulesWarning).toHaveCount(0)
 
             await writeFile(rulesPath, `# Prompt input freshness\n\n${rulesV2}\n`, "utf8")
-            await expect(rulesWarning).toBeVisible({ timeout: 30_000 })
+            await expect(rulesWarning).toBeVisible()
             expect(server.getRequestCount("openai-compatible-chat")).toBe(1)
             const staleFrozen = (await readPromptContext(dlineDocsDir, rulesTaskId)).systemPrompt?.frozen
             expect(staleFrozen?.refreshedAt).toBe(initialFrozen.refreshedAt)
@@ -519,7 +512,7 @@ e2e(
             )
 
             await sendRulesInput("E2E_PROMPT_INPUT_BEFORE_REFRESH")
-            await expect(sidebar.getByText("E2E_PROMPT_INPUT_STILL_FROZEN", { exact: true })).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_PROMPT_INPUT_STILL_FROZEN", { exact: true })).toBeVisible()
             await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(2)
             await expect(rulesWarning).toBeVisible()
             const beforeManual = (await readPromptContext(dlineDocsDir, rulesTaskId)).systemPrompt?.frozen
@@ -543,9 +536,7 @@ e2e(
             expect(server.getRequestCount("openai-compatible-chat")).toBe(2)
 
             await sendRulesInput("E2E_PROMPT_INPUT_AFTER_REFRESH")
-            await expect(sidebar.getByText("E2E_PROMPT_INPUT_REFRESH_APPLIED", { exact: false }).last()).toBeVisible({
-                timeout: 60_000,
-            })
+            await expect(sidebar.getByText("E2E_PROMPT_INPUT_REFRESH_APPLIED", { exact: false }).last()).toBeVisible()
             await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(3)
             expect(server.getMockConsumptions("openai-compatible-chat").map(({ contractError }) => contractError)).toEqual([
                 undefined,

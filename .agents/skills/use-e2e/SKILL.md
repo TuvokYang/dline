@@ -27,7 +27,7 @@ Run commands from the repository root and collect them until the process exits.
 
 | Purpose | Command |
 | --- | --- |
-| Run the complete required gate (downloads VS Code and Chromium, builds, runs) | `npm run test:e2e:work` |
+| Run all Work tests locally in source mode, including browser preparation and build | `npm run test:e2e:work` |
 | Download the pinned VS Code and Playwright Chromium once | `npm run e2e:prepare` |
 | Run only the work smoke | `npm run e2e:smoke` |
 | Run one daily workflow with its smoke dependency | `npm run e2e:work -- --project "work chat tools"` |
@@ -86,7 +86,7 @@ Keep `demo/`, `fixtures/`, and `utils/` in their existing roles. Work journeys m
 ## Test Domains
 
 - **Work gate**: `playwright.work.config.ts` and `src/test/e2e/work/`. It contains one 120-second smoke and four 600-second single-file, single-top-level-test daily workflows. This is the required CI and release E2E surface.
-- **Functional regressions**: `playwright.functional.config.ts` and `src/test/e2e/functional/`. Keep tests focused, stable, and black-box; run only affected files or names during implementation. Full functional execution runs in production-release validation (`release.yml`, packaged VSIX, one shard per functional folder) or when explicitly requested; no scheduled workflow runs it. `DLINE_E2E_WORKERS` overrides the default of 2 workers.
+- **Functional regressions**: `playwright.functional.config.ts` and `src/test/e2e/functional/`. Run affected files or names during implementation. The config fixes `workers: 1` and `fullyParallel: false`; do not increase workers to parallelize it. Run separate directories as independent processes with unique run IDs and a shared prepared `dist/` lock. Production-tag Main Tests (`.github/workflows/test-main.yml`) runs one Ubuntu job per directory and registry publisher after Work succeeds for both packages. `release.yml` consumes evidence, not tests. Full local functional runs are for explicit requests.
 - **Development diagnostics**: `playwright.dev.config.ts` and `src/test/e2e/dev/`. Use readable `bug-`, `feature-`, or `issue-<number>-` names for fault injection, forensic capture, and precise reproduction. Dev uses one worker, no retries, retained failure traces, and never enters required CI.
 - **Pressure**: `playwright.pressure.config.ts` is the explicit load/soak tier, not routine completion evidence.
 - **Default compatibility collection**: `playwright.config.ts` collects ordinary work and functional tests while excluding dev. Do not run it as the normal required gate.
@@ -101,14 +101,14 @@ Keep `demo/`, `fixtures/`, and `utils/` in their existing roles. Work journeys m
 3. Set a unique run ID for every Playwright process:
 
 ```powershell
-$env:DLINE_E2E_RUN_ID = "functional-task-resume-20260917"
-npm run e2e:functional -- src/test/e2e/functional/tasks/history-resume-liveness.test.ts --project "functional e2e tests" --workers=1 --retries=0
+$env:DLINE_E2E_RUN_ID = "func-checkpoint-" + [DateTime]::UtcNow.ToString("MMddHHmmss")
+npm run e2e:functional -- src/test/e2e/functional/tasks/checkpoint-after-compaction.test.ts --project "functional e2e tests" --workers=1 --retries=0
 ```
 
 `DLINE_E2E_RUN_ID` may contain only letters, numbers, dots, underscores, and hyphens. If it is not set, the fixture creates a process-unique ID.
 
 4. Do not manually delete the entire `tmp/test-result` directory or temporary directories owned by another run. Global setup cleans only its own run namespace; deleting external directories can cause trace `ENOENT` errors or remove another Task's profile.
-5. Required CI (`.github/workflows/e2e.yml`) packages one VSIX, runs the work smoke on Linux, and then runs each of the four daily projects on Linux, macOS, and Windows with `--no-deps`, all against that same artifact. Full functional and dev runs are not substitutes for this gate.
+5. Required Work E2E (`.github/workflows/e2e.yml`) runs a Linux smoke for each caller-supplied VSIX, then four daily projects on each of Linux, macOS, and Windows. The two packages share each daily runner's preparation, not execution state or artifact identity. See the [Functional README](../../../src/test/e2e/functional/README.md) for the production matrix. For local timing, report command wall time by directory and for the whole batch, with build and browser preparation measured separately. Do not turn a timing reference into a timeout or pass/fail check.
 
 ## Artifact Locations and Isolation
 
@@ -139,7 +139,7 @@ System temp/dline-e2e/<run-id>/worker-<index>/test-<test-id>-retry-<n>/...
 - The mock server uses a dynamic loopback port; each test calls `resetOpenAiMock()` to clear response queues and consumptions.
 - Do not assume identical test titles share an artifact directory; recording paths must include test identity and retry.
 
-`dist/` is the deliberate exception: it is a fixed path shared by every tier, which is why it is serialized by the build lock rather than namespaced. Treat it as a single shared artifact, not as run-scoped state.
+`dist/` is shared across tiers under the build lock. The Web Fetch fixture also shares a pinned Chromium seed in `tmp/e2e-puppeteer-cache/`, separate from the Playwright Chromium installed by `e2e:prepare`. A ready seed is reused within the checkout across runs, and each test gets its own browser directory. A cold Playwright run attempts the Web Fetch download once even if it fails or changes workers; start a fresh run to retry after diagnosing the failure. Keep the ready seed when cleaning test artifacts.
 
 If two independent E2E processes still interfere while both start at `worker-0`, first check whether `DLINE_E2E_RUN_ID` was reused and whether code is cleaning a fixed root outside the current run namespace. If the symptom instead looks like the wrong extension build - a production bundle in a dev run, an assertion failing against code that is not in the checkout - check `npm run e2e:lock:status` and whether a concurrent build rewrote `dist/`.
 
@@ -147,31 +147,25 @@ If two independent E2E processes still interfere while both start at `worker-0`,
 
 ### Use the Project Fixture
 
-Real VS Code tests use `e2e`, not the base `test` fixture:
+For compatible Functional tests, import `folderE2e` from `@e2e/utils/folder-host` and consume `{ folderHost, server }`. Get `sidebar`, `page`, and persisted paths from `folderHost`, not the base test's per-test directories. The fixture signs in on launch and restores the open-task and model baseline before reuse. Each case owns its settings and workspace side effects, mock responses, and observable assertions. Use `folderHost.expectNoNewDlineErrors()` so unrelated output from previous cases does not fail the current one.
 
-```typescript
-import { expect } from "@playwright/test"
-import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+Choose the launch boundary before writing the test:
 
-e2e("Task renders the completed result", async ({ helper, sidebar, server, userDataDir }) => {
-	await helper.signin(sidebar)
-	server.resetOpenAiMock()
-	server.enqueueOpenAiResponses(
-		{ type: "message", text: "E2E_RESULT_OK" },
-	)
+| Scenario | Fixture and action |
+| --- | --- |
+| Chat, tool, or settings behavior with compatible launch options | `folderE2e`. Keep independently meaningful cases independently runnable; group dependent actions with named steps inside a case. |
+| Recovery after restarting the same profile and workspace | `folderHost.restart()` for a compatible host. Read `folderHost.sidebar` again after the process starts. |
+| First-launch migration, different startup options, fresh profile, or multi-instance coverage | Dedicated `e2e` launch with the required isolation options. Record the case and reason in the domain README. For a manually launched host, use `closeElectronHost(app)` in `finally`. |
+| Persisted-data fixture after Close Task | Wait for `waitForTaskRelease(dlineDocsDir, taskId)` before reading the durable baseline or rewriting rows. Reopen through the UI and keep storage errors visible. |
 
-	const input = sidebar.getByTestId("chat-input")
-	await input.fill("Run the E2E task")
-	await sidebar.getByTestId("send-button").click()
-	await expect(sidebar.getByText("E2E_RESULT_OK", { exact: false })).toBeVisible({ timeout: 60_000 })
-	await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-})
-```
+The base Playwright `test` is suitable for fixture checks that never launch VS Code. Follow the Functional E2E sessions section of `engineering-guide` and use an existing case in the [owning Functional directory](../../../src/test/e2e/functional/README.md) as an example.
 
 ### Interaction and Waiting
 
-- Prefer `getByTestId`, `getByRole`, `getByLabel`, and observable text.
-- Wait for every asynchronous boundary using observable results: a button becomes visible, input becomes enabled, completion text appears, or request count reaches the expected value.
+- Use real clicks, keys, and input. Scope `getByRole` with an accessible name or `getByLabel` to the relevant sidebar, dialog, or row. Use a stable `getByTestId` when there is no unique semantic locator. Avoid selectors anchored on an unrelated component's class, DOM ancestry, row number, or incidental text.
+- Wait for the state the next action actually needs. For a dropdown, open the owning control and wait for the intended option to be visible before clicking; an option present in the DOM may still be hidden. Then verify the selection and the user-visible result. Do not use forced clicks or direct DOM event dispatch to work around a missing interaction.
+- Synchronize asynchronous work with observable results: an enabled composer, visible completion text, the expected request count, or the relevant durable state.
+- Functional gives a business response 10 seconds by default and does not retry a failed case. New-host launch and initial extension/Webview readiness, including after a real restart, are fixture startup with separate bounded waits; they still count toward batch wall time. Reopening a ready window's sidebar is not startup. Use an explicit, documented step-level exception only for behavior that must take longer; investigate a slow response instead of extending the wait. Do not shorten negative observation windows or treat the response budget as a whole-test timing limit.
 - Do not use a short fixed `waitForTimeout` to prove that business behavior completed. If startup or streaming stabilization truly requires a delay, explain why and use `expect.poll` or a state assertion.
 - Verify real inputs, outputs, tool results, and request contracts rather than only checking that a mock function was called.
 - Assert only stable, product-relevant layout properties such as `max-height: 80vh`, `overflow-y`, and `scrollHeight > clientHeight`.
@@ -206,8 +200,8 @@ After the test, inspect `server.getMockConsumptions(...)`:
 When a test fails, do not immediately change production code. Preserve the failed run's `DLINE_E2E_RUN_ID` and full command, then inspect evidence in this order:
 
 1. **The first Playwright assertion or timeout boundary**
-   - Distinguish startup, fixture, UI locator, API-contract, and business-assertion failures.
-   - A timeout at the tier's configured limit usually indicates an unresolved Promise, streaming state, Electron startup, or fixture-scope problem. Limits: default and functional 60 seconds on CI or Windows and 20 seconds elsewhere, work smoke 120 seconds, daily workflows 600 seconds, dev 15 minutes.
+   - Distinguish startup, fixture, UI locator, API-contract, and business-assertion failures. On a reused host, check whether the prior case released its task and pending requests, left the right view and focus, and restored settings or geometry it changed. Compare the first failing action on a fresh host and a reused one when needed to isolate the handoff. A selector timing out is not by itself evidence that a restart is required.
+   - Tell a Functional response timeout (up to 10 seconds) from a whole-test timeout. The default and Functional case budgets are 60 seconds on CI or Windows and 20 seconds elsewhere unless a case specifies its own overall budget; work smoke is 120 seconds, daily workflows 600 seconds, and dev 15 minutes.
 2. **Screenshots**
    - Inspect `tmp/test-result/<run-id>/<test-result-directory>/test-failed-1.png`.
    - For a real VS Code page failure, also inspect `vscode-failure.png`.
@@ -244,7 +238,7 @@ When a test fails, do not immediately change production code. Preserve the faile
 ## Minimal Reproduction After a Failure
 
 1. Preserve the failed run's artifacts; do not clean the directory.
-2. Rerun one test with the same `DLINE_E2E_RUN_ID` to confirm reproducibility. Use a new run ID if the old artifacts must remain untouched.
+2. Rerun one test under a fresh `DLINE_E2E_RUN_ID` so the failed run's artifacts remain available for comparison.
 3. Use `--workers=1 --retries=0` to remove parallel and retry noise, but do not treat this as the final isolation fix.
 4. If one worker passes while parallel execution fails, run the isolation-contract test and inspect directory naming instead of changing business logic.
 5. After a fix, rerun the original failing test first, then adjacent protocol/fixture tests, and only then consider a broader regression run.

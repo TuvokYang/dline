@@ -19,8 +19,8 @@ jobs:
   verify-tests:
     name: Verify tagged Main Tests and retrieve tested packages
     runs-on: ubuntu-latest
-    # Bound the wait above the unchanged source/package/work/functional critical-path limits.
-    timeout-minutes: 310
+    # Leave headroom over the polling window in production-gate.mjs, including paired Work shards.
+    timeout-minutes: 340
     outputs:
       tag: ${{ steps.evidence.outputs.tag }}
       version: ${{ steps.evidence.outputs.version }}

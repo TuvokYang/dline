@@ -1,14 +1,21 @@
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { COMPACT_REQUEST_MARKER } from "@e2e/utils/compaction-markers"
 import { expectComposerText } from "@e2e/utils/composer"
-import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
-import { readTaskUiMessages, rewriteTaskUiMessages } from "@e2e/utils/task-instance-store"
+import { type FolderHost, folderE2e } from "@e2e/utils/folder-host"
+import { E2ETestHelper } from "@e2e/utils/helpers"
+import {
+    readTaskUiMessages,
+    rewriteTaskUiMessages,
+    snapshotTaskIds,
+    waitForNewTaskId,
+    waitForTaskRelease,
+} from "@e2e/utils/task-instance-store"
 import { expect, type Frame, type TestInfo } from "@playwright/test"
 import { filterDrawnMessages } from "@shared/chat/drawnMessages"
 import type { UiMessage } from "@shared/ExtensionMessage"
-import type { ElectronApplication } from "playwright"
+import { readUiMessages } from "@/core/storage/messages/readUiMessages"
 
 const TASK_TEXT = "E2E_CHECKPOINT_COMPACTION_TASK"
 const READY_MARKER = "E2E_CHECKPOINT_COMPACTION_READY"
@@ -54,14 +61,15 @@ async function configureAutoCompactionWithCheckpoints(dlineDir: string): Promise
     await writeFile(settingsPath(dlineDir), `${JSON.stringify(next, null, 2)}\n`, "utf8")
 }
 
-async function openSidebar(app: ElectronApplication, helper: E2ETestHelper): Promise<Frame> {
-    const page = await app.firstWindow()
-    await E2ETestHelper.openClineSidebar(page)
-    const sidebar = await helper.getSidebar(page)
-    await E2ETestHelper.dismissWhatsNewModal(sidebar)
-    await helper.signin(sidebar)
-    return sidebar
-}
+const checkpointE2e = folderE2e.extend({
+    folderDirectories: [
+        async ({ folderDirectories }, use) => {
+            await configureAutoCompactionWithCheckpoints(folderDirectories.dlineDir)
+            await use(folderDirectories)
+        },
+        { scope: "worker" },
+    ],
+})
 
 async function setAutoApproveAction(sidebar: Frame, label: string, enabled: boolean): Promise<void> {
     await sidebar.getByLabel("Open auto-approve settings").click()
@@ -84,12 +92,10 @@ async function sendMessage(sidebar: Frame, text: string): Promise<void> {
     await expect(sidebar.getByText(text, { exact: true }).last()).toBeVisible()
 }
 
-async function onlyTaskId(dlineDocsDir: string): Promise<string> {
-    return await E2ETestHelper.waitForValue(async () => {
-        const entries = await readdir(path.join(dlineDocsDir, "tasks"), { withFileTypes: true }).catch(() => [])
-        const taskIds = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
-        return taskIds.length === 1 ? taskIds[0] : undefined
-    }, 30_000)
+async function startTask(host: FolderHost, text: string): Promise<string> {
+    const before = await snapshotTaskIds(host.dlineDocsDir)
+    await sendMessage(host.sidebar, text)
+    return await waitForNewTaskId(host.dlineDocsDir, before)
 }
 
 /**
@@ -209,20 +215,24 @@ function insertFileBackedCopyBeforeFirstRoundAfterCard(messages: UiMessage[]): U
     return [...messages.slice(0, roundIndex), { ...messages[roundIndex], ts: duplicateTs }, ...messages.slice(roundIndex)]
 }
 
-async function closeCurrentTask(sidebar: Frame): Promise<void> {
+async function closeTask(sidebar: Frame, dlineDocsDir: string, taskId: string): Promise<void> {
     const closeButton = sidebar.getByRole("button", { name: "Close Task", exact: true })
-    await expect(closeButton).toBeVisible({ timeout: 30_000 })
+    await expect(closeButton).toBeVisible()
     await closeButton.click()
-    await expect(closeButton).toHaveCount(0, { timeout: 30_000 })
-    await expect(sidebar.getByTestId("chat-input")).toBeVisible()
+    await expect(closeButton).toHaveCount(0)
     await E2ETestHelper.dismissWhatsNewModal(sidebar)
+    const input = sidebar.getByTestId("chat-input")
+    await expect(input).toBeVisible()
+    await expect(input).toBeEnabled()
+    await expectComposerText(input, "")
+    await waitForTaskRelease(dlineDocsDir, taskId)
 }
 
 async function reopenTask(sidebar: Frame, taskText: string): Promise<void> {
     const historyTask = sidebar.getByText(taskText, { exact: true }).last()
-    await expect(historyTask).toBeVisible({ timeout: 30_000 })
+    await expect(historyTask).toBeVisible()
     await historyTask.click()
-    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible()
 }
 
 async function attachLayout(testInfo: TestInfo, name: string, layout: readonly string[], rows: readonly UiMessage[]) {
@@ -248,11 +258,11 @@ function describeCheckpointRows(messages: readonly UiMessage[]) {
     }))
 }
 
-e2e(
+checkpointE2e(
     "Checkpoint - after automatic compaction the next round shows a single checkpoint",
-    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }, testInfo) => {
-        e2e.setTimeout(240_000)
-        await configureAutoCompactionWithCheckpoints(dlineDir)
+    async function checkCompactedHistory({ folderHost, server }, testInfo) {
+        checkpointE2e.setTimeout(240_000)
+        const { sidebar, dlineDocsDir, workspaceDir } = folderHost
         const notePath = path.join(workspaceDir, NOTE_FILE)
         await writeFile(notePath, `${NOTE_MARKER} before\n`, "utf8")
 
@@ -299,96 +309,87 @@ e2e(
             },
         )
 
-        const app = await openVSCode(workspaceDir)
-        try {
-            const sidebar = await openSidebar(app, helper)
-            await setAutoApproveAction(sidebar, "Read project files", true)
-            await sendMessage(sidebar, TASK_TEXT)
-            await expect(sidebar.getByText(READY_MARKER, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-            const taskId = await onlyTaskId(dlineDocsDir)
+        await setAutoApproveAction(sidebar, "Read project files", true)
+        const taskId = await startTask(folderHost, TASK_TEXT)
+        await expect(sidebar.getByText(READY_MARKER, { exact: false }).last()).toBeVisible()
 
-            // The workspace moves on before the compacting turn, as it does in a real session.
-            await writeFile(notePath, `${NOTE_MARKER} after\n`, "utf8")
-            await sendMessage(sidebar, CONTINUATION_TEXT)
-            await expect(sidebar.getByText(COMPLETION_MARKER, { exact: false }).last()).toBeVisible({ timeout: 90_000 })
-            await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible()
+        // The workspace moves on before the compacting turn, as it does in a real session.
+        await writeFile(notePath, `${NOTE_MARKER} after\n`, "utf8")
+        await sendMessage(sidebar, CONTINUATION_TEXT)
+        await expect(sidebar.getByText(COMPLETION_MARKER, { exact: false }).last()).toBeVisible()
+        await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible()
 
-            const stored = await readTaskUiMessages(dlineDocsDir, taskId)
-            const liveLayout = await visibleCheckpointLayout(sidebar)
-            await attachLayout(testInfo, "live", liveLayout, stored)
-            expect(checkpointsShownAfterCard(liveLayout), `live layout: ${liveLayout.join(", ")}`).toBe(1)
+        const liveLayout = await visibleCheckpointLayout(sidebar)
+        await closeTask(sidebar, dlineDocsDir, taskId)
+        const taskDir = path.join(dlineDocsDir, "tasks", taskId)
+        const stored = await readUiMessages(taskDir)
+        await attachLayout(testInfo, "live", liveLayout, stored)
+        expect(checkpointsShownAfterCard(liveLayout), `live layout: ${liveLayout.join(", ")}`).toBe(1)
 
-            // The reported transcript: a round whose shadow commit failed wrote a chat-only
-            // row, and its retry wrote the file-backed row, with nothing drawn in between.
-            // Store that shape and reopen the task, as the user does.
-            await closeCurrentTask(sidebar)
-            await rewriteTaskUiMessages(dlineDocsDir, taskId, insertChatOnlyRowBeforeFirstRoundAfterCard)
-            const seeded = await readTaskUiMessages(dlineDocsDir, taskId)
-            expect(seeded.filter((message) => message.say === "checkpoint_created" && !message.lastCheckpointHash)).toHaveLength(
-                1,
-            )
-            await reopenTask(sidebar, TASK_TEXT)
-            await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible({ timeout: 30_000 })
-            const reopenedLayout = await visibleCheckpointLayout(sidebar)
-            await attachLayout(testInfo, "reopened", reopenedLayout, seeded)
-            expect(checkpointsShownAfterCard(reopenedLayout), `reopened layout: ${reopenedLayout.join(", ")}`).toBe(1)
+        // The reported transcript: a round whose shadow commit failed wrote a chat-only
+        // row, and its retry wrote the file-backed row, with nothing drawn in between.
+        // Store that shape and reopen the task, as the user does.
+        await rewriteTaskUiMessages(dlineDocsDir, taskId, insertChatOnlyRowBeforeFirstRoundAfterCard)
+        const seeded = await readUiMessages(taskDir)
+        expect(seeded.filter((message) => message.say === "checkpoint_created" && !message.lastCheckpointHash)).toHaveLength(1)
+        await reopenTask(sidebar, TASK_TEXT)
+        await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible()
+        const reopenedLayout = await visibleCheckpointLayout(sidebar)
+        await attachLayout(testInfo, "reopened", reopenedLayout, seeded)
+        expect(checkpointsShownAfterCard(reopenedLayout), `reopened layout: ${reopenedLayout.join(", ")}`).toBe(1)
 
-            // The a37 Retry race can persist two file-backed rows before the later request
-            // hides the failure between them. Seed that final transcript deterministically:
-            // storage keeps both restore facts, while the reopened chat draws one place.
-            await closeCurrentTask(sidebar)
-            await rewriteTaskUiMessages(dlineDocsDir, taskId, () => insertFileBackedCopyBeforeFirstRoundAfterCard(stored))
-            const equalRefsSeed = await readTaskUiMessages(dlineDocsDir, taskId)
-            const fileBackedReferenceKeys = equalRefsSeed
-                .filter((message) => message.say === "checkpoint_created" && Boolean(message.lastCheckpointHash?.length))
-                .map((message) => JSON.stringify([message.lastCheckpointHash, message.checkpointWorkspaceRoots ?? []]))
-            expect(new Set(fileBackedReferenceKeys).size).toBeLessThan(fileBackedReferenceKeys.length)
-            const fileBackedRoundTurnIds = equalRefsSeed.flatMap((message) =>
+        // The a37 Retry race can persist two file-backed rows before the later request
+        // hides the failure between them. Seed that final transcript deterministically:
+        // storage keeps both restore facts, while the reopened chat draws one place.
+        await closeTask(sidebar, dlineDocsDir, taskId)
+        await rewriteTaskUiMessages(dlineDocsDir, taskId, () => insertFileBackedCopyBeforeFirstRoundAfterCard(stored))
+        const equalRefsSeed = await readUiMessages(taskDir)
+        const fileBackedReferenceKeys = equalRefsSeed
+            .filter((message) => message.say === "checkpoint_created" && Boolean(message.lastCheckpointHash?.length))
+            .map((message) => JSON.stringify([message.lastCheckpointHash, message.checkpointWorkspaceRoots ?? []]))
+        expect(new Set(fileBackedReferenceKeys).size).toBeLessThan(fileBackedReferenceKeys.length)
+        const fileBackedRoundTurnIds = equalRefsSeed.flatMap((message) =>
+            message.say === "checkpoint_created" &&
+            message.checkpointSource?.kind === "round_start" &&
+            message.lastCheckpointHash?.length
+                ? [message.checkpointSource.turnId]
+                : [],
+        )
+        const duplicatedTurnId = fileBackedRoundTurnIds.find((turnId, index, turnIds) => turnIds.indexOf(turnId) !== index)
+        if (!duplicatedTurnId) throw new Error("No duplicate file-backed round checkpoint was seeded")
+        const projectedDuplicateCount = filterDrawnMessages(equalRefsSeed).filter(
+            (message) =>
                 message.say === "checkpoint_created" &&
                 message.checkpointSource?.kind === "round_start" &&
-                message.lastCheckpointHash?.length
-                    ? [message.checkpointSource.turnId]
-                    : [],
-            )
-            const duplicatedTurnId = fileBackedRoundTurnIds.find((turnId, index, turnIds) => turnIds.indexOf(turnId) !== index)
-            if (!duplicatedTurnId) throw new Error("No duplicate file-backed round checkpoint was seeded")
-            const projectedDuplicateCount = filterDrawnMessages(equalRefsSeed).filter(
+                message.checkpointSource.turnId === duplicatedTurnId &&
+                Boolean(message.lastCheckpointHash?.length),
+        ).length
+        expect(projectedDuplicateCount).toBe(1)
+        await reopenTask(sidebar, TASK_TEXT)
+        await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible()
+        const equalRefsLayout = await visibleCheckpointLayout(sidebar)
+        await attachLayout(testInfo, "equal-refs-reopened", equalRefsLayout, equalRefsSeed)
+        expect(checkpointsShownAfterCard(equalRefsLayout), `equal refs reopened layout: ${equalRefsLayout.join(", ")}`).toBe(1)
+        const persistedAfterReopen = await readUiMessages(taskDir)
+        expect(
+            persistedAfterReopen.filter(
                 (message) =>
                     message.say === "checkpoint_created" &&
                     message.checkpointSource?.kind === "round_start" &&
                     message.checkpointSource.turnId === duplicatedTurnId &&
                     Boolean(message.lastCheckpointHash?.length),
-            ).length
-            expect(projectedDuplicateCount).toBe(1)
-            await reopenTask(sidebar, TASK_TEXT)
-            await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible({ timeout: 30_000 })
-            const equalRefsLayout = await visibleCheckpointLayout(sidebar)
-            await attachLayout(testInfo, "equal-refs-reopened", equalRefsLayout, equalRefsSeed)
-            expect(checkpointsShownAfterCard(equalRefsLayout), `equal refs reopened layout: ${equalRefsLayout.join(", ")}`).toBe(
-                1,
-            )
-            const persistedAfterReopen = await readTaskUiMessages(dlineDocsDir, taskId)
-            expect(
-                persistedAfterReopen.filter(
-                    (message) =>
-                        message.say === "checkpoint_created" &&
-                        message.checkpointSource?.kind === "round_start" &&
-                        message.checkpointSource.turnId === duplicatedTurnId &&
-                        Boolean(message.lastCheckpointHash?.length),
-                ),
-            ).toHaveLength(2)
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-        } finally {
-            await app.close()
-        }
+            ),
+        ).toHaveLength(2)
+        await closeTask(sidebar, dlineDocsDir, taskId)
+        await folderHost.expectNoNewDlineErrors()
     },
 )
 
-e2e(
+checkpointE2e(
     "Checkpoint - a reply without tools after automatic compaction is drawn between single round checkpoints",
-    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }, testInfo) => {
-        e2e.setTimeout(240_000)
-        await configureAutoCompactionWithCheckpoints(dlineDir)
+    async function checkToollessCheckpoint({ folderHost, server }, testInfo) {
+        checkpointE2e.setTimeout(240_000)
+        const { sidebar, dlineDocsDir, workspaceDir } = folderHost
         const notePath = path.join(workspaceDir, NOTE_FILE)
         await writeFile(notePath, `${NOTE_MARKER} before\n`, "utf8")
 
@@ -442,38 +443,32 @@ e2e(
             },
         )
 
-        const app = await openVSCode(workspaceDir)
-        try {
-            const sidebar = await openSidebar(app, helper)
-            await setAutoApproveAction(sidebar, "Read project files", true)
-            await sendMessage(sidebar, TASK_TEXT)
-            await expect(sidebar.getByText(READY_MARKER, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-            const taskId = await onlyTaskId(dlineDocsDir)
+        await setAutoApproveAction(sidebar, "Read project files", true)
+        const taskId = await startTask(folderHost, `${TASK_TEXT}_TOOLLESS`)
+        await expect(sidebar.getByText(READY_MARKER, { exact: false }).last()).toBeVisible()
 
-            await writeFile(notePath, `${NOTE_MARKER} after\n`, "utf8")
-            await sendMessage(sidebar, CONTINUATION_TEXT)
-            await expect(sidebar.getByText(COMPLETION_MARKER, { exact: false }).last()).toBeVisible({ timeout: 90_000 })
-            await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible()
+        await writeFile(notePath, `${NOTE_MARKER} after\n`, "utf8")
+        await sendMessage(sidebar, CONTINUATION_TEXT)
+        await expect(sidebar.getByText(COMPLETION_MARKER, { exact: false }).last()).toBeVisible()
+        await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible()
 
-            // The prose row separates the two rounds, so each keeps exactly one checkpoint:
-            // the prose round's before its reply, the next round's at the head of its run.
-            const stored = await readTaskUiMessages(dlineDocsDir, taskId)
-            const liveLayout = await visibleCheckpointLayout(sidebar, TOOLLESS_REPLY_TEXT)
-            await attachLayout(testInfo, "toolless-live", liveLayout, stored)
-            const afterCard = liveLayout.slice(liveLayout.lastIndexOf("card") + 1)
-            expect(afterCard.slice(0, 3), `live layout: ${liveLayout.join(", ")}`).toEqual(["checkpoint", "prose", "run:1"])
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-        } finally {
-            await app.close()
-        }
+        // The prose row separates the two rounds, so each keeps exactly one checkpoint:
+        // the prose round's before its reply, the next round's at the head of its run.
+        const stored = await readTaskUiMessages(dlineDocsDir, taskId)
+        const liveLayout = await visibleCheckpointLayout(sidebar, TOOLLESS_REPLY_TEXT)
+        await attachLayout(testInfo, "toolless-live", liveLayout, stored)
+        const afterCard = liveLayout.slice(liveLayout.lastIndexOf("card") + 1)
+        expect(afterCard.slice(0, 3), `live layout: ${liveLayout.join(", ")}`).toEqual(["checkpoint", "prose", "run:1"])
+        await closeTask(sidebar, dlineDocsDir, taskId)
+        await folderHost.expectNoNewDlineErrors()
     },
 )
 
-e2e(
+checkpointE2e(
     "Checkpoint - a failed request after automatic compaction and its Retry leave a single checkpoint before the next round",
-    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, workspaceDir }, testInfo) => {
-        e2e.setTimeout(240_000)
-        await configureAutoCompactionWithCheckpoints(dlineDir)
+    async function checkCompactionRetry({ folderHost, server }, testInfo) {
+        checkpointE2e.setTimeout(240_000)
+        const { sidebar, dlineDocsDir, workspaceDir } = folderHost
         const notePath = path.join(workspaceDir, NOTE_FILE)
         await writeFile(notePath, `${NOTE_MARKER} before\n`, "utf8")
 
@@ -528,39 +523,33 @@ e2e(
             },
         )
 
-        const app = await openVSCode(workspaceDir)
-        try {
-            const sidebar = await openSidebar(app, helper)
-            await setAutoApproveAction(sidebar, "Read project files", true)
-            await sendMessage(sidebar, TASK_TEXT)
-            await expect(sidebar.getByText(READY_MARKER, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-            const taskId = await onlyTaskId(dlineDocsDir)
+        await setAutoApproveAction(sidebar, "Read project files", true)
+        const taskId = await startTask(folderHost, `${TASK_TEXT}_RETRY`)
+        await expect(sidebar.getByText(READY_MARKER, { exact: false }).last()).toBeVisible()
 
-            await writeFile(notePath, `${NOTE_MARKER} after\n`, "utf8")
-            await sendMessage(sidebar, CONTINUATION_TEXT)
-            const retry = sidebar.getByRole("button", { name: "Retry", exact: true }).last()
-            await expect(retry).toBeVisible({ timeout: 90_000 })
-            await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible()
-            await retry.click()
-            await expect(sidebar.getByText(COMPLETION_MARKER, { exact: false }).last()).toBeVisible({ timeout: 90_000 })
+        await writeFile(notePath, `${NOTE_MARKER} after\n`, "utf8")
+        await sendMessage(sidebar, CONTINUATION_TEXT)
+        const retry = sidebar.getByRole("button", { name: "Retry", exact: true }).last()
+        await expect(retry).toBeVisible()
+        await expect(sidebar.getByTestId("compaction-pass").first()).toBeVisible()
+        await retry.click()
+        await expect(sidebar.getByText(COMPLETION_MARKER, { exact: false }).last()).toBeVisible()
 
-            // The failed attempt is answered by its Retry and no longer drawn, so the
-            // checkpoint each attempt wrote would sit directly beside the other.
-            const stored = await readTaskUiMessages(dlineDocsDir, taskId)
-            const liveLayout = await visibleCheckpointLayout(sidebar)
-            await attachLayout(testInfo, "retry-live", liveLayout, stored)
-            expect(checkpointsShownAfterCard(liveLayout), `live layout: ${liveLayout.join(", ")}`).toBe(1)
-        } finally {
-            await app.close()
-        }
+        // The failed attempt is answered by its Retry and no longer drawn, so the
+        // checkpoint each attempt wrote would sit directly beside the other.
+        const stored = await readTaskUiMessages(dlineDocsDir, taskId)
+        const liveLayout = await visibleCheckpointLayout(sidebar)
+        await attachLayout(testInfo, "retry-live", liveLayout, stored)
+        expect(checkpointsShownAfterCard(liveLayout), `live layout: ${liveLayout.join(", ")}`).toBe(1)
+        await closeTask(sidebar, dlineDocsDir, taskId)
     },
 )
 
-e2e(
+checkpointE2e(
     "Checkpoint - Retry of a request that failed after a file edit leaves a single checkpoint before the next edit",
-    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, workspaceDir }, testInfo) => {
-        e2e.setTimeout(240_000)
-        await configureAutoCompactionWithCheckpoints(dlineDir)
+    async function checkEditRetry({ folderHost, server }, testInfo) {
+        checkpointE2e.setTimeout(240_000)
+        const { sidebar, dlineDocsDir } = folderHost
         const firstEdit = "checkpoint-retry-first.txt"
         const secondEdit = "checkpoint-retry-second.txt"
 
@@ -595,25 +584,19 @@ e2e(
             },
         )
 
-        const app = await openVSCode(workspaceDir)
-        try {
-            const sidebar = await openSidebar(app, helper)
-            await setAutoApproveAction(sidebar, "Edit project files", true)
-            await sendMessage(sidebar, TASK_TEXT)
-            const retry = sidebar.getByRole("button", { name: "Retry", exact: true }).last()
-            await expect(retry).toBeVisible({ timeout: 90_000 })
-            const taskId = await onlyTaskId(dlineDocsDir)
-            await retry.click()
-            await expect(sidebar.getByText(COMPLETION_MARKER, { exact: false }).last()).toBeVisible({ timeout: 90_000 })
+        await setAutoApproveAction(sidebar, "Edit project files", true)
+        const taskId = await startTask(folderHost, `${TASK_TEXT}_EDIT_RETRY`)
+        const retry = sidebar.getByRole("button", { name: "Retry", exact: true }).last()
+        await expect(retry).toBeVisible()
+        await retry.click()
+        await expect(sidebar.getByText(COMPLETION_MARKER, { exact: false }).last()).toBeVisible()
 
-            // The failed attempt is no longer drawn once retried, so the checkpoint of
-            // the failed round and the one of its Retry would sit side by side.
-            const stored = await readTaskUiMessages(dlineDocsDir, taskId)
-            const layout = await visibleCheckpointsAround(sidebar, [firstEdit, secondEdit])
-            await attachLayout(testInfo, "edit-retry-live", layout, stored)
-            expect(checkpointsBetween(layout, firstEdit, secondEdit), `live layout: ${layout.join(", ")}`).toBe(1)
-        } finally {
-            await app.close()
-        }
+        // The failed attempt is no longer drawn once retried, so the checkpoint of
+        // the failed round and the one of its Retry would sit side by side.
+        const stored = await readTaskUiMessages(dlineDocsDir, taskId)
+        const layout = await visibleCheckpointsAround(sidebar, [firstEdit, secondEdit])
+        await attachLayout(testInfo, "edit-retry-live", layout, stored)
+        expect(checkpointsBetween(layout, firstEdit, secondEdit), `live layout: ${layout.join(", ")}`).toBe(1)
+        await closeTask(sidebar, dlineDocsDir, taskId)
     },
 )

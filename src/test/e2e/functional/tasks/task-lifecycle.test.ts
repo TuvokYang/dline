@@ -1,11 +1,18 @@
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import * as path from "node:path"
 import type { MockApiConsumption, OpenAiMockResponse } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { expectComposerText } from "@e2e/utils/composer"
+import { folderE2e } from "@e2e/utils/folder-host"
 import { type FunctionalStep, functionalJourney } from "@e2e/utils/functional-steps"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
-import { readTaskConversationText, readTaskUiMessagesText, waitForTaskRelease } from "@e2e/utils/task-instance-store"
+import {
+    readTaskConversationText,
+    readTaskUiMessagesText,
+    snapshotTaskIds,
+    waitForNewTaskId,
+    waitForTaskRelease,
+} from "@e2e/utils/task-instance-store"
 import {
     readBlankMessageRows,
     startFooterActionStabilityObserver,
@@ -17,8 +24,7 @@ async function sendTask(sidebar: Frame, text: string): Promise<void> {
     const input = sidebar.getByTestId("chat-input")
     await input.fill(text)
     await sidebar.getByTestId("send-button").click()
-    // Four parallel VS Code windows make the first render slower than the default 5s assertion budget.
-    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible()
 }
 
 async function submitWithEnter(sidebar: Frame, text: string): Promise<void> {
@@ -74,21 +80,20 @@ async function closeCurrentTask(sidebar: Frame): Promise<void> {
 
 async function reopenTask(sidebar: Frame, taskText: string): Promise<void> {
     const historyTask = sidebar.getByText(taskText, { exact: true }).last()
-    await expect(historyTask).toBeVisible({ timeout: 30_000 })
+    await expect(historyTask).toBeVisible()
     await historyTask.click()
     // Readiness must come from the task view: the Recent history item carries the same text
     // (so follow-up input could still land in the Home composer), and the reopened task's
     // first message may sit outside the rendered message window.
-    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible()
 }
 
-async function onlyTaskId(dlineDocsDir: string): Promise<string> {
-    const entries = await readdir(path.join(dlineDocsDir, "tasks"), { withFileTypes: true })
-    const taskIds = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
-    if (taskIds.length !== 1 || !taskIds[0]) {
-        throw new Error(`Expected exactly one persisted task, found ${taskIds.length}`)
-    }
-    return taskIds[0]
+async function releaseResponseTask(sidebar: Frame, dlineDocsDir: string, taskId: string): Promise<void> {
+    await closeCurrentTask(sidebar)
+    await waitForTaskRelease(dlineDocsDir, taskId)
+    const input = sidebar.getByTestId("chat-input")
+    await expect(input).toBeEnabled()
+    await expectComposerText(input, "")
 }
 
 async function configureGpt56ResponsesProfile(dlineDir: string): Promise<void> {
@@ -106,6 +111,16 @@ async function configureGpt56ResponsesProfile(dlineDir: string): Promise<void> {
     profile.webToolsMode = "WEB_TOOLS_MODE_FORCE_OFF"
     await writeFile(profilesPath, `${JSON.stringify(profiles, null, 2)}\n`, "utf8")
 }
+
+const responsesE2e = folderE2e.extend({
+    folderDirectories: [
+        async ({ folderDirectories }, use) => {
+            await configureGpt56ResponsesProfile(folderDirectories.dlineDir)
+            await use(folderDirectories)
+        },
+        { scope: "worker" },
+    ],
+})
 
 async function expectNoDecisionButtons(sidebar: Frame): Promise<void> {
     const taskFooter = sidebar.getByRole("contentinfo")
@@ -134,11 +149,12 @@ async function selectProfile(sidebar: Frame, profileName: string): Promise<void>
     await expect(sidebar.getByText("Available Models", { exact: true })).not.toBeVisible()
 }
 
-e2e(
+folderE2e(
     "Task lifecycle - chat input, draft ownership and turn-end tools share one session",
-    async ({ helper, page, server, sidebar, userDataDir }) => {
+    async function checkDraftOwnership({ folderHost, server }) {
         e2e.setTimeout(900_000)
-        await helper.signin(sidebar)
+        const { page, sidebar, userDataDir } = folderHost
+        await folderHost.closeOpenTask()
 
         /** Return to the empty composer so the next step starts its own task. */
         const returnToEmptyChat = async (): Promise<void> => {
@@ -187,9 +203,7 @@ e2e(
 
                     await sidebar.getByTestId("send-button").click()
                     await expect(sidebar.getByText("alpha branch", { exact: true }).first()).toBeVisible()
-                    await expect(sidebar.getByText("E2E_INPUT_HISTORY_SEND_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_INPUT_HISTORY_SEND_OK", { exact: false }).last()).toBeVisible()
                     await expectComposerText(input, "")
                     await expect.poll(() => server.openAiRequestCount).toBe(1)
 
@@ -207,12 +221,13 @@ e2e(
                 run: async () => {
                     await returnToEmptyChat()
                     server.resetOpenAiMock()
+                    const completionGate = "completion-after-unsent-draft"
                     server.enqueueOpenAiResponses(
                         {
                             type: "tool",
                             name: "attempt_completion",
                             arguments: { result: "E2E_UNSENT_DRAFT_TASK_DONE" },
-                            delayMs: 5_000,
+                            holdUntilReleased: completionGate,
                         },
                         {
                             type: "error",
@@ -223,19 +238,16 @@ e2e(
                     )
 
                     await sendTask(sidebar, "E2E_UNSENT_DRAFT_RUNNING_TASK")
-                    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
-                    await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible({
-                        timeout: 30_000,
-                    })
+                    await expect.poll(() => server.openAiRequestCount).toBe(1)
+                    await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible()
 
                     const unsentDraft = "E2E_DRAFT_MUST_STAY_IN_INPUT"
                     const input = sidebar.getByTestId("chat-input")
                     await input.fill(unsentDraft)
                     await expectComposerText(input, unsentDraft)
+                    server.releaseResponseGate(completionGate)
 
-                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_TASK_DONE", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_TASK_DONE", { exact: false }).last()).toBeVisible()
                     await page.waitForTimeout(1_000)
 
                     await expectComposerText(input, unsentDraft)
@@ -282,9 +294,7 @@ e2e(
                     )
 
                     await sendTask(sidebar, "E2E_HISTORY_RACE_TASK")
-                    await expect(sidebar.getByText("E2E_HISTORY_RACE_TURN_END_0", { exact: true })).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_HISTORY_RACE_TURN_END_0", { exact: true })).toBeVisible()
                     await submitWithEnter(sidebar, "E2E_PREVIOUS_INPUT_HISTORY_0")
 
                     const submittedHistory = ["E2E_PREVIOUS_INPUT_HISTORY_0"]
@@ -292,7 +302,7 @@ e2e(
                     let finalDraft = ""
                     for (let turn = 1; turn <= 3; turn++) {
                         const expectedRequestCount = turn + 1
-                        await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(expectedRequestCount)
+                        await expect.poll(() => server.openAiRequestCount).toBe(expectedRequestCount)
 
                         finalDraft = `E2E_CURRENT_DRAFT_${turn}_MUST_STAY_LOCAL_WHILE_THE_TURN_END_TOOL_IS_RENDERING`
                         const splitIndex = 12
@@ -300,7 +310,7 @@ e2e(
                         await input.click()
                         await input.pressSequentially(prefix, { delay: 20 })
                         const turnEndText = turn === 3 ? "E2E_HISTORY_RACE_COMPLETION_3" : `E2E_HISTORY_RACE_TURN_END_${turn}`
-                        await expect(sidebar.getByText(turnEndText, { exact: true })).toBeVisible({ timeout: 60_000 })
+                        await expect(sidebar.getByText(turnEndText, { exact: true })).toBeVisible()
                         await expectComposerText(input, prefix)
                         await input.pressSequentially(finalDraft.slice(splitIndex), { delay: 20 })
                         await page.waitForTimeout(500)
@@ -332,17 +342,19 @@ e2e(
                 run: async () => {
                     await returnToEmptyChat()
                     server.resetOpenAiMock()
+                    const turnGate = "automatic-turn-after-keyboard-draft"
+                    const completionGate = "completion-after-automatic-turn"
                     server.enqueueOpenAiResponses(
                         {
                             type: "message",
                             text: "E2E_UNSENT_DRAFT_INTERMEDIATE_TURN",
-                            delayMs: 5_000,
+                            holdUntilReleased: turnGate,
                         },
                         {
                             type: "tool",
                             name: "attempt_completion",
                             arguments: { result: "E2E_UNSENT_DRAFT_MULTI_TURN_DONE" },
-                            delayMs: 5_000,
+                            holdUntilReleased: completionGate,
                         },
                         {
                             type: "error",
@@ -353,25 +365,21 @@ e2e(
                     )
 
                     await sendTask(sidebar, "E2E_UNSENT_DRAFT_MULTI_TURN_TASK")
-                    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
-                    await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible({
-                        timeout: 30_000,
-                    })
+                    await expect.poll(() => server.openAiRequestCount).toBe(1)
+                    await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible()
 
                     const unsentDraft = "E2E_KEYBOARD_DRAFT_MUST_STAY_LOCAL"
                     const input = sidebar.getByTestId("chat-input")
                     await input.click()
                     await input.pressSequentially(unsentDraft, { delay: 20 })
                     await expectComposerText(input, unsentDraft)
+                    server.releaseResponseGate(turnGate)
 
-                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_INTERMEDIATE_TURN", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
-                    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(2)
+                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_INTERMEDIATE_TURN", { exact: false }).last()).toBeVisible()
+                    await expect.poll(() => server.openAiRequestCount).toBe(2)
                     await expectComposerText(input, unsentDraft)
-                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_MULTI_TURN_DONE", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    server.releaseResponseGate(completionGate)
+                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_MULTI_TURN_DONE", { exact: false }).last()).toBeVisible()
                     await page.waitForTimeout(1_000)
 
                     await expectComposerText(input, unsentDraft)
@@ -407,9 +415,9 @@ e2e(
                             )
 
                             await sendTask(sidebar, `E2E_UNSENT_${name.toUpperCase()}_TASK`)
-                            await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
+                            await expect.poll(() => server.openAiRequestCount).toBe(1)
                             const cancelButton = sidebar.locator('[data-testid="send-button"][data-action="cancel"]')
-                            await expect(cancelButton).toBeVisible({ timeout: 30_000 })
+                            await expect(cancelButton).toBeVisible()
 
                             const unsentDraft = `E2E_${name.toUpperCase()}_DRAFT_MUST_STAY_LOCAL`
                             await input.click()
@@ -417,9 +425,7 @@ e2e(
                             await expectComposerText(input, unsentDraft)
                             server.releaseResponseGate(replyGate)
 
-                            await expect(sidebar.getByText(visibleText, { exact: false }).last()).toBeVisible({
-                                timeout: 60_000,
-                            })
+                            await expect(sidebar.getByText(visibleText, { exact: false }).last()).toBeVisible()
                             await page.waitForTimeout(1_000)
                             await expectComposerText(input, unsentDraft)
                             const submittedFeedback = sidebar
@@ -475,17 +481,19 @@ e2e(
     },
 )
 
-e2e(
+folderE2e(
     "Task lifecycle - streaming draft ownership shares one DeepSeek session",
-    async ({ helper, page, server, sidebar, userDataDir }) => {
+    async function checkStreamingDraftOwnership({ folderHost, server }) {
         e2e.setTimeout(600_000)
-        await helper.signin(sidebar)
+        const { page, sidebar, userDataDir } = folderHost
+        await folderHost.closeOpenTask()
         await selectProfile(sidebar, E2E_PROFILE_NAMES.mockDeepSeek)
         await functionalJourney([
             {
                 name: "A keyboard-typed draft stays local when a partial stream ends with attempt_completion",
                 run: async () => {
                     server.resetOpenAiMock()
+                    const tailGate = "stream-completion-after-keyboard-draft"
                     server.enqueueResponses(
                         "deepseek-chat",
                         {
@@ -494,7 +502,7 @@ e2e(
                             name: "attempt_completion",
                             arguments: { result: "E2E_UNSENT_DRAFT_STREAM_DONE" },
                             reasoning: "E2E_UNSENT_DRAFT_PARTIAL_REASONING",
-                            afterReasoningDelayMs: 5_000,
+                            afterReasoningGate: tailGate,
                         },
                         {
                             type: "error",
@@ -505,9 +513,7 @@ e2e(
                     )
 
                     await sendTask(sidebar, "E2E_UNSENT_DRAFT_STREAM_TASK")
-                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_PARTIAL_REASONING", { exact: false })).toHaveCount(1, {
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_PARTIAL_REASONING", { exact: false })).toHaveCount(1)
                     await expect.poll(() => server.getRequestCount("deepseek-chat")).toBe(1)
                     await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible()
 
@@ -516,10 +522,9 @@ e2e(
                     await input.click()
                     await input.pressSequentially(unsentDraft, { delay: 20 })
                     await expectComposerText(input, unsentDraft)
+                    server.releaseResponseGate(tailGate)
 
-                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_STREAM_DONE", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_UNSENT_DRAFT_STREAM_DONE", { exact: false }).last()).toBeVisible()
                     await page.waitForTimeout(1_000)
 
                     await expectComposerText(input, unsentDraft)
@@ -569,12 +574,12 @@ e2e(
 
                     await sendTask(sidebar, "E2E_STREAM_CANCEL_TASK")
                     const partial = sidebar.getByText("E2E_STREAM_PARTIAL_BEFORE_CANCEL", { exact: false })
-                    await expect(partial).toHaveCount(1, { timeout: 60_000 })
+                    await expect(partial).toHaveCount(1)
                     await expect.poll(() => server.getRequestCount("deepseek-chat")).toBe(1)
 
                     const taskFooter = sidebar.getByRole("contentinfo")
                     const cancelButton = taskFooter.locator('[data-testid="send-button"][data-action="cancel"]')
-                    await expect(cancelButton).toBeVisible({ timeout: 30_000 })
+                    await expect(cancelButton).toBeVisible()
                     await startFooterActionStabilityObserver(sidebar, ["Cancel task"], '[data-testid="send-button"]')
                     await sidebar.page().waitForTimeout(1_000)
                     const footerStabilityEvents = await stopFooterActionStabilityObserver(sidebar)
@@ -586,7 +591,7 @@ e2e(
                     server.releaseResponseGate(tailGate)
 
                     const resumeButton = taskFooter.locator('[data-testid="send-button"][data-action="resume"]')
-                    await expect(resumeButton).toBeVisible({ timeout: 30_000 })
+                    await expect(resumeButton).toBeVisible()
                     await expect(cancelButton).toHaveCount(0)
                     await expect(sidebar.getByText("E2E_STREAM_CANCELLED_TOOL_MUST_NOT_RENDER", { exact: false })).toHaveCount(0)
                     await expect(partial).toHaveCount(1)
@@ -598,9 +603,7 @@ e2e(
                     await resumeButton.click()
                     await expectComposerText(input, "")
                     await expectSingleUserFeedback(sidebar, "E2E_STREAM_CANCEL_RESUME_DRAFT")
-                    await expect(sidebar.getByText("E2E_STREAM_CANCEL_RESUME_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_STREAM_CANCEL_RESUME_OK", { exact: false }).last()).toBeVisible()
                     await expect.poll(() => server.getRequestCount("deepseek-chat")).toBe(2)
                     expect(server.getMockConsumptions("deepseek-chat")[1].contractError).toBeUndefined()
                     const thinkingButton = sidebar.getByRole("button", { name: "Thinking", exact: true }).last()
@@ -666,9 +669,9 @@ e2e(
                     )
 
                     await sendTask(sidebar, "E2E_CANCEL_RESUME_TASK")
-                    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(1)
+                    await expect.poll(() => server.openAiRequestCount).toBe(1)
                     const cancelButton = sidebar.locator('[data-testid="send-button"][data-action="cancel"]')
-                    await expect(cancelButton).toBeVisible({ timeout: 30_000 })
+                    await expect(cancelButton).toBeVisible()
                     await cancelButton.click()
                     await expect
                         .poll(() => server.getMockConsumptions("openai-compatible-chat")[0]?.abortedAtMs)
@@ -676,16 +679,14 @@ e2e(
                     server.releaseResponseGate(replyGate)
 
                     const resumeButton = sidebar.locator('[data-testid="send-button"][data-action="resume"]').first()
-                    await expect(resumeButton).toBeVisible({ timeout: 30_000 })
+                    await expect(resumeButton).toBeVisible()
                     const input = sidebar.getByTestId("chat-input")
                     await expect(input).toBeEnabled()
                     await input.fill("E2E_RESUME_DRAFT")
                     await resumeButton.click()
                     await expectComposerText(input, "")
                     await expectSingleUserFeedback(sidebar, "E2E_RESUME_DRAFT")
-                    await expect(sidebar.getByText("E2E_RESUME_CONTINUATION_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_RESUME_CONTINUATION_OK", { exact: false }).last()).toBeVisible()
                     await expect(sidebar.getByText("E2E_CANCELLED_RESPONSE_MUST_NOT_RENDER", { exact: false })).toHaveCount(0)
                     await expect.poll(() => server.openAiRequestCount).toBe(2)
                     expect(JSON.stringify(server.getOpenAiRequestBodies()[1])).toContain("E2E_RESUME_DRAFT")
@@ -694,9 +695,7 @@ e2e(
                     await expect(taskFooter.getByText("Start New Task", { exact: true })).toBeVisible()
 
                     await submitWithEnter(sidebar, "E2E_POST_COMPLETION_INPUT")
-                    await expect(sidebar.getByText("E2E_POST_COMPLETION_TURN_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_POST_COMPLETION_TURN_OK", { exact: false }).last()).toBeVisible()
                     await expect.poll(() => server.openAiRequestCount).toBe(3)
                     const consumptions = server.getMockConsumptions("openai-compatible-chat")
                     expectRequestUserFeedbackOnce(consumptions[2], "E2E_POST_COMPLETION_INPUT")
@@ -710,7 +709,7 @@ e2e(
 
                     await closeCurrentTask(sidebar)
                     await reopenTask(sidebar, "E2E_CANCEL_RESUME_TASK")
-                    await expect(taskFooter.getByText("Start New Task", { exact: true })).toBeVisible({ timeout: 30_000 })
+                    await expect(taskFooter.getByText("Start New Task", { exact: true })).toBeVisible()
                     await expect(taskFooter.locator('[data-testid="send-button"][data-action="resume"]')).toHaveCount(0)
                     await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
                     await page.waitForTimeout(500)
@@ -753,7 +752,7 @@ e2e(
                     )
 
                     await sendTask(sidebar, "E2E_TURN_END_INPUT_TASK")
-                    await expect(sidebar.getByText("E2E_QNA_FIRST", { exact: true })).toBeVisible({ timeout: 60_000 })
+                    await expect(sidebar.getByText("E2E_QNA_FIRST", { exact: true })).toBeVisible()
                     await expectNoConflictingDecisionButtons(sidebar)
                     await closeCurrentTask(sidebar)
                     await reopenTask(sidebar, "E2E_TURN_END_INPUT_TASK")
@@ -762,10 +761,10 @@ e2e(
                     await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
                     expect(server.openAiRequestCount).toBe(1)
                     await submitWithEnter(sidebar, "E2E_QNA_FIRST_FEEDBACK")
-                    await expect(sidebar.getByText("E2E_QNA_SECOND", { exact: true })).toBeVisible({ timeout: 60_000 })
+                    await expect(sidebar.getByText("E2E_QNA_SECOND", { exact: true })).toBeVisible()
                     await expectNoConflictingDecisionButtons(sidebar)
                     await submitWithEnter(sidebar, "E2E_QNA_SECOND_FEEDBACK")
-                    await expect(sidebar.getByText("E2E_REPORT_TITLE", { exact: true })).toBeVisible({ timeout: 60_000 })
+                    await expect(sidebar.getByText("E2E_REPORT_TITLE", { exact: true })).toBeVisible()
                     await expect(sidebar.getByText("E2E_REPORT_CONTENT", { exact: true })).toBeVisible()
                     await expectNoConflictingDecisionButtons(sidebar)
                     await closeCurrentTask(sidebar)
@@ -776,9 +775,7 @@ e2e(
                     await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
                     expect(server.openAiRequestCount).toBe(3)
                     await submitWithEnter(sidebar, "E2E_REPORT_FEEDBACK")
-                    await expect(sidebar.getByText("E2E_TURN_END_INPUT_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    await expect(sidebar.getByText("E2E_TURN_END_INPUT_OK", { exact: false }).last()).toBeVisible()
                     await expect(sidebar.getByRole("contentinfo").getByText("Start New Task", { exact: true })).toBeVisible()
 
                     await expect.poll(() => server.openAiRequestCount).toBe(4)
@@ -857,9 +854,7 @@ e2e(
 
                         const taskText = "E2E_FOLLOWUP_HISTORY_TASK"
                         await sendTask(sidebar, taskText)
-                        await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_QUESTION", { exact: true })).toBeVisible({
-                            timeout: 60_000,
-                        })
+                        await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_QUESTION", { exact: true })).toBeVisible()
                         await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_A", { exact: true })).toBeVisible()
                         await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_B", { exact: true })).toBeVisible()
                         await expectNoDecisionButtons(sidebar)
@@ -882,9 +877,7 @@ e2e(
                         await input.fill("E2E_FOLLOWUP_DRAFT_NOTE")
                         await selectedOption.click()
                         await expectComposerText(input, "")
-                        await expect(sidebar.getByText("E2E_FOLLOWUP_SELECTION_ACCEPTED", { exact: true })).toBeVisible({
-                            timeout: 60_000,
-                        })
+                        await expect(sidebar.getByText("E2E_FOLLOWUP_SELECTION_ACCEPTED", { exact: true })).toBeVisible()
                         await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_B: E2E_FOLLOWUP_DRAFT_NOTE")
                         await expect(selectedOption).toHaveAttribute("aria-pressed", "true")
                         await expect.poll(() => server.openAiRequestCount).toBe(2)
@@ -900,9 +893,7 @@ e2e(
                         expect(server.openAiRequestCount).toBe(2)
 
                         await submitWithEnter(sidebar, "E2E_FOLLOWUP_QNA_FEEDBACK")
-                        await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_OK", { exact: false }).last()).toBeVisible({
-                            timeout: 60_000,
-                        })
+                        await expect(sidebar.getByText("E2E_FOLLOWUP_HISTORY_OK", { exact: false }).last()).toBeVisible()
                         await expect.poll(() => server.openAiRequestCount).toBe(3)
                         expectRequestUserFeedbackOnce(
                             server.getMockConsumptions("openai-compatible-chat")[2],
@@ -940,16 +931,14 @@ e2e(
 
                         const taskText = "E2E_RESTORED_FOLLOWUP_FREE_TEXT_TASK"
                         await sendTask(sidebar, taskText)
-                        await expect(sidebar.getByText("E2E_RESTORED_FOLLOWUP_FREE_TEXT_QUESTION", { exact: true })).toBeVisible({
-                            timeout: 60_000,
-                        })
+                        await expect(sidebar.getByText("E2E_RESTORED_FOLLOWUP_FREE_TEXT_QUESTION", { exact: true })).toBeVisible()
 
                         await closeCurrentTask(sidebar)
                         await reopenTask(sidebar, taskText)
                         await submitWithEnter(sidebar, "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY")
                         await expect(
                             sidebar.getByText("E2E_RESTORED_FOLLOWUP_FREE_TEXT_OK", { exact: false }).last(),
-                        ).toBeVisible({ timeout: 60_000 })
+                        ).toBeVisible()
                         expectRequestUserFeedbackOnce(
                             server.getMockConsumptions("openai-compatible-chat")[1],
                             "E2E_RESTORED_FOLLOWUP_CUSTOM_REPLY",
@@ -1017,20 +1006,14 @@ e2e(
 
                         const taskText = "E2E_FOLLOWUP_VISIBLE_FEEDBACK_TASK"
                         await sendTask(sidebar, taskText)
-                        await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_ONLY_QUESTION", { exact: true })).toBeVisible({
-                            timeout: 60_000,
-                        })
+                        await expect(sidebar.getByText("E2E_FOLLOWUP_OPTION_ONLY_QUESTION", { exact: true })).toBeVisible()
 
                         await sidebar.getByRole("button", { name: "E2E_FOLLOWUP_OPTION_ONLY_B", exact: true }).click()
-                        await expect(sidebar.getByText("E2E_FOLLOWUP_FREE_TEXT_QUESTION", { exact: true })).toBeVisible({
-                            timeout: 60_000,
-                        })
+                        await expect(sidebar.getByText("E2E_FOLLOWUP_FREE_TEXT_QUESTION", { exact: true })).toBeVisible()
                         await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_OPTION_ONLY_B")
 
                         await submitWithEnter(sidebar, "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
-                        await expect(sidebar.getByText("E2E_FOLLOWUP_VISIBLE_FEEDBACK_OK", { exact: false }).last()).toBeVisible({
-                            timeout: 60_000,
-                        })
+                        await expect(sidebar.getByText("E2E_FOLLOWUP_VISIBLE_FEEDBACK_OK", { exact: false }).last()).toBeVisible()
                         await expectSingleUserFeedback(sidebar, "E2E_FOLLOWUP_CUSTOM_FEEDBACK")
                         await expect.poll(() => server.openAiRequestCount).toBe(3)
                         const consumptions = server.getMockConsumptions("openai-compatible-chat")
@@ -1082,10 +1065,8 @@ e2e(
                     await sendTask(sidebar, "E2E_STATUS_REPORT_TASK")
                     await expect(
                         sidebar.getByTestId("phase-report-row").getByText("E2E_STATUS_REPORT", { exact: true }),
-                    ).toBeVisible({ timeout: 60_000 })
-                    await expect(sidebar.getByText("E2E_STATUS_REPORT_OK", { exact: false }).last()).toBeVisible({
-                        timeout: 60_000,
-                    })
+                    ).toBeVisible()
+                    await expect(sidebar.getByText("E2E_STATUS_REPORT_OK", { exact: false }).last()).toBeVisible()
                     await expect(sidebar.getByRole("contentinfo").getByText("Acknowledge", { exact: true })).toHaveCount(0)
                     await expect.poll(() => server.openAiRequestCount).toBe(3)
                     await page.waitForTimeout(500)
@@ -1098,11 +1079,11 @@ e2e(
     },
 )
 
-e2e(
+responsesE2e(
     "OpenAI Responses - completed make_plan stops post-tool reasoning before handing control back",
-    async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
-        e2e.setTimeout(180_000)
-        await configureGpt56ResponsesProfile(dlineDir)
+    async function checkCompletedPlan({ folderHost, server }) {
+        responsesE2e.setTimeout(180_000)
+        const { dlineDocsDir, page, sidebar } = folderHost
         server.resetOpenAiMock()
 
         const planText = "E2E_TURN_END_PLAN_READY"
@@ -1118,38 +1099,31 @@ e2e(
             afterToolCompletionHoldMs: 30_000,
         })
 
-        const app = await openVSCode(workspaceDir)
-        try {
-            const page = await app.firstWindow()
-            await E2ETestHelper.openClineSidebar(page)
-            const sidebar = await helper.getSidebar(page)
-            await E2ETestHelper.dismissWhatsNewModal(sidebar)
-            await helper.signin(sidebar)
-            await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
-
+        await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
+        const existingIds = await snapshotTaskIds(dlineDocsDir)
+        await responsesE2e.step("Stop the live Responses stream at the completed plan", async () => {
             await sendTask(sidebar, "E2E_COMPLETED_MAKE_PLAN_STOPS_STREAM_TASK")
-            await expect(sidebar.getByText(planText, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText(planText, { exact: false }).last()).toBeVisible()
             await expect
                 .poll(() => server.getMockConsumptions("openai-compatible-responses")[0]?.abortedAtMs, { timeout: 10_000 })
                 .not.toBeUndefined()
-            await expect(sidebar.getByTestId("chat-input")).toBeEnabled({ timeout: 30_000 })
+            await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
             await page.waitForTimeout(750)
             await expect(sidebar.getByText(forbiddenReasoning, { exact: false })).toHaveCount(0)
             const consumption = server.getMockConsumptions("openai-compatible-responses")[0]
             expect(consumption?.requestBody).toMatchObject({ model: "gpt-5.6-sol" })
             expect(consumption?.contractError).toBeUndefined()
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-        } finally {
-            await app.close()
-        }
+        })
+        await releaseResponseTask(sidebar, dlineDocsDir, await waitForNewTaskId(dlineDocsDir, existingIds))
+        await folderHost.expectNoNewDlineErrors()
     },
 )
 
-e2e(
+responsesE2e(
     "Task history - reopening an awaiting make_plan preserves stores without rewriting them",
-    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
-        e2e.setTimeout(180_000)
-        await configureGpt56ResponsesProfile(dlineDir)
+    async function checkPlanHistory({ folderHost, server }) {
+        responsesE2e.setTimeout(180_000)
+        const { dlineDocsDir, page, sidebar } = folderHost
         server.resetOpenAiMock()
 
         const taskText = "E2E_MAKE_PLAN_READ_ONLY_REOPEN_TASK"
@@ -1163,29 +1137,19 @@ e2e(
             reasoning: reasoningText,
         })
 
-        const app = await openVSCode(workspaceDir)
-        try {
-            const page = await app.firstWindow()
-            await E2ETestHelper.openClineSidebar(page)
-            const sidebar = await helper.getSidebar(page)
-            await E2ETestHelper.dismissWhatsNewModal(sidebar)
-            await helper.signin(sidebar)
-            await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
-
+        await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
+        const existingIds = await snapshotTaskIds(dlineDocsDir)
+        await responsesE2e.step("Reopen the saved plan without rewriting its stores", async () => {
             await sendTask(sidebar, taskText)
-            await expect(sidebar.getByText(planText, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-            await expect(sidebar.getByTestId("chat-input")).toBeEnabled({ timeout: 30_000 })
-            const taskId = await onlyTaskId(dlineDocsDir)
-            await expect
-                .poll(async () => (await readTaskConversationText(dlineDocsDir, taskId)).includes(planText), { timeout: 30_000 })
-                .toBe(true)
+            await expect(sidebar.getByText(planText, { exact: false }).last()).toBeVisible()
+            await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
+            const taskId = await waitForNewTaskId(dlineDocsDir, existingIds)
+            await expect.poll(async () => (await readTaskConversationText(dlineDocsDir, taskId)).includes(planText)).toBe(true)
             // The baseline checkpoint commits after the plan is on screen and then
             // stamps its hash onto the checkpoint row. Closing does not cancel it,
             // so wait for that write; otherwise it lands between the two snapshots.
             await expect
-                .poll(async () => (await readTaskUiMessagesText(dlineDocsDir, taskId)).includes('"lastCheckpointHash"'), {
-                    timeout: 30_000,
-                })
+                .poll(async () => (await readTaskUiMessagesText(dlineDocsDir, taskId)).includes('"lastCheckpointHash"'))
                 .toBe(true)
             await closeCurrentTask(sidebar)
             await waitForTaskRelease(dlineDocsDir, taskId)
@@ -1200,7 +1164,7 @@ e2e(
             expect(apiBefore).toContain(planText)
 
             await reopenTask(sidebar, taskText)
-            await expect(sidebar.getByText(planText, { exact: false }).last()).toBeVisible({ timeout: 30_000 })
+            await expect(sidebar.getByText(planText, { exact: false }).last()).toBeVisible()
             await page.waitForTimeout(1_250)
 
             const [uiAfter, apiAfter] = await Promise.all([
@@ -1212,21 +1176,26 @@ e2e(
             expect(apiAfter).toBe(apiBefore)
 
             await sidebar.getByRole("button", { name: "Thinking", exact: true }).last().click()
-            await expect(sidebar.getByText(reasoningText, { exact: false }).last()).toBeVisible({ timeout: 30_000 })
+            await expect(sidebar.getByText(reasoningText, { exact: false }).last()).toBeVisible()
             const consumption = server.getMockConsumptions("openai-compatible-responses")[0]
             expect(consumption?.requestBody).toMatchObject({ model: "gpt-5.6-sol" })
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-        } finally {
-            await app.close()
-        }
+            await releaseResponseTask(sidebar, dlineDocsDir, taskId)
+            await expect
+                .poll(() => {
+                    const request = server.getMockConsumptions("openai-compatible-responses")[0]
+                    return request?.completedAtMs ?? request?.abortedAtMs
+                })
+                .not.toBeUndefined()
+        })
+        await folderHost.expectNoNewDlineErrors()
     },
 )
 
-e2e(
+responsesE2e(
     "Thinking restore - gpt-5.6-sol survives cancel, close, reopen, and explicit resume without losing reasoning",
-    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
-        e2e.setTimeout(240_000)
-        await configureGpt56ResponsesProfile(dlineDir)
+    async function checkThinkingHistory({ folderHost, server }) {
+        responsesE2e.setTimeout(240_000)
+        const { dlineDocsDir, page, sidebar } = folderHost
         server.resetOpenAiMock()
 
         const firstReasoning = "E2E_GPT56_REASONING_BEFORE_CANCEL"
@@ -1261,47 +1230,35 @@ e2e(
             },
         )
 
-        const app = await openVSCode(workspaceDir)
-        try {
-            const page = await app.firstWindow()
-            await E2ETestHelper.openClineSidebar(page)
-            const sidebar = await helper.getSidebar(page)
-            await E2ETestHelper.dismissWhatsNewModal(sidebar)
-            await helper.signin(sidebar)
-            await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
-
+        await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
+        const existingIds = await snapshotTaskIds(dlineDocsDir)
+        await responsesE2e.step("Restore reasoning after two interrupted responses and explicitly resume", async () => {
             const taskText = "E2E_GPT56_CANCEL_CLOSE_HISTORY_TASK"
             await sendTask(sidebar, taskText)
-            await expect(sidebar.getByText(firstReasoning, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText(firstReasoning, { exact: false }).last()).toBeVisible()
             await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(1)
 
             const taskFooter = sidebar.getByRole("contentinfo")
             const cancelButton = taskFooter.locator('[data-testid="send-button"][data-action="cancel"]')
-            await expect(cancelButton).toBeVisible({ timeout: 30_000 })
+            await expect(cancelButton).toBeVisible()
             await cancelButton.click()
-            await expect
-                .poll(() => server.getMockConsumptions("openai-compatible-responses")[0]?.abortedAtMs, { timeout: 30_000 })
-                .not.toBeUndefined()
+            await expect.poll(() => server.getMockConsumptions("openai-compatible-responses")[0]?.abortedAtMs).not.toBeUndefined()
 
             const resumeAfterCancel = taskFooter.locator('[data-testid="send-button"][data-action="resume"]')
-            await expect(resumeAfterCancel).toBeVisible({ timeout: 30_000 })
+            await expect(resumeAfterCancel).toBeVisible()
             const input = sidebar.getByTestId("chat-input")
             await input.fill(intermediateDraft)
             await resumeAfterCancel.click()
             await expectComposerText(input, "")
             await expectSingleUserFeedback(sidebar, intermediateDraft)
-            await expect(sidebar.getByText(secondReasoning, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText(secondReasoning, { exact: false }).last()).toBeVisible()
             await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(2)
 
-            const taskId = await onlyTaskId(dlineDocsDir)
+            const taskId = await waitForNewTaskId(dlineDocsDir, existingIds)
             await closeCurrentTask(sidebar)
+            await expect.poll(() => server.getMockConsumptions("openai-compatible-responses")[1]?.abortedAtMs).not.toBeUndefined()
             await expect
-                .poll(() => server.getMockConsumptions("openai-compatible-responses")[1]?.abortedAtMs, { timeout: 30_000 })
-                .not.toBeUndefined()
-            await expect
-                .poll(async () => (await readTaskConversationText(dlineDocsDir, taskId)).includes(secondReasoning), {
-                    timeout: 30_000,
-                })
+                .poll(async () => (await readTaskConversationText(dlineDocsDir, taskId)).includes(secondReasoning))
                 .toBe(true)
             // The closing runtime still settles rows (the round's checkpoint) until it releases the
             // task, so the baseline must be taken from the released task.
@@ -1319,7 +1276,7 @@ e2e(
 
             await reopenTask(sidebar, taskText)
             const resumeAfterClose = sidebar.getByRole("contentinfo").locator('[data-testid="send-button"][data-action="resume"]')
-            await expect(resumeAfterClose).toBeVisible({ timeout: 30_000 })
+            await expect(resumeAfterClose).toBeVisible()
             await expect(sidebar.getByText("E2E_GPT56_CANCELLED_RESPONSE_MUST_NOT_RENDER", { exact: false })).toHaveCount(0)
             await expect(sidebar.getByText("E2E_GPT56_CLOSED_RESPONSE_MUST_NOT_RENDER", { exact: false })).toHaveCount(0)
             await page.waitForTimeout(1_250)
@@ -1337,17 +1294,15 @@ e2e(
             const thinkingButtons = sidebar.getByRole("button", { name: "Thinking", exact: true })
             await expect(thinkingButtons).toHaveCount(2)
             await thinkingButtons.first().click()
-            await expect(sidebar.getByText(firstReasoning, { exact: false }).last()).toBeVisible({ timeout: 30_000 })
+            await expect(sidebar.getByText(firstReasoning, { exact: false }).last()).toBeVisible()
             await thinkingButtons.last().click()
-            await expect(sidebar.getByText(secondReasoning, { exact: false }).last()).toBeVisible({ timeout: 30_000 })
+            await expect(sidebar.getByText(secondReasoning, { exact: false }).last()).toBeVisible()
 
             await input.fill(finalDraft)
             await resumeAfterClose.click()
             await expectComposerText(input, "")
             await expectSingleUserFeedback(sidebar, finalDraft)
-            await expect(sidebar.getByText("E2E_GPT56_HISTORY_RESUME_OK", { exact: false }).last()).toBeVisible({
-                timeout: 60_000,
-            })
+            await expect(sidebar.getByText("E2E_GPT56_HISTORY_RESUME_OK", { exact: false }).last()).toBeVisible()
             await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(3)
             const consumptions = server.getMockConsumptions("openai-compatible-responses")
             expect(consumptions).toHaveLength(3)
@@ -1355,9 +1310,14 @@ e2e(
                 expect(consumption.requestBody).toMatchObject({ model: "gpt-5.6-sol" })
                 expect(consumption.contractError).toBeUndefined()
             }
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-        } finally {
-            await app.close()
-        }
+            await releaseResponseTask(sidebar, dlineDocsDir, taskId)
+            await expect
+                .poll(() => {
+                    const request = server.getMockConsumptions("openai-compatible-responses")[2]
+                    return request?.completedAtMs ?? request?.abortedAtMs
+                })
+                .not.toBeUndefined()
+        })
+        await folderHost.expectNoNewDlineErrors()
     },
 )

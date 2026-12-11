@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { seedLegacyTaskHistory } from "@e2e/utils/task-history-store"
 import { expect, type Frame, type Page } from "@playwright/test"
 import type { HistoryItem } from "@shared/HistoryItem"
@@ -91,9 +92,9 @@ async function openHistoryTask(page: Page, sidebar: Frame, marker: string): Prom
     const allTasks = sidebar.getByRole("button", { name: "All", exact: true })
     if (await allTasks.isVisible()) await allTasks.click()
     const task = sidebar.locator(".history-item").filter({ hasText: marker })
-    await expect(task).toHaveCount(1, { timeout: 30_000 })
+    await expect(task).toHaveCount(1)
     await task.click()
-    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible()
 }
 
 /** The task header's text, which holds the highlighted entities the row was rendered with. */
@@ -129,7 +130,7 @@ e2e(
 
             await e2e.step("ignore an imported completion boolean without a runtime revision", async () => {
                 const preview = sidebar.locator(".history-preview-item").filter({ hasText: completionMarker })
-                await expect(preview).toHaveCount(1, { timeout: 30_000 })
+                await expect(preview).toHaveCount(1)
                 await expect(preview.getByLabel("Completed")).toHaveCount(0)
             })
 
@@ -137,26 +138,26 @@ e2e(
                 const marker = "E2E_SUBMITTED_FACTS_MARKER"
                 await openHistoryTask(page, sidebar, marker)
                 const header = taskHeaderText(sidebar, marker)
-                await expect(header).toBeVisible({ timeout: 30_000 })
+                await expect(header).toBeVisible()
                 await expect(header).toContainText(FACTS_TASK.text)
                 await expect(header.locator(".mention-context-highlight")).toHaveText(["/retired-workflow"])
             })
 
             const closeTask = sidebar.getByRole("button", { name: "Close Task", exact: true })
             await closeTask.click()
-            await expect(closeTask).toHaveCount(0, { timeout: 30_000 })
+            await expect(closeTask).toHaveCount(0)
 
             await e2e.step("display an older row without submitted facts as typed", async () => {
                 const marker = "E2E_LEGACY_ROW_MARKER"
                 await openHistoryTask(page, sidebar, marker)
                 const header = taskHeaderText(sidebar, marker)
-                await expect(header).toBeVisible({ timeout: 30_000 })
+                await expect(header).toBeVisible()
                 await expect(header).toContainText(LEGACY_TASK.text)
                 await expect(header.locator(".mention-context-highlight")).toHaveCount(0)
             })
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )

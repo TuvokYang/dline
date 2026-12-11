@@ -6,6 +6,7 @@ import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper } from "@e2e/utils/helpers"
 import { expect, type Frame, type Locator, type TestInfo } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
+import { responseTimeout } from "./response-timeout"
 
 export { COMPACT_REQUEST_MARKER as COMPACT_INSTRUCTION_MARKER } from "@e2e/utils/compaction-markers"
 
@@ -25,12 +26,11 @@ export async function openSidebar(
 }
 
 export async function sendTask(sidebar: Frame, text: string, readinessTimeout = 60_000): Promise<void> {
+    const timeout = responseTimeout(readinessTimeout)
     const input = sidebar.getByTestId("chat-input")
-    await expect(input).toBeEnabled({ timeout: readinessTimeout })
+    await expect(input).toBeEnabled({ timeout })
     await input.fill(text)
-    await expect(sidebar.getByTestId("send-button")).toHaveAttribute("data-action", /^(?:send|resume|queue)$/, {
-        timeout: readinessTimeout,
-    })
+    await expect(sidebar.getByTestId("send-button")).toHaveAttribute("data-action", /^(?:send|resume|queue)$/, { timeout })
     await input.press("Enter")
     await expectComposerText(input, "")
     await expect(sidebar.getByText(text, { exact: true }).last()).toBeVisible()
@@ -53,7 +53,7 @@ export async function expectNoInternalCompactionEcho(sidebar: Frame): Promise<vo
 }
 
 export async function expectCompactionSummary(sidebar: Frame, summary: string): Promise<void> {
-    await expect(sidebar.getByText(summary, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(summary, { exact: false }).last()).toBeVisible({ timeout: responseTimeout(60_000) })
     await expectNoInternalCompactionEcho(sidebar)
 }
 
@@ -68,7 +68,7 @@ const CONTEXT_WINDOW_SEGMENT_COLORS = [
 export async function expandTaskHeader(sidebar: Frame): Promise<void> {
     const expandTaskHeader = sidebar.getByLabel("Expand task header")
     if (await expandTaskHeader.isVisible()) await expandTaskHeader.click()
-    await expect(sidebar.getByTestId("context-window-indicator")).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByTestId("context-window-indicator")).toBeVisible({ timeout: responseTimeout(60_000) })
 }
 
 export async function readContextWindowVisual(sidebar: Frame) {
@@ -124,7 +124,7 @@ export function expectContextVisualAllocation(visual: Awaited<ReturnType<typeof 
 }
 
 export async function captureLocatorEvidence(locator: Locator, testInfo: TestInfo, name: string): Promise<void> {
-    await expect(locator).toBeVisible({ timeout: 60_000 })
+    await expect(locator).toBeVisible({ timeout: responseTimeout(60_000) })
     const screenshotPath = testInfo.outputPath(`${name}.png`)
     await locator.screenshot({ path: screenshotPath })
     await testInfo.attach(name, { path: screenshotPath, contentType: "image/png" })

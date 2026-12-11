@@ -1,4 +1,5 @@
 import { existsSync, rmSync } from "node:fs"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import * as path from "node:path"
 import { E2ETestHelper } from "@e2e/utils/helpers"
 import { E2E_CODEBASE_ROOT, E2E_OUTPUT_ROOT, E2E_RUN_ID } from "@e2e/utils/run-context"
@@ -13,6 +14,7 @@ import {
     resolveWorkerExtensionsSlot,
     shouldPreinstallDlineVsix,
 } from "@e2e/utils/vscode-launch-isolation"
+import { prepareWebFetchBrowser, resolveChromiumSeed } from "@e2e/utils/web-fetch-browser-fixture"
 import { expect, test } from "@playwright/test"
 
 test("E2E fixture isolates run, worker, task, retry, and artifact directories", () => {
@@ -32,6 +34,51 @@ test("E2E fixture isolates run, worker, task, retry, and artifact directories", 
     expect(E2ETestHelper.getResultsDir("same title", "recordings", "task-a-retry-0")).not.toBe(
         E2ETestHelper.getResultsDir("same title", "recordings", "task-b-retry-0"),
     )
+})
+
+test("Web Fetch shares one Chromium install across runs but isolates per-test browser files", async ({}, testInfo) => {
+    const seed = testInfo.outputPath("seed")
+    const firstRun = testInfo.outputPath("first-run")
+    const partial = path.join(seed, "partial.zip")
+    const binary = "browser-fixture"
+    const unexpectedDownload = async () => {
+        throw new Error("Unexpected Chromium download")
+    }
+
+    await expect(
+        resolveChromiumSeed(seed, firstRun, async (dir) => {
+            await mkdir(dir, { recursive: true })
+            await writeFile(partial, "incomplete")
+            throw new Error("Archive download interrupted")
+        }),
+    ).rejects.toThrow("Archive download interrupted")
+    await expect(resolveChromiumSeed(seed, firstRun, unexpectedDownload)).rejects.toThrow(/already attempted in this test run/)
+
+    await expect(
+        resolveChromiumSeed(seed, testInfo.outputPath("second-run"), async (dir) => {
+            expect(existsSync(partial)).toBe(false)
+            await mkdir(dir, { recursive: true })
+            await writeFile(path.join(dir, binary), "installed browser")
+        }),
+    ).resolves.toBe(seed)
+    const [firstSeed, otherSeed] = await Promise.all([
+        resolveChromiumSeed(seed, firstRun, unexpectedDownload),
+        resolveChromiumSeed(seed, testInfo.outputPath("third-run"), unexpectedDownload),
+    ])
+
+    const prepare = async (name: string, source: string) => {
+        const data = testInfo.outputPath(name, "state")
+        const home = testInfo.outputPath(name, "home")
+        const settings = path.join(data, "data", "settings")
+        await mkdir(settings, { recursive: true })
+        await writeFile(path.join(settings, "settings.json"), "{}")
+        await prepareWebFetchBrowser(data, home, source)
+        return path.join(home, "puppeteer", binary)
+    }
+    const [firstCopy, otherCopy] = await Promise.all([prepare("test-a", firstSeed), prepare("test-b", otherSeed)])
+    await writeFile(firstCopy, "modified by test A")
+    await expect(readFile(otherCopy, "utf8")).resolves.toBe("installed browser")
+    await expect(readFile(path.join(seed, binary), "utf8")).resolves.toBe("installed browser")
 })
 
 test("E2E fixture keeps one launch's user data on a short temp path", () => {

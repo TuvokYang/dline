@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs"
+import { rm } from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 import { resolveCliPathFromVSCodeExecutablePath } from "@vscode/test-electron"
@@ -267,6 +268,18 @@ export function createLaunchIsolation(prefix: string): VSCodeLaunchIsolation {
     mkdirSync(userDataDir, { recursive: true })
     assertUserDataSocketBudget(userDataDir)
     return { portableRoot, userDataDir }
+}
+
+/** Remove an owned portable profile after its Electron host has exited. */
+export async function disposeLaunchIsolation({ portableRoot }: VSCodeLaunchIsolation): Promise<void> {
+    // Crashpad can briefly retain its last report after Electron exits on Windows.
+    // Keep the retry window bounded (9s of linear backoff on Windows) and surface persistent locks.
+    await rm(portableRoot, {
+        recursive: true,
+        force: true,
+        maxRetries: 9,
+        retryDelay: process.platform === "win32" ? 200 : 80,
+    })
 }
 
 /**

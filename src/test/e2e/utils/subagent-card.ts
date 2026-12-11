@@ -1,4 +1,5 @@
 import { expect, type Frame, type Locator } from "@playwright/test"
+import { responseTimeout } from "./response-timeout"
 
 /**
  * The newest chat Work card of the subagent run whose task contains `task`.
@@ -36,7 +37,7 @@ export async function showSubagentOutput(card: Locator, timeout = 60_000): Promi
     await openSubagentCard(card)
     const show = card.getByRole("button", { name: "Show subagent output", exact: true })
     const hide = card.getByRole("button", { name: "Hide subagent output", exact: true })
-    await expect(show.or(hide)).toBeVisible({ timeout })
+    await expect(show.or(hide)).toBeVisible({ timeout: responseTimeout(timeout) })
     if (await show.isVisible()) await show.click()
     return card.getByTestId("subagent-output")
 }

@@ -1,6 +1,6 @@
 import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
-import { consumeShellEnvironmentDiagnostics } from "@/integrations/terminal/shell-environment"
+import { logShellEnvironmentDiagnostics } from "@/integrations/terminal/shell-environment"
 import type { TerminalLaunchConfiguration } from "@/integrations/terminal/types"
 import { recordPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
@@ -50,11 +50,8 @@ export class DefaultVscodeTerminalPoolRuntime implements VscodeTerminalPoolRunti
         if (launchConfiguration.initializationCommand) {
             await this.executeInternal(terminal, launchConfiguration.initializationCommand)
             if (launchConfiguration.initializationDiagnosticsPath) {
-                const diagnostics = await consumeShellEnvironmentDiagnostics(launchConfiguration.initializationDiagnosticsPath)
-                for (const line of diagnostics) Logger.error(`[ShellEnvironment] ${line}`)
-                if (diagnostics.length > 0) {
-                    throw new Error(`Terminal initialization reported ${diagnostics.length} diagnostic entries`)
-                }
+                // Startup scripts are best-effort; a reported script failure does not make the shell unusable.
+                await logShellEnvironmentDiagnostics(launchConfiguration.initializationDiagnosticsPath)
             }
         }
     }

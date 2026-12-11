@@ -1,10 +1,11 @@
-import { readdir } from "node:fs/promises"
-import path from "node:path"
+import { writeFile } from "node:fs/promises"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
-import { rewriteTaskUiMessages, waitForTaskRelease } from "@e2e/utils/task-instance-store"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
+import { captureWindow } from "@e2e/utils/region-screenshot"
+import { rewriteTaskUiMessages, snapshotTaskIds, waitForNewTaskId, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import { trajectoryRail } from "@e2e/utils/trajectory-rail"
-import { expect, type Frame, type Locator, type Page, type TestInfo } from "@playwright/test"
+import { type ElectronApplication, expect, type Frame, type Locator, type Page, type TestInfo } from "@playwright/test"
 import type { UiMessage } from "@shared/ExtensionMessage"
 
 const TASK = "E2E_FLOATING_CONTROLS"
@@ -26,6 +27,7 @@ function transcript(base: number): UiMessage[] {
 }
 
 interface FloatingChat {
+    app: ElectronApplication
     page: Page
     sidebar: Frame
     base: number
@@ -44,15 +46,22 @@ const floatingE2e = e2e.extend<{ chat: FloatingChat }>({
             const sidebar = await helper.getSidebar(page)
             await E2ETestHelper.dismissWhatsNewModal(sidebar)
             await helper.signin(sidebar)
+            await page.getByRole("button", { name: "Settings", exact: true }).click()
+            await sidebar.getByTestId("tab-general").click()
+            await sidebar.locator("#aggressive-rendering").click()
+            await sidebar.getByRole("option", { name: "Per user turn", exact: true }).click()
+            await sidebar.getByRole("button", { name: "Done", exact: true }).click()
+            const tasksBefore = await snapshotTaskIds(dlineDocsDir)
             const input = sidebar.getByTestId("chat-input")
             await input.fill(TASK)
+            const send = sidebar.getByTestId("send-button")
+            await expect(send).toHaveAttribute("data-action", "send")
             await input.press("Enter")
-            await expectComposerText(input, "")
-            await expect(sidebar.getByText("FLOATING_SEED_DONE", { exact: false }).last()).toBeVisible()
-            const taskId = await E2ETestHelper.waitForValue(async () => {
-                const entries = await readdir(path.join(dlineDocsDir, "tasks"), { withFileTypes: true })
-                return entries.find((entry) => entry.isDirectory())?.name
-            })
+            const [taskId] = await Promise.all([
+                waitForNewTaskId(dlineDocsDir, tasksBefore),
+                expectComposerText(input, ""),
+                expect(sidebar.getByText("FLOATING_SEED_DONE", { exact: false }).last()).toBeVisible(),
+            ])
             await sidebar.getByRole("button", { name: "Close Task", exact: true }).click()
             await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toHaveCount(0)
             await waitForTaskRelease(dlineDocsDir, taskId)
@@ -60,11 +69,6 @@ const floatingE2e = e2e.extend<{ chat: FloatingChat }>({
             await rewriteTaskUiMessages(dlineDocsDir, taskId, () => transcript(base))
             await sidebar.getByText(TASK, { exact: true }).last().click()
             await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible()
-            await page.getByRole("button", { name: "Settings", exact: true }).click()
-            await sidebar.getByTestId("tab-general").click()
-            await sidebar.locator("#aggressive-rendering").click()
-            await sidebar.getByRole("option", { name: "Per user turn", exact: true }).click()
-            await sidebar.getByRole("button", { name: "Done", exact: true }).click()
             await expect(trajectoryRail(sidebar).rail.getByTestId("trajectory-turn")).toHaveCount(TURN_COUNT)
             await expect(sidebar.getByRole("button", { name: "Expand all activity", exact: true })).toBeAttached()
             const consumptions = server.getMockConsumptions("openai-compatible-chat")
@@ -74,13 +78,18 @@ const floatingE2e = e2e.extend<{ chat: FloatingChat }>({
             })
             expect(consumptions).toHaveLength(1)
             for (const consumption of consumptions) expect(consumption.contractError).toBeUndefined()
-            await use({ page, sidebar, base, requestCount: () => server.openAiRequestCount })
+            await use({ app, page, sidebar, base, requestCount: () => server.openAiRequestCount })
             expect(server.openAiRequestCount).toBe(1)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await page.screenshot({ path: testInfo.outputPath("floating-final.png") })
-            await testInfo.attach("floating-final", { path: testInfo.outputPath("floating-final.png"), contentType: "image/png" })
-            await app.close()
+            // Diagnostics must not decide whether the host closes: a stuck screenshot used to keep
+            // this VS Code running for the rest of the folder and fail the next file's cleanup.
+            const screenshotPath = testInfo.outputPath("floating-final.png")
+            await captureWindow(app, page)
+                .then((png) => writeFile(screenshotPath, png))
+                .then(() => testInfo.attach("floating-final", { path: screenshotPath, contentType: "image/png" }))
+                .catch(() => undefined)
+            await closeElectronHost(app)
         }
     },
 })
@@ -94,7 +103,7 @@ async function pointerOutside(page: Page, sidebar: Frame) {
     await page.mouse.move(1100, 80)
 }
 
-async function capture(sidebar: Frame, testInfo: TestInfo, name: string) {
+async function capture({ app, page, sidebar }: FloatingChat, testInfo: TestInfo, name: string) {
     const metrics = await sidebar.evaluate(() => {
         const rail = document.querySelector<HTMLElement>('[data-testid="trajectory-rail"]')
         const list = document.querySelector<HTMLElement>('[data-virtuoso-scroller="true"]')
@@ -126,7 +135,7 @@ async function capture(sidebar: Frame, testInfo: TestInfo, name: string) {
         }
     })
     await testInfo.attach(`${name}-geometry`, { body: JSON.stringify(metrics, null, 2), contentType: "application/json" })
-    await testInfo.attach(name, { body: await sidebar.page().screenshot(), contentType: "image/png" })
+    await testInfo.attach(name, { body: await captureWindow(app, page), contentType: "image/png" })
     return metrics
 }
 
@@ -160,7 +169,7 @@ async function checkScrollReveal(chat: FloatingChat, testInfo: TestInfo) {
     }))
     const requests = requestCount()
     await scroller.hover({ position: { x: 2, y: 100 } })
-    await capture(sidebar, testInfo, "hover-without-scroll")
+    await capture(chat, testInfo, "hover-without-scroll")
     await expectHidden(sidebar)
     await page.waitForTimeout(1300) // Samples idle hover beyond the hold and fade.
     await expectHidden(sidebar)
@@ -202,8 +211,8 @@ async function checkScrollReveal(chat: FloatingChat, testInfo: TestInfo) {
     expect(requestCount()).toBe(requests)
 }
 
-async function expectDisjoint(sidebar: Frame, testInfo: TestInfo, name: string) {
-    const metrics = await capture(sidebar, testInfo, name)
+async function expectDisjoint(chat: FloatingChat, testInfo: TestInfo, name: string) {
+    const metrics = await capture(chat, testInfo, name)
     expect(metrics.rail).not.toBeNull()
     expect(metrics.railScroll?.height, `${name}: at least one full bar remains usable`).toBeGreaterThanOrEqual(8)
     const rail = metrics.rail!.box
@@ -242,10 +251,10 @@ async function checkLayout(chat: FloatingChat, testInfo: TestInfo) {
         await expectShown(sidebar)
         // Hold the revealed control during screenshot capture without changing the reveal trigger.
         await foldButton(sidebar).hover()
-        await expectDisjoint(sidebar, testInfo, `layout-${height}-collapsed`)
+        await expectDisjoint(chat, testInfo, `layout-${height}-collapsed`)
         await foldButton(sidebar).click()
         await expect(sidebar.getByRole("button", { name: "Collapse all activity", exact: true })).toBeAttached()
-        await expectDisjoint(sidebar, testInfo, `layout-${height}-expanded`)
+        await expectDisjoint(chat, testInfo, `layout-${height}-expanded`)
         await foldButton(sidebar).click()
     }
     await page.setViewportSize({ width: 1200, height: 600 })
@@ -270,7 +279,7 @@ async function checkLayout(chat: FloatingChat, testInfo: TestInfo) {
     const expandBox = await expand.boundingBox()
     expect(expandBox).not.toBeNull()
     await page.mouse.move(expandBox!.x + expandBox!.width / 2, expandBox!.y + expandBox!.height / 2, { steps: 8 })
-    await capture(sidebar, testInfo, "direct-preview-to-expand")
+    await capture(chat, testInfo, "direct-preview-to-expand")
     await expect
         .poll(() =>
             expand.evaluate((element) => {
@@ -328,15 +337,12 @@ async function resetControls({ page, sidebar }: FloatingChat) {
     // after the previous step, so re-pin to the bottom on every poll instead of
     // once. The reveal/hide behavior under test is asserted by the steps.
     await expect
-        .poll(
-            async () => {
-                await scroller.evaluate((element) => {
-                    element.scrollTop = element.scrollHeight
-                })
-                return scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
-            },
-            { timeout: 20_000 },
-        )
+        .poll(async () => {
+            await scroller.evaluate((element) => {
+                element.scrollTop = element.scrollHeight
+            })
+            return scroller.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+        })
         .toBeLessThanOrEqual(10)
     await pointerOutside(page, sidebar)
     await expectHidden(sidebar)

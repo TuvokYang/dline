@@ -2,9 +2,12 @@ import { cpSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs
 import * as path from "node:path"
 import type { TestInfo } from "@playwright/test"
 import { downloadAndUnzipVSCode, SilentReporter } from "@vscode/test-electron"
-import { _electron, type ElectronApplication, type Frame, type Page } from "playwright"
+import type { ElectronApplication, Frame, Page } from "playwright"
 import type { ClineApiServerMock } from "../fixtures/server"
+import { recordFirstWindow } from "./functional-host-timing"
 import { E2ETestHelper } from "./helpers"
+import { launchElectronHost, quitElectronHost } from "./host-lifecycle"
+import { VSCODE_LAUNCH_MS } from "./response-timeout"
 import {
     createLaunchIsolation,
     createVSCodeExtensionLaunchArguments,
@@ -135,8 +138,9 @@ export class MultiInstanceLauncher {
         const { portableRoot, userDataDir } = isolation
         const controlDirectory = path.join(userDataDir, "task-history-control")
         const executablePath = await this.getExecutablePath()
-        const app = await _electron.launch({
+        const app = await launchElectronHost({
             executablePath,
+            timeout: VSCODE_LAUNCH_MS,
             env: {
                 ...createElectronEnvironment(),
                 ...portableEnvironment(isolation),
@@ -172,8 +176,11 @@ export class MultiInstanceLauncher {
         // Initialization can fail after Electron starts; dispose must still own that process.
         const instance: InstanceLaunch = { app, portableRoot }
         this.instances.push(instance)
-        await E2ETestHelper.waitUntil(() => app.windows().length > 0, 30_000)
-        const page = await app.firstWindow()
+        const { actionTimeout, navigationTimeout } = this.options.testInfo.project.use
+        if (actionTimeout) app.context().setDefaultTimeout(actionTimeout)
+        if (navigationTimeout) app.context().setDefaultNavigationTimeout(navigationTimeout)
+        const page = await app.firstWindow({ timeout: VSCODE_LAUNCH_MS })
+        recordFirstWindow(page)
         const helper = new E2ETestHelper()
         await E2ETestHelper.openClineSidebar(page)
         const sidebar = await helper.getSidebar(page)
@@ -185,13 +192,13 @@ export class MultiInstanceLauncher {
     }
 
     async close(surface: MultiInstanceSurface): Promise<void> {
-        await surface.app.close().catch(() => undefined)
+        await quitElectronHost(surface.app).catch(() => undefined)
     }
 
     async dispose(): Promise<void> {
         for (const instance of [...this.instances].reverse()) {
             if (instance.surface) await attachFailureArtifacts(instance.surface, this.options.testInfo).catch(() => undefined)
-            await instance.app.close().catch(() => undefined)
+            await quitElectronHost(instance.app).catch(() => undefined)
             await E2ETestHelper.rmForRetries(instance.portableRoot, { recursive: true, force: true })
         }
         this.instances.length = 0

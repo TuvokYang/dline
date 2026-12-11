@@ -1,4 +1,5 @@
 import { expect, type Frame } from "@playwright/test"
+import { responseTimeout } from "./response-timeout"
 
 export async function setAutoApproveAction(sidebar: Frame, label: string, enabled: boolean): Promise<void> {
     await sidebar.getByLabel("Open auto-approve settings").click()
@@ -16,6 +17,5 @@ export async function sendTask(sidebar: Frame, text: string): Promise<void> {
     const input = sidebar.getByTestId("chat-input")
     await input.fill(text)
     await sidebar.getByTestId("send-button").click()
-    // Four parallel VS Code windows make the first render slower than the default 5s assertion budget.
-    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible({ timeout: responseTimeout(30_000) })
 }

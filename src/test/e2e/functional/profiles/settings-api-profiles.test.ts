@@ -1,6 +1,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import * as path from "node:path"
+import { type FolderHost, folderE2e } from "@e2e/utils/folder-host"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { resizePrimarySidebar } from "@e2e/utils/resize-primary-sidebar"
 import { expect } from "@playwright/test"
 import { ApiFormat } from "@shared/proto/dline/models/metadata"
@@ -195,16 +197,24 @@ e2e(
 
             const sap = await e2e.step("Save SAP configuration and its separate client secret", async () => {
                 const { card, id, name } = await selectProvider("sapaicore")
-                for (const [label, value] of [
-                    ["Client ID", sapClientId],
-                    ["Token URL", sapTokenUrl],
-                    ["Client Secret", sapSecret],
-                ]) {
+                for (const [label, field, value] of [
+                    ["Client ID", "clientId", sapClientId],
+                    ["Token URL", "tokenUrl", sapTokenUrl],
+                    ["Client Secret", "clientSecret", sapSecret],
+                ] as const) {
                     const input = card.getByRole("textbox", { name: label, exact: true })
                     await input.fill(value)
                     await input.press("Tab")
+                    await expect
+                        .poll(
+                            async () =>
+                                (field === "clientSecret"
+                                    ? await readProviderSecret(id, field)
+                                    : (await readProfile(id))?.sapaicore?.[field]) === value,
+                            { message: `SAP ${label} was not saved` },
+                        )
+                        .toBe(true)
                 }
-                await E2ETestHelper.waitUntil(async () => (await readProviderSecret(id, "clientSecret")) === sapSecret)
                 await E2ETestHelper.waitUntil(async () => {
                     const profile = await readProfile(id)
                     return profile?.sapaicore?.clientId === sapClientId && profile.sapaicore.tokenUrl === sapTokenUrl
@@ -219,12 +229,12 @@ e2e(
             }
             expect(profilesOnDisk.includes(sapSecret), "SAP Client Secret excluded from the Profile catalog").toBe(false)
 
-            await firstApp.close()
+            await quitElectronHost(firstApp)
             firstApp = undefined
             helper.clearCachedFrame()
             reopenedApp = await openVSCode(workspaceDir)
             const reopenedPage = await reopenedApp.firstWindow()
-            await E2ETestHelper.openClineSidebar(reopenedPage)
+            await E2ETestHelper.openClineSidebar(reopenedPage, { restoring: true })
             const reopenedSidebar = await helper.getSidebar(reopenedPage)
             await helper.signin(reopenedSidebar)
             await reopenedPage.getByRole("button", { name: "Settings", exact: true }).click()
@@ -254,8 +264,8 @@ e2e(
             expect((await readProviderSecret(sap.id, "clientSecret")) === sapSecret, "SAP Profile retained its secret").toBe(true)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await reopenedApp?.close()
-            await firstApp?.close()
+            await quitElectronHost(reopenedApp)
+            await quitElectronHost(firstApp)
         }
     },
 )
@@ -342,46 +352,68 @@ e2e(
                 )
                 await modelSearch.click()
                 await modelSearch.fill(modelId)
-                await sidebar.getByRole("option", { name: new RegExp(`^${modelId}( (New|Custom))?$`) }).click({ timeout: 15_000 })
+                await sidebar.getByRole("option", { name: new RegExp(`^${modelId}( (New|Custom))?$`) }).click()
                 await expect(modelSearch).toHaveValue(modelId)
                 await E2ETestHelper.waitUntil(async () => (await readProfile())?.modelId === modelId)
             })
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await quitElectronHost(app)
         }
     },
 )
 
-e2e(
-    "Settings API Config - selects every registered provider and stores exposed API keys only in secrets",
-    async ({ dlineDir, helper, page, sidebar }) => {
-        e2e.setTimeout(600_000)
-        await helper.signin(sidebar)
-        await page.getByRole("button", { name: "Settings", exact: true }).click()
-        await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+async function addTestProfile({ dlineDir, page, sidebar }: FolderHost) {
+    await page.getByRole("button", { name: "Settings", exact: true }).click()
+    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+    const profilesPath = path.join(dlineDir, "data", "settings", "api_profiles.json")
+    const existingIds = new Set((await readJson<StoredProfile[]>(profilesPath)).map((profile) => profile.id))
+    await sidebar.getByRole("button", { name: "Add profile" }).click()
+    const profileId = await E2ETestHelper.waitForValue(async () => {
+        const profiles = await readJson<StoredProfile[]>(profilesPath)
+        return profiles.find((profile) => !existingIds.has(profile.id))?.id
+    })
+    const profileCard = sidebar.getByTestId("api-profile-card").filter({
+        has: sidebar.locator(`[id="profile-provider-${profileId}"]`),
+    })
+    return { profilesPath, profileId, profileCard }
+}
 
-        const profilesPath = path.join(dlineDir, "data", "settings", "api_profiles.json")
+async function removeTestProfile(sidebar: Frame, profilesPath: string, profileId: string): Promise<void> {
+    const findProfile = async () => (await readJson<StoredProfile[]>(profilesPath)).find((profile) => profile.id === profileId)
+    const profile = await findProfile()
+    if (!profile) throw new Error(`Test Profile is missing: ${profileId}`)
+    await sidebar.getByRole("button", { name: "Manage profiles", exact: true }).click()
+    await sidebar.getByRole("checkbox", { name: `Select ${profile.name}`, exact: true }).check()
+    await sidebar.getByRole("button", { name: "Delete selected (1)", exact: true }).click()
+    await sidebar.getByRole("button", { name: "Confirm delete (1)", exact: true }).click()
+    await expect.poll(findProfile).toBeUndefined()
+    await sidebar.getByRole("button", { name: "Done managing profiles", exact: true }).click()
+    await sidebar.getByRole("button", { name: "Done", exact: true }).click()
+    await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
+}
+
+folderE2e(
+    "Settings API Config - selects every registered provider and stores exposed API keys only in secrets",
+    async function checkProviderKeys({ folderHost }) {
+        folderE2e.setTimeout(600_000)
+        const { dlineDir, sidebar } = folderHost
+        const { profilesPath, profileId, profileCard } = await addTestProfile(folderHost)
         const apiKeysPath = path.join(dlineDir, "data", "secrets", "api_keys.json")
-        const existingProfileIds = new Set((await readJson<StoredProfile[]>(profilesPath)).map((profile) => profile.id))
-        await sidebar.getByRole("button", { name: "Add profile" }).click()
-        const profileCard = sidebar.getByTestId("api-profile-card").last()
-        const profileId = await E2ETestHelper.waitForValue(async () => {
-            const profiles = await readJson<StoredProfile[]>(profilesPath)
-            return profiles.find((profile) => !existingProfileIds.has(profile.id))?.id
-        })
         const providerSelector = profileCard.getByRole("combobox", { name: "Provider", exact: true })
+        const profileName = profileCard.getByRole("textbox", { name: "Profile name", exact: true })
 
         for (const { value: provider } of PROVIDER_OPTIONS) {
             await providerSelector.selectOption(provider)
+            // A provider change and its default model may be published in separate updates.
+            // Compare the displayed name with the current persisted value, not the first intermediate write.
             const storedProfile = await E2ETestHelper.waitForValue(async () => {
                 const profile = (await readJson<StoredProfile[]>(profilesPath)).find((candidate) => candidate.id === profileId)
-                return profile?.provider === provider ? profile : undefined
+                return profile?.provider === provider && profile.name === (await profileName.inputValue()) ? profile : undefined
             })
             const defaultName = `${provider}:${storedProfile.modelId ?? ""}`
             const escapedDefaultName = defaultName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
             expect(storedProfile.name).toMatch(new RegExp(`^${escapedDefaultName}(?::\\d+)?$`))
-            await expect(profileCard.locator("input").first()).toHaveValue(storedProfile.name)
 
             const apiKeyLabel = API_KEY_LABELS[provider]
             if (!apiKeyLabel) continue
@@ -409,24 +441,19 @@ e2e(
             })
             expect(await readFile(profilesPath, "utf8")).not.toContain(apiKey)
         }
+        await removeTestProfile(sidebar, profilesPath, profileId)
+        await E2ETestHelper.waitUntil(async () => {
+            const keys = await readJson<Record<string, { apiKey?: string }>>(apiKeysPath)
+            return !Object.hasOwn(keys, profileId)
+        })
     },
 )
 
-e2e(
+folderE2e(
     "Settings API Config - exposes and persists OpenAI Codex model controls",
-    async ({ dlineDir, helper, page, sidebar }, testInfo) => {
-        await helper.signin(sidebar)
-        await page.getByRole("button", { name: "Settings", exact: true }).click()
-        await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
-        const profilesPath = path.join(dlineDir, "data", "settings", "api_profiles.json")
-        const existingProfileIds = new Set((await readJson<StoredProfile[]>(profilesPath)).map((profile) => profile.id))
-        await sidebar.getByRole("button", { name: "Add profile" }).click()
-        const profileId = await E2ETestHelper.waitForValue(async () => {
-            const profiles = await readJson<StoredProfile[]>(profilesPath)
-            return profiles.find((profile) => !existingProfileIds.has(profile.id))?.id
-        })
-
-        const profileCard = sidebar.getByTestId("api-profile-card").last()
+    async function checkCodexControls({ folderHost }, testInfo) {
+        const { page, sidebar } = folderHost
+        const { profilesPath, profileId, profileCard } = await addTestProfile(folderHost)
         await profileCard.getByRole("combobox", { name: "Provider", exact: true }).selectOption("openai-codex")
         await E2ETestHelper.waitUntil(async () => {
             const profiles = await readJson<StoredProfile[]>(profilesPath)
@@ -479,10 +506,13 @@ e2e(
 
         // The OAuth control is presented in the product UI language.
         await expect(profileCard.getByRole("button", { name: "Sign in", exact: true })).toBeVisible()
-        await expect(profileCard.getByText("ChatGPT: Not signed in")).toBeVisible({ timeout: 15_000 })
+        await expect(profileCard.getByText("ChatGPT: Not signed in")).toBeVisible()
         await expect(profileCard.getByText("Invalid credential", { exact: true })).toHaveCount(0)
         await expect(profileCard.getByRole("textbox", { name: /API Key|Access Token|Refresh Token|OAuth JSON/i })).toHaveCount(0)
 
+        const originalViewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
+        const originalSidebar = await page.locator('[id="workbench.parts.sidebar"]').boundingBox()
+        if (!originalSidebar) throw new Error("VS Code primary sidebar is missing before the Codex layout check")
         let previousCardWidth = 0
         for (const sidebarWidth of [320, 480, 700]) {
             await resizePrimarySidebar(page, sidebarWidth)
@@ -508,5 +538,7 @@ e2e(
                 path: testInfo.outputPath(`codex-provider-not-signed-in-${sidebarWidth}px.png`),
             })
         }
+        await resizePrimarySidebar(page, Math.round(originalSidebar.width), originalViewport)
+        await removeTestProfile(sidebar, profilesPath, profileId)
     },
 )

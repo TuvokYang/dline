@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
-import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { folderE2e } from "@e2e/utils/folder-host"
 import { expect, type Frame, type Page } from "@playwright/test"
 
 /**
@@ -68,7 +68,7 @@ function journaledEventNames(dlineDir: string): string[] {
 async function openSettings(page: Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
     // Settings can take several seconds when the extension host is still busy.
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
 }
 
 function diagnosticsConsentCheckbox(sidebar: Frame) {
@@ -93,14 +93,15 @@ async function withdrawDiagnosticsConsent(dlineDir: string, sidebar: Frame): Pro
     const checkbox = diagnosticsConsentCheckbox(sidebar)
     await checkbox.click()
     await expect(checkbox).not.toBeChecked()
-    await expect.poll(() => persistedErrorReportingSetting(dlineDir), { timeout: 15_000 }).toBe("disabled")
+    await expect.poll(() => persistedErrorReportingSetting(dlineDir)).toBe("disabled")
 }
 
-e2e(
+folderE2e(
     "Runtime diagnostics journal what the extension measures by default and stop offering export after opt-out",
-    async ({ dlineDir, helper, page, sidebar, userDataDir }, testInfo) => {
-        e2e.setTimeout(240_000)
-        await helper.signin(sidebar)
+    async ({ folderHost }, testInfo) => {
+        folderE2e.setTimeout(240_000)
+        const { dlineDir, page, sidebar } = folderHost
+        await folderHost.closeOpenTask()
         await openSettings(page, sidebar)
         // Consent and the export button share the About tab: the switch decides
         // what the bundle may contain, so both are reached the same way.
@@ -125,18 +126,18 @@ e2e(
         // records first after consent is a startup timing detail, and
         // `activation.*` in particular is emitted before the lifecycle starts,
         // so a disabled service drops it and it never reaches a journal.
-        await expect.poll(() => journalFiles(dlineDir).length, { timeout: 60_000 }).toBeGreaterThan(0)
-        await expect.poll(() => journaledEventNames(dlineDir).length, { timeout: 60_000 }).toBeGreaterThan(0)
+        await expect.poll(() => journalFiles(dlineDir).length).toBeGreaterThan(0)
+        await expect.poll(() => journaledEventNames(dlineDir).length).toBeGreaterThan(0)
 
         // Consent also reveals the export. Reading the archive off disk rather
         // than trusting the success message is what proves the gRPC route
         // reached the exporter.
         const exportButton = sidebar.getByRole("button", { name: "Export diagnostic bundle", exact: true })
-        await expect(exportButton).toBeVisible({ timeout: 30_000 })
+        await expect(exportButton).toBeVisible()
         await exportButton.click()
 
         const written = sidebar.getByTestId("diagnostic-bundle-written")
-        await expect(written).toBeVisible({ timeout: 60_000 })
+        await expect(written).toBeVisible()
         await expect(written).toContainText(diagnosticsDirectory(dlineDir))
 
         const bundles = exportedBundles(dlineDir)
@@ -156,6 +157,6 @@ e2e(
             await testInfo.attach("runtime-telemetry.png", { path: screenshotPath, contentType: "image/png" })
         }
 
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+        await folderHost.expectNoNewDlineErrors()
     },
 )

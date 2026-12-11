@@ -1,4 +1,4 @@
-import { access, chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import * as path from "node:path"
 import type { ClineApiServerMock, MockApiConsumption, MockApiTarget } from "@e2e/fixtures/server"
 import { getE2EMockProviderBaseUrl } from "@e2e/fixtures/server/api"
@@ -6,11 +6,14 @@ import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { expectComposerPlaceholder, expectComposerText } from "@e2e/utils/composer"
 import { type FunctionalStep, functionalJourney } from "@e2e/utils/functional-steps"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { seedLegacyHostedWebApproval } from "@e2e/utils/legacy-hosted-approval"
 import {
     readTaskConversation,
     readTaskUiMessages,
     readTaskUiMessagesText,
+    snapshotTaskIds,
+    waitForNewTaskId,
     waitForTaskRelease,
 } from "@e2e/utils/task-instance-store"
 import { prepareWebFetchBrowser, webFetchE2e } from "@e2e/utils/web-fetch-browser-fixture"
@@ -53,26 +56,6 @@ interface SearchMechanisms {
 
 const profilesPath = (dlineDir: string) => path.join(dlineDir, "data", "settings", "api_profiles.json")
 const settingsPath = (dlineDir: string) => path.join(dlineDir, "data", "settings", "settings.json")
-
-/** The task directories already on disk; a step proves its own task by the difference. */
-async function snapshotTaskIds(dlineDocsDir: string): Promise<ReadonlySet<string>> {
-    const entries = await readdir(path.join(dlineDocsDir, "tasks"), { withFileTypes: true }).catch(() => [])
-    return new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name))
-}
-
-/**
- * The one task a step just started.
- *
- * Steps share a launch, so the task store keeps every earlier step's task; the
- * step's own task is the single directory that was not there when it started.
- */
-async function waitForNewTaskId(dlineDocsDir: string, before: ReadonlySet<string>): Promise<string> {
-    return E2ETestHelper.waitForValue(async () => {
-        const entries = await readdir(path.join(dlineDocsDir, "tasks"), { withFileTypes: true }).catch(() => [])
-        const added = entries.filter((entry) => entry.isDirectory() && !before.has(entry.name)).map((entry) => entry.name)
-        return added.length === 1 ? added[0] : undefined
-    }, 30_000)
-}
 
 async function attachHostedWebScreenshot(page: Page, name: string): Promise<void> {
     const testInfo = e2e.info()
@@ -185,11 +168,16 @@ async function openSidebar(
     helper: E2ETestHelper,
 ): Promise<{ app: ElectronApplication; page: Page; sidebar: Frame }> {
     const app = await openVSCode(workspaceDir)
-    const page = await app.firstWindow()
-    await E2ETestHelper.openClineSidebar(page)
-    const sidebar = await helper.getSidebar(page)
-    await helper.signin(sidebar)
-    return { app, page, sidebar }
+    try {
+        const page = await app.firstWindow()
+        await E2ETestHelper.openClineSidebar(page)
+        const sidebar = await helper.getSidebar(page)
+        await helper.signin(sidebar)
+        return { app, page, sidebar }
+    } catch (error) {
+        await closeElectronHost(app)
+        throw error
+    }
 }
 
 async function configureSearxngSearch(dlineDir: string, serverBaseUrl: string): Promise<void> {
@@ -283,25 +271,25 @@ async function finishStep(sidebar: Frame, options: { pendingApproval?: boolean }
         const reject = sidebar.getByText("Reject", { exact: true })
         if (await reject.isVisible()) {
             await reject.click()
-            await expect(reject).toHaveCount(0, { timeout: 30_000 })
+            await expect(reject).toHaveCount(0)
         } else {
             const footer = sidebar.getByRole("contentinfo")
             const cancel = footer.locator('[data-testid="send-button"][data-action="cancel"]')
-            await expect(cancel).toBeVisible({ timeout: 30_000 })
+            await expect(cancel).toBeVisible()
             await cancel.click()
-            await expect(footer.locator('[data-testid="send-button"][data-action="resume"]')).toBeVisible({ timeout: 30_000 })
+            await expect(footer.locator('[data-testid="send-button"][data-action="resume"]')).toBeVisible()
         }
     }
     await closeCurrentTask(sidebar)
-    await expect(input).toBeEnabled({ timeout: 30_000 })
+    await expect(input).toBeEnabled()
     await expectComposerText(input, "")
 }
 
 async function reopenTask(sidebar: Frame, taskText: string): Promise<void> {
     const historyTask = sidebar.getByText(taskText, { exact: true }).last()
-    await expect(historyTask).toBeVisible({ timeout: 30_000 })
+    await expect(historyTask).toBeVisible()
     await historyTask.click()
-    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible()
     await expect(sidebar.getByText(taskText, { exact: true }).first()).toBeVisible()
 }
 
@@ -320,17 +308,14 @@ async function setAutoApproveAction(sidebar: Frame, label: string, enabled: bool
         const actionKey = label === "Use Web" ? "useWeb" : label === "Use the browser" ? "useBrowser" : undefined
         if (!actionKey) throw new Error(`Unsupported persisted auto-approve action: ${label}`)
         await expect
-            .poll(
-                async () => {
-                    const content = await readFile(settingsPath(dlineDir), "utf8").catch(() => undefined)
-                    if (!content) return undefined
-                    const parsed = JSON.parse(content) as {
-                        autoApprovalSettings?: { actions?: Record<string, boolean | undefined> }
-                    }
-                    return parsed.autoApprovalSettings?.actions?.[actionKey]
-                },
-                { timeout: 30_000 },
-            )
+            .poll(async () => {
+                const content = await readFile(settingsPath(dlineDir), "utf8").catch(() => undefined)
+                if (!content) return undefined
+                const parsed = JSON.parse(content) as {
+                    autoApprovalSettings?: { actions?: Record<string, boolean | undefined> }
+                }
+                return parsed.autoApprovalSettings?.actions?.[actionKey]
+            })
             .toBe(enabled)
     }
 }
@@ -344,7 +329,7 @@ async function setAutoApproveAction(sidebar: Frame, label: string, enabled: bool
  * Only the height budget is shared, so that is what this checks.
  */
 async function expect40VhCard(card: Locator, shouldScroll = false): Promise<void> {
-    await expect(card).toBeVisible({ timeout: 60_000 })
+    await expect(card).toBeVisible()
     const metrics = await card.evaluate((element) => ({
         className: element.className,
         maxHeight: getComputedStyle(element).maxHeight,
@@ -399,7 +384,7 @@ async function expectHostedLifecycle(
     query: string,
     result: { title: string; url: string; snippet?: string },
 ): Promise<Locator> {
-    await expect(sidebar.getByText("Dline searched the web for:", { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("Dline searched the web for:", { exact: true })).toBeVisible()
     const card = sidebar.getByTestId("web-search-card").filter({ hasText: query })
     await expect(card).toHaveCount(1)
     await expect(card.getByText(query, { exact: true })).toBeVisible()
@@ -492,7 +477,7 @@ async function launchJourney(fixtures: LaunchFixtures, steps: readonly StepFacto
             { timeoutMs },
         )
     } finally {
-        await app?.close()
+        await closeElectronHost(app)
     }
 }
 
@@ -574,8 +559,9 @@ const NO_SEARCH_SCENARIOS = {
 
 const hostedFirstAnswerStep = step("Hosted Web Search answers the first turn without a Local Web approval", async (journey) => {
     expectIsolatedDirectories(journey.dlineDir, journey.dlineHomeDir, journey.dlineDocsDir)
-    const { server, sidebar } = journey
+    const { dlineDocsDir, server, sidebar } = journey
     server.resetOpenAiMock()
+    const tasksBefore = await snapshotTaskIds(dlineDocsDir)
     const query = "Dline OpenAI hosted search"
     const completion = "E2E_OPENAI_HOSTED_WEB_SEARCH_OK"
     server.enqueueResponses("openai-compatible-responses", {
@@ -595,7 +581,7 @@ const hostedFirstAnswerStep = step("Hosted Web Search answers the first turn wit
     const taskText = "Use OpenAI provider-hosted search and finish the task."
     await sendTask(sidebar, taskText)
     const approveButton = sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })
-    await expect.poll(() => server.getMockConsumptions("openai-compatible-responses").length, { timeout: 60_000 }).toBe(1)
+    await expect.poll(() => server.getMockConsumptions("openai-compatible-responses").length).toBe(1)
     await expect(approveButton).toHaveCount(0)
     await expect(sidebar.getByText("Dline wants to search the web for:", { exact: true })).toHaveCount(0)
     expect(server.getSearxngSearchRequests()).toHaveLength(0)
@@ -608,10 +594,18 @@ const hostedFirstAnswerStep = step("Hosted Web Search answers the first turn wit
         url: "https://example.test/openai-hosted",
         snippet: "E2E_OPENAI_HOSTED_RESULT_SNIPPET",
     })
-    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
     expect(server.getMockConsumptions("openai-compatible-responses")).toHaveLength(1)
 
+    const taskId = await waitForNewTaskId(dlineDocsDir, tasksBefore)
     await closeCurrentTask(sidebar)
+    await waitForTaskRelease(dlineDocsDir, taskId)
+    const savedCards = (await readTaskUiMessages(dlineDocsDir, taskId)).flatMap((row) => {
+        if (row.type !== "say" || row.say !== "tool" || !row.text) return []
+        const tool = JSON.parse(row.text) as UiSayTool
+        return tool.tool === "webSearch" && tool.path === query ? [tool] : []
+    })
+    expect(savedCards, "Hosted Web Search card persisted on close").toHaveLength(1)
     await reopenTask(sidebar, taskText)
     const restoredCard = sidebar.getByTestId("web-search-card").filter({ hasText: query })
     await expect(restoredCard).toHaveCount(1)
@@ -664,7 +658,7 @@ const localWebApprovalToggleStep = step(
 
         await setAutoApproveAction(sidebar, "Use Web", true, dlineDir)
         await sendTask(sidebar, "Keep working while Hosted Web remains independent from Local Web approval.")
-        await expect(sidebar.getByText(ready, { exact: true })).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(ready, { exact: true })).toBeVisible()
         await expect.poll(() => server.getMockConsumptions("openai-compatible-responses").length).toBe(1)
 
         await setAutoApproveAction(sidebar, "Use Web", false, dlineDir)
@@ -674,13 +668,13 @@ const localWebApprovalToggleStep = step(
 
         const footer = sidebar.getByRole("contentinfo")
         const approveButton = footer.getByText("Approve", { exact: true })
-        await expect(sidebar.getByText(approved, { exact: true })).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(approved, { exact: true })).toBeVisible()
         await expect.poll(() => server.getMockConsumptions("openai-compatible-responses").length).toBe(2)
         await expect(approveButton).toHaveCount(0)
 
         await input.fill(secondReply)
         await input.press("Enter")
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.getMockConsumptions("openai-compatible-responses").length).toBe(3)
         await expect(approveButton).toHaveCount(0)
         await attachHostedWebScreenshot(journey.page, "hosted-web-local-toggle-independent")
@@ -694,7 +688,7 @@ const multiHostedActionStep = step(
     "Multiple hosted actions survive a task reopen with every result preserved",
     async (journey) => {
         expectIsolatedDirectories(journey.dlineDir, journey.dlineHomeDir, journey.dlineDocsDir)
-        const { server, sidebar } = journey
+        const { dlineDocsDir, server, sidebar } = journey
         server.resetOpenAiMock()
         const searchQuery = "Dline multi action hosted search"
         const secondQuery = "OpenAI Responses hosted actions"
@@ -744,9 +738,9 @@ const multiHostedActionStep = step(
 
         await setAutoApproveAction(sidebar, "Use Web", true)
         const taskText = "Use every OpenAI provider-hosted web action and preserve each result."
-        await sendTask(sidebar, taskText)
+        const taskId = await startHostedTask(journey, taskText)
 
-        await expect(sidebar.getByTestId("web-search-card")).toHaveCount(3, { timeout: 60_000 })
+        await expect(sidebar.getByTestId("web-search-card")).toHaveCount(3)
         const searchCard = sidebar.getByTestId("web-search-card").filter({ hasText: searchQuery })
         const openPageCard = sidebar.getByTestId("web-search-card").filter({ hasText: openPageUrl })
         const findPageCard = sidebar.getByTestId("web-search-card").filter({ hasText: findPattern })
@@ -766,12 +760,23 @@ const multiHostedActionStep = step(
         await expect(searchCard.getByText("Result-only item", { exact: true })).toBeVisible()
         await expect(searchCard.getByText("Source-only result", { exact: true })).toBeVisible()
         await expect(sidebar.getByText("Provider-hosted web search", { exact: true })).toHaveCount(0)
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
         expect(server.getMockConsumptions("openai-compatible-responses")).toHaveLength(1)
         expectSingleSearchRoute(server.getMockConsumptions("openai-compatible-responses")[0], "hosted")
         expect(server.getSearxngSearchRequests()).toHaveLength(0)
 
         await closeCurrentTask(sidebar)
+        await waitForTaskRelease(dlineDocsDir, taskId)
+        const savedOperations = (await readTaskUiMessages(dlineDocsDir, taskId)).flatMap((row) => {
+            if (row.type !== "say" || row.say !== "tool" || !row.text) return []
+            const tool = JSON.parse(row.text) as UiSayTool
+            return tool.tool === "webSearch" && tool.webSearch?.operation ? [tool.webSearch.operation.type] : []
+        })
+        expect(savedOperations.sort(), `Hosted actions persisted for task ${taskId}`).toEqual([
+            "find_in_page",
+            "open_page",
+            "search",
+        ])
         await reopenTask(sidebar, taskText)
         await expect(sidebar.getByTestId("web-search-card")).toHaveCount(3)
         const restoredSearchCard = sidebar.getByTestId("web-search-card").filter({ hasText: searchQuery })
@@ -818,7 +823,7 @@ const hostedRoutingFailureStep = step(
         await sendTask(sidebar, "Use OpenAI hosted search, recover locally if the provider returns a function call, then finish.")
         // One call keeps one card: the local search that answers it also says why it ran.
         const fallbackCard = sidebar.getByTestId("web-search-card").filter({ hasText: query })
-        await expect(fallbackCard.getByText("SearXNG (Dline)", { exact: true })).toBeVisible({ timeout: 60_000 })
+        await expect(fallbackCard.getByText("SearXNG (Dline)", { exact: true })).toBeVisible()
         await expect(fallbackCard).toHaveCount(1)
         await expect(fallbackCard.getByTestId("web-search-notice")).toHaveText(
             "OpenAI hosted Web Search returned a local web_search function call instead of a hosted search event; falling back to Dline local Web Search.",
@@ -830,7 +835,7 @@ const hostedRoutingFailureStep = step(
         await expect(fallbackToggle).toHaveAttribute("aria-expanded", "false")
         await fallbackToggle.click()
         await expect(fallbackCard.getByText(resultMarker, { exact: true })).toBeVisible()
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
         const consumptions = server.getMockConsumptions("openai-compatible-responses")
         expect(consumptions).toHaveLength(2)
@@ -882,28 +887,24 @@ function webFetchWithoutLoginStep(testCase: WebFetchLoginCase): StepFactory {
         await setAutoApproveAction(sidebar, "Use Web", testCase.useWeb)
         await sendTask(sidebar, `Use ${testCase.title} local Web Fetch without signing in to Cline.`)
         if (testCase.useWeb) {
-            await expect(sidebar.getByTestId("web-fetch-card").filter({ hasText: url })).toBeVisible({
-                timeout: 60_000,
-            })
+            await expect(sidebar.getByTestId("web-fetch-card").filter({ hasText: url })).toBeVisible()
             await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
         } else {
-            await expect(sidebar.getByText("Dline wants to fetch content from this URL:", { exact: true })).toBeVisible({
-                timeout: 60_000,
-            })
+            await expect(sidebar.getByText("Dline wants to fetch content from this URL:", { exact: true })).toBeVisible()
             await sidebar.getByText("Approve", { exact: true }).click()
         }
         const fetchCard = sidebar.getByTestId("web-fetch-card").filter({ hasText: url })
-        await expect(fetchCard).toHaveCount(1, { timeout: 30_000 })
+        await expect(fetchCard).toHaveCount(1)
         const fetchToggle = fetchCard.getByTestId("web-fetch-details-toggle")
-        await expect(fetchToggle).toHaveAttribute("aria-expanded", "false", { timeout: 30_000 })
+        await expect(fetchToggle).toHaveAttribute("aria-expanded", "false")
         await expect(fetchCard.getByTestId("web-fetch-results")).toHaveCount(0)
         await fetchToggle.click()
-        await expect(fetchToggle).toHaveAttribute("aria-expanded", "true", { timeout: 30_000 })
+        await expect(fetchToggle).toHaveAttribute("aria-expanded", "true")
         const fetchResults = fetchCard.getByTestId("web-fetch-results")
         await expect(fetchResults).toContainText("E2E\\_WEB\\_FETCH\\_PAGE\\_CONTENT\\_00")
         await expect(fetchResults).toContainText("E2E\\_WEB\\_FETCH\\_PAGE\\_CONTENT\\_31")
         await expect40VhCard(fetchResults, true)
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
         const consumptions = server.getMockConsumptions(testCase.target)
         expect(consumptions).toHaveLength(2)
@@ -944,7 +945,7 @@ const legacyHostedApprovalResumeStep = step(
 
         const tasksBefore = await snapshotTaskIds(dlineDocsDir)
         await sendTask(sidebar, taskText)
-        await expect(sidebar.locator('vscode-button[aria-label="Retry"]')).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.locator('vscode-button[aria-label="Retry"]')).toBeVisible()
         await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(1)
         const taskId = await waitForNewTaskId(dlineDocsDir, tasksBefore)
         await closeCurrentTask(sidebar)
@@ -956,9 +957,7 @@ const legacyHostedApprovalResumeStep = step(
             await reopenTask(sidebar, taskText)
             await expect(
                 sidebar.getByRole("contentinfo").locator('[data-testid="send-button"][data-action="resume"]'),
-            ).toBeVisible({
-                timeout: 30_000,
-            })
+            ).toBeVisible()
             await expect(sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })).toHaveCount(0)
             await page.waitForTimeout(750)
             expect(server.getRequestCount("openai-compatible-responses")).toBe(1)
@@ -968,7 +967,7 @@ const legacyHostedApprovalResumeStep = step(
         await attachHostedWebResumeEvidence(page, dlineDir, dlineDocsDir, userDataDir, taskId, "legacy-hosted-resume")
         const resumeButton = sidebar.getByRole("contentinfo").locator('[data-testid="send-button"][data-action="resume"]')
         await resumeButton.click({ force: true })
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(2)
         const consumptions = server.getMockConsumptions("openai-compatible-responses")
         expect(consumptions).toHaveLength(2)
@@ -1027,7 +1026,7 @@ webFetchE2e(
 
 const forceLocalApprovalStep = step("Force Local requires approval when local Use Web auto-approval is off", async (journey) => {
     expectIsolatedDirectories(journey.dlineDir, journey.dlineHomeDir, journey.dlineDocsDir)
-    const { server, sidebar } = journey
+    const { dlineDocsDir, server, sidebar } = journey
     server.resetOpenAiMock()
     const query = "Dline normal mode web approval isolation"
     server.enqueueResponses("openai-compatible-responses", {
@@ -1037,11 +1036,11 @@ const forceLocalApprovalStep = step("Force Local requires approval when local Us
         arguments: { query },
     })
 
+    const tasksBefore = await snapshotTaskIds(dlineDocsDir)
     await sendTask(sidebar, "Require explicit local Web Search approval in normal mode.")
+    const taskId = await waitForNewTaskId(dlineDocsDir, tasksBefore)
 
-    await expect(sidebar.getByText("Dline wants to search the web for:", { exact: true })).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("Dline wants to search the web for:", { exact: true })).toBeVisible()
     await expect(sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })).toBeVisible()
     const consumptions = server.getMockConsumptions("openai-compatible-responses")
     expect(consumptions).toHaveLength(1)
@@ -1050,6 +1049,8 @@ const forceLocalApprovalStep = step("Force Local requires approval when local Us
 
     await journey.acceptErrors()
     await finishStep(sidebar, { pendingApproval: true })
+    // The empty composer appears before the rejected task releases its storage.
+    await waitForTaskRelease(dlineDocsDir, taskId, 60_000)
 })
 
 const restoredLocalSearchStep = step(
@@ -1077,7 +1078,7 @@ const restoredLocalSearchStep = step(
         const tasksBefore = await snapshotTaskIds(dlineDocsDir)
         await sendTask(sidebar, taskText)
         const taskId = await waitForNewTaskId(dlineDocsDir, tasksBefore)
-        await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible()
         const initialConsumption = server.getMockConsumptions("openai-compatible-responses")[0]
         expect(initialConsumption).toBeDefined()
         expectSingleSearchRoute(initialConsumption, "local")
@@ -1088,11 +1089,11 @@ const restoredLocalSearchStep = step(
         await waitForTaskRelease(dlineDocsDir, taskId, 60_000)
         await reopenTask(sidebar, taskText)
         const approveButton = sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })
-        await expect(approveButton).toBeVisible({ timeout: 30_000 })
+        await expect(approveButton).toBeVisible()
         await approveButton.click()
 
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
-        await expect.poll(() => server.getSearxngSearchRequests().length, { timeout: 30_000 }).toBe(1)
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
+        await expect.poll(() => server.getSearxngSearchRequests().length).toBe(1)
         const completedCard = sidebar.getByTestId("web-search-card").filter({ hasText: query })
         await expect(completedCard).toHaveCount(1)
         const completedToggle = completedCard.getByTestId("web-search-details-toggle")
@@ -1146,9 +1147,9 @@ const forceLocalSearchStep = step("Force Local executes local Web Search instead
     await setAutoApproveAction(sidebar, "Use the browser", false)
     await setAutoApproveAction(sidebar, "Use Web", true)
     await sendTask(sidebar, "Force local web search even though hosted search is available, then finish.")
-    await expect.poll(() => server.getSearxngSearchRequests().length, { timeout: 60_000 }).toBe(1)
+    await expect.poll(() => server.getSearxngSearchRequests().length).toBe(1)
     await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
-    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
     const searchCard = sidebar.getByTestId("web-search-card").filter({ hasText: query })
     await expect(searchCard).toHaveCount(1)
     const searchToggle = searchCard.getByTestId("web-search-details-toggle")
@@ -1190,9 +1191,7 @@ const manualWebFetchTerminalStep = step(
 
         await setAutoApproveAction(sidebar, "Use Web", false)
         await sendTask(sidebar, "Run an OpenAI Responses local Web Fetch after explicit approval.")
-        await expect(sidebar.getByText("Dline wants to fetch content from this URL:", { exact: true })).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("Dline wants to fetch content from this URL:", { exact: true })).toBeVisible()
         await sidebar.getByRole("contentinfo").getByText("Approve", { exact: true }).click()
 
         const fetchCard = sidebar.getByTestId("web-fetch-card").filter({ hasText: url })
@@ -1206,10 +1205,10 @@ const manualWebFetchTerminalStep = step(
                         ? "failed"
                         : "running"
                 },
-                { timeout: 45_000, intervals: [250, 500, 1_000] },
+                { intervals: [250, 500, 1_000] },
             )
             .toMatch(/completed|failed/)
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
         await journey.acceptErrors()
         await finishStep(sidebar)
@@ -1280,37 +1279,31 @@ const checkpointRestoreWebFetchStep = step(
         await setAutoApproveAction(sidebar, "Use Web", false)
         await sendTask(sidebar, "Create a checkpoint before warming Web Fetch.")
         const checkpointApproval = sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })
-        await expect(checkpointApproval).toBeVisible({ timeout: 60_000 })
+        await expect(checkpointApproval).toBeVisible()
         await checkpointApproval.click()
-        await expect(sidebar.getByText("E2E_WEB_FETCH_RESTORE_READY", { exact: true })).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_WEB_FETCH_RESTORE_READY", { exact: true })).toBeVisible()
 
         const checkpointLabels = sidebar.getByText("Checkpoint", { exact: true })
         // One restore point per request: the task-start baseline, then the round after the approved write.
-        await expect.poll(() => checkpointLabels.count(), { timeout: 30_000 }).toBe(2)
+        await expect.poll(() => checkpointLabels.count()).toBe(2)
         const input = sidebar.getByTestId("chat-input")
         await input.fill("E2E_WARM_WEB_FETCH")
         await input.press("Enter")
-        await expect(sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })).toBeVisible()
         await sidebar.getByRole("contentinfo").getByText("Approve", { exact: true }).click()
-        await expect(sidebar.getByText("E2E_WEB_FETCH_RESTORE_WARM_READY", { exact: true })).toBeVisible({
-            timeout: 300_000,
-        })
-        await expect.poll(() => server.getWebFetchPageRequests().length, { timeout: 30_000 }).toBe(1)
+        await expect(sidebar.getByText("E2E_WEB_FETCH_RESTORE_WARM_READY", { exact: true })).toBeVisible()
+        await expect.poll(() => server.getWebFetchPageRequests().length).toBe(1)
 
         await input.fill("E2E_START_DELAYED_WEB_FETCH")
         await input.press("Enter")
         const approveButton = sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })
-        await expect(approveButton).toBeVisible({ timeout: 60_000 })
+        await expect(approveButton).toBeVisible()
         await approveButton.click()
         // One call keeps the same card through preview, approval, and running fetch.
         const runningCard = sidebar.getByTestId("web-fetch-card").filter({ hasText: delayedUrl })
-        await expect(runningCard).toHaveCount(1, { timeout: 30_000 })
+        await expect(runningCard).toHaveCount(1)
         await expect(runningCard).toBeVisible()
-        await expect.poll(() => server.getWebFetchPageRequests().length, { timeout: 30_000 }).toBe(2)
+        await expect.poll(() => server.getWebFetchPageRequests().length).toBe(2)
 
         // Every request adds its own restore point, so the newest one is the round that
         // started this fetch. The list is virtualized, so earlier rows may not be mounted.
@@ -1348,7 +1341,7 @@ const checkpointRestoreWebFetchStep = step(
 
         await expectComposerText(input, "")
         await expect(sidebar.getByText(/stale_interaction|stale interaction/i)).toHaveCount(0)
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.getMockConsumptions("openai-compatible-responses").length).toBe(6)
         const continuation = server.getMockConsumptions("openai-compatible-responses")[5]
         expect(continuation.contractError).toBeUndefined()
@@ -1422,7 +1415,7 @@ const forcedRemoteHostedStep = step(
             title: "Forced remote result",
             url: "https://example.test/forced-remote",
         })
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
         const [firstRequest] = server.getMockConsumptions("openai-compatible-responses")
         expect(firstRequest).toBeDefined()
@@ -1455,6 +1448,17 @@ e2e(
 // Anthropic transport + Auto: one launch, five scenarios
 // -------------------------------------------------------------------------------------------
 
+async function startHostedTask({ dlineDocsDir, sidebar }: RuntimeJourney, text: string): Promise<string> {
+    const before = await snapshotTaskIds(dlineDocsDir)
+    await sendTask(sidebar, text)
+    return waitForNewTaskId(dlineDocsDir, before)
+}
+
+async function finishHostedTask({ dlineDocsDir, sidebar }: RuntimeJourney, taskId: string): Promise<void> {
+    await finishStep(sidebar)
+    await waitForTaskRelease(dlineDocsDir, taskId)
+}
+
 const anthropicHostedSearchStep = step("Anthropic Auto uses one hosted Web Search and renders its lifecycle", async (journey) => {
     expectIsolatedDirectories(journey.dlineDir, journey.dlineHomeDir, journey.dlineDocsDir)
     const { server, sidebar } = journey
@@ -1470,12 +1474,12 @@ const anthropicHostedSearchStep = step("Anthropic Auto uses one hosted Web Searc
     })
 
     await setAutoApproveAction(sidebar, "Use Web", true)
-    await sendTask(sidebar, "Use Anthropic hosted search and finish the task.")
+    const taskId = await startHostedTask(journey, "Use Anthropic hosted search and finish the task.")
     await expectHostedLifecycle(sidebar, query, {
         title: "Anthropic hosted result",
         url: "https://example.test/anthropic-hosted",
     })
-    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
     const [firstRequest] = server.getMockConsumptions("anthropic-messages")
     expect(firstRequest).toBeDefined()
@@ -1483,7 +1487,7 @@ const anthropicHostedSearchStep = step("Anthropic Auto uses one hosted Web Searc
     expect(server.getSearxngSearchRequests()).toHaveLength(0)
 
     await journey.acceptErrors()
-    await finishStep(sidebar)
+    await finishHostedTask(journey, taskId)
 })
 
 function pauseTurnStep(scenario: HostedScenario): StepFactory {
@@ -1520,9 +1524,9 @@ function pauseTurnStep(scenario: HostedScenario): StepFactory {
         )
 
         await setAutoApproveAction(sidebar, "Use Web", true)
-        await sendTask(sidebar, `Use ${scenario.label} hosted search, consume its result, and finish.`)
+        const taskId = await startHostedTask(journey, `Use ${scenario.label} hosted search, consume its result, and finish.`)
         await expectHostedLifecycle(sidebar, query, { title: resultTitle, url: resultUrl })
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.getMockConsumptions(scenario.target).length).toBe(2)
 
         const [initial, continuation] = server.getMockConsumptions(scenario.target)
@@ -1542,7 +1546,7 @@ function pauseTurnStep(scenario: HostedScenario): StepFactory {
         await expect(sidebar.getByText("API Request Failed", { exact: true })).toHaveCount(0)
 
         await journey.acceptErrors()
-        await finishStep(sidebar)
+        await finishHostedTask(journey, taskId)
     })
 }
 
@@ -1588,8 +1592,11 @@ function deferredSearchStep(scenario: HostedScenario): StepFactory {
             )
 
             await setAutoApproveAction(sidebar, "Use Web", true)
-            await sendTask(sidebar, `Use ${scenario.label} hosted search while reading the README, then finish.`)
-            await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            const taskId = await startHostedTask(
+                journey,
+                `Use ${scenario.label} hosted search while reading the README, then finish.`,
+            )
+            await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
             await expectHostedLifecycle(sidebar, query, { title: resultTitle, url: resultUrl })
             await expect(sidebar.getByTestId("web-search-card").filter({ hasText: query })).toHaveCount(1)
             await expect(sidebar.getByTestId("web-search-deferred")).toHaveCount(0)
@@ -1614,7 +1621,7 @@ function deferredSearchStep(scenario: HostedScenario): StepFactory {
             await expect(sidebar.getByText("API Request Failed", { exact: true })).toHaveCount(0)
 
             await journey.acceptErrors()
-            await finishStep(sidebar)
+            await finishHostedTask(journey, taskId)
         },
     )
 }
@@ -1634,8 +1641,8 @@ const versionedWebSearchStep = step(
         })
 
         await setAutoApproveAction(sidebar, "Use Web", true)
-        await sendTask(sidebar, "Finish without executing web search.")
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        const taskId = await startHostedTask(journey, "Finish without executing web search.")
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
         const firstRequest = await E2ETestHelper.waitForValue(
             async () => server.getMockConsumptions("anthropic-messages")[0],
@@ -1649,7 +1656,7 @@ const versionedWebSearchStep = step(
         expect(server.getSearxngSearchRequests()).toHaveLength(0)
 
         await journey.acceptErrors()
-        await finishStep(sidebar)
+        await finishHostedTask(journey, taskId)
     },
 )
 
@@ -1672,15 +1679,15 @@ const orphanHostedResultStep = step("Anthropic ignores an orphan hosted Web Sear
     })
 
     await setAutoApproveAction(sidebar, "Use Web", true)
-    await sendTask(sidebar, "Finish without executing web search.")
-    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    const taskId = await startHostedTask(journey, "Finish without executing web search.")
+    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
     await expect(sidebar.getByText("Dline searched the web for:", { exact: true })).toHaveCount(0)
     await expect(sidebar.getByTestId("web-search-card")).toHaveCount(0)
     expect(server.getSearxngSearchRequests()).toHaveLength(0)
 
     await journey.acceptErrors()
-    await finishStep(sidebar)
+    await finishHostedTask(journey, taskId)
 })
 
 e2e(
@@ -1746,7 +1753,7 @@ const deepSeekHostedStep = step(
             title: "DeepSeek hosted result",
             url: "https://example.test/deepseek-hosted",
         })
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
         const [firstRequest] = server.getMockConsumptions("deepseek-responses")
         expect(firstRequest).toBeDefined()
@@ -1785,7 +1792,7 @@ e2e(
 
 const localFallbackStep = step("Auto falls back to local Web Search and returns its result to the provider", async (journey) => {
     expectIsolatedDirectories(journey.dlineDir, journey.dlineHomeDir, journey.dlineDocsDir)
-    const { server, sidebar } = journey
+    const { dlineDocsDir, server, sidebar } = journey
     server.resetOpenAiMock()
     const query = "Dline local fallback search"
     const resultMarker = `E2E local result for ${query}`
@@ -1804,12 +1811,11 @@ const localFallbackStep = step("Auto falls back to local Web Search and returns 
 
     await setAutoApproveAction(sidebar, "Use the browser", true)
     await setAutoApproveAction(sidebar, "Use Web", false)
+    const tasksBefore = await snapshotTaskIds(dlineDocsDir)
     await sendTask(sidebar, "Search locally when hosted search is unavailable, then finish.")
-    await expect(sidebar.getByText("Dline wants to search the web for:", { exact: true })).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("Dline wants to search the web for:", { exact: true })).toBeVisible()
     await sidebar.getByText("Approve", { exact: true }).click()
-    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
     const searchCard = sidebar.getByTestId("web-search-card").filter({ hasText: query })
     await expect(searchCard).toHaveCount(1)
     await expect(searchCard.getByText("SearXNG (Dline)", { exact: true })).toBeVisible()
@@ -1832,7 +1838,10 @@ const localFallbackStep = step("Auto falls back to local Web Search and returns 
     expect(JSON.stringify(consumptions[1].requestBody)).toContain(resultMarker)
 
     await journey.acceptErrors()
+    const taskId = await waitForNewTaskId(dlineDocsDir, tasksBefore)
     await finishStep(sidebar)
+    // Do not spend the next task's send assertion waiting for this task's deferred close.
+    await waitForTaskRelease(dlineDocsDir, taskId)
 })
 
 const webFetchFailureReplayStep = step(
@@ -1858,7 +1867,7 @@ const webFetchFailureReplayStep = step(
 
         await setAutoApproveAction(sidebar, "Use Web", true)
         await sendTask(sidebar, taskText)
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 180_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
         const fetchCard = sidebar.getByTestId("web-fetch-card").filter({ hasText: url })
         await expect(fetchCard).toHaveCount(1)
@@ -1930,7 +1939,7 @@ function noSearchStep(scenario: NoSearchScenario): StepFactory {
         })
 
         await sendTask(sidebar, `Finish without web search because ${scenario.title}.`)
-        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+        await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
         const [firstRequest] = server.getMockConsumptions(scenario.target)
         expect(firstRequest).toBeDefined()
@@ -2019,7 +2028,7 @@ const preToolUseCancellationStep = step(
         await sendTask(sidebar, taskText)
 
         const fetchCard = sidebar.getByTestId("web-fetch-card").filter({ hasText: url })
-        await expect(fetchCard.getByText(errorMessage, { exact: true })).toBeVisible({ timeout: 60_000 })
+        await expect(fetchCard.getByText(errorMessage, { exact: true })).toBeVisible()
         await expect(fetchCard).toHaveCount(1)
         await expect(fetchCard.getByTestId("web-fetch-results")).toHaveCount(0)
         await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)

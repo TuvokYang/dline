@@ -4,12 +4,14 @@ import { type BrowserSettings, DEFAULT_BROWSER_SETTINGS } from "@shared/BrowserS
 // @ts-expect-error puppeteer-chromium-resolver does not publish TypeScript declarations.
 import PCR from "puppeteer-chromium-resolver"
 import { E2ETestHelper, e2e } from "./helpers"
+import { E2E_OUTPUT_ROOT } from "./run-context"
 
 /** Download outside the test budget so mirror latency does not consume its behavior timeout. */
 const WEB_FETCH_CHROMIUM_SEED_TIMEOUT_MS = 600_000
-/** One download serves every worker in the run; a claim older than this is treated as abandoned. */
+/** A claim older than the worker fixture timeout is treated as abandoned. */
 const STALE_CHROMIUM_CLAIM_MS = WEB_FETCH_CHROMIUM_SEED_TIMEOUT_MS
 const CHROMIUM_READY_MARKER = "chromium.ready"
+const CHROMIUM_ATTEMPT_MARKER = "chromium-download-attempted"
 const CHROMIUM_POLL_INTERVAL_MS = 500
 /**
  * Pinned Chromium revision for the Web Fetch fixture.
@@ -22,77 +24,66 @@ const CHROMIUM_REVISION = "1763715"
 /** Shared across runs so a machine downloads the seed once instead of once per run. */
 const CHROMIUM_SEED_ROOT = path.join(E2ETestHelper.PUPPETEER_CACHE_ROOT, "chromium-seed")
 
-async function pathExists(target: string): Promise<boolean> {
-    try {
-        await access(target)
-        return true
-    } catch {
-        return false
-    }
+async function downloadChromiumSeed(seedDir: string): Promise<void> {
+    await mkdir(seedDir, { recursive: true })
+    const stats = await PCR({ downloadPath: seedDir, revision: CHROMIUM_REVISION, retry: 0 })
+    await access(stats.executablePath)
 }
 
-async function downloadChromiumSeed(seedDir: string): Promise<string> {
-    const download = async (): Promise<void> => {
-        await mkdir(seedDir, { recursive: true })
-        const stats = await PCR({ downloadPath: seedDir, revision: CHROMIUM_REVISION })
-        await access(stats.executablePath)
-    }
-    try {
-        await download()
-    } catch {
-        await rm(seedDir, { recursive: true, force: true })
-        await download()
-    }
-    return seedDir
-}
-
-/**
- * Resolve the run's single Chromium seed.
- *
- * `puppeteer-chromium-resolver` downloads on every call, so a worker-scoped fixture used to repeat
- * one remote HEAD request plus a ~170 MB download per worker, and again after a worker replacement.
- * The first worker to create the claim directory downloads; the others wait for the ready marker
- * and share that copy. An abandoned claim (a worker that died mid-download) is taken over instead
- * of blocking the rest of the run.
- */
-async function resolveRunChromiumSeed(): Promise<string> {
-    const seedDir = CHROMIUM_SEED_ROOT
+/** Share a successful install across runs. Keep failed attempts scoped to the run, not the worker. */
+export async function resolveChromiumSeed(seedDir: string, runDir: string, download = downloadChromiumSeed): Promise<string> {
     const readyMarker = path.join(seedDir, CHROMIUM_READY_MARKER)
+    const attemptMarker = path.join(runDir, CHROMIUM_ATTEMPT_MARKER)
     const claimDir = `${seedDir}.claim`
     const deadline = Date.now() + WEB_FETCH_CHROMIUM_SEED_TIMEOUT_MS
+    const isReady = async () => {
+        const revision = await readFile(readyMarker, "utf8").catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return ""
+            throw error
+        })
+        return revision.trim() === CHROMIUM_REVISION
+    }
 
-    // The claim must stay a non-recursive mkdir so EEXIST identifies the single owner, which means
-    // The claim's parent has to exist before the first worker reaches the loop.
-    await mkdir(path.dirname(CHROMIUM_SEED_ROOT), { recursive: true })
-
+    await mkdir(path.dirname(seedDir), { recursive: true })
     while (Date.now() < deadline) {
-        if (await pathExists(readyMarker)) {
-            const recorded = await readFile(readyMarker, "utf8").catch(() => "")
-            if (recorded.trim() === CHROMIUM_REVISION) return seedDir
-            // A different pinned build invalidates the shared copy.
-            await rm(seedDir, { recursive: true, force: true })
-        }
+        if (await isReady()) return seedDir
 
         try {
             await mkdir(claimDir)
-            try {
-                await downloadChromiumSeed(seedDir)
-                await writeFile(readyMarker, `${CHROMIUM_REVISION}\n`, "utf8")
-            } finally {
-                await rm(claimDir, { recursive: true, force: true })
-            }
-            return seedDir
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-        }
-
-        if (!(await pathExists(claimDir))) continue
-        const claimAge = Date.now() - (await stat(claimDir)).mtimeMs
-        if (claimAge > STALE_CHROMIUM_CLAIM_MS) {
-            await rm(claimDir, { recursive: true, force: true })
+            const claim = await stat(claimDir).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT") return undefined
+                throw error
+            })
+            if (!claim) continue
+            if (Date.now() - claim.mtimeMs > STALE_CHROMIUM_CLAIM_MS) {
+                await rm(claimDir, { recursive: true, force: true })
+                continue
+            }
+            await new Promise((resolve) => setTimeout(resolve, CHROMIUM_POLL_INTERVAL_MS))
             continue
         }
-        await new Promise((resolve) => setTimeout(resolve, CHROMIUM_POLL_INTERVAL_MS))
+
+        try {
+            if (await isReady()) return seedDir
+            await mkdir(runDir, { recursive: true })
+            try {
+                // Record the attempt before downloading so a replacement worker cannot retry it.
+                await writeFile(attemptMarker, `${CHROMIUM_REVISION}\n`, { flag: "wx" })
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+                throw new Error(
+                    `Chromium ${CHROMIUM_REVISION} setup already attempted in this test run; see the first setup error.`,
+                )
+            }
+            await rm(seedDir, { recursive: true, force: true })
+            await download(seedDir)
+            await writeFile(readyMarker, `${CHROMIUM_REVISION}\n`)
+            return seedDir
+        } finally {
+            await rm(claimDir, { recursive: true, force: true })
+        }
     }
 
     throw new Error(`Timed out waiting for the shared Chromium seed at ${seedDir}`)
@@ -101,7 +92,7 @@ async function resolveRunChromiumSeed(): Promise<string> {
 export const webFetchE2e = e2e.extend<Record<never, never>, { webFetchChromiumSeed: string }>({
     webFetchChromiumSeed: [
         async ({}, use) => {
-            await use(await resolveRunChromiumSeed())
+            await use(await resolveChromiumSeed(CHROMIUM_SEED_ROOT, E2E_OUTPUT_ROOT))
         },
         { scope: "worker", timeout: WEB_FETCH_CHROMIUM_SEED_TIMEOUT_MS },
     ],

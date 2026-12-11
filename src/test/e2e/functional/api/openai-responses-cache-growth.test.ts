@@ -2,6 +2,7 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { expect, type Frame } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
 
@@ -154,12 +155,12 @@ e2e(
             const input = sidebar.getByTestId("chat-input")
             await input.fill(taskText)
             await sidebar.getByTestId("send-button").click()
-            await expect
-                .poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 180_000 })
-                .toBe(corpusPaths.length + 1)
-            await expect(sidebar.getByText("E2E_RESPONSES_CACHE_GROWTH_COMPLETE", { exact: false }).last()).toBeVisible({
-                timeout: 60_000,
-            })
+            for (let round = 1; round <= corpusPaths.length + 1; round++) {
+                await expect
+                    .poll(() => server.getRequestCount("openai-compatible-responses"), { message: `Provider round ${round}` })
+                    .toBeGreaterThanOrEqual(round)
+            }
+            await expect(sidebar.getByText("E2E_RESPONSES_CACHE_GROWTH_COMPLETE", { exact: false }).last()).toBeVisible()
 
             const consumptions = server.getMockConsumptions("openai-compatible-responses")
             expect(consumptions).toHaveLength(corpusPaths.length + 1)
@@ -192,7 +193,7 @@ e2e(
             }
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await quitElectronHost(app)
         }
     },
 )
