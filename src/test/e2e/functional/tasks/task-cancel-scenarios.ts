@@ -47,7 +47,7 @@ async function startTask({ dlineDocsDir, sidebar }: CancelFixtures, text: string
 
 async function approve(sidebar: Frame): Promise<void> {
     const button = sidebar.getByText("Approve", { exact: true })
-    await expect(button).toBeVisible({ timeout: 60_000 })
+    await expect(button).toBeVisible()
     await button.click()
 }
 
@@ -143,17 +143,15 @@ async function checkApprovedCancel(fixtures: CancelFixtures, test: ApprovedTool)
     const taskId = await startTask(fixtures, test.task)
     await approve(sidebar)
     await test.verify()
-    await expect
-        .poll(() => server.getMockConsumptions(CHAT).map((entry) => entry.toolCallId), { timeout: 60_000 })
-        .toEqual([test.callId, interrupted])
+    await expect.poll(() => server.getMockConsumptions(CHAT).map((entry) => entry.toolCallId)).toEqual([test.callId, interrupted])
     const pending = server.getMockConsumptions(CHAT)[1]
     assertInFlight(pending)
     const footer = sidebar.getByRole("contentinfo")
     const cancel = footer.locator('[data-testid="send-button"][data-action="cancel"]')
-    await expect(cancel).toBeVisible({ timeout: 30_000 })
+    await expect(cancel).toBeVisible()
     await cancel.click()
     const resume = footer.locator('[data-testid="send-button"][data-action="resume"]')
-    await expect(resume).toBeVisible({ timeout: 30_000 })
+    await expect(resume).toBeVisible()
     await expect.poll(() => pending.abortedAtMs).toBeDefined()
     assertAborted(pending)
     server.releaseResponseGate(interrupted)
@@ -161,7 +159,7 @@ async function checkApprovedCancel(fixtures: CancelFixtures, test: ApprovedTool)
 
     await sidebar.getByTestId("chat-input").fill(draft)
     await resume.click()
-    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible()
     await expect(sidebar.getByText(late, { exact: false })).toHaveCount(0)
     await test.verify()
     const continuation = server.getMockConsumptions(CHAT)[2]
@@ -179,7 +177,7 @@ export async function checkApprovedRead(fixtures: CancelFixtures): Promise<void>
         args: { path: "README.md" },
         result: "# Test Workspace",
         marker: "E2E_CANCEL_APPROVED_READ",
-        verify: () => expect(fixtures.sidebar.getByText("Dline read 1 file", { exact: true })).toBeVisible({ timeout: 30_000 }),
+        verify: () => expect(fixtures.sidebar.getByText("Dline read 1 file", { exact: true })).toBeVisible(),
     })
 }
 
@@ -257,7 +255,7 @@ export async function checkForegroundCancel(fixtures: CancelFixtures): Promise<v
     const taskId = await startTask(fixtures, "Start a foreground subagent and wait for its row-specific cancellation.")
     await approve(sidebar)
     const card = subagentCardByTask(sidebar, task)
-    await expect(card).toBeVisible({ timeout: 60_000 })
+    await expect(card).toBeVisible()
     await expect.poll(() => server.getMockConsumptions(CHAT).map((entry) => entry.toolCallId)).toEqual([parent, interrupted])
     const header = card.getByTestId("subagent-item-header")
     await expect(header.getByTestId("subagent-execution-mode")).toHaveText("Foreground")
@@ -280,8 +278,8 @@ export async function checkForegroundCancel(fixtures: CancelFixtures): Promise<v
     assertAborted(pending)
     server.releaseResponseGate(interrupted)
 
-    await expect(sidebar.getByText("Cancelled", { exact: true }).last()).toBeVisible({ timeout: 30_000 })
-    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("Cancelled", { exact: true }).last()).toBeVisible()
+    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible()
     await expect(sidebar.getByText(late, { exact: false })).toHaveCount(0)
     const result = server.getMockConsumptions(CHAT)[2].requestToolResults.find(({ callId }) => callId === parent)
     expect(result?.content).toContain(stopReason)
@@ -329,10 +327,10 @@ export async function checkBatchCancel(fixtures: CancelFixtures): Promise<void> 
     const taskId = await startTask(fixtures, "Start three foreground subagents and expose their cancellation controls.")
     await approve(sidebar)
     const [first, second, third] = tasks.map((task) => subagentCardByTask(sidebar, task))
-    await expect(first).toBeVisible({ timeout: 60_000 })
+    await expect(first).toBeVisible()
     await expect(second).toBeVisible()
     await expect(third).toBeVisible()
-    await expect.poll(() => server.getMockConsumptions(CHAT).length, { timeout: 60_000 }).toBe(4)
+    await expect.poll(() => server.getMockConsumptions(CHAT).length).toBe(4)
     const [parentCall, ...children] = server.getMockConsumptions(CHAT)
     expect(parentCall.toolCallId).toBe(parent)
     const [firstCall, secondCall, thirdCall] = interrupted.map((id) => {
@@ -366,8 +364,8 @@ export async function checkBatchCancel(fixtures: CancelFixtures): Promise<void> 
         assertAborted(sibling)
         server.releaseResponseGate(interrupted[index + 1])
     }
-    await expect(sidebar.getByText("Cancelled", { exact: true }).last()).toBeVisible({ timeout: 30_000 })
-    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("Cancelled", { exact: true }).last()).toBeVisible()
+    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible()
     for (const marker of late) await expect(sidebar.getByText(marker, { exact: false })).toHaveCount(0)
     const result = server.getMockConsumptions(CHAT)[4].requestToolResults.find(({ callId }) => callId === parent)
     for (const marker of markers) expect(result?.content).toContain(marker)
@@ -450,18 +448,16 @@ export async function checkBackgroundCancel(fixtures: CancelFixtures): Promise<v
 
     const taskId = await startTask(fixtures, "Start a background subagent and wait for its row-specific cancellation.")
     await approve(sidebar)
-    await expect(sidebar.getByText(ready, { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(ready, { exact: true })).toBeVisible()
     const card = subagentCardByTask(sidebar, task)
     await expect(card).toBeVisible()
     const cancel = card.getByTestId("subagent-item-header").getByRole("button", { name: "Cancel", exact: true })
-    await expect(cancel).toBeVisible({ timeout: 30_000 })
-    await expect
-        .poll(() => server.getMockConsumptions(RESPONSES).map((entry) => entry.toolCallId), { timeout: 60_000 })
-        .toEqual([interrupted])
+    await expect(cancel).toBeVisible()
+    await expect.poll(() => server.getMockConsumptions(RESPONSES).map((entry) => entry.toolCallId)).toEqual([interrupted])
     const pending = server.getMockConsumptions(RESPONSES)[0]
     assertInFlight(pending)
     await cancel.click()
-    await expect(sidebar.getByText("Cancelled", { exact: true }).last()).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByText("Cancelled", { exact: true }).last()).toBeVisible()
     await showSubagentOutput(card, 30_000)
     await expect(card.getByText("Subagent run cancelled.", { exact: true })).toBeVisible()
     await expect.poll(() => pending.abortedAtMs).toBeDefined()
@@ -472,7 +468,7 @@ export async function checkBackgroundCancel(fixtures: CancelFixtures): Promise<v
     await input.fill(draft)
     await input.press("Enter")
     await expectComposerText(input, "")
-    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(done, { exact: false }).last()).toBeVisible()
     await expect(sidebar.getByText(late, { exact: false })).toHaveCount(0)
     const request = JSON.stringify(server.getMockConsumptions(CHAT)[2].requestBody)
     for (const marker of roster) expect(request).toContain(marker)

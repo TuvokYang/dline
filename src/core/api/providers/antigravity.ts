@@ -35,14 +35,8 @@ import {
 } from "../ApiHandler"
 import { getProfileModelInfo } from "../model-info"
 import type { ApiProviderStreamChunk, ApiStopReason, ApiStream } from "../transform/stream"
-import {
-    exhaustedQuotas,
-    isUsageLimitExhaustion,
-    USAGE_LIMIT_SLACK_MS,
-    UsageLimitError,
-    type UsageLimitExhaustion,
-    usageLimitFromQuota,
-} from "../usage-limit"
+import { isQuotaWarningText, isUsageLimitExhaustion, UsageLimitError, type UsageLimitExhaustion } from "../usage-limit"
+import { quotaFromDiagnostic, verifyAcpQuota } from "./antigravity-quota"
 
 const CANCEL_KILL_GRACE_MS = 2500
 /** Dedicated stream idle timeout floor for Antigravity ACP turns (large contexts and cold starts). */
@@ -398,86 +392,6 @@ function toStopReason(acpReason: string | undefined): ApiStopReason {
     }
 }
 
-/** The warning agy writes as assistant text when a quota window is used up. */
-const QUOTA_WARNING_PATTERN = /^⚠?\s*(?:individual\s+)?quota\s+(?:reached|exceeded)\b/i
-const RESET_IN_PATTERN = /resets in\s+([^.\n]+)/i
-// The CLI writes compact durations such as `1h11m26s`, so a word boundary would
-// only match the last part: `h` and `m` are followed by a digit, not a boundary.
-const DURATION_PART_PATTERN = /(\d+)\s*(days?|d|hours?|h|minutes?|m|seconds?|s)(?![a-z])/gi
-const DURATION_UNIT_MS: Readonly<Record<string, number>> = {
-    d: 86_400_000,
-    day: 86_400_000,
-    days: 86_400_000,
-    h: 3_600_000,
-    hour: 3_600_000,
-    hours: 3_600_000,
-    m: 60_000,
-    minute: 60_000,
-    minutes: 60_000,
-    s: 1_000,
-    second: 1_000,
-    seconds: 1_000,
-}
-
-/**
- * Whether one assistant chunk is the CLI's quota warning rather than model prose.
- *
- * The warning names a reset; a reply that merely quotes the first sentence does
- * not, so it needs no usage query to be ruled out.
- */
-export function isQuotaWarningText(text: string): boolean {
-    const trimmed = text.trim()
-    return QUOTA_WARNING_PATTERN.test(trimmed) && RESET_IN_PATTERN.test(trimmed)
-}
-
-/** Read the warning's relative reset in milliseconds; undefined when it states none. */
-export function readQuotaResetMs(text: string): number | undefined {
-    const reset = RESET_IN_PATTERN.exec(text.trim())
-    if (!reset?.[1]) return undefined
-    let totalMs = 0
-    let matched = false
-    for (const part of reset[1].matchAll(DURATION_PART_PATTERN)) {
-        const unitMs = DURATION_UNIT_MS[part[2]!.toLowerCase()]
-        const amount = Number(part[1])
-        if (unitMs === undefined || !Number.isFinite(amount)) continue
-        totalMs += amount * unitMs
-        matched = true
-    }
-    return matched ? totalMs : undefined
-}
-
-/**
- * Match one warning frame against the account's own usage reading.
- *
- * The frame states a relative reset while the usage reading states an absolute
- * one; the two observations are taken moments apart, so their difference must
- * fit that query interval plus a small slack and describe an exhausted window.
- * A mismatch means the text is ordinary output, which is what stops a reply
- * that quotes this warning from being mistaken for the real thing.
- *
- * @param text One assistant chunk that may be the CLI's warning.
- * @param usage The account usage read while the chunk was being produced.
- * @param observedAtMs When the warning frame was observed.
- * @param measuredAtMs When the usage reading completed.
- */
-export function matchQuotaWarning(
-    text: string,
-    usage: AccountUsage | undefined,
-    observedAtMs: number,
-    measuredAtMs: number,
-): UsageLimitExhaustion | undefined {
-    if (!isQuotaWarningText(text)) return undefined
-    const resetInMs = readQuotaResetMs(text)
-    if (resetInMs === undefined) return undefined
-    const toleranceMs = measuredAtMs - observedAtMs + USAGE_LIMIT_SLACK_MS
-    const expectedResetAtMs = observedAtMs + resetInMs
-    const match = exhaustedQuotas(usage).find((quota) => {
-        const resetAtMs = quota.resetAt ? Date.parse(quota.resetAt) : Number.NaN
-        return Number.isFinite(resetAtMs) && Math.abs(resetAtMs - expectedResetAtMs) <= toleranceMs
-    })
-    return match ? usageLimitFromQuota(match, sanitizeAcpText(text.trim())) : undefined
-}
-
 /** Read a structured quota limit carried by a parsed failure. */
 function usageLimitDetails(error: unknown): UsageLimitExhaustion | undefined {
     if (!(error instanceof ClineError)) return undefined
@@ -621,32 +535,8 @@ export class AntigravityHandler extends ApiHandler {
         return usageLimitDetails(error)
     }
 
-    /**
-     * Confirm a quota warning against the account's own usage reading.
-     *
-     * The text states a relative reset while `agy usage --json` states an
-     * absolute one; the two observations are taken moments apart, so their
-     * difference must fit that interval plus a small slack and describe an
-     * exhausted window. Anything else keeps the text as ordinary output, which
-     * is what stops a reply that quotes this warning from being mistaken for
-     * the real thing.
-     */
-    private async verifyUsageLimit(text: string, signal: AbortSignal): Promise<UsageLimitExhaustion | undefined> {
-        if (signal.aborted || !isQuotaWarningText(text)) return undefined
-        const observedAt = Date.now()
-        let usage: AccountUsage | undefined
-        try {
-            usage = await fetchAntigravityUsage({
-                binaryPath: this.config?.binaryPath,
-                modelId: this.getModel().id,
-                signal,
-                timeoutMs: 8_000,
-            })
-        } catch {
-            return undefined
-        }
-        if (!usage || signal.aborted) return undefined
-        return matchQuotaWarning(text, usage, observedAt, Date.now())
+    private verifyUsageLimit(text: string, signal: AbortSignal): Promise<UsageLimitExhaustion | undefined> {
+        return verifyAcpQuota(text, { binaryPath: this.config?.binaryPath, modelId: this.getModel().id, signal })
     }
 
     override async *createMessage(
@@ -828,7 +718,6 @@ export class AntigravityHandler extends ApiHandler {
             // chunks in order) until verified against `agy usage --json`. On
             // intermediate context-upload batches, capture any quota warning so
             // remaining batches stop immediately instead of burning time/tokens.
-            let sawAssistantContent = false
             let heldQuotaWarning: string | undefined
             const pendingPostWarningChunks: ApiProviderStreamChunk[] = []
             let intermediateQuotaWarning: string | undefined
@@ -852,7 +741,6 @@ export class AntigravityHandler extends ApiHandler {
                             pendingPostWarningChunks.push(chunk)
                             return
                         }
-                        sawAssistantContent = true
                         queue.push(chunk)
                     } else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
                         if (!emitOutput) {
@@ -862,7 +750,7 @@ export class AntigravityHandler extends ApiHandler {
                             }
                             return
                         }
-                        if (!sawAssistantContent && heldQuotaWarning === undefined && isQuotaWarningText(update.content.text)) {
+                        if (heldQuotaWarning === undefined && isQuotaWarningText(sanitizeAcpText(update.content.text))) {
                             heldQuotaWarning = update.content.text
                             return
                         }
@@ -874,7 +762,6 @@ export class AntigravityHandler extends ApiHandler {
                             pendingPostWarningChunks.push(chunk)
                             return
                         }
-                        sawAssistantContent = true
                         queue.push(chunk)
                     } else if (update.sessionUpdate === "usage_update") {
                         if (!emitOutput) {
@@ -922,11 +809,19 @@ export class AntigravityHandler extends ApiHandler {
                             }
                         }
                     }
-                    if (heldQuotaWarning !== undefined && !abortController.signal.aborted) {
+                    if (
+                        heldQuotaWarning !== undefined &&
+                        finalResponse.stopReason !== "cancelled" &&
+                        !abortController.signal.aborted
+                    ) {
                         const limit = await this.verifyUsageLimit(heldQuotaWarning, abortController.signal)
                         if (limit) {
                             invalidateOwnedSession()
                             queue.fail(new UsageLimitError(limit))
+                            return
+                        }
+                        if (abortController.signal.aborted) {
+                            queue.finish()
                             return
                         }
                         // The warning did not agree with the account's usage, so it is
@@ -1018,6 +913,21 @@ export class AntigravityHandler extends ApiHandler {
                 } catch (error) {
                     invalidateOwnedSession()
                     const stderrInfo = lease.client.getSanitizedStderr()
+                    if (!abortController.signal.aborted && !isAuthRequiredError(error)) {
+                        const diagnostic = error instanceof Error ? error.message : String(error)
+                        const limit =
+                            (await verifyAcpQuota(heldQuotaWarning ?? intermediateQuotaWarning, {
+                                binaryPath: this.config?.binaryPath,
+                                modelId: model.id,
+                                signal: abortController.signal,
+                            })) ??
+                            quotaFromDiagnostic(diagnostic) ??
+                            quotaFromDiagnostic(stderrInfo)
+                        if (limit && !abortController.signal.aborted) {
+                            queue.fail(new UsageLimitError(limit))
+                            return
+                        }
+                    }
                     const enriched =
                         stderrInfo && !isAuthRequiredError(error) && error instanceof Error && !error.message.includes(stderrInfo)
                             ? new Error(`${error.message} (${stderrInfo})`)

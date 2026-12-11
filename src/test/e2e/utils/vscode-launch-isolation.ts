@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs"
+import { rm } from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
 import { resolveCliPathFromVSCodeExecutablePath } from "@vscode/test-electron"
@@ -30,8 +32,28 @@ export const E2E_EXTENSIONS_ROOT = path.join(os.tmpdir(), "dline-e2e-extensions"
  */
 const E2E_LAUNCH_PARENT =
     process.platform === "win32" ? path.join(os.tmpdir(), "dline-e2e-launch") : path.join("/tmp", "dline-e2e-launch")
+/**
+ * Short, stable directory name for this run's portable roots.
+ *
+ * The run id carries registry, shard, run and attempt so artifact and report names stay unique, but
+ * repeating it here pushes `<portable root>/<user data>/<ipc version>-main.sock` past the POSIX
+ * `sun_path` limit on CI. A digest keeps the directory unique within the temp parent without
+ * spending that budget.
+ */
+const E2E_LAUNCH_DIRECTORY = `r${createHash("sha256").update(E2E_RUN_ID).digest("hex").slice(0, 12)}`
 /** Parent of every portable root this run creates for its VS Code launches. */
-export const E2E_LAUNCH_ROOT = path.join(E2E_LAUNCH_PARENT, E2E_RUN_ID)
+export const E2E_LAUNCH_ROOT = path.join(E2E_LAUNCH_PARENT, E2E_LAUNCH_DIRECTORY)
+/**
+ * Fixed-width directory name for one isolated launch.
+ *
+ * Callers pass a readable label, but label length is caller-controlled and a long one pushes
+ * `<portable root>/<user data>/<ipc version>-main.sock` past the POSIX `sun_path` limit. Digesting
+ * the label bounds this segment at 16 characters however it is named, and the six random
+ * characters `mkdtempSync` appends still keep concurrent launches apart.
+ */
+function launchDirectoryName(prefix: string): string {
+    return `l${createHash("sha256").update(prefix).digest("hex").slice(0, 8)}-`
+}
 const DLINE_EXTENSION_DIRECTORY_PATTERN = /^tuvokyang(?:dline)?\.dline-/i
 /** Socket name sample that covers the `<ipc version>-main.sock` file VS Code writes. */
 const VSCODE_SOCKET_NAME_SAMPLE = "999.99-main.sock"
@@ -241,11 +263,23 @@ export function ensureDlineVsixInstalled(executablePath: string, extensionsDir: 
  */
 export function createLaunchIsolation(prefix: string): VSCodeLaunchIsolation {
     mkdirSync(E2E_LAUNCH_ROOT, { recursive: true })
-    const portableRoot = mkdtempSync(path.join(E2E_LAUNCH_ROOT, prefix))
+    const portableRoot = mkdtempSync(path.join(E2E_LAUNCH_ROOT, launchDirectoryName(prefix)))
     const userDataDir = path.join(portableRoot, "user-data")
     mkdirSync(userDataDir, { recursive: true })
     assertUserDataSocketBudget(userDataDir)
     return { portableRoot, userDataDir }
+}
+
+/** Remove an owned portable profile after its Electron host has exited. */
+export async function disposeLaunchIsolation({ portableRoot }: VSCodeLaunchIsolation): Promise<void> {
+    // Crashpad can briefly retain its last report after Electron exits on Windows.
+    // Keep the retry window bounded (9s of linear backoff on Windows) and surface persistent locks.
+    await rm(portableRoot, {
+        recursive: true,
+        force: true,
+        maxRetries: 9,
+        retryDelay: process.platform === "win32" ? 200 : 80,
+    })
 }
 
 /**

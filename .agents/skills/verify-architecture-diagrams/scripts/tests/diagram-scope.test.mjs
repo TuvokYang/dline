@@ -4,7 +4,6 @@ import os from "node:os"
 import path from "node:path"
 import test from "node:test"
 import { checkCodeConformance, proveEvidenceEdge } from "../lib/checks-code-conformance.mjs"
-import { parseArchitectureEvidence } from "../lib/evidence-model.mjs"
 import { parseFlowchart } from "../lib/mermaid-parse.mjs"
 import { buildDependencyClosure } from "../lib/tree-sitter-dependencies.mjs"
 
@@ -44,7 +43,6 @@ function task(id, symbol = "changed", target = "good.ts") {
         reads: [{ path: "good.ts", kind: "module" }],
         changedFiles: [],
         changedRegions: [],
-        evidenceProblems: [],
         requiredVerification: new Map(),
     }
 }
@@ -165,51 +163,64 @@ test("local parameter shadowing does not forge a dependency, while module initia
     assert.equal(found[0].file, "subject.ts")
 })
 
-function evidenceTask(artifacts) {
-    const source = task("TASK-A", null, null)
-    source.diagrams[0].diagram.artifacts.clear()
-    const entries = artifacts
-        .map(
-            (artifact) =>
-                `        - {${Object.entries(artifact)
-                    .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
-                    .join(", ")}}`,
-        )
-        .join("\n")
-    const { evidence, problems } = parseArchitectureEvidence(
-        `## Architecture Evidence\n\n\`\`\`yaml\narchitecture_evidence:\n  schema_version: 2\n  diagram_id: TASK-A\n  nodes:\n    Source:\n      artifacts:\n${entries}\n  edges: []\n\`\`\``,
-        source.planPath,
+// A Task whose diagram declares one module artifact: the drawn node stands for the
+// module boundary, so the module's own wiring is internal and only real crossings count.
+function moduleTask(id = "TASK-A") {
+    const parsed = parseFlowchart(
+        ["flowchart LR", `%% id: ${id}`, "%% artifact: Module role=declaration path=module expect=present", "Module[Module]"],
+        { file: `${id}/plan.md`, firstLine: 1 },
     )
-    source.architectureEvidence = evidence
-    source.evidenceProblems = problems
-    return source
+    assert.deepEqual(parsed.problems, [])
+    return {
+        id,
+        status: "active",
+        planPath: `${id}/plan.md`,
+        goalsPath: `${id}/goals.yaml`,
+        progressPath: `${id}/progress.md`,
+        diagrams: [parsed],
+        owns: [{ path: "module", kind: "module" }],
+        reads: [],
+        changedFiles: [],
+        changedRegions: [],
+        requiredVerification: new Map(),
+    }
 }
 
-test("explicit support bindings validate definitions without promoting their unrelated implementation into scope", async (t) => {
-    const source = evidenceTask([
-        { id: "subject", path: "subject.ts", role: "declaration", symbol: "changed" },
-        { id: "support", path: "good.ts", role: "receiver", symbol: "good", inspection: "support" },
-    ])
-    assert.deepEqual(source.evidenceProblems, [])
+test("a black-box node validates its endpoint without promoting its unrelated implementation into scope", async (t) => {
+    const source = task("TASK-A", null, null)
+    source.diagrams = [
+        parseFlowchart(
+            [
+                "flowchart LR",
+                "%% id: TASK-A",
+                "%% artifact: Source role=declaration path=subject.ts symbol=changed expect=present",
+                "%% artifact: Target role=receiver path=good.ts symbol=good expect=present",
+                "%% refined: Target",
+                "%%+ value: false",
+                "Source[Source]",
+                "Target[Target]",
+            ],
+            { file: source.planPath, firstLine: 1 },
+        ),
+    ]
+    assert.deepEqual(source.diagrams[0].problems, [])
     const root = fixture(t, {
         ...sources,
         "good.ts": 'import { legacy } from "./legacy"; export function good() { return legacy() }',
     })
     const found = dependencies(await run(root, [source]))
+    // The support endpoint still proves its symbol exists, but it emits no audit edge,
+    // so its unrelated import of legacy.ts never becomes an inspection subject.
+    assert.equal(found.filter((entry) => entry.file === "good.ts").length, 0)
     assert.deepEqual(
         found.map((entry) => entry.file),
         ["subject.ts"],
     )
     assert.match(found[0].message, /good\.ts/)
-    // A support mapping validates the endpoint, but supplies no import edge and does
-    // not promote good.ts's unrelated implementation into an inspection subject.
-    source.architectureEvidence.nodes.get("Source").artifacts[1].symbol = "missing"
-    assert.ok((await run(root, [source])).some((entry) => entry.rule === "diagram-symbol-unverifiable"))
 })
 
-test("Evidence module mappings allow internal imports but not neighbouring modules", async (t) => {
-    const source = evidenceTask([{ id: "module", path: "module", role: "declaration" }])
-    source.owns = [{ path: "module", kind: "module" }]
+test("a module artifact allows internal imports but not neighbouring modules", async (t) => {
+    const source = moduleTask()
     const internal = {
         "module/service.ts": 'import { helper } from "./helper"; export function run() { return helper() }',
         "module/helper.ts": "export function helper() { return 1 }",
@@ -234,10 +245,8 @@ test("Evidence module mappings allow internal imports but not neighbouring modul
     assert.match(found[0].message, /module-other\/legacy\.ts/)
 })
 
-test("module bindings inspect production sources and detect a dependency absent from the graph", async (t) => {
-    const source = evidenceTask([{ id: "module", path: "module", role: "declaration" }])
-    source.owns = [{ path: "module", kind: "module" }]
-    source.reads = []
+test("a module artifact inspects production sources and detects a dependency absent from the graph", async (t) => {
+    const source = moduleTask()
     const root = fixture(t, {
         "module/service.ts": 'import { legacy } from "../legacy"; export function run() { return legacy() }',
         "module/__tests__/service.test.ts": 'import { unrelated } from "../../unrelated"; unrelated()',
@@ -287,9 +296,4 @@ test("a direct-import witness bound to a function cannot borrow a sibling functi
     assert.equal(prove("changed").status, "contradicted")
     assert.equal(prove(null).status, "proven") // A module-level structural import is still a different, valid claim.
     assert.equal(prove("missing").status, "unverifiable")
-})
-
-test("unknown inspection modes cannot silently remove a module from verification", () => {
-    const source = evidenceTask([{ id: "module", path: "module", role: "declaration", inspection: "skip" }])
-    assert.ok(source.evidenceProblems.some((entry) => entry.rule === "artifact-inspection-unknown"))
 })

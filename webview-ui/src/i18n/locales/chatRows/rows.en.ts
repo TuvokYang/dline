@@ -94,6 +94,7 @@ export const rowsEn = {
     "chatRows.usageLimit.nextCheck": ({ duration }: { duration: string }) => `Next check in ${duration}`,
     "chatRows.usageLimit.checking": "Checking whether the limit was lifted...",
     "chatRows.usageLimit.stopped": "Still limited after the reset; automatic checks stopped",
+    "chatRows.usageLimit.recovered": "The limit was lifted and the request continued",
     "chatRows.usageLimit.checks": ({ count }: { count: number }) => `Rechecked ${count} ${count === 1 ? "time" : "times"}`,
     "chatRows.requestStart.reading": ({ path }: { path: string }) => `Reading ${path}...`,
     "chatRows.requestStart.exploring": ({ path }: { path: string }) => `Exploring ${path}/...`,

@@ -35,9 +35,8 @@ test("product package, CI and architecture tests do not depend on this Skill", (
     assert.equal(workflow.includes("architecture-verifier"), false)
     assert.equal(workflow.includes("verify-architecture-diagrams"), false)
 
-    const productScanner = fs.readFileSync(path.join(repoRoot, "src/core/task/__tests__/architecture/import-graph.ts"), "utf8")
-    assert.equal(productScanner.includes(".agents/skills"), false)
-    assert.equal(productScanner.includes("scripts/architecture"), false)
+    // The product no longer carries an architecture import-graph scanner; only the
+    // leftover-script absence is still a fact this Skill's independence can assert.
     assert.equal(fs.existsSync(path.join(repoRoot, "scripts/architecture/import-graph.mjs")), false)
 })
 

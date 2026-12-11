@@ -1,6 +1,6 @@
 ---
 name: coordinating-domain-tasks
-description: Guides the coordinator of independently running domain Tasks. Use for shared-worktree ownership, architecture decisions, progress reviews, drift correction and acceptance across domains.
+description: Guides coordination, review, acceptance, and final tests across independently running domain Tasks. Use when coordinating shared-worktree delivery whose production implementation belongs to the domains.
 ---
 
 # Coordinating domain Tasks
@@ -9,15 +9,11 @@ Own the user-facing outcome, the decisions delegated to you, and the route by wh
 
 ## Assign the three roles distinctly
 
-A workstream has three participant roles. Name each role's owner and its own release evidence; they are never the same gate.
+Name the owner and acceptance evidence for each role in use. Domain acceptance and final acceptance are separate decisions.
 
-- **Feature domain** owns production regions and proves its caller-visible outcome. Load `delivering-domain-tasks`.
-- **Wiring domain** owns one test-only region, proves that the assembled regions connect, and reports defects without fixing them.
-  Load `integrating-across-domains`. Assign it whenever per-domain suites pass but nothing exercises the assembly.
-- **Coordinator** owns assignments, acceptance and integration. It routes each reported defect to the region that owns it.
-
-A wiring domain never verifies its own repair, and a feature domain never declares the assembly connected. When the same person must hold both,
-make the two acceptances separate items with separate evidence.
+- **Feature domain** owns production implementation and fixes in its assigned regions. Load `delivering-domain-tasks`.
+- **Coordinator** assigns work, makes routine decisions within scope, reviews and accepts deliveries, and writes the final integrated acceptance tests in the agreed test-only region. Give product and UI fixes back to the owning domain; the coordinator does not implement them.
+- **Wiring domain**, if the approved task assigns one, owns only its declared test region. Load `integrating-across-domains`. It reports production defects to their owners and does not duplicate the coordinator's final tests.
 
 ### Work within Dline's Task and `[TURN-END]` model
 
@@ -36,19 +32,11 @@ Dline separates first-class peer Tasks (`spawn_task`), internal child subagents 
   changes, or Stage 5 cutover) or final completion after `bus may-finish --as coordinator` exits 0.
 - **`focus_chain` is not delivery**. A completed TODO checklist tracks local steps only; it never substitutes for `dismiss` and `bus may-finish`.
 
-## Start the wiring role after the contracts settle
+## Write final tests against the assembled path
 
-Feature domains and a wiring role must not be dispatched at the same moment. A wiring check asserts a contract its owner has already
-settled; dispatched early it waits on every unfinished producer, and its batches become repeated resubmissions that consume its own
-budget without advancing delivery.
+After the relevant domains deliver the real producer, consumer, and entry point, write the final integrated tests at the project's agreed acceptance stage. Use the existing product path and test harness. Run only the checks authorized for that stage; this skill does not require unit tests, an extra test role, or a separate harness.
 
-Open the wiring gate only when all three hold: every producer the check reads has published the exported contract the assembly uses,
-each producer's own suite passes, and the composition entry point exposes the read ports the wiring evidence needs. Before that the
-assignment is **not started**, not waiting: no live coordination file, no partial batch accepted, and not counted as outstanding work
-in progress reports.
-
-An acceptance check must be readable from a port that already exists. When a check needs a missing port, record it as a contract gap
-for the owning domain in the contract stage instead of letting the wiring role wait or build its own scaffolding.
+When evidence identifies a missing production connection required by the approved outcome, return that connection to its owner. Do not create a test-only implementation to stand in for it. If a separate wiring domain is already assigned, it starts when its actual dependencies are ready; its existence is not an extra acceptance gate.
 
 When you reject a wiring batch, classify it first and act only on that class: (a) wrong observable chosen, (b) the check derived its
 own value or read something other than a port, (c) a real producer defect. Return only (c) to the owning domain under an item ID.
@@ -65,19 +53,18 @@ evidence that the domain failed. If one class recurs, replace iterative resubmis
 ## Speak to the user yourself; route domains through the bus
 
 You are the only participant that talks to the user. A domain asks you with `bus ask`, and you answer with `bus answer` or
-escalate to the user yourself. A domain that called `ask_followup_question` or `qna_respond` has not asked anything: the item
-stays open, record it with `--kind violation`, and re-dispatch only after that domain acknowledges.
+escalate to the user yourself. If a domain uses `ask_followup_question` or `qna_respond` instead, record the lifecycle violation
+with `--kind violation`. Recover the question through the bus; assess any delivered evidence on its own merits.
 
-Three rules hold for every participant. Write them once here and enforce them from both ends.
+Apply these rules to domain communication and lifecycle.
 
 1. **No turn-end question from a domain.** Questions go through the bus, never to the user.
 2. **No turn-end exit from a domain without `dismiss`.** Only `bus may-finish` exiting 0 permits `attempt_completion`. `release` settles an
-   item or batch while keeping the domain alive for follow-up assignments; only `dismiss` ends the domain task. A domain that ended its turn
-   without a recorded `dismiss` delivered nothing you can accept; a summary, a silence, or a self-declared completion is not a delivery.
+   item or batch while keeping the domain alive for follow-up assignments; only `dismiss` ends the domain task. An early exit is a lifecycle issue, not a reason to discard actual delivery evidence already on the bus. A claim without evidence is not a delivery.
    **Only the coordinator authorizes `completed`.** A domain must not write `completed` or `archived` into its Task record, `progress.md`,
    `goals.yaml`, or `status.yml`, and must not claim the work is done, delivered, or complete. Read `release`, green suites, finished
-   checklists and domain summaries as evidence, then close the Task yourself once the acceptance and verification records agree. Treat a
-   domain that declared its own completion as an open item: record `--kind violation` and re-dispatch after acknowledgement.
+    checklists and domain summaries as evidence, then close the Task yourself once the acceptance and verification records agree.
+    Record an unauthorized completion claim with `--kind violation`; it neither closes the Task nor invalidates actual evidence.
 3. **Automatic compaction is never a reason to stop.** Context usage never justifies stopping, narrowing the approved scope,
    skipping verification, lowering acceptance, or declaring completion. Compaction hands off context; it is not a stop signal.
    After it, re-read the current step's records and the actual files, then continue. When the window runs high, shrink the read
@@ -85,7 +72,7 @@ Three rules hold for every participant. Write them once here and enforce them fr
    checklist as a finished objective. A domain reporting "context is high" owes you its next evidence run, not a release.
 4. **Every participant runs a resident listener, the coordinator included.** Start `bus-daemon.mjs --as <role>` through
    Dline background mode (`execute_command` with `background: true`, `timeout: 0`) and keep it alive for the whole assignment. `bus wait` is a
-   foreground block for one approval or one completion, not a substitute for a listener: without the daemon a peer's message sits
+    foreground block for the next relevant message, not a substitute for a listener: without the daemon a peer's message sits
    unread until the next poll, and `presence` reports that role as not listening. Prove it with `bus presence`; `stopped`, `stale`
    and `never started` all count as absent. A role leaves the listener down only after its task is dismissed.
 5. **Content travels through the bus and the bus owns the storage.** Every domain owns one single bidirectional channel file
@@ -169,22 +156,19 @@ Add a new section per round; never edit a section you already archived. Keep one
 2. Answer a question under its ID. If the answer requires another domain, post the producer action in its own file and link the consumer item by ID.
 3. Verify the producer's evidence and publish the usable contract to the consumer. Follow up until the consumer acknowledges it and demonstrates the actual connection.
 4. The domain submits a short evidence reference. Inspect the real caller and result. Return a failed item with the observed defect. The same domain fixes it and resubmits under the same ID.
-5. Record the disposition, item ID, revision and basis in decision history. Verify that the domain has saved its delivery facts in progress, then notify it in your section.
-6. Read the domain's acknowledgement of that disposition. Record its receipt in history before pruning your entry. The domain can then prune its reply. An outstanding receipt keeps the item open.
-7. Release the Task explicitly when the assignment meets its gate. Item acceptance and Task release each need their own evidence. A gate needs a
-   check that fails when the delivered obligation is absent; a green suite that cannot distinguish the missing obligation is not a gate. State
-   the remaining limitation in the release instead of implying the withheld stage was verified.
+5. When the approved evidence is sufficient, send the acceptance immediately and record its item, revision, and basis. A missing acknowledgement or progress sync is follow-up, not a reason to withhold acceptance or delay independent work.
+6. Track acknowledgement only for a handoff that needs the recipient to act or for archive cleanup. Keep acceptance, release, and dismissal distinct; state clearly which checks have not run.
 
-On resumption, reconcile the current revision, receipts and evidence with actual work. A partial history or progress update leaves the item live until the missing write succeeds.
+On resumption, reconcile open items with the current evidence and bus receipts. Repair missing records without repeating accepted review.
 Before publishing, check both limits. Replace detail with progress references and prune confirmed items. If open items alone fill the file, prioritize them with the domain before issuing more work.
 
 Keep the coordination file short and put evidence in the domain's progress file. When a progress file approaches a megabyte, have the domain continue in a numbered `-CONTINUE` file instead of appending to it; a failed save is a storage-limit symptom, not a claimed write, so require a read-back before recording the entry as published.
 
 ## Review incoming work
 
-Read the domain's receipt. Inspect the named source region, the caller that consumes it, and the smallest existing business scenario that exercises the claim. Attribute a reported run to its author: an evidence message must name a run id, and that run's log is the record you read.
+Read the receipt and inspect the changed region and real consumer against the approved acceptance criteria. Accept as soon as that stage has sufficient evidence. When it calls for source acceptance, do not wait for final tests. Return only concrete gaps that affect an agreed criterion; a hypothetical risk does not add a gate.
 
-Re-run the decisive check yourself under the same wrapper, so both sides hold reproducible runs and neither is a paraphrase:
+Attribute existing run evidence to its author and use the corresponding run log. Run another check only when it is authorized at this stage and needed to decide an outstanding acceptance claim. For an approved test run, use the bounded wrapper:
 
 ```bash
 node .agents/skills/coordinating-domain-tasks/scripts/bounded-run.mjs --bus <bus> \
@@ -202,7 +186,7 @@ Two mechanisms, two different jobs. Picking the wrong one loses either your turn
 | Need | Command | Cost / `execute_command` flags |
 |---|---|---|
 | Receive the next domain message | `$BUS wait --as coordinator --reason "await domain replies"` | Foreground with `background: false`, `synchronous: true`, `timeout: 0`. Each domain has its own cursor. |
-| Reviewing, re-running checks, or preparing the next assignment while domains work | `bus-daemon.mjs --bus <bus> --as coordinator` | Background (`background: true`, `timeout: 0`); appends to a file; the turn stays free. |
+| Stay reachable while reviewing, assigning, or writing final tests | `bus-daemon.mjs --bus <bus> --as coordinator` | Background (`background: true`, `timeout: 0`); appends to a file; the turn stays free. |
 
 ```bash
 $BUS wait --as coordinator --reason "await domain replies"
@@ -215,7 +199,7 @@ tells a peer nothing it can act on, while `needs P03's verdict on P03-18` tells 
 
 Answer `question` with `answer`, `request-authorization` with `allow-work` or `deny-work`, and `request-review` with `accept-review` or `request-changes`. Include the original item, revision, request sequence (`--reply-to`) and an actionable reply body. These decisions apply within the user's existing authorization. Escalate scope changes through the user interaction. Send the decision through a foreground or background command and check the committed sequence number.
 
-Between waits you usually have real work: reviewing a receipt, re-running a decisive check, preparing the next assignment. Do not burn that time in `wait`. Start the daemon once and read the stream between steps:
+Handle ready receipts and unblock assignments first. When no coordination, review, acceptance, or final-test work is ready, use foreground `bus wait` for the next relevant domain message. Resume on delivery, question, or a blocker you can act on. Waiting is the correct action; do not fill it with speculative review or duplicate checks. Start the listener once to stay reachable during both work and waits:
 
 ```bash
 DAEMON=".agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs"
@@ -311,4 +295,4 @@ archive, and `--all` replays that archive after the current messages.
 
 Separate an observation from a decision and an assignment. Mark a finding that needs verification as such.
 
-Accept a domain when its original caller and required failure or recovery path have adequate evidence. Distinguish a published answer, acknowledgement, domain acceptance and integrated acceptance. Keep the agreed execution discipline active until explicit release.
+Accept each domain against its agreed scope as soon as the evidence suffices for that stage. After the required deliveries are ready, the coordinator writes and verifies the agreed final tests. Product defects discovered there return to the owning domain. With no ready work, wait for the next domain message.

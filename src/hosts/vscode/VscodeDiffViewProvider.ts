@@ -9,6 +9,14 @@ import { arePathsEqual } from "@/utils/path"
 
 export const DIFF_VIEW_URI_SCHEME = ExtensionRegistryInfo.diffUriScheme
 
+/** Share snapshot document identity between multi-file diff panes and their comment threads. */
+export function createDiffDocumentUri(filePath: string, content: string): vscode.Uri {
+    return vscode.Uri.file(filePath).with({
+        scheme: DIFF_VIEW_URI_SCHEME,
+        query: Buffer.from(content).toString("base64"),
+    })
+}
+
 export class VscodeDiffViewProvider extends DiffViewProvider {
     private activeDiffEditor?: vscode.TextEditor
 

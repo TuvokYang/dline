@@ -22,7 +22,7 @@ git branch -vv
 ```
 
 - For a development pre-release (odd minor `dev-vX.Y.Z`): work on `dev` or an independent branch such as `chore/pre-release-X.Y.Z` (mandatory when submitted through a PR to `dev`); stop on `main`.
-- For a production release or production patch (even minor `vX.Y.Z`): stop here on `dev` and load `release` instead. `release` squashes verified `dev` onto `main` first, then applies steps 2–4 below on `main` before committing `release: X.Y.Z`.
+- For a production release or production patch (even minor `vX.Y.Z`): stop here on `dev` and load `release` instead. `release` squashes verified `dev` onto `main` first, then applies steps 2–4 below on `main` before committing `release: dev <short-dev-sha>`.
 
 Do not include unrelated or unknown working-tree changes.
 

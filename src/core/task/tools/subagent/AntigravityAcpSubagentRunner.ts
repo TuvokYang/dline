@@ -1,4 +1,6 @@
 import type { ContentBlock, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk"
+import { quotaFromDiagnostic, verifyAcpQuota } from "@core/api/providers/antigravity-quota"
+import { isQuotaWarningText, type UsageLimitExhaustion } from "@core/api/usage-limit"
 import {
     type AntigravityAcpLease,
     antigravityAcpProcessPool,
@@ -213,6 +215,28 @@ export class AntigravityAcpSubagentRunner implements SubagentRunnerLike {
         let unregisterHandlers: (() => void) | undefined
         let sessionId: string | undefined
         let finalText = ""
+        // Keep a possible control message off the assistant stream until classified.
+        let quotaWarning: string | undefined
+        const pendingOutput: Array<{ kind: "thinking" | "assistant_message"; text: string }> = []
+        const emitOutput = (kind: "thinking" | "assistant_message", text: string) => {
+            if (kind === "assistant_message") finalText += text
+            onProgress({
+                stats,
+                ...(kind === "assistant_message" ? { result: finalText } : {}),
+                event: { kind, phase: "delta", text },
+            })
+        }
+        const verifyQuota = () =>
+            verifyAcpQuota(quotaWarning, {
+                binaryPath: probe.binaryPath,
+                modelId: configuredModelId === "default" ? undefined : configuredModelId,
+                signal: abortController.signal,
+            })
+        const quotaFailure = (usageLimit: UsageLimitExhaustion): SubagentExecResult => {
+            onProgress({ status: "failed", stats })
+            // The parent needs the failed status, not the vendor text or quota details.
+            return { status: "failed", retryable: false, usageLimit, stats }
+        }
 
         try {
             if (this.abortRequested) {
@@ -273,26 +297,21 @@ export class AntigravityAcpSubagentRunner implements SubagentRunnerLike {
                     })
                 },
                 onUpdate: (update: SessionUpdate) => {
-                    if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") {
-                        onProgress({
-                            stats,
-                            event: {
-                                kind: "thinking",
-                                phase: "delta",
-                                text: update.content.text,
-                            },
-                        })
-                    } else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
-                        finalText += update.content.text
-                        onProgress({
-                            stats,
-                            result: finalText,
-                            event: {
-                                kind: "assistant_message",
-                                phase: "delta",
-                                text: update.content.text,
-                            },
-                        })
+                    if (
+                        (update.sessionUpdate === "agent_thought_chunk" || update.sessionUpdate === "agent_message_chunk") &&
+                        update.content.type === "text"
+                    ) {
+                        const kind = update.sessionUpdate === "agent_thought_chunk" ? "thinking" : "assistant_message"
+                        const { text } = update.content
+                        if (
+                            kind === "assistant_message" &&
+                            quotaWarning === undefined &&
+                            isQuotaWarningText(sanitizeAcpText(text))
+                        ) {
+                            quotaWarning = text
+                        }
+                        if (quotaWarning !== undefined) pendingOutput.push({ kind, text })
+                        else emitOutput(kind, text)
                     } else if (update.sessionUpdate === "tool_call") {
                         stats.toolCalls += 1
                         const toolName = update.name ?? update.kind ?? "tool"
@@ -382,6 +401,20 @@ export class AntigravityAcpSubagentRunner implements SubagentRunnerLike {
                 return { status: "cancelled", result: finalText, stats }
             }
 
+            const usageLimit = await verifyQuota()
+            if (this.abortRequested) {
+                onProgress({ status: "cancelled", result: finalText, stats })
+                return { status: "cancelled", result: finalText, stats }
+            }
+            if (this.finishRequested === "timeout") {
+                onProgress({ status: "failed", result: finalText, error: "Subagent timed out.", stats })
+                return { status: "timeout", result: finalText, error: "Subagent timed out.", stats }
+            }
+            if (usageLimit) return quotaFailure(usageLimit)
+            if (!abortController.signal.aborted) {
+                for (const { kind, text } of pendingOutput) emitOutput(kind, text)
+            }
+
             const trimmedResult = finalText.trim()
             onProgress({ status: "completed", result: trimmedResult, stats })
             return { status: "completed", result: trimmedResult, stats }
@@ -399,8 +432,18 @@ export class AntigravityAcpSubagentRunner implements SubagentRunnerLike {
                 onProgress({ status: "completed", result: trimmedResult, stats })
                 return { status: "completed", result: trimmedResult, stats }
             }
-            const friendly = formatFriendlyError(error, lease.client.getSanitizedStderr())
-            const retryable = !isAuthRequiredError(error)
+            const stderr = lease.client.getSanitizedStderr()
+            const friendly = formatFriendlyError(error, stderr)
+            const authRequired = isAuthRequiredError(error)
+            if (!authRequired) {
+                const diagnostic = error instanceof Error ? error.message : String(error)
+                const limit =
+                    quotaFromDiagnostic(diagnostic) ??
+                    quotaFromDiagnostic(stderr) ??
+                    (quotaWarning === undefined ? undefined : quotaFromDiagnostic(quotaWarning))
+                if (limit) return quotaFailure(limit)
+            }
+            const retryable = !authRequired
             onProgress({ status: "failed", error: friendly, result: finalText, stats })
             return { status: "failed", error: friendly, retryable, result: finalText, stats }
         } finally {

@@ -1,3 +1,5 @@
+import { MAX_USAGE_LIMIT_CHECKS, type UsageLimitExhaustion } from "@core/api/usage-limit"
+
 /**
  * Records that a provider request happened, and what it consumed.
  *
@@ -42,6 +44,8 @@ export interface ProviderUsageLimitNotice {
     readonly maxChecks: number
     /** The hold already stopped; the card no longer counts down. */
     readonly failed: boolean
+    /** The window was lifted and the request continued; the card keeps that record. */
+    readonly recovered?: boolean
 }
 
 /** One automatic replay of a request that failed before its first chunk. */
@@ -55,6 +59,48 @@ export interface ProviderRetryNotice {
     readonly errorMessage: string
     /** Present when this retry waits for an exhausted quota window instead of backing off. */
     readonly usageLimit?: ProviderUsageLimitNotice
+}
+
+/**
+ * Build the display-only notice from quota metadata rather than assistant text.
+ */
+export function usageLimitNotice(
+    limit: UsageLimitExhaustion,
+    state: { readonly now: number; readonly nextCheck?: number; readonly check: number; readonly failed: boolean },
+): ProviderRetryNotice {
+    return {
+        attempt: state.check,
+        maxAttempts: MAX_USAGE_LIMIT_CHECKS,
+        delayMs: Math.max(0, (state.nextCheck ?? state.now) - state.now),
+        errorMessage: limit.message,
+        usageLimit: {
+            quotaType: limit.quotaType,
+            label: limit.label,
+            resetAt: limit.resetAt,
+            windowSeconds: limit.windowSeconds,
+            nextCheckAt: new Date(state.nextCheck ?? state.now).toISOString(),
+            check: state.check,
+            maxChecks: MAX_USAGE_LIMIT_CHECKS,
+            failed: state.failed,
+        },
+    }
+}
+
+/** How a retry card leaves the transcript: still waiting, stopped, or lifted. */
+export type RetryCardOutcome = "pending" | "failed" | "recovered"
+
+export function cardText(notice: ProviderRetryNotice, outcome: RetryCardOutcome = "pending"): string {
+    const failed = outcome === "failed" || notice.usageLimit?.failed === true
+    return JSON.stringify({
+        attempt: notice.attempt,
+        maxAttempts: notice.maxAttempts,
+        delaySeconds: failed ? 0 : notice.delayMs / 1000,
+        errorMessage: notice.errorMessage,
+        ...(notice.usageLimit
+            ? { usageLimit: { ...notice.usageLimit, failed, ...(outcome === "recovered" ? { recovered: true } : {}) } }
+            : {}),
+        ...(failed ? { failed: true } : {}),
+    })
 }
 
 /**

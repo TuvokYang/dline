@@ -11,8 +11,9 @@ const INFO: UsageLimitCardInfo = {
     resetAt: new Date(START + 4_286_000).toISOString(),
     nextCheckAt: new Date(START + 900_000).toISOString(),
     check: 1,
-    maxChecks: 21,
+    maxChecks: 20,
     failed: false,
+    recovered: false,
 }
 
 function renderCard(overrides: Partial<UsageLimitCardInfo> = {}, now = START) {
@@ -60,6 +61,13 @@ describe("parseUsageLimitPayload", () => {
         expect(stopped?.info.failed).toBe(true)
         expect(unknown?.info.failed).toBe(false)
     })
+
+    it("reads the settled state of a lifted window", () => {
+        const lifted = parseUsageLimitPayload(JSON.stringify({ usageLimit: { ...INFO, recovered: true } }))
+
+        expect(lifted?.info.recovered).toBe(true)
+        expect(lifted?.info.failed).toBe(false)
+    })
 })
 
 describe("UsageLimitCardView", () => {
@@ -85,11 +93,18 @@ describe("UsageLimitCardView", () => {
     })
 
     it("shows a stopped card with its final recheck count", () => {
-        renderCard({ failed: true, check: 21, maxChecks: 21 })
+        renderCard({ failed: true, check: 20, maxChecks: 20 })
 
         expect(screen.getByTestId("usage-limit-status").textContent).toBe(
             "Still limited after the reset; automatic checks stopped",
         )
-        expect(screen.getByTestId("usage-limit-checks").textContent).toBe("Rechecked 21 times")
+        expect(screen.getByTestId("usage-limit-checks").textContent).toBe("Rechecked 20 times")
+    })
+
+    it("keeps a lifted window as the turn's record instead of counting down again", () => {
+        renderCard({ recovered: true })
+
+        expect(screen.getByTestId("usage-limit-status").textContent).toBe("The limit was lifted and the request continued")
+        expect(screen.getByTestId("usage-limit-checks").textContent).toBe("Rechecked 1 time")
     })
 })

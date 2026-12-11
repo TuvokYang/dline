@@ -47,15 +47,20 @@ async function setTerminalLimit(surface: MultiInstanceSurface, value: string): P
             input.__e2eChangeValues?.push((input as unknown as HTMLInputElement).value)
         })
     })
-    const { min, step } = await slider.evaluate((element) => {
-        const input = element as HTMLInputElement
-        return { min: Number(input.min), step: Number(input.step) }
-    })
-    const steps = (Number(value) - min) / step
-    if (!Number.isSafeInteger(steps) || steps < 0) throw new Error(`Invalid terminal output limit test value: ${value}`)
     await slider.focus()
-    await slider.press("Home")
-    for (let index = 0; index < steps; index++) await slider.press("ArrowRight")
+    await expect(slider).toBeFocused()
+    const { current, min, max, step } = await slider.evaluate((element) => {
+        const input = element as HTMLInputElement
+        return { current: input.valueAsNumber, min: Number(input.min), max: Number(input.max), step: Number(input.step) }
+    })
+    const target = Number(value)
+    // Start from the live setting; a Home reset saves an unrelated intermediate value.
+    const steps = (target - current) / step
+    if (!Number.isSafeInteger(steps) || steps === 0 || target < min || target > max) {
+        throw new Error(`Cannot change terminal output limit from ${current} to ${value}`)
+    }
+    const arrow = steps > 0 ? "ArrowRight" : "ArrowLeft"
+    for (let index = 0; index < Math.abs(steps); index++) await slider.press(arrow)
     await expect(slider).toHaveValue(value)
     await expect
         .poll(() =>

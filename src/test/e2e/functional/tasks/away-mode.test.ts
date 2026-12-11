@@ -2,6 +2,7 @@ import { access, readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { expect, type Frame, type Page } from "@playwright/test"
 import { InstanceDatabase, openInstanceStorage } from "@/core/storage/instance"
 import { openTaskJournalStores } from "@/core/task/stores"
@@ -105,12 +106,15 @@ e2e(
             const input = sidebar.getByTestId("chat-input")
             await input.fill("/away E2E_AWAY_TASK")
             await sidebar.getByTestId("send-button").click()
+            await expect
+                .poll(() => server.getMockConsumptions("openai-compatible-chat")[1]?.toolName, {
+                    message: "The automatic answer starts the command's Provider round",
+                })
+                .toBe("execute_command")
             // This marker is written by the real running command; no Approve click
             // precedes it even though requires_approval was true.
             await expect
-                .poll(async () => readFile(path.join(workspaceDir, "away-running.txt"), "utf8").catch(() => ""), {
-                    timeout: 60_000,
-                })
+                .poll(async () => readFile(path.join(workspaceDir, "away-running.txt"), "utf8").catch(() => ""))
                 .toBe("started")
             const stop = sidebar.locator('vscode-button[aria-label="Stop Away Mode"]')
             await expect(stop).toBeVisible()
@@ -120,7 +124,7 @@ e2e(
             await expectComposerText(input, "E2E_AWAY_UNSENT_DRAFT")
             expect(server.openAiRequestCount).toBe(2)
             await writeFile(path.join(workspaceDir, "away-release.txt"), "release")
-            await expect(sidebar.getByText("E2E_AWAY_NORMAL_QUESTION", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_AWAY_NORMAL_QUESTION", { exact: false }).last()).toBeVisible()
             expect(server.openAiRequestCount).toBe(3)
             const taskId = await singleTaskId(dlineDocsDir)
             const evidence = await roundEvidence(dlineDocsDir, taskId)
@@ -134,11 +138,11 @@ e2e(
             expect(requests[1].requestToolResults.map((r) => r.callId)).toEqual(["away-question"])
             await input.fill("E2E_AWAY_NORMAL_REPLY")
             await input.press("Enter")
-            await expect(sidebar.getByText("E2E_AWAY_NORMAL_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_AWAY_NORMAL_DONE", { exact: false }).last()).toBeVisible()
             expect(server.openAiRequestCount).toBe(4)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await quitElectronHost(app)
         }
     },
 )
@@ -192,15 +196,13 @@ e2e(
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()
             await sidebar.getByTestId("chat-input").fill("E2E_AUTO_AWAY_APPROVAL_TASK")
             await sidebar.getByTestId("send-button").click()
-            await expect(sidebar.getByRole("timer")).toContainText(/Automatic Away Mode: 0:0[1-5]\b/, { timeout: 30_000 })
+            await expect(sidebar.getByRole("timer")).toContainText(/Automatic Away Mode: 0:0[1-5]\b/)
             await expect(sidebar.locator('vscode-button[aria-label="Stop Away Mode"]')).toHaveCount(0)
-            await expect.poll(() => server.openAiRequestCount, { timeout: 20_000 }).toBe(2)
+            await expect.poll(() => server.openAiRequestCount).toBe(2)
             await expect(sidebar.locator('vscode-button[aria-label="Stop Away Mode"]')).toBeVisible()
-            await expect(sidebar.getByRole("timer")).toContainText(/External command approval timeout: 0:0[1-5]\b/, {
-                timeout: 20_000,
-            })
-            await expect.poll(() => server.openAiRequestCount, { timeout: 20_000 }).toBe(3)
-            await expect(sidebar.getByText("E2E_AWAY_DEADLINES_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByRole("timer")).toContainText(/External command approval timeout: 0:0[1-5]\b/)
+            await expect.poll(() => server.openAiRequestCount).toBe(3)
+            await expect(sidebar.getByText("E2E_AWAY_DEADLINES_DONE", { exact: false }).last()).toBeVisible()
             await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
             const requests = server.getMockConsumptions("openai-compatible-chat")
             expect(requests).toHaveLength(3)
@@ -213,7 +215,7 @@ e2e(
             expect(evidence.rounds.at(-1)?.draft.materialPlan?.activeAway?.source).toBe("ask_timeout")
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await quitElectronHost(app)
         }
     },
 )
@@ -251,7 +253,7 @@ e2e(
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()
             await sidebar.getByTestId("chat-input").fill("/away E2E_AWAY_REVOKE_TASK")
             await sidebar.getByTestId("send-button").click()
-            await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(2)
+            await expect.poll(() => server.openAiRequestCount).toBe(2)
             await openSettings(page, sidebar)
             await sidebar.getByRole("switch", { name: "Enable Away Mode", exact: true }).click()
             await expect(sidebar.getByRole("switch", { name: "Automatic Away Mode", exact: true })).toBeDisabled()
@@ -262,13 +264,13 @@ e2e(
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()
             await expect(sidebar.locator('vscode-button[aria-label="Stop Away Mode"]')).toHaveCount(0)
             server.releaseResponseGate("away-revoked-response")
-            await expect(sidebar.getByText("E2E_AWAY_REVOKED_WAIT", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_AWAY_REVOKED_WAIT", { exact: false }).last()).toBeVisible()
             const waiting = server.getMockConsumptions("openai-compatible-chat")
             expect(waiting).toHaveLength(2)
             expect(waiting[1].abortedAtMs).toBeUndefined()
             await sidebar.getByTestId("chat-input").fill("E2E_AWAY_REVOKED_REPLY")
             await sidebar.getByTestId("chat-input").press("Enter")
-            await expect(sidebar.getByText("E2E_AWAY_REVOKED_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_AWAY_REVOKED_DONE", { exact: false }).last()).toBeVisible()
             const evidence = await roundEvidence(dlineDocsDir, await singleTaskId(dlineDocsDir))
             expect(evidence.rounds.at(-1)?.draft.materialPlan).toMatchObject({ notices: [{ reason: "configuration_revoked" }] })
             expect(evidence.rounds.at(-1)?.draft.materialPlan?.activeAway).toBeUndefined()
@@ -278,7 +280,7 @@ e2e(
             expectIndependentExit(requests[2].requestBody, evidence.notices[0])
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await quitElectronHost(app)
         }
     },
 )

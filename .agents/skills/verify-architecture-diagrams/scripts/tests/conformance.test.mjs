@@ -16,7 +16,6 @@ import {
     proveEvidenceEdge,
 } from "../lib/checks-code-conformance.mjs"
 import { checkDependsOnReachability } from "../lib/checks-depends.mjs"
-import { parseArchitectureEvidence, validateEvidenceAgainstDiagram } from "../lib/evidence-model.mjs"
 import { parseFlowchart } from "../lib/mermaid-parse.mjs"
 
 function diagram(source, file = "plan.md") {
@@ -24,31 +23,6 @@ function diagram(source, file = "plan.md") {
     assert.deepEqual(parsed.problems, [])
     return parsed.diagram
 }
-
-test("an evidence subset cannot hide an unmapped node, dependency or result flow", () => {
-    const graph = diagram(`flowchart LR
-%% id: Coverage
-A[A] -->|submits| B[B]
-B -.->|committed fact| C[C]`)
-    const mapped = {
-        schemaVersion: 2,
-        diagramId: "Coverage",
-        file: "plan.md",
-        nodes: new Map([
-            ["A", { artifacts: [{ path: "a.ts" }] }],
-            ["B", { artifacts: [{ path: "b.ts" }] }],
-        ]),
-        artifactById: new Map(),
-        edges: [{ id: "send", from: "A", to: "B", style: "solid", label: "submits" }],
-    }
-    const missing = validateEvidenceAgainstDiagram(mapped, graph)
-    assert.deepEqual(missing.map((entry) => entry.rule).sort(), ["evidence-edge-unmapped", "evidence-node-unmapped"])
-    mapped.nodes.set("C", { artifacts: [{ path: "c.ts" }] })
-    mapped.edges.push({ id: "result", from: "B", to: "C", style: "dotted", label: "committed fact" })
-    assert.deepEqual(validateEvidenceAgainstDiagram(mapped, graph), [])
-    mapped.edges[1].style = "solid"
-    assert.ok(validateEvidenceAgainstDiagram(mapped, graph).some((entry) => entry.rule === "evidence-edge-unmapped"))
-})
 
 function importEdge(importer, target, { typeOnly = false } = {}) {
     return {
@@ -119,6 +93,8 @@ test("collects repeatable artifact annotations and keeps invalid node, role and 
             "    %% artifact: Missing role=reader path=src/missing.ts expect=present",
             "    %% artifact: Service role=owner path=src/service.ts expect=present",
             "    %% artifact: Service role=reader path=src/service.ts expect=sometimes",
+            "    %% refined: Service",
+            "    %%+ value: true",
             "    Service[Service] -->|hands| Ready[Ready]",
         ],
         { file: "plan.md", firstLine: 1 },
@@ -130,210 +106,6 @@ test("collects repeatable artifact annotations and keeps invalid node, role and 
         "artifact-node-unknown",
         "artifact-role-unknown",
     ])
-})
-
-test("parses schema-v2 Architecture Evidence with stable artifact and endpoint identity", () => {
-    const markdown = `# TASK Plan
-
-## Architecture Evidence
-
-\`\`\`yaml
-architecture_evidence:
-  schema_version: 2
-  diagram_id: TASK-evidence
-  nodes:
-    Source:
-      artifacts:
-        - {id: source-emitter, role: emitter, path: src/source.ts, symbol: emit, expectation: present}
-        - {id: source-declaration, role: declaration, path: src/source.ts, symbol: Source, expectation: present}
-    Target:
-      artifacts:
-        - {id: target-receiver, role: receiver, path: src/target.ts, symbol: receive, expectation: present}
-  edges:
-    - id: TASK-evidence/Source/hands/Target
-      from: Source
-      to: Target
-      style: solid
-      label: hands
-      kind: direct_import
-      emit: {node: Source, artifact: source-emitter}
-      receive: {node: Target, artifact: target-receiver}
-      proof: [VER-EDGE]
-\`\`\`
-`
-    const parsed = parseArchitectureEvidence(markdown, "plan.md")
-    assert.deepEqual(parsed.problems, [])
-    assert.equal(parsed.evidence.schemaVersion, 2)
-    assert.equal(parsed.evidence.artifactById.get("source-emitter").node, "Source")
-    assert.equal(parsed.evidence.edges[0].emit.path, "src/source.ts")
-    assert.equal(parsed.evidence.edges[0].receive.role, "receiver")
-
-    const targetDiagram = diagram(`
-flowchart LR
-    %% id: TASK-evidence
-    Source[Source] -->|hands| Target[Target]
-`)
-    assert.deepEqual(validateEvidenceAgainstDiagram(parsed.evidence, targetDiagram), [])
-
-    parsed.evidence.edges[0].label = "writes"
-    assert.deepEqual(
-        validateEvidenceAgainstDiagram(parsed.evidence, targetDiagram).map((finding) => finding.rule),
-        ["evidence-edge-unmapped", "evidence-edge-mismatch"],
-    )
-
-    const legacy = parseArchitectureEvidence(
-        "## Architecture Evidence\n\n```yaml\narchitecture_evidence: {schema_version: 1, diagram_id: legacy}\n```\n",
-        "legacy.md",
-    )
-    assert.deepEqual(
-        legacy.problems.map((entry) => entry.rule),
-        ["architecture-evidence-legacy-schema"],
-    )
-
-    const duplicate = parseArchitectureEvidence(
-        `${markdown}\n## Architecture Evidence\n\n\`\`\`yaml\narchitecture_evidence: {schema_version: 2}\n\`\`\`\n`,
-        "plan.md",
-    )
-    assert.deepEqual(
-        duplicate.problems.map((entry) => entry.rule),
-        ["architecture-evidence-duplicate"],
-    )
-})
-
-test("rejects endpoint identities that drift from artifact nodes and roles", () => {
-    const parsed = parseArchitectureEvidence(
-        `## Architecture Evidence
-
-\`\`\`yaml
-architecture_evidence:
-  schema_version: 2
-  diagram_id: TASK-invalid
-  nodes:
-    Source:
-      artifacts:
-        - {id: source-emitter, role: emitter, path: src/source.ts, expectation: present}
-    Target:
-      artifacts:
-        - {id: source-emitter, role: receiver, path: src/duplicate.ts, expectation: present}
-        - {id: target-declaration, role: declaration, path: src/target.ts, expectation: present}
-  edges:
-    - id: invalid-edge
-      from: Source
-      to: Target
-      style: solid
-      label: hands
-      kind: direct_import
-      emit: {node: Target, artifact: source-emitter}
-      receive: {node: Target, artifact: target-declaration, path: src/other.ts}
-      assembly: {node: Target, artifact: missing-assembly}
-      proof: [VER-EDGE]
-    - id: reused-edge
-      from: Source
-      to: Target
-      style: solid
-      label: hands
-      kind: direct_import
-      emit: {node: Source, artifact: source-emitter}
-      receive: {node: Source, artifact: source-emitter}
-      proof: [VER-EDGE]
-\`\`\`
-`,
-        "invalid.md",
-    )
-    const rules = new Set(parsed.problems.map((entry) => entry.rule))
-    assert.equal(rules.has("artifact-id-duplicate"), true)
-    assert.equal(rules.has("evidence-endpoint-artifact-unknown"), true)
-    assert.equal(rules.has("evidence-endpoint-artifact-node-mismatch"), true)
-    assert.equal(rules.has("evidence-edge-emit-node-mismatch"), true)
-    assert.equal(rules.has("evidence-edge-receive-node-mismatch"), true)
-    assert.equal(rules.has("evidence-endpoint-role-mismatch"), true)
-    assert.equal(rules.has("evidence-endpoint-inline-location"), true)
-    assert.equal(rules.has("evidence-edge-endpoint-artifact-reused"), true)
-    assert.equal(rules.has("evidence-edge-endpoint-location-reused"), true)
-})
-
-test("legacy evidence cannot establish completed conformance", async () => {
-    const legacy = parseArchitectureEvidence(
-        "## Architecture Evidence\n\n```yaml\narchitecture_evidence: {schema_version: 1, diagram_id: legacy}\n```\n",
-        "legacy.md",
-    )
-    const task = {
-        id: "TASK-LEGACY",
-        status: "completed",
-        owns: [],
-        reads: [],
-        diagrams: [],
-        architectureEvidence: legacy.evidence,
-        evidenceProblems: legacy.problems,
-        requiredVerification: new Map(),
-        verification: [],
-        planPath: "legacy.md",
-        goalsPath: "goals.yaml",
-    }
-    const findings = await checkCodeConformance({
-        spec: { diagrams: [] },
-        tasks: new Map([[task.id, task]]),
-        repoRoot: process.cwd(),
-        codeSnapshot: { imports: [], protoServices: [], diagnostics: [], generated: [] },
-    })
-    assert.equal(
-        findings.some(
-            (entry) =>
-                entry.rule === "architecture-evidence-legacy-schema" &&
-                entry.severity === "blocking" &&
-                entry.attribution === "record",
-        ),
-        true,
-    )
-})
-
-test("artifact ids are unique across the current Workstream", async () => {
-    const artifact = (node, artifactPath) => ({
-        id: "shared-artifact",
-        node,
-        role: "declaration",
-        path: artifactPath,
-        symbol: null,
-        expectation: "present",
-        canonicalSource: null,
-        provenance: null,
-    })
-    const makeTask = (id, node, artifactPath) => {
-        const record = artifact(node, artifactPath)
-        return {
-            id,
-            status: "completed",
-            owns: [],
-            reads: [],
-            diagrams: [],
-            architectureEvidence: {
-                schemaVersion: 2,
-                diagramId: `${id}-diagram`,
-                nodes: new Map([[node, { artifacts: [record] }]]),
-                artifactById: new Map([[record.id, record]]),
-                edges: [],
-                file: `${id}.md`,
-            },
-            evidenceProblems: [],
-            requiredVerification: new Map(),
-            verification: [],
-            planPath: `${id}.md`,
-            goalsPath: `${id}.yaml`,
-        }
-    }
-    const findings = await checkCodeConformance({
-        spec: { diagrams: [] },
-        tasks: new Map([
-            ["TASK-A", makeTask("TASK-A", "A", "src/a.ts")],
-            ["TASK-B", makeTask("TASK-B", "B", "src/b.ts")],
-        ]),
-        repoRoot: process.cwd(),
-        codeSnapshot: { imports: [], protoServices: [], diagnostics: [], generated: [] },
-    })
-    assert.equal(
-        findings.some((entry) => entry.rule === "evidence-artifact-id-duplicate" && entry.severity === "blocking"),
-        true,
-    )
 })
 
 test("detects an arbitrary-length SCC formed only after three task diagrams are merged", () => {
@@ -436,40 +208,34 @@ test("classifies present, absent and generated expectations by task completion s
     const taskDiagram = diagram(`
 flowchart LR
     %% id: TASK-expectation
-    Artifact[Artifact]
+    %% artifact: Missing
+    %%+ role: declaration
+    %%+ path: src/missing.ts
+    %% refined: Missing
+    %%+ value: true
+    %% artifact: Deleted
+    %%+ role: declaration
+    %%+ path: src/deleted.ts
+    %%+ expect: absent
+    %% refined: Deleted
+    %%+ value: true
+    %% artifact: Generated
+    %%+ role: generated
+    %%+ path: src/generated.ts
+    %%+ expect: generated
+    %%+ source: proto/demo.proto
+    %%+ provenance: generator
+    %% refined: Generated
+    %%+ value: true
+    Missing[Missing] -.->|a| Deleted[Deleted]
+    Deleted -.->|b| Generated[Generated]
 `)
-    const evidence = {
-        schemaVersion: 1,
-        diagramId: "TASK-expectation",
-        file: "plan.md",
-        nodes: new Map([
-            [
-                "Artifact",
-                {
-                    artifacts: [
-                        { role: "declaration", path: "src/missing.ts", symbol: null, expectation: "present" },
-                        { role: "declaration", path: "src/deleted.ts", symbol: null, expectation: "absent" },
-                        {
-                            role: "generated",
-                            path: "src/generated.ts",
-                            symbol: null,
-                            expectation: "generated",
-                            canonicalSource: "proto/demo.proto",
-                            provenance: "generator",
-                        },
-                    ],
-                },
-            ],
-        ]),
-        edges: [],
-    }
     const makeTask = (status) => ({
         id: "TASK-X",
         status,
         owns: [],
         reads: [],
         diagrams: [{ problems: [], diagram: taskDiagram }],
-        architectureEvidence: evidence,
         evidenceProblems: [],
         requiredVerification: new Map(),
         verification: [],
@@ -508,82 +274,6 @@ flowchart LR
     )
 })
 
-test("blocks completed runtime reversal and SCC while leaving type-only relations nonblocking", async (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dline-conformance-runtime-"))
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }))
-    fs.mkdirSync(path.join(root, "src"), { recursive: true })
-    for (const file of ["a.ts", "b.ts", "c.ts"]) fs.writeFileSync(path.join(root, "src", file), "export {}\n")
-
-    const taskDiagram = diagram(`
-flowchart LR
-    %% id: TASK-runtime
-    A[A] -->|hands| B[B]
-`)
-    const evidence = {
-        schemaVersion: 1,
-        diagramId: "TASK-runtime",
-        file: "plan.md",
-        nodes: new Map(),
-        edges: [
-            {
-                id: "runtime/A/hands/B",
-                from: "A",
-                to: "B",
-                style: "solid",
-                label: "hands",
-                kind: "direct_import",
-                emit: { path: "src/a.ts", symbol: null },
-                receive: { path: "src/b.ts", symbol: null },
-                contract: null,
-                assembly: null,
-                rpc: null,
-                proof: ["VER-RUNTIME"],
-            },
-        ],
-    }
-    const task = {
-        id: "TASK-RUNTIME",
-        status: "completed",
-        owns: [
-            { path: "src/a.ts", kind: "module", selector: null },
-            { path: "src/b.ts", kind: "module", selector: null },
-            { path: "src/c.ts", kind: "module", selector: null },
-        ],
-        reads: [],
-        diagrams: [{ problems: [], diagram: taskDiagram }],
-        architectureEvidence: evidence,
-        evidenceProblems: [],
-        requiredVerification: new Map([["VER-RUNTIME", { requiredResult: "passed", claim: "runtime direction" }]]),
-        verification: [{ check: "VER-RUNTIME", result: "passed", conclusion: "fixture" }],
-        planPath: "plan.md",
-        goalsPath: "goals.yaml",
-    }
-    const codeSnapshot = {
-        imports: [
-            importEdge("src/b.ts", "src/a.ts"),
-            importEdge("src/a.ts", "src/c.ts"),
-            importEdge("src/c.ts", "src/b.ts"),
-            importEdge("src/a.ts", "src/b.ts", { typeOnly: true }),
-        ],
-        protoServices: [],
-        diagnostics: [],
-        generated: [],
-    }
-    const findings = await checkCodeConformance({
-        spec: { diagrams: [] },
-        tasks: new Map([[task.id, task]]),
-        repoRoot: root,
-        codeSnapshot,
-    })
-    assert.equal(
-        findings.some((finding) => finding.rule === "runtime-edge-direction-contradiction" && finding.severity === "blocking"),
-        true,
-    )
-    const runtimeScc = findings.filter((finding) => finding.rule === "runtime-scc")
-    assert.equal(runtimeScc.length, 1)
-    assert.equal(runtimeScc[0].severity, "blocking")
-})
-
 test("uses the Skill-local Tree-sitter closure without a target tsconfig", async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "dline-conformance-tree-sitter-"))
     t.after(() => fs.rmSync(root, { recursive: true, force: true }))
@@ -602,8 +292,6 @@ test("uses the Skill-local Tree-sitter closure without a target tsconfig", async
         owns: ["a.ts", "b.ts", "c.ts", "types.ts"].map((file) => ({ path: `src/${file}`, kind: "module", selector: null })),
         reads: [],
         diagrams: [],
-        architectureEvidence: null,
-        evidenceProblems: [],
         requiredVerification: new Map(),
         verification: [],
         planPath: "plan.md",
@@ -828,86 +516,6 @@ test("proves only observable wiring and marks semantic adapters unverifiable", (
         presentArtifacts,
     })
     assert.equal(missing.status, "contradicted")
-})
-
-test("reports semantic edge prerequisites as unverifiable instead of proven", async (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dline-conformance-semantic-"))
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }))
-    fs.mkdirSync(path.join(root, "src"), { recursive: true })
-    for (const file of ["emitter.ts", "receiver.ts", "event.ts"]) {
-        fs.writeFileSync(path.join(root, "src", file), "export {}\n")
-    }
-    const taskDiagram = diagram(`
-flowchart LR
-    %% id: TASK-semantic
-    E[Emitter] -->|publishes| R[Receiver]
-`)
-    const artifacts = [
-        { id: "emitter", node: "E", role: "emitter", path: "src/emitter.ts", symbol: null, expectation: "present" },
-        { id: "receiver", node: "R", role: "receiver", path: "src/receiver.ts", symbol: null, expectation: "present" },
-        { id: "event", node: "E", role: "declaration", path: "src/event.ts", symbol: null, expectation: "present" },
-    ]
-    const evidence = {
-        schemaVersion: 2,
-        diagramId: "TASK-semantic",
-        file: "plan.md",
-        nodes: new Map([
-            ["E", { artifacts: [artifacts[0], artifacts[2]] }],
-            ["R", { artifacts: [artifacts[1]] }],
-        ]),
-        artifactById: new Map(artifacts.map((artifact) => [artifact.id, artifact])),
-        edges: [
-            {
-                id: "TASK-semantic/E/publishes/R",
-                from: "E",
-                to: "R",
-                style: "solid",
-                label: "publishes",
-                kind: "event",
-                emit: { ...artifacts[0], artifactId: "emitter" },
-                receive: { ...artifacts[1], artifactId: "receiver" },
-                contract: { ...artifacts[2], artifactId: "event" },
-                assembly: null,
-                rpc: null,
-                proof: ["VER-EVENT"],
-            },
-        ],
-    }
-    const task = {
-        id: "TASK-SEMANTIC",
-        status: "completed",
-        owns: [],
-        reads: [],
-        diagrams: [{ problems: [], diagram: taskDiagram }],
-        architectureEvidence: evidence,
-        evidenceProblems: [],
-        requiredVerification: new Map([["VER-EVENT", { requiredResult: "passed", claim: "event delivery" }]]),
-        verification: [{ check: "VER-EVENT", result: "passed", conclusion: "fixture" }],
-        planPath: "plan.md",
-        goalsPath: "goals.yaml",
-    }
-    const findings = await checkCodeConformance({
-        spec: { diagrams: [] },
-        tasks: new Map([[task.id, task]]),
-        repoRoot: root,
-        codeSnapshot: {
-            imports: [
-                importEdge("src/emitter.ts", "src/event.ts", { typeOnly: true }),
-                importEdge("src/receiver.ts", "src/event.ts", { typeOnly: true }),
-            ],
-            protoServices: [],
-            generated: [],
-            diagnostics: [],
-        },
-    })
-    assert.equal(
-        findings.some((finding) => finding.rule === "edge-wiring-unverifiable" && finding.severity === "unverifiable"),
-        true,
-    )
-    assert.equal(
-        findings.some((finding) => finding.rule === "edge-wiring-contradiction"),
-        false,
-    )
 })
 
 test("uses declaration facts as positive symbol evidence without inferring absence", () => {

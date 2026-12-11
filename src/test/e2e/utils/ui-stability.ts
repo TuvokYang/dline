@@ -1,4 +1,4 @@
-import type { Frame } from "@playwright/test"
+import type { Frame, Locator } from "@playwright/test"
 
 type FooterStabilityState = {
     stop: () => void
@@ -82,31 +82,34 @@ export async function readBlankMessageRows(frame: Frame): Promise<string[]> {
 /** Sample a controlled settings input/checkbox and expose value reversion during persistence. */
 export async function startSettingControlStabilityObserver(
     frame: Frame,
-    query: { selector?: string; label?: string },
+    query: { selector: string } | { scope: Locator; label: string },
     kind: "value" | "checked",
 ): Promise<void> {
-    await frame.evaluate(
-        ({ query, kind }) => {
+    const scope = "scope" in query ? query.scope : frame.locator("html")
+    const selector = "selector" in query ? query.selector : undefined
+    const label = "label" in query ? query.label : undefined
+    await scope.evaluate(
+        (container, { selector, label, kind }) => {
             const root = globalThis as typeof globalThis & {
                 __dlineSettingControlStabilityState?: SettingControlStabilityState
             }
             root.__dlineSettingControlStabilityState?.stop()
             const find = (): HTMLInputElement | HTMLElement | null => {
-                if (query.selector) {
-                    const direct = document.querySelector<HTMLElement>(query.selector)
+                if (selector) {
+                    const direct = container.querySelector<HTMLElement>(selector)
                     if (direct) return direct
                     // FAST text fields expose their native input through shadow DOM, while
                     // Playwright's locator API transparently pierces it.
-                    const inputSuffix = query.selector.match(/^(.*)\s+input$/)
+                    const inputSuffix = selector.match(/^(.*)\s+input$/)
                     if (inputSuffix) {
-                        const host = document.querySelector<HTMLElement>(inputSuffix[1])
+                        const host = container.querySelector<HTMLElement>(inputSuffix[1])
                         return host?.shadowRoot?.querySelector<HTMLElement>("input") ?? null
                     }
                     return null
                 }
                 return (
-                    [...document.querySelectorAll<HTMLElement>("vscode-checkbox")].find((element) =>
-                        element.textContent?.includes(query.label ?? ""),
+                    [...container.querySelectorAll<HTMLElement>("vscode-checkbox")].find(
+                        (element) => element.textContent?.trim() === label,
                     ) ?? null
                 )
             }
@@ -115,12 +118,20 @@ export async function startSettingControlStabilityObserver(
                 if (!element) return null
                 return kind === "checked" ? String(Boolean(element.checked)) : (element as HTMLInputElement).value
             }
-            const samples: Array<string | null> = [read()]
-            const timer = window.setInterval(() => samples.push(read()), 5)
-            const stop = () => window.clearInterval(timer)
+            const samples: Array<string | null> = []
+            const sample = () => samples.push(read())
+            sample()
+            // Capture checkbox edits at the event as well as between asynchronous state updates.
+            if (kind === "checked") container.addEventListener("change", sample, true)
+            const timer = window.setInterval(sample, 5)
+            const stop = () => {
+                window.clearInterval(timer)
+                container.removeEventListener("change", sample, true)
+                sample()
+            }
             root.__dlineSettingControlStabilityState = { stop, samples }
         },
-        { query, kind },
+        { selector, label, kind },
     )
 }
 

@@ -353,6 +353,7 @@ export const ExtensionStateContextProvider: React.FC<{
         focusChainSettings: DEFAULT_FOCUS_CHAIN_SETTINGS,
         preferredLanguage: "English",
         streamIdleTimeoutSeconds: 120,
+        autoRetryUsageLimit: true,
         uiLanguage: DEFAULT_UI_LANGUAGE_PREFERENCE,
         chatInputSendShortcut: DEFAULT_CHAT_INPUT_SEND_SHORTCUT,
         aggressiveRendering: DEFAULT_AGGRESSIVE_RENDERING_SETTING,

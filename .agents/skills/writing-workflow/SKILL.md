@@ -1,5 +1,5 @@
 ---
-name: write-workflow
+name: writing-workflow
 description: Create or revise Dline workflows as concise ordered procedures with parser-valid metadata, stable capability-name references, explicit safety boundaries, and evidence-based verification; do not use it to author skills.
 ---
 

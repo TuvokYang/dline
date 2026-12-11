@@ -1,4 +1,4 @@
-import { access, readFile } from "node:fs/promises"
+import { access, readdir, readFile } from "node:fs/promises"
 import * as path from "node:path"
 import { expect } from "@playwright/test"
 import type { UiMessage } from "@shared/ExtensionMessage"
@@ -6,7 +6,9 @@ import type { TaskActivityRecord } from "@shared/task-activity"
 import { TaskActivityRow } from "@/core/storage/activities/TaskActivityRow"
 import { LEGACY_ACTIVITY_FILE } from "@/core/storage/activities/TaskActivityRowStore"
 import { asc, desc } from "@/core/storage/backend/api/UnifyStoreQuery"
+import { SqliteRuntimeUnavailableError } from "@/core/storage/backend/sqlite/SqliteRuntime"
 import { InstanceDatabase, InstanceLayout, instanceDatabaseExists, openInstanceStorage } from "@/core/storage/instance"
+import { readLegacyUiMessages } from "@/core/storage/messages/importLegacyUiMessages"
 import { openUiMessageRows } from "@/core/storage/messages/openUiMessageRows"
 import { readUiMessages } from "@/core/storage/messages/readUiMessages"
 import { readJournalConversation } from "@/core/task/conversation/JournalConversationReader"
@@ -32,6 +34,7 @@ import type {
 import { projectHistoryDisplayState } from "@/core/task/view/canonical/projectHistoryDisplayState"
 import { historyDisplayAnchorRow } from "@/core/task/view/historyDisplayAnchorRow"
 import type { ClineStorageMessage } from "@/shared/messages/content"
+import { responseTimeout } from "./response-timeout"
 
 /**
  * Test access to the per-task databases the extension persists.
@@ -51,6 +54,32 @@ const E2E_FIXTURE_WRITER = "e2e-fixture-writer"
 
 function taskRoot(dlineDocsDir: string, taskId: string): string {
     return path.join(dlineDocsDir, "tasks", taskId)
+}
+
+/** The tasks already on disk before a scenario starts a new one in a reused host. */
+export async function snapshotTaskIds(dlineDocsDir: string): Promise<ReadonlySet<string>> {
+    const entries = await readdir(path.join(dlineDocsDir, "tasks"), { withFileTypes: true }).catch(
+        (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return []
+            throw error
+        },
+    )
+    return new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name))
+}
+
+/** Resolve exactly one new task, independent of previous scenarios' retained histories. */
+export async function waitForNewTaskId(dlineDocsDir: string, before: ReadonlySet<string>): Promise<string> {
+    let added: string[] = []
+    await expect
+        .poll(
+            async () => {
+                added = [...(await snapshotTaskIds(dlineDocsDir))].filter((id) => !before.has(id))
+                return added
+            },
+            { timeout: responseTimeout(30_000), message: "Expected one new task directory" },
+        )
+        .toHaveLength(1)
+    return added[0]
 }
 
 /** The stored chat history of a task, in display order. */
@@ -459,6 +488,29 @@ async function readLegacyActivities(root: string): Promise<TaskActivityRecord[]>
     }
 }
 
+async function openFixtureRows(root: string): ReturnType<typeof openUiMessageRows> {
+    let rows: Awaited<ReturnType<typeof openUiMessageRows>> | undefined
+    const tryOpen = async () => {
+        try {
+            rows = await openUiMessageRows(root, E2E_FIXTURE_WRITER)
+            return "open"
+        } catch (error) {
+            // WAL setup can contend with a history reader before SQLite applies its busy timeout.
+            if (
+                error instanceof SqliteRuntimeUnavailableError &&
+                error.cause instanceof Error &&
+                error.cause.message === "database is locked"
+            ) {
+                return error.cause.message
+            }
+            throw error
+        }
+    }
+    await expect.poll(tryOpen, { timeout: 5_000 }).toBe("open")
+    if (!rows) throw new Error(`Fixture could not open the closed task's message store: ${root}`)
+    return rows
+}
+
 /**
  * Replaces the stored chat history of a closed task with `transform(current)`.
  *
@@ -470,9 +522,12 @@ export async function rewriteTaskUiMessages(
     transform: (messages: UiMessage[]) => UiMessage[] | Promise<UiMessage[]>,
 ): Promise<void> {
     const root = taskRoot(dlineDocsDir, taskId)
-    const next = await transform(await readUiMessages(root))
-    const rows = await openUiMessageRows(root, E2E_FIXTURE_WRITER)
+    const rows = await openFixtureRows(root)
     try {
+        const { records } = await rows.query()
+        const current =
+            records.length > 0 ? records.map((record) => record.message) : ((await readLegacyUiMessages(root))?.messages ?? [])
+        const next = await transform(current)
         await rows.replaceAll(next.map((message, ordinal) => ({ ordinal, ts: message.ts, message })))
     } finally {
         await rows.close()
@@ -535,7 +590,7 @@ export async function waitForTaskRelease(dlineDocsDir: string, taskId: string, t
                     () => "held",
                     () => "released",
                 ),
-            { timeout: timeoutMs },
+            { timeout: responseTimeout(timeoutMs) },
         )
         .toBe("released")
 }

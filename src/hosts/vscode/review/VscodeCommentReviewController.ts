@@ -4,7 +4,7 @@ import { WebviewProvider } from "@/core/webview"
 import { CommentReviewController, type OnReplyCallback, type ReviewComment } from "@/integrations/editor/CommentReviewController"
 import { ExtensionRegistryInfo } from "@/registry"
 import { Logger } from "@/shared/services/Logger"
-import { DIFF_VIEW_URI_SCHEME } from "../VscodeDiffViewProvider"
+import { createDiffDocumentUri, DIFF_VIEW_URI_SCHEME } from "../VscodeDiffViewProvider"
 
 /**
  * Cline's GitHub avatar URL
@@ -100,9 +100,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
         // This allows comments to attach to the diff view's virtual documents
         let uri: vscode.Uri
         if (comment.relativePath && comment.fileContent !== undefined) {
-            uri = vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${comment.relativePath}`).with({
-                query: Buffer.from(comment.fileContent).toString("base64"),
-            })
+            uri = createDiffDocumentUri(comment.filePath, comment.fileContent)
         } else {
             uri = vscode.Uri.file(comment.filePath)
         }
@@ -150,9 +148,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
         // Use virtual diff URI if relativePath and fileContent are provided
         let uri: vscode.Uri
         if (relativePath && fileContent !== undefined) {
-            uri = vscode.Uri.parse(`${DIFF_VIEW_URI_SCHEME}:${relativePath}`).with({
-                query: Buffer.from(fileContent).toString("base64"),
-            })
+            uri = createDiffDocumentUri(filePath, fileContent)
         } else {
             uri = vscode.Uri.file(filePath)
         }

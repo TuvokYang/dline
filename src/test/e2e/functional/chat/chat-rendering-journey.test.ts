@@ -1,5 +1,8 @@
+import { writeFile } from "node:fs/promises"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
-import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { folderE2e } from "@e2e/utils/folder-host"
+import { E2ETestHelper } from "@e2e/utils/helpers"
+import { captureRegion, captureWindow } from "@e2e/utils/region-screenshot"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 
 /**
@@ -62,7 +65,7 @@ async function closeCurrentTask(sidebar: Frame): Promise<void> {
 async function reacquireSidebar(page: Page, helper: E2ETestHelper): Promise<Frame> {
     helper.clearCachedFrame()
     const sidebar = await helper.getSidebar(page)
-    await expect(sidebar.getByTestId("chat-input")).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByTestId("chat-input")).toBeVisible()
     await expect(sidebar.getByTestId("hydration-pending")).toHaveCount(0)
     await expect(sidebar.getByTestId("hydration-failed")).toHaveCount(0)
     return sidebar
@@ -77,14 +80,16 @@ async function hideAndRevealSidebar(page: Page, helper: E2ETestHelper): Promise<
     return reacquireSidebar(page, helper)
 }
 
-e2e(
+folderE2e(
     "Chat rendering journey - tool rows, command output, sidebar rebind, LaTeX and Webview error reporting",
-    async ({ app, helper, page, server, sidebar: initialSidebar, userDataDir }, testInfo) => {
-        e2e.setTimeout(600_000)
+    async ({ folderHost, helper, server }, testInfo) => {
+        folderE2e.setTimeout(600_000)
+        const { page, sidebar: initialSidebar, userDataDir } = folderHost
         let sidebar = initialSidebar
-        await helper.signin(sidebar)
+        // The previous file in the folder may have left its own task open.
+        await folderHost.closeOpenTask()
 
-        await e2e.step("WS-061 tool group rows show their target, scope and scale with a full-path tooltip", async () => {
+        await folderE2e.step("WS-061 tool group rows show their target, scope and scale with a full-path tooltip", async () => {
             await setAutoApproveAction(sidebar, "Read project files", true)
             server.resetOpenAiMock()
 
@@ -110,14 +115,14 @@ e2e(
             )
 
             await sendTask(sidebar, "Read the project README and search the workspace for a few terms.")
-            await expect(sidebar.getByText(completionMarker, { exact: false }).last()).toBeVisible({ timeout: 90_000 })
+            await expect(sidebar.getByText(completionMarker, { exact: false }).last()).toBeVisible()
 
             // The visible row exposes the complete search target through its accessible name;
             // responsive fitting of the button text is covered by the component-level width tests.
             const searchRow = sidebar.getByRole("button", {
                 name: /^"Test \| Workspace \| extension \| testing \| coverage" in workspace\/ \(\d+\+? matches · \d+ files?\)$/,
             })
-            await expect(searchRow).toBeVisible({ timeout: 30_000 })
+            await expect(searchRow).toBeVisible()
             await expect(searchRow).toHaveAttribute(
                 "aria-label",
                 /^"Test \| Workspace \| extension \| testing \| coverage" in workspace\/ \(\d+\+? matches · \d+ files?\)$/,
@@ -133,14 +138,14 @@ e2e(
             await expect(tooltip.first()).toContainText('"Test | Workspace | extension | testing | coverage"')
 
             const screenshotPath = testInfo.outputPath("tool-group-rows.png")
-            await page.screenshot({ path: screenshotPath, fullPage: false })
+            await writeFile(screenshotPath, await captureWindow(folderHost.app, page))
             await testInfo.attach("tool-group-rows.png", { path: screenshotPath, contentType: "image/png" })
 
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, UNRELATED_CATALOG_ERRORS)
+            await folderHost.expectNoNewDlineErrors(UNRELATED_CATALOG_ERRORS)
             await closeCurrentTask(sidebar)
         })
 
-        await e2e.step("expanded command output is capped at 80vh and remains scrollable", async () => {
+        await folderE2e.step("expanded command output is capped at 80vh and remains scrollable", async () => {
             server.resetOpenAiMock()
 
             const outputPrefix = "E2E_COMMAND_LAYOUT_LINE_"
@@ -177,12 +182,10 @@ e2e(
             await input.fill("Run a command with enough output to verify the expanded layout.")
             await sidebar.getByTestId("send-button").click()
             const approveButton = sidebar.getByText("Approve", { exact: true })
-            await expect(approveButton).toBeVisible({ timeout: 60_000 })
+            await expect(approveButton).toBeVisible()
             await approveButton.click()
 
-            await expect(sidebar.getByText("E2E_COMMAND_LAYOUT_COMPLETE", { exact: false }).last()).toBeVisible({
-                timeout: 90_000,
-            })
+            await expect(sidebar.getByText("E2E_COMMAND_LAYOUT_COMPLETE", { exact: false }).last()).toBeVisible()
             await expect.poll(() => server.openAiRequestCount).toBe(2)
             const commandRow = sidebar.getByTestId("command-card").last()
             const collapsedCommand = commandRow.getByRole("button", { name: command, exact: true })
@@ -224,13 +227,13 @@ e2e(
             expect(await outputScroll.getByText(`${outputPrefix}0`, { exact: false }).count()).toBeGreaterThan(0)
 
             const screenshotPath = testInfo.outputPath("command-output-expanded.png")
-            await expandedCommandRow.screenshot({ path: screenshotPath })
+            await captureRegion(folderHost.app, expandedCommandRow, screenshotPath)
             await testInfo.attach("command-output-expanded", { path: screenshotPath, contentType: "image/png" })
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, UNRELATED_CATALOG_ERRORS)
+            await folderHost.expectNoNewDlineErrors(UNRELATED_CATALOG_ERRORS)
             await closeCurrentTask(sidebar)
         })
 
-        await e2e.step("repeated sidebar hide and reveal preserves hydration and interaction", async () => {
+        await folderE2e.step("repeated sidebar hide and reveal preserves hydration and interaction", async () => {
             server.resetOpenAiMock()
             server.enqueueOpenAiResponses({
                 type: "tool",
@@ -248,28 +251,28 @@ e2e(
             const input = sidebar.getByTestId("chat-input")
             await input.fill("Complete the first sidebar generation.")
             await sidebar.getByTestId("send-button").click()
-            await expect(sidebar.getByText("E2E_SIDEBAR_REBIND_FIRST", { exact: true })).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_SIDEBAR_REBIND_FIRST", { exact: true })).toBeVisible()
 
             for (let iteration = 0; iteration < 3; iteration++) {
                 sidebar = await hideAndRevealSidebar(page, helper)
-                await expect(sidebar.getByText("E2E_SIDEBAR_REBIND_FIRST", { exact: true })).toBeVisible({ timeout: 30_000 })
+                await expect(sidebar.getByText("E2E_SIDEBAR_REBIND_FIRST", { exact: true })).toBeVisible()
             }
 
             const reboundInput = sidebar.getByTestId("chat-input")
             await reboundInput.fill("Complete after the sidebar view is rebound.")
             await sidebar.getByTestId("send-button").click()
-            await expect(sidebar.getByText("E2E_SIDEBAR_REBIND_SECOND", { exact: true })).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_SIDEBAR_REBIND_SECOND", { exact: true })).toBeVisible()
 
             sidebar = await hideAndRevealSidebar(page, helper)
-            await expect(sidebar.getByText("E2E_SIDEBAR_REBIND_SECOND", { exact: true })).toBeVisible({ timeout: 30_000 })
+            await expect(sidebar.getByText("E2E_SIDEBAR_REBIND_SECOND", { exact: true })).toBeVisible()
             await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
 
             expect(server.getRequestCount("openai-compatible-chat")).toBe(2)
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, UNRELATED_CATALOG_ERRORS)
+            await folderHost.expectNoNewDlineErrors(UNRELATED_CATALOG_ERRORS)
             await closeCurrentTask(sidebar)
         })
 
-        await e2e.step("LaTeX code blocks are typeset by MathJax and keep their raw TeX source copyable", async () => {
+        await folderE2e.step("LaTeX code blocks are typeset by MathJax and keep their raw TeX source copyable", async () => {
             await selectProfile(sidebar, E2E_PROFILE_NAMES.mockOpenAiResponses)
 
             const taskText = "Show one latex formula, one broken formula, and one shell snippet."
@@ -306,13 +309,13 @@ e2e(
             })
 
             await sendTask(sidebar, taskText)
-            await expect(sidebar.getByText(completionMarker, { exact: false }).last()).toBeVisible({ timeout: 90_000 })
+            await expect(sidebar.getByText(completionMarker, { exact: false }).last()).toBeVisible()
 
             // The renderable block is typeset into an inline SVG by MathJax.
             const renderedBlock = sidebar.getByTestId("latex-block").first()
-            await expect(renderedBlock).toBeVisible({ timeout: 30_000 })
+            await expect(renderedBlock).toBeVisible()
             const renderedSvg = renderedBlock.locator("svg").first()
-            await expect(renderedSvg).toBeVisible({ timeout: 30_000 })
+            await expect(renderedSvg).toBeVisible()
             const renderedBox = await renderedSvg.boundingBox()
             expect(renderedBox?.width ?? 0).toBeGreaterThan(0)
             expect(renderedBox?.height ?? 0).toBeGreaterThan(0)
@@ -329,7 +332,7 @@ e2e(
             // The broken block degrades to its raw TeX instead of rendering an empty area.
             // Its typeset container stays in the DOM but hidden, so only one block is visible.
             const failedBlock = sidebar.getByTestId("latex-block-error").first()
-            await expect(failedBlock).toBeVisible({ timeout: 30_000 })
+            await expect(failedBlock).toBeVisible()
             await expect(failedBlock).toHaveText(BROKEN_FORMULA)
             await expect(sidebar.getByTestId("latex-block-error")).toHaveCount(1)
             await expect(sidebar.getByTestId("latex-block")).toHaveCount(2)
@@ -355,16 +358,16 @@ e2e(
             await expect(shellCode).toBeVisible()
 
             const screenshotPath = testInfo.outputPath("latex-rendering.png")
-            await page.screenshot({ path: screenshotPath, fullPage: false })
+            await writeFile(screenshotPath, await captureWindow(folderHost.app, page))
             await testInfo.attach("latex-rendering.png", { path: screenshotPath, contentType: "image/png" })
 
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, UNRELATED_CATALOG_ERRORS)
+            await folderHost.expectNoNewDlineErrors(UNRELATED_CATALOG_ERRORS)
         })
 
         // BUGFIX-097: a Webview failure must reach the extension log. The render boundary is
         // pinned by the Webview component tests; only a launched extension shows that an
         // uncaught Webview error crosses the ProtoBus route into the Dline output.
-        await e2e.step("an uncaught Webview error is reported to the extension log", async () => {
+        await folderE2e.step("an uncaught Webview error is reported to the extension log", async () => {
             // Thrown from a timer so it escapes every React boundary and reaches the
             // window-level handler, which is the path a blank panel leaves behind.
             await sidebar.evaluate((message) => {
@@ -379,14 +382,13 @@ e2e(
                         (E2ETestHelper.readDlineOutputIfPresent(userDataDir) ?? "")
                             .split(/\r?\n/)
                             .find((line) => line.includes("[Webview] uncaught error")) ?? "",
-                    { timeout: 30_000 },
                 )
                 .toContain("[Webview] uncaught error")
             expect(E2ETestHelper.readDlineOutputIfPresent(userDataDir) ?? "").toContain(WEBVIEW_ERROR_MARKER)
 
             // The panel keeps working: reporting must not take the Webview down with it.
             await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, [
+            await folderHost.expectNoNewDlineErrors([
                 ...UNRELATED_CATALOG_ERRORS,
                 /\[Webview\] uncaught error/,
                 new RegExp(WEBVIEW_ERROR_MARKER),

@@ -51,7 +51,7 @@ Only after the `dev` gate passes, load `release` to:
 
 1. squash the verified `dev` commit onto `main`;
 2. finalize the patch version (`X.Y.(Z+1)` — the next patch of the current even production minor), bilingual `CHANGELOG` (`## [X.Y.(Z+1)]`), and bilingual `WHATS_NEW` (`## X.Y.(Z+1)`) **on `main`** strictly relative to the preceding production release `vX.Y.Z`;
-3. verify non-release-metadata tree equality against `<verified-dev-sha>`, `changelog:check`, `vite-whats-new.test.ts`, and `check-types`, then commit `release: X.Y.(Z+1)` and push `main`;
+3. verify non-release-metadata tree equality against `<verified-dev-sha>`, `changelog:check`, `vite-whats-new.test.ts`, and `check-types`, then commit `release: X.Y.(Z+1) (dev <short-dev-sha>)` and push `main`;
 4. back-merge `main` into `dev` with `-s ours` so `dev` keeps its own rolling state untouched, and create/push the production `vX.Y.(Z+1)` tag at the verified `main` head.
 
 Follow the automatic validation, functional-test, GitHub Release and enabled-registry stages in `release`. Do not rebuild or manually replace the release VSIX, or invoke the separate manual override as a normal hotfix step.

@@ -18,8 +18,9 @@ function payload(overrides: Partial<UsageLimitPayload["info"]> = {}): UsageLimit
             windowSeconds: 18_000,
             nextCheckAt: new Date(NOW + 15 * MINUTE).toISOString(),
             check: 1,
-            maxChecks: 21,
+            maxChecks: 20,
             failed: false,
+            recovered: false,
             ...overrides,
         },
     }
@@ -107,6 +108,18 @@ export const StoppedAfterReset: Story = {
             nextCheckAt: new Date(NOW - MINUTE).toISOString(),
             check: 3,
             failed: true,
+        }),
+    },
+}
+
+/** The window was lifted and the request continued; the card stays as the record. */
+export const LiftedAndContinued: Story = {
+    args: {
+        value: payload({
+            resetAt: new Date(NOW - MINUTE).toISOString(),
+            nextCheckAt: new Date(NOW - MINUTE).toISOString(),
+            check: 2,
+            recovered: true,
         }),
     },
 }

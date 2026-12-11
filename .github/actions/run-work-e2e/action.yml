@@ -1,0 +1,85 @@
+name: Run packaged Work E2E
+description: Verify one publisher's VSIX and run a Work project with isolated test state.
+
+inputs:
+  registry:
+    description: Registry owning the artifact (open-vsx or vscode-marketplace).
+    required: true
+  artifact-name:
+    description: Name of the package workflow artifact.
+    required: true
+  commit-sha:
+    description: Exact commit represented by the VSIX.
+    required: true
+  sha256:
+    description: Expected SHA-256 of the VSIX.
+    required: true
+  project:
+    description: Playwright Work project to run.
+    required: true
+  test-file:
+    description: Daily test filename, or empty for the smoke project.
+    required: false
+  run-id:
+    description: Short, unique namespace for test data and failure artifacts.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download tested VSIX
+      uses: actions/download-artifact@v8
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: tested-vsix/${{ inputs.registry }}
+
+    - name: Verify tested VSIX
+      id: vsix
+      shell: pwsh
+      env:
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        COMMIT_SHA: ${{ inputs.commit-sha }}
+        EXPECTED_SHA256: ${{ inputs.sha256 }}
+        VSIX_REGISTRY: ${{ inputs.registry }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $prefix = switch ($env:VSIX_REGISTRY) {
+          'open-vsx' { 'dline' }
+          'vscode-marketplace' { 'dline-vscode-marketplace' }
+          default { throw "Unknown VSIX registry '$env:VSIX_REGISTRY'." }
+        }
+        $expectedArtifact = "$prefix-vsix-$env:COMMIT_SHA"
+        if ($env:ARTIFACT_NAME -ne $expectedArtifact) {
+          throw "Expected artifact '$expectedArtifact', got '$env:ARTIFACT_NAME'."
+        }
+        $assets = @(Get-ChildItem -LiteralPath "tested-vsix/$env:VSIX_REGISTRY" -Filter *.vsix -File)
+        if ($assets.Count -ne 1) {
+          throw "Expected exactly one tested VSIX, found $($assets.Count)."
+        }
+        $hash = (Get-FileHash -LiteralPath $assets[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($hash -ne $env:EXPECTED_SHA256) {
+          throw "The downloaded VSIX does not match the package workflow's SHA-256."
+        }
+        Write-Output "tested_vsix_sha256=$hash"
+        "path=$($assets[0].FullName)" >> $env:GITHUB_OUTPUT
+
+    - name: Run Work project
+      shell: pwsh
+      env:
+        DLINE_E2E_INSTALL_VSIX: "1"
+        DLINE_E2E_PROFILE: mock-openai
+        DLINE_E2E_VSIX_PATH: ${{ steps.vsix.outputs.path }}
+        DLINE_E2E_RUN_ID: ${{ inputs.run-id }}
+        E2E_PROJECT: ${{ inputs.project }}
+        E2E_FILE: ${{ inputs.test-file }}
+      run: |
+        $playwrightArgs = @('playwright', 'test', '-c', 'playwright.work.config.ts', '--project', $env:E2E_PROJECT)
+        if ($env:E2E_FILE) {
+          $playwrightArgs += @('--no-deps', "src/test/e2e/work/$env:E2E_FILE")
+        }
+        if ($IsLinux) {
+          xvfb-run -a npx @playwrightArgs
+        } else {
+          npx @playwrightArgs
+        }
+        exit $LASTEXITCODE

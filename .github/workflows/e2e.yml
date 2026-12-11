@@ -4,43 +4,46 @@ on:
   workflow_call:
     inputs:
       artifact_name:
-        description: Exact package workflow artifact consumed by every work E2E job.
+        description: Open VSX artifact from the package workflow.
+        type: string
+        required: true
+      artifact_sha256:
+        description: SHA-256 of the Open VSX package.
+        type: string
+        required: true
+      marketplace_artifact_name:
+        description: VS Code Marketplace artifact from the package workflow.
+        type: string
+        required: true
+      marketplace_artifact_sha256:
+        description: SHA-256 of the VS Code Marketplace package.
         type: string
         required: true
       commit_sha:
-        description: Exact commit SHA represented by the tested VSIX.
+        description: Exact commit SHA represented by both tested packages.
         type: string
         required: true
-
-      registry:
-        description: Registry identity of the tested VSIX (open-vsx or vscode-marketplace).
-        type: string
-        required: false
-        default: open-vsx
 
 permissions:
   contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  DLINE_E2E_INSTALL_VSIX: "1"
-  VSIX_ARTIFACT_PREFIX: ${{ inputs.registry == 'vscode-marketplace' && 'dline-vscode-marketplace' || 'dline' }}
 
 jobs:
-  work-smoke:
-    name: Work smoke (ubuntu)
+  smoke-open-vsx:
+    name: Work smoke (open-vsx, ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      DLINE_E2E_PROFILE: mock-openai
-      # Kept short on purpose: the run id prefixes the temporary DLINE dirs, and the
-      # checkpoints shadow git appends `/.git/objects/xx/<38-char-hash>` to them. Windows
-      # rejects a path past MAX_PATH, so a long id fails checkpoint creation on the Windows
-      # runners. The job name already identifies registry, runner and shard.
-      DLINE_E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}-smoke
-    steps:
+      SMOKE_REGISTRY: open-vsx
+      SMOKE_ARTIFACT: ${{ inputs.artifact_name }}
+      SMOKE_SHA256: ${{ inputs.artifact_sha256 }}
+    steps: &smoke_steps
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit_sha }}
 
       - name: Setup project
         uses: ./.github/actions/setup-project
@@ -50,64 +53,59 @@ jobs:
       - name: Generate Protobuf code for E2E harness
         run: npm run protos
 
-      - name: Download tested VSIX
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.artifact_name }}
-          path: tested-vsix
-
-      - name: Normalize tested VSIX
-        shell: pwsh
-        env:
-          ARTIFACT_NAME: ${{ inputs.artifact_name }}
-          COMMIT_SHA: ${{ inputs.commit_sha }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $expectedArtifact = "$env:VSIX_ARTIFACT_PREFIX-vsix-$env:COMMIT_SHA"
-          if ($env:ARTIFACT_NAME -ne $expectedArtifact) {
-            throw "Expected artifact '$expectedArtifact', got '$env:ARTIFACT_NAME'."
-          }
-          $assets = @(Get-ChildItem -Path tested-vsix -Filter *.vsix -File)
-          if ($assets.Count -ne 1) {
-            throw "Expected exactly one tested VSIX, found $($assets.Count)."
-          }
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item -LiteralPath $assets[0].FullName -Destination dist/e2e.vsix -Force
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath dist/e2e.vsix).Hash.ToLowerInvariant()
-          Write-Output "tested_vsix_sha256=$hash"
-
       - name: Cache VS Code
         uses: actions/cache@v5
         with:
           path: .vscode-test
-          key: vscode-${{ runner.os }}-stable-${{ hashFiles('.vscode-test.mjs', 'package.json') }}
+          key: vscode-${{ runner.os }}-stable-${{ hashFiles('src/test/e2e/vscode-version.json') }}
           restore-keys: |
             vscode-${{ runner.os }}-stable-
 
       - name: Prepare VS Code and Playwright
         run: node src/test/e2e/utils/build.mjs
 
-      - name: Install xvfb
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Install xvfb if absent
+        run: command -v xvfb-run >/dev/null && command -v xauth >/dev/null || { sudo apt-get update && sudo apt-get install -y xvfb xauth; }
 
       - name: Run packaged work smoke
-        run: xvfb-run -a npx playwright test -c playwright.work.config.ts --project "work smoke"
+        uses: ./.github/actions/run-work-e2e
+        with:
+          registry: ${{ env.SMOKE_REGISTRY }}
+          artifact-name: ${{ env.SMOKE_ARTIFACT }}
+          commit-sha: ${{ inputs.commit_sha }}
+          sha256: ${{ env.SMOKE_SHA256 }}
+          project: work smoke
+          run-id: ci-${{ github.run_id }}-${{ github.run_attempt }}-smoke
 
       - name: Upload failed work smoke artifacts
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: playwright-work-smoke-${{ inputs.registry }}-ubuntu-${{ github.sha }}
+          name: playwright-work-smoke-${{ env.SMOKE_REGISTRY }}-ubuntu-${{ github.sha }}
           path: tmp/test-result/
           if-no-files-found: warn
           include-hidden-files: true
           retention-days: 7
 
+  smoke-marketplace:
+    name: Work smoke (vscode-marketplace, ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SMOKE_REGISTRY: vscode-marketplace
+      SMOKE_ARTIFACT: ${{ inputs.marketplace_artifact_name }}
+      SMOKE_SHA256: ${{ inputs.marketplace_artifact_sha256 }}
+    steps: *smoke_steps
+
   work-daily:
     name: Shard ${{ matrix.shard.id }} - ${{ matrix.shard.file }} (${{ matrix.runner }})
-    needs: work-smoke
+    needs: [smoke-open-vsx, smoke-marketplace]
+    # Each publisher only needs its own successful smoke; the other publisher's failure
+    # still fails this workflow and prevents any publication evidence.
+    if: ${{ !cancelled() && (needs.smoke-open-vsx.result == 'success' || needs.smoke-marketplace.result == 'success') }}
     strategy:
       fail-fast: false
+      # A runner tests both publishers, so this workflow schedules exactly four macOS jobs.
       max-parallel: 12
       matrix:
         runner: [ubuntu, windows, macos]
@@ -129,15 +127,13 @@ jobs:
             file: daily-profiles-policies.test.ts
             slug: profiles-policies
     runs-on: ${{ matrix.runner }}-latest
-    timeout-minutes: 30
-    env:
-      DLINE_E2E_PROFILE: mock-openai
-      # Kept short on purpose: see the work-smoke note above. The registry, runner and
-      # shard are already unique per job, and their names stay in the job title.
-      DLINE_E2E_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}-s${{ matrix.shard.id }}
+    # The two Playwright processes retain their own global deadlines, not one shared 30m job budget.
+    timeout-minutes: 60
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit_sha }}
 
       - name: Setup project
         uses: ./.github/actions/setup-project
@@ -147,60 +143,55 @@ jobs:
       - name: Generate Protobuf code for E2E harness
         run: npm run protos
 
-      - name: Download tested VSIX
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ inputs.artifact_name }}
-          path: tested-vsix
-
-      - name: Normalize tested VSIX
-        shell: pwsh
-        env:
-          ARTIFACT_NAME: ${{ inputs.artifact_name }}
-          COMMIT_SHA: ${{ inputs.commit_sha }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $expectedArtifact = "$env:VSIX_ARTIFACT_PREFIX-vsix-$env:COMMIT_SHA"
-          if ($env:ARTIFACT_NAME -ne $expectedArtifact) {
-            throw "Expected artifact '$expectedArtifact', got '$env:ARTIFACT_NAME'."
-          }
-          $assets = @(Get-ChildItem -Path tested-vsix -Filter *.vsix -File)
-          if ($assets.Count -ne 1) {
-            throw "Expected exactly one tested VSIX, found $($assets.Count)."
-          }
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item -LiteralPath $assets[0].FullName -Destination dist/e2e.vsix -Force
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath dist/e2e.vsix).Hash.ToLowerInvariant()
-          Write-Output "tested_vsix_sha256=$hash"
-
       - name: Cache VS Code
         uses: actions/cache@v5
         with:
           path: .vscode-test
-          key: vscode-${{ runner.os }}-stable-${{ hashFiles('.vscode-test.mjs', 'package.json') }}
+          key: vscode-${{ runner.os }}-stable-${{ hashFiles('src/test/e2e/vscode-version.json') }}
           restore-keys: |
             vscode-${{ runner.os }}-stable-
 
+      - name: Install xvfb on Linux if absent
+        if: matrix.runner == 'ubuntu'
+        run: command -v xvfb-run >/dev/null && command -v xauth >/dev/null || { sudo apt-get update && sudo apt-get install -y xvfb xauth; }
+
       - name: Prepare VS Code and Playwright
+        id: prepare
         run: node src/test/e2e/utils/build.mjs
 
-      - name: Install xvfb on Linux
-        if: matrix.runner == 'ubuntu'
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+      # Keep the IDs short for Windows checkpoint paths. The publisher letter isolates
+      # the worker extension slot, persisted data, and output from the other run in this job.
+      - name: Run Open VSX daily shard
+        if: needs.smoke-open-vsx.result == 'success'
+        timeout-minutes: 25
+        uses: ./.github/actions/run-work-e2e
+        with:
+          registry: open-vsx
+          artifact-name: ${{ inputs.artifact_name }}
+          commit-sha: ${{ inputs.commit_sha }}
+          sha256: ${{ inputs.artifact_sha256 }}
+          project: ${{ matrix.shard.project }}
+          test-file: ${{ matrix.shard.file }}
+          run-id: ci-${{ github.run_id }}-${{ github.run_attempt }}-o${{ matrix.shard.id }}
 
-      - name: Run packaged daily shard - Linux
-        if: matrix.runner == 'ubuntu'
-        run: xvfb-run -a npx playwright test -c playwright.work.config.ts "src/test/e2e/work/${{ matrix.shard.file }}" --project "${{ matrix.shard.project }}" --no-deps
-
-      - name: Run packaged daily shard - Non-Linux
-        if: matrix.runner != 'ubuntu'
-        run: npx playwright test -c playwright.work.config.ts "src/test/e2e/work/${{ matrix.shard.file }}" --project "${{ matrix.shard.project }}" --no-deps
+      - name: Run Marketplace daily shard
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.smoke-marketplace.result == 'success' }}
+        timeout-minutes: 25
+        uses: ./.github/actions/run-work-e2e
+        with:
+          registry: vscode-marketplace
+          artifact-name: ${{ inputs.marketplace_artifact_name }}
+          commit-sha: ${{ inputs.commit_sha }}
+          sha256: ${{ inputs.marketplace_artifact_sha256 }}
+          project: ${{ matrix.shard.project }}
+          test-file: ${{ matrix.shard.file }}
+          run-id: ci-${{ github.run_id }}-${{ github.run_attempt }}-m${{ matrix.shard.id }}
 
       - name: Upload failed daily workflow artifacts
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: playwright-work-shard-${{ inputs.registry }}-${{ matrix.shard.id }}-${{ matrix.shard.slug }}-${{ matrix.runner }}-${{ github.sha }}
+          name: playwright-work-shard-${{ matrix.shard.id }}-${{ matrix.shard.slug }}-${{ matrix.runner }}-${{ github.sha }}
           path: tmp/test-result/
           if-no-files-found: warn
           include-hidden-files: true

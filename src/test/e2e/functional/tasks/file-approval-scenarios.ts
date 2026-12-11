@@ -47,12 +47,12 @@ export async function checkReplaceText({ server, sidebar, workspaceDir }: Approv
             : "Replace the project marker under project-edit auto-approval.",
     )
     if (manual) {
-        await expect(approve).toBeVisible({ timeout: 60_000 })
+        await expect(approve).toBeVisible()
         await expect(reject).toBeVisible()
         await approve.click()
     }
 
-    await expect(sidebar.getByText(result, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(result, { exact: false }).last()).toBeVisible()
     if (manual) {
         await expect(sidebar.getByText("Interaction was not accepted", { exact: false })).toHaveCount(0)
     } else {
@@ -145,15 +145,15 @@ export async function checkLineMatching({ server, sidebar, workspaceDir }: Appro
 
     await sendTask(sidebar, "Shorten alpha, then try an ambiguous edit.")
     const approve = sidebar.getByText("Approve", { exact: true })
-    await expect(approve).toBeVisible({ timeout: 60_000 })
+    await expect(approve).toBeVisible()
     await approve.click()
-    await expect.poll(readTarget, { timeout: 30_000 }).toBe(EXPECTED)
+    await expect.poll(readTarget).toBe(EXPECTED)
 
     // Matching happens after approval. The ambiguous edit must be rejected
     // even after the user approves the tool call.
-    await expect.poll(() => server.openAiRequestCount, { timeout: 60_000 }).toBe(2)
-    await expect(approve).toBeVisible({ timeout: 60_000 })
+    await expect.poll(() => server.openAiRequestCount).toBe(2)
+    await expect(approve).toBeVisible()
     await approve.click()
-    await expect(sidebar.getByText("E2E_LINE_MATCH_OK", { exact: false }).first()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_LINE_MATCH_OK", { exact: false }).first()).toBeVisible()
     expect(await readTarget()).toBe(EXPECTED)
 }

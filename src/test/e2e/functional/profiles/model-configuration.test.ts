@@ -4,6 +4,7 @@ import type { ClineApiServerMock } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { startSettingControlStabilityObserver, stopSettingControlStabilityObserver } from "@e2e/utils/ui-stability"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import { ApiFormat, type ModelPricing, type PriceSet } from "@shared/proto/dline/models/metadata"
@@ -215,23 +216,20 @@ async function checkEnteredCredentials(sidebar: Frame, dlineDir: string, server:
     const before = server.getModelListRequests().length
     const discovered = sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })
     await expect
-        .poll(
-            async () => {
-                await openModelPicker(card)
-                return (
-                    (await discovered.isVisible()) &&
-                    server
-                        .getModelListRequests()
-                        .slice(before)
-                        .some(
-                            (request) =>
-                                request.path === "/mock/openai-compatible/chat/v1/models" &&
-                                request.authorization === `Bearer ${modelDiscoveryApiKey}`,
-                        )
-                )
-            },
-            { timeout: 30_000 },
-        )
+        .poll(async () => {
+            await openModelPicker(card)
+            return (
+                (await discovered.isVisible()) &&
+                server
+                    .getModelListRequests()
+                    .slice(before)
+                    .some(
+                        (request) =>
+                            request.path === "/mock/openai-compatible/chat/v1/models" &&
+                            request.authorization === `Bearer ${modelDiscoveryApiKey}`,
+                    )
+            )
+        })
         .toBe(true)
 }
 
@@ -298,19 +296,15 @@ e2e(
             await waitForProfile(dlineDir, profileName, (profile) => profile.openai?.apiFormat === "OPENAI_RESPONSES")
             await ensureModelConfigurationExpanded(card)
 
-            await startSettingControlStabilityObserver(
-                firstSidebar,
-                {
-                    label: "Supports Prompt Cache",
-                },
-                "checked",
-            )
+            await startSettingControlStabilityObserver(firstSidebar, { scope: card, label: "Supports Prompt Cache" }, "checked")
             await setCapability(card, "Supports Prompt Cache", false)
             await expectAdvancedValue(card, "Prompt Caching", "No")
             const promptCacheSamples = await stopSettingControlStabilityObserver(firstSidebar)
+            expect(promptCacheSamples[0]).toBe("true")
             const firstUncheckedSample = promptCacheSamples.indexOf("false")
-            expect(firstUncheckedSample).toBeGreaterThanOrEqual(0)
+            expect(firstUncheckedSample).toBeGreaterThan(0)
             expect(promptCacheSamples.slice(firstUncheckedSample)).not.toContain("true")
+            expect(promptCacheSamples.at(-1)).toBe("false")
             await setCapability(card, "Supports Prompt Cache", true)
             await expectAdvancedValue(card, "Prompt Caching", "Yes")
             const nativeTools = card.locator("vscode-checkbox").filter({ hasText: "Supports Native Tool Calls" })
@@ -407,13 +401,13 @@ e2e(
                 await removeModelTiers(tierCard, readTierOverrides)
             })
 
-            await firstApp.close()
+            await quitElectronHost(firstApp)
             firstApp = undefined
             helper.clearCachedFrame()
 
             reopenedApp = await openVSCode(workspaceDir)
             const reopenedPage = await reopenedApp.firstWindow()
-            await E2ETestHelper.openClineSidebar(reopenedPage)
+            await E2ETestHelper.openClineSidebar(reopenedPage, { restoring: true })
             const reopenedSidebar = await helper.getSidebar(reopenedPage)
             await helper.signin(reopenedSidebar)
             await openApiSettings(reopenedPage, reopenedSidebar)
@@ -468,8 +462,8 @@ e2e(
             expect(server.getMockConsumptions()).toHaveLength(0)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await reopenedApp?.close()
-            await firstApp?.close()
+            await quitElectronHost(reopenedApp)
+            await quitElectronHost(firstApp)
         }
     },
 )
@@ -540,9 +534,7 @@ e2e(
         const input = sidebar.getByTestId("chat-input")
         await input.fill("E2E_OPENAI_CHAT_PROFILE_TURN")
         await sidebar.getByTestId("send-button").click()
-        await expect(sidebar.getByText("E2E_OPENAI_CHAT_PROFILE_OK", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_OPENAI_CHAT_PROFILE_OK", { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(1)
         const chatRequest = server.getMockConsumptions("openai-compatible-chat")[0]
         expect(chatRequest).toMatchObject({
@@ -584,9 +576,7 @@ e2e(
         await expect(input).toBeEnabled()
         await input.fill("E2E_OPENAI_RESPONSES_PROFILE_TURN")
         await input.press("Enter")
-        await expect(sidebar.getByText("E2E_OPENAI_RESPONSES_PROFILE_OK", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_OPENAI_RESPONSES_PROFILE_OK", { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(1)
         const responsesRequest = server.getMockConsumptions("openai-compatible-responses")[0]
         expect(responsesRequest).toMatchObject({
@@ -726,9 +716,7 @@ e2e(
         const input = sidebar.getByTestId("chat-input")
         await input.fill("E2E_MODE_PROFILE_PLAN_TURN")
         await sidebar.getByTestId("send-button").click()
-        await expect(sidebar.getByText("E2E_MODE_PROFILE_PLAN_OPENAI_OK", { exact: true })).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_MODE_PROFILE_PLAN_OPENAI_OK", { exact: true })).toBeVisible()
         await expect(input).toBeEnabled()
         await expectComposerText(input, "")
         await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(1)
@@ -748,9 +736,7 @@ e2e(
 
         // Switching with an empty composer answers the waiting Q&A with the switch
         // notice. That request must already use the Act Profile, before a typed turn.
-        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_SWITCH_OK", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_SWITCH_OK", { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.getRequestCount("anthropic-messages")).toBe(1)
         const actRequest = server.getMockConsumptions("anthropic-messages")[0]
         expect(actRequest.contractError).toBeUndefined()
@@ -768,9 +754,7 @@ e2e(
         await expect(input).toBeEnabled()
         await input.fill("E2E_MODE_PROFILE_ACT_TURN")
         await sidebar.getByTestId("send-button").click()
-        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_ANTHROPIC_OK", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_MODE_PROFILE_ACT_ANTHROPIC_OK", { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.getRequestCount("anthropic-messages")).toBe(2)
         expect(server.getMockConsumptions("anthropic-messages")[1].contractError).toBeUndefined()
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
@@ -831,13 +815,10 @@ async function checkPricingTiers(sidebar: Frame, dlineDir: string): Promise<void
     // bands with the independently observed UI count, bounds, and rates.
     await setTextField(card, "Tier 2 Input Price ($/1M tokens)", "1.75")
     await expect
-        .poll(
-            async () => {
-                const profile = (await readProfiles(dlineDir)).find((candidate) => candidate.name === profileName)
-                return profile?.openai?.pricing?.strategy?.contextWindow?.bands
-            },
-            { timeout: 15_000 },
-        )
+        .poll(async () => {
+            const profile = (await readProfiles(dlineDir)).find((candidate) => candidate.name === profileName)
+            return profile?.openai?.pricing?.strategy?.contextWindow?.bands
+        })
         .toEqual([{ maxInputTokens: 128_000, prices: initialPrices }, { prices: { ...initialPrices, inputPrice: 1.75 } }])
 }
 
@@ -969,7 +950,7 @@ async function checkNativeWindow(sidebar: Frame, dlineDir: string, server: Cline
     const input = sidebar.getByTestId("chat-input")
     await input.fill("E2E_ANTHROPIC_NATIVE_TASK")
     await sidebar.getByTestId("send-button").click()
-    await expect(sidebar.getByText("E2E_ANTHROPIC_NATIVE_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_ANTHROPIC_NATIVE_DONE", { exact: false }).last()).toBeVisible()
     const expandTaskHeader = sidebar.getByLabel("Expand task header")
     if (await expandTaskHeader.isVisible()) await expandTaskHeader.click()
     await expect(sidebar.locator('[title="Maximum context window size for this model"]')).toHaveText("1.5m")

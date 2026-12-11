@@ -4,6 +4,8 @@ import type { ClineApiServerMock } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { expectComposerPlaceholder, expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { closeElectronHost, quitElectronHost } from "@e2e/utils/host-lifecycle"
+import { captureRegion } from "@e2e/utils/region-screenshot"
 import { expect, type Frame, type Page, type TestInfo } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
 
@@ -31,9 +33,10 @@ async function readSettings(dlineDir: string): Promise<StoredSettings> {
 async function openSidebar(
     app: ElectronApplication,
     helper: E2ETestHelper,
+    options?: { restoring: boolean },
 ): Promise<{ page: Awaited<ReturnType<ElectronApplication["firstWindow"]>>; sidebar: Frame }> {
     const page = await app.firstWindow()
-    await E2ETestHelper.openClineSidebar(page)
+    await E2ETestHelper.openClineSidebar(page, options)
     const sidebar = await helper.getSidebar(page)
     await E2ETestHelper.dismissWhatsNewModal(sidebar)
     await helper.signin(sidebar)
@@ -53,7 +56,7 @@ async function openFeatureSettings(page: Page, sidebar: Frame): Promise<void> {
             await page.getByRole("button", { name: "Settings", exact: true }).click()
         }
         await expect(settingsHeading).toBeVisible({ timeout: 5_000 })
-    }).toPass({ timeout: 45_000 })
+    }).toPass()
 
     await sidebar.getByTestId("tab-features").click()
     await expect(sidebar.getByRole("heading", { name: "Feature Settings" })).toBeVisible()
@@ -62,7 +65,11 @@ async function openFeatureSettings(page: Page, sidebar: Frame): Promise<void> {
 e2e(
     "Welcome - Recent fits without scrolling and the MCP feature toggle persists across restart",
     async ({ dlineDir, dlineDocsDir, helper, openVSCode, userDataDir, workspaceDir }) => {
-        e2e.setTimeout(180_000)
+        // This journey launches VS Code twice. Its bounded waits already allow 60s for the activity
+        // item, 60s for the sidebar frame and 180s for the sign-in view, so a deadline equal to the
+        // sign-in wait alone turns a slow-but-successful restart into "test timeout exceeded" with no
+        // failing assertion. Budget the sum so the real step reports itself when it does not settle.
+        e2e.setTimeout(300_000)
         const tasksDir = path.join(dlineDocsDir, "tasks")
         await mkdir(tasksDir, { recursive: true })
         const baseTimestamp = Date.now() - 60_000
@@ -97,19 +104,22 @@ e2e(
                 await expect(sidebar.getByRole("button", { name: "Show MCP Servers", exact: true })).toHaveCount(0)
             })
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-            await app.close()
+            await closeElectronHost(app)
             app = undefined
+            // The restarted window has its own webview. Keep the cached frame from the closed
+            // host from being returned while the new sidebar is still attaching.
+            helper.clearCachedFrame()
 
             await e2e.step("the disabled setting and absent control survive a real restart", async () => {
                 app = await openVSCode(workspaceDir)
-                const reopened = await openSidebar(app, helper)
+                const reopened = await openSidebar(app, helper, { restoring: true })
                 await expect(reopened.sidebar.getByRole("button", { name: "Show MCP Servers", exact: true })).toHaveCount(0)
                 await openFeatureSettings(reopened.page, reopened.sidebar)
                 await expect(reopened.sidebar.locator('[id="Enable MCP"]')).toHaveAttribute("aria-checked", "false")
                 await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
             })
         } finally {
-            await app?.close()
+            await closeElectronHost(app)
         }
     },
 )
@@ -117,7 +127,7 @@ e2e(
 async function checkRecentLayout(page: Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "New Task", exact: true }).click()
     const recentList = sidebar.locator(".history-preview-list")
-    await expect(recentList).toBeVisible({ timeout: 30_000 })
+    await expect(recentList).toBeVisible()
     await expect(sidebar.getByText("E2E_WELCOME_LAYOUT_TASK_14", { exact: false })).toBeVisible()
 
     const layout = await recentList.evaluate((element) => {
@@ -195,7 +205,7 @@ async function returnToChat(sidebar: Frame): Promise<void> {
 
 async function closeTask(sidebar: Frame): Promise<void> {
     const close = sidebar.getByRole("button", { name: "Close Task", exact: true })
-    await expect(close).toBeVisible({ timeout: 60_000 })
+    await expect(close).toBeVisible()
     await close.click()
     await expect(close).toHaveCount(0)
     const input = sidebar.getByTestId("chat-input")
@@ -209,14 +219,14 @@ async function sendTask(sidebar: Frame, text: string): Promise<void> {
     await input.fill(text)
     await sidebar.getByTestId("send-button").click()
     // Four parallel VS Code windows make the first render slower than the default 5s assertion budget.
-    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByText(text, { exact: true }).first()).toBeVisible()
 }
 
 async function waitForMcp(sidebar: Frame, name: string): Promise<void> {
     const show = sidebar.getByRole("button", { name: "Show MCP Servers", exact: true })
-    await expect(show).toBeVisible({ timeout: 60_000 })
+    await expect(show).toBeVisible()
     await show.click()
-    await expect(sidebar.getByText(name, { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(name, { exact: true })).toBeVisible()
     const hide = sidebar.getByRole("button", { name: "Hide MCP Servers", exact: true })
     await expect(hide).toBeVisible()
     await hide.click()
@@ -247,20 +257,20 @@ async function checkStdioReuse(sidebar: Frame, server: ClineApiServerMock, userD
         },
     )
     await waitForMcp(sidebar, STABLE_SERVER)
-    await expect.poll(countSpawns, { timeout: 60_000 }).toBe(1)
+    await expect.poll(countSpawns).toBe(1)
     await openMcpConfigure(sidebar)
     await returnToChat(sidebar)
     await expect.poll(countSpawns).toBe(1)
 
     await sendTask(sidebar, first)
-    await expect(sidebar.getByText("E2E_LIFECYCLE_FIRST_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_LIFECYCLE_FIRST_DONE", { exact: false }).last()).toBeVisible()
     await expect.poll(countSpawns).toBe(1)
     await closeTask(sidebar)
     await waitForMcp(sidebar, STABLE_SERVER)
     await expect.poll(countSpawns).toBe(1)
 
     await sendTask(sidebar, second)
-    await expect(sidebar.getByText("E2E_LIFECYCLE_SECOND_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_LIFECYCLE_SECOND_DONE", { exact: false }).last()).toBeVisible()
     await expect.poll(countSpawns).toBe(1)
     expect(server.getMockConsumptions("openai-compatible-chat").map((entry) => entry.contractError)).toEqual([
         undefined,
@@ -270,13 +280,13 @@ async function checkStdioReuse(sidebar: Frame, server: ClineApiServerMock, userD
     await closeTask(sidebar)
 }
 
-async function checkMarketplace(sidebar: Frame, testInfo: TestInfo): Promise<void> {
+async function checkMarketplace(app: ElectronApplication, sidebar: Frame, testInfo: TestInfo): Promise<void> {
     await openMcpConfigure(sidebar)
     const marketplace = sidebar.getByRole("button", { name: "Marketplace", exact: true })
     await marketplace.click()
     // Keystrokes cross renders to catch a fetch loop unmounting the search field.
     const search = sidebar.locator('vscode-text-field[placeholder="Search MCPs..."] input')
-    await expect(search).toBeVisible({ timeout: 60_000 })
+    await expect(search).toBeVisible()
     await search.click()
     await sidebar.page().keyboard.type("filesystem", { delay: 60 })
     await expect(search).toHaveValue("filesystem")
@@ -313,7 +323,7 @@ async function checkMarketplace(sidebar: Frame, testInfo: TestInfo): Promise<voi
     await marketplace.click()
     await expect(search).toBeVisible()
     const screenshot = testInfo.outputPath("mcp-marketplace-view.png")
-    await sidebar.locator("body").screenshot({ path: screenshot })
+    await captureRegion(app, sidebar.locator("body"), screenshot)
     await testInfo.attach("mcp-marketplace-view", { path: screenshot, contentType: "image/png" })
     await returnToChat(sidebar)
 }
@@ -340,9 +350,9 @@ async function setGlobalApproval(sidebar: Frame, enabled: boolean): Promise<void
 async function openToolApproval(sidebar: Frame) {
     await openMcpConfigure(sidebar)
     const row = sidebar.getByText(APPROVAL_SERVER, { exact: true }).filter({ visible: true })
-    await expect(row).toHaveCount(1, { timeout: 60_000 })
+    await expect(row).toHaveCount(1)
     await row.click()
-    await expect(sidebar.getByText("Tools (1)", { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("Tools (1)", { exact: true })).toBeVisible()
     const checkbox = sidebar.locator(`vscode-checkbox[data-tool="${ECHO_TOOL}"]`)
     await expect(checkbox).toHaveCount(1)
     // The toolkit updates aria-checked asynchronously after mounting the row.
@@ -391,7 +401,7 @@ function expectEchoRequests(server: ClineApiServerMock, tools: readonly string[]
 
 async function approveEcho(sidebar: Frame, server: ClineApiServerMock, requestCount: number): Promise<void> {
     const approve = sidebar.getByText("Approve", { exact: true })
-    await expect(approve).toBeVisible({ timeout: 60_000 })
+    await expect(approve).toBeVisible()
     expect(server.getRequestCount(RESPONSES)).toBe(requestCount)
     await approve.click()
 }
@@ -407,7 +417,7 @@ async function checkGlobalGate(sidebar: Frame, server: ClineApiServerMock, docsD
     enqueueEcho(server, { call: "call_mcp_global_gate", value: "E2E_MCP_GLOBAL_GATE", result })
     await sendTask(sidebar, "Use the MCP echo tool only after I approve the global gate.")
     await approveEcho(sidebar, server, 1)
-    await expect(sidebar.getByText(result, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(result, { exact: false }).last()).toBeVisible()
     expectEchoRequests(server, ["use_mcp_tool", "attempt_completion"])
     await closeTask(sidebar)
 }
@@ -426,7 +436,7 @@ async function checkToolGate(sidebar: Frame, server: ClineApiServerMock, docsDir
         chunks: ["E2E_MCP_AGGREGATE_FIRST", "E2E_MCP_AGGREGATE_SECOND"],
     })
     await sendTask(sidebar, "Use the configured MCP echo tool without asking me first.")
-    await expect(sidebar.getByText(result, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(result, { exact: false }).last()).toBeVisible()
     await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
     await sidebar.getByRole("button", { name: "Expand MCP call" }).click()
     await expect(sidebar.getByTestId("mcp-request-card")).toHaveCount(1)
@@ -453,7 +463,7 @@ async function checkToolGate(sidebar: Frame, server: ClineApiServerMock, docsDir
     enqueueEcho(server, { call: "call_mcp_disabled_waiting", value: "E2E_MCP_DISABLED_WAITING", result: disabled })
     await sendTask(sidebar, "Use the MCP echo tool and wait for explicit approval.")
     await approveEcho(sidebar, server, 3)
-    await expect(sidebar.getByText(disabled, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(disabled, { exact: false }).last()).toBeVisible()
     expectEchoRequests(server, ["use_mcp_tool", "attempt_completion", "use_mcp_tool", "attempt_completion"])
 }
 
@@ -469,7 +479,7 @@ e2e(
                 checkStdioReuse(sidebar, server, userDataDir),
             )
             await e2e.step("Marketplace keeps the search field mounted and confines scrolling to the content", () =>
-                checkMarketplace(sidebar, testInfo),
+                checkMarketplace(app, sidebar, testInfo),
             )
             await configureStdio(dlineDocsDir, APPROVAL_SERVER)
             await waitForMcp(sidebar, APPROVAL_SERVER)
@@ -482,7 +492,7 @@ e2e(
             )
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await quitElectronHost(app)
         }
     },
 )

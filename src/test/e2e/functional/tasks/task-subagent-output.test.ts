@@ -1,7 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import * as path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
+import { folderE2e } from "@e2e/utils/folder-host"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { captureRegion } from "@e2e/utils/region-screenshot"
 import { openSubagentCard, subagentCardByTask } from "@e2e/utils/subagent-card"
 import { sendTask, setAutoApproveAction } from "@e2e/utils/task-tool-fixture"
 import { expect } from "@playwright/test"
@@ -38,10 +40,12 @@ function expectReasoningSummary(input: readonly unknown[], text: string): void {
     )
 }
 
-e2e(
+folderE2e(
     "Tools - subagent retains request history and applies its YAML output budget",
-    async ({ helper, server, sidebar, userDataDir, workspaceDir }) => {
+    async function checkSubagentBudget({ folderHost, server }) {
         e2e.setTimeout(180_000)
+        const { sidebar, userDataDir, workspaceDir } = folderHost
+        await folderHost.closeOpenTask()
         const subagentDirectory = path.join(workspaceDir, ".agents", "subagents")
         const yamlSystemPromptMarker = "E2E_SUBAGENT_YAML_SYSTEM_PROMPT"
         // Stay above the minimum so the configured allowance is the value under test.
@@ -68,7 +72,6 @@ Return only the highest-value findings.`,
             "utf8",
         )
 
-        await helper.signin(sidebar)
         await setAutoApproveAction(sidebar, "Read project files", false)
         server.resetOpenAiMock()
         server.enqueueOpenAiResponses(
@@ -131,11 +134,9 @@ Return only the highest-value findings.`,
 
         await sendTask(sidebar, "Run the configured output-budget subagent.")
         const approveButton = sidebar.getByText("Approve", { exact: true })
-        await expect(approveButton).toBeVisible({ timeout: 60_000 })
+        await expect(approveButton).toBeVisible()
         await approveButton.click()
-        await expect(sidebar.getByText("E2E_SUBAGENT_OUTPUT_BUDGET_DONE", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_SUBAGENT_OUTPUT_BUDGET_DONE", { exact: false }).last()).toBeVisible()
 
         await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(2)
         await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(3)
@@ -183,10 +184,12 @@ Return only the highest-value findings.`,
     },
 )
 
-e2e(
+folderE2e(
     "Tools - subagent aligns header actions, wraps context, and orders Tools before output",
-    async ({ helper, page, server, sidebar, userDataDir }) => {
+    async function checkSubagentLayout({ folderHost, server }) {
         e2e.setTimeout(180_000)
+        const { page, sidebar, userDataDir } = folderHost
+        await folderHost.closeOpenTask()
         await page.setViewportSize({ width: 1200, height: 800 })
         const subagentTask = "E2E_SUBAGENT_RENDERING_TASK"
         const subagentContext = [
@@ -195,7 +198,6 @@ e2e(
             "Keep this third context line hidden as well.",
         ].join("\n")
 
-        await helper.signin(sidebar)
         await setAutoApproveAction(sidebar, "Read project files", false)
         server.resetOpenAiMock()
         server.enqueueOpenAiResponses(
@@ -243,11 +245,9 @@ e2e(
 
         await sendTask(sidebar, "Ask a subagent to inspect the workspace in order.")
         const approveButton = sidebar.getByText("Approve", { exact: true })
-        await expect(approveButton).toBeVisible({ timeout: 60_000 })
+        await expect(approveButton).toBeVisible()
         await approveButton.click()
-        await expect(sidebar.getByText("E2E_SUBAGENT_RENDERING_DONE", { exact: false }).last()).toBeVisible({
-            timeout: 60_000,
-        })
+        await expect(sidebar.getByText("E2E_SUBAGENT_RENDERING_DONE", { exact: false }).last()).toBeVisible()
 
         const subagentCard = subagentCardByTask(sidebar, subagentTask)
         await expect(subagentCard).toBeVisible()
@@ -394,7 +394,7 @@ e2e(
                 return { overflowX: style.overflowX, overflowY: style.overflowY }
             }),
         ).toEqual({ overflowX: "hidden", overflowY: "auto" })
-        await subagentCard.screenshot({ path: e2e.info().outputPath("subagent-bounded-sections.png") })
+        await captureRegion(folderHost.app, subagentCard, e2e.info().outputPath("subagent-bounded-sections.png"))
         await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
     },
 )

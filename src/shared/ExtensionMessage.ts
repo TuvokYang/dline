@@ -136,6 +136,7 @@ export interface ExtensionState {
     terminalCommandHandoffSeconds: number
     /** How long a provider stream may stay silent before it is treated as stalled (seconds). */
     streamIdleTimeoutSeconds?: number
+    autoRetryUsageLimit?: boolean
     maxConsecutiveMistakes: number
     defaultTerminalProfile?: string
     vscodeTerminalExecutionMode: string

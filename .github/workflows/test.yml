@@ -100,18 +100,12 @@ jobs:
       OTEL_EXPORTER_OTLP_HEADERS: ${{ inputs.package_profile == 'release' && secrets.OTEL_EXPORTER_OTLP_HEADERS || '' }}
 
   e2e:
-    name: E2E (Open VSX)
-    needs: package
+    name: Work E2E
+    needs: [package, package-marketplace]
     uses: ./.github/workflows/e2e.yml
     with:
       artifact_name: ${{ needs.package.outputs.artifact_name }}
+      artifact_sha256: ${{ needs.package.outputs.sha256 }}
+      marketplace_artifact_name: ${{ needs.package-marketplace.outputs.artifact_name }}
+      marketplace_artifact_sha256: ${{ needs.package-marketplace.outputs.sha256 }}
       commit_sha: ${{ needs.package.outputs.commit_sha }}
-
-  e2e-marketplace:
-    name: E2E (Marketplace)
-    needs: package-marketplace
-    uses: ./.github/workflows/e2e.yml
-    with:
-      artifact_name: ${{ needs.package-marketplace.outputs.artifact_name }}
-      commit_sha: ${{ needs.package-marketplace.outputs.commit_sha }}
-      registry: vscode-marketplace

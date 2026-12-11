@@ -1,4 +1,4 @@
-import { CircleSlashIcon, RefreshCwIcon, TimerIcon } from "lucide-react"
+import { CheckIcon, CircleSlashIcon, RefreshCwIcon, TimerIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiErrorBox } from "./ApiErrorBox"
@@ -13,6 +13,8 @@ export interface UsageLimitCardInfo {
     readonly check: number
     readonly maxChecks: number
     readonly failed: boolean
+    /** The window was lifted and the request continued; the card is the record of it. */
+    readonly recovered: boolean
 }
 
 export interface UsageLimitPayload {
@@ -58,6 +60,7 @@ export function parseUsageLimitPayload(text?: string): UsageLimitPayload | undef
         check: value.check,
         maxChecks: typeof value.maxChecks === "number" ? value.maxChecks : 0,
         failed: value.failed === true,
+        recovered: value.recovered === true,
     }
     return {
         info,
@@ -105,9 +108,11 @@ export function UsageLimitCardView({ payload, now }: { payload: UsageLimitPayloa
         : t("chatRows.usageLimit.resetUnknown")
     const status = info.failed
         ? t("chatRows.usageLimit.stopped")
-        : checking
-          ? t("chatRows.usageLimit.checking")
-          : t("chatRows.usageLimit.nextCheck", { duration: formatUsageLimitDuration(nextCheckAtMs - now) })
+        : info.recovered
+          ? t("chatRows.usageLimit.recovered")
+          : checking
+            ? t("chatRows.usageLimit.checking")
+            : t("chatRows.usageLimit.nextCheck", { duration: formatUsageLimitDuration(nextCheckAtMs - now) })
     return (
         <ApiErrorBox
             copyable
@@ -117,6 +122,8 @@ export function UsageLimitCardView({ payload, now }: { payload: UsageLimitPayloa
             <div className="flex items-start gap-2 text-xs">
                 {info.failed ? (
                     <CircleSlashIcon className="mt-0.5 size-3 shrink-0 text-error" />
+                ) : info.recovered ? (
+                    <CheckIcon className="mt-0.5 size-3 shrink-0 text-success" />
                 ) : checking ? (
                     <RefreshCwIcon className="mt-0.5 size-3 shrink-0 animate-spin text-link" />
                 ) : (

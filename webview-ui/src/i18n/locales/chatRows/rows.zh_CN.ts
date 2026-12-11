@@ -84,6 +84,7 @@ export const rowsZhCN = {
     "chatRows.usageLimit.nextCheck": ({ duration }) => `${duration}后检查`,
     "chatRows.usageLimit.checking": "正在检查额度是否恢复…",
     "chatRows.usageLimit.stopped": "已过重置时间仍受限，自动检查已停止",
+    "chatRows.usageLimit.recovered": "额度限制已解除，请求已继续",
     "chatRows.usageLimit.checks": ({ count }) => `已检查 ${count} 次`,
     "chatRows.requestStart.reading": ({ path }) => `正在读取 ${path}…`,
     "chatRows.requestStart.exploring": ({ path }) => `正在浏览 ${path}/…`,

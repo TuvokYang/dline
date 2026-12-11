@@ -17,9 +17,11 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { type ElectronApplication, expect, type Frame, type Locator, type Page, test } from "@playwright/test"
 import { downloadAndUnzipVSCode, SilentReporter } from "@vscode/test-electron"
-import { _electron } from "playwright"
 import { ClineApiServerMock } from "../fixtures/server"
 import { type E2EProfileMode, type PreparedE2EState, prepareE2EState } from "./api-profile"
+import { recordFirstWindow, recordWindowReady } from "./functional-host-timing"
+import { closeElectronHost, launchElectronHost, quitElectronHost } from "./host-lifecycle"
+import { responseTimeout, VSCODE_LAUNCH_MS } from "./response-timeout"
 import { E2E_OUTPUT_ROOT as E2E_OUTPUT_ROOT_PATH, E2E_RUN_ID as E2E_RUN_NAMESPACE } from "./run-context"
 import {
     createLaunchIsolation,
@@ -42,6 +44,14 @@ import { withWorkerDisplay } from "./worker-display"
 
 /** Bound for re-proving a palette option is clickable; a closed QuickInput fails here and is retried. */
 const COMMAND_OPTION_ACTIONABLE_TIMEOUT_MS = 5_000
+const PALETTE_PREPARATION_MS = 2_000
+
+function remainingTime(deadline: number | undefined): number | undefined {
+    if (deadline === undefined) return undefined
+    const remaining = Math.ceil(deadline - performance.now())
+    if (remaining <= 0) throw new Error("The Dline view command exceeded its response budget")
+    return remaining
+}
 
 interface E2ETaskDirectories {
     dlineDir: string
@@ -100,6 +110,21 @@ const ALWAYS_ALLOWED_DLINE_OUTPUT_ERRORS: RegExp[] = [
     /Error fetching Vercel AI Gateway models/i,
     /Failed to refresh MCP marketplace/i,
 ]
+
+/** Where one test started observing the Dline Output log of a host it shares with other files. */
+export interface DlineOutputBaseline {
+    readonly path: string
+    readonly length: number
+}
+
+const SIDEBAR_STARTUP_MS = 60_000
+const initializedSidebars = new WeakSet<Page>()
+
+function sidebarTimeout(page: Page): number {
+    // A new window (including a real restart) must activate the extension before any business action runs.
+    // Reopening a sidebar in the same window does not get a second startup allowance.
+    return initializedSidebars.has(page) ? responseTimeout(SIDEBAR_STARTUP_MS) : SIDEBAR_STARTUP_MS
+}
 
 export class E2ETestHelper {
     // Constants
@@ -161,17 +186,10 @@ export class E2ETestHelper {
         return `${baseName}${projectSuffix}`
     }
 
-    public static async waitUntil(predicate: () => boolean | Promise<boolean>, maxDelay = 10000): Promise<void> {
-        let delay = 10
-        const start = Date.now()
-
-        while (!(await predicate())) {
-            if (Date.now() - start > maxDelay) {
-                throw new Error(`waitUntil timeout after ${maxDelay}ms`)
-            }
-            await new Promise((resolve) => setTimeout(resolve, delay))
-            delay = Math.min(delay << 1, 1000) // Cap at 1s
-        }
+    public static async waitUntil(predicate: () => boolean | Promise<boolean>, maxDelay = 10_000): Promise<void> {
+        await expect
+            .poll(predicate, { timeout: responseTimeout(maxDelay), intervals: [10, 20, 40, 80, 160, 320, 640, 1_000] })
+            .toBe(true)
     }
 
     public static async waitForValue<T>(predicate: () => T | undefined | Promise<T | undefined>, maxDelay = 10000): Promise<T> {
@@ -184,6 +202,9 @@ export class E2ETestHelper {
     }
 
     public async getSidebar(page: Page): Promise<Frame> {
+        if (this.cachedFrame?.page() === page && !page.isClosed() && !this.cachedFrame.isDetached()) return this.cachedFrame
+        this.cachedFrame = null
+
         const consoleErrors: string[] = []
         const pageErrors: string[] = []
         const onConsole = (message: { type(): string; text(): string }) => {
@@ -192,82 +213,38 @@ export class E2ETestHelper {
         const onPageError = (error: Error) => pageErrors.push(error.stack ?? error.message)
         page.on("console", onConsole)
         page.on("pageerror", onPageError)
-
-        const findSidebarFrame = async (): Promise<Frame | null> => {
-            // Check cached frame first
-            if (this.cachedFrame && !this.cachedFrame.page().isClosed() && !this.cachedFrame.isDetached()) {
-                return this.cachedFrame
-            }
-            this.cachedFrame = null
-
-            for (const frame of page.frames()) {
-                if (frame.isDetached()) {
-                    continue
-                }
-
-                try {
-                    const title = await frame.title()
-                    const isNamedDlineFrame = title.startsWith("Cline") || title.startsWith("Dline")
-                    const isVsCodeWebviewFrame =
-                        frame !== page.mainFrame() &&
-                        frame.url().startsWith("vscode-webview://") &&
-                        (await frame.locator("#root").count()) > 0
-                    if (isNamedDlineFrame || isVsCodeWebviewFrame) {
-                        this.cachedFrame = frame
-                        return frame
-                    }
-                } catch (error: unknown) {
-                    if (!E2ETestHelper.isStaleFrameError(page, error)) {
-                        throw error
-                    }
-                }
-            }
-            return null
-        }
-
-        // Use a longer timeout (60s) for the sidebar: Windows and macOS CI runners can be slow.
         try {
-            await E2ETestHelper.waitUntil(async () => (await findSidebarFrame()) !== null, 60_000)
-        } catch (error) {
-            const observedFrames: Array<{ title?: string; url: string; rootCount?: number; error?: string }> = []
-            for (const frame of page.frames()) {
-                try {
-                    observedFrames.push({
-                        title: await frame.title(),
-                        url: frame.url(),
-                        rootCount: await frame.locator("#root").count(),
-                    })
-                } catch (frameError) {
-                    observedFrames.push({
-                        url: frame.url(),
-                        error: frameError instanceof Error ? frameError.message : String(frameError),
-                    })
-                }
+            // VS Code mounts the webview overlay at workbench level, not inside the sidebar DOM.
+            // Dline contributes one webview view; editor tabs have a different purpose.
+            const shell = page
+                .locator('iframe.webview[src^="vscode-webview://"][src*="purpose=webviewView"]')
+                .and(page.locator('iframe[src*=".dline&" i], iframe[src*=".dline-insiders&" i]'))
+            const root = shell.contentFrame().frameLocator("iframe#active-frame").locator("#root")
+            // Callers need a Frame for the sign-in and interaction helpers. Resolve it from the
+            // exact matched root; the locator can follow a shell replacement during the wait.
+            const element = await root.elementHandle({ timeout: sidebarTimeout(page) })
+            try {
+                const frame = await element.ownerFrame()
+                if (!frame || frame.isDetached()) throw new Error("Dline sidebar detached while resolving its root")
+                this.cachedFrame = frame
+                initializedSidebars.add(page)
+                recordWindowReady(page, "sidebar")
+                return frame
+            } finally {
+                await element.dispose()
             }
-            const dlineTabs = await page.getByRole("tab", { name: /Dline/ }).evaluateAll((elements) =>
-                elements.map((element) => ({
-                    ariaExpanded: element.getAttribute("aria-expanded"),
-                    ariaSelected: element.getAttribute("aria-selected"),
-                    className: element.className,
-                    outerHtml: element.outerHTML.slice(0, 1_000),
-                })),
-            )
-            const webviewHosts = await page.locator("iframe, webview").evaluateAll((elements) =>
-                elements.map((element) => ({
-                    className: element.className,
-                    hidden: element.hasAttribute("hidden"),
-                    outerHtml: element.outerHTML.slice(0, 1_000),
-                })),
-            )
+        } catch (error) {
+            const frameUrls = page.frames().map((frame) => frame.url().split("?")[0])
             throw new Error(
-                `Dline sidebar frame unavailable; observed=${JSON.stringify({ observedFrames, dlineTabs, webviewHosts, consoleErrors, pageErrors })}`,
-                { cause: error },
+                `Dline sidebar frame unavailable; observed=${JSON.stringify({ frameUrls, consoleErrors, pageErrors })}`,
+                {
+                    cause: error,
+                },
             )
         } finally {
             page.off("console", onConsole)
             page.off("pageerror", onPageError)
         }
-        return (await findSidebarFrame()) || page.mainFrame()
     }
 
     public static async rmForRetries(path: PathLike, options?: RmOptions): Promise<void> {
@@ -297,30 +274,41 @@ export class E2ETestHelper {
         const onPageError = (error: Error) => pageErrors.push(error.stack ?? error.message)
         page.on("console", onConsole)
         page.on("pageerror", onPageError)
-        const bringYourOwnKey = webview.getByText("Bring my own API key")
-        const chatInput = webview.getByTestId("chat-input")
+        // A restarted window reloads the workbench webview after the caller resolved the sidebar
+        // frame, which detaches the handle it passed in. Re-resolve that frame while waiting so the
+        // assertion runs against the live sidebar instead of a detached one, and keep the wait tied
+        // to the observable sign-in or chat view rather than a fixed delay.
+        let sidebar = webview
         try {
-            // The webview may need longer than the 5s expect default to mount on a loaded
-            // CI runner; every functional job shares the same runner pool.
-            await expect(bringYourOwnKey.or(chatInput)).toBeVisible({ timeout: 30_000 })
+            await expect(async () => {
+                if (sidebar.isDetached() || sidebar.page().isClosed()) {
+                    sidebar = await this.getSidebar(page)
+                }
+                await expect(sidebar.getByText("Bring my own API key").or(sidebar.getByTestId("chat-input"))).toBeVisible({
+                    timeout: responseTimeout(30_000),
+                })
+            }).toPass({ timeout: responseTimeout(180_000) })
 
+            const bringYourOwnKey = sidebar.getByText("Bring my own API key")
+            const chatInput = sidebar.getByTestId("chat-input")
             if (await bringYourOwnKey.isVisible()) {
                 await bringYourOwnKey.click()
-                await webview.getByRole("button", { name: "Continue" }).click()
-                await webview.getByRole("button", { name: "Add API" }).click()
+                await sidebar.getByRole("button", { name: "Continue" }).click()
+                await sidebar.getByRole("button", { name: "Add API" }).click()
 
-                const providerSelector = webview.getByRole("combobox").first()
+                const providerSelector = sidebar.getByRole("combobox").first()
                 await providerSelector.selectOption("openrouter")
-                await webview.getByRole("textbox", { name: "OpenRouter API Key" }).fill("test-api-key")
-                await webview.getByRole("button", { name: "Continue" }).click()
+                await sidebar.getByRole("textbox", { name: "OpenRouter API Key" }).fill("test-api-key")
+                await sidebar.getByRole("button", { name: "Continue" }).click()
             }
 
             await expect(chatInput).toBeVisible()
+            recordWindowReady(page, "composer")
 
             // Dismiss "What's New" version announcement if present
-            await E2ETestHelper.dismissWhatsNewModal(webview)
+            await E2ETestHelper.dismissWhatsNewModal(sidebar)
         } catch (error) {
-            const rootHtml = await webview
+            const rootHtml = await sidebar
                 .locator("#root")
                 .innerHTML()
                 .catch(() => "<root unavailable>")
@@ -334,11 +322,30 @@ export class E2ETestHelper {
         }
     }
 
-    public static async openClineSidebar(page: Page): Promise<void> {
+    public static async openClineSidebar(page: Page, options?: { restoring: boolean }): Promise<void> {
         const activityBar = page.locator('[id="workbench.parts.activitybar"]')
         const dlineTab = activityBar.getByRole("tab", { name: /Dline/ })
-        await expect(dlineTab).toBeVisible({ timeout: 60_000 })
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        if (options?.restoring) {
+            // The workbench can restore the sidebar while a tab click is in flight. Show is not a toggle.
+            const budget = sidebarTimeout(page)
+            const deadline = performance.now() + budget
+            await test.step(
+                "Show the Dline view after restart",
+                async () => {
+                    await expect(dlineTab).toBeVisible({ timeout: remainingTime(deadline) })
+                    if ((await dlineTab.getAttribute("aria-expanded", { timeout: remainingTime(deadline) })) !== "true") {
+                        await E2ETestHelper.runCommandPalette(page, "View: Show Dline", { deadline })
+                        await expect(dlineTab).toHaveAttribute("aria-expanded", "true", { timeout: remainingTime(deadline) })
+                    }
+                    await E2ETestHelper.movePointerOffActivityBar(page, remainingTime(deadline))
+                },
+                { timeout: budget },
+            )
+            return
+        }
+        await expect(dlineTab).toBeVisible({ timeout: sidebarTimeout(page) })
+        const maxAttempts = responseTimeout(SIDEBAR_STARTUP_MS) < SIDEBAR_STARTUP_MS ? 1 : 3
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             if ((await dlineTab.getAttribute("aria-expanded")) === "true") {
                 // A restored sidebar needs no click, but the pointer may still rest where the window
                 // opened it, over the activity bar.
@@ -353,7 +360,7 @@ export class E2ETestHelper {
                 await E2ETestHelper.movePointerOffActivityBar(page)
                 return
             } catch (error) {
-                if (attempt === 3) throw error
+                if (attempt === maxAttempts) throw error
             }
         }
     }
@@ -362,8 +369,8 @@ export class E2ETestHelper {
      * A pointer left resting on the activity item keeps its workbench hover open, and that hover
      * floats over the top of the sidebar, where it intercepts clicks on the task header controls.
      */
-    private static async movePointerOffActivityBar(page: Page): Promise<void> {
-        const sidebarBox = await page.locator(".part.sidebar").boundingBox()
+    private static async movePointerOffActivityBar(page: Page, timeout?: number): Promise<void> {
+        const sidebarBox = await page.locator(".part.sidebar").boundingBox({ timeout })
         if (!sidebarBox) return
         await page.mouse.move(sidebarBox.x + sidebarBox.width / 2, sidebarBox.y + sidebarBox.height / 2)
     }
@@ -387,57 +394,59 @@ export class E2ETestHelper {
      * webview can close QuickInput before the option is chosen; nothing executes until the click, so
      * the palette is reopened instead of failing on a race the command never observed.
      */
-    public static async runCommandPalette(page: Page, command: string): Promise<void> {
+    public static async runCommandPalette(page: Page, command: string, options?: { deadline: number }): Promise<void> {
         const maxAttempts = 3
+        const deadline = options?.deadline
         let commandOption: Locator
         for (let attempt = 1; ; attempt++) {
+            // A focus transfer can close QuickInput during any part of preparation, not just opening.
+            const prepareDeadline =
+                deadline === undefined ? undefined : Math.min(deadline, performance.now() + PALETTE_PREPARATION_MS)
             try {
-                commandOption = await E2ETestHelper.openCommandPaletteOption(page, command)
+                commandOption = await E2ETestHelper.openCommandPaletteOption(page, command, prepareDeadline)
                 // A trial click proves the option is still actionable without executing it.
-                await commandOption.click({ trial: true, timeout: COMMAND_OPTION_ACTIONABLE_TIMEOUT_MS })
+                await commandOption.click({
+                    trial: true,
+                    timeout: remainingTime(prepareDeadline) ?? COMMAND_OPTION_ACTIONABLE_TIMEOUT_MS,
+                })
                 break
             } catch (error) {
-                if (attempt === maxAttempts) throw error
-                await E2ETestHelper.closeQuickInput(page)
+                const expired = deadline !== undefined && performance.now() >= deadline
+                if (attempt === maxAttempts || page.isClosed() || expired) throw error
+                await E2ETestHelper.closeQuickInput(page, deadline)
             }
         }
         // The real click is the commit point. Replaying it could run a non-idempotent command such as
         // Reload Window twice, so a failure here is reported instead of retried.
-        await commandOption.click()
+        await commandOption.click({ timeout: remainingTime(deadline) })
     }
 
-    /**
-     * A frame that detached, navigated, or lost its out-of-process target while being queried is stale
-     * (for example a webview torn down by Reload Window), not a failure, as long as the page itself is open.
-     */
-    private static isStaleFrameError(page: Page, error: unknown): boolean {
-        if (page.isClosed()) return false
-        const message = error instanceof Error ? error.message : String(error)
-        return message.includes("detached") || message.includes("navigation") || message.includes("has been closed")
-    }
-
-    private static async closeQuickInput(page: Page): Promise<void> {
+    private static async closeQuickInput(page: Page, deadline: number | undefined): Promise<void> {
         const quickInput = page.locator(".quick-input-widget:visible")
         if ((await quickInput.count()) === 0) return
+        remainingTime(deadline)
         await page.keyboard.press("Escape")
-        await expect(quickInput).toHaveCount(0)
+        await expect(quickInput).toHaveCount(0, { timeout: remainingTime(deadline) })
     }
 
-    private static async openCommandPaletteOption(page: Page, command: string): Promise<Locator> {
+    private static async openCommandPaletteOption(page: Page, command: string, deadline: number | undefined): Promise<Locator> {
+        const timeout = () => remainingTime(deadline)
+        timeout()
         await page.keyboard.press("ControlOrMeta+Shift+p")
         const commandPalette = page.locator(".quick-input-widget:visible")
-        await expect(commandPalette).toHaveCount(1)
+        await expect(commandPalette).toHaveCount(1, { timeout: timeout() })
         const commandInput = commandPalette.locator("input")
-        await expect(commandInput).toBeVisible()
-        await expect(commandInput).toHaveAttribute("placeholder", /command/i)
-        await expect(commandInput).toHaveValue(">")
-        // pressSequentially uses Playwright's keyboard focus path; direct DOM focus can deactivate VS Code QuickInput.
-        await commandInput.pressSequentially(` ${command}`)
-        await expect(commandInput).toHaveAttribute("placeholder", /command/i)
-        await expect(commandInput).toHaveValue(`> ${command}`)
+        await expect(commandInput).toBeVisible({ timeout: timeout() })
+        await expect(commandInput).toHaveAttribute("placeholder", /command/i, { timeout: timeout() })
+        await expect(commandInput).toHaveValue(">", { timeout: timeout() })
+        // Use the focused QuickInput without transferring focus or sending one IPC sequence per character.
+        await expect(commandInput).toBeFocused({ timeout: timeout() })
+        await page.keyboard.insertText(` ${command}`)
+        await expect(commandInput).toHaveAttribute("placeholder", /command/i, { timeout: timeout() })
+        await expect(commandInput).toHaveValue(`> ${command}`, { timeout: timeout() })
         const commandOption = commandPalette.locator(".monaco-list-row").filter({ has: page.getByText(command, { exact: true }) })
-        await expect(commandOption).toHaveCount(1)
-        await expect(commandOption).toBeVisible()
+        await expect(commandOption).toHaveCount(1, { timeout: timeout() })
+        await expect(commandOption).toBeVisible({ timeout: timeout() })
         return commandOption
     }
 
@@ -452,25 +461,54 @@ export class E2ETestHelper {
         return result
     }
 
+    private static newestDlineOutputLog(userDataDir: string): string | undefined {
+        const candidates = E2ETestHelper.findDlineOutputLogs(path.join(userDataDir, "logs"))
+        return candidates.sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0]
+    }
+
     /** Read the backing log for the live Dline VS Code Output channel. */
     public static async readDlineOutput(userDataDir: string): Promise<string> {
-        const outputPath = await E2ETestHelper.waitForValue(() => {
-            const candidates = E2ETestHelper.findDlineOutputLogs(path.join(userDataDir, "logs"))
-            return candidates.sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0]
-        }, 10_000)
+        const outputPath = await E2ETestHelper.waitForValue<string>(() => E2ETestHelper.newestDlineOutputLog(userDataDir), 10_000)
         return readFileSync(outputPath, "utf8")
     }
 
     /** Read the newest Dline Output log without waiting for one to be created. */
     public static readDlineOutputIfPresent(userDataDir: string): string | undefined {
-        const candidates = E2ETestHelper.findDlineOutputLogs(path.join(userDataDir, "logs"))
-        const outputPath = candidates.sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0]
+        const outputPath = E2ETestHelper.newestDlineOutputLog(userDataDir)
         return outputPath ? readFileSync(outputPath, "utf8") : undefined
     }
 
+    /**
+     * Mark where the current test starts reading Dline Output.
+     *
+     * A host shared by one folder keeps appending to the same channel, so an assertion meant for
+     * one file must ignore the lines an earlier file produced, including the errors that file
+     * logged on purpose.
+     */
+    public static dlineOutputBaseline(userDataDir: string): DlineOutputBaseline | undefined {
+        const outputPath = E2ETestHelper.newestDlineOutputLog(userDataDir)
+        if (!outputPath) return undefined
+        return { path: outputPath, length: readFileSync(outputPath, "utf8").length }
+    }
+
+    /** Read the Dline Output written after a baseline; a rotated log counts entirely. */
+    public static readDlineOutputSince(userDataDir: string, baseline: DlineOutputBaseline | undefined): string {
+        const outputPath = E2ETestHelper.newestDlineOutputLog(userDataDir)
+        if (!outputPath) return ""
+        const output = readFileSync(outputPath, "utf8")
+        if (!baseline || baseline.path !== outputPath || output.length < baseline.length) return output
+        return output.slice(baseline.length)
+    }
+
     /** Fail when the Dline output channel contains an unexpected internal error or persistent write loop. */
-    public static async expectNoUnexpectedDlineErrors(userDataDir: string, allowed: RegExp[] = []): Promise<void> {
-        const output = await E2ETestHelper.readDlineOutput(userDataDir)
+    public static async expectNoUnexpectedDlineErrors(
+        userDataDir: string,
+        allowed: RegExp[] = [],
+        baseline?: DlineOutputBaseline,
+    ): Promise<void> {
+        const output = baseline
+            ? E2ETestHelper.readDlineOutputSince(userDataDir, baseline)
+            : await E2ETestHelper.readDlineOutput(userDataDir)
         const outputLines = output.split(/\r?\n/)
         const suspiciousLines = outputLines.filter((line) =>
             /\[error\]|uncaught|unhandled|TypeError|ReferenceError|invalid_runtime_event/i.test(line),
@@ -763,6 +801,17 @@ export const e2e = test
                 forceDeviceScaleFactor?: number
                 locale?: string
                 extensionPaths?: readonly string[]
+                // A host shared by a whole folder outlives one test, so it cannot use the
+                // per-test directories, extension slot or launch isolation below: each of them
+                // is deleted when its test ends. Callers owning a worker-lifetime host pass the
+                // worker-lifetime values here instead.
+                overrides?: {
+                    dlineDir: string
+                    dlineHomeDir: string
+                    dlineDocsDir: string
+                    extensionsDir: string
+                    launchIsolation: VSCodeLaunchIsolation
+                }
             },
         ) => Promise<ElectronApplication>
     }>({
@@ -799,18 +848,43 @@ export const e2e = test
                 reporter: new SilentReporter(),
                 timeout: E2E_VSCODE_DOWNLOAD_TIMEOUT_MS,
             })
-            const electronEnvironment = { ...process.env, ...portableEnvironment(launchIsolation) }
-            delete electronEnvironment.ELECTRON_RUN_AS_NODE
-            // Keep E2E terminals independent from the developer's active Conda session and profile auto-activation.
-            for (const name of Object.keys(electronEnvironment)) {
-                if (/^(?:CONDA_|_CONDA_|_CE_)/i.test(name)) delete electronEnvironment[name]
-            }
-            electronEnvironment.CONDA_AUTO_ACTIVATE_BASE = "false"
-            if (isolateOsHome) {
-                const isolatedOsHome = path.join(userDataDir, "os-home")
-                mkdirSync(isolatedOsHome, { recursive: true })
-                electronEnvironment.HOME = isolatedOsHome
-                electronEnvironment.USERPROFILE = isolatedOsHome
+            const buildEnvironment = (isolation: VSCodeLaunchIsolation, isolatedHomeRoot: string) => {
+                const environment = { ...process.env, ...portableEnvironment(isolation) }
+                delete environment.ELECTRON_RUN_AS_NODE
+                // Keep E2E terminals independent from the developer's active Conda session and profile auto-activation.
+                for (const name of Object.keys(environment)) {
+                    if (/^(?:CONDA_|_CONDA_|_CE_)/i.test(name)) delete environment[name]
+                }
+                environment.CONDA_AUTO_ACTIVATE_BASE = "false"
+                if (isolateOsHome) {
+                    const isolatedOsHome = path.join(isolatedHomeRoot, "os-home")
+                    mkdirSync(isolatedOsHome, { recursive: true })
+                    environment.HOME = isolatedOsHome
+                    environment.USERPROFILE = isolatedOsHome
+                }
+                if (mockConda) {
+                    const inheritedPath = Object.entries(environment).find(([name]) => name.toLowerCase() === "path")?.[1]
+                    for (const name of Object.keys(environment)) {
+                        if (name.toLowerCase() === "path") delete environment[name]
+                    }
+                    environment.PATH = [isolation.userDataDir, inheritedPath].filter(Boolean).join(path.delimiter)
+                    if (process.platform === "win32") {
+                        writeFileSync(
+                            path.join(isolation.userDataDir, "conda.cmd"),
+                            '@echo off\r\nif /I "%1"=="info" if /I "%2"=="--envs" if /I "%3"=="--json" (\r\n  echo {"envs":["C:\\\\fake-conda","C:\\\\fake-envs\\\\dline"],"envs_details":{"C:\\\\fake-conda":{"name":"base","active":true,"base":true},"C:\\\\fake-envs\\\\dline":{"name":"dline","active":false,"base":false}}}\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n',
+                            "utf8",
+                        )
+                    } else {
+                        const mockCondaPath = path.join(isolation.userDataDir, "conda")
+                        writeFileSync(
+                            mockCondaPath,
+                            '#!/bin/sh\nif [ "$1" = "info" ] && [ "$2" = "--envs" ] && [ "$3" = "--json" ]; then\n  printf \'%s\\n\' \'{"envs":["/opt/fake-conda","/opt/fake-envs/dline"],"envs_details":{"/opt/fake-conda":{"name":"base","active":true,"base":true},"/opt/fake-envs/dline":{"name":"dline","active":false,"base":false}}}\'\n  exit 0\nfi\nexit 1\n',
+                            "utf8",
+                        )
+                        chmodSync(mockCondaPath, 0o755)
+                    }
+                }
+                return environment
             }
             const configuredCdpPort = process.env.DLINE_E2E_CDP_PORT?.trim()
             if (configuredCdpPort && (!/^\d+$/.test(configuredCdpPort) || Number(configuredCdpPort) < 1)) {
@@ -820,38 +894,23 @@ export const e2e = test
             if (cdpPort !== undefined && cdpPort > 65_535) {
                 throw new Error(`DLINE_E2E_CDP_PORT exceeds 65535 for worker ${testInfo.workerIndex}: ${cdpPort}`)
             }
-            if (mockConda) {
-                const inheritedPath = Object.entries(electronEnvironment).find(([name]) => name.toLowerCase() === "path")?.[1]
-                for (const name of Object.keys(electronEnvironment)) {
-                    if (name.toLowerCase() === "path") delete electronEnvironment[name]
-                }
-                electronEnvironment.PATH = [userDataDir, inheritedPath].filter(Boolean).join(path.delimiter)
-                if (process.platform === "win32") {
-                    writeFileSync(
-                        path.join(userDataDir, "conda.cmd"),
-                        '@echo off\r\nif /I "%1"=="info" if /I "%2"=="--envs" if /I "%3"=="--json" (\r\n  echo {"envs":["C:\\\\fake-conda","C:\\\\fake-envs\\\\dline"],"envs_details":{"C:\\\\fake-conda":{"name":"base","active":true,"base":true},"C:\\\\fake-envs\\\\dline":{"name":"dline","active":false,"base":false}}}\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n',
-                        "utf8",
-                    )
-                } else {
-                    const mockCondaPath = path.join(userDataDir, "conda")
-                    writeFileSync(
-                        mockCondaPath,
-                        '#!/bin/sh\nif [ "$1" = "info" ] && [ "$2" = "--envs" ] && [ "$3" = "--json" ]; then\n  printf \'%s\\n\' \'{"envs":["/opt/fake-conda","/opt/fake-envs/dline"],"envs_details":{"/opt/fake-conda":{"name":"base","active":true,"base":true},"/opt/fake-envs/dline":{"name":"dline","active":false,"base":false}}}\'\n  exit 0\nfi\nexit 1\n',
-                        "utf8",
-                    )
-                    chmodSync(mockCondaPath, 0o755)
-                }
-            }
-
             const vsixPath = resolveDlineVsixPath(E2ETestHelper.CODEBASE_ROOT_DIR)
             await use(async (workspacePath: string, environmentOverrides = {}, launchOptions = {}) => {
-                if (installVsix) ensureDlineVsixInstalled(executablePath, extensionsDir, vsixPath)
+                const overrides = launchOptions.overrides
+                const launchDlineDir = overrides?.dlineDir ?? dlineDir
+                const launchDlineHomeDir = overrides?.dlineHomeDir ?? dlineHomeDir
+                const launchDlineDocsDir = overrides?.dlineDocsDir ?? dlineDocsDir
+                const launchExtensionsDir = overrides?.extensionsDir ?? extensionsDir
+                const launchIsolationForHost = overrides?.launchIsolation ?? launchIsolation
+                const electronEnvironment = buildEnvironment(launchIsolationForHost, launchIsolationForHost.userDataDir)
+                if (installVsix) ensureDlineVsixInstalled(executablePath, launchExtensionsDir, vsixPath)
                 const extensionLaunchArguments = createVSCodeExtensionLaunchArguments(
-                    extensionsDir,
+                    launchExtensionsDir,
                     installVsix ? undefined : E2ETestHelper.CODEBASE_ROOT_DIR,
                 )
-                const app = await _electron.launch({
+                const app = await launchElectronHost({
                     executablePath,
+                    timeout: VSCODE_LAUNCH_MS,
                     env: {
                         ...electronEnvironment,
                         E2E_TEST: "true",
@@ -863,11 +922,11 @@ export const e2e = test
                         DLINE_LOG_LEVEL: "debug",
                         ...(devWebview ? { IS_DEV: "true", DLINE_E2E_DEV_WEBVIEW: "true" } : {}),
                         DLINE_ENVIRONMENT: "local",
-                        DLINE_DIR: dlineDir,
-                        DLINE_HOME_DIR: dlineHomeDir,
+                        DLINE_DIR: launchDlineDir,
+                        DLINE_HOME_DIR: launchDlineHomeDir,
                         DLINE_E2E_API_BASE_URL: server.baseUrl,
                         ...environmentOverrides,
-                        DLINE_DOCS_DIR: dlineDocsDir,
+                        DLINE_DOCS_DIR: launchDlineDocsDir,
                         ...(forceStaleInitialState ? { DLINE_E2E_FORCE_STALE_INITIAL_STATE: "true" } : {}),
                         ...(grpcUnaryFaults ? { DLINE_E2E_GRPC_UNARY_FAULTS: grpcUnaryFaults } : {}),
                         GRPC_RECORDER_FILE_NAME: E2ETestHelper.generateTestFileName(testInfo.title, testInfo.project.name),
@@ -900,9 +959,14 @@ export const e2e = test
                 // Playwright applies `use.actionTimeout` while setting up a context of a browser launched
                 // through a BrowserType; `_electron.launch` skips that step, so without this one stalled
                 // action in the VS Code window would consume the whole test timeout.
-                if (actionTimeout) app.context().setDefaultTimeout(actionTimeout)
-                await E2ETestHelper.waitUntil(() => app.windows().length > 0)
-                return app
+                try {
+                    if (actionTimeout) app.context().setDefaultTimeout(actionTimeout)
+                    recordFirstWindow(await app.firstWindow({ timeout: VSCODE_LAUNCH_MS }))
+                    return app
+                } catch (error) {
+                    await closeElectronHost(app)
+                    throw error
+                }
             })
         },
     })
@@ -914,7 +978,7 @@ export const e2e = test
             try {
                 await use(app)
             } finally {
-                await app.close()
+                await quitElectronHost(app)
             }
         },
     })

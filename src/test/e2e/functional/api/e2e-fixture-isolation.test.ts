@@ -1,4 +1,5 @@
 import { existsSync, rmSync } from "node:fs"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import * as path from "node:path"
 import { E2ETestHelper } from "@e2e/utils/helpers"
 import { E2E_CODEBASE_ROOT, E2E_OUTPUT_ROOT, E2E_RUN_ID } from "@e2e/utils/run-context"
@@ -13,6 +14,7 @@ import {
     resolveWorkerExtensionsSlot,
     shouldPreinstallDlineVsix,
 } from "@e2e/utils/vscode-launch-isolation"
+import { prepareWebFetchBrowser, resolveChromiumSeed } from "@e2e/utils/web-fetch-browser-fixture"
 import { expect, test } from "@playwright/test"
 
 test("E2E fixture isolates run, worker, task, retry, and artifact directories", () => {
@@ -34,13 +36,78 @@ test("E2E fixture isolates run, worker, task, retry, and artifact directories", 
     )
 })
 
+test("Web Fetch shares one Chromium install across runs but isolates per-test browser files", async ({}, testInfo) => {
+    const seed = testInfo.outputPath("seed")
+    const firstRun = testInfo.outputPath("first-run")
+    const partial = path.join(seed, "partial.zip")
+    const binary = "browser-fixture"
+    const unexpectedDownload = async () => {
+        throw new Error("Unexpected Chromium download")
+    }
+
+    await expect(
+        resolveChromiumSeed(seed, firstRun, async (dir) => {
+            await mkdir(dir, { recursive: true })
+            await writeFile(partial, "incomplete")
+            throw new Error("Archive download interrupted")
+        }),
+    ).rejects.toThrow("Archive download interrupted")
+    await expect(resolveChromiumSeed(seed, firstRun, unexpectedDownload)).rejects.toThrow(/already attempted in this test run/)
+
+    await expect(
+        resolveChromiumSeed(seed, testInfo.outputPath("second-run"), async (dir) => {
+            expect(existsSync(partial)).toBe(false)
+            await mkdir(dir, { recursive: true })
+            await writeFile(path.join(dir, binary), "installed browser")
+        }),
+    ).resolves.toBe(seed)
+    const [firstSeed, otherSeed] = await Promise.all([
+        resolveChromiumSeed(seed, firstRun, unexpectedDownload),
+        resolveChromiumSeed(seed, testInfo.outputPath("third-run"), unexpectedDownload),
+    ])
+
+    const prepare = async (name: string, source: string) => {
+        const data = testInfo.outputPath(name, "state")
+        const home = testInfo.outputPath(name, "home")
+        const settings = path.join(data, "data", "settings")
+        await mkdir(settings, { recursive: true })
+        await writeFile(path.join(settings, "settings.json"), "{}")
+        await prepareWebFetchBrowser(data, home, source)
+        return path.join(home, "puppeteer", binary)
+    }
+    const [firstCopy, otherCopy] = await Promise.all([prepare("test-a", firstSeed), prepare("test-b", otherSeed)])
+    await writeFile(firstCopy, "modified by test A")
+    await expect(readFile(otherCopy, "utf8")).resolves.toBe("installed browser")
+    await expect(readFile(path.join(seed, binary), "utf8")).resolves.toBe("installed browser")
+})
+
 test("E2E fixture keeps one launch's user data on a short temp path", () => {
     const isolation = createLaunchIsolation("dline-e2e-user-data-")
     try {
-        expect(path.basename(E2E_LAUNCH_ROOT)).toBe(E2E_RUN_ID)
+        // The run id is too long to repeat in the temporary root: a digest keeps it unique and short.
+        expect(path.basename(E2E_LAUNCH_ROOT)).toMatch(/^r[0-9a-f]{12}$/)
         expect(E2E_LAUNCH_ROOT.startsWith(E2E_CODEBASE_ROOT)).toBe(false)
         expect(path.dirname(isolation.portableRoot)).toBe(E2E_LAUNCH_ROOT)
         expect(existsSync(isolation.userDataDir)).toBe(true)
+    } finally {
+        rmSync(isolation.portableRoot, { recursive: true, force: true })
+    }
+})
+
+test("E2E fixture keeps a long launch label inside the UNIX socket budget", () => {
+    // Multi-instance suites name each launch after its scenario, so the label length is caller
+    // controlled. The launch directory must stay bounded however long that label is.
+    const isolation = createLaunchIsolation("dline-e2e-profile-instance-reopened-user-data-")
+    try {
+        const posixUserDataDir = path.posix.join(
+            "/tmp/dline-e2e-launch",
+            path.basename(E2E_LAUNCH_ROOT),
+            path.basename(isolation.portableRoot),
+            "user-data",
+        )
+        for (const platform of ["linux", "darwin"] as const) {
+            expect(() => assertUserDataSocketBudget(posixUserDataDir, platform)).not.toThrow()
+        }
     } finally {
         rmSync(isolation.portableRoot, { recursive: true, force: true })
     }

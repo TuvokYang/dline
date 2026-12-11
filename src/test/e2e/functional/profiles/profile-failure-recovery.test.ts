@@ -5,6 +5,7 @@ import type { ClineApiServerMock } from "@e2e/fixtures/server"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { readHistoryDisplay, readTaskUiMessages, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import { expect, type Frame, type Page, type TestInfo } from "@playwright/test"
 
@@ -108,7 +109,7 @@ async function readRetryState(dlineDocsDir: string, taskId: string): Promise<Ret
 
 async function expectTargetBinding({ dlineDocsDir, target }: CaseContext, taskId: string) {
     await expect
-        .poll(() => readTaskSettings(dlineDocsDir, taskId), { timeout: 30_000 })
+        .poll(() => readTaskSettings(dlineDocsDir, taskId))
         .toMatchObject({
             planModeProfileId: target.id,
             planModeProfile: target.name,
@@ -125,7 +126,7 @@ async function switchProfile(context: CaseContext, taskId: string): Promise<void
     const option = sidebar.getByRole("option").filter({ has: sidebar.getByText(target.name, { exact: true }) })
     await expect(option).toHaveCount(1)
     await option.click()
-    await expect(selector).toHaveText(target.name, { timeout: 30_000 })
+    await expect(selector).toHaveText(target.name)
     await expectTargetBinding(context, taskId)
 }
 
@@ -158,9 +159,8 @@ function rateLimitReplies(code: string, message: string) {
 }
 
 async function expectExhaustedRetries(sidebar: Frame) {
-    await expect(sidebar.getByTestId("error-retry-countdown")).toContainText("automatic attempts were used", {
-        timeout: 120_000,
-    })
+    // Verify manual recovery only after all five scheduled retries, including their 23-second E2E backoff.
+    await expect(sidebar.getByTestId("error-retry-countdown")).toContainText("automatic attempts were used", { timeout: 30_000 })
     await expect(sidebar.locator('vscode-button[aria-label="Retry"]')).toBeVisible()
 }
 
@@ -216,9 +216,7 @@ async function checkAuthFailure(context: CaseContext) {
     })
     const taskId = await startTask(context, text)
     await expect
-        .poll(async () => (await readRetryState(dlineDocsDir, taskId))?.snapshot?.state?.dialog?.primary, {
-            timeout: 60_000,
-        })
+        .poll(async () => (await readRetryState(dlineDocsDir, taskId))?.snapshot?.state?.dialog?.primary)
         .toMatchObject({ kind: "profile_failure", status: "awaiting" })
     await expect(sidebar.getByText(new RegExp(AUTH_FAILURE)).last()).toBeVisible()
     await expect(sidebar.locator('vscode-button[aria-label="Retry"]')).toHaveCount(0)
@@ -236,9 +234,7 @@ async function checkAuthFailure(context: CaseContext) {
     expect(server.getRequestCount(CHAT)).toBe(1)
     expect(server.getRequestCount(RESPONSES)).toBe(0)
     await expect
-        .poll(async () => (await readRetryState(dlineDocsDir, taskId))?.snapshot?.state?.dialog?.primary?.kind, {
-            timeout: 30_000,
-        })
+        .poll(async () => (await readRetryState(dlineDocsDir, taskId))?.snapshot?.state?.dialog?.primary?.kind)
         .toBeUndefined()
 
     server.enqueueResponses(RESPONSES, {
@@ -250,7 +246,7 @@ async function checkAuthFailure(context: CaseContext) {
     await expect(input).toBeEditable()
     await input.fill(replyText)
     await sidebar.getByTestId("send-button").click()
-    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
     await closeTask(context, taskId)
     const [rejection] = await expectCompletedRequests(server, CHAT, 1)
     expect(rejection.status).toBe(401)
@@ -286,9 +282,9 @@ async function checkHistoryResume(context: CaseContext, page: Page) {
     await input.fill(retryDraft)
     await retry.click()
     await expectComposerText(input, "")
-    await expect.poll(() => server.getRequestCount(RESPONSES), { timeout: 60_000 }).toBe(1)
+    await expect.poll(() => server.getRequestCount(RESPONSES)).toBe(1)
     await closeTask(context, taskId)
-    await expect.poll(() => server.getMockConsumptions(RESPONSES)[0]?.abortedAtMs, { timeout: 30_000 }).not.toBeUndefined()
+    await expect.poll(() => server.getMockConsumptions(RESPONSES)[0]?.abortedAtMs).not.toBeUndefined()
     server.releaseResponseGate(gate)
 
     await page.getByRole("button", { name: "History", exact: true }).click()
@@ -299,9 +295,9 @@ async function checkHistoryResume(context: CaseContext, page: Page) {
     await expect(sidebar.getByRole("button", { name: "Select model", exact: true })).toHaveText(target.name)
     await expect(sidebar.getByText(interrupted, { exact: false })).toHaveCount(0)
     const resume = sidebar.getByRole("contentinfo").locator('[data-testid="send-button"][data-action="resume"]')
-    await expect(resume).toBeVisible({ timeout: 30_000 })
+    await expect(resume).toBeVisible()
     await expect
-        .poll(async () => (await readHistoryDisplay(dlineDocsDir, taskId)).view, { timeout: 30_000 })
+        .poll(async () => (await readHistoryDisplay(dlineDocsDir, taskId)).view)
         .toMatchObject({
             phase: "paused",
             interactionKind: "resume",
@@ -317,7 +313,7 @@ async function checkHistoryResume(context: CaseContext, page: Page) {
     await input.fill(resumeDraft)
     await resume.click()
     await expectComposerText(input, "")
-    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
     await expectTargetBinding(context, taskId)
     await closeTask(context, taskId)
     await expect.poll(() => server.getMockConsumptions(RESPONSES)[1]?.completedAtMs).not.toBeUndefined()
@@ -350,7 +346,7 @@ e2e(
             await helper.signin(sidebar)
             const context: CaseContext = { dlineDocsDir, server, sidebar, target }
             const selector = sidebar.getByRole("button", { name: "Select model", exact: true })
-            const expectSource = () => expect(selector).toHaveText(source.name, { timeout: 30_000 })
+            const expectSource = () => expect(selector).toHaveText(source.name)
 
             await e2e.step("Switch after the retry interaction follows a real tool turn", async () => {
                 await expectSource()
@@ -392,7 +388,7 @@ e2e(
                 /Dline instance aborted/,
             ])
         } finally {
-            await app.close()
+            await quitElectronHost(app)
         }
     },
 )

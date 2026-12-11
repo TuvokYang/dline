@@ -94,31 +94,27 @@ jobs:
     secrets: inherit
 
   e2e:
-    name: Production work (Open VSX)
-    needs: package
+    name: Production work E2E
+    needs: [verify-tag, package, package-marketplace]
     uses: ./.github/workflows/e2e.yml
     with:
       artifact_name: ${{ needs.package.outputs.artifact_name }}
-      commit_sha: ${{ needs.package.outputs.commit_sha }}
-
-  e2e-marketplace:
-    name: Production work (Marketplace)
-    needs: package-marketplace
-    uses: ./.github/workflows/e2e.yml
-    with:
-      artifact_name: ${{ needs.package-marketplace.outputs.artifact_name }}
-      commit_sha: ${{ needs.package-marketplace.outputs.commit_sha }}
-      registry: vscode-marketplace
+      artifact_sha256: ${{ needs.package.outputs.sha256 }}
+      marketplace_artifact_name: ${{ needs.package-marketplace.outputs.artifact_name }}
+      marketplace_artifact_sha256: ${{ needs.package-marketplace.outputs.sha256 }}
+      commit_sha: ${{ needs.verify-tag.outputs.commit_sha }}
 
   functional-e2e:
     name: Functional E2E - ${{ matrix.folder }} (${{ matrix.registry }}, ubuntu)
-    needs: [verify-tag, package, package-marketplace, e2e, e2e-marketplace]
+    needs: [verify-tag, package, package-marketplace, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      # Work has already finished. Start both registries' folder jobs in one wave.
+      max-parallel: 16
       matrix:
-        folder: [api, away-mode, capabilities, chat, context, harness, profiles, tasks, telemetry]
+        folder: [profiles, tasks, context, capabilities, chat, api]
         registry: [open-vsx, vscode-marketplace]
     env:
       DLINE_E2E_INSTALL_VSIX: "1"
@@ -133,11 +129,16 @@ jobs:
       - name: Setup project
         uses: ./.github/actions/setup-project
         with:
-          install-webview: "true"
+          install-webview: ${{ (matrix.folder == 'profiles' || matrix.folder == 'tasks') && 'true' || 'false' }}
           include-optional: "true"
-      # Source-mode harness cases need the checkout bundle before the tested VSIX is placed in dist/.
+      # These two folders launch the checkout for source-mode cases. All other folders
+      # run the tested VSIX and only need generated code for the Playwright harness.
       - name: Build source E2E bundle for checkout-launched harness tests
+        if: matrix.folder == 'profiles' || matrix.folder == 'tasks'
         run: npm run e2e:bundle
+      - name: Generate Protobuf code for the packaged E2E harness
+        if: matrix.folder != 'profiles' && matrix.folder != 'tasks'
+        run: npm run protos
       - name: Download production VSIX
         uses: actions/download-artifact@v8
         with:
@@ -187,17 +188,17 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .vscode-test
-          key: vscode-${{ runner.os }}-stable-${{ hashFiles('.vscode-test.mjs', 'package.json') }}
+          key: vscode-${{ runner.os }}-stable-${{ hashFiles('src/test/e2e/vscode-version.json') }}
           restore-keys: |
             vscode-${{ runner.os }}-stable-
       - name: Prepare VS Code and Playwright
         run: node src/test/e2e/utils/build.mjs
-      - name: Install xvfb
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Install xvfb if absent
+        run: command -v xvfb-run >/dev/null && command -v xauth >/dev/null || { sudo apt-get update && sudo apt-get install -y xvfb xauth; }
       - name: Run functional E2E folder
         env:
           FUNCTIONAL_FOLDER: ${{ matrix.folder }}
-        run: xvfb-run -a npx playwright test -c playwright.functional.config.ts "src/test/e2e/functional/${FUNCTIONAL_FOLDER}/" --project "functional e2e tests"
+        run: time xvfb-run -a npx playwright test -c playwright.functional.config.ts "src/test/e2e/functional/${FUNCTIONAL_FOLDER}/" --project "functional e2e tests"
       - name: Upload failed functional artifacts
         if: failure()
         uses: actions/upload-artifact@v5
@@ -210,7 +211,7 @@ jobs:
 
   evidence:
     name: Record production test evidence
-    needs: [verify-tag, package, package-marketplace, e2e, e2e-marketplace, functional-e2e]
+    needs: [verify-tag, package, package-marketplace, e2e, functional-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -226,6 +227,24 @@ jobs:
           MARKETPLACE_ASSET: ${{ needs.package-marketplace.outputs.asset_name }}
           MARKETPLACE_SHA256: ${{ needs.package-marketplace.outputs.sha256 }}
         run: node scripts/ci/production-gate.mjs record "$RUNNER_TEMP/production-tests.json"
+      - name: Report functional E2E wall time
+        # Diagnostic only; wall time does not gate test evidence or publication.
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -sr '
+              [.[].jobs[] | select(.name | startswith("Functional E2E - "))] as $jobs
+              | if ($jobs | length) != 12 or any($jobs[]; .conclusion != "success") then
+                  "Functional E2E: no full successful 12-job timing for this attempt."
+                else
+                  (($jobs | map(.completed_at | fromdateiso8601) | max)
+                    - ($jobs | map(.started_at | fromdateiso8601) | min)) as $seconds
+                  | "Functional E2E wall time: \($seconds) s across 12 jobs in this attempt."
+                end' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload production test evidence
         uses: actions/upload-artifact@v5
         with:

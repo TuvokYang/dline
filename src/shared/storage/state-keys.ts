@@ -135,6 +135,7 @@ const API_HANDLER_SETTINGS_FIELDS = {
     imageProfile: { default: undefined as string | undefined },
     requestTimeoutMs: { default: undefined as number | undefined },
     streamIdleTimeoutSeconds: { default: 120 as number },
+    autoRetryUsageLimit: { default: true as boolean },
     enableParallelToolCalling: { default: true as boolean },
 } satisfies FieldDefinitions
 

@@ -5,7 +5,8 @@ import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { COMPACT_REQUEST_MARKER as COMPACT_INSTRUCTION_MARKER } from "@e2e/utils/compaction-markers"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
-import { pauseTaskBetweenTurns, seedTaskConversation } from "@e2e/utils/task-instance-store"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
+import { pauseTaskBetweenTurns, seedTaskConversation, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import { expect, type Frame, type Page } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
 
@@ -225,7 +226,7 @@ async function openSidebar(app: ElectronApplication, helper: E2ETestHelper): Pro
 
 async function submitText(sidebar: Frame, text: string): Promise<void> {
     const input = sidebar.getByTestId("chat-input")
-    await expect(input).toBeEnabled({ timeout: 60_000 })
+    await expect(input).toBeEnabled()
     await input.fill(text)
     await input.press("Enter")
     await expectComposerText(input, "")
@@ -238,7 +239,7 @@ async function submitTurnEndFeedback(sidebar: Frame, scenario: TurnEndPairingSce
     }
     if (scenario.action === "reject_new_task") {
         const input = sidebar.getByTestId("chat-input")
-        await expect(input).toBeEnabled({ timeout: 60_000 })
+        await expect(input).toBeEnabled()
         await input.fill(scenario.feedback)
         await sidebar.locator('vscode-button[aria-label="Regenerate Context"]').click()
         await expectComposerText(input, "")
@@ -253,7 +254,7 @@ async function triggerTaskHeaderCompaction(sidebar: Frame): Promise<void> {
     const compactButton = sidebar.locator("button").filter({
         has: sidebar.locator("svg.lucide-fold-vertical"),
     })
-    await expect(compactButton).toBeVisible({ timeout: 30_000 })
+    await expect(compactButton).toBeVisible()
     await compactButton.click()
     await expect(sidebar.getByText("Compact the current task?", { exact: true })).toBeVisible()
     await sidebar.getByTitle("Yes, compact the task").click()
@@ -261,9 +262,10 @@ async function triggerTaskHeaderCompaction(sidebar: Frame): Promise<void> {
 
 async function closeCurrentTask(sidebar: Frame): Promise<void> {
     const closeButton = sidebar.getByRole("button", { name: "Close Task", exact: true })
-    await expect(closeButton).toBeVisible({ timeout: 30_000 })
+    await expect(closeButton).toBeVisible()
     await closeButton.click()
-    await expect(sidebar.getByTestId("chat-input")).toBeVisible({ timeout: 30_000 })
+    await expect(closeButton).toHaveCount(0)
+    await expect(sidebar.getByTestId("chat-input")).toBeVisible()
     await E2ETestHelper.dismissWhatsNewModal(sidebar)
 }
 
@@ -273,8 +275,8 @@ async function reopenTask(page: Page, sidebar: Frame, taskText: string): Promise
     const historyTask = sidebar.locator(".history-item").filter({ hasText: taskText })
     await expect(historyTask).toHaveCount(1)
     await historyTask.click()
-    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(sidebar.getByText(taskText, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible()
+    await expect(sidebar.getByText(taskText, { exact: true }).first()).toBeVisible()
 }
 
 async function onlyTaskId(dlineDocsDir: string): Promise<string> {
@@ -411,26 +413,25 @@ async function checkLivePairing(sidebar: Frame, server: ClineApiServerMock, scen
     )
 
     await submitText(sidebar, scenario.initialTaskText)
-    await expect(sidebar.getByText(scenario.tool.visibleText, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(scenario.tool.visibleText, { exact: false }).last()).toBeVisible()
     await submitTurnEndFeedback(sidebar, scenario)
-    await expect(sidebar.getByText(pauseText, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(pauseText, { exact: false }).last()).toBeVisible()
     await expect.poll(() => server.getRequestCount(target)).toBe(2)
     expectTurnEndAnswerDeliveredOnce(server.getMockConsumptions(target)[1], scenario)
     await triggerTaskHeaderCompaction(sidebar)
-    await expect.poll(() => server.getRequestCount(target), { timeout: 90_000 }).toBe(3)
+    await expect.poll(() => server.getRequestCount(target)).toBe(3)
     expectCompletePairing(server.getMockConsumptions(target)[2], scenario)
 
     const review = sidebar.getByTestId("summary-scroll-container").filter({ hasText: summary })
-    await expect(review).toBeVisible({ timeout: 60_000 })
+    await expect(review).toBeVisible()
     // Settle the review before closing so the next task starts without an interrupted Pass.
     const confirm = sidebar.locator('vscode-button[aria-label="Condense Conversation"]')
     await confirm.click()
     const pass = sidebar.getByTestId("compaction-pass")
-    await expect(pass).toHaveAttribute("data-compaction-status", "completed", { timeout: 60_000 })
+    await expect(pass).toHaveAttribute("data-compaction-status", "completed")
     await expect(pass.getByTestId("compaction-summary-content")).toContainText(summary)
     await expect(confirm).toHaveCount(0)
     await closeCurrentTask(sidebar)
-    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toHaveCount(0)
     const input = sidebar.getByTestId("chat-input")
     await expect(input).toBeEnabled()
     await expectComposerText(input, "")
@@ -462,7 +463,7 @@ for (const group of [turnEndScenarios.slice(0, 3), turnEndScenarios.slice(3)]) {
                     })
                 }
             } finally {
-                await app.close()
+                await closeElectronHost(app)
             }
         },
     )
@@ -496,36 +497,29 @@ for (const scenario of [...recoveredTurnEndScenarios, ...ordinaryScenarios]) {
                 },
             )
 
-            let firstApp: ElectronApplication | undefined
-            let resumedApp: ElectronApplication | undefined
+            const app = await openVSCode(workspaceDir)
             try {
-                firstApp = await openVSCode(workspaceDir)
-                const first = await openSidebar(firstApp, helper)
-                await submitText(first.sidebar, taskText)
+                const { page, sidebar } = await openSidebar(app, helper)
+                await submitText(sidebar, taskText)
                 await expect(
-                    first.sidebar.getByText(`E2E_COMPACTION_PAIRING_READY_${scenario.id.toUpperCase()}`, { exact: false }).last(),
-                ).toBeVisible({ timeout: 60_000 })
-                await closeCurrentTask(first.sidebar)
-                await firstApp.close()
-                firstApp = undefined
-                helper.clearCachedFrame()
-
+                    sidebar.getByText(`E2E_COMPACTION_PAIRING_READY_${scenario.id.toUpperCase()}`, { exact: false }).last(),
+                ).toBeVisible()
                 const taskId = await onlyTaskId(dlineDocsDir)
+                await closeCurrentTask(sidebar)
+                // Detach is visible before the runtime releases its persisted task stores.
+                await waitForTaskRelease(dlineDocsDir, taskId)
                 await seedCanonicalToolRound(dlineDocsDir, taskId, scenario)
 
-                resumedApp = await openVSCode(workspaceDir)
-                const resumed = await openSidebar(resumedApp, helper)
-                await reopenTask(resumed.page, resumed.sidebar, taskText)
-                await triggerTaskHeaderCompaction(resumed.sidebar)
-                await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 90_000 }).toBe(2)
+                await reopenTask(page, sidebar, taskText)
+                await triggerTaskHeaderCompaction(sidebar)
+                await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(2)
 
                 const compactionRequest = server.getMockConsumptions("openai-compatible-responses")[1]
                 expect(compactionRequest, "The hidden compaction request was not captured").toBeDefined()
                 expectCompletePairing(compactionRequest, scenario)
                 await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
             } finally {
-                await firstApp?.close()
-                await resumedApp?.close()
+                await closeElectronHost(app)
             }
         },
     )

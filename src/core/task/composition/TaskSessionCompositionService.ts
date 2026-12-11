@@ -1114,6 +1114,10 @@ export class TaskSessionCompositionService {
                     nextPresentationId,
                     resolveMcpTool: (serverKey, toolSegment) => tool.services.mcpHub.resolveNativeTool(serverKey, toolSegment),
                     retry: providerRetry,
+                    quotaRetry: {
+                        enabled: () => options.stateManager.getGlobalSettingsKey("autoRetryUsageLimit"),
+                        onDisabled: (stop) => options.stateManager.onUsageRetryDisabled(stop),
+                    },
                     serverTools: new HostedServerToolPresenter(options.taskId, messages, nextPresentationId, realtimeMessages),
                     // A refusal for length means the request no longer fits, whether or
                     // not auto-compaction sized it beforehand, so the oldest history is

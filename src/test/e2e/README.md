@@ -22,7 +22,7 @@ The tier scripts build the extension and Webview through their `pre*` hooks befo
 ```bash
 npm run e2e:smoke
 npm run e2e:work
-npm run e2e:functional -- functional/api/api-runtime-observability.test.ts
+npm run e2e:functional -- functional/api/runtime-telemetry.test.ts
 npm run e2e:dev -- dev/bug-<behavior>.test.ts
 ```
 
@@ -30,14 +30,15 @@ The `test:e2e:*` variants add the VS Code and Playwright download step. `test:e2
 
 ```bash
 npm run test:e2e:work
-npm run test:e2e:functional -- functional/profiles/settings-api-profiles.test.ts
+npm run e2e:prepare
+npm run e2e:functional -- functional/profiles/settings-api-profiles.test.ts
 ```
 
 For focused debugging, keep the tier configuration and append Playwright options:
 
 ```bash
 npm run e2e:dev -- dev/bug-<behavior>.test.ts --debug
-npm run e2e:functional -- functional/tasks/task-runtime-controls.test.ts --headed
+npm run e2e:functional -- functional/tasks/task-tools.test.ts --headed
 npm run e2e:functional -- --grep "Chat"
 ```
 
@@ -58,13 +59,16 @@ Which extension a tier loads is decided by `PACKAGED_E2E_LIFECYCLES` in `utils/v
 
 Run IDs isolate artifacts, extension directories, and Dline state, but `dist/` is a fixed path shared by every tier. `scripts/with-dist-lock.mjs` guards it with a reader/writer lock under `dist/.e2e-lock/`: builds take the exclusive side, Playwright runs take the shared side.
 
-One build at a time; many runs may share one build. To run tiers in parallel, build once and then start read-only runs:
+Build once with `npm run pree2e`, then start each Functional directory from a separate shell. For example, in Bash:
 
 ```bash
-npm run pree2e                                                   # or: npm run test:e2e:build
-DLINE_E2E_RUN_ID=work npx playwright test -c playwright.work.config.ts &
-DLINE_E2E_RUN_ID=func npx playwright test -c playwright.functional.config.ts &
+# Shell 1
+DLINE_E2E_RUN_ID=func-api node scripts/with-dist-lock.mjs --shared -- npx playwright test -c playwright.functional.config.ts functional/api/
+# Shell 2
+DLINE_E2E_RUN_ID=func-chat node scripts/with-dist-lock.mjs --shared -- npx playwright test -c playwright.functional.config.ts functional/chat/
 ```
+
+Use new run IDs on subsequent runs to retain previous artifacts. Check both exit codes independently.
 
 A refused command names the holding PID, run ID, and command. Inspect holders with `npm run e2e:lock:status`. Entries from a crashed run are pruned automatically on the next attempt, so do not delete `dist/.e2e-lock/` while another run is active.
 
@@ -98,72 +102,15 @@ verify that the frame contains no real API key, username, or personal absolute p
 
 ## Writing Tests
 
-### Basic Test Structure
+### Functional Test Structure
 
-Use the `e2e` fixture for single-root workspace tests:
+Use `folderE2e` from `@e2e/utils/folder-host` for cases that can share the directory's VS Code launch. See [the runtime telemetry test](functional/api/runtime-telemetry.test.ts) for a complete example. Use the `folderHost` paths when inspecting persisted state, and `folderHost.expectNoNewDlineErrors()` for output checks. The fixture closes any leftover task and restores the baseline model before reusing a host. Check the last task's requests and side effects before resetting its mock queue; within a case, wait for a ready composer between tasks.
 
-```typescript
-import { expect } from "@playwright/test"
-import { e2e } from "@e2e/utils/helpers"
+Keep independent cases separate. Named steps are useful inside a continuous scenario, not a replacement for separate tests just to share startup. When comparing changes, keep the worker count, artifact, and cache state comparable and record both launches and command wall time.
 
-e2e("Test description", async ({ sidebar, helper }) => {
-  await helper.signin(sidebar)
+Use a dedicated `e2e` launch for first-activation data, different launch options, or scenarios that need fresh profiles or multiple instances. Record the reason in the [owning directory's README](functional/README.md) and preserve the isolation options. Use `folderHost.restart()` when only the process needs to restart, and reacquire the sidebar from the fixture afterwards. Manually owned hosts use bounded `closeElectronHost(app)` in `finally`.
 
-  const inputbox = sidebar.getByTestId("chat-input")
-  await inputbox.fill("Hello, Dline!")
-  await sidebar.getByTestId("send-button").click()
-
-  await expect(sidebar.getByText("API Request...")).toBeVisible()
-})
-```
-
-For tests that must cover both workspace layouts, iterate over `E2E_WORKSPACE_TYPES`:
-
-```typescript
-import { E2E_WORKSPACE_TYPES, e2e } from "@e2e/utils/helpers"
-
-E2E_WORKSPACE_TYPES.forEach(({ title, workspaceType }) => {
-  e2e.extend({ workspaceType })(title, async ({ sidebar, helper }) => {
-    // Test implementation
-  })
-})
-```
-
-### Aggregating a Functional File
-
-Every `e2e(...)` test launches its own VS Code window, so Electron start-up and extension activation
-dominate the functional tier: 151 scenarios meant 151 launches. Related scenarios that do not need a
-fresh installation share one launch through `functionalJourney` from
-`@e2e/utils/functional-steps`, which runs each scenario as a named Playwright step:
-
-```typescript
-e2e("Chat input queue", async ({ helper, server, sidebar, userDataDir }) => {
-    await helper.signin(sidebar)
-    await functionalJourney(
-        [
-            { name: "retains queued input", run: async () => { /* assertions */ } },
-            { name: "delivers at the turn end", run: async () => { /* assertions */ } },
-        ],
-        { timeoutMs: 600_000 },
-    )
-})
-```
-
-A step owns its setup because the launch is not repeated:
-
-- sign in once, in the journey, not in each step;
-- reset the mock queue (`server.resetOpenAiMock()`) and enqueue only that step's responses;
-- return to an empty composer between steps (Close Task plus dismissing What's New), and assert the
-  composer is enabled again before the next step types;
-- keep `E2ETestHelper.expectNoUnexpectedDlineErrors` at the end of each step so the failing scenario
-  keeps its own diagnostic.
-
-Keep a scenario as its own `e2e(...)` test when it needs a fresh installation or a different launch:
-first-launch history import, welcome and onboarding, a restart that the scenario itself performs,
-another workspace type, another locale, or another extension source. Steps run in order and stop at the
-first failure, so folding a scenario that needs a pristine state into a journey silently weakens it.
-Record the launch count when converting a file: the aggregation is only progress if scenarios per
-launch goes up and every original assertion still runs.
+For tests that edit a closed task's persisted rows, click Close Task and await `waitForTaskRelease` before taking a baseline or writing fixtures. The composer may be visible before teardown finishes. Reopen through the UI to verify the stored scenario.
 
 ### Available Fixtures
 
@@ -313,16 +260,10 @@ The test environment includes:
 - `CI=true` - Adjusts timeouts and reporting for CI environments
 - `GRPC_RECORDER_ENABLED=true` - Enable gRPC recording for debugging
 - `DLINE_E2E_PROFILE` - Select `auto`, `mock-openai`, `deepseek`, or `openai-compatible`
-- `DLINE_E2E_WORKERS` - Override the default of 2 parallel Playwright workers
+- `DLINE_E2E_WORKERS` - Override the base runner's worker count; Functional pins one worker per directory in its own config
 - `DLINE_E2E_CDP_PORT` - Set the first CDP port; each worker adds its worker index
 
-Each Playwright worker prepares one reusable state template. Mock tests use only generated mock profiles and never read
-`~/.dline/data` or live credential environment variables. `functional/harness/provider-live.test.ts` explicitly enables live preprocessing;
-only that mode may copy `secrets/**` and `settings/api_profiles.json`. It never copies `secrets.json`, user settings,
-provider registry files, task history, or other user state. Before each test, the selected template is copied to that
-worker's `%TEMP%/.dline-e2e/worker-N` `DLINE_DIR`; `DLINE_HOME_DIR` uses the same path and `DLINE_DOCS_DIR` uses
-`%TEMP%/dline-e2e/worker-N`. All three worker-owned temporary locations are reset between tests and removed during
-worker teardown.
+Each Playwright worker prepares a reusable state template. Mock tests use generated profiles instead of real credentials or user state. The base fixtures copy the template into test-scoped temporary Dline directories under the current run ID. A shared `folderHost` starts from the same template but owns its directories for the life of the worker. Use the fixture's paths for assertions, and never read or clean another run's state.
 
 Generated live profiles use `high` reasoning effort. GitHub Actions creates only profiles whose corresponding credential
 is configured:
@@ -330,8 +271,7 @@ is configured:
 - DeepSeek secret: `DLINE_E2E_DEEPSEEK_API_KEY`; optional vars: `DLINE_E2E_DEEPSEEK_BASE_URL`, `DLINE_E2E_DEEPSEEK_MODEL_ID`
 - OpenAI-compatible secret: `DLINE_E2E_OPENAI_COMPATIBLE_API_KEY`; optional vars: `DLINE_E2E_OPENAI_COMPATIBLE_BASE_URL`, `DLINE_E2E_OPENAI_COMPATIBLE_MODEL_ID`
 
-Pull requests and the regular three-platform smoke job use the local mock OpenAI-compatible profile. Live provider tests
-run only on trusted push or manual workflow events and are skipped when their credential is absent.
+The required Work gate uses the local mock OpenAI-compatible profile, with Linux smoke and daily runs on Linux, macOS, and Windows. Keep explicit live-profile diagnostics separate from this packaged gate.
 
 ## Required Coverage Matrix
 

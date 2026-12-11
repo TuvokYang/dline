@@ -1,6 +1,7 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { expect, type Frame } from "@playwright/test"
 
 interface StoredSettings {
@@ -105,57 +106,11 @@ function resourceSwitch(sidebar: Frame, sectionHeading: string, resourceName: st
 e2e.use({ isolateOsHome: true })
 
 e2e(
-    "Global capability settings - legacy disabled toggles survive the Settings v2 upgrade",
+    "Global capability settings - legacy disabled toggles survive the Settings v2 upgrade and skill creation stays canonical",
     async ({ dlineDir, dlineDocsDir, helper, openVSCode, userDataDir, workspaceDir }) => {
-        e2e.setTimeout(180_000)
+        e2e.setTimeout(240_000)
         const files = await writeCapabilityFixtures(dlineDocsDir)
         await seedLegacyDisabledToggles(dlineDir, files)
-
-        const app = await openVSCode(workspaceDir)
-        try {
-            const page = await app.firstWindow()
-            await E2ETestHelper.openClineSidebar(page)
-            const sidebar = await helper.getSidebar(page)
-            await helper.signin(sidebar)
-            await openCapabilities(sidebar)
-
-            await expect(resourceSwitch(sidebar, "Global Rules", "e2e-upgrade-rule.md")).toHaveAttribute(
-                "data-state",
-                "unchecked",
-            )
-
-            await sidebar.getByRole("button", { name: "Workflows", exact: true }).click()
-            await expect(resourceSwitch(sidebar, "Global Workflows", "e2e-upgrade-workflow.md")).toHaveAttribute(
-                "data-state",
-                "unchecked",
-            )
-
-            await sidebar.getByRole("button", { name: "Skills", exact: true }).click()
-            await expect(resourceSwitch(sidebar, "Global Skills", "e2e-upgrade-skill")).toHaveAttribute("data-state", "unchecked")
-
-            await sidebar.getByRole("button", { name: "Subagents", exact: true }).click()
-            await expect(resourceSwitch(sidebar, "Global Subagents", "e2e-upgrade-subagent")).toHaveAttribute(
-                "data-state",
-                "unchecked",
-            )
-
-            const migrated = JSON.parse(await readFile(settingsPath(dlineDir), "utf8")) as StoredSettings
-            expect(migrated.__settingsMigrationVersion).toBe(2)
-            expect(migrated.globalClineRulesToggles?.[files.rulePath]).toBe(false)
-            expect(migrated.globalWorkflowToggles?.[files.workflowPath]).toBe(false)
-            expect(migrated.globalSkillsToggles?.[files.skillPath]).toBe(false)
-            expect(migrated.globalSubagentsToggles?.[files.subagentPath]).toBe(false)
-            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
-        } finally {
-            await app.close()
-        }
-    },
-)
-
-e2e(
-    "Global skill creation - writes only to the Dline documents skills directory",
-    async ({ dlineDocsDir, helper, openVSCode, userDataDir, workspaceDir }) => {
-        e2e.setTimeout(180_000)
         const skillName = "e2e-canonical-global-skill"
         const canonicalSkillPath = path.join(dlineDocsDir, "skills", skillName, "SKILL.md")
         const legacySkillPath = path.join(userDataDir, "os-home", ".agents", "skills", skillName, "SKILL.md")
@@ -167,19 +122,55 @@ e2e(
             const sidebar = await helper.getSidebar(page)
             await helper.signin(sidebar)
             await openCapabilities(sidebar)
-            await sidebar.getByRole("button", { name: "Skills", exact: true }).click()
 
-            const globalSkills = section(sidebar, "Global Skills")
-            await globalSkills.getByPlaceholder("New skill...").click()
-            const newSkillInput = globalSkills.getByPlaceholder("skill-name (letters, numbers, dashes, underscores)")
-            await newSkillInput.fill(skillName)
-            await newSkillInput.press("Enter")
+            await e2e.step("legacy disabled toggles survive the Settings v2 upgrade", async () => {
+                await expect(resourceSwitch(sidebar, "Global Rules", "e2e-upgrade-rule.md")).toHaveAttribute(
+                    "data-state",
+                    "unchecked",
+                )
 
-            await expect.poll(() => pathExists(canonicalSkillPath), { timeout: 30_000 }).toBe(true)
-            expect(await pathExists(legacySkillPath)).toBe(false)
+                await sidebar.getByRole("button", { name: "Workflows", exact: true }).click()
+                await expect(resourceSwitch(sidebar, "Global Workflows", "e2e-upgrade-workflow.md")).toHaveAttribute(
+                    "data-state",
+                    "unchecked",
+                )
+
+                await sidebar.getByRole("button", { name: "Skills", exact: true }).click()
+                await expect(resourceSwitch(sidebar, "Global Skills", "e2e-upgrade-skill")).toHaveAttribute(
+                    "data-state",
+                    "unchecked",
+                )
+
+                await sidebar.getByRole("button", { name: "Subagents", exact: true }).click()
+                await expect(resourceSwitch(sidebar, "Global Subagents", "e2e-upgrade-subagent")).toHaveAttribute(
+                    "data-state",
+                    "unchecked",
+                )
+
+                const migrated = JSON.parse(await readFile(settingsPath(dlineDir), "utf8")) as StoredSettings
+                expect(migrated.__settingsMigrationVersion).toBe(2)
+                expect(migrated.globalClineRulesToggles?.[files.rulePath]).toBe(false)
+                expect(migrated.globalWorkflowToggles?.[files.workflowPath]).toBe(false)
+                expect(migrated.globalSkillsToggles?.[files.skillPath]).toBe(false)
+                expect(migrated.globalSubagentsToggles?.[files.subagentPath]).toBe(false)
+            })
+
+            await e2e.step("global skill creation writes only to the Dline documents skills directory", async () => {
+                await sidebar.getByRole("button", { name: "Skills", exact: true }).click()
+
+                const globalSkills = section(sidebar, "Global Skills")
+                await globalSkills.getByPlaceholder("New skill...").click()
+                const newSkillInput = globalSkills.getByPlaceholder("skill-name (letters, numbers, dashes, underscores)")
+                await newSkillInput.fill(skillName)
+                await newSkillInput.press("Enter")
+
+                await expect.poll(() => pathExists(canonicalSkillPath)).toBe(true)
+                expect(await pathExists(legacySkillPath)).toBe(false)
+            })
+
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )

@@ -18,10 +18,11 @@ import {
 } from "@e2e/utils/compaction-fixture"
 import { COMPACT_REQUEST_MARKER } from "@e2e/utils/compaction-markers"
 import { countOccurrences, estimateTokens, expectCompactionBudgetFormula } from "@e2e/utils/compaction-request-oracle"
-import { PASTED_PNG_CHIP_NAME } from "@e2e/utils/composer"
+import { expectComposerPlaceholder, expectComposerText, PASTED_PNG_CHIP_NAME } from "@e2e/utils/composer"
 import { functionalJourney } from "@e2e/utils/functional-steps"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
-import { readTaskConversation } from "@e2e/utils/task-instance-store"
+import { closeElectronHost, quitElectronHost } from "@e2e/utils/host-lifecycle"
+import { readTaskConversation, snapshotTaskIds, waitForNewTaskId, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import { expect, type Frame, type Locator, type TestInfo } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
 
@@ -258,12 +259,25 @@ async function cancelThenCloseTask(sidebar: Frame): Promise<void> {
         .catch(() => undefined)
     if (await cancel.isVisible()) {
         await cancel.click()
-        await expect(cancel).toHaveCount(0, { timeout: 30_000 })
-        await expect(sidebar.getByTestId("chat-input")).toBeEnabled({ timeout: 30_000 })
+        // Cancel disappears as soon as halting begins. Close only after the task can resume.
+        await expect(sidebar.locator('[data-testid="send-button"][data-action="resume"]')).toBeVisible()
+        await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
     }
     // A draft left in the composer turns the next step's Enter into a queue action.
     await sidebar.getByTestId("chat-input").fill("")
     await closeCurrentTask(sidebar)
+}
+
+async function closeScenarioTask(sidebar: Frame, dlineDocsDir: string, before: ReadonlySet<string>): Promise<void> {
+    const taskId = await waitForNewTaskId(dlineDocsDir, before)
+    await closeCurrentTask(sidebar)
+    // The previous composer can remain mounted while Close Task detaches and drains the session.
+    await waitForTaskRelease(dlineDocsDir, taskId)
+    await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toHaveCount(0)
+    const input = sidebar.getByTestId("chat-input")
+    await expectComposerText(input, "")
+    await expectComposerPlaceholder(input, "Type your task here...")
+    await expect(input).toBeEditable()
 }
 
 /** How much of the launch's Output log had been written before the current step started. */
@@ -288,7 +302,7 @@ function projectionSince(output: string, offset: number, apiIndex: number): Cont
  */
 e2e(
     "OpenAI compaction - Chat hidden Pass drops orphan output, recovers an interrupted summary and retries an unclosed call",
-    async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }, testInfo) => {
+    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }, testInfo) => {
         await configureChatAutoCompaction(dlineDir)
         const app = await openVSCode(workspaceDir)
         try {
@@ -299,11 +313,11 @@ e2e(
                 [
                     {
                         name: "The request after summarize_task has no orphan tool output",
-                        run: () => checkChatOrphanToolOutput(launch),
+                        run: () => checkChatOrphanToolOutput(launch, dlineDocsDir),
                     },
                     {
                         name: "An interrupted summary is removed before the retry",
-                        run: () => checkChatInterruptedSummary(launch),
+                        run: () => checkChatInterruptedSummary(launch, dlineDocsDir),
                     },
                     {
                         name: "An unclosed summarize_task retries with a reminder and accepts a closed call",
@@ -313,12 +327,12 @@ e2e(
                 { timeoutMs: 600_000 },
             )
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )
 
-async function checkChatOrphanToolOutput(launch: JourneyLaunchWithArtifacts): Promise<void> {
+async function checkChatOrphanToolOutput(launch: JourneyLaunchWithArtifacts, dlineDocsDir: string): Promise<void> {
     const { allowances, server, sidebar, testInfo, userDataDir } = launch
     server.resetOpenAiMock()
     const summaryMarker = "E2E_CHAT_SUMMARY_AFTER_LITERAL_CLOSE"
@@ -355,18 +369,15 @@ async function checkChatOrphanToolOutput(launch: JourneyLaunchWithArtifacts): Pr
         },
     )
 
+    const tasksBefore = await snapshotTaskIds(dlineDocsDir)
     await sendTask(sidebar, "E2E_CHAT_COMPACTION_TASK")
-    await expect(sidebar.getByText("E2E_CHAT_COMPACTION_READY", { exact: false }).last()).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("E2E_CHAT_COMPACTION_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, "E2E_CHAT_COMPACTION_CONTINUE")
-    await expect(sidebar.getByText("E2E_CHAT_COMPACTION_OK", { exact: false }).last()).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("E2E_CHAT_COMPACTION_OK", { exact: false }).last()).toBeVisible()
 
     const summaryCard = sidebar.getByTestId("compaction-pass").filter({ hasText: summaryMarker }).last()
     const summaryToggle = summaryCard.getByRole("button", { name: "Expand summary" })
-    await expect(summaryToggle).toBeVisible({ timeout: 60_000 })
+    await expect(summaryToggle).toBeVisible()
     await summaryToggle.click()
     const summaryScrollContainer = summaryCard.getByTestId("summary-scroll-container")
     await expect(summaryScrollContainer).toBeVisible()
@@ -449,11 +460,11 @@ async function checkChatOrphanToolOutput(launch: JourneyLaunchWithArtifacts): Pr
         expect(body?.prompt_cache_options).toBeUndefined()
         expect(JSON.stringify(request.requestBody)).not.toContain("prompt_cache_breakpoint")
     }
-    await closeCurrentTask(sidebar)
+    await closeScenarioTask(sidebar, dlineDocsDir, tasksBefore)
     await expectNoNewDlineErrors(userDataDir, allowances)
 }
 
-async function checkChatInterruptedSummary(launch: JourneyLaunch): Promise<void> {
+async function checkChatInterruptedSummary(launch: JourneyLaunch, dlineDocsDir: string): Promise<void> {
     const { allowances, server, sidebar, userDataDir } = launch
     server.resetOpenAiMock()
     server.enqueueResponses(
@@ -489,18 +500,13 @@ async function checkChatInterruptedSummary(launch: JourneyLaunch): Promise<void>
         },
     )
 
+    const tasksBefore = await snapshotTaskIds(dlineDocsDir)
     await sendTask(sidebar, "E2E_CHAT_COMPACTION_RETRY_TASK")
-    await expect(sidebar.getByText("E2E_CHAT_COMPACTION_RETRY_READY", { exact: false }).last()).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("E2E_CHAT_COMPACTION_RETRY_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, "E2E_CHAT_COMPACTION_RETRY_CONTINUE")
-    await expect(sidebar.getByText("Compaction was interrupted; retrying:", { exact: true })).toBeVisible({
-        timeout: 60_000,
-    })
-    await expect.poll(() => server.getRequestCount("openai-compatible-chat"), { timeout: 60_000 }).toBeGreaterThanOrEqual(3)
-    await expect(sidebar.getByText("E2E_CHAT_COMPACTION_RETRY_OK", { exact: false }).last()).toBeVisible({
-        timeout: 90_000,
-    })
+    await expect(sidebar.getByText("Compaction was interrupted; retrying:", { exact: true })).toBeVisible()
+    await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBeGreaterThanOrEqual(3)
+    await expect(sidebar.getByText("E2E_CHAT_COMPACTION_RETRY_OK", { exact: false }).last()).toBeVisible()
 
     await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(4)
     const requests = server.getMockConsumptions("openai-compatible-chat")
@@ -513,7 +519,7 @@ async function checkChatInterruptedSummary(launch: JourneyLaunch): Promise<void>
     expect(JSON.stringify(requests[2].requestBody)).not.toContain(TRUNCATED_SUMMARY_MARKER)
     expect(JSON.stringify(requests[3].requestBody)).not.toContain(TRUNCATED_SUMMARY_MARKER)
     await expect(sidebar.getByText(TRUNCATED_SUMMARY_MARKER, { exact: false })).toHaveCount(0)
-    await closeCurrentTask(sidebar)
+    await closeScenarioTask(sidebar, dlineDocsDir, tasksBefore)
     await expectNoNewDlineErrors(userDataDir, allowances, [/Connection error|ECONNRESET|fetch failed/])
 }
 
@@ -555,9 +561,9 @@ async function checkChatUnclosedSummary(launch: JourneyLaunch): Promise<void> {
     )
 
     await sendTask(sidebar, "E2E_CHAT_UNCLOSED_TASK")
-    await expect(sidebar.getByText("E2E_CHAT_UNCLOSED_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_CHAT_UNCLOSED_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, "E2E_CHAT_UNCLOSED_CONTINUE")
-    await expect(sidebar.getByText("E2E_CHAT_UNCLOSED_OK", { exact: false }).last()).toBeVisible({ timeout: 120_000 })
+    await expect(sidebar.getByText("E2E_CHAT_UNCLOSED_OK", { exact: false }).last()).toBeVisible()
 
     await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(4)
     for (const request of server.getMockConsumptions("openai-compatible-chat")) {
@@ -574,7 +580,7 @@ async function checkChatUnclosedSummary(launch: JourneyLaunch): Promise<void> {
  */
 e2e(
     "OpenAI compaction - a 472K trigger boundary admits a large image and a 442.7K Provider baseline",
-    async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
+    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
         await configureTriggerBoundary(dlineDir, 472_000, 0, 5_000, 30_000, 95)
         const app = await openVSCode(workspaceDir)
         try {
@@ -585,7 +591,7 @@ e2e(
                 [
                     {
                         name: "A large encoded image does not trigger early compaction from a 240K Provider baseline",
-                        run: () => checkImageProjectionBoundary(launch),
+                        run: () => checkImageProjectionBoundary(launch, dlineDocsDir),
                     },
                     {
                         name: "A 442.7K Provider baseline admits the candidate only after automatic compaction",
@@ -595,12 +601,12 @@ e2e(
                 { timeoutMs: 480_000 },
             )
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )
 
-async function checkImageProjectionBoundary(launch: JourneyLaunch): Promise<void> {
+async function checkImageProjectionBoundary(launch: JourneyLaunch, dlineDocsDir: string): Promise<void> {
     const { allowances, server, sidebar, userDataDir } = launch
     server.resetOpenAiMock()
     const continuationMarker = "E2E_IMAGE_PROJECTION_CONTINUE"
@@ -625,20 +631,17 @@ async function checkImageProjectionBoundary(launch: JourneyLaunch): Promise<void
         },
     )
 
+    const tasksBefore = await snapshotTaskIds(dlineDocsDir)
     await sendTask(sidebar, "E2E_IMAGE_PROJECTION_TASK")
-    await expect(sidebar.getByText("E2E_IMAGE_PROJECTION_READY", { exact: false }).last()).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("E2E_IMAGE_PROJECTION_READY", { exact: false }).last()).toBeVisible()
 
     const input = sidebar.getByTestId("chat-input")
     await input.fill(continuationMarker)
     await pastePngWithTrailingBytes(input, 675_000)
     // A resource still being staged holds the send back; wait until it may go.
-    await expect(input.getByRole("group", { name: PASTED_PNG_CHIP_NAME })).toHaveAttribute("data-status", "ready", {
-        timeout: 30_000,
-    })
+    await expect(input.getByRole("group", { name: PASTED_PNG_CHIP_NAME })).toHaveAttribute("data-status", "ready")
     await sidebar.getByTestId("send-button").click()
-    await expect(sidebar.getByText("E2E_IMAGE_PROJECTION_OK", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_IMAGE_PROJECTION_OK", { exact: false }).last()).toBeVisible()
 
     await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(2)
     await expect(sidebar.getByTestId("compaction-pass")).toHaveCount(0)
@@ -649,7 +652,7 @@ async function checkImageProjectionBoundary(launch: JourneyLaunch): Promise<void
     expect(imageRequest).toContain("image/png")
     expect(imageRequest).toContain(ONE_PIXEL_PNG_BASE64_PREFIX)
     expect(imageRequest.length).toBeGreaterThan(800_000)
-    await closeCurrentTask(sidebar)
+    await closeScenarioTask(sidebar, dlineDocsDir, tasksBefore)
     await expectNoNewDlineErrors(userDataDir, allowances)
 }
 
@@ -690,10 +693,10 @@ async function checkProviderBaselineAdmission(launch: JourneyLaunch): Promise<vo
     )
 
     await sendTask(sidebar, "E2E_442_7K_TASK")
-    await expect(sidebar.getByText("E2E_442_7K_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_442_7K_READY", { exact: false }).last()).toBeVisible()
     const expandTaskHeader = sidebar.getByLabel("Expand task header")
     if (await expandTaskHeader.isVisible()) await expandTaskHeader.click()
-    await expect(sidebar.getByTestId("context-window-indicator")).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByTestId("context-window-indicator")).toBeVisible()
     const progress = sidebar.getByTestId("context-window-segmented-progress")
     const occupancy = () =>
         progress.evaluate((element) => {
@@ -708,21 +711,21 @@ async function checkProviderBaselineAdmission(launch: JourneyLaunch): Promise<vo
         })
     // A question is part of the run (isRunAtRest), so the figure stays in flight on the
     // Provider's measured count until the reply continues the same conversation.
-    await expect.poll(async () => (await occupancy()).totalTokens, { timeout: 30_000 }).toBeGreaterThanOrEqual(442_600)
+    await expect.poll(async () => (await occupancy()).totalTokens).toBeGreaterThanOrEqual(442_600)
     await expect(progress).toHaveAttribute("data-phase", "receiving")
     const measured = await occupancy()
 
     await sendTask(sidebar, continuationMarker)
-    await expect(progress).toHaveAttribute("data-phase", "sending", { timeout: 30_000 })
+    await expect(progress).toHaveAttribute("data-phase", "sending")
     // The hidden Pass sends the conversation the Provider measured, so the bar keeps that
     // figure rather than a smaller local estimate of the same history, and adds no staged tail.
     const hiddenPass = await occupancy()
     expect(hiddenPass.activeTokens).toBe(0)
     expect(hiddenPass.totalTokens).toBe(measured.totalTokens)
 
-    await expect(sidebar.getByText("E2E_442_7K_OK", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_442_7K_OK", { exact: false }).last()).toBeVisible()
     // Only the landed summary lowers the figure.
-    await expect.poll(async () => (await occupancy()).totalTokens, { timeout: 30_000 }).toBeLessThan(measured.totalTokens)
+    await expect.poll(async () => (await occupancy()).totalTokens).toBeLessThan(measured.totalTokens)
 
     await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(3)
     const requests = server.getMockConsumptions("openai-compatible-responses")
@@ -791,21 +794,15 @@ e2e(
             },
         )
 
-        let firstApp: ElectronApplication | undefined
-        let resumedApp: ElectronApplication | undefined
+        const app = await openVSCode(workspaceDir)
         try {
-            firstApp = await openVSCode(workspaceDir)
-            const first = await openSidebar(firstApp, helper)
-            await sendTask(first, taskText)
-            await expect(first.getByText("E2E_CALIBRATED_COMPLETE_SOURCE_SETUP_READY", { exact: false }).last()).toBeVisible({
-                timeout: 60_000,
-            })
-            await closeCurrentTask(first)
-            await firstApp.close()
-            firstApp = undefined
-            helper.clearCachedFrame()
-
+            const page = await app.firstWindow()
+            const sidebar = await openSidebar(app, helper)
+            await sendTask(sidebar, taskText)
+            await expect(sidebar.getByText("E2E_CALIBRATED_COMPLETE_SOURCE_SETUP_READY", { exact: false }).last()).toBeVisible()
             const taskId = await onlyTaskId(dlineDocsDir)
+            await closeCurrentTask(sidebar)
+            await waitForTaskRelease(dlineDocsDir, taskId)
             const seededTokens = await seedLargeCompactionHistory(dlineDocsDir, taskId, [
                 { user: `${turnAMarker}_USER`, assistant: turnAResponse },
                 { user: `${turnBMarker}_USER`, assistant: turnBResponse },
@@ -813,36 +810,28 @@ e2e(
             expect(seededTokens).toBeGreaterThan(510_000)
             expect(seededTokens).toBeLessThan(550_000)
 
-            resumedApp = await openVSCode(workspaceDir)
-            let page = await resumedApp.firstWindow()
-            await E2ETestHelper.openClineSidebar(page)
-            let sidebar = await helper.getSidebar(page)
-            await E2ETestHelper.dismissWhatsNewModal(sidebar)
-            await helper.signin(sidebar)
             await reopenTask(page, sidebar, taskText)
 
             for (const marker of calibrationMarkers) {
                 await submitTask(sidebar, marker)
-                await expect(sidebar.getByText(`${marker}_READY`, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+                await expect(sidebar.getByText(`${marker}_READY`, { exact: false }).last()).toBeVisible()
             }
 
-            await closeCurrentTask(sidebar)
-            await resumedApp.close()
-            resumedApp = undefined
-            helper.clearCachedFrame()
-            await setAutoCompactionEnabled(dlineDir, true)
-
-            resumedApp = await openVSCode(workspaceDir)
-            page = await resumedApp.firstWindow()
-            await E2ETestHelper.openClineSidebar(page)
-            sidebar = await helper.getSidebar(page)
-            await E2ETestHelper.dismissWhatsNewModal(sidebar)
-            await helper.signin(sidebar)
-            await reopenTask(page, sidebar, taskText)
+            await page.getByRole("button", { name: "Settings", exact: true }).click()
+            await sidebar.getByTestId("tab-features").click()
+            const autoCompact = sidebar.getByRole("switch", { name: "Auto Compact", exact: true })
+            await expect(autoCompact).toHaveAttribute("aria-checked", "false")
+            await autoCompact.click()
+            await expect(autoCompact).toHaveAttribute("aria-checked", "true")
+            await expect
+                .poll(async () => JSON.parse(await readFile(settingsPath(dlineDir), "utf8")))
+                .toMatchObject({ useAutoCondense: true })
+            await sidebar.getByRole("button", { name: "Done", exact: true }).click()
+            await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible()
             await submitTask(sidebar, continuationMarker)
-            await expect(sidebar.getByText(completionMarker, { exact: true }).last()).toBeVisible({ timeout: 180_000 })
+            await expect(sidebar.getByText(completionMarker, { exact: true }).last()).toBeVisible()
 
-            await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 180_000 }).toBe(6)
+            await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(6)
             const requests = server.getMockConsumptions("openai-compatible-responses")
             expect(requests.every((request) => request.contractError === undefined)).toBe(true)
             expect(requests.slice(1, 4).every((request) => request.usage?.inputTokens === 430_000)).toBe(true)
@@ -877,8 +866,7 @@ e2e(
             expect(requests.filter((request) => request.toolName === "summarize_task")).toHaveLength(1)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await firstApp?.close()
-            await resumedApp?.close()
+            await closeElectronHost(app)
         }
     },
 )
@@ -914,7 +902,7 @@ e2e(
                 { timeoutMs: 600_000 },
             )
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )
@@ -952,11 +940,11 @@ async function checkAcceptedSummaryContinues(launch: JourneyLaunch): Promise<voi
     )
 
     await sendTask(sidebar, "E2E_SETTLEMENT_TASK")
-    await expect(sidebar.getByText("E2E_SETTLEMENT_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_SETTLEMENT_READY", { exact: false }).last()).toBeVisible()
     await submitTask(sidebar, continuationMarker)
 
     await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 10_000 }).toBe(3)
-    await expect(sidebar.getByText("E2E_SETTLEMENT_CONTINUED", { exact: false }).last()).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByText("E2E_SETTLEMENT_CONTINUED", { exact: false }).last()).toBeVisible()
     const requests = server.getMockConsumptions("openai-compatible-responses")
     expect(requests[1].responseType).toBe("tool-with-completion-snapshots")
     expect(requests[2].toolName).toBe("attempt_completion")
@@ -1010,9 +998,9 @@ async function checkResponsesRetryRemovesInterruptedSummary(launch: JourneyLaunc
     )
 
     await sendTask(sidebar, "E2E_RESPONSES_RETRY_TASK")
-    await expect(sidebar.getByText("E2E_RESPONSES_RETRY_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_RESPONSES_RETRY_READY", { exact: false }).last()).toBeVisible()
     await submitTask(sidebar, "E2E_RESPONSES_RETRY_CONTINUE")
-    await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 60_000 }).toBeGreaterThanOrEqual(4)
+    await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBeGreaterThanOrEqual(4)
     await expect(sidebar.getByText("E2E_RESPONSES_CONTINUATION_MUST_WAIT_FOR_RECOVERED_SUMMARY", { exact: false })).toHaveCount(0)
 
     const requests = server.getMockConsumptions("openai-compatible-responses")
@@ -1062,9 +1050,9 @@ async function checkAutomaticBudgetFormula(launch: JourneyLaunch): Promise<void>
     )
 
     await sendTask(sidebar, "E2E_AUTO_BUDGET_TASK")
-    await expect(sidebar.getByText("E2E_AUTO_BUDGET_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_AUTO_BUDGET_READY", { exact: false }).last()).toBeVisible()
     await submitTask(sidebar, "E2E_AUTO_BUDGET_CONTINUE")
-    await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 60_000 }).toBeGreaterThanOrEqual(2)
+    await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBeGreaterThanOrEqual(2)
 
     const compactionRequest = server.getMockConsumptions("openai-compatible-responses")[1]
     expectCompactionBudgetFormula(compactionRequest.requestBody)
@@ -1100,7 +1088,7 @@ e2e(
                 { timeoutMs: 480_000 },
             )
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )
@@ -1153,16 +1141,14 @@ async function checkTerminalHiddenPassFailure(launch: JourneyLaunch): Promise<vo
     )
 
     await sendTask(sidebar, "E2E_TERMINAL_FAILURE_TASK")
-    await expect(sidebar.getByText(turnAMarker, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(turnAMarker, { exact: false }).last()).toBeVisible()
     await submitTask(sidebar, "E2E_TERMINAL_FAILURE_USER_TURN_B")
-    await expect(sidebar.getByText(turnBMarker, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(turnBMarker, { exact: false }).last()).toBeVisible()
     await submitTask(sidebar, continuationMarker)
 
     // Deterministic 400s surface the canonical Retry interaction without claiming
     // that transient retry attempts were consumed. The raw Provider diagnostic remains in logs.
-    await expect(sidebar.getByTestId("compaction-failure")).toBeVisible({
-        timeout: 120_000,
-    })
+    await expect(sidebar.getByTestId("compaction-failure")).toBeVisible()
     const compactionError = sidebar.getByTestId("compaction-error-box")
     await expect(compactionError).toBeVisible()
     await expect(compactionError).toContainText("E2E_TERMINAL_FAILURE_ATTEMPT_0")
@@ -1181,16 +1167,31 @@ async function checkTerminalHiddenPassFailure(launch: JourneyLaunch): Promise<vo
     await expect(retry).toBeVisible()
     await expect(retry).toBeEnabled()
     await sidebar.getByTestId("chat-input").fill(retryDraft)
-    const retryClickedAt = Date.now()
+    // Time the user's click, not Playwright's preceding actionability checks.
+    await retry.evaluate((button) => {
+        const root = button.ownerDocument.documentElement
+        delete root.dataset.e2eRetryClickedAt
+        button.addEventListener(
+            "click",
+            (event) => {
+                root.dataset.e2eRetryClickedAt = String(performance.timeOrigin + event.timeStamp)
+            },
+            { capture: true, once: true },
+        )
+    })
     await retry.click()
+    const retryClickedAt = await sidebar.evaluate(() => Number(document.documentElement.dataset.e2eRetryClickedAt))
+    expect(Number.isFinite(retryClickedAt), "Retry button must receive the click").toBe(true)
 
     await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 3_000 }).toBeGreaterThanOrEqual(4)
     const firstRecoveryRequest = server.getMockConsumptions("openai-compatible-responses")[3]
-    expect(firstRecoveryRequest.receivedAtMs - retryClickedAt).toBeLessThan(3_000)
+    const recoveryDelay = firstRecoveryRequest.receivedAtMs - retryClickedAt
+    expect(recoveryDelay).toBeGreaterThanOrEqual(0)
+    expect(recoveryDelay).toBeLessThan(3_000)
     expect(firstRecoveryRequest.responseType).toBe("tool")
     expect(firstRecoveryRequest.toolName).toBe("summarize_task")
 
-    await expect(sidebar.getByText(completionMarker, { exact: true }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(completionMarker, { exact: true }).last()).toBeVisible()
     await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(5)
     const recoveredRequests = server.getMockConsumptions("openai-compatible-responses")
     expect(recoveredRequests[4].responseType).toBe("tool")
@@ -1263,16 +1264,16 @@ async function checkImmutableResponsesWire(launch: JourneyLaunch): Promise<void>
     )
 
     await sendTask(sidebar, "E2E_REDUCED_CAP_TASK")
-    await expect(sidebar.getByText(turnAMarker, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(turnAMarker, { exact: false }).last()).toBeVisible()
     await submitTask(sidebar, "E2E_REDUCED_CAP_USER_TURN_B")
-    await expect(sidebar.getByText(turnBMarker, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(turnBMarker, { exact: false }).last()).toBeVisible()
     await submitTask(sidebar, "E2E_REDUCED_CAP_CONTINUE")
-    await expect(sidebar.getByTestId("compaction-failure")).toBeVisible({ timeout: 120_000 })
+    await expect(sidebar.getByTestId("compaction-failure")).toBeVisible()
     await sidebar.getByRole("button", { name: "Retry", exact: true }).last().click()
 
     // Request #3 is truncated, #4 replays it with the output-limit reminder and fails at the Provider,
     // and #5 is the fresh hidden Pass started by Retry. Assert ordering and immutable wire input there.
-    await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 120_000 }).toBeGreaterThanOrEqual(5)
+    await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBeGreaterThanOrEqual(5)
     const requests = server.getMockConsumptions("openai-compatible-responses")
     expect(requests[2].responseType).toBe("truncated-tool")
     expect(requests[3].responseType).toBe("error")
@@ -1347,18 +1348,18 @@ e2e(
         try {
             const sidebar = await openSidebar(app, helper)
             await sendTask(sidebar, "E2E_EQUAL_CAP_TASK")
-            await expect(sidebar.getByText("E2E_EQUAL_CAP_BELOW_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_EQUAL_CAP_BELOW_READY", { exact: false }).last()).toBeVisible()
             await submitTask(sidebar, belowFeedback)
-            await expect(sidebar.getByText("E2E_EQUAL_CAP_EXACT_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_EQUAL_CAP_EXACT_READY", { exact: false }).last()).toBeVisible()
             await submitTask(sidebar, triggerFeedback)
-            await expect(sidebar.getByText("E2E_EQUAL_CAP_OK", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_EQUAL_CAP_OK", { exact: false }).last()).toBeVisible()
             await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(4)
             expect(
                 server.getMockConsumptions("openai-compatible-responses").every((request) => request.contractError === undefined),
             ).toBe(true)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )
@@ -1390,7 +1391,7 @@ e2e(
                 { timeoutMs: 660_000 },
             )
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )
@@ -1442,11 +1443,11 @@ async function checkAbsoluteCapTolerance(launch: JourneyLaunch): Promise<void> {
     )
 
     await sendTask(sidebar, "E2E_ABSOLUTE_TRIGGER_TASK")
-    await expect(sidebar.getByText("E2E_ABSOLUTE_BELOW_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_ABSOLUTE_BELOW_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, belowFeedback)
-    await expect(sidebar.getByText("E2E_ABSOLUTE_EXACT_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_ABSOLUTE_EXACT_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, triggerFeedback)
-    await expect(sidebar.getByText("E2E_ABSOLUTE_TOLERANCE_OK", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_ABSOLUTE_TOLERANCE_OK", { exact: false }).last()).toBeVisible()
     await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(4)
     expect(
         server.getMockConsumptions("openai-compatible-responses").every((request) => request.contractError === undefined),
@@ -1516,19 +1517,13 @@ async function checkPostCompactionManualRetry(launch: JourneyLaunch): Promise<vo
     )
 
     await sendTask(sidebar, "E2E_POST_COMPACTION_RETRY_TASK")
-    await expect(sidebar.getByText("E2E_POST_COMPACTION_RETRY_BELOW_READY", { exact: false }).last()).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("E2E_POST_COMPACTION_RETRY_BELOW_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, belowFeedback)
-    await expect(sidebar.getByText("E2E_POST_COMPACTION_RETRY_EXACT_READY", { exact: false }).last()).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("E2E_POST_COMPACTION_RETRY_EXACT_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, triggerFeedback)
 
-    // Compaction succeeds; the first ordinary request after it exhausts the automatic budget.
-    await expect(sidebar.getByTestId("error-retry-countdown")).toContainText("automatic attempts were used", {
-        timeout: 240_000,
-    })
+    // The ordinary request after compaction exhausts five retries with 23 seconds of E2E backoff.
+    await expect(sidebar.getByTestId("error-retry-countdown")).toContainText("automatic attempts were used", { timeout: 30_000 })
     server.clearPendingResponses("openai-compatible-responses")
     const requestsBeforeRetry = server.getMockConsumptions("openai-compatible-responses")
     const failedRequestCount = requestsBeforeRetry.length
@@ -1553,7 +1548,7 @@ async function checkPostCompactionManualRetry(launch: JourneyLaunch): Promise<vo
     await expect(retry).toBeVisible()
     await retry.click()
 
-    await expect(sidebar.getByText(completionMarker, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText(completionMarker, { exact: false }).last()).toBeVisible()
     await expect(sidebar.getByText("Conversation Compaction Failed", { exact: true })).toHaveCount(0)
     await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(failedRequestCount + 1)
     const requests = server.getMockConsumptions("openai-compatible-responses")
@@ -1577,16 +1572,14 @@ e2e(
             const sidebar = await openSidebar(app, helper)
             await sendTask(sidebar, "E2E_NO_COMPLETE_TURN_TASK")
 
-            await expect(sidebar.getByText("Conversation Compaction Failed", { exact: true }).last()).toBeVisible({
-                timeout: 60_000,
-            })
+            await expect(sidebar.getByText("Conversation Compaction Failed", { exact: true }).last()).toBeVisible()
             await expect(
                 sidebar.getByText("No complete logical turn is available for context compaction.", { exact: false }).last(),
             ).toBeVisible()
             expect(server.getRequestCount("openai-compatible-responses")).toBe(0)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, [/No complete logical turn/i])
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )
@@ -1623,7 +1616,7 @@ e2e(
                 { timeoutMs: 480_000 },
             )
         } finally {
-            await app.close()
+            await closeElectronHost(app)
         }
     },
 )
@@ -1658,9 +1651,9 @@ async function checkManualBudgetFormula(launch: JourneyLaunch): Promise<void> {
     )
 
     await sendTask(sidebar, "E2E_MANUAL_BUDGET_TASK")
-    await expect(sidebar.getByText("E2E_MANUAL_BUDGET_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_MANUAL_BUDGET_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, "/compact E2E_MANUAL_BUDGET_FEEDBACK")
-    await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 60_000 }).toBeGreaterThanOrEqual(3)
+    await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBeGreaterThanOrEqual(3)
 
     const compactionRequest = server.getMockConsumptions("openai-compatible-responses")[2]
     const requestText = JSON.stringify(compactionRequest.requestBody)
@@ -1703,9 +1696,9 @@ async function checkBelowTenPercentWarning(launch: JourneyLaunch): Promise<void>
     )
 
     await sendTask(sidebar, "E2E_PRESSURE_BELOW_TASK")
-    await expect(sidebar.getByText("E2E_PRESSURE_BELOW_READY", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByText("E2E_PRESSURE_BELOW_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, "E2E_PRESSURE_BELOW_CONTINUE")
-    await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 60_000 }).toBeGreaterThanOrEqual(2)
+    await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBeGreaterThanOrEqual(2)
 
     const requests = server.getMockConsumptions("openai-compatible-responses")
     const requestText = JSON.stringify(requests[1].requestBody)
@@ -1755,11 +1748,9 @@ async function checkAtLeastTenPercentWarningAbsent(launch: JourneyLaunch): Promi
     )
 
     await sendTask(sidebar, "E2E_PRESSURE_BOUNDARY_TASK")
-    await expect(sidebar.getByText("E2E_PRESSURE_BOUNDARY_READY", { exact: false }).last()).toBeVisible({
-        timeout: 60_000,
-    })
+    await expect(sidebar.getByText("E2E_PRESSURE_BOUNDARY_READY", { exact: false }).last()).toBeVisible()
     await sendTask(sidebar, "E2E_PRESSURE_BOUNDARY_CONTINUE")
-    await expect.poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 60_000 }).toBeGreaterThanOrEqual(2)
+    await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBeGreaterThanOrEqual(2)
 
     const requests = server.getMockConsumptions("openai-compatible-responses")
     const requestText = JSON.stringify(requests[1].requestBody)
@@ -1832,14 +1823,12 @@ e2e(
             app = await openVSCode(workspaceDir)
             let sidebar = await openSidebar(app, helper)
             await sendTask(sidebar, "E2E_FORCE_TRUNCATE_TASK")
-            await expect(sidebar.getByText(turnAMarker, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText(turnAMarker, { exact: false }).last()).toBeVisible()
             await submitTask(sidebar, middleMarker)
-            await expect(sidebar.getByText(turnBMarker, { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText(turnBMarker, { exact: false }).last()).toBeVisible()
             await submitTask(sidebar, continueMarker)
 
-            await expect(sidebar.getByTestId("compaction-failure")).toBeVisible({
-                timeout: 120_000,
-            })
+            await expect(sidebar.getByTestId("compaction-failure")).toBeVisible()
             await expect(sidebar.getByText("Automatic retry stopped", { exact: true })).toHaveCount(0)
             await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(3)
             // Force Truncate must remain an explicit recovery choice, not an automatic retry side effect.
@@ -1852,15 +1841,15 @@ e2e(
                 "[NOTE] Some previous conversation history with the user has been removed",
             )
 
-            await app.close()
+            await closeElectronHost(app)
             helper.clearCachedFrame()
             app = undefined
             app = await openVSCode(workspaceDir)
             const reopenedPage = await app.firstWindow()
-            await E2ETestHelper.openClineSidebar(reopenedPage)
+            await E2ETestHelper.openClineSidebar(reopenedPage, { restoring: true })
             sidebar = await helper.getSidebar(reopenedPage)
             await reopenTask(reopenedPage, sidebar, "E2E_FORCE_TRUNCATE_TASK")
-            await expect(sidebar.getByTestId("compaction-failure")).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByTestId("compaction-failure")).toBeVisible()
 
             const expandTaskHeader = sidebar.getByLabel("Expand task header")
             if (await expandTaskHeader.isVisible()) await expandTaskHeader.click()
@@ -1891,15 +1880,11 @@ e2e(
             expect(truncatedConversation).not.toContain(middleMarker)
             await sidebar.getByRole("button", { name: "Retry", exact: true }).last().click()
 
-            await expect
-                .poll(() => server.getRequestCount("openai-compatible-responses"), { timeout: 60_000 })
-                .toBeGreaterThanOrEqual(4)
+            await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBeGreaterThanOrEqual(4)
             const recoveredRequest = server.getMockConsumptions("openai-compatible-responses")[3]
             expect(recoveredRequest.contractError).toBeUndefined()
             expect(recoveredRequest.responseType).toBe("tool")
-            await expect(sidebar.getByText("E2E_FORCE_TRUNCATE_RECOVERED", { exact: false }).last()).toBeVisible({
-                timeout: 60_000,
-            })
+            await expect(sidebar.getByText("E2E_FORCE_TRUNCATE_RECOVERED", { exact: false }).last()).toBeVisible()
             await expect.poll(() => server.getRequestCount("openai-compatible-responses")).toBe(4)
             const recoveredRequestText = JSON.stringify(recoveredRequest.requestBody)
             expect(recoveredRequestText).toContain(continueMarker)
@@ -1911,7 +1896,7 @@ e2e(
             expect(recoveredConversation).not.toContain(middleMarker)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, [/context window/i])
         } finally {
-            await app?.close()
+            await quitElectronHost(app)
             helper.clearCachedFrame()
         }
     },

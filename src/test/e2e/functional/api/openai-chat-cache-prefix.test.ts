@@ -3,6 +3,7 @@ import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { expect, type Frame } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
 
@@ -75,13 +76,13 @@ e2e(
         try {
             const sidebar = await openSidebar(app, helper)
             await submit(sidebar, "E2E_CACHE_PREFIX_TASK")
-            await expect(sidebar.getByText("E2E_CACHE_PREFIX_ROUND_ONE", { exact: true })).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_CACHE_PREFIX_ROUND_ONE", { exact: true })).toBeVisible()
             await submit(sidebar, "E2E_CACHE_PREFIX_FEEDBACK_ONE")
-            await expect(sidebar.getByText("E2E_CACHE_PREFIX_ROUND_TWO", { exact: true })).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_CACHE_PREFIX_ROUND_TWO", { exact: true })).toBeVisible()
             await submit(sidebar, "E2E_CACHE_PREFIX_FEEDBACK_TWO")
-            await expect(sidebar.getByText("E2E_CACHE_PREFIX_DONE", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
+            await expect(sidebar.getByText("E2E_CACHE_PREFIX_DONE", { exact: false }).last()).toBeVisible()
 
-            await expect.poll(() => server.getRequestCount("openai-compatible-chat"), { timeout: 60_000 }).toBe(3)
+            await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(3)
             const requests = server.getMockConsumptions("openai-compatible-chat")
             const previousBody = requests[1].requestBody as OpenAiChatRequestBody
             const appendedBody = requests[2].requestBody as OpenAiChatRequestBody
@@ -90,7 +91,7 @@ e2e(
             expect(appendedBody.messages?.slice(0, previousBody.messages?.length)).toEqual(previousBody.messages)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
         } finally {
-            await app.close()
+            await quitElectronHost(app)
         }
     },
 )
