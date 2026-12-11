@@ -1,3 +1,4 @@
+import type { UsageLimitExhaustion } from "@core/api/usage-limit"
 import { SubagentRunObservation } from "../../observability/subagent-run-observation"
 
 export type SubagentExecStatus = "completed" | "failed" | "timeout" | "cancelled"
@@ -56,6 +57,8 @@ export interface SubagentExecResult {
     result?: string
     error?: string
     retryable?: boolean
+    /** Presentation only; never part of the tool result sent to the parent model. */
+    usageLimit?: UsageLimitExhaustion
     stats: SubagentRunStats
 }
 

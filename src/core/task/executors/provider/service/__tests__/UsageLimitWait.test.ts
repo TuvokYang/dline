@@ -2,18 +2,20 @@ import type { ApiHandler } from "@core/api"
 import {
     advanceUsageLimitWait,
     MAX_USAGE_LIMIT_CHECKS,
-    planQuotaResetRetry,
     planUsageLimitWait,
     USAGE_LIMIT_RECHECK_MS,
     UsageLimitError,
     type UsageLimitExhaustion,
     type UsageLimitWaitState,
+    type UsageLimitWaitStep,
 } from "@core/api/usage-limit"
 import { DISABLED_WEB_SEARCH_ROUTING_PLAN } from "@core/prompts/__tests__/web-search-routing-fixtures"
 import { PromptProfile } from "@core/prompts/profiles/types"
 import { describe, expect, it, vi } from "vitest"
 import { DefaultProductionProviderService } from "../DefaultProductionProviderService"
 import type { PreparedProviderRequest } from "../ProviderRequest"
+import type { ProviderRetryNotice } from "../ProviderRequestReport"
+import { ProviderRetryGate } from "../ProviderRetryGate"
 
 const START = Date.parse("2026-12-07T07:31:09.000Z")
 const MINUTE = 60_000
@@ -23,11 +25,17 @@ function limit(overrides: Partial<UsageLimitExhaustion> = {}): UsageLimitExhaust
 }
 
 function state(): UsageLimitWaitState {
-    return { checks: 0, pastReset: false, resetRearmed: false, finalRearmed: false }
+    return { checks: 0 }
 }
 
 function advance(wait: UsageLimitWaitState, current: UsageLimitExhaustion, now: number) {
     return advanceUsageLimitWait(current, now, wait)
+}
+
+/** The next probe time of a step that must be a hold. */
+function waitAt(step: UsageLimitWaitStep): number {
+    if (step.kind !== "wait") throw new Error(`expected a hold, got ${step.kind}`)
+    return step.nextCheckAtMs
 }
 
 describe("quota wait scheduling", () => {
@@ -36,56 +44,26 @@ describe("quota wait scheduling", () => {
         const wait = state()
 
         const first = advance(wait, fiveHour, START)
-        const second = advance(wait, fiveHour, first!.nextCheckAtMs)
-        const third = advance(wait, fiveHour, second!.nextCheckAtMs)
+        const second = advance(wait, fiveHour, waitAt(first))
+        const third = advance(wait, fiveHour, waitAt(second))
 
-        expect(first).toMatchObject({ check: 1, nextCheckAtMs: START + USAGE_LIMIT_RECHECK_MS })
-        expect(second).toMatchObject({ check: 2, nextCheckAtMs: START + 2 * USAGE_LIMIT_RECHECK_MS })
+        expect(first).toMatchObject({ kind: "wait", check: 1, nextCheckAtMs: START + USAGE_LIMIT_RECHECK_MS })
+        expect(second).toMatchObject({ kind: "wait", check: 2, nextCheckAtMs: START + 2 * USAGE_LIMIT_RECHECK_MS })
         // 40 minutes out: the third recheck lands on the reset rather than after it.
-        expect(third).toMatchObject({ check: 3, nextCheckAtMs: START + 40 * MINUTE })
-        expect(wait.pastReset).toBe(false)
-
-        // Reaching the reset ends the quota wait and hands the turn to the
-        // ordinary retry path.
-        expect(advance(wait, fiveHour, START + 40 * MINUTE)).toBeUndefined()
-        expect(wait.pastReset).toBe(true)
+        expect(third).toMatchObject({ kind: "wait", check: 3, nextCheckAtMs: START + 40 * MINUTE })
+        // The scheduled recheck at reset already used the window's one probe.
+        expect(advance(wait, fiveHour, START + 40 * MINUTE)).toEqual({ kind: "final", delayMs: 15 * MINUTE })
+        expect(advance(wait, fiveHour, START + 55 * MINUTE)).toEqual({ kind: "stop" })
     })
 
-    it("hands the turn to ordinary retries once the reset is reached", () => {
+    it("grants exactly one probe at the reset, never a burst of ordinary retries", () => {
         const fiveHour = limit({ resetAt: new Date(START + 10 * MINUTE).toISOString() })
         const wait = state()
 
-        expect(advance(wait, fiveHour, START + 10 * MINUTE)).toBeUndefined()
-        expect(wait.pastReset).toBe(true)
+        expect(advance(wait, fiveHour, START + 10 * MINUTE)).toEqual({ kind: "probe" })
         expect(wait.checks).toBe(0)
-        expect(advance(wait, fiveHour, START + 25 * MINUTE)).toBeUndefined()
-    })
-
-    it("grants a plain retry at the reset, and the final one only after the ordinary budget is spent", () => {
-        const wait = { checks: 2, pastReset: true, resetRearmed: false, finalRearmed: false }
-
-        expect(planQuotaResetRetry(wait, { attempts: 0, maxAttempts: 5 })).toEqual({
-            delayMs: 0,
-            final: false,
-            resetAttempts: true,
-        })
-        // One failure after the reset is still an ordinary retry, not the final grant.
-        expect(planQuotaResetRetry(wait, { attempts: 1, maxAttempts: 5 })).toBeUndefined()
-        expect(planQuotaResetRetry(wait, { attempts: 4, maxAttempts: 5 })).toBeUndefined()
-        expect(planQuotaResetRetry(wait, { attempts: 5, maxAttempts: 5 })).toEqual({
-            delayMs: USAGE_LIMIT_RECHECK_MS,
-            final: true,
-            resetAttempts: false,
-        })
-        expect(planQuotaResetRetry(wait, { attempts: 5, maxAttempts: 5 })).toBeUndefined()
-    })
-
-    it("grants no plain retry before a quota wait ever reached its reset", () => {
-        const budget = { attempts: 0, maxAttempts: 5 }
-        expect(planQuotaResetRetry(state(), budget)).toBeUndefined()
-        expect(
-            planQuotaResetRetry({ checks: 2, pastReset: false, resetRearmed: false, finalRearmed: false }, budget),
-        ).toBeUndefined()
+        expect(advance(wait, fiveHour, START + 10 * MINUTE)).toEqual({ kind: "final", delayMs: 15 * MINUTE })
+        expect(advance(wait, fiveHour, START + 25 * MINUTE)).toEqual({ kind: "stop" })
     })
 
     it("does not wait for a window resetting beyond five hours", () => {
@@ -96,7 +74,7 @@ describe("quota wait scheduling", () => {
         })
 
         expect(planUsageLimitWait(weekly, START)).toBeUndefined()
-        expect(advance(state(), weekly, START)).toBeUndefined()
+        expect(advance(state(), weekly, START)).toEqual({ kind: "stop" })
     })
 
     it("waits for a five-hour window that states no reset, up to a bounded number of checks", () => {
@@ -105,31 +83,31 @@ describe("quota wait scheduling", () => {
         let now = START
         let checks = 0
 
-        while (advance(wait, noReset, now)) {
+        while (advance(wait, noReset, now).kind === "wait") {
             checks += 1
             now += USAGE_LIMIT_RECHECK_MS
         }
 
         expect(checks).toBe(MAX_USAGE_LIMIT_CHECKS)
         expect(wait.checks).toBe(MAX_USAGE_LIMIT_CHECKS)
-        expect(wait.pastReset).toBe(false)
     })
 
-    it("hands a reset that already passed to ordinary retries", () => {
+    it("probes a reset that already passed, then grants just one delayed retry", () => {
         const passed = limit({ resetAt: new Date(START - MINUTE).toISOString() })
         const wait = state()
 
-        expect(advance(wait, passed, START)).toBeUndefined()
-        expect(wait.pastReset).toBe(true)
+        expect(advance(wait, passed, START)).toEqual({ kind: "probe" })
         expect(wait.checks).toBe(0)
+        expect(advance(wait, passed, START)).toEqual({ kind: "final", delayMs: 15 * MINUTE })
+        expect(advance(wait, passed, START + 15 * MINUTE)).toEqual({ kind: "stop" })
     })
 
     it("does not hold a monthly window without a reset even when its own length is short", () => {
         const shortWeekly = limit({ quotaType: "weekly", windowSeconds: 2 * 60 * 60 })
         const monthly = limit({ quotaType: "monthly", windowSeconds: 30 * 24 * 60 * 60 })
 
-        expect(advance(state(), shortWeekly, START)).toMatchObject({ check: 1 })
-        expect(advance(state(), monthly, START)).toBeUndefined()
+        expect(advance(state(), shortWeekly, START)).toMatchObject({ kind: "wait", check: 1 })
+        expect(advance(state(), monthly, START)).toEqual({ kind: "stop" })
     })
 })
 
@@ -145,8 +123,8 @@ describe("usage limit card payload", () => {
             label: fiveHour.label,
             resetAt: fiveHour.resetAt,
             windowSeconds: fiveHour.windowSeconds,
-            nextCheckAt: new Date(wait!.nextCheckAtMs).toISOString(),
-            check: wait!.check,
+            nextCheckAt: new Date(waitAt(wait!)).toISOString(),
+            check: wait!.kind === "wait" ? wait!.check : 0,
             maxChecks: MAX_USAGE_LIMIT_CHECKS,
         }).toEqual({
             quotaType: "5hour",
@@ -155,7 +133,7 @@ describe("usage limit card payload", () => {
             windowSeconds: 18_000,
             nextCheckAt: new Date(START + USAGE_LIMIT_RECHECK_MS).toISOString(),
             check: 1,
-            maxChecks: 21,
+            maxChecks: 20,
         })
     })
 })
@@ -218,31 +196,37 @@ describe("DefaultProductionProviderService usage-limit retries", () => {
             draft: { kind: "provider_draft", inputPayloadRefs: [], admittedEntryIds: [] },
             signal: new AbortController().signal,
         })
+        const notices: ProviderRetryNotice[] = []
         await expect(
             (async () => {
-                for await (const _ of stream) {
-                    // consume
+                for await (const chunk of stream) {
+                    if (chunk.kind === "retry") notices.push(chunk.notice)
                 }
             })(),
         ).rejects.toThrow("quota reached")
         expect(calls).toBe(1)
         expect(waits).toEqual([])
+        expect(notices).toMatchObject([{ delayMs: 0, usageLimit: { label: "Weekly", check: 0, failed: true } }])
     })
 
-    it("grants maxAttempts ordinary retries after reset followed by exactly one final retry 15 minutes later", async () => {
+    it.each([
+        false,
+        true,
+    ])("waits another 15 minutes after a failed reset probe (streamed before refusal: %s)", async (midStream) => {
         vi.useFakeTimers()
         try {
             const baseNow = START
             vi.setSystemTime(baseNow)
-            const resetAt = new Date(baseNow + 10 * MINUTE).toISOString()
+            const resetAt = new Date(baseNow + 40 * MINUTE).toISOString()
             const fiveHour = limit({ resetAt })
-            let calls = 0
+            const sentAt: number[] = []
             const api = {
                 getProviderId: () => "antigravity",
                 getModel: () => ({ id: "gemini-4-neon", info: {} }),
                 recognizeUsageLimit: async (err: unknown) => (err instanceof UsageLimitError ? err.limit : undefined),
                 createMessage: async function* () {
-                    calls += 1
+                    sentAt.push(Date.now() - baseNow)
+                    if (midStream) yield { type: "text", text: "partial reply" }
                     throw new UsageLimitError(fiveHour)
                 },
             } as unknown as ApiHandler
@@ -265,17 +249,120 @@ describe("DefaultProductionProviderService usage-limit retries", () => {
                 draft: { kind: "provider_draft", inputPayloadRefs: [], admittedEntryIds: [] },
                 signal: new AbortController().signal,
             })
+            const notices: ProviderRetryNotice[] = []
             await expect(
                 (async () => {
-                    for await (const _ of stream) {
-                        // consume
+                    for await (const chunk of stream) {
+                        if (chunk.kind === "retry") notices.push(chunk.notice)
                     }
                 })(),
             ).rejects.toThrow("quota reached")
 
-            // 1 initial check wait (10m) + 3 ordinary retries (0ms, 2s, 3s) + 1 final retry (15m) = 5 waits / 6 calls total.
-            expect(retryDelays).toEqual([10 * MINUTE, 0, 2_000, 3_000, USAGE_LIMIT_RECHECK_MS])
-            expect(calls).toBe(6)
+            expect(retryDelays).toEqual([15 * MINUTE, 15 * MINUTE, 10 * MINUTE, 15 * MINUTE])
+            expect(sentAt).toEqual([0, 15, 30, 40, 55].map((minute) => minute * MINUTE))
+            expect(notices.at(-2)).toMatchObject({ attempt: 1, maxAttempts: 1, delayMs: 15 * MINUTE })
+            expect(notices.at(-2)?.usageLimit).toBeUndefined()
+            expect(notices.at(-1)?.usageLimit?.failed).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it.each([false, true])("does not retry after disabling quota resume (already waiting: %s)", async (waiting) => {
+        vi.useFakeTimers()
+        try {
+            vi.setSystemTime(START)
+            const quota = limit({ resetAt: new Date(START + 40 * MINUTE).toISOString() })
+            const events = new EventTarget()
+            let enabled = waiting
+            let sends = 0
+            const api = {
+                getProviderId: () => "antigravity",
+                getModel: () => ({ id: "gemini-4-neon", info: {} }),
+                recognizeUsageLimit: async (error: unknown) => (error instanceof UsageLimitError ? error.limit : undefined),
+                createMessage: async function* () {
+                    sends++
+                    throw new UsageLimitError(quota)
+                },
+            } as unknown as ApiHandler
+            let gate: ProviderRetryGate
+            gate = new ProviderRetryGate(() => {
+                if (!gate.retryAvailable) return
+                enabled = false
+                events.dispatchEvent(new Event("disabled"))
+            })
+            const service = new DefaultProductionProviderService({
+                requests: { prepare: async () => preparedRequest(api) },
+                retry: gate,
+                quotaRetry: {
+                    enabled: () => enabled,
+                    onDisabled: (stop) => {
+                        events.addEventListener("disabled", stop)
+                        return () => events.removeEventListener("disabled", stop)
+                    },
+                },
+            })
+            const notices: ProviderRetryNotice[] = []
+            const stream = service.start({
+                draftRef: "quota-disabled",
+                draft: { kind: "provider_draft", inputPayloadRefs: [], admittedEntryIds: [] },
+                signal: new AbortController().signal,
+            })
+            await expect(
+                (async () => {
+                    for await (const chunk of stream) if (chunk.kind === "retry") notices.push(chunk.notice)
+                })(),
+            ).rejects.toThrow("quota reached")
+            expect(sends).toBe(1)
+            expect(notices).toMatchObject([{ usageLimit: { label: "Antigravity 5h", failed: !waiting } }])
+            // The retry timer was cleared rather than allowed to trigger a late send.
+            expect(vi.getTimerCount()).toBe(0)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("continues the turn when the last ordinary retry succeeds after a transient probe failure", async () => {
+        vi.useFakeTimers()
+        try {
+            vi.setSystemTime(START)
+            const passed = limit({ resetAt: new Date(START - MINUTE).toISOString() })
+            let calls = 0
+            const api = {
+                getProviderId: () => "antigravity",
+                getModel: () => ({ id: "gemini-4-neon", info: {} }),
+                recognizeUsageLimit: async (err: unknown) => (err instanceof UsageLimitError ? err.limit : undefined),
+                createMessage: async function* () {
+                    calls += 1
+                    if (calls === 1) throw new UsageLimitError(passed)
+                    if (calls === 2) throw new Error("connection reset")
+                    yield { type: "text", text: "hello" }
+                },
+            } as unknown as ApiHandler
+            const retryDelays: number[] = []
+            const service = new DefaultProductionProviderService({
+                requests: { prepare: async () => preparedRequest(api) },
+                retry: {
+                    maxAttempts: 3,
+                    delayMs: (attempt) => attempt * 1_000,
+                    wait: async (delayMs) => {
+                        retryDelays.push(delayMs)
+                        return "send"
+                    },
+                },
+            })
+
+            const stream = service.start({
+                draftRef: "draft-3",
+                draft: { kind: "provider_draft", inputPayloadRefs: [], admittedEntryIds: [] },
+                signal: new AbortController().signal,
+            })
+            const kinds: string[] = []
+            for await (const chunk of stream) kinds.push(chunk.kind)
+
+            expect(calls).toBe(3)
+            expect(retryDelays).toEqual([15 * MINUTE])
+            expect(kinds).toContain("final")
         } finally {
             vi.useRealTimers()
         }

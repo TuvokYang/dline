@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { cardText } from "../TaskProviderRequestReporter"
+import { cardText } from "../../executors/provider/service/ProviderRequestReport"
 
 type RetryNotice = Parameters<typeof cardText>[0]
 
@@ -40,11 +40,22 @@ describe("retry card payload", () => {
     })
 
     it("marks the quota card stopped when the automatic checks end", () => {
-        const parsed = JSON.parse(cardText(QUOTA_NOTICE, true))
+        const parsed = JSON.parse(cardText(QUOTA_NOTICE, "failed"))
 
         expect(parsed.failed).toBe(true)
         expect(parsed.delaySeconds).toBe(0)
         expect(parsed.usageLimit.failed).toBe(true)
         expect(parsed.usageLimit.check).toBe(3)
+    })
+
+    it("keeps the quota card as the turn's record once the window was lifted", () => {
+        const parsed = JSON.parse(cardText(QUOTA_NOTICE, "recovered"))
+
+        expect(parsed.failed).toBeUndefined()
+        expect(parsed.usageLimit.recovered).toBe(true)
+        expect(parsed.usageLimit.failed).toBe(false)
+        expect(parsed.usageLimit.check).toBe(3)
+        // The provider's own words stay readable in the conversation.
+        expect(parsed.errorMessage).toBe("Individual quota reached.")
     })
 })

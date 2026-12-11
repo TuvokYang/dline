@@ -7,12 +7,7 @@ import { createIdentityFactory, type IdentityFactory } from "@core/api/transform
 import type { ApiStreamChunk, ApiStreamToolCallsChunk } from "@core/api/transform/stream"
 import { createStreamNormalizer, normalizeApiStream } from "@core/api/transform/stream-identity-normalizer"
 import { createZaiToolMarkup, type ZaiToolMarkupOptions } from "@core/api/transform/zai-format"
-import {
-    advanceUsageLimitWait,
-    MAX_USAGE_LIMIT_CHECKS,
-    planQuotaResetRetry,
-    type UsageLimitWaitState,
-} from "@core/api/usage-limit"
+import { advanceUsageLimitWait, takeFinalQuotaRetry, type UsageLimitWaitState } from "@core/api/usage-limit"
 import { parseAssistantMessage, type ToolUse } from "@core/assistant-message"
 import { isDeterministicToolPairingError } from "@core/context/context-management/compaction-retryability"
 import { checkContextWindowExceededError } from "@core/context/context-management/context-error-handling"
@@ -20,7 +15,7 @@ import type { ClineAssistantContent, ClineAssistantToolUseBlock, ClineStorageMes
 import { splitResumedHostedResults } from "@shared/messages/hosted-tool-deferral"
 import { Logger } from "@shared/services/Logger"
 import { isTurnEndingToolName, orderTurnEndingContentBlocks } from "../../../assistant-message-order"
-import { isRetryableProviderError, type ProviderIdentity } from "../../../auto-retry"
+import { isRetryableProviderError } from "../../../auto-retry"
 import { ContextWindowReceivingTracker } from "../../../ContextWindowReceivingTracker"
 import { calculateApiRequestTiming } from "../../../performance/api-request-timing"
 import { ReasoningIndicator } from "../../../reasoning-indicator"
@@ -55,6 +50,7 @@ import {
 } from "./ProductionProviderContracts"
 import { repairProviderPairing } from "./ProviderPairingRepair"
 import type { PreparedProviderRequest } from "./ProviderRequest"
+import { usageLimitNotice } from "./ProviderRequestReport"
 import { ProviderUsageIncrements } from "./ProviderUsageIncrements"
 import { TurnRequest } from "./TurnRequest"
 import { duplicateCallKey, mergeArguments, xmlCardProjection } from "./toolCallShape"
@@ -121,9 +117,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         // A manual Retry owns this request, so its failure returns to the user
         // rather than opening a second automatic sequence.
         const retryBudget: RetryBudget = { attempts: this.retry.claimManualTakeover?.() ? this.retry.maxAttempts : 0 }
-        // Quota rechecks are their own budget: waiting for a window to reset must
-        // not spend the attempts that cover ordinary transient failures.
-        const quotaWait: UsageLimitWaitState = { checks: 0, pastReset: false, resetRearmed: false, finalRearmed: false }
+        // A quota hold is its own budget: waiting for a window to reset must not
+        // spend, renew, or otherwise shape the attempts that cover ordinary
+        // transient failures.
+        const quotaWait: UsageLimitWaitState = { checks: 0 }
         // Prepared once: every retry below replays exactly this request, so a
         // prompt refresh or a newer journal entry cannot change a turn in flight.
         // Only a replaced handler prepares it again, for the same turn.
@@ -343,9 +340,16 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                 } catch (error) {
                     if (input.signal.aborted) throw error
                     // A provider can refuse a request for length after its first chunk too.
-                    const overflow = checkContextWindowExceededError(error) && this.options.contextRecovery !== undefined
-                    const notice = overflow ? undefined : await this.midStreamRetry(error, turn.request, retryBudget, quotaWait)
+                    const overflow =
+                        quotaWait.resetAttempt !== "final" &&
+                        checkContextWindowExceededError(error) &&
+                        this.options.contextRecovery !== undefined
+                    const notice = overflow ? undefined : await this.retryNotice(turn.request, error, retryBudget, quotaWait)
                     if (!overflow && !notice) throw error
+                    if (notice?.usageLimit?.failed) {
+                        yield { kind: "retry", notice }
+                        throw error
+                    }
                     // The rows the failed stream showed are transient and keyed by this
                     // turn's stream, so the resent stream rewrites them from scratch.
                     // Nothing it streamed was acted on: tool calls only run from the
@@ -375,7 +379,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                         throw error
                     }
                     yield { kind: "retry", notice }
-                    const waited = await this.retry.wait(notice.delayMs, input.signal)
+                    const waited = await this.waitForRetry(notice, quotaWait, input.signal)
                     if (waited === "handed_back") throw error
                     if (waited !== "send" || input.signal.aborted) return
                     if (turn.stale && !(yield* this.reprepare(turn, input.signal, retryBudget))) return
@@ -590,105 +594,66 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         return yield* this.reprepare(turn, signal, budget, through)
     }
 
-    /**
-     * Decide whether a stream that failed after its first chunk is sent again.
-     *
-     * A dropped stream is retried the same way however far it got, whether it
-     * had streamed prose, reasoning, tool calls, hosted calls or a turn-ending
-     * call: nothing in it is acted on before the reply completes, so the resent
-     * request rebuilds the whole reply. Only a non-retryable error or a spent
-     * budget makes the failure final. Returns the notice to show, or undefined
-     * when the failure is final.
-     */
-    private async midStreamRetry(
-        error: unknown,
+    /** Choose the next send for either an opening failure or an interrupted stream. */
+    private async retryNotice(
         request: PreparedProviderRequest,
+        failure: unknown,
         budget: RetryBudget,
         quota: UsageLimitWaitState,
     ): Promise<ProviderRetryNoticeInput | undefined> {
-        const provider: ProviderIdentity = { providerId: request.api.getProviderId?.(), modelId: request.api.getModel().id }
-        const quotaOutcome = await this.usageLimitFailure(request, error, provider, quota)
-        if (quotaOutcome.kind === "wait") return quotaOutcome.notice
-        if (quotaOutcome.kind === "stop") return undefined
-        // Retryability is decided before the grant is spent: a terminal failure must
-        // not consume the retry a later one is entitled to.
-        const retryable = quotaOutcome.kind === "past_reset" || isRetryableProviderError(error, provider)
-        if (!retryable) return undefined
-        const rearm = planQuotaResetRetry(quota, {
-            attempts: budget.attempts,
-            maxAttempts: this.retry.maxAttempts,
-        })
-        if (!rearm && budget.attempts >= this.retry.maxAttempts) return undefined
-        if (rearm?.resetAttempts) {
-            budget.attempts = 1
-        } else if (rearm?.final) {
-            budget.attempts = this.retry.maxAttempts
-        } else {
-            budget.attempts++
+        const provider = { providerId: request.api.getProviderId?.(), modelId: request.api.getModel().id }
+        const limit = await request.api.recognizeUsageLimit?.(failure)
+        if (limit) {
+            const now = Date.now()
+            const step =
+                this.options.quotaRetry?.enabled() === false
+                    ? { kind: "stop" as const }
+                    : advanceUsageLimitWait(limit, now, quota)
+            if (step.kind === "final") return this.finalRetryNotice(step.delayMs, limit.message)
+            return usageLimitNotice(limit, {
+                now,
+                nextCheck: step.kind === "wait" ? step.nextCheckAtMs : undefined,
+                check: step.kind === "probe" ? Math.max(quota.checks, 1) : quota.checks,
+                failed: step.kind === "stop",
+            })
         }
-        const delayMs = rearm ? rearm.delayMs : this.retry.delayMs(budget.attempts)
-        Logger.warn(`[provider] stream failed after its first chunk; retry ${budget.attempts} in ${delayMs}ms`, error)
+        if (quota.resetAttempt === "final" || !isRetryableProviderError(failure, provider)) return undefined
+        if (quota.resetAttempt === "probe" && this.options.quotaRetry?.enabled() === false) return undefined
+        const finalRetry = takeFinalQuotaRetry(quota)
+        if (finalRetry) return this.finalRetryNotice(finalRetry.delayMs, describeProviderError(request, failure, provider))
+        if (budget.attempts >= this.retry.maxAttempts) return undefined
+        const attempt = ++budget.attempts
+        const delayMs = this.retry.delayMs(attempt)
+        Logger.warn(`[provider] request failed; retry ${attempt} in ${delayMs}ms`, failure)
         return {
-            attempt: budget.attempts,
+            attempt,
             maxAttempts: this.retry.maxAttempts,
             delayMs,
-            errorMessage: describeProviderError(request, error, provider),
+            errorMessage: describeProviderError(request, failure, provider),
         }
     }
 
-    /**
-     * Classify a recognized quota exhaustion for this turn.
-     *
-     * A holdable window before its reset returns `wait`; a window whose reset
-     * time has arrived returns `past_reset` so post-reset retries can run; an
-     * unholdable or check-exhausted quota returns `stop` instead of burning
-     * ordinary retries against an exhausted multi-day window.
-     */
-    private async usageLimitFailure(
-        request: PreparedProviderRequest,
-        failure: unknown,
-        provider: ProviderIdentity,
-        quota: UsageLimitWaitState,
-    ): Promise<
-        | { readonly kind: "none" }
-        | { readonly kind: "wait"; readonly notice: ProviderRetryNoticeInput }
-        | { readonly kind: "past_reset" }
-        | { readonly kind: "stop" }
-    > {
-        const limit = await request.api.recognizeUsageLimit?.(failure)
-        if (!limit) return { kind: "none" }
-        const now = Date.now()
-        const hadPastReset = quota.pastReset
-        const wait = advanceUsageLimitWait(limit, now, quota)
-        if (!wait) {
-            const resetAtMs = limit.resetAt ? Date.parse(limit.resetAt) : Number.NaN
-            const reachedThisReset =
-                Number.isFinite(resetAtMs) &&
-                now >= resetAtMs &&
-                (quota.pastReset || hadPastReset) &&
-                quota.checks < MAX_USAGE_LIMIT_CHECKS
-            return reachedThisReset ? { kind: "past_reset" } : { kind: "stop" }
-        }
-        const delayMs = Math.max(0, wait.nextCheckAtMs - now)
-        Logger.warn(`[provider] quota ${limit.quotaType} is exhausted; recheck ${wait.check} in ${delayMs}ms`)
-        return {
-            kind: "wait",
-            notice: {
-                attempt: wait.check,
-                maxAttempts: MAX_USAGE_LIMIT_CHECKS,
-                delayMs,
-                errorMessage: describeProviderError(request, failure, provider),
-                usageLimit: {
-                    quotaType: limit.quotaType,
-                    label: limit.label,
-                    ...(wait.resetAtMs !== undefined ? { resetAt: new Date(wait.resetAtMs).toISOString() } : {}),
-                    ...(limit.windowSeconds !== undefined ? { windowSeconds: limit.windowSeconds } : {}),
-                    nextCheckAt: new Date(wait.nextCheckAtMs).toISOString(),
-                    check: wait.check,
-                    maxChecks: MAX_USAGE_LIMIT_CHECKS,
-                    failed: false,
-                },
-            },
+    private finalRetryNotice(delayMs: number, errorMessage: string): ProviderRetryNoticeInput {
+        return { attempt: 1, maxAttempts: 1, delayMs, errorMessage }
+    }
+
+    /** Turning off quota resume hands this failure back without aborting the task. */
+    private async waitForRetry(notice: ProviderRetryNoticeInput, quota: UsageLimitWaitState, signal: AbortSignal) {
+        const preference = this.options.quotaRetry
+        const quotaRetry = notice.usageLimit !== undefined || quota.resetAttempt === "final"
+        if (signal.aborted) return "cancelled"
+        if (quotaRetry && preference?.enabled() === false) return "handed_back"
+        if (notice.usageLimit && notice.delayMs === 0) return "send"
+        if (!quotaRetry || !preference) return this.retry.wait(notice.delayMs, signal)
+
+        const disabled = new AbortController()
+        const unsubscribe = preference.onDisabled(() => disabled.abort())
+        try {
+            const outcome = await this.retry.wait(notice.delayMs, AbortSignal.any([signal, disabled.signal]))
+            if (signal.aborted) return "cancelled"
+            return disabled.signal.aborted || !preference.enabled() ? "handed_back" : outcome
+        } finally {
+            unsubscribe()
         }
     }
 
@@ -705,7 +670,6 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         let messages = messagesOf(turn.request)
         for (;;) {
             const request = turn.request
-            const provider: ProviderIdentity = { providerId: request.api.getProviderId?.(), modelId: request.api.getModel().id }
             let iterator: AsyncIterator<ApiStreamChunk> | undefined
             let failure: unknown
             try {
@@ -734,19 +698,19 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             }
             await closeQuietly(iterator)
             if (signal.aborted) return undefined
-            if (turn.stale) {
+            if (turn.stale && quota.resetAttempt !== "final") {
                 if (!(yield* this.reprepare(turn, signal, budget))) return undefined
                 messages = messagesOf(turn.request)
                 continue
             }
-            if (isDeterministicToolPairingError(failure)) {
+            if (quota.resetAttempt !== "final" && isDeterministicToolPairingError(failure)) {
                 if (pairingRebuilt) throw failure
                 pairingRebuilt = true
                 messages = messagesOf(request)
                 Logger.warn("[provider] request rejected for tool pairing; sending it once with canonical pairing")
                 continue
             }
-            if (checkContextWindowExceededError(failure) && this.options.contextRecovery) {
+            if (quota.resetAttempt !== "final" && checkContextWindowExceededError(failure) && this.options.contextRecovery) {
                 if (yield* this.truncateTurn(turn, signal, budget)) {
                     messages = messagesOf(turn.request)
                     continue
@@ -754,48 +718,11 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                 if (signal.aborted) return undefined
                 throw failure
             }
-            const quotaOutcome = await this.usageLimitFailure(request, failure, provider, quota)
-            if (quotaOutcome.kind === "wait") {
-                yield { kind: "retry", notice: quotaOutcome.notice }
-                const waited = await this.retry.wait(quotaOutcome.notice.delayMs, signal)
-                if (waited === "cancelled" || signal.aborted) return undefined
-                if (waited === "handed_back") throw failure
-                if (turn.stale) {
-                    if (!(yield* this.reprepare(turn, signal, budget))) return undefined
-                    messages = messagesOf(turn.request)
-                }
-                continue
-            }
-            if (quotaOutcome.kind === "stop") throw failure
-            // Retryability is decided before the grant is spent: a terminal failure must
-            // not consume the retry a later one is entitled to.
-            const retryable = quotaOutcome.kind === "past_reset" || isRetryableProviderError(failure, provider)
-            if (!retryable) throw failure
-            const rearm = planQuotaResetRetry(quota, {
-                attempts: budget.attempts,
-                maxAttempts: this.retry.maxAttempts,
-            })
-            if (!rearm && budget.attempts >= this.retry.maxAttempts) throw failure
-            if (rearm?.resetAttempts) {
-                budget.attempts = 1
-            } else if (rearm?.final) {
-                budget.attempts = this.retry.maxAttempts
-            } else {
-                budget.attempts++
-            }
-            const retries = budget.attempts
-            const delayMs = rearm ? rearm.delayMs : this.retry.delayMs(retries)
-            Logger.warn(`[provider] request failed before its first chunk; retry ${retries} in ${delayMs}ms`, failure)
-            yield {
-                kind: "retry",
-                notice: {
-                    attempt: retries,
-                    maxAttempts: this.retry.maxAttempts,
-                    delayMs,
-                    errorMessage: describeProviderError(request, failure, provider),
-                },
-            }
-            const waited = await this.retry.wait(delayMs, signal)
+            const notice = await this.retryNotice(request, failure, budget, quota)
+            if (!notice) throw failure
+            yield { kind: "retry", notice }
+            if (notice.usageLimit?.failed) throw failure
+            const waited = await this.waitForRetry(notice, quota, signal)
             if (waited === "cancelled" || signal.aborted) return undefined
             // The user took the failure back, so it ends the request as an
             // exhausted budget would, and the chat offers Retry for it.

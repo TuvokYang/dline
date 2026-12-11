@@ -254,6 +254,9 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             }
             controller.stateManager.setGlobalState("streamIdleTimeoutSeconds", seconds)
         }
+        if (request.autoRetryUsageLimit !== undefined) {
+            controller.stateManager.setGlobalState("autoRetryUsageLimit", request.autoRetryUsageLimit)
+        }
 
         if (request.terminalCommandTimeoutSeconds !== undefined) {
             const timeoutSeconds = Number(request.terminalCommandTimeoutSeconds)

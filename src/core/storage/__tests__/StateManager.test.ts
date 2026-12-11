@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import "should"
+import { UpdateSettingsRequest } from "@shared/proto/dline/state"
 import { createStorageContext } from "@shared/storage/storage-context"
 import fs from "fs/promises"
 import os from "os"
@@ -59,6 +60,25 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             sm.setGlobalState("streamIdleTimeoutSeconds", 45)
             expect(sm.getGlobalSettingsKey("streamIdleTimeoutSeconds")).toBe(45)
         })
+    })
+
+    it("defaults quota resume on and preserves an explicit false across commit and reopen", async () => {
+        expect(sm.getGlobalSettingsKey("autoRetryUsageLimit")).toBe(true)
+        const request = UpdateSettingsRequest.create({ autoRetryUsageLimit: false })
+        const change = UpdateSettingsRequest.decode(UpdateSettingsRequest.encode(request).finish())
+        expect(change.autoRetryUsageLimit).toBe(false)
+        expect(UpdateSettingsRequest.decode(new Uint8Array()).autoRetryUsageLimit).toBeUndefined()
+
+        const stopped = vi.fn()
+        const unsubscribe = sm.onUsageRetryDisabled(stopped)
+        sm.setGlobalState("autoRetryUsageLimit", change.autoRetryUsageLimit!)
+        await sm.flushPendingState()
+        expect(stopped).toHaveBeenCalledOnce()
+        unsubscribe()
+
+        await StateManager.resetForTest()
+        const reopened = await StateManager.initialize(createStorageContext({ clineDir: tempDir }))
+        expect(reopened.getGlobalSettingsKey("autoRetryUsageLimit")).toBe(false)
     })
 
     describe("setActiveTask and loadTaskSettings", () => {

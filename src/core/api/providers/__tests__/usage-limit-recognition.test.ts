@@ -2,7 +2,7 @@ import type { AccountUsageData, AccountUsageQuotaData } from "@shared/ExtensionM
 import { ApiProfile } from "@shared/proto/dline/profile"
 import { describe, expect, it, vi } from "vitest"
 import type { ApiHandlerContext } from "../../ApiHandler"
-import { isQuotaWarningText, matchQuotaWarning, readQuotaResetMs } from "../antigravity"
+import { isQuotaWarningText, matchQuotaWarning, readQuotaResetMs } from "../../usage-limit"
 import { ClaudeCodeHandler } from "../claude-code"
 import { OpenAiCodexHandler } from "../openai-codex"
 import { OpenCodeHandler } from "../opencode"

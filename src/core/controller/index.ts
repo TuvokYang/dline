@@ -3594,6 +3594,7 @@ export class Controller {
             mcpResponsesCollapsed,
             terminalOutputLineLimit,
             streamIdleTimeoutSeconds: this.stateManager.getGlobalSettingsKey("streamIdleTimeoutSeconds"),
+            autoRetryUsageLimit: this.stateManager.getGlobalSettingsKey("autoRetryUsageLimit"),
             terminalCommandTimeoutSeconds,
             terminalCommandHandoffSeconds,
             maxConsecutiveMistakes,

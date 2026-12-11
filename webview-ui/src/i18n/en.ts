@@ -95,6 +95,10 @@ export const en = {
     "settings.general.streamIdleTimeout.label": "Stream idle timeout (seconds)",
     "settings.general.streamIdleTimeout.description":
         "How long a model response may produce nothing before Dline treats it as stalled, stops it and sends the request again.",
+    "settings.general.quotaRetry.label": "Automatically resume after a quota limit",
+    "settings.general.quotaRetry.description":
+        "Wait and retry when the provider exhausts its quota. Turn this off to stop quota-related automatic retries without disabling manual Retry.",
+    "settings.general.quotaRetry.saveError": "Could not save the quota retry setting. Try again.",
     "settings.general.chatInputSendShortcut.enter": "Enter",
     "settings.general.chatInputSendShortcut.ctrlEnter": "Ctrl + Enter",
     "settings.general.chatInputSendShortcut.shiftEnter": "Shift + Enter",

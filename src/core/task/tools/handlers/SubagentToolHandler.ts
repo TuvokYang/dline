@@ -12,6 +12,7 @@ import { Logger } from "@/shared/services/Logger"
 import { DlineDefaultTool } from "@/shared/tools"
 import type { BackgroundHandoffResult } from "../../activity/TaskActivityStore"
 import { formatBackgroundSubagentDelivery, formatBackgroundSubagentResult } from "../../background/BackgroundContextInjector"
+import { cardText, usageLimitNotice } from "../../executors/provider/service/ProviderRequestReport"
 import {
     type AgentBaseConfig,
     listEnabledAgentConfigs,
@@ -553,7 +554,7 @@ export async function restoreSubagentActivityRetry(config: TaskConfig, activityI
         // same task-scoped budget as a fresh batch; running it unbudgeted lets
         // several restored activities exceed the configured parallel limit.
         runner: () =>
-            runBudgetedSubagent(getSubagentFanoutBudget(config), config.ulid, runner, {
+            runBudgetedSubagent(getSubagentFanoutBudget(config), config, runner, {
                 prompt: recipe.prompt,
                 timeoutSeconds: recipe.timeoutSeconds,
                 onProgress: (update) => applyProgress(config, entry, update),
@@ -752,7 +753,7 @@ async function presentSubagentUse(
  */
 async function runBudgetedSubagent(
     budget: SubagentFanoutBudget,
-    poolInstance: string,
+    config: TaskConfig,
     runner: SubagentRunnerLike,
     options: {
         prompt: string
@@ -761,6 +762,7 @@ async function runBudgetedSubagent(
         onStarted?: () => void
     },
 ): Promise<SubagentExecResult> {
+    const poolInstance = config.ulid
     const admissionRequestedAt = Date.now()
     const admission = await budget.acquire()
     if (!admission.admitted) {
@@ -781,12 +783,21 @@ async function runBudgetedSubagent(
     })
     options.onStarted?.()
     try {
-        return await runSubagent({
+        const result = await runSubagent({
             runner,
             prompt: options.prompt,
             timeoutSeconds: options.timeoutSeconds,
             onProgress: options.onProgress,
         })
+        if (result.usageLimit) {
+            const notice = usageLimitNotice(result.usageLimit, { now: Date.now(), check: 0, failed: true })
+            try {
+                await config.callbacks.say("error_retry", cardText(notice))
+            } catch (error) {
+                Logger.debug(`[subagent] quota card could not reach the chat: ${String(error)}`)
+            }
+        }
+        return result
     } finally {
         // An interrupted run resolves while its abandoned tool is still
         // executing. Releasing here would admit replacement work against
@@ -1015,7 +1026,7 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
                 prompt: request.prompt,
                 timeoutSeconds: request.options.timeoutSeconds,
                 runner: () =>
-                    runBudgetedSubagent(getSubagentFanoutBudget(config), config.ulid, runner, {
+                    runBudgetedSubagent(getSubagentFanoutBudget(config), config, runner, {
                         prompt: request.prompt,
                         timeoutSeconds: request.options.timeoutSeconds,
                         onProgress: (update) => applyProgress(config, entry, update),
@@ -1108,7 +1119,7 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
             timeoutSeconds: request.options.timeoutSeconds,
             runner: async () => {
                 try {
-                    const result = await runBudgetedSubagent(getSubagentFanoutBudget(config), config.ulid, foregroundRunner, {
+                    const result = await runBudgetedSubagent(getSubagentFanoutBudget(config), config, foregroundRunner, {
                         prompt: request.prompt,
                         timeoutSeconds: request.options.timeoutSeconds,
                         onProgress: (update) => applyProgress(config, entry, update),
@@ -1414,7 +1425,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                     task: item.task,
                     prompt: item.prompt,
                     runner: () =>
-                        runBudgetedSubagent(budget, config.ulid, runnerByBatchPosition[position], {
+                        runBudgetedSubagent(budget, config, runnerByBatchPosition[position], {
                             prompt: item.prompt,
                             timeoutSeconds: item.timeoutSeconds,
                             onProgress: (update) => applyProgress(config, entries[position], update),
@@ -1586,7 +1597,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
             Promise.all(
                 planned.map((item) => {
                     const entry = entriesByJobId.get(item.jobId) as SubagentStatusItem
-                    return runBudgetedSubagent(budget, config.ulid, runnersByJobId.get(item.jobId) as SubagentRunnerLike, {
+                    return runBudgetedSubagent(budget, config, runnersByJobId.get(item.jobId) as SubagentRunnerLike, {
                         prompt: item.prompt,
                         timeoutSeconds: item.timeoutSeconds,
                         onProgress: (update: SubagentProgressUpdate) => applyProgress(config, entry, update),
@@ -1657,7 +1668,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                     startedAt: entry.startedAt ?? Date.now(),
                     result,
                     runner: () =>
-                        runBudgetedSubagent(budget, config.ulid, foregroundRunner, {
+                        runBudgetedSubagent(budget, config, foregroundRunner, {
                             prompt: item.prompt,
                             timeoutSeconds: item.timeoutSeconds,
                             onProgress: (update: SubagentProgressUpdate) => applyProgress(config, entry, update),

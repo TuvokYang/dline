@@ -37,8 +37,13 @@ export const USAGE_LIMIT_RECHECK_MS = 15 * 60 * 1000
  */
 export const USAGE_LIMIT_SLACK_MS = 60 * 1000
 
-/** Hard stop after the reset was probed once and the account is still limited. */
-export const MAX_USAGE_LIMIT_CHECKS = 21
+/**
+ * How many probes one turn may send at a held window.
+ *
+ * Derived from the hold horizon so the last probe lands on the edge of the
+ * window rather than past it.
+ */
+export const MAX_USAGE_LIMIT_CHECKS = Math.ceil(USAGE_LIMIT_HOLD_MS / USAGE_LIMIT_RECHECK_MS)
 
 /** When a held quota is probed again, and the reset it is waiting for. */
 export interface UsageLimitWait {
@@ -49,13 +54,16 @@ export interface UsageLimitWait {
 /** What one turn already spent on a held quota. Mutated by the planning functions. */
 export interface UsageLimitWaitState {
     checks: number
-    /** The reset time has been reached, so the ordinary retry path owns the request. */
-    pastReset: boolean
-    /** The ordinary retry sequence granted right after the reset was spent. */
-    resetRearmed: boolean
-    /** The final ordinary retry granted 15 minutes after that sequence failed. */
-    finalRearmed: boolean
+    /** Last send granted after the reset for this turn. */
+    resetAttempt?: "probe" | "final"
 }
+
+/** One step of a turn's quota hold. */
+export type UsageLimitWaitStep =
+    | (UsageLimitWait & { readonly kind: "wait"; readonly check: number })
+    | { readonly kind: "probe" }
+    | { readonly kind: "final"; readonly delayMs: number }
+    | { readonly kind: "stop" }
 
 /** A Provider refused the request because an account quota window is exhausted. */
 export class UsageLimitError extends Error {
@@ -94,6 +102,86 @@ export function usageLimitFromQuota(quota: AccountUsageQuotaData, message: strin
         ...(quota.windowSeconds !== undefined ? { windowSeconds: quota.windowSeconds } : {}),
         message,
     }
+}
+
+/** The warning an ACP agent writes as assistant text when a quota window is used up. */
+const QUOTA_WARNING_PATTERN = /^⚠?\s*(?:individual\s+)?quota\s+(?:reached|exceeded)\b/i
+const RESET_IN_PATTERN = /resets in\s+([^.\n]+)/i
+// The CLI writes compact durations such as `1h11m26s`, so a word boundary would
+// only match the last part: `h` and `m` are followed by a digit, not a boundary.
+const DURATION_PART_PATTERN = /(\d+)\s*(days?|d|hours?|h|minutes?|m|seconds?|s)(?![a-z])/gi
+const DURATION_UNIT_MS: Readonly<Record<string, number>> = {
+    d: 86_400_000,
+    day: 86_400_000,
+    days: 86_400_000,
+    h: 3_600_000,
+    hour: 3_600_000,
+    hours: 3_600_000,
+    m: 60_000,
+    minute: 60_000,
+    minutes: 60_000,
+    s: 1_000,
+    second: 1_000,
+    seconds: 1_000,
+}
+
+/**
+ * Whether one assistant chunk is the agent's quota warning rather than model prose.
+ *
+ * The warning names a reset; a reply that merely quotes the first sentence does
+ * not, so it needs no usage query to be ruled out.
+ */
+export function isQuotaWarningText(text: string): boolean {
+    const trimmed = text.trim()
+    return QUOTA_WARNING_PATTERN.test(trimmed) && RESET_IN_PATTERN.test(trimmed)
+}
+
+/** Read the warning's relative reset in milliseconds; undefined when it states none. */
+export function readQuotaResetMs(text: string): number | undefined {
+    const reset = RESET_IN_PATTERN.exec(text.trim())
+    if (!reset?.[1]) return undefined
+    let totalMs = 0
+    let matched = false
+    for (const part of reset[1].matchAll(DURATION_PART_PATTERN)) {
+        const unitMs = DURATION_UNIT_MS[part[2]!.toLowerCase()]
+        const amount = Number(part[1])
+        if (unitMs === undefined || !Number.isFinite(amount)) continue
+        totalMs += amount * unitMs
+        matched = true
+    }
+    return matched ? totalMs : undefined
+}
+
+/**
+ * Match one warning frame against the account's own usage reading.
+ *
+ * The frame states a relative reset while the usage reading states an absolute
+ * one; the two observations are taken moments apart, so their difference must
+ * fit that query interval plus a small slack and describe an exhausted window.
+ * A mismatch means the text is ordinary output, which is what stops a reply
+ * that quotes this warning from being mistaken for the real thing.
+ *
+ * @param text One assistant chunk that may be the agent's warning.
+ * @param usage The account usage read while the chunk was being produced.
+ * @param observedAtMs When the warning frame was observed.
+ * @param measuredAtMs When the usage reading completed.
+ */
+export function matchQuotaWarning(
+    text: string,
+    usage: AccountUsageData | undefined,
+    observedAtMs: number,
+    measuredAtMs: number,
+): UsageLimitExhaustion | undefined {
+    if (!isQuotaWarningText(text)) return undefined
+    const resetInMs = readQuotaResetMs(text)
+    if (resetInMs === undefined) return undefined
+    const toleranceMs = measuredAtMs - observedAtMs + USAGE_LIMIT_SLACK_MS
+    const expectedResetAtMs = observedAtMs + resetInMs
+    const match = exhaustedQuotas(usage).find((quota) => {
+        const resetAtMs = quota.resetAt ? Date.parse(quota.resetAt) : Number.NaN
+        return Number.isFinite(resetAtMs) && Math.abs(resetAtMs - expectedResetAtMs) <= toleranceMs
+    })
+    return match ? usageLimitFromQuota(match, text.trim()) : undefined
 }
 
 /**
@@ -148,74 +236,45 @@ export function planUsageLimitWait(limit: UsageLimitExhaustion, now: number): Us
 }
 
 /**
- * Advance one turn's quota wait after a Provider reported the same window again.
+ * Advance one turn's hold after a Provider reported an exhausted window again.
  *
- * The wait belongs to the turn rather than to a retry budget: refreshing a
- * prompt or making room for it are not attempts at the held window. A window
- * whose reset is beyond the hold horizon, a spent check allowance, and a probe
- * at or after the reset that still reported the window take the ordinary
- * failure path instead, so the task stops instead of waiting forever.
+ * The hold belongs to the turn rather than to a retry budget: waiting for a
+ * window does not spend the attempts that cover ordinary transient failures,
+ * and reaching the reset does not renew them. A window whose reset is beyond
+ * the hold horizon and a spent check allowance stop the turn instead of
+ * waiting forever.
+ *
+ * Reaching the reset grants one probe. If it fails with quota exhaustion, wait
+ * one more interval and grant a single ordinary retry. Nothing can rearm it.
  *
  * @param limit The window the Provider just reported as exhausted.
  * @param now Observation time in milliseconds.
- * @param state The turn's spent checks; updated when a wait is returned.
- * @returns The wait to show and its one-based check number, or undefined.
+ * @param state The turn's spent checks; updated according to the returned step.
+ * @returns The step this report allows, and for a hold its one-based check number.
  */
-export function advanceUsageLimitWait(
-    limit: UsageLimitExhaustion,
-    now: number,
-    state: UsageLimitWaitState,
-): (UsageLimitWait & { readonly check: number }) | undefined {
+export function advanceUsageLimitWait(limit: UsageLimitExhaustion, now: number, state: UsageLimitWaitState): UsageLimitWaitStep {
+    if (state.resetAttempt === "final") return { kind: "stop" }
+    const finalRetry = takeFinalQuotaRetry(state)
+    if (finalRetry) return finalRetry
     const wait = planUsageLimitWait(limit, now)
-    if (!wait) return undefined
-    if (state.checks >= MAX_USAGE_LIMIT_CHECKS) return undefined
-    // Reaching the reset ends the quota card: the request now takes the
-    // ordinary retry path, even if the window is still reported exhausted.
-    if (wait.resetAtMs !== undefined && now >= wait.resetAtMs) {
-        state.pastReset = true
-        return undefined
+    if (!wait) return { kind: "stop" }
+    const { resetAtMs, nextCheckAtMs } = wait
+    if (resetAtMs !== undefined && resetAtMs <= now) {
+        state.resetAttempt = "probe"
+        return { kind: "probe" }
     }
+    if (state.checks >= MAX_USAGE_LIMIT_CHECKS) return { kind: "stop" }
     state.checks += 1
-    return { ...wait, check: state.checks }
+    // A scheduled send at the reset is itself the probe, not a preliminary retry.
+    if (resetAtMs !== undefined && nextCheckAtMs === resetAtMs) {
+        state.resetAttempt = "probe"
+    }
+    return { kind: "wait", ...wait, check: state.checks }
 }
 
-/** One post-reset grant: how long to wait, and whether it starts a fresh attempt budget. */
-export interface QuotaResetRetryPlan {
-    readonly delayMs: number
-    /** True for the single retry granted after the ordinary budget was spent. */
-    readonly final: boolean
-    /** True when the grant starts a new ordinary budget, so the caller must reset its counter. */
-    readonly resetAttempts: boolean
-}
-
-/**
- * Grant the ordinary retries a quota turn is still entitled to after its reset.
- *
- * Once the reset is reached, the provider is retried like any other failure: a
- * full ordinary budget right away, then — only after every attempt of that
- * budget failed — one final retry 15 minutes later. Sponsoring the final grant
- * earlier would skip the retries the turn is still entitled to. Each grant is
- * spent once, so the turn never loops.
- *
- * @param state The turn's spent quota state; updated when a grant is returned.
- * @param budget The turn's ordinary attempt counter, read but never written here.
- * @returns The wait before that retry, or undefined when none remains.
- */
-export function planQuotaResetRetry(
-    state: UsageLimitWaitState,
-    budget: { readonly attempts: number; readonly maxAttempts: number },
-): QuotaResetRetryPlan | undefined {
-    if (state.checks === 0 || !state.pastReset) return undefined
-    if (!state.resetRearmed) {
-        state.resetRearmed = true
-        return { delayMs: 0, final: false, resetAttempts: true }
-    }
-    // The final grant belongs to an exhausted ordinary budget; a single failure
-    // right after the reset is still the ordinary path's to retry.
-    if (budget.attempts < budget.maxAttempts) return undefined
-    if (!state.finalRearmed) {
-        state.finalRearmed = true
-        return { delayMs: USAGE_LIMIT_RECHECK_MS, final: true, resetAttempts: false }
-    }
-    return undefined
+/** Claim the post-probe retry for either a quota refusal or a retryable transport failure. */
+export function takeFinalQuotaRetry(state: UsageLimitWaitState): Extract<UsageLimitWaitStep, { kind: "final" }> | undefined {
+    if (state.resetAttempt !== "probe") return undefined
+    state.resetAttempt = "final"
+    return { kind: "final", delayMs: USAGE_LIMIT_RECHECK_MS }
 }

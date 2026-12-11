@@ -3,7 +3,7 @@ import * as ContextWindowManagement from "@core/context/context-management/conte
 import { Logger } from "@shared/services/Logger"
 import type { UiApiReqCancelReason, UiApiReqInfo, UiMessage } from "@/shared/ExtensionMessage"
 import type { ContextWindowRequestOpening } from "../ContextWindowIndicatorProjection"
-import type * as ProviderRequestReport from "../executors/provider/service/ProviderRequestReport"
+import * as ProviderRequestReport from "../executors/provider/service/ProviderRequestReport"
 import {
     nonNegative,
     optionalNonNegative,
@@ -174,7 +174,7 @@ export class TaskProviderRequestReporter implements ProviderRequestReport.Provid
         const retryCard = new RetryCard(this.options.messages, this.options.nextPresentationId, this.options.retryView)
         return {
             retrying: (notice) => retryCard.show(notice),
-            recovered: () => retryCard.withdraw(),
+            recovered: () => retryCard.recovered(),
             receiving: async (estimate) => {
                 this.options.usage?.receiving?.({ turnId: input.turnId, contextWindow, ...estimate })
             },
@@ -184,7 +184,8 @@ export class TaskProviderRequestReporter implements ProviderRequestReport.Provid
                 if (settlement.outcome === "failed") {
                     await retryCard.markFailed()
                     this.failedCard = retryCard
-                } else await retryCard.withdraw()
+                } else if (settlement.outcome === "completed") await retryCard.recovered()
+                else await retryCard.withdraw()
                 await this.settle(ts, input.turnId, settlement)
             },
         }
@@ -335,6 +336,8 @@ export class TaskProviderRequestReporter implements ProviderRequestReport.Provid
 class RetryCard {
     private ts?: number
     private notice?: ProviderRequestReport.ProviderRetryNotice
+    /** A quota card states its outcome once; a later settlement must not rewrite it. */
+    private recoveredShown = false
 
     constructor(
         private readonly messages: MessageStateHandler,
@@ -347,7 +350,7 @@ class RetryCard {
         // card followed by a newer one, and the count it keeps reconciles the rest.
         await this.remove()
         const ts = this.nextPresentationId()
-        const row: UiMessage = { ts, type: "say", say: "error_retry", text: cardText(notice) }
+        const row: UiMessage = { ts, type: "say", say: "error_retry", text: ProviderRequestReport.cardText(notice) }
         await this.messages.addToClineMessages(row)
         this.ts = ts
         this.notice = notice
@@ -362,12 +365,34 @@ class RetryCard {
         if (await this.remove()) await this.present(() => this.view?.publishState())
     }
 
+    /**
+     * The request moved on: the countdown is over and its card is settled.
+     *
+     * An ordinary retry said nothing the transcript still needs, so its card is
+     * removed. A quota card is the only record that the provider refused this
+     * turn for a used-up window, so it stays and states that the wait ended.
+     */
+    async recovered(): Promise<void> {
+        if (this.recoveredShown) return
+        const notice = this.notice
+        if (!notice?.usageLimit) return this.withdraw()
+        const ts = this.ts
+        const index = ts === undefined ? -1 : this.messages.clineMessages.findIndex((message) => message.ts === ts)
+        if (ts === undefined || index < 0) return this.withdraw()
+        this.recoveredShown = true
+        await this.messages.updateClineMessage(index, { text: ProviderRequestReport.cardText(notice, "recovered") })
+        await this.messages.flushMessageUpdate(index)
+        const row = this.storedRow(ts)
+        if (row) await this.present(() => this.view?.showRow(row))
+    }
+
     /** The retries did not recover the request; the card stops counting down and says so. */
     async markFailed(): Promise<void> {
         const ts = this.ts
         const index = ts === undefined ? -1 : this.messages.clineMessages.findIndex((message) => message.ts === ts)
-        if (ts === undefined || index < 0 || !this.notice) return
-        await this.messages.updateClineMessage(index, { text: cardText(this.notice, true) })
+        if (ts === undefined || index < 0 || !this.notice || this.notice.usageLimit?.failed) return
+        this.recoveredShown = false
+        await this.messages.updateClineMessage(index, { text: ProviderRequestReport.cardText(this.notice, "failed") })
         await this.messages.flushMessageUpdate(index)
         const row = this.storedRow(ts)
         if (row) await this.present(() => this.view?.showRow(row))
@@ -377,6 +402,7 @@ class RetryCard {
         const ts = this.ts
         this.ts = undefined
         this.notice = undefined
+        this.recoveredShown = false
         if (ts === undefined) return false
         await this.messages.removeMessagesByTs([ts])
         return true
@@ -396,24 +422,6 @@ class RetryCard {
             return false
         }
     }
-}
-
-/**
- * The card payload the chat's retry box renders.
- *
- * `failed` stays at the top level for the ordinary retry box, and is repeated
- * inside `usageLimit` because the quota card reads its own stopped state there:
- * the executor always writes `failed: false` when it first reports a window.
- */
-export function cardText(notice: ProviderRequestReport.ProviderRetryNotice, failed = false): string {
-    return JSON.stringify({
-        attempt: notice.attempt,
-        maxAttempts: notice.maxAttempts,
-        delaySeconds: failed ? 0 : notice.delayMs / 1000,
-        errorMessage: notice.errorMessage,
-        ...(notice.usageLimit ? { usageLimit: failed ? { ...notice.usageLimit, failed: true } : notice.usageLimit } : {}),
-        ...(failed ? { failed: true } : {}),
-    })
 }
 
 /**

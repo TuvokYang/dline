@@ -80,6 +80,7 @@ describe("Antigravity quota warning in the ACP stream", () => {
 
         expect(texts).toEqual([])
         expect(failure).toBeInstanceOf(Error)
+        expect((failure as Error).message).not.toContain("Individual quota reached")
         // The provider's error boundary wraps the failure; the quota it carries
         // must survive that boundary as structured data.
         expect(await handler.recognizeUsageLimit(failure)).toMatchObject({
@@ -87,6 +88,21 @@ describe("Antigravity quota warning in the ACP stream", () => {
             label: "5h",
             windowSeconds: 18_000,
         })
+    })
+
+    it("reports a known ACP warning without replaying it when account usage is unavailable", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "quota_warning"
+        vi.mocked(fetchAntigravityUsage).mockResolvedValue(undefined)
+
+        const handler = new AntigravityHandler({ profile: buildProfile(), mode: "act", ulid: "quota-no-reading-test" })
+        const { texts, failure } = await readTurn(handler)
+
+        expect(texts).toEqual([])
+        const limit = await handler.recognizeUsageLimit(failure)
+        expect(limit?.label).toBe("Antigravity")
+        expect(Date.parse(limit?.resetAt ?? "") - Date.now()).toBeGreaterThan(4_200_000)
+        expect((failure as Error).message).not.toContain("Individual quota reached")
     })
 
     it("keeps the warning as ordinary output when usage does not confirm it", async () => {

@@ -3,6 +3,7 @@ import AggressiveRenderingSetting from "../AggressiveRenderingSetting"
 import ChatInputSendShortcutSetting from "../ChatInputSendShortcutSetting"
 import PreferredLanguageSetting from "../PreferredLanguageSetting"
 import { ProfileForm } from "../profile-ui"
+import QuotaRetrySetting from "../QuotaRetrySetting"
 import Section from "../Section"
 import StreamIdleTimeoutSetting from "../StreamIdleTimeoutSetting"
 import UiLanguageSetting from "../UiLanguageSetting"
@@ -33,6 +34,7 @@ const GeneralSettingsSection = ({ renderSectionHeader }: GeneralSettingsSectionP
                     />
                     <PreferredLanguageSetting />
                     <StreamIdleTimeoutSetting />
+                    <QuotaRetrySetting />
                     <ChatInputSendShortcutSetting />
                     <AggressiveRenderingSetting />
                 </ProfileForm>

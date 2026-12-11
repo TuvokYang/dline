@@ -129,6 +129,10 @@ export interface DefaultProductionProviderServiceOptions {
     readonly nextPresentationId?: () => number
     readonly onUsage?: (usage: Readonly<Record<string, number>>) => void
     readonly retry?: ProviderRetryPolicy
+    readonly quotaRetry?: {
+        readonly enabled: () => boolean
+        readonly onDisabled: (stop: () => void) => () => void
+    }
     readonly serverTools?: ProviderServerToolPresentationPort
     /** Resolve the server key and tool segment encoded in an advertised native MCP function name. */
     readonly resolveMcpTool?: McpToolResolver

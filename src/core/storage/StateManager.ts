@@ -1144,6 +1144,15 @@ export class StateManager {
         return this.committedUiLanguagePreference
     }
 
+    /** Notify active quota waits when an explicit disable is committed, including external writes. */
+    onUsageRetryDisabled(stop: () => void): () => void {
+        const repository = this.settingsRepository
+        if (!repository) throw new Error("Settings repository is not initialized")
+        return repository.subscribe(({ changedKeys, snapshot }) => {
+            if (changedKeys.includes("autoRetryUsageLimit") && snapshot.values.autoRetryUsageLimit === false) stop()
+        })
+    }
+
     /** Canonical committed values only: no task, remote-config, session, or optimistic overlays. */
     readAwaySettingsSnapshot(): SettingsSnapshot {
         const repository = this.settingsRepository
