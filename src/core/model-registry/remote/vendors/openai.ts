@@ -6,6 +6,7 @@
  * is why discovery for this provider mainly feeds the settings dropdown.
  */
 
+import { isOpenAIImageModelId } from "@shared/image-generation"
 import type { ProviderModelReconciliationMode } from "../../provider-model-reconciliation"
 import { ModelListingSource } from "../model-listing-source"
 
@@ -17,6 +18,11 @@ export class OpenAiModelSource extends ModelListingSource {
     /** The catalog is whatever the gateway reports; stale entries should disappear. */
     override readonly reconciliation: ProviderModelReconciliationMode = "replace"
     protected override readonly defaultBaseUrl = "https://api.openai.com/v1"
+
+    protected override isChatModel(raw: unknown): boolean {
+        const modelId = this.readModelId(raw)
+        return modelId !== undefined && !isOpenAIImageModelId(modelId) && super.isChatModel(raw)
+    }
 }
 
 export const openAiModelSource = new OpenAiModelSource()

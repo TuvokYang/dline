@@ -455,7 +455,7 @@ describe("ModelRegistry", () => {
             expect(openai?.defaultModelId).to.equal("gpt-6.2-sol")
         })
 
-        it("marks every OpenAI conversation model as capable of the image generation server tool", async () => {
+        it("exposes OpenAI image models separately from conversations in the settings catalog", async () => {
             await fsPromises.writeFile(
                 path.join(tempDir, "openai.json"),
                 JSON.stringify({
@@ -469,14 +469,21 @@ describe("ModelRegistry", () => {
                             apiFormats: [ApiFormat.OPENAI_RESPONSES],
                             capabilities: { supportsTools: true, tools: [ServerTool.WEB_SEARCH] },
                         },
+                        "gpt-image-2": { id: "gpt-image-2", userDefined: true },
+                        "dall-e-3": { id: "dall-e-3", userDefined: true },
                     },
                 }),
             )
 
             await registry.initialize()
 
-            const model = registry.getProviderModels("openai")?.models["custom-responses-model"]
+            const settings = await getAvailableModels({} as Controller)
+            const openai = settings.providers.find((group) => group.provider === "openai")
+            const model = openai?.models.find(({ id }) => id === "custom-responses-model")
             expect(model?.capabilities?.tools).to.deep.equal([ServerTool.WEB_SEARCH, ServerTool.IMAGE_GENERATION])
+            expect(openai?.models.map(({ id }) => id)).not.to.include("gpt-image-2")
+            expect(openai?.models.map(({ id }) => id)).not.to.include("dall-e-3")
+            expect(openai?.imageModels.map(({ id }) => id)).to.include("gpt-image-2")
         })
 
         it("fills only missing native-tool capability from built-in seed metadata in memory", async () => {

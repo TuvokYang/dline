@@ -22,6 +22,7 @@
 - The About settings reporting section clarifies how usage and error reporting support performance metrics, bug fixes, and experimental features.
 
 ### Fixed
+- OpenAI image-only models no longer appear in the conversation model picker and remain selectable in image settings.
 - The quota bar clears previous readings when switching models, Profiles, or modes.
 - Task and subagent metrics hide zero-cost amounts.
 - Switching from Plan to Act with an empty input continues a task awaiting feedback on a plan, question, or report.

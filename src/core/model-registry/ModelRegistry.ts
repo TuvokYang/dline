@@ -5,6 +5,7 @@
  * caches them in memory, and watches for file changes.
  */
 import { getDlineHomePath } from "@core/storage/disk"
+import { isOpenAIImageModelId } from "@shared/image-generation"
 import { ApiFormat, apiFormatFromJSON, ServerTool, serverToolFromJSON } from "@shared/proto/dline/models/metadata"
 import { getProviderCatalog, getProviderCatalogKeys, getProviderSeedConfig } from "@shared/providers/model-infos"
 import { migrateModelPricing } from "@shared/providers/pricing-shape"
@@ -421,12 +422,12 @@ export class ModelRegistry {
             providerName: "OpenAI",
             billingMode: configured?.billingMode ?? seed?.billingMode ?? "token",
             models: Object.fromEntries(
-                Object.entries(models).map(([modelId, model]) => [
-                    modelId,
-                    withRequiredServerTool(model, ServerTool.IMAGE_GENERATION),
-                ]),
+                Object.entries(models)
+                    .filter(([modelId]) => !isOpenAIImageModelId(modelId))
+                    .map(([modelId, model]) => [modelId, withRequiredServerTool(model, ServerTool.IMAGE_GENERATION)]),
             ),
-            defaultModelId: usesOldDefault ? (seed?.defaultModelId ?? storedDefault) : (storedDefault ?? seed?.defaultModelId),
+            defaultModelId:
+                storedDefault && !usesOldDefault && !isOpenAIImageModelId(storedDefault) ? storedDefault : seed?.defaultModelId,
             imageModels: {
                 ...(seed?.imageModels ?? {}),
                 ...(configured?.imageModels ?? {}),

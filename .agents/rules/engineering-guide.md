@@ -109,7 +109,7 @@ A spec should express the real behavior and fix the owning cause. Avoid invented
 
 ### Growing and pruning the suite
 
-- Add a case when it catches a credible regression that existing cases would miss. Extend an existing scenario when it already reaches the right state. Use the lowest layer that can observe the failure and reserve Functional E2E for behavior that needs the real VS Code host. Keep changes within agreed suite-size and runtime budgets. When the suite grows, identify the new behavior or boundary covered and account for added runtime or host launches.
+- Add a case when it catches a credible regression that existing cases would miss. Extend an existing scenario when it already reaches the right state. Use the lowest layer that can observe the failure. For a small feature or requirement change that needs real VS Code coverage, default to a focused test in `src/test/e2e/dev/`. Add to Functional only when a lasting, release-critical or shared host regression warrants the cost; keep Daily Work for essential end-to-end journeys. Keep changes within agreed suite-size and runtime budgets, and account for added cases or launches.
 - Review individual cases and parameter rows in the affected area. Remove self-confirming probes and duplicated coverage once the surviving scenario has the same guarantee. Move any unique assertion into an appropriate scenario and verify that scenario before removing the old entry. Preserve distinct failure, permission, security, recovery, persistence, protocol, timing, and release boundaries. Keep independent cases visible to the runner. Measure reductions with normal collection, including existing skips, and file isolation.
 - Keep Vitest dependencies local to the tested boundary. Prefer direct or type-only imports where applicable. If a suite already substitutes a heavy dependency, isolate it in that suite and keep real integration coverage at the owning layer. For suite-wide performance work, compare complete collection totals and command wall time at the same worker cap.
 
@@ -124,7 +124,7 @@ A spec should express the real behavior and fix the owning cause. Avoid invented
 
 Load `use-vitest` for execution/snapshot methods and `use-e2e` for host integration and diagnostics.
 
-E2E evidence must match the changed boundary. Focused functional tests are for stable regressions; full functional runs only in production validation or on explicit request. Dev fault-injection and pressure/soak are not routine CI/release gates. Follow `repository-and-release` for per-publisher VSIX evidence, `use-e2e` for fixture and run examples, and `e2e-validation` for the validation procedure. Diagnose the first failed boundary before changing timeouts or broadening the run.
+E2E evidence must match the changed boundary. Full Functional runs only in production validation or on explicit request. Dev and pressure/soak are not routine CI/release gates. Follow `repository-and-release` for per-publisher VSIX evidence, `use-e2e` for fixture and run examples, and `e2e-validation` for the validation procedure. Diagnose the first failed boundary before changing timeouts or broadening the run.
 
 ## Type checking and emission
 

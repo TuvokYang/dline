@@ -137,7 +137,7 @@ Choose the smallest layer that proves the behavior:
 - Webview behavior: component/Vitest or Storybook Playwright;
 - stable VS Code host, Task lifecycle, persistence, provider, and UI regressions: focused tests under `src/test/e2e/functional/`;
 - continuous user journeys and required CI/release coverage: `src/test/e2e/work/`, with one bounded smoke followed by four independent daily workflows;
-- fault injection, forensic capture, and precise reproductions: `src/test/e2e/dev/`, never the required gate;
+- small feature changes that need real VS Code coverage, fault injection, forensic capture, and precise reproductions: `src/test/e2e/dev/`, never the required gate; follow `engineering-guide` for tier selection;
 - load and soak behavior: the explicit pressure tier;
 - release behavior: GitHub Actions, VSIX content, and ancestry gates.
 

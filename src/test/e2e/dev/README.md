@@ -1,6 +1,6 @@
 # Development E2E
 
-This directory contains development-only fault injection, forensic capture, and narrowly scoped reproductions. These tests are not part of the required work or functional gates.
+This directory contains focused coverage for small feature changes that require VS Code, plus development-only fault injection, forensic capture, and narrow reproductions. These tests are not part of the required work or functional gates.
 
 ## Naming
 
@@ -17,10 +17,9 @@ Do not use Memory Bank object IDs as test names.
 - Reuse the `e2e` fixture and Mock Provider; never use real credentials or user task history.
 - Keep workers at `1`, retries at `0`, and retain traces on failure through `playwright.dev.config.ts`.
 - Write diagnostic JSON and screenshots only through `testInfo.outputPath(...)`.
-- Stable, minimal, user-visible regressions belong in `../functional/`; continuous user journeys belong in `../work/`.
-- When a bug is fixed, graduate the smallest black-box contract to functional and keep only genuinely forensic observation here.
+- Follow the [engineering guide](../../../../.agents/rules/engineering-guide.md) when choosing a tier. Do not move a case into Functional just because it is stable, or into Daily Work just because it is user-visible.
 
-Run one diagnostic with a unique run ID:
+Run one focused dev test with a unique run ID:
 
 ```powershell
 $env:DLINE_E2E_RUN_ID = "dev-webview-layout-20260917"
