@@ -90,7 +90,7 @@ async function verifySettings(page: import("@playwright/test").Page, sidebar: Fr
     const expand = card.getByRole("button", { name: `Expand ${PROFILE_NAME}` })
     if (await expand.isVisible()) await expand.click()
     await expect(card.getByRole("combobox", { name: "Provider" })).toHaveValue("openai")
-    const modelConfiguration = card.getByRole("button", { name: "Model Configuration" })
+    const modelConfiguration = card.getByRole("button", { name: "Capability Configuration" })
     await expect(modelConfiguration).toBeVisible()
     const nativeTools = card.locator("vscode-checkbox").filter({ hasText: "Supports Native Tool Calls" })
     if (!(await nativeTools.isVisible())) await modelConfiguration.click()

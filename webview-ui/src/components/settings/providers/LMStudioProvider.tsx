@@ -10,6 +10,7 @@ import { BaseUrlField } from "../common/BaseUrlField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelRefreshButton } from "../common/ModelRefreshButton"
 import { DropdownContainer } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useModelProbe } from "./useModelProbe"
 
@@ -53,7 +54,7 @@ export const LMStudioProvider = ({ showModelOptions, isPopup: _isPopup, profile,
     )
 
     return (
-        <div className="flex flex-col gap-2">
+        <ProviderForm>
             <BaseUrlField
                 initialValue={profile.baseUrl}
                 label={t("settings.ui.baseUrl")}
@@ -119,6 +120,6 @@ export const LMStudioProvider = ({ showModelOptions, isPopup: _isPopup, profile,
                     lmstudio.ai
                 </VSCodeLink>
             </p>
-        </div>
+        </ProviderForm>
     )
 }

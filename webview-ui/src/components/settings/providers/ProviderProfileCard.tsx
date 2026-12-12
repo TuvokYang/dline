@@ -103,10 +103,16 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
             ? profile.imageSource
             : ImageGenerationSource.IMAGE_GENERATION_SOURCE_UNSPECIFIED
     const selectedImageProfile = imageProfiles.find((candidate) => candidate.id === profile.imageProfileId && candidate.enabled)
+    const keepsAzureImageSource =
+        profile.provider === "azure-openai" &&
+        source !== ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT &&
+        source !== ImageGenerationSource.IMAGE_GENERATION_SOURCE_UNSPECIFIED
     const imageProvider =
         source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT
             ? selectedImageProfile?.provider || ""
-            : profile.provider || ""
+            : keepsAzureImageSource
+              ? "openai"
+              : profile.provider || ""
     const selectedCatalog = useProviderModels(imageProvider ? resolvePrimaryCatalogKey(imageProvider) : "")
     const hasIndependent = imageProfiles.some((candidate) => candidate.enabled)
     const imageModels = Object.fromEntries(
@@ -123,10 +129,16 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     const hasCurrentImageCatalog =
         Object.keys(currentCatalog.imageModels).length > 0 && Boolean(currentCatalog.defaultImageModelId)
     const supportsGptSubscription =
-        ((profile.provider === "openai" && supportsResponses) || profile.provider === "openai-codex") && hasCurrentImageCatalog
-    const supportsGptApi = profile.provider === "openai" && hasCurrentImageCatalog
+        (((profile.provider === "openai" && supportsResponses) || profile.provider === "openai-codex") &&
+            hasCurrentImageCatalog) ||
+        (keepsAzureImageSource && source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION)
+    const supportsGptApi =
+        (profile.provider === "openai" && hasCurrentImageCatalog) ||
+        (keepsAzureImageSource && source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API)
     const supportsHosted =
-        ((profile.provider === "openai" && supportsResponses) || profile.provider === "openai-codex") && hasCurrentImageCatalog
+        (((profile.provider === "openai" && supportsResponses) || profile.provider === "openai-codex") &&
+            hasCurrentImageCatalog) ||
+        (keepsAzureImageSource && source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_HOSTED)
 
     const isAntigravityDelegatedSubagent =
         profile.provider === "antigravity" &&
@@ -448,7 +460,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                     ) : null}
 
                     {hasProvider ? (
-                        <ProfileSection className="gap-3 [&>div]:flex [&>div]:min-w-0 [&>div]:flex-col [&>div]:!gap-3">
+                        <ProfileSection>
                             <ApiProfileEditor isPopup={false} onUpdateProfile={onUpdate} profile={profile} />
                         </ProfileSection>
                     ) : null}

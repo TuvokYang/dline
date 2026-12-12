@@ -40,7 +40,7 @@ const OpenAIServiceTierSelector = ({
     const selectedValue = isOpenAiServiceTier(serviceTier) ? serviceTier : PROVIDER_DEFAULT_VALUE
 
     return (
-        <div style={{ marginTop: 10, marginBottom: 10 }}>
+        <div className="flex min-w-0 flex-col gap-[var(--profile-field-gap,0.5rem)]">
             <VSCodeCheckbox
                 checked={enabled}
                 onChange={(event: Event | FormEvent<HTMLElement>) =>
@@ -49,7 +49,7 @@ const OpenAIServiceTierSelector = ({
                 {t("settings.ui.serviceTier.enable")}
             </VSCodeCheckbox>
             {enabled && (
-                <div className="mt-2">
+                <div>
                     <Label className="text-xs font-medium">{t("settings.ui.serviceTier.label")}</Label>
                     <Select
                         onValueChange={(value) =>

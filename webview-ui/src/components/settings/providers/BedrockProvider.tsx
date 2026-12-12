@@ -13,6 +13,7 @@ import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelRefreshButton } from "../common/ModelRefreshButton"
 import { DropdownContainer } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
@@ -156,7 +157,7 @@ export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate }
     }, [selectedIndex])
 
     return (
-        <div className="flex flex-col gap-1">
+        <ProviderForm>
             <VSCodeRadioGroup
                 onChange={(e) => {
                     persistConfig("awsAuthentication", (e.target as HTMLInputElement)?.value)
@@ -508,7 +509,7 @@ export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfoAny} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }
 

@@ -2,6 +2,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { ApiHandler } from "@core/api"
+import { resolveAzureOpenAiEndpoint } from "@core/api/providers/azure-openai-client"
 import type { ApiStream } from "@core/api/transform/stream"
 import { PROVIDER_API_KEY_MAP, readApiProfiles, readApiProfilesFresh } from "@core/controller/file/getApiProfiles"
 import { resolveProfileReference } from "@core/profiles/profile-binding"
@@ -77,10 +78,7 @@ const PROVIDERS_WITH_NON_FLAT_CREDENTIALS = new Set(["bedrock", "cline", "oca", 
 
 function requiresFlatApiKey(profile: ApiProfile): boolean {
     if (PROVIDERS_WITH_NON_FLAT_CREDENTIALS.has(profile.provider)) return false
-    if (profile.provider === "openai" && profile.openai?.azureIdentity) {
-        const _baseUrl = profile.baseUrl?.toLowerCase() ?? ""
-        return false
-    }
+    if (profile.provider === "azure-openai") return !profile.azureOpenai?.useEntraId
     if (profile.provider === "ollama" || profile.provider === "lmstudio") return false
     return Boolean(PROVIDER_API_KEY_MAP[profile.provider])
 }
@@ -136,16 +134,12 @@ function validateProfile(profile: ApiProfile): ApiProfileValidity {
         }
     }
 
-    if (profile.provider === "openai" && profile.openai?.azureIdentity) {
-        const baseUrl = profile.baseUrl?.toLowerCase() ?? ""
-        const isAzureEndpoint = baseUrl.includes("azure.com") || baseUrl.includes("azure.us")
-        if (!isAzureEndpoint) {
-            return invalidProfile(
-                profile,
-                "configuration_invalid",
-                `Profile not valid: "${profile.name}" requires an Azure endpoint for Azure Identity authentication.`,
-            )
-        }
+    if (profile.provider === "azure-openai" && !resolveAzureOpenAiEndpoint(profile)) {
+        return invalidProfile(
+            profile,
+            "configuration_invalid",
+            `Profile not valid: "${profile.name}" requires an Azure OpenAI resource endpoint.`,
+        )
     }
 
     if (requiresFlatApiKey(profile) && !profile.apiKey?.trim()) {

@@ -5,6 +5,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { BaseUrlField } from "../common/BaseUrlField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
@@ -35,7 +36,7 @@ export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
     const budgetSupported = thinkingSupported && thinking?.mode === "budget"
 
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(value) => onUpdate({ apiKey: value })}
@@ -81,6 +82,6 @@ export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

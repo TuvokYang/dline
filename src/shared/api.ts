@@ -11,6 +11,7 @@ export type ApiProvider =
     | "bedrock"
     | "vertex"
     | "openai"
+    | "azure-openai"
     | "ollama"
     | "lmstudio"
     | "gemini"

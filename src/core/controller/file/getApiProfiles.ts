@@ -7,6 +7,7 @@
 import { anthropicModels } from "@core/api/providers/models/anthropic"
 import { ModelRegistry } from "@core/model-registry/ModelRegistry"
 import { recordProfileCatalogBaseline } from "@core/profiles/profile-catalog-state"
+import { upgradeAzureProfile } from "@core/profiles/upgrade-azure-profile"
 import { FileLock } from "@core/storage/backend/jsonl/FileLock"
 import { getDlineDataDir, getDlineHomePath } from "@core/storage/disk"
 import {
@@ -70,8 +71,9 @@ const API_PROFILES_FILE = "api_profiles.json"
  * 4: move a Profile stored against a retired catalog provider id onto the
  *    provider that owns that catalog.
  * 5: consume deprecated pricing envelopes; write only currency and strategy.
+ * 6: split Azure resource profiles from ordinary OpenAI-compatible profiles.
  */
-const CURRENT_PROFILE_SCHEMA_VERSION = 5
+const CURRENT_PROFILE_SCHEMA_VERSION = 6
 
 /**
  * Bring one stored profile up to the current storage revision.
@@ -95,6 +97,7 @@ function upgradeProfileSchema(profile: ApiProfile): boolean {
             Object.assign(profile, { [String(providerKey)]: withProviderConfigField(config, "disabledServerTools", []) })
         }
     }
+    if (revision < 6) upgradeAzureProfile(profile)
     profile.schemaVersion = CURRENT_PROFILE_SCHEMA_VERSION
     return true
 }

@@ -12,7 +12,7 @@ interface ProviderWebToolsSettingsProps {
 export function ProviderWebToolsSettings({ value, onChange, hostedAvailable }: ProviderWebToolsSettingsProps) {
     const { t } = useUiTranslation()
     return (
-        <div className="mb-2">
+        <div>
             <WebToolsModeControl onChange={onChange} value={value} />
             <p className="m-0 text-xs text-description">
                 {hostedAvailable ? t("settings.ui.web.hostedAvailable") : t("settings.ui.web.hostedUnavailable")}

@@ -4,6 +4,7 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
@@ -28,7 +29,7 @@ export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, on
     const effortSupported = thinkingSupported && thinking?.mode === "effort"
     const budgetSupported = thinkingSupported && thinking?.mode === "budget"
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(v) => onUpdate({ apiKey: v })}
@@ -65,6 +66,6 @@ export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, on
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

@@ -4,6 +4,7 @@
 
 ### Added
 - The built-in OpenAI model picker includes GPT-6.3 Astra without relying on remote model discovery.
+- Azure OpenAI is a separate provider with resource API key or Microsoft Entra ID authentication and migration of existing Azure resource Profiles from OpenAI.
 - The Antigravity provider uses your local `agy` sign-in and runs tools through Dline in standard mode, with optional tool delegation to `agy` for subagents under Dline’s approval settings.
 - Antigravity Profiles offer model-specific reasoning effort, five-hour and weekly quotas, and cost estimates based on custom prices.
 - Main tasks and standard subagents stop a repeating reply or reasoning stream and automatically continue the task.
@@ -11,7 +12,9 @@
 
 ### Changed
 - Provider model pickers have a refresh button and refresh automatically on open only when the list is missing or expired.
-- OpenAI custom headers are collapsed by default, and model configuration has a more prominent section heading.
+- OpenAI custom headers are collapsed by default.
+- Provider forms use consistent spacing between fields and groups, and Model Configuration is now Capability Configuration.
+- The Web Tools dropdown translates `Auto` in the Simplified Chinese interface.
 - OpenAI defaults to GPT-6.2 Sol and uses `xhigh` for models that support it when thinking is enabled and no effort is selected.
 - Panels in the same workspace share quota readings for the active Profile, including the recent tasks view and narrow sidebars.
 - Compaction summaries show scrollable Markdown in a collapsible view with task progress listed separately.

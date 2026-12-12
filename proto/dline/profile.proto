@@ -14,6 +14,7 @@ import "dline/provider/sapaicore.proto";
 import "dline/provider/claude_code.proto";
 import "dline/provider/openrouter.proto";
 import "dline/provider/openai.proto";
+import "dline/provider/azure_openai.proto";
 import "dline/provider/ollama.proto";
 import "dline/provider/lmstudio.proto";
 import "dline/provider/qwen.proto";
@@ -125,6 +126,7 @@ message ApiProfile {
     dline.provider.DifyProviderConfig dify = 56;
     dline.provider.OpenCodeProviderConfig opencode = 57;
     dline.provider.AntigravityProviderConfig antigravity = 58;
+    dline.provider.AzureOpenAiProviderConfig azure_openai = 59;
   }
 }
 

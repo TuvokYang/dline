@@ -9,6 +9,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { type ModelRefresh, ModelRefreshButton } from "../common/ModelRefreshButton"
 import { DropdownContainer } from "../common/ModelSelector"
 import { ProfileField } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ReasoningEffortSelector from "../ReasoningEffortSelector"
 import { ProviderUsage } from "./ProviderUsage"
 
@@ -173,7 +174,7 @@ export function OpenCodeProviderCard({
     const thinking = resolveThinking(capabilities)
 
     return (
-        <div className="flex w-full min-w-0 flex-col gap-3">
+        <ProviderForm>
             <ProfileField description={selectedPlan.description} htmlFor={planId} label={t("settings.ui.opencode.plan")}>
                 <DropdownContainer className="dropdown-container min-w-0">
                     <LocalizedDropdown
@@ -304,7 +305,7 @@ export function OpenCodeProviderCard({
             )}
 
             {plan !== "balance" && <ProviderUsage enabled profileId={profileId} />}
-        </div>
+        </ProviderForm>
     )
 }
 

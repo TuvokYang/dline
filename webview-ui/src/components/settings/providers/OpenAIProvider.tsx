@@ -8,18 +8,20 @@ import { resolveOpenAIProviderModel } from "@shared/providers/openai-model-info"
 import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { isServerToolEnabled, withServerToolSwitch } from "@shared/providers/server-tool-switches"
-import { VSCodeButton, VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
+import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
 import { useCallback, useId, useMemo, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiFormatSelector } from "../common/ApiFormatSelector"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { BaseUrlField } from "../common/BaseUrlField"
+import { CustomHeaders } from "../common/CustomHeaders"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
 import OpenAIServiceTierSelector from "../OpenAIServiceTierSelector"
-import { ProfileActionRow, ProfileDisclosure, ProfileField, ProfileNotice } from "../profile-ui"
+import { ProfileField, ProfileNotice, ProfileSection } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import { getModelCompatibilityNotice } from "./modelCompatibilityNotice"
 import type { ApiProfile } from "./ProviderProfile"
@@ -145,32 +147,6 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
         thinking.defaultEffort === undefined &&
         thinking.defaultEnabled === true &&
         thinking.canDisable === true
-    const openAiHeaders = pc.openAiHeaders ?? {}
-    const headerEntries: [string, string][] = Object.entries(openAiHeaders)
-
-    const addHeader = useCallback(() => {
-        const current = { ...openAiHeaders }
-        current[`header${Object.keys(current).length + 1}`] = ""
-        onUpdate({ openai: { ...configToUpdate(), openAiHeaders: current } })
-    }, [configToUpdate, onUpdate, openAiHeaders])
-
-    const removeHeader = useCallback(
-        (key: string) => {
-            const { [key]: _, ...rest } = openAiHeaders
-            onUpdate({ openai: { ...configToUpdate(), openAiHeaders: rest } })
-        },
-        [configToUpdate, onUpdate, openAiHeaders],
-    )
-
-    const updateHeader = useCallback(
-        (oldKey: string, newKey: string, value: string) => {
-            const { [oldKey]: _, ...rest } = openAiHeaders
-            if (newKey) rest[newKey] = value
-            onUpdate({ openai: { ...configToUpdate(), openAiHeaders: rest } })
-        },
-        [configToUpdate, onUpdate, openAiHeaders],
-    )
-
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
         const base = configToUpdate()
         onUpdate({ openai: { ...base, capabilities: mergeCapabilities(base.capabilities, updates) } })
@@ -237,119 +213,123 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
     }
 
     return (
-        <div className="flex min-w-0 flex-col gap-3">
-            <BaseUrlField
-                enabled={customUrlEnabled}
-                initialValue={profile.baseUrl}
-                onChange={(value) => onUpdate({ baseUrl: value || undefined })}
-                onEnabledChange={(enabled) => setCustomUrlToggle({ profileId: profile.id, enabled })}
-                placeholder={t("settings.ui.enterBaseUrl")}
-            />
+        <ProviderForm>
+            <ProfileSection>
+                <BaseUrlField
+                    enabled={customUrlEnabled}
+                    initialValue={profile.baseUrl}
+                    onChange={(value) => onUpdate({ baseUrl: value || undefined })}
+                    onEnabledChange={(enabled) => setCustomUrlToggle({ profileId: profile.id, enabled })}
+                    placeholder={t("settings.ui.enterBaseUrl")}
+                />
 
-            <ApiKeyField
-                initialValue={profile.apiKey}
-                onChange={(value) => onUpdate({ apiKey: value })}
-                providerName="OpenAI"
-                signupUrl="https://platform.openai.com/api-keys"
-            />
+                <ApiKeyField
+                    initialValue={profile.apiKey}
+                    onChange={(value) => onUpdate({ apiKey: value })}
+                    providerName="OpenAI"
+                    signupUrl="https://platform.openai.com/api-keys"
+                />
+            </ProfileSection>
 
             {showModelOptions && (
                 <>
-                    <VSCodeCheckbox
-                        checked={customModelEnabled}
-                        onChange={(event: Event | React.FormEvent<HTMLElement>) =>
-                            handleToggleCustomModel((event.target as HTMLInputElement | null)?.checked === true)
-                        }>
-                        {t("settings.ui.customModelId")}
-                    </VSCodeCheckbox>
-
-                    {customModelEnabled ? (
-                        <ProfileField htmlFor={customModelFieldId} label={t("settings.ui.modelId")}>
-                            <DebouncedTextField
-                                className="w-full"
-                                id={customModelFieldId}
-                                initialValue={profile.modelId ?? ""}
-                                onChange={(value) => onUpdate({ modelId: value, modelInfo: undefined })}
-                                placeholder={t("settings.ui.enterModelId")}
-                            />
-                        </ProfileField>
-                    ) : (
-                        <ModelAutocomplete
-                            label={t("settings.ui.model")}
-                            models={modelOptions}
-                            onChange={handleModelChange}
-                            optionOrigins={optionOrigins}
-                            placeholder={t("settings.ui.searchModel")}
-                            refresh={modelRefresh}
-                            selectedModelId={modelId}
-                        />
-                    )}
-
-                    <ApiFormatSelector
-                        apiFormats={apiFormats}
-                        fallbackApiFormat={ApiFormat.OPENAI_CHAT}
-                        onChange={(apiFormat) =>
-                            onUpdate({
-                                openai: {
-                                    ...configToUpdate(),
-                                    apiEndpoint: undefined,
-                                    apiFormat,
-                                    ...(apiFormat === ApiFormat.OPENAI_RESPONSES ? {} : { websocketEnabled: false }),
-                                },
-                            })
-                        }
-                        selectedApiFormat={selectedApiFormat}
-                    />
-
-                    {selectedApiFormat === ApiFormat.OPENAI_RESPONSES ? (
+                    <ProfileSection>
                         <VSCodeCheckbox
-                            checked={websocketEnabled}
+                            checked={customModelEnabled}
                             onChange={(event: Event | React.FormEvent<HTMLElement>) =>
+                                handleToggleCustomModel((event.target as HTMLInputElement | null)?.checked === true)
+                            }>
+                            {t("settings.ui.customModelId")}
+                        </VSCodeCheckbox>
+
+                        {customModelEnabled ? (
+                            <ProfileField htmlFor={customModelFieldId} label={t("settings.ui.modelId")}>
+                                <DebouncedTextField
+                                    className="w-full"
+                                    id={customModelFieldId}
+                                    initialValue={profile.modelId ?? ""}
+                                    onChange={(value) => onUpdate({ modelId: value, modelInfo: undefined })}
+                                    placeholder={t("settings.ui.enterModelId")}
+                                />
+                            </ProfileField>
+                        ) : (
+                            <ModelAutocomplete
+                                label={t("settings.ui.model")}
+                                models={modelOptions}
+                                onChange={handleModelChange}
+                                optionOrigins={optionOrigins}
+                                placeholder={t("settings.ui.searchModel")}
+                                refresh={modelRefresh}
+                                selectedModelId={modelId}
+                            />
+                        )}
+
+                        <ApiFormatSelector
+                            apiFormats={apiFormats}
+                            fallbackApiFormat={ApiFormat.OPENAI_CHAT}
+                            onChange={(apiFormat) =>
                                 onUpdate({
                                     openai: {
                                         ...configToUpdate(),
                                         apiEndpoint: undefined,
-                                        apiFormat: ApiFormat.OPENAI_RESPONSES,
-                                        websocketEnabled: (event.target as HTMLInputElement | null)?.checked === true,
+                                        apiFormat,
+                                        ...(apiFormat === ApiFormat.OPENAI_RESPONSES ? {} : { websocketEnabled: false }),
                                     },
                                 })
-                            }>
-                            {t("settings.ui.useWebsocket")}
-                        </VSCodeCheckbox>
-                    ) : null}
-
-                    <ProviderWebToolsSettings
-                        hostedAvailable={hostedWebSearchAvailable}
-                        onChange={(webToolsMode) => onUpdate({ webToolsMode })}
-                        value={profile.webToolsMode}
-                    />
-
-                    {(effortSupported || budgetSupported) && (
-                        <ThinkingControl
-                            defaultEffort={thinking?.defaultEffort}
-                            defaultEnabled={thinking?.defaultEnabled}
-                            disableSupported={thinking?.canDisable !== false}
-                            effortDescription={
-                                compatibilityThinking ? t("settings.ui.openai.compatibilityThinkingHelp") : undefined
                             }
-                            effortOptions={thinking?.effortLevels}
-                            maxBudget={thinking?.maxBudget}
-                            minBudget={thinking?.minBudget}
-                            mode={effortSupported ? "effort-only" : "budget-only"}
-                            onReasoningConfigUpdate={(reasoning) => onUpdate({ openai: { ...configToUpdate(), reasoning } })}
-                            reasoningConfig={pc.reasoning}
-                            showModeSelector={false}
+                            selectedApiFormat={selectedApiFormat}
                         />
-                    )}
 
-                    <OpenAIServiceTierSelector
-                        onServiceTierChange={(serviceTier) => onUpdate({ openai: { ...configToUpdate(), serviceTier } })}
-                        onServiceTierEnabledChange={(serviceTierEnabled) =>
-                            onUpdate({ openai: { ...configToUpdate(), serviceTierEnabled } })
-                        }
-                        serviceTier={pc.serviceTier}
-                        serviceTierEnabled={pc.serviceTierEnabled}
-                    />
+                        {selectedApiFormat === ApiFormat.OPENAI_RESPONSES ? (
+                            <VSCodeCheckbox
+                                checked={websocketEnabled}
+                                onChange={(event: Event | React.FormEvent<HTMLElement>) =>
+                                    onUpdate({
+                                        openai: {
+                                            ...configToUpdate(),
+                                            apiEndpoint: undefined,
+                                            apiFormat: ApiFormat.OPENAI_RESPONSES,
+                                            websocketEnabled: (event.target as HTMLInputElement | null)?.checked === true,
+                                        },
+                                    })
+                                }>
+                                {t("settings.ui.useWebsocket")}
+                            </VSCodeCheckbox>
+                        ) : null}
+
+                        <ProviderWebToolsSettings
+                            hostedAvailable={hostedWebSearchAvailable}
+                            onChange={(webToolsMode) => onUpdate({ webToolsMode })}
+                            value={profile.webToolsMode}
+                        />
+
+                        {(effortSupported || budgetSupported) && (
+                            <ThinkingControl
+                                defaultEffort={thinking?.defaultEffort}
+                                defaultEnabled={thinking?.defaultEnabled}
+                                disableSupported={thinking?.canDisable !== false}
+                                effortDescription={
+                                    compatibilityThinking ? t("settings.ui.openai.compatibilityThinkingHelp") : undefined
+                                }
+                                effortOptions={thinking?.effortLevels}
+                                maxBudget={thinking?.maxBudget}
+                                minBudget={thinking?.minBudget}
+                                mode={effortSupported ? "effort-only" : "budget-only"}
+                                onReasoningConfigUpdate={(reasoning) => onUpdate({ openai: { ...configToUpdate(), reasoning } })}
+                                reasoningConfig={pc.reasoning}
+                                showModeSelector={false}
+                            />
+                        )}
+
+                        <OpenAIServiceTierSelector
+                            onServiceTierChange={(serviceTier) => onUpdate({ openai: { ...configToUpdate(), serviceTier } })}
+                            onServiceTierEnabledChange={(serviceTierEnabled) =>
+                                onUpdate({ openai: { ...configToUpdate(), serviceTierEnabled } })
+                            }
+                            serviceTier={pc.serviceTier}
+                            serviceTierEnabled={pc.serviceTierEnabled}
+                        />
+                    </ProfileSection>
 
                     <ModelConfiguration
                         capabilities={pc.capabilities}
@@ -387,67 +367,10 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
                 </>
             )}
 
-            <ProfileDisclosure title={t("settings.ui.openai.headers")}>
-                <ProfileActionRow className="justify-end">
-                    <VSCodeButton onClick={addHeader}>{t("settings.ui.openai.addHeader")}</VSCodeButton>
-                </ProfileActionRow>
-                {headerEntries.map(([key, value], index) => {
-                    const nameId = `${fieldId}-header-${index}-name`
-                    const valueId = `${fieldId}-header-${index}-value`
-                    return (
-                        <div
-                            className="grid min-w-0 grid-cols-1 gap-2 xs:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
-                            data-testid="custom-header-row"
-                            key={`${key}-${index}`}>
-                            <ProfileField htmlFor={nameId} label={t("settings.ui.openai.headerName")}>
-                                <DebouncedTextField
-                                    ariaLabel={t("settings.ui.openai.headerName")}
-                                    className="min-h-7 w-full"
-                                    id={nameId}
-                                    initialValue={key}
-                                    onChange={(newValue) => updateHeader(key, newValue, value)}
-                                    placeholder={t("settings.ui.openai.headerName")}
-                                />
-                            </ProfileField>
-                            <ProfileField htmlFor={valueId} label={t("settings.ui.openai.headerValue")}>
-                                <DebouncedTextField
-                                    ariaLabel={t("settings.ui.openai.headerValue")}
-                                    className="min-h-7 w-full"
-                                    id={valueId}
-                                    initialValue={value}
-                                    onChange={(newValue) => updateHeader(key, key, newValue)}
-                                    placeholder={t("settings.ui.openai.headerValue")}
-                                />
-                            </ProfileField>
-                            <ProfileActionRow className="justify-end xs:self-end">
-                                <VSCodeButton appearance="secondary" onClick={() => removeHeader(key)}>
-                                    {t("settings.ui.remove")}
-                                </VSCodeButton>
-                            </ProfileActionRow>
-                        </div>
-                    )
-                })}
-            </ProfileDisclosure>
-
-            <BaseUrlField
-                initialValue={pc.azureApiVersion}
-                label={t("settings.ui.openai.azureVersion")}
-                onChange={(value) => onUpdate({ openai: { ...configToUpdate(), azureApiVersion: value } })}
-                placeholder={t("settings.ui.defaultValue", { value: "2024-10-01-preview" })}
+            <CustomHeaders
+                headers={pc.openAiHeaders}
+                onChange={(openAiHeaders) => onUpdate({ openai: { ...configToUpdate(), openAiHeaders } })}
             />
-
-            <VSCodeCheckbox
-                checked={pc.azureIdentity ?? false}
-                onChange={(event: Event | React.FormEvent<HTMLElement>) =>
-                    onUpdate({
-                        openai: {
-                            ...configToUpdate(),
-                            azureIdentity: (event.target as HTMLInputElement | null)?.checked === true,
-                        },
-                    })
-                }>
-                {t("settings.ui.openai.azureIdentity")}
-            </VSCodeCheckbox>
 
             {compatibilityNotice ? (
                 <ProfileNotice title={compatibilityNotice.title} variant={compatibilityNotice.variant}>
@@ -456,6 +379,6 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
             ) : null}
 
             {showModelOptions && <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />}
-        </div>
+        </ProviderForm>
     )
 }

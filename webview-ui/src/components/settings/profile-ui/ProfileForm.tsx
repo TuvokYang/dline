@@ -15,7 +15,12 @@ export function ProfileForm({ className, ...props }: HTMLAttributes<HTMLDivEleme
 }
 
 export function ProfileSection({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-    return <section className={cn("flex flex-col gap-2", className)} {...props} />
+    return (
+        <section
+            className={cn("profile-section flex min-w-0 flex-col gap-[var(--profile-field-gap,0.5rem)]", className)}
+            {...props}
+        />
+    )
 }
 
 export function ProfileSectionTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
@@ -120,19 +125,31 @@ interface ProfileDisclosureProps extends Omit<HTMLAttributes<HTMLDivElement>, "t
 export function ProfileDisclosure({ title, defaultExpanded = false, className, children, ...props }: ProfileDisclosureProps) {
     const [expanded, setExpanded] = useState(defaultExpanded)
     const contentId = useId()
+    const labelId = `${contentId}-label`
     return (
-        <div className={cn("flex flex-col gap-2", className)} {...props}>
+        <div
+            className={cn("profile-disclosure flex min-w-0 flex-col gap-[var(--profile-field-gap,0.5rem)]", className)}
+            {...props}>
             <button
                 aria-controls={contentId}
                 aria-expanded={expanded}
-                className="flex min-h-8 w-full items-center gap-2 rounded-xs border-0 bg-transparent px-1 text-left text-base font-semibold text-foreground hover:bg-toolbar-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border"
+                className="-mx-1 flex min-h-7 items-center justify-between gap-2 rounded-xs border-0 bg-toolbar-hover/40 px-1 py-0 text-left text-sm font-medium leading-tight text-foreground hover:bg-toolbar-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border"
+                id={labelId}
                 onClick={() => setExpanded((value) => !value)}
                 type="button">
-                {expanded ? <ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
-                <span>{title}</span>
+                <span className="min-w-0">{title}</span>
+                {expanded ? (
+                    <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0 text-description" />
+                ) : (
+                    <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-description" />
+                )}
             </button>
             {expanded ? (
-                <div className="flex flex-col gap-3 pl-1" id={contentId}>
+                <div
+                    aria-labelledby={labelId}
+                    className="flex min-w-0 flex-col gap-[var(--profile-field-gap,0.75rem)] pl-1"
+                    id={contentId}
+                    role="region">
                     {children}
                 </div>
             ) : null}

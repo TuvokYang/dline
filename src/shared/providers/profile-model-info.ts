@@ -15,6 +15,7 @@ export const PROFILE_PROVIDER_KEYS: Partial<Record<string, keyof ApiProfile>> = 
     aihubmix: "aihubmix",
     anthropic: "anthropic",
     asksage: "asksage",
+    "azure-openai": "azureOpenai",
     baseten: "baseten",
     bedrock: "bedrock",
     "claude-code": "claudeCode",

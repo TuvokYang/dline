@@ -8,6 +8,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
 
@@ -41,7 +42,7 @@ export const SapAiCoreProvider = ({ showModelOptions, isPopup, profile, onUpdate
     const persistConfig = (key: string, value: string) => onUpdate({ sapaicore: { ...pc, [key]: value } })
 
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        <ProviderForm>
             <DebouncedTextField
                 initialValue={profile.baseUrl || ""}
                 onChange={(value) => onUpdate({ baseUrl: value || undefined })}
@@ -101,6 +102,6 @@ export const SapAiCoreProvider = ({ showModelOptions, isPopup, profile, onUpdate
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

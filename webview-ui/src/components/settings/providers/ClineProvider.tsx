@@ -3,6 +3,7 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import ClineModelPicker from "../ClineModelPicker"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 
 /**
@@ -22,7 +23,7 @@ interface ClineProviderProps {
 export const ClineProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ClineProviderProps) => {
     const { t } = useUiTranslation()
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(apiKey) => onUpdate({ apiKey })}
@@ -40,6 +41,6 @@ export const ClineProvider = ({ showModelOptions, isPopup, profile, onUpdate }: 
             {showModelOptions && (
                 <ClineModelPicker isPopup={isPopup} onUpdate={onUpdate} profile={profile} showProviderRouting={true} />
             )}
-        </div>
+        </ProviderForm>
     )
 }

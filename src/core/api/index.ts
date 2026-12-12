@@ -11,6 +11,7 @@ import { AIhubmixHandler } from "./providers/aihubmix"
 import { AnthropicHandler } from "./providers/anthropic"
 import { AntigravityHandler } from "./providers/antigravity"
 import { AskSageHandler } from "./providers/asksage"
+import { AzureOpenAiHandler } from "./providers/azure-openai"
 import { BasetenHandler } from "./providers/baseten"
 import { AwsBedrockHandler } from "./providers/bedrock"
 import { CerebrasHandler } from "./providers/cerebras"
@@ -80,6 +81,9 @@ function createHandlerForProvider(ctx: ApiHandlerContext): ApiHandler {
             break
         case "openai":
             handler = new OpenAiHandler(ctx)
+            break
+        case "azure-openai":
+            handler = new AzureOpenAiHandler(ctx)
             break
         case "ollama":
             handler = new OllamaHandler(ctx)

@@ -9,7 +9,7 @@ import {
 import { ModelInfo, openAiModelInfoSaneDefaults, openAiModels } from "@shared/api"
 import { ApiFormat, ServerTool } from "@shared/proto/dline/models/metadata"
 import { ImageGenerationSource } from "@shared/proto/dline/profile"
-import { OpenAiPromptCacheMode } from "@shared/proto/dline/provider/openai"
+import { OpenAiPromptCacheMode, type OpenAiProviderConfig } from "@shared/proto/dline/provider/openai"
 import { openAiEndpointToApiFormat, prioritizeApiFormat, resolveApiFormat } from "@shared/providers/api-format"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { resolveOpenAIProviderModel } from "@shared/providers/openai-model-info"
@@ -84,7 +84,18 @@ function isUnsupportedPromptCacheControlError(error: unknown): boolean {
     return diagnostic.includes("prompt_cache_breakpoint") || diagnostic.includes("prompt_cache_options")
 }
 
-export class OpenAiHandler extends ApiHandler {
+interface OpenAiProtocolOptions {
+    readonly label: string
+    readonly config?: Omit<OpenAiProviderConfig, "azureApiVersion" | "azureIdentity" | "apiEndpoint" | "customModelEnabled">
+    readonly selectedFormat?: ApiFormat
+    readonly defaultFormat: ApiFormat
+    readonly createClient: () => OpenAI
+    readonly modelInfo: (id: string, override?: ModelInfo) => ModelInfo
+    readonly websocketAuth?: Record<string, string>
+}
+
+/** Chat Completions and Responses streaming shared by the two endpoint contracts. */
+export class OpenAiProtocolHandler extends ApiHandler {
     private client: OpenAI | undefined
     private requestController: AbortController | undefined
     private responsesWs: UndiciWebSocket | undefined
@@ -94,7 +105,10 @@ export class OpenAiHandler extends ApiHandler {
     private explicitPromptCacheRejected = false
     private latestOrdinaryResponsesDiagnostic?: CompactionWireDiagnosticSnapshot
 
-    constructor(private ctx: ApiHandlerContext) {
+    constructor(
+        private readonly ctx: ApiHandlerContext,
+        private readonly endpoint: OpenAiProtocolOptions,
+    ) {
         super()
     }
 
@@ -109,10 +123,7 @@ export class OpenAiHandler extends ApiHandler {
     }
 
     private get config() {
-        return this.ctx.profile.openai
-    }
-    private get apiKey() {
-        return this.ctx.profile.apiKey
+        return this.endpoint.config
     }
     private get modelId() {
         return this.ctx.profile.modelId || this.ctx.profile.modelInfo?.id || ""
@@ -127,14 +138,7 @@ export class OpenAiHandler extends ApiHandler {
         return this.config?.serviceTierEnabled === true ? normalizeOpenAiServiceTier(this.config?.serviceTier) : undefined
     }
     private get apiFormat() {
-        const selected = this.config?.apiFormat ?? openAiEndpointToApiFormat(this.config?.apiEndpoint)
-        return resolveApiFormat(selected, this.buildModelInfo(), ApiFormat.OPENAI_CHAT)
-    }
-    private get azureApiVersion() {
-        return this.config?.azureApiVersion
-    }
-    private get azureIdentity() {
-        return this.config?.azureIdentity
+        return resolveApiFormat(this.endpoint.selectedFormat, this.buildModelInfo(), this.endpoint.defaultFormat)
     }
     private get openAiHeaders() {
         return this.config?.openAiHeaders
@@ -213,23 +217,13 @@ export class OpenAiHandler extends ApiHandler {
         return this.apiFormat === ApiFormat.OPENAI_RESPONSES
     }
 
-    private usesAzureEndpoint(): boolean {
-        const lowerBaseUrl = (this.baseUrl ?? "").toLowerCase()
-        const isAzureDomain = lowerBaseUrl.includes("azure.com") || lowerBaseUrl.includes("azure.us")
-        return Boolean(this.azureApiVersion) || (isAzureDomain && !this.modelId.toLowerCase().includes("deepseek"))
-    }
-
     private shouldUseWebsocketMode(): boolean {
-        if (!this.usesResponsesApi() || this.config?.websocketEnabled !== true) return false
-        // Azure AD identity obtains short-lived tokens inside the AzureOpenAI SDK transport.
-        if (this.usesAzureEndpoint() && this.azureIdentity) return false
-        return true
+        return this.usesResponsesApi() && this.config?.websocketEnabled === true && this.endpoint.websocketAuth !== undefined
     }
 
     private buildWebsocketHeaders(): Record<string, string> {
-        const useAzure = this.usesAzureEndpoint()
         return {
-            ...(this.apiKey ? (useAzure ? { "api-key": this.apiKey } : { Authorization: `Bearer ${this.apiKey}` }) : {}),
+            ...this.endpoint.websocketAuth,
             "OpenAI-Beta": OPENAI_RESPONSES_WEBSOCKET_BETA_HEADER,
             ...buildExternalBasicHeaders(),
             ...this.openAiHeaders,
@@ -247,7 +241,7 @@ export class OpenAiHandler extends ApiHandler {
             return this.responsesWs
         }
         this.closeResponsesWebsocket()
-        const ws = await openOpenAIResponsesWebsocket(url, headers, signal, "OpenAI")
+        const ws = await openOpenAIResponsesWebsocket(url, headers, signal, this.endpoint.label)
         this.responsesWs = ws
         this.responsesWsKey = connectionKey
         return ws
@@ -282,8 +276,8 @@ export class OpenAiHandler extends ApiHandler {
             const ws = await this.ensureResponsesWebsocket(url, headers, signal)
             const opened = await streamOpenAIResponsesWebsocketEvents({
                 ws,
-                providerId: "openai",
-                label: "OpenAI",
+                providerId: this.ctx.profile.provider,
+                label: this.endpoint.label,
                 params,
                 signal,
             })
@@ -304,11 +298,8 @@ export class OpenAiHandler extends ApiHandler {
     }
 
     private buildModelInfo(): ModelInfo {
-        const base =
-            (this.modelInfo?.id === this.modelId ? this.modelInfo : undefined) ??
-            openAiModels[this.modelId] ??
-            openAiModelInfoSaneDefaults
-        return buildEffectiveModelInfo(this.modelId, resolveOpenAIProviderModel(this.modelId, base, openAiModels), {
+        const override = this.modelInfo?.id === this.modelId ? this.modelInfo : undefined
+        return buildEffectiveModelInfo(this.modelId, this.endpoint.modelInfo(this.modelId, override), {
             capabilities: this.config?.capabilities,
             pricing: this.config?.pricing,
             enableLongContext: this.config?.enableLongContext,
@@ -319,9 +310,11 @@ export class OpenAiHandler extends ApiHandler {
     private ensureClient(): OpenAI {
         if (!this.client) {
             try {
-                this.client = createOpenAIClientForProfile(this.ctx.profile)
+                this.client = this.endpoint.createClient()
             } catch (error) {
-                throw new Error(`Error creating OpenAI client: ${error instanceof Error ? error.message : String(error)}`)
+                throw new Error(
+                    `Error creating ${this.endpoint.label} client: ${error instanceof Error ? error.message : String(error)}`,
+                )
             }
         }
         return this.client
@@ -644,7 +637,10 @@ export class OpenAiHandler extends ApiHandler {
         }
 
         if (useWebsocketMode) {
-            const runWebsocket = async function* (handler: OpenAiHandler, mode: OpenAIPromptCacheProjectionMode): ApiStream {
+            const runWebsocket = async function* (
+                handler: OpenAiProtocolHandler,
+                mode: OpenAIPromptCacheProjectionMode,
+            ): ApiStream {
                 const primaryParams = buildParams(mode, primaryInput, previousResponseId, true)
                 const fallbackParams = buildParams(mode, fullInput, undefined, false)
                 let emitted = false
@@ -740,5 +736,21 @@ export class OpenAiHandler extends ApiHandler {
             id: this.modelId,
             info: prioritizeApiFormat(info, this.apiFormat),
         }
+    }
+}
+
+export class OpenAiHandler extends OpenAiProtocolHandler {
+    constructor(ctx: ApiHandlerContext) {
+        const { openai, apiKey } = ctx.profile
+        super(ctx, {
+            label: "OpenAI",
+            config: openai,
+            selectedFormat: openai?.apiFormat ?? openAiEndpointToApiFormat(openai?.apiEndpoint),
+            defaultFormat: ApiFormat.OPENAI_CHAT,
+            createClient: () => createOpenAIClientForProfile(ctx.profile),
+            modelInfo: (id, override) =>
+                resolveOpenAIProviderModel(id, override ?? openAiModels[id] ?? openAiModelInfoSaneDefaults, openAiModels),
+            websocketAuth: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+        })
     }
 }

@@ -9,6 +9,7 @@ import { AIhubmixProvider } from "./AihubmixProvider"
 import { AnthropicProvider } from "./AnthropicProvider"
 import { AntigravityProvider } from "./AntigravityProvider"
 import { AskSageProvider } from "./AskSageProvider"
+import { AzureOpenAIProvider } from "./AzureOpenAIProvider"
 import { BasetenProvider } from "./BasetenProvider"
 import { BedrockProvider } from "./BedrockProvider"
 import { CerebrasProvider } from "./CerebrasProvider"
@@ -101,6 +102,8 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, o
             return <GeminiProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
         case "openai":
             return <OpenAIProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+        case "azure-openai":
+            return <AzureOpenAIProvider onUpdate={onUpdate} profile={profile} />
         case "anthropic":
             return (
                 <AnthropicProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />

@@ -290,8 +290,8 @@ export const ModelConfiguration = ({
     const maxTokensValue = declaredMaxTokens === undefined ? "" : String(declaredMaxTokens)
     const contextTiers = draftContextTiers
 
-    return (
-        <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>
+    const capabilitySections = (
+        <>
             {hasOptionsFields ? (
                 <ProfileSection>
                     <ProfileSectionTitle className="text-xs uppercase tracking-wide text-description">
@@ -428,20 +428,29 @@ export const ModelConfiguration = ({
                     ) : null}
                 </ProfileSection>
             ) : null}
+        </>
+    )
 
-            {hasPricingFields ? (
-                <PricingEditor
-                    defaults={defaults?.pricing}
-                    fixedShape={fixedPricingShape}
-                    key={defaults?.id}
-                    onChange={onPricingUpdate}
-                    onReset={onPricingReset}
-                    peakOffPeakLabels={peakOffPeakLabels}
-                    pricing={pricingOverrides}
-                    showCachePrices={hasCachePricingFields}
-                    tiersEditable={tiersEditable}
-                />
+    return (
+        <>
+            {hasOptionsFields || hasCapabilityFields ? (
+                <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>{capabilitySections}</ProfileDisclosure>
             ) : null}
-        </ProfileDisclosure>
+            {hasPricingFields ? (
+                <ProfileDisclosure title={t("settings.ui.pricingConfiguration")}>
+                    <PricingEditor
+                        defaults={defaults?.pricing}
+                        fixedShape={fixedPricingShape}
+                        key={defaults?.id}
+                        onChange={onPricingUpdate}
+                        onReset={onPricingReset}
+                        peakOffPeakLabels={peakOffPeakLabels}
+                        pricing={pricingOverrides}
+                        showCachePrices={hasCachePricingFields}
+                        tiersEditable={tiersEditable}
+                    />
+                </ProfileDisclosure>
+            ) : null}
+        </>
     )
 }

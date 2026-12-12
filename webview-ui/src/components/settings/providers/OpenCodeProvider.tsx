@@ -10,6 +10,7 @@ import { readProviderConfigField, withProviderConfigField } from "@shared/provid
 import { useMemo } from "react"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import { type OpenCodePlan, OpenCodeProviderCard, resolveOpenCodeApiFormat } from "./OpenCodeProviderCard"
 import type { ApiProfile } from "./ProviderProfile"
 import { usePendingProviderConfig } from "./usePendingProviderConfig"
@@ -180,7 +181,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
     }
 
     return (
-        <div>
+        <ProviderForm>
             <OpenCodeProviderCard
                 apiFormat={apiFormat}
                 apiKey={profile.apiKey}
@@ -244,7 +245,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             ) : null}
-        </div>
+        </ProviderForm>
     )
 }
 

@@ -15,6 +15,7 @@ import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelRefreshButton } from "../common/ModelRefreshButton"
 import { ProfileActionRow, ProfileField, ProfileNotice, ProfileSection } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { ProviderUsage } from "./ProviderUsage"
@@ -248,7 +249,7 @@ export const AntigravityProvider = ({
     const busy = checkingAuth || signingIn || signingOut
 
     return (
-        <div className="flex w-full min-w-0 flex-col gap-3">
+        <ProviderForm>
             <ProfileSection aria-label={t("settings.ui.auth.antigravitySection")}>
                 <div className="min-w-0 rounded-xs border border-editor-widget-border/60 bg-toolbar-hover/20 p-2">
                     <ProfileActionRow className="justify-between gap-2">
@@ -468,6 +469,6 @@ export const AntigravityProvider = ({
                     <span>{t("settings.ui.antigravity.disableTelemetry")}</span>
                 </label>
             </div>
-        </div>
+        </ProviderForm>
     )
 }

@@ -6,6 +6,7 @@ import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { LockIcon, RemotelyConfiguredInputWrapper } from "../common/RemotelyConfiguredInputWrapper"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useModelRefresh } from "./useModelRefresh"
 
@@ -25,7 +26,7 @@ export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate }
     const modelId = modelInfo.id
 
     return (
-        <div>
+        <ProviderForm>
             <RemotelyConfiguredInputWrapper hidden={remote?.liteLlmBaseUrl === undefined}>
                 <DebouncedTextField
                     disabled={remote?.liteLlmBaseUrl !== undefined}
@@ -80,6 +81,6 @@ export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                     {t("settings.ui.quickstart")}
                 </VSCodeLink>
             </p>
-        </div>
+        </ProviderForm>
     )
 }

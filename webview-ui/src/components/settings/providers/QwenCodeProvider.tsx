@@ -4,6 +4,8 @@ import { VSCodeLink, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProfileSectionTitle } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
 
@@ -23,8 +25,8 @@ export const QwenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
     const modelId = modelInfo.id
 
     return (
-        <div>
-            <h3 style={{ color: "var(--vscode-foreground)", margin: "8px 0" }}>{t("settings.ui.qwenCode.title")}</h3>
+        <ProviderForm>
+            <ProfileSectionTitle>{t("settings.ui.qwenCode.title")}</ProfileSectionTitle>
             <VSCodeTextField
                 onInput={(e: any) => onUpdate({ qwenCode: { ...pc, qwenCodeOauthPath: e.target.value } })}
                 placeholder="~/.qwen/oauth_creds.json"
@@ -32,13 +34,9 @@ export const QwenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                 value={pc.qwenCodeOauthPath ?? ""}>
                 {t("settings.ui.qwenCode.path")}
             </VSCodeTextField>
-            <div style={{ fontSize: "12px", color: "var(--vscode-descriptionForeground)", marginTop: "4px" }}>
-                {t("settings.ui.qwenCode.pathHelp")}
-            </div>
-            <div style={{ fontSize: "12px", color: "var(--vscode-descriptionForeground)", marginTop: "12px" }}>
-                {t("settings.ui.qwenCode.help")}
-            </div>
-            <div style={{ fontSize: "12px", color: "var(--vscode-descriptionForeground)", marginTop: "8px" }}>
+            <p className="text-xs text-description">{t("settings.ui.qwenCode.pathHelp")}</p>
+            <p className="text-xs text-description">{t("settings.ui.qwenCode.help")}</p>
+            <p className="text-xs text-description">
                 {t("settings.ui.qwenCode.steps")}
                 <br />
                 {t("settings.ui.qwenCode.install")}
@@ -46,12 +44,11 @@ export const QwenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                 {t("settings.ui.qwenCode.authenticate")}
                 <br />
                 {t("settings.ui.qwenCode.store")}
-            </div>
+            </p>
             <VSCodeLink
                 href="https://github.com/QwenLM/qwen-code/blob/main/README.md"
                 style={{
                     color: "var(--vscode-textLink-foreground)",
-                    marginTop: "8px",
                     display: "inline-block",
                     fontSize: "12px",
                 }}>
@@ -71,6 +68,6 @@ export const QwenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

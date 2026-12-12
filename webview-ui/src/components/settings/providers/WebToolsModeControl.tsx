@@ -9,7 +9,7 @@ interface WebToolsModeControlProps {
 }
 
 const WEB_TOOLS_MODE_OPTIONS = [
-    { value: WebToolsMode.WEB_TOOLS_MODE_AUTO, label: "settings.ui.effort.auto" },
+    { value: WebToolsMode.WEB_TOOLS_MODE_AUTO, label: "settings.ui.web.auto" },
     { value: WebToolsMode.WEB_TOOLS_MODE_FORCE_LOCAL, label: "settings.ui.web.localOnly" },
     { value: WebToolsMode.WEB_TOOLS_MODE_FORCE_OFF, label: "settings.ui.web.off" },
     { value: WebToolsMode.WEB_TOOLS_MODE_FORCE_REMOTE, label: "settings.ui.web.hostedOnly" },

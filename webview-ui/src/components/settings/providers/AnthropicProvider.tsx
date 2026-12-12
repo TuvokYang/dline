@@ -27,6 +27,7 @@ import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { RemotelyConfiguredInputWrapper } from "../common/RemotelyConfiguredInputWrapper"
 import { ProfileField } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import { anthropicThinkingDisplayOptions } from "./anthropicThinkingDisplay"
 import { ClaudeCodeIdentitySection } from "./shared/ClaudeCodeIdentitySection"
@@ -216,7 +217,7 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
     }
 
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(value) => onUpdate({ apiKey: value })}
@@ -356,6 +357,6 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

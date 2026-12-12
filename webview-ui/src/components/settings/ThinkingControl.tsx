@@ -13,8 +13,7 @@ const THUMB_SIZE = 16
 const Container = styled.div`
 	display: flex;
 	flex-direction: column;
-	margin-top: 5px;
-	margin-bottom: 10px;
+	gap: var(--profile-field-gap, 0.5rem);
 `
 
 const RangeInput = styled.input<{ $value: number; $min: number; $max: number }>`
@@ -301,7 +300,7 @@ const ThinkingControl = ({
     }, [budget])
 
     return (
-        <div className="w-full" style={{ marginTop: 10, marginBottom: 10 }}>
+        <div className="flex w-full min-w-0 flex-col gap-[var(--profile-field-gap,0.5rem)]">
             {/* Enable Thinking Checkbox */}
             <VSCodeCheckbox
                 aria-label={t("settings.ui.enableThinking")}
@@ -318,7 +317,7 @@ const ThinkingControl = ({
                 <>
                     {/* Mode Selector (only in 'both' mode) */}
                     {shouldShowModeSelector && (
-                        <div style={{ marginTop: 10, marginBottom: 5 }}>
+                        <div>
                             <Label className="text-xs font-medium">{modeSelectorLabel}</Label>
                             <Select onValueChange={handleModeChange} value={activeType}>
                                 <SelectTrigger aria-label={modeSelectorLabel} className="w-full mt-1">
@@ -337,7 +336,7 @@ const ThinkingControl = ({
 
                     {/* Effort Selector */}
                     {shouldShowEffort && (
-                        <div style={{ marginTop: 10, marginBottom: 5 }}>
+                        <div>
                             <Label className="text-xs font-medium">{effortLabel}</Label>
                             <Select onValueChange={handleEffortChange} value={selectedEffort}>
                                 <SelectTrigger aria-label={effortLabel} className="w-full mt-1">
@@ -367,7 +366,7 @@ const ThinkingControl = ({
 
                     {/* Reasoning Display Selector */}
                     {shouldShowDisplaySelector && displayOptions && (
-                        <div style={{ marginTop: 10, marginBottom: 5 }}>
+                        <div>
                             <Label className="text-xs font-medium">{displayLabel}</Label>
                             <Select onValueChange={handleDisplayChange} value={display ?? DISPLAY_UNSET}>
                                 <SelectTrigger className="w-full mt-1">
@@ -397,7 +396,7 @@ const ThinkingControl = ({
 
                     {/* Budget Slider */}
                     {shouldShowBudget && (
-                        <div style={{ marginTop: 10, marginBottom: 5 }}>
+                        <div>
                             <Label className="text-xs font-medium">
                                 {t("settings.ui.budgetValue", { label: budgetLabel, count: localBudget.toLocaleString() })}
                             </Label>

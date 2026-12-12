@@ -3,6 +3,7 @@ import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
 
@@ -27,7 +28,7 @@ export const MistralProvider = ({ showModelOptions, isPopup: _isPopup, profile, 
     const modelId = modelInfo.id
 
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(value) => onUpdate({ apiKey: value })}
@@ -49,6 +50,6 @@ export const MistralProvider = ({ showModelOptions, isPopup: _isPopup, profile, 
                     <ModelInfoView isPopup={_isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

@@ -6,6 +6,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useModelRefresh } from "./useModelRefresh"
 import { useProviderModels } from "./useProviderModels"
@@ -47,7 +48,7 @@ export const AskSageProvider = ({ showModelOptions, isPopup, profile, onUpdate }
     const availableModels = listedModels.length > 0 ? Object.fromEntries(listedModels) : askSageModels
 
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField initialValue={profile.apiKey} onChange={(value) => onUpdate({ apiKey: value })} providerName="AskSage" />
             <DebouncedTextField
                 initialValue={baseUrl}
@@ -71,6 +72,6 @@ export const AskSageProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

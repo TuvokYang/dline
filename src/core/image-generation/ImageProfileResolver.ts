@@ -65,30 +65,41 @@ export class ImageProfileResolver {
             return unavailable("Image generation is disabled for the current API Profile.")
         }
         const source = apiProfile.imageSource
-        const isOpenAI = apiProfile.provider === "openai"
+        const isAzure = apiProfile.provider === "azure-openai"
+        const isOpenAI = apiProfile.provider === "openai" || isAzure
         const isOpenAiCodex = apiProfile.provider === "openai-codex"
+        // Previously enabled image routes used this catalog while Azure lived inside OpenAI.
+        // Preserve their model selection without reporting public OpenAI rates as Azure prices.
+        const imageProvider = isAzure ? "openai" : apiProfile.provider
+        const findImageModel = (id: string) => {
+            const model = this.options.getImageModel(imageProvider, id)
+            return isAzure && model ? { ...model, pricing: undefined } : model
+        }
         if (
             source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION ||
             source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_HOSTED
         ) {
             if (source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_HOSTED && !isOpenAI && !isOpenAiCodex) {
-                return unavailable("Hosted image generation requires an OpenAI or OpenAI Codex Profile.")
+                return unavailable("Hosted image generation requires an OpenAI, Azure OpenAI or OpenAI Codex Profile.")
             }
             if (source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION && !isOpenAI && !isOpenAiCodex) {
-                return unavailable("GPT Subscription image generation requires an OpenAI or OpenAI Codex Profile.")
+                return unavailable("GPT Subscription image generation requires an OpenAI, Azure OpenAI or OpenAI Codex Profile.")
             }
             if (isOpenAI) {
-                const selectedApiFormat =
-                    apiProfile.openai?.apiFormat ?? openAiEndpointToApiFormat(apiProfile.openai?.apiEndpoint)
-                const apiFormat = resolveApiFormat(selectedApiFormat, apiProfile.modelInfo, ApiFormat.OPENAI_CHAT)
+                const selectedApiFormat = isAzure
+                    ? apiProfile.azureOpenai?.apiFormat
+                    : (apiProfile.openai?.apiFormat ?? openAiEndpointToApiFormat(apiProfile.openai?.apiEndpoint))
+                const fallbackApiFormat =
+                    isAzure && !apiProfile.azureOpenai?.legacyApiVersion ? ApiFormat.OPENAI_RESPONSES : ApiFormat.OPENAI_CHAT
+                const apiFormat = resolveApiFormat(selectedApiFormat, apiProfile.modelInfo, fallbackApiFormat)
                 if (apiFormat !== ApiFormat.OPENAI_RESPONSES) {
                     return unavailable("Responses image generation requires the OpenAI Responses transport.")
                 }
             }
             if (!apiProfile.modelId) return unavailable("Responses image generation requires a configured conversation model.")
-            const imageModelId = apiProfile.imageModelId || this.options.getDefaultImageModelId(apiProfile.provider)
+            const imageModelId = apiProfile.imageModelId || this.options.getDefaultImageModelId(imageProvider)
             if (!imageModelId) return unavailable("The current API Profile has no available image model.")
-            const model = this.options.getImageModel(apiProfile.provider, imageModelId)
+            const model = findImageModel(imageModelId)
             const capabilities = model?.capabilities
             if (!model || (capabilities?.supportsGeneration !== true && capabilities?.supportsEditing !== true)) {
                 return unavailable("The selected image model is unavailable for the current API Profile.")
@@ -104,10 +115,10 @@ export class ImageProfileResolver {
             }
         }
         if (source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API) {
-            if (!isOpenAI) return unavailable("GPT API image generation requires an OpenAI API Profile.")
-            const imageModelId = apiProfile.imageModelId || this.options.getDefaultImageModelId(apiProfile.provider)
-            if (!imageModelId) return unavailable("The current OpenAI Profile has no available image model.")
-            const model = this.options.getImageModel(apiProfile.provider, imageModelId)
+            if (!isOpenAI) return unavailable("GPT API image generation requires an OpenAI or Azure OpenAI Profile.")
+            const imageModelId = apiProfile.imageModelId || this.options.getDefaultImageModelId(imageProvider)
+            if (!imageModelId) return unavailable("The current API Profile has no available image model.")
+            const model = findImageModel(imageModelId)
             const capabilities = model?.capabilities
             if (!model || (capabilities?.supportsGeneration !== true && capabilities?.supportsEditing !== true)) {
                 return unavailable("The selected image model is unavailable for GPT API image generation.")

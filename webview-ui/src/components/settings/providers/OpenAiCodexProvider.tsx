@@ -12,6 +12,7 @@ import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
 import OpenAIServiceTierSelector from "../OpenAIServiceTierSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import { OpenAiCodexOAuthControl } from "./OpenAiCodexOAuthControl"
 import type { ApiProfile } from "./ProviderProfile"
@@ -79,7 +80,7 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
         onUpdate({ openaiCodex: { ...pc, pricing: mergePricing(pc.pricing, updates) } })
     }
     return (
-        <div className="flex flex-col gap-4">
+        <ProviderForm>
             <OpenAiCodexOAuthControl profileId={profile.id} />
             {showModelOptions && (
                 <>
@@ -157,6 +158,6 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

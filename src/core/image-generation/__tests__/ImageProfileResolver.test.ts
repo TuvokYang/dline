@@ -56,6 +56,20 @@ const independentConnection = {
 } as ImageGenerationProfile
 
 describe("ImageProfileResolver", () => {
+    it("keeps a migrated Azure image binding on its own resource", () => {
+        const azure = {
+            ...currentProfile,
+            provider: "azure-openai",
+            baseUrl: "https://fixture.openai.azure.com/openai",
+            openai: undefined,
+            azureOpenai: { apiFormat: ApiFormat.OPENAI_RESPONSES, legacyApiVersion: "2025-04-01-preview" },
+        } as ApiProfile
+        const binding = createResolver([azure], [], azure.id).resolve()
+        expect(binding.profile).toBe(azure)
+        expect(binding).toMatchObject({ adapterId: OPENAI_HOSTED_IMAGE_ADAPTER_ID, model: { id: "gpt-image-2" } })
+        expect(binding.model.pricing).toBeUndefined()
+    })
+
     it("uses the effective Responses transport declared by the gpt-5.6-sol model when raw apiFormat is absent", () => {
         const catalogBackedProfile = {
             ...currentProfile,

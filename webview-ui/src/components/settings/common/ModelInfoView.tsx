@@ -232,12 +232,16 @@ export const ModelInfoView = ({
                     </ProfileField>
                 ) : null}
             </AdvancedSection>
-            <PricingEditor
-                peakOffPeakLabels={peakOffPeakLabels}
-                pricing={modelInfo.pricing}
-                readOnly={true}
-                showCachePrices={modelInfo.capabilities?.supportsPromptCache === true}
-            />
+            <section
+                aria-label={t("settings.ui.pricing")}
+                className="mt-[var(--profile-group-gap,12px)] border-t border-editor-widget-border/60 pt-[var(--profile-field-gap,8px)]">
+                <PricingEditor
+                    peakOffPeakLabels={peakOffPeakLabels}
+                    pricing={modelInfo.pricing}
+                    readOnly={true}
+                    showCachePrices={modelInfo.capabilities?.supportsPromptCache === true}
+                />
+            </section>
         </div>
     )
 }

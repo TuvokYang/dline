@@ -1,4 +1,4 @@
-import { createOpenAIClientForProfile } from "@core/api/providers/openai-client-factory"
+import { createOpenAiCompatibleClient } from "@core/api/providers/openai-compatible-client"
 import { GPT_IMAGE_2_5_MODEL_ID, GPT_IMAGE_2_SUBSCRIPTION_MODEL_ID } from "@shared/image-generation"
 import OpenAI from "openai"
 import type {
@@ -172,7 +172,7 @@ export class OpenAIHostedImageGenerationAdapter implements ImageGenerationAdapte
 
     private getClient(): HostedResponsesClient {
         if (this.injectedClient) return this.injectedClient
-        if (!this.client) this.client = createOpenAIClientForProfile(this.profile)
+        if (!this.client) this.client = createOpenAiCompatibleClient(this.profile)
         return this.client
     }
 

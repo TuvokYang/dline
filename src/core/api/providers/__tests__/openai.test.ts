@@ -317,23 +317,6 @@ describe("OpenAiHandler", () => {
             expect(client.maxRetries).to.equal(0)
         })
 
-        it("disables Azure SDK retries so Dline owns the retry policy", () => {
-            const handler = new OpenAiHandler({
-                profile: ApiProfile.create({
-                    provider: "openai",
-                    apiKey: "test-api-key",
-                    baseUrl: "https://dline-e2e.openai.azure.com/openai",
-                    modelId: "azure-model",
-                    openai: OpenAiProviderConfig.create({ azureApiVersion: "2025-04-01-preview" }),
-                }),
-                mode: "act",
-            })
-
-            const client = (handler as unknown as { ensureClient: () => OpenAI }).ensureClient()
-
-            expect(client.maxRetries).to.equal(0)
-        })
-
         it("uses custom Profile overrides in model metadata and the Chat request", async () => {
             const handler = new OpenAiHandler({
                 profile: ApiProfile.create({

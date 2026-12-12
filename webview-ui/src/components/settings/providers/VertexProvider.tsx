@@ -10,6 +10,7 @@ import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
 import { LockIcon, RemotelyConfiguredInputWrapper } from "../common/RemotelyConfiguredInputWrapper"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
@@ -42,7 +43,7 @@ export const VertexProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
     const persistConfig = (key: string, value: string) => onUpdate({ vertex: { ...pc, [key]: value } })
 
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        <ProviderForm>
             <RemotelyConfiguredInputWrapper hidden={remote?.vertexProjectId === undefined}>
                 <DebouncedTextField
                     disabled={remote?.vertexProjectId !== undefined}
@@ -132,6 +133,6 @@ export const VertexProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

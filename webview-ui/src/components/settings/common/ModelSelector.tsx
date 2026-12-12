@@ -70,7 +70,7 @@ export const ModelSelector = ({ models, selectedModelId, onChange, zIndex, label
     const label = customLabel ?? t("settings.ui.model")
     const inputId = useId()
     return (
-        <ProfileField htmlFor={inputId} label={label}>
+        <ProfileField className="profile-model-picker" htmlFor={inputId} label={label}>
             <div className="flex min-w-0 items-start gap-1.5">
                 <DropdownContainer className="dropdown-container min-w-0 flex-1" zIndex={zIndex}>
                     <LocalizedDropdown

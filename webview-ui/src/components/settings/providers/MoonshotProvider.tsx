@@ -5,6 +5,7 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { DropdownContainer, ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
 
@@ -25,7 +26,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, profile, onUpdate 
     const moonshotVersion = (pc.moonshotVersion as string) || "v1"
 
     return (
-        <div>
+        <ProviderForm>
             <DropdownContainer className="dropdown-container" style={{ position: "inherit" }}>
                 <label htmlFor="moonshot-version">
                     <span style={{ fontWeight: 500, marginTop: 5 }}>{t("settings.ui.apiVersion")}</span>
@@ -60,6 +61,6 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

@@ -1,0 +1,17 @@
+---
+title: Azure OpenAI
+description: Configure an Azure resource endpoint, deployment, and authentication in a Dline Profile.
+---
+
+Choose **Azure OpenAI** in your Dline Profile to use a model deployment in your Azure OpenAI or Microsoft Foundry resource. Keep **OpenAI** selected for OpenAI-compatible gateways.
+
+1. Enter the HTTPS **Azure resource endpoint**, such as `https://my-resource.openai.azure.com`.
+2. Enter the resource API key or enable **Use Microsoft Entra ID**. Entra ID uses your available Azure credentials and requires permission to call the resource.
+3. In **Deployment name**, enter the name of a deployment in that resource. It can differ from the public model ID. Choose **Responses** or **Chat Completions** according to the deployment's supported API.
+4. Leave **Legacy Azure API version** blank to use `/openai/v1/`. Only enter a dated version if your connection uses the legacy API.
+
+Dline does not copy the public OpenAI model list or prices into your Azure Profile. Use **Capability Configuration** to provide model and pricing overrides for your deployment.
+
+On upgrade, existing Azure resource Profiles move from **OpenAI** to **Azure OpenAI** without changing the Profile ID or resource credentials. Non-Azure URLs stay in **OpenAI**; the legacy Azure version and Identity settings are removed from those gateway Profiles. If a gateway needs authentication, use its own API key or configured custom headers.
+
+See [Azure OpenAI v1 API](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle) for supported resource endpoints and authentication.

@@ -11,6 +11,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { DropdownContainer } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModelOptions } from "./useProviderModelOptions"
@@ -73,7 +74,7 @@ export const QwenProvider = ({ showModelOptions, isPopup: _isPopup, profile, onU
         thinking?.supported === true && thinking.mode === "budget" && modelInfo.capabilities?.supportsReasoning !== false
 
     return (
-        <div>
+        <ProviderForm>
             <DropdownContainer className="dropdown-container" style={{ position: "inherit" }}>
                 <label htmlFor="qwen-line-provider">
                     <span style={{ fontWeight: 500, marginTop: 5 }}>{t("settings.ui.qwen.line")}</span>
@@ -143,6 +144,6 @@ export const QwenProvider = ({ showModelOptions, isPopup: _isPopup, profile, onU
                     <ModelInfoView isPopup={_isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

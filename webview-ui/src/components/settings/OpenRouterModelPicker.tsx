@@ -16,6 +16,7 @@ import { highlight } from "@/utils/highlightSearch"
 import { ContextWindowSwitcher } from "./common/ContextWindowSwitcher"
 import { ModelInfoView } from "./common/ModelInfoView"
 import { ModelRefreshButton } from "./common/ModelRefreshButton"
+import { ProviderForm } from "./profile-ui/ProviderForm"
 import { useModelRefresh } from "./providers/useModelRefresh"
 import ThinkingControl from "./ThinkingControl"
 import { filterOpenRouterModelIds } from "./utils/providerUtils"
@@ -208,7 +209,7 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
     const budgetSupported = thinkingSupported && thinking?.mode === "budget"
 
     return (
-        <div style={{ width: "100%", paddingBottom: 2 }}>
+        <ProviderForm className="profile-model-picker">
             <style>
                 {`
 				.model-item-highlight {
@@ -404,7 +405,7 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
                     {t("settings.ui.openrouter.freeHelp")}
                 </p>
             )}
-        </div>
+        </ProviderForm>
     )
 }
 

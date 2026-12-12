@@ -67,7 +67,7 @@ function CardFixture({
     plan,
 }: CardFixtureProps) {
     return (
-        <div className="flex w-[380px] flex-col rounded-xs border border-editor-widget-border p-3">
+        <div className="flex w-full max-w-[380px] flex-col rounded-xs border border-editor-widget-border p-3">
             <span className="mb-2 text-sm font-medium text-foreground">OpenCode</span>
             <OpenCodeProviderCard
                 apiFormat={apiFormat ?? ApiFormat.ANTHROPIC_CHAT}

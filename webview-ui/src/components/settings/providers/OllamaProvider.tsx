@@ -14,6 +14,7 @@ import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelRefreshButton } from "../common/ModelRefreshButton"
 import OllamaModelPicker from "../OllamaModelPicker"
 import { ProfileNotice } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import { useApiConfigurationHandlers } from "../utils/useApiConfigurationHandlers"
 import { getModelCompatibilityNotice } from "./modelCompatibilityNotice"
 import type { ApiProfile } from "./ProviderProfile"
@@ -66,7 +67,7 @@ export const OllamaProvider = ({ showModelOptions, isPopup: _isPopup, profile, o
     )
 
     return (
-        <div className="flex flex-col gap-2">
+        <ProviderForm>
             <BaseUrlField
                 initialValue={profile.baseUrl}
                 onChange={(value) => onUpdate({ baseUrl: value || undefined })}
@@ -139,6 +140,6 @@ export const OllamaProvider = ({ showModelOptions, isPopup: _isPopup, profile, o
                     {compatibilityNotice.message}
                 </ProfileNotice>
             ) : null}
-        </div>
+        </ProviderForm>
     )
 }

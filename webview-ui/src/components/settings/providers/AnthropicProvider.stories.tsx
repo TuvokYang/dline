@@ -48,18 +48,19 @@ function CardFixture({ initialPricing }: { readonly initialPricing?: ModelPricin
     }, [])
 
     return (
-        <div className="flex w-[420px] flex-col rounded-xs border border-editor-widget-border p-3">
+        <div className="flex w-full max-w-[420px] flex-col rounded-xs border border-editor-widget-border p-3">
             <span className="mb-2 text-sm font-medium text-foreground">Anthropic</span>
             <AnthropicProvider onUpdate={onUpdate} profile={profile} showModelOptions />
         </div>
     )
 }
 
-const openModelConfiguration = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+const openPricing = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     const canvas = within(canvasElement)
-    const disclosure = canvas.getByRole("button", { name: /Model Configuration/i })
+    const disclosure = canvas.getByRole("button", { name: "Pricing Configuration" })
     await userEvent.click(disclosure)
     await expect(disclosure).toHaveAttribute("aria-expanded", "true")
+    return within(canvas.getByRole("region", { name: "Pricing Configuration" }))
 }
 
 const meta = {
@@ -76,7 +77,7 @@ type Story = StoryObj<typeof meta>
 export const Flat: Story = {
     args: { initialPricing: CATALOG_PRICING },
     play: async (context) => {
-        await openModelConfiguration(context)
+        await openPricing(context)
         const canvas = within(context.canvasElement)
         await expect(canvas.getByLabelText("Pricing Mode")).toHaveTextContent("Flat rate")
         await expect(canvas.getByLabelText("Input Price ($/1M tokens)")).toHaveValue("3")
@@ -92,8 +93,7 @@ export const Flat: Story = {
 export const ContextWindow: Story = {
     args: { initialPricing: CATALOG_PRICING },
     play: async (context) => {
-        await openModelConfiguration(context)
-        const canvas = within(context.canvasElement)
+        const canvas = await openPricing(context)
         await userEvent.click(canvas.getByLabelText("Pricing Mode"))
         await userEvent.click(
             await within(context.canvasElement.ownerDocument.body).findByRole("option", { name: "By context size" }),
@@ -112,8 +112,7 @@ export const ContextWindow: Story = {
 export const TimeOfDay: Story = {
     args: { initialPricing: CATALOG_PRICING },
     play: async (context) => {
-        await openModelConfiguration(context)
-        const canvas = within(context.canvasElement)
+        const canvas = await openPricing(context)
         await userEvent.click(canvas.getByLabelText("Pricing Mode"))
         await userEvent.click(
             await within(context.canvasElement.ownerDocument.body).findByRole("option", { name: "By time of day" }),
@@ -134,8 +133,9 @@ export const TimeOfDay: Story = {
 export const ShapeDoesNotTouchContextTiers: Story = {
     args: { initialPricing: CATALOG_PRICING },
     play: async (context) => {
-        await openModelConfiguration(context)
         const canvas = within(context.canvasElement)
+        await userEvent.click(canvas.getByRole("button", { name: "Capability Configuration" }))
+        await openPricing(context)
         const contextSize = canvas.getByLabelText("Context Tier Window")
         await expect(contextSize).toHaveValue("200000")
         await userEvent.click(canvas.getByLabelText("Pricing Mode"))
@@ -150,7 +150,7 @@ export const ShapeDoesNotTouchContextTiers: Story = {
 /** A profile that has never stored pricing starts from Anthropic's catalog rate. */
 export const CatalogDefaults: Story = {
     play: async (context) => {
-        await openModelConfiguration(context)
+        await openPricing(context)
         const canvas = within(context.canvasElement)
         await expect(canvas.getByLabelText("Pricing Mode")).toHaveTextContent("Flat rate")
     },

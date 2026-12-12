@@ -5,6 +5,7 @@ import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import { anthropicThinkingDisplayOptions } from "./anthropicThinkingDisplay"
 import { ClaudeCodeOAuthControl } from "./ClaudeCodeOAuthControl"
@@ -54,7 +55,7 @@ export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdat
     const thinkingDisableSupported = thinking?.canDisable !== false
 
     return (
-        <div>
+        <ProviderForm>
             <ClaudeCodeOAuthControl profileId={profile.id} />
 
             {showModelOptions && (
@@ -98,6 +99,6 @@ export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdat
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

@@ -13,6 +13,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ReasoningEffortSelector from "../ReasoningEffortSelector"
 import { resolveDeepSeekThinkingPreference } from "./deepseek-thinking"
 import type { ApiProfile } from "./ProviderProfile"
@@ -114,7 +115,7 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
     }
 
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(value) => onUpdate({ apiKey: value })}
@@ -223,6 +224,6 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} peakOffPeakLabels={true} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

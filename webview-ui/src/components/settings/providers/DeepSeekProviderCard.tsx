@@ -6,6 +6,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { DropdownContainer } from "../common/ModelSelector"
 import { PricingEditor } from "../common/PricingEditor"
 import { ProfileField } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ReasoningEffortSelector from "../ReasoningEffortSelector"
 import { ProviderUsage } from "./ProviderUsage"
 
@@ -89,7 +90,7 @@ export function DeepSeekProviderCard({
     const [thinkingChecked, setThinkingChecked] = useState(enableThinking)
 
     return (
-        <div className="flex w-full min-w-0 flex-col gap-3">
+        <ProviderForm>
             <ApiKeyField
                 initialValue={apiKey}
                 onChange={onApiKeyChange}
@@ -166,7 +167,7 @@ export function DeepSeekProviderCard({
             <ProviderUsage enabled pollIntervalMs={null} profileId={profileId} />
 
             <PricingEditor atMs={atMs} peakOffPeakLabels={true} pricing={pricing} readOnly={true} showCachePrices />
-        </div>
+        </ProviderForm>
     )
 }
 
