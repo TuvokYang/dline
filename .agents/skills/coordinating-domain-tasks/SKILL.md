@@ -70,11 +70,8 @@ Apply these rules to domain communication and lifecycle.
    After it, re-read the current step's records and the actual files, then continue. When the window runs high, shrink the read
    scope per step so compaction interleaves between steps. Do not ask for reports to free context, and do not treat a completed
    checklist as a finished objective. A domain reporting "context is high" owes you its next evidence run, not a release.
-4. **Every participant runs a resident listener, the coordinator included.** Start `bus-daemon.mjs --as <role>` through
-   Dline background mode (`execute_command` with `background: true`, `timeout: 0`) and keep it alive for the whole assignment. `bus wait` is a
-    foreground block for the next relevant message, not a substitute for a listener: without the daemon a peer's message sits
-   unread until the next poll, and `presence` reports that role as not listening. Prove it with `bus presence`; `stopped`, `stale`
-   and `never started` all count as absent. A role leaves the listener down only after its task is dismissed.
+4. **Reuse the resident listener.** Check `bus presence` at startup or recovery. Start a missing listener only when authorized, never a second one to unblock a peer. Keep it running for the assignment.
+   It records deliveries, not decisions. A live listener does not prove that the coordinator has read a private request or that its caller can resume.
 5. **Content travels through the bus and the bus owns the storage.** Every domain owns one single bidirectional channel file
    (`<domain>.jsonl`) holding both coordinator-to-domain and domain-to-coordinator traffic. Send what a role must act on with
    `post`/`assign`/`revise`/`ack`/`ask`/`answer`/`verdict`/`release`/`dismiss`/`progress`, and let `bus render` rewrite the coordination file and archive what it
@@ -100,8 +97,8 @@ $BUS progress --as coordinator --group <group> --body "<a fact every domain must
 $BUS relay --group <group> --channel P03 --seq 33 --note "<why the batch needs this>"
 $BUS groups
 $BUS unwait --as coordinator --to P03 --reason "<what replaces the answer it waits for>"
-$BUS waiting
-$BUS answer --to P01 --item P01-14 --rev 2 --body "<the decision the domain asked for>"
+$BUS waiting --as coordinator --pending
+$BUS answer --to P01 --item P01-14 --rev 2 --reply-to <question-seq> --body "<the decision the domain asked for>"
 $BUS verdict --to P06 --item W-01 --rev 2 --reject a --body "wrong observable"
 $BUS verdict --to P06 --item W-01 --rev 3 --accept --body "port read green r-0031, cut red r-0032"
 $BUS release --to P01 --item P01-14 --body "item accepted"
@@ -179,106 +176,38 @@ Run `bounded-run.mjs` via `execute_command` with `background: false`, `synchrono
 
 Use the requested review cadence. For a 20-minute cadence, compare with the previous receipt and report the substantive delta, open acceptance item and remaining effective work per domain. `bus status --all` answers who owes the next message per item, which is what makes waiting time visible; report time waiting for review, delivery or authorization separately from effective work. After a restart or a context loss, `bus resume --as coordinator` restores open items, the next actor and recent messages, so do not reconstruct state from prose.
 
-## Wait without ending your turn
+## Keep the coordinator able to act
 
-Two mechanisms, two different jobs. Picking the wrong one loses either your turn or your reachability. In Dline, `execute_command` belongs to `LANE_FOREGROUND_TERMINAL` (run sequentially, never batched in parallel) and hands off after 10s unless `synchronous: true` is set, while background daemons hit the default timeout unless `timeout: 0` is passed.
+Never block the coordinator on `bus wait`, a group cursor, or a single peer. A private delivery can already be ready while the group is silent.
+Run bus commands sequentially. At resumption and between meaningful work batches:
 
-| Need | Command | Cost / `execute_command` flags |
-|---|---|---|
-| Receive the next domain message | `$BUS wait --as coordinator --reason "await domain replies"` | Foreground with `background: false`, `synchronous: true`, `timeout: 0`. Each domain has its own cursor. |
-| Stay reachable while reviewing, assigning, or writing final tests | `bus-daemon.mjs --bus <bus> --as coordinator` | Background (`background: true`, `timeout: 0`); appends to a file; the turn stays free. |
+1. Check `$BUS waiting --as coordinator --pending` and read new direct messages for every active domain, including evidence without a wait. Use each channel's own sequence.
+   Check group updates for shared facts. A reminder is not a new request. A wait summary is not the original question.
+2. For an open `question`, send `answer` on its direct channel with the same item, revision and `--reply-to <question-seq>`.
+   For `request-authorization` use `allow-work` or `deny-work`; for `request-review` use `accept-review` or `request-changes` with the original request sequence.
+   Stay within user authorization. Check the committed sequence before retrying. A verdict is separate and takes no `--reply-to`.
+3. If a producer supplied a signature in the group but its consumer is parked on a private channel, send the usable signature directly to that consumer.
+   Match the actual wait criteria. A broadcast or new assignment cannot satisfy a reply pinned to a different request.
+4. Review delivered work, issue supported decisions and dispatch the next independent assignments. If everyone is waiting, identify who can take the next action.
+   When that actor is you, act now. When only the user can decide, ask for that decision after advancing independent work.
+   Do not substitute polling, duplicate checks, busywork or another listener for a decision. For work already in flight, use the existing delivery channel.
 
-```bash
-$BUS wait --as coordinator --reason "await domain replies"
-$BUS deny-work --to P01 --item P01-14 --rev 2 --reply-to <request-seq> --body "The adapter is outside this assignment."
-```
+### Listener and delivery
 
-`--reason` is required and a blank one is refused. A wait is a claim on somebody else's attention: `waiting since 6m`
-tells a peer nothing it can act on, while `needs P03's verdict on P03-18` tells the coordinator exactly what to answer.
-`bus waiting` prints that reason under each blocked role.
-
-Answer `question` with `answer`, `request-authorization` with `allow-work` or `deny-work`, and `request-review` with `accept-review` or `request-changes`. Include the original item, revision, request sequence (`--reply-to`) and an actionable reply body. These decisions apply within the user's existing authorization. Escalate scope changes through the user interaction. Send the decision through a foreground or background command and check the committed sequence number.
-
-Handle ready receipts and unblock assignments first. When no coordination, review, acceptance, or final-test work is ready, use foreground `bus wait` for the next relevant domain message. Resume on delivery, question, or a blocker you can act on. Waiting is the correct action; do not fill it with speculative review or duplicate checks. Start the listener once to stay reachable during both work and waits:
+`$BUS presence` checks liveness, not blocked work. Exit 0 requires fresh running listeners; exit 4 means at least one is stopped, stale, dead or absent. A status file alone does not prove a live process. Only if needed and authorized, start one listener via `execute_command` (`background: true`, `timeout: 0`), never a detached shell:
 
 ```bash
-DAEMON=".agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs"
-# Submit ONCE through execute_command with background: true AND timeout: 0. Never spawn it yourself
-# (no Start-Process / Start-Job / nohup / &): Dline background mode owns the process,
-# so it survives command handoff (timeout: 0 avoids default timeout termination) and stops via
-# stream/<role>.stop or kill_command(function_id).
-node $DAEMON --bus <bus> --as coordinator --interval 1000
-
-# Prove a listener exists rather than trusting a claim. Exit 0 means every role asked for
-# is `running` and recently updated; exit 4 means at least one is stopped, stale, or absent.
-node .agents/skills/coordinating-domain-tasks/scripts/bus.mjs --bus <bus> presence [--as <role>]
-
-$BUS current --as coordinator  # prints the current message file in full: kind, channel, from->to, item, body
-$BUS inbox --as coordinator    # same view; kept as the older name for reading your mail
+node .agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs --bus <bus> --as coordinator --interval 1000
 ```
 
-A domain that reports "I am on the bus" without a `presence` pass has only written prose: the status file
-is the fact, and `stopped` / `stale` / `dead` / `never started` all mean no listener is running. `stale` is a
-live pid that has not updated recently; `dead` is a status file whose pid no longer exists. Treat `dead` as
-absent even when the file's `state` still says `running`: the file outlives the process, so only asking the
-operating system can tell the two apart.
+Stop via `stream/<role>.stop` or `kill_command(function_id)`. The coordinator receives all channels; domains receive their own and groups. Cursors are per channel. `$BUS current --as coordinator` reads the stream without acknowledging it; `--all` includes archived messages. The daemon's `--once` drains and exits; do not duplicate a resident listener. Ten-minute reminders do not resume parked TURN-END interactions.
 
-### Point-to-point is targeted; a batch state goes to the group
-
-A message on a channel is addressed. A finding reported to you is not automatically a finding for five other domains, so
-sending it to them individually would be noise. A *state* change is different: when a peer finishes, the item it owed closes,
-or a contract moves, every domain waiting on that fact needs it, and it otherwise travels only on the peer's own channel,
-where nobody else listens.
-
-Do not solve that with a board everyone polls, and do not hand-write a summary into five files. Forward the original:
+Send private findings directly. Relay shared decisions with their original evidence. Only the coordinator can cancel another role's wait; cancellation (exit 6) never replaces a typed reply.
 
 ```bash
-$BUS relay --group ws106 --channel P03 --seq 33 --note "P03-18 closed; P06 can stop waiting"
+$BUS relay --group ws106 --channel P03 --seq 33 --note "P03-18 closed; P06 can proceed"
+$BUS unwait --as coordinator --to P03 --reason "Dependency withdrawn"
 ```
-
-`relay` copies the original message whole, keeps its `channel#seq` as `refs`, and posts it to the group channel every listener
-already watches, so the peer's own words survive and any later reader can go back to the source. Decision authority stays
-with you: you decide what the batch needs to know, and the group channel is the delivery route.
-
-`presence` answers whether a listener is alive; it does not answer whether that listener is blocked on you. For that:
-
-```bash
-$BUS waiting   # role, how long it has been blocked, what it waits for
-```
-
-A domain entering `wait` posts its reason to its channel. Read outstanding waits with `$BUS waiting --pending`, including after a restart. The resident listener records a reminder for the waiting domain every ten minutes. `current` brings the body into an active model turn. A parked TURN-END interaction requires host or user resumption.
-
-Only the coordinator may end another role's wait:
-
-```bash
-$BUS unwait --as coordinator --to P03 --reason "I am answering P03-18 myself; stop blocking"
-$BUS unwait --as P05 --reason "my own wait no longer applies"   # a domain may end only its own
-```
-
-`unwait` records a cancellation with its reason. The domain receives exit 6 and can act on the new direction. The original engineering decision still needs the appropriate typed reply.
-Polling a channel until your own timeout is the wrong substitute: it cannot distinguish "still thinking" from "blocked on a reply",
-and it is how a blocked domain went unnoticed while the coordinator waited on a silent channel.
-
-The coordinator form watches every channel and tags each message with its `channel`; a domain form watches its own channel plus every
-group channel. The daemon appends not-yet-emitted messages in `seq` order to `stream/<role>.md`, whole and with line breaks intact;
-that current-message file keeps the newest messages and moves the oldest ones, still whole, into `stream/<role>.history.jsonl`. It
-resumes from `stream/<role>.cursor` so a restart does not replay, and watches `stream/<role>.stop` (or `kill_command(function_id)`) as its stop signal.
-
-The cursor is **per channel**, and that distinction is not cosmetic. Each channel numbers its own messages from 1, so one shared
-counter is wrong as soon as a role watches two channels: a domain already at `P03#32` would compare a `group#3` broadcast against
-32 and skip it forever, which is exactly how a completion notice silently never arrived. A channel first seen while the daemon
-starts is read from its head, because that history was delivered before the listener existed; a channel created later starts at 0,
-because its first messages are new. Both cases are recorded in the same file, so a restart neither replays nor swallows. Every
-directive and reply still travels out through `$BUS`, so a domain never "hears" a decision the bus cannot show.
-
-**The CLI is how anyone reads the bus; `stream/<role>.md` is the readable copy and `stream/<role>.history.jsonl` the archive underneath.**
-`bus wait`, `bus current` and `bus status` print the message itself, so a participant never has to decode a file before it can act, and
-`bus/<channel>.jsonl` stays the append-only channel record behind all of it. Point readers at the command, not the file: one that needs a
-parsing step before it learns what it was told will eventually skip the step, and a domain that silently stops decoding looks exactly like a
-domain with nothing to do. Reading acknowledges nothing and nothing is deleted — messages leave the current file only by moving into the
-archive, and `--all` replays that archive after the current messages.
-
-`--once` drains what is already there and exits, which is the right call when you only need to catch up after a restart.
 
 ## Resolve drift at the source
 
@@ -295,4 +224,4 @@ archive, and `--all` replays that archive after the current messages.
 
 Separate an observation from a decision and an assignment. Mark a finding that needs verification as such.
 
-Accept each domain against its agreed scope as soon as the evidence suffices for that stage. After the required deliveries are ready, the coordinator writes and verifies the agreed final tests. Product defects discovered there return to the owning domain. With no ready work, wait for the next domain message.
+Accept each domain against its agreed scope as soon as the evidence suffices for that stage. After the required deliveries are ready, the coordinator writes and verifies the agreed final tests. Product defects discovered there return to the owning domain.

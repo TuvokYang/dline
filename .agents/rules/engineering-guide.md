@@ -124,7 +124,7 @@ A spec should express the real behavior and fix the owning cause. Avoid invented
 
 Load `use-vitest` for execution/snapshot methods and `use-e2e` for host integration and diagnostics.
 
-E2E evidence must match the changed boundary. Full Functional runs only in production validation or on explicit request. Dev and pressure/soak are not routine CI/release gates. Follow `repository-and-release` for per-publisher VSIX evidence, `use-e2e` for fixture and run examples, and `e2e-validation` for the validation procedure. Diagnose the first failed boundary before changing timeouts or broadening the run.
+E2E evidence must match the changed boundary. Full Functional runs only for production validation or explicit investigation. Dev and pressure/soak are not routine CI/release gates. Follow `repository-and-release` for per-publisher VSIX evidence, `use-e2e` for tiers, build modes, the dist lock, isolation and diagnostics, and `e2e-validation` for the validation procedure. Preserve active locks and artifacts, and diagnose the first failed boundary before changing timeouts or broadening the run.
 
 ## Type checking and emission
 

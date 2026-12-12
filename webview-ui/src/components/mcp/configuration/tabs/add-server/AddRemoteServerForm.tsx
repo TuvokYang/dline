@@ -1,6 +1,7 @@
 import { EmptyRequest } from "@shared/proto/dline/common"
 import { AddRemoteMcpServerRequest, McpServers } from "@shared/proto/dline/mcp"
 import { convertProtoMcpServersToMcpServers } from "@shared/proto-conversions/mcp/mcp-server-conversion"
+import type { TextField } from "@vscode/webview-ui-toolkit"
 import { VSCodeButton, VSCodeLink, VSCodeRadio, VSCodeRadioGroup, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import { useState } from "react"
 import { LINKS } from "@/constants"
@@ -86,8 +87,8 @@ const AddRemoteServerForm = ({ onServerAdded }: { onServerAdded: () => void }) =
                         aria-label={t("capabilities.mcp.serverName")}
                         className="w-full"
                         disabled={isSubmitting}
-                        onChange={(e) => {
-                            setServerName((e.target as HTMLInputElement).value)
+                        onInput={(e) => {
+                            setServerName((e.currentTarget as TextField).value)
                             setError(null)
                         }}
                         placeholder={t("capabilities.mcp.serverNamePlaceholder")}
@@ -101,8 +102,8 @@ const AddRemoteServerForm = ({ onServerAdded }: { onServerAdded: () => void }) =
                         aria-label={t("capabilities.mcp.serverUrl")}
                         className="w-full mr-4"
                         disabled={isSubmitting}
-                        onChange={(e) => {
-                            setServerUrl((e.target as HTMLInputElement).value)
+                        onInput={(e) => {
+                            setServerUrl((e.currentTarget as TextField).value)
                             setError(null)
                         }}
                         placeholder="https://example.com/mcp-server"
