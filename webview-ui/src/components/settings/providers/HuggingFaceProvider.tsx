@@ -14,7 +14,7 @@ interface HuggingFaceProviderProps {
 }
 
 export const HuggingFaceProvider = ({ showModelOptions, isPopup, profile, onUpdate }: HuggingFaceProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("huggingface")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("huggingface")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -35,6 +35,7 @@ export const HuggingFaceProvider = ({ showModelOptions, isPopup, profile, onUpda
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

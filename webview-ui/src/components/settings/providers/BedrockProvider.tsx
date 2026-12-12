@@ -11,6 +11,7 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelInfoView } from "../common/ModelInfoView"
+import { ModelRefreshButton } from "../common/ModelRefreshButton"
 import { DropdownContainer } from "../common/ModelSelector"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
@@ -46,7 +47,7 @@ export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate }
     const awsBedrockUsePromptCache = Boolean(pc.awsBedrockUsePromptCache)
     const awsBedrockCustomSelected = Boolean(pc.awsBedrockCustomSelected)
     const awsBedrockCustomModelBaseId = pc.awsBedrockCustomModelBaseId
-    const { models: bedrockModels, defaultModelId: bedrockDefaultModelId } = useProviderModels("bedrock")
+    const { models: bedrockModels, defaultModelId: bedrockDefaultModelId, catalogRefresh } = useProviderModels("bedrock")
     const modelInfoAny = resolveProfileModelInfo(profile, { models: bedrockModels, defaultModelId: bedrockDefaultModelId })
     const modelId = modelInfoAny.id
     const selectedModelLabel = awsBedrockCustomSelected
@@ -411,33 +412,38 @@ export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                     <label htmlFor="bedrock-model-dropdown">
                         <span className="font-medium">{t("settings.ui.model")}</span>
                     </label>
-                    <DropdownContainer className="dropdown-container" zIndex={DROPDOWN_Z_INDEX - 2}>
-                        <LocalizedDropdown
-                            className="w-full"
-                            id="bedrock-model-dropdown"
-                            onChange={(e: any) => {
-                                const isCustom = e.target.value === "custom"
-                                onUpdate({
-                                    modelId: isCustom ? "" : e.target.value,
-                                    modelInfo: isCustom ? undefined : (bedrockModels[e.target.value] as any),
-                                    bedrock: {
-                                        ...pc,
-                                        awsBedrockCustomSelected: isCustom,
-                                        awsBedrockCustomModelBaseId: isCustom ? bedrockDefaultModelId : "",
-                                    },
-                                })
-                            }}
-                            selectedLabel={selectedModelLabel}
-                            value={awsBedrockCustomSelected ? "custom" : modelId}>
-                            <LocalizedOption label={t("settings.ui.selectModel")} value="" />
-                            {Object.keys(bedrockModels).map((mid) => (
-                                <VSCodeOption className="whitespace-normal wrap-break-word max-w-full" key={mid} value={mid}>
-                                    {mid}
-                                </VSCodeOption>
-                            ))}
-                            <LocalizedOption label={t("settings.ui.customBadge")} value="custom" />
-                        </LocalizedDropdown>
-                    </DropdownContainer>
+                    <div className="flex min-w-0 items-start gap-1.5">
+                        <DropdownContainer className="dropdown-container min-w-0 flex-1" zIndex={DROPDOWN_Z_INDEX - 2}>
+                            <LocalizedDropdown
+                                className="w-full"
+                                id="bedrock-model-dropdown"
+                                onChange={(e: any) => {
+                                    const isCustom = e.target.value === "custom"
+                                    onUpdate({
+                                        modelId: isCustom ? "" : e.target.value,
+                                        modelInfo: isCustom ? undefined : (bedrockModels[e.target.value] as any),
+                                        bedrock: {
+                                            ...pc,
+                                            awsBedrockCustomSelected: isCustom,
+                                            awsBedrockCustomModelBaseId: isCustom ? bedrockDefaultModelId : "",
+                                        },
+                                    })
+                                }}
+                                onFocus={catalogRefresh.onOpen}
+                                onPointerDown={catalogRefresh.onOpen}
+                                selectedLabel={selectedModelLabel}
+                                value={awsBedrockCustomSelected ? "custom" : modelId}>
+                                <LocalizedOption label={t("settings.ui.selectModel")} value="" />
+                                {Object.keys(bedrockModels).map((mid) => (
+                                    <VSCodeOption className="whitespace-normal wrap-break-word max-w-full" key={mid} value={mid}>
+                                        {mid}
+                                    </VSCodeOption>
+                                ))}
+                                <LocalizedOption label={t("settings.ui.customBadge")} value="custom" />
+                            </LocalizedDropdown>
+                        </DropdownContainer>
+                        <ModelRefreshButton onRefresh={catalogRefresh.onRefresh} refreshing={catalogRefresh.refreshing} />
+                    </div>
 
                     {awsBedrockCustomSelected && (
                         <div>
@@ -453,29 +459,34 @@ export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                             <label htmlFor="bedrock-base-model-dropdown">
                                 <span className="font-medium">{t("settings.ui.aws.baseModel")}</span>
                             </label>
-                            <DropdownContainer className="dropdown-container" zIndex={DROPDOWN_Z_INDEX - 3}>
-                                <LocalizedDropdown
-                                    className="w-full"
-                                    id="bedrock-base-model-dropdown"
-                                    onChange={(e: any) =>
-                                        onUpdate({
-                                            modelInfo: undefined,
-                                            bedrock: { ...pc, awsBedrockCustomModelBaseId: e.target.value },
-                                        })
-                                    }
-                                    selectedLabel={selectedBaseModelLabel}
-                                    value={awsBedrockCustomModelBaseId || bedrockDefaultModelId}>
-                                    <LocalizedOption label={t("settings.ui.selectModel")} value="" />
-                                    {Object.keys(bedrockModels).map((mid) => (
-                                        <VSCodeOption
-                                            className="whitespace-normal wrap-break-word max-w-full"
-                                            key={mid}
-                                            value={mid}>
-                                            {mid}
-                                        </VSCodeOption>
-                                    ))}
-                                </LocalizedDropdown>
-                            </DropdownContainer>
+                            <div className="flex min-w-0 items-start gap-1.5">
+                                <DropdownContainer className="dropdown-container min-w-0 flex-1" zIndex={DROPDOWN_Z_INDEX - 3}>
+                                    <LocalizedDropdown
+                                        className="w-full"
+                                        id="bedrock-base-model-dropdown"
+                                        onChange={(e: any) =>
+                                            onUpdate({
+                                                modelInfo: undefined,
+                                                bedrock: { ...pc, awsBedrockCustomModelBaseId: e.target.value },
+                                            })
+                                        }
+                                        onFocus={catalogRefresh.onOpen}
+                                        onPointerDown={catalogRefresh.onOpen}
+                                        selectedLabel={selectedBaseModelLabel}
+                                        value={awsBedrockCustomModelBaseId || bedrockDefaultModelId}>
+                                        <LocalizedOption label={t("settings.ui.selectModel")} value="" />
+                                        {Object.keys(bedrockModels).map((mid) => (
+                                            <VSCodeOption
+                                                className="whitespace-normal wrap-break-word max-w-full"
+                                                key={mid}
+                                                value={mid}>
+                                                {mid}
+                                            </VSCodeOption>
+                                        ))}
+                                    </LocalizedDropdown>
+                                </DropdownContainer>
+                                <ModelRefreshButton onRefresh={catalogRefresh.onRefresh} refreshing={catalogRefresh.refreshing} />
+                            </div>
                         </div>
                     )}
 

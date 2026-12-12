@@ -26,7 +26,11 @@ interface ClaudeCodeProviderProps {
  */
 export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ClaudeCodeProviderProps) => {
     const { t } = useUiTranslation()
-    const { models: claudeCodeModels, defaultModelId: claudeCodeDefaultModelId } = useProviderModels("claude-code")
+    const {
+        models: claudeCodeModels,
+        defaultModelId: claudeCodeDefaultModelId,
+        catalogRefresh,
+    } = useProviderModels("claude-code")
 
     const pc = profile.claudeCode ?? ClaudeCodeProviderConfig.create()
     const modelId = resolveProfileModelId(profile, { defaultModelId: claudeCodeDefaultModelId })
@@ -61,6 +65,7 @@ export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdat
                             const v = (e.target as HTMLSelectElement).value
                             onUpdate({ modelId: v, modelInfo: claudeCodeModels[v] })
                         }}
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     {/* Driven by catalog metadata rather than a model ID list, which

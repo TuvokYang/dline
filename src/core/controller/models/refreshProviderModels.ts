@@ -62,7 +62,7 @@ export async function refreshProviderModels(controller: Controller, request: Pro
             // A listing carrier persists what it discovers so the catalog the
             // settings page actually reads can answer with the vendor's limits
             // and capabilities. Other providers keep the preview-only behaviour.
-            { persist, throwOnError: codex },
+            { persist, throwOnError: codex, forceRefresh: request.forceRefresh },
         )
         // A persisted catalog is what the settings page reads its limits and
         // capabilities from, so the write has to reach the Webview. The writer

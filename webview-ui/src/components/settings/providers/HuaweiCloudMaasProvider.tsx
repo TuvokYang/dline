@@ -14,7 +14,7 @@ interface HuaweiCloudMaasProviderProps {
 }
 
 export const HuaweiCloudMaasProvider = ({ showModelOptions, isPopup, profile, onUpdate }: HuaweiCloudMaasProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("huawei-cloud-maas")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("huawei-cloud-maas")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -35,6 +35,7 @@ export const HuaweiCloudMaasProvider = ({ showModelOptions, isPopup, profile, on
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

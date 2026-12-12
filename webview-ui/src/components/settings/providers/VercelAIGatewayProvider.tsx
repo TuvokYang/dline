@@ -1,5 +1,6 @@
 import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { useExtensionState } from "@/context/ExtensionStateContext"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -15,7 +16,10 @@ interface VercelAIGatewayProviderProps {
 }
 
 export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, onUpdate }: VercelAIGatewayProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("vercel-ai-gateway")
+    const { refreshVercelAiGatewayModels } = useExtensionState()
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("vercel-ai-gateway", {
+        refresh: refreshVercelAiGatewayModels,
+    })
     const pc = profile.vercelAiGateway ?? BaseProviderConfig.create()
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -41,6 +45,7 @@ export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, on
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     {(effortSupported || budgetSupported) && (

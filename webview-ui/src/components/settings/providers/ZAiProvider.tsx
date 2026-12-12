@@ -32,7 +32,7 @@ export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ZA
         defaultModelId: zaiDefaultModelId,
         options: zaiModelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: resolveProfileCatalogKey(profile),
         profileId: profile.id,
@@ -100,9 +100,9 @@ export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ZA
                             const nextModel = zaiModels[newModelId]
                             onUpdate({ modelId: newModelId, ...(nextModel ? { modelInfo: nextModel } : {}) })
                         }}
-                        onOpen={refreshRemoteModels}
                         optionOrigins={optionOrigins}
                         placeholder={t("settings.ui.searchCustomModel")}
+                        refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

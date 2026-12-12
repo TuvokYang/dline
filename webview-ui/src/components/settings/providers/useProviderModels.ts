@@ -1,8 +1,16 @@
 import { EmptyRequest } from "@shared/proto/dline/common"
-import type { AvailableModelsResponse, ImageModelInfo, ModelInfo, ProviderModelGroup } from "@shared/proto/dline/models"
+import {
+    type AvailableModelsResponse,
+    type ImageModelInfo,
+    ModelCatalogRequest,
+    type ModelInfo,
+    type ProviderModelGroup,
+} from "@shared/proto/dline/models"
 import { useContext, useEffect, useState } from "react"
 import { ExtensionStateContext } from "@/context/ExtensionStateContext"
 import { ModelsServiceClient } from "@/services/grpc-client"
+import type { ModelRefresh } from "../common/ModelRefreshButton"
+import { useModelRefresh } from "./useModelRefresh"
 
 export interface ProviderModelsResult {
     models: Record<string, ModelInfo>
@@ -12,6 +20,11 @@ export interface ProviderModelsResult {
     defaultImageModelId: string
     loading: boolean
     error?: Error
+}
+
+interface CatalogRefreshSource {
+    key?: string
+    refresh?: (forceRefresh: boolean) => Promise<unknown>
 }
 
 let sharedCatalog: ProviderModelGroup[] = []
@@ -25,10 +38,10 @@ function notifyCatalogListeners(): void {
     for (const listener of catalogListeners) listener()
 }
 
-function loadModelCatalog(providersVersion: number): Promise<void> {
-    if (sharedCatalogLoaded && sharedCatalogVersion === providersVersion) return Promise.resolve()
+function loadModelCatalog(providersVersion: number, force = false): Promise<void> {
+    if (!force && sharedCatalogLoaded && sharedCatalogVersion === providersVersion) return Promise.resolve()
     if (sharedCatalogPromise) {
-        return sharedCatalogPromise.then(() => loadModelCatalog(providersVersion))
+        return sharedCatalogPromise.then(() => loadModelCatalog(providersVersion, force))
     }
 
     const request = ModelsServiceClient.getAvailableModels({} as EmptyRequest)
@@ -62,10 +75,25 @@ export function getCachedProviderDefaultImageModelId(providerId: string): string
 }
 
 /** All consumers share one registry catalog RPC instead of loading all models per card/editor. */
-export function useProviderModels(providerId: string): ProviderModelsResult {
+export function useProviderModels(
+    providerId: string,
+    source?: CatalogRefreshSource,
+): ProviderModelsResult & { catalogRefresh: ModelRefresh } {
     const [, forceRender] = useState(0)
     const extensionState = useContext(ExtensionStateContext)
     const providersVersion = extensionState?.providersVersion ?? 0
+    const { modelRefresh: catalogRefresh } = useModelRefresh({
+        key: source?.key ?? providerId,
+        load: async (forceRefresh) => {
+            if (source?.refresh) {
+                await source.refresh(forceRefresh)
+            } else {
+                await ModelsServiceClient.refreshModelCatalog(ModelCatalogRequest.create({ providerId, forceRefresh }))
+            }
+            await loadModelCatalog(providersVersion, true)
+            if (sharedCatalogError) throw sharedCatalogError
+        },
+    })
 
     useEffect(() => {
         const listener = () => forceRender((value) => value + 1)
@@ -95,6 +123,7 @@ export function useProviderModels(providerId: string): ProviderModelsResult {
         imageModels,
         defaultImageModelId,
         loading: !sharedCatalogLoaded && !sharedCatalogError,
+        catalogRefresh,
         error: sharedCatalogError,
     }
 }

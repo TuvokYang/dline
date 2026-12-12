@@ -221,11 +221,11 @@ export interface ExtensionStateContextType extends ExtensionState {
     setFirstItemIndex: React.Dispatch<React.SetStateAction<number>>
 
     // Refresh functions
-    refreshClineModels: () => void
-    refreshOpenRouterModels: () => void
-    refreshVercelAiGatewayModels: () => void
+    refreshClineModels: (forceRefresh?: boolean) => Promise<void>
+    refreshOpenRouterModels: (forceRefresh?: boolean) => Promise<void>
+    refreshVercelAiGatewayModels: (forceRefresh?: boolean) => Promise<void>
     refreshHicapModels: () => void
-    refreshLiteLlmModels: () => Promise<void>
+    refreshLiteLlmModels: (forceRefresh?: boolean) => Promise<void>
     setUserInfo: (userInfo?: UserInfo) => void
 
     // Navigation state setters
@@ -1480,8 +1480,8 @@ export const ExtensionStateContextProvider: React.FC<{
         prevHistoryTaskViewKeyRef.current = currentTaskViewKey
     }, [state.taskViewState, showHistory, navigateToChat])
 
-    const refreshOpenRouterModels = useCallback(() => {
-        ModelsServiceClient.refreshOpenRouterModelsRpc(EmptyRequest.create({}))
+    const refreshOpenRouterModels = useCallback((forceRefresh = false) => {
+        return ModelsServiceClient.refreshOpenRouterModelsRpc({ forceRefresh })
             .then((response: OpenRouterCompatibleModelInfo) => {
                 const models = fromProtobufModels(response.models)
                 setOpenRouterModels({
@@ -1500,8 +1500,8 @@ export const ExtensionStateContextProvider: React.FC<{
             .catch((error: Error) => console.error("Failed to refresh Hicap models:", error))
     }, [])
 
-    const refreshLiteLlmModels = useCallback(() => {
-        return ModelsServiceClient.refreshLiteLlmModelsRpc(EmptyRequest.create({}))
+    const refreshLiteLlmModels = useCallback((forceRefresh = false) => {
+        return ModelsServiceClient.refreshLiteLlmModelsRpc({ forceRefresh })
             .then((response: OpenRouterCompatibleModelInfo) => {
                 const models = fromProtobufModels(response.models)
                 setLiteLlmModels(models)
@@ -1509,8 +1509,8 @@ export const ExtensionStateContextProvider: React.FC<{
             .catch((error: Error) => console.error("Failed to refresh LiteLLM models:", error))
     }, [])
 
-    const refreshVercelAiGatewayModels = useCallback(() => {
-        ModelsServiceClient.refreshVercelAiGatewayModelsRpc(EmptyRequest.create({}))
+    const refreshVercelAiGatewayModels = useCallback((forceRefresh = false) => {
+        return ModelsServiceClient.refreshVercelAiGatewayModelsRpc({ forceRefresh })
             .then((response: OpenRouterCompatibleModelInfo) => {
                 const models = fromProtobufModels(response.models)
                 setVercelAiGatewayModels(models)
@@ -1551,8 +1551,8 @@ export const ExtensionStateContextProvider: React.FC<{
     ])
 
     // Refresh Cline models function
-    const refreshClineModels = useCallback(() => {
-        ModelsServiceClient.refreshClineModelsRpc(EmptyRequest.create({}))
+    const refreshClineModels = useCallback((forceRefresh = false) => {
+        return ModelsServiceClient.refreshClineModelsRpc({ forceRefresh })
             .then((response: OpenRouterCompatibleModelInfo) => {
                 const models = fromProtobufModels(response.models)
                 setClineModels((prev) => (Object.keys(models).length > 0 ? models : (prev ?? null)))

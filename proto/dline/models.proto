@@ -14,17 +14,19 @@ option java_package = "bot.dline.proto";
 service ModelsService {
   // Returns available models grouped by provider
   rpc getAvailableModels(EmptyRequest) returns (AvailableModelsResponse);
+  // Refreshes the registry catalog used by a provider's picker.
+  rpc refreshModelCatalog(ModelCatalogRequest) returns (Empty);
 
   // Fetches available models from Ollama
-  rpc getOllamaModels(StringRequest) returns (StringArray);
+  rpc getOllamaModels(ModelEndpointRequest) returns (StringArray);
   // Fetches available models from LM Studio
-  rpc getLmStudioModels(StringRequest) returns (StringArray);
+  rpc getLmStudioModels(ModelEndpointRequest) returns (StringArray);
   // Fetches available models from VS Code LM API
   rpc getVsCodeLmModels(EmptyRequest) returns (VsCodeLmModelsArray);
   // Refreshes and returns OpenRouter models
-  rpc refreshOpenRouterModelsRpc(EmptyRequest) returns (OpenRouterCompatibleModelInfo);
+  rpc refreshOpenRouterModelsRpc(ModelListRefreshRequest) returns (OpenRouterCompatibleModelInfo);
   // Refreshes and returns Cline provider models
-  rpc refreshClineModelsRpc(EmptyRequest) returns (OpenRouterCompatibleModelInfo);
+  rpc refreshClineModelsRpc(ModelListRefreshRequest) returns (OpenRouterCompatibleModelInfo);
   // Refreshes and returns Hugging Face models
   rpc refreshHuggingFaceModels(EmptyRequest) returns (OpenRouterCompatibleModelInfo);
   // Refreshes and returns OpenAI models
@@ -36,7 +38,7 @@ service ModelsService {
   // Refreshes and returns Hicap models
   rpc refreshHicapModels(EmptyRequest) returns (OpenRouterCompatibleModelInfo);
   // Refreshes and returns LiteLLM models
-  rpc refreshLiteLlmModelsRpc(EmptyRequest) returns (OpenRouterCompatibleModelInfo);
+  rpc refreshLiteLlmModelsRpc(ModelListRefreshRequest) returns (OpenRouterCompatibleModelInfo);
   // Subscribe to OpenRouter models updates
   rpc subscribeToOpenRouterModels(EmptyRequest) returns (stream OpenRouterCompatibleModelInfo);
   // Subscribe to LiteLLM models updates
@@ -56,7 +58,22 @@ service ModelsService {
   // Fetches available models from AIhubmix
   rpc getAihubmixModels(EmptyRequest) returns (OpenRouterCompatibleModelInfo);
   // Refreshes and returns Vercel AI Gateway models
-  rpc refreshVercelAiGatewayModelsRpc(EmptyRequest) returns (OpenRouterCompatibleModelInfo);
+  rpc refreshVercelAiGatewayModelsRpc(ModelListRefreshRequest) returns (OpenRouterCompatibleModelInfo);
+}
+
+message ModelCatalogRequest {
+  string provider_id = 1;
+  bool force_refresh = 2;
+}
+
+message ModelListRefreshRequest {
+  bool force_refresh = 1;
+}
+
+message ModelEndpointRequest {
+  // Retains the field number used by StringRequest for existing callers.
+  string value = 2;
+  bool force_refresh = 3;
 }
 
 // List of VS Code LM models
@@ -198,6 +215,8 @@ message ProviderModelsRequest {
   string api_key = 4;
   // Identifies which profile's stored secret to read; the form never holds it.
   string profile_id = 5;
+  // Bypass a completed cached listing for an explicit refresh.
+  bool force_refresh = 6;
 }
 
 // Request for fetching SAP AI Core models

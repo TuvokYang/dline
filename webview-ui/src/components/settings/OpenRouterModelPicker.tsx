@@ -8,7 +8,6 @@ import { VSCodeLink, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import Fuse from "fuse.js"
 import type React from "react"
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
-import { useMount } from "react-use"
 import styled from "styled-components"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -16,6 +15,8 @@ import { StateServiceClient } from "@/services/grpc-client"
 import { highlight } from "@/utils/highlightSearch"
 import { ContextWindowSwitcher } from "./common/ContextWindowSwitcher"
 import { ModelInfoView } from "./common/ModelInfoView"
+import { ModelRefreshButton } from "./common/ModelRefreshButton"
+import { useModelRefresh } from "./providers/useModelRefresh"
 import ThinkingControl from "./ThinkingControl"
 import { filterOpenRouterModelIds } from "./utils/providerUtils"
 
@@ -53,7 +54,11 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
     const { favoritedModelIds } = state
     const isCline = profile.provider === "cline"
     const pickerModels = isCline ? (state.clineModels ?? {}) : state.openRouterModels
-    const refreshModels = isCline ? state.refreshClineModels : state.refreshOpenRouterModels
+    const { modelRefresh } = useModelRefresh({
+        key: profile.provider,
+        load: isCline ? state.refreshClineModels : state.refreshOpenRouterModels,
+        ttlMs: 0,
+    })
     const selectedModelId = profile.modelId || profile.modelInfo?.id || openRouterDefaultModelId
     const clineConfig = profile.clineProvider ?? ClineProviderConfig.create()
     const openrouterConfig = profile.openrouter ?? OpenRouterProviderConfig.create()
@@ -81,9 +86,10 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
         onUpdate({ modelId: newModelId, modelInfo: pickerModels[newModelId] })
     }
 
-    useMount(() => {
-        refreshModels()
-    })
+    const openPicker = () => {
+        setIsDropdownVisible(true)
+        modelRefresh.onOpen()
+    }
 
     // Sync external changes when the modelId changes
     useEffect(() => {
@@ -216,80 +222,91 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
                     <span style={{ fontWeight: 500 }}>{t("settings.ui.model")}</span>
                 </label>
 
-                <DropdownWrapper ref={dropdownRef}>
-                    <VSCodeTextField
-                        aria-label={t("settings.ui.model")}
-                        id="model-search"
-                        onBlur={() => {
-                            if (searchTerm !== selectedModelId) {
-                                handleModelChange(searchTerm)
-                            }
-                        }}
-                        onFocus={() => setIsDropdownVisible(true)}
-                        onInput={(e) => {
-                            setSearchTerm((e.target as HTMLInputElement)?.value.toLowerCase() || "")
-                            setIsDropdownVisible(true)
-                        }}
-                        onKeyDown={handleKeyDown}
-                        placeholder={t("settings.ui.searchSelectModel")}
-                        role="combobox"
-                        style={{
-                            width: "100%",
-                            zIndex: OPENROUTER_MODEL_PICKER_Z_INDEX,
-                            position: "relative",
-                        }}
-                        value={searchTerm}>
-                        {searchTerm && (
-                            <div
-                                aria-label={t("settings.ui.clearSearch")}
-                                className="input-icon-button codicon codicon-close"
-                                onClick={() => {
-                                    setSearchTerm("")
-                                    setIsDropdownVisible(true)
-                                }}
-                                slot="end"
-                                style={{
-                                    display: "flex",
-                                    justifyContent: "center",
-                                    alignItems: "center",
-                                    height: "100%",
-                                }}
-                            />
+                <div className="flex min-w-0 items-start gap-1.5">
+                    <DropdownWrapper ref={dropdownRef}>
+                        <VSCodeTextField
+                            aria-label={t("settings.ui.model")}
+                            id="model-search"
+                            onBlur={() => {
+                                if (searchTerm !== selectedModelId) {
+                                    handleModelChange(searchTerm)
+                                }
+                            }}
+                            onClick={openPicker}
+                            onFocus={openPicker}
+                            onInput={(e) => {
+                                setSearchTerm((e.target as HTMLInputElement)?.value.toLowerCase() || "")
+                                setIsDropdownVisible(true)
+                            }}
+                            onKeyDown={handleKeyDown}
+                            placeholder={t("settings.ui.searchSelectModel")}
+                            role="combobox"
+                            style={{
+                                width: "100%",
+                                zIndex: OPENROUTER_MODEL_PICKER_Z_INDEX,
+                                position: "relative",
+                            }}
+                            value={searchTerm}>
+                            {searchTerm && (
+                                <div
+                                    aria-label={t("settings.ui.clearSearch")}
+                                    className="input-icon-button codicon codicon-close"
+                                    onClick={() => {
+                                        setSearchTerm("")
+                                        setIsDropdownVisible(true)
+                                    }}
+                                    slot="end"
+                                    style={{
+                                        display: "flex",
+                                        justifyContent: "center",
+                                        alignItems: "center",
+                                        height: "100%",
+                                    }}
+                                />
+                            )}
+                        </VSCodeTextField>
+                        {isDropdownVisible && (
+                            <DropdownList ref={dropdownListRef} role="listbox">
+                                {modelSearchResults.map((item, index) => {
+                                    const isFavorite = (favoritedModelIds || []).includes(item.id)
+                                    return (
+                                        <DropdownItem
+                                            isSelected={index === selectedIndex}
+                                            key={item.id}
+                                            onClick={() => {
+                                                handleModelChange(item.id)
+                                                setIsDropdownVisible(false)
+                                            }}
+                                            onMouseEnter={() => setSelectedIndex(index)}
+                                            ref={(el) => (itemRefs.current[index] = el)}
+                                            role="option">
+                                            <div
+                                                style={{
+                                                    display: "flex",
+                                                    justifyContent: "space-between",
+                                                    alignItems: "center",
+                                                }}>
+                                                <span dangerouslySetInnerHTML={{ __html: item.html }} />
+                                                <StarIcon
+                                                    isFavorite={isFavorite}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation()
+                                                        StateServiceClient.toggleFavoriteModel(
+                                                            StringRequest.create({ value: item.id }),
+                                                        ).catch((error) =>
+                                                            console.error("Failed to toggle favorite model:", error),
+                                                        )
+                                                    }}
+                                                />
+                                            </div>
+                                        </DropdownItem>
+                                    )
+                                })}
+                            </DropdownList>
                         )}
-                    </VSCodeTextField>
-                    {isDropdownVisible && (
-                        <DropdownList ref={dropdownListRef} role="listbox">
-                            {modelSearchResults.map((item, index) => {
-                                const isFavorite = (favoritedModelIds || []).includes(item.id)
-                                return (
-                                    <DropdownItem
-                                        isSelected={index === selectedIndex}
-                                        key={item.id}
-                                        onClick={() => {
-                                            handleModelChange(item.id)
-                                            setIsDropdownVisible(false)
-                                        }}
-                                        onMouseEnter={() => setSelectedIndex(index)}
-                                        ref={(el) => (itemRefs.current[index] = el)}
-                                        role="option">
-                                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                                            <span dangerouslySetInnerHTML={{ __html: item.html }} />
-                                            <StarIcon
-                                                isFavorite={isFavorite}
-                                                onClick={(e) => {
-                                                    e.stopPropagation()
-                                                    StateServiceClient.toggleFavoriteModel(
-                                                        StringRequest.create({ value: item.id }),
-                                                    ).catch((error) => console.error("Failed to toggle favorite model:", error))
-                                                }}
-                                            />
-                                        </div>
-                                    </DropdownItem>
-                                )
-                            })}
-                        </DropdownList>
-                    )}
-                </DropdownWrapper>
+                    </DropdownWrapper>
+                    <ModelRefreshButton onRefresh={modelRefresh.onRefresh} refreshing={modelRefresh.refreshing} />
+                </div>
 
                 {/* Context window switcher for Claude Opus 4.7 */}
                 <ContextWindowSwitcher
@@ -397,6 +414,8 @@ export default OpenRouterModelPicker
 
 const DropdownWrapper = styled.div`
 	position: relative;
+	flex: 1;
+	min-width: 0;
 	width: 100%;
 `
 

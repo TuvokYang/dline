@@ -6,11 +6,13 @@ import { resolveOpenRouterReasoning } from "@core/api/providers/openrouter/reaso
 import { resolveVercelReasoning } from "@core/api/providers/vercel-ai-gateway/reasoning"
 import type { Controller } from "@core/controller"
 import { getAvailableModels } from "@core/controller/models/getAvailableModels"
+import { refreshModelCatalog } from "@core/controller/models/refreshModelCatalog"
 import { refreshProviderModels } from "@core/controller/models/refreshProviderModels"
 import { mockFetchForTesting } from "@shared/net"
 import type { ProviderModelsRequest } from "@shared/proto/dline/models"
 import { ApiFormat, ServerTool } from "@shared/proto/dline/models/metadata"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
+import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
 import { expect } from "chai"
 import fsPromises from "fs/promises"
 import * as path from "path"
@@ -420,6 +422,81 @@ describe("ModelRegistry", () => {
     })
 
     describe("getProviderModels", () => {
+        it("rereads a local-only catalog without querying a vendor", async () => {
+            const provider = "local-catalog-test"
+            const configPath = path.join(tempDir, `${provider}.json`)
+            const writeCatalog = (id: string) =>
+                fsPromises.writeFile(
+                    configPath,
+                    JSON.stringify({
+                        provider,
+                        providerName: "Local Catalog",
+                        billingMode: "token",
+                        models: { [id]: { id } },
+                    }),
+                )
+            const modelIds = async () =>
+                (await getAvailableModels({} as Controller)).providers
+                    .find((group) => group.provider === provider)
+                    ?.models.map(({ id }) => id)
+            await writeCatalog("previous-model")
+            await registry.initialize()
+            expect(await modelIds()).to.deep.equal(["previous-model"])
+            await writeCatalog("updated-model")
+
+            const network = vi.fn(async () => new Response(null, { status: 500 }))
+            await mockFetchForTesting(network, () =>
+                refreshModelCatalog({} as Controller, { providerId: provider, forceRefresh: true }),
+            )
+            expect(network.mock.calls).to.have.length(0)
+            expect(await modelIds()).to.deep.equal(["updated-model"])
+        })
+
+        it("joins an in-flight listing, bypasses a fresh result only on manual refresh, and reuses the last good listing on failure", async () => {
+            const request = { providerId: "openai", baseUrl: "https://listing.example/v1" } as ProviderModelsRequest
+            const refresh = (forceRefresh = false) => refreshProviderModels({} as Controller, { ...request, forceRefresh })
+            const listing = (id: string) => Response.json({ data: [{ id }] })
+            let queries = 0
+            let nextResult = listing("initial")
+            let releaseListing = () => {}
+            const waiting = new Promise<void>((resolve) => {
+                releaseListing = resolve
+            })
+            let now = Date.now()
+            const time = vi.spyOn(Date, "now").mockImplementation(() => now)
+            try {
+                await mockFetchForTesting(
+                    async () => {
+                        if (++queries === 1) await waiting
+                        return nextResult
+                    },
+                    async () => {
+                        const initial = refresh()
+                        const joined = refresh(true)
+                        releaseListing()
+                        expect((await initial).values).to.deep.equal(["initial"])
+                        expect((await joined).values).to.deep.equal(["initial"])
+                        expect(queries).to.equal(1)
+
+                        nextResult = listing("manual")
+                        now += MODEL_LIST_TTL_MS - 1
+                        expect((await refresh()).values).to.deep.equal(["initial"])
+                        expect((await refresh(true)).values).to.deep.equal(["manual"])
+                        expect(queries).to.equal(2)
+
+                        now += MODEL_LIST_TTL_MS
+                        nextResult = new Response(null, { status: 503 })
+                        expect((await refresh()).values).to.deep.equal(["manual"])
+                        nextResult = listing("after-expiry")
+                        expect((await refresh()).values).to.deep.equal(["after-expiry"])
+                        expect(queries).to.equal(4)
+                    },
+                )
+            } finally {
+                time.mockRestore()
+            }
+        })
+
         it("publishes the built-in Astra model when the OpenAI gateway has no listing", async () => {
             await fsPromises.writeFile(
                 path.join(tempDir, "openai.json"),

@@ -1,5 +1,4 @@
-import { EmptyRequest } from "@shared/proto/dline/common"
-import { OpenRouterCompatibleModelInfo } from "@shared/proto/dline/models"
+import { type ModelListRefreshRequest, OpenRouterCompatibleModelInfo } from "@shared/proto/dline/models"
 import { toProtobufModels } from "../../../shared/proto-conversions/models/typeConversion"
 import type { Controller } from "../index"
 import { refreshOpenRouterModels } from "./refreshOpenRouterModels"
@@ -7,14 +6,14 @@ import { refreshOpenRouterModels } from "./refreshOpenRouterModels"
 /**
  * Refreshes OpenRouter models and returns protobuf types for gRPC
  * @param controller The controller instance
- * @param request Empty request (unused but required for gRPC signature)
+ * @param request Refresh intent
  * @returns OpenRouterCompatibleModelInfo with protobuf types
  */
 export async function refreshOpenRouterModelsRpc(
     controller: Controller,
-    _request: EmptyRequest,
+    request: ModelListRefreshRequest,
 ): Promise<OpenRouterCompatibleModelInfo> {
-    const models = await refreshOpenRouterModels(controller)
+    const models = await refreshOpenRouterModels(controller, request.forceRefresh)
     return OpenRouterCompatibleModelInfo.create({
         models: toProtobufModels(models),
     })

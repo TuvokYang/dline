@@ -19,7 +19,7 @@ import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
 import OpenAIServiceTierSelector from "../OpenAIServiceTierSelector"
-import { ProfileActionRow, ProfileField, ProfileNotice, ProfileSection, ProfileSectionTitle } from "../profile-ui"
+import { ProfileActionRow, ProfileDisclosure, ProfileField, ProfileNotice } from "../profile-ui"
 import ThinkingControl from "../ThinkingControl"
 import { getModelCompatibilityNotice } from "./modelCompatibilityNotice"
 import type { ApiProfile } from "./ProviderProfile"
@@ -77,7 +77,7 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
         modelInfoSaneDefaults,
         options: modelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: "openai",
         profileId: profile.id,
@@ -278,9 +278,9 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
                             label={t("settings.ui.model")}
                             models={modelOptions}
                             onChange={handleModelChange}
-                            onOpen={refreshRemoteModels}
                             optionOrigins={optionOrigins}
                             placeholder={t("settings.ui.searchModel")}
+                            refresh={modelRefresh}
                             selectedModelId={modelId}
                         />
                     )}
@@ -387,13 +387,10 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
                 </>
             )}
 
-            <ProfileSection>
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                    <ProfileSectionTitle>{t("settings.ui.openai.headers")}</ProfileSectionTitle>
-                    <ProfileActionRow>
-                        <VSCodeButton onClick={addHeader}>{t("settings.ui.openai.addHeader")}</VSCodeButton>
-                    </ProfileActionRow>
-                </div>
+            <ProfileDisclosure title={t("settings.ui.openai.headers")}>
+                <ProfileActionRow className="justify-end">
+                    <VSCodeButton onClick={addHeader}>{t("settings.ui.openai.addHeader")}</VSCodeButton>
+                </ProfileActionRow>
                 {headerEntries.map(([key, value], index) => {
                     const nameId = `${fieldId}-header-${index}-name`
                     const valueId = `${fieldId}-header-${index}-value`
@@ -430,7 +427,7 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
                         </div>
                     )
                 })}
-            </ProfileSection>
+            </ProfileDisclosure>
 
             <BaseUrlField
                 initialValue={pc.azureApiVersion}

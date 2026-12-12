@@ -1,5 +1,4 @@
-import { EmptyRequest } from "@shared/proto/dline/common"
-import { OpenRouterCompatibleModelInfo } from "@shared/proto/dline/models"
+import { type ModelListRefreshRequest, OpenRouterCompatibleModelInfo } from "@shared/proto/dline/models"
 import { toProtobufModels } from "../../../shared/proto-conversions/models/typeConversion"
 import type { Controller } from "../index"
 import { refreshLiteLlmModels } from "./refreshLiteLlmModels"
@@ -12,9 +11,9 @@ import { refreshLiteLlmModels } from "./refreshLiteLlmModels"
  */
 export async function refreshLiteLlmModelsRpc(
     _controller: Controller,
-    _request: EmptyRequest,
+    request: ModelListRefreshRequest,
 ): Promise<OpenRouterCompatibleModelInfo> {
-    const models = await refreshLiteLlmModels()
+    const models = await refreshLiteLlmModels(request.forceRefresh)
     return OpenRouterCompatibleModelInfo.create({
         models: toProtobufModels(models),
     })

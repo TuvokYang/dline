@@ -14,7 +14,7 @@ interface FireworksProviderProps {
 }
 
 export const FireworksProvider = ({ showModelOptions, isPopup, profile, onUpdate }: FireworksProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("fireworks")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("fireworks")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -35,6 +35,7 @@ export const FireworksProvider = ({ showModelOptions, isPopup, profile, onUpdate
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

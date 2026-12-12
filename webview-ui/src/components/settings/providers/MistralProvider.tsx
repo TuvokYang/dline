@@ -21,7 +21,7 @@ interface MistralProviderProps {
  * All data sourced from ApiProfile.
  */
 export const MistralProvider = ({ showModelOptions, isPopup: _isPopup, profile, onUpdate }: MistralProviderProps) => {
-    const { models: mistralModels, defaultModelId: mistralDefaultModelId } = useProviderModels("mistral")
+    const { models: mistralModels, defaultModelId: mistralDefaultModelId, catalogRefresh } = useProviderModels("mistral")
 
     const modelInfo = resolveProfileModelInfo(profile, { models: mistralModels, defaultModelId: mistralDefaultModelId })
     const modelId = modelInfo.id
@@ -42,6 +42,7 @@ export const MistralProvider = ({ showModelOptions, isPopup: _isPopup, profile, 
                         onChange={(e: any) =>
                             onUpdate({ modelId: e.target.value, modelInfo: mistralModels[e.target.value] as any })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
 

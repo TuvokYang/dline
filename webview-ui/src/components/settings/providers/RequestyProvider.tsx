@@ -14,7 +14,7 @@ interface RequestyProviderProps {
 }
 
 export const RequestyProvider = ({ showModelOptions, isPopup, profile, onUpdate }: RequestyProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("requesty")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("requesty")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -35,6 +35,7 @@ export const RequestyProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

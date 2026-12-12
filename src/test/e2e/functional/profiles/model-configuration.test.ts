@@ -377,6 +377,7 @@ e2e(
             await selectLabeledOption(card, firstSidebar, "Service Tier", "Priority")
             await waitForProfile(dlineDir, profileName, (profile) => profile.openai?.serviceTier === "priority")
 
+            await card.getByRole("button", { name: "Custom Headers", exact: true }).click()
             await card.getByRole("button", { name: "Add Header", exact: true }).click()
             await setPlaceholderField(card, "Header name", "X-Dline-E2E")
             await waitForProfile(dlineDir, profileName, (profile) => profile.openai?.openAiHeaders?.["X-Dline-E2E"] === "")
@@ -436,6 +437,7 @@ e2e(
             await expect(reopenedCard.getByText("Medium", { exact: true }).last()).toBeVisible()
             await expect(reopenedCard.getByText("Priority", { exact: true }).last()).toBeVisible()
             await expect(reopenedCard.locator('vscode-text-field[placeholder="Header name"] input')).toHaveValue("X-Dline-E2E")
+            await reopenedCard.getByRole("button", { name: "Custom Headers", exact: true }).click()
             await expect(reopenedCard.locator('vscode-text-field[placeholder="Header value"] input')).toHaveValue("header-value")
             await expect(reopenedCard.locator('vscode-text-field[placeholder="Default: 2024-10-01-preview"] input')).toHaveValue(
                 "2025-04-01-preview",

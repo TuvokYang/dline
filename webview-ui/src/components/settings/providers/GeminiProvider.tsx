@@ -25,7 +25,7 @@ interface GeminiProviderProps {
  */
 export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: GeminiProviderProps) => {
     const { t } = useUiTranslation()
-    const { models: geminiModels, defaultModelId: geminiDefaultModelId } = useProviderModels("gemini")
+    const { models: geminiModels, defaultModelId: geminiDefaultModelId, catalogRefresh } = useProviderModels("gemini")
     const pc = profile.gemini ?? BaseProviderConfig.create()
     const modelInfo = resolveProfileModelInfo(profile, { models: geminiModels, defaultModelId: geminiDefaultModelId })
     const modelId = modelInfo.id
@@ -59,6 +59,7 @@ export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                                 modelInfo: geminiModels[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
 

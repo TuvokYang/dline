@@ -38,7 +38,7 @@ export const QwenProvider = ({ showModelOptions, isPopup: _isPopup, profile, onU
         defaultModelId: qwenDefaultModelId,
         options: qwenModelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: resolveProfileCatalogKey(profile),
         profileId: profile.id,
@@ -122,9 +122,9 @@ export const QwenProvider = ({ showModelOptions, isPopup: _isPopup, profile, onU
                             const nextModel = qwenModels[newModelId]
                             onUpdate({ modelId: newModelId, ...(nextModel ? { modelInfo: nextModel } : {}) })
                         }}
-                        onOpen={refreshRemoteModels}
                         optionOrigins={optionOrigins}
                         placeholder={t("settings.ui.searchCustomModel")}
+                        refresh={modelRefresh}
                         selectedModelId={modelId}
                         zIndex={DROPDOWN_Z_INDEX - 2}
                     />

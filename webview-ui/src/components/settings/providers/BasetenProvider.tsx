@@ -14,7 +14,7 @@ interface BasetenProviderProps {
 }
 
 export const BasetenProvider = ({ showModelOptions, isPopup, profile, onUpdate }: BasetenProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("baseten")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("baseten")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -35,6 +35,7 @@ export const BasetenProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

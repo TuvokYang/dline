@@ -67,7 +67,7 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
         defaultModelId: anthropicDefaultModelId,
         options: anthropicModelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: "anthropic",
         profileId: profile.id,
@@ -260,9 +260,9 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
                         <ModelAutocomplete
                             models={anthropicModelOptions}
                             onChange={handleModelChange}
-                            onOpen={refreshRemoteModels}
                             optionOrigins={optionOrigins}
                             placeholder={t("settings.ui.searchModel")}
+                            refresh={modelRefresh}
                             selectedModelId={modelId}
                         />
                     )}

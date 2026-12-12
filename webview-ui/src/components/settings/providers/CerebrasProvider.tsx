@@ -13,7 +13,7 @@ interface CerebrasProviderProps {
 }
 
 export const CerebrasProvider = ({ showModelOptions, isPopup, profile, onUpdate }: CerebrasProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("cerebras")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("cerebras")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -34,6 +34,7 @@ export const CerebrasProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

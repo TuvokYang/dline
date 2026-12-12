@@ -14,6 +14,7 @@ interface StoredProfile {
 
 const profileName = E2E_PROFILE_NAMES.persistence
 const remoteChat = "e2e-chat-with-image-input"
+const refreshedChat = "e2e-refreshed-chat"
 const astra = "gpt-6.3-astra"
 const imageModel = "gpt-image-2"
 
@@ -41,13 +42,33 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
         if (await expand.isVisible()) await expand.click()
         await expect(collapse).toBeVisible()
         const card = sidebar.getByTestId("api-profile-card").filter({ has: collapse })
+        const headers = card.getByRole("button", { name: "Custom Headers", exact: true })
+        const addHeader = card.getByRole("button", { name: "Add Header", exact: true })
+        await expect(headers).toHaveAttribute("aria-expanded", "false")
+        await expect(addHeader).toBeHidden()
+        await headers.click()
+        await expect(addHeader).toBeVisible()
+        await headers.click()
+
         await card.locator("vscode-checkbox").filter({ hasText: "Use custom model ID" }).click()
         const search = card.locator('vscode-text-field[placeholder="Search or select a model..."] input')
         await search.click()
         const models = card.getByRole("listbox")
         await expect(models.getByRole("option", { name: new RegExp(`^${remoteChat} New$`) })).toBeVisible()
         await expect(models.getByRole("option", { name: /^(gpt-image-|dall-e-)/ })).toHaveCount(0)
-        expect(server.getModelListRequests().some(({ target }) => target === "openai-compatible-chat")).toBe(true)
+        const listRequests = () => server.getModelListRequests().filter(({ target }) => target === "openai-compatible-chat")
+        expect(listRequests()).toHaveLength(1)
+
+        server.setModelList("openai-compatible-chat", [refreshedChat, imageModel])
+        await search.press("Escape")
+        await search.click()
+        await expect(models.getByRole("option", { name: new RegExp(`^${remoteChat} New$`) })).toBeVisible()
+        expect(listRequests()).toHaveLength(1)
+        await card.getByRole("button", { name: "Refresh models", exact: true }).click()
+        await search.click()
+        await expect(models.getByRole("option", { name: new RegExp(`^${refreshedChat} New$`) })).toBeVisible()
+        await expect(models.getByRole("option", { name: /^(gpt-image-|dall-e-)/ })).toHaveCount(0)
+        expect(listRequests()).toHaveLength(2)
 
         await models.getByRole("option", { name: astra, exact: true }).click()
         await expect(search).toHaveValue(astra)

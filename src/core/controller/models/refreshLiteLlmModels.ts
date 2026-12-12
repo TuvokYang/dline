@@ -1,5 +1,5 @@
 import { findEnabledProfiles } from "@core/controller/file/getApiProfiles"
-import { liteLlmModelSource } from "@core/model-registry/remote/vendors/litellm"
+import { discoverProviderModels } from "@core/model-registry/remote/model-refresh"
 import * as SecretsManager from "@core/storage/secrets"
 import type { ModelInfo } from "@shared/api"
 import { OpenRouterCompatibleModelInfo } from "@shared/proto/dline/models"
@@ -31,10 +31,10 @@ function resolveLiteLlmCredentials(): { apiKey?: string; baseUrl: string } {
 
 /**
  * Core function: Refreshes the LiteLLM models and returns application types
- * @param controller The controller instance
+ * @param forceRefresh Bypass a completed listing for an explicit refresh
  * @returns Record of model ID to ModelInfo (application types)
  */
-export async function refreshLiteLlmModels(): Promise<Record<string, ModelInfo>> {
+export async function refreshLiteLlmModels(forceRefresh = false): Promise<Record<string, ModelInfo>> {
     let models: Record<string, ModelInfo> = {}
 
     try {
@@ -43,9 +43,7 @@ export async function refreshLiteLlmModels(): Promise<Record<string, ModelInfo>>
             throw new Error("LiteLLM API key is not configured or is invalid")
         }
 
-        // Callers rely on failures surfacing, so this bypasses the swallowing
-        // discovery entry point and drives the vendor source directly.
-        models = await liteLlmModelSource.fetchModels({ apiKey, baseUrl })
+        models = await discoverProviderModels("litellm", { apiKey, baseUrl }, { forceRefresh, throwOnError: true })
     } catch (error) {
         Logger.error("Error fetching LiteLLM models:", error)
         throw error

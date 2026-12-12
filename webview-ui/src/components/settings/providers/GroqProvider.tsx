@@ -14,7 +14,7 @@ interface GroqProviderProps {
 }
 
 export const GroqProvider = ({ showModelOptions, isPopup, profile, onUpdate }: GroqProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("groq")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("groq")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -35,6 +35,7 @@ export const GroqProvider = ({ showModelOptions, isPopup, profile, onUpdate }: G
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

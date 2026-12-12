@@ -15,7 +15,7 @@ interface NebiusProviderProps {
 
 /** Nebius AI Studio provider �?all data from ApiProfile. */
 export const NebiusProvider = ({ showModelOptions, isPopup, profile, onUpdate }: NebiusProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("nebius")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("nebius")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -36,6 +36,7 @@ export const NebiusProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

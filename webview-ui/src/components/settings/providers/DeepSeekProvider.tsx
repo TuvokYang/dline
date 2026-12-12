@@ -52,7 +52,7 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
         defaultModelId: deepSeekDefaultModelId,
         options: deepSeekModelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: "deepseek",
         profileId: profile.id,
@@ -140,9 +140,9 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                                 },
                             })
                         }}
-                        onOpen={refreshRemoteModels}
                         optionOrigins={optionOrigins}
                         placeholder={t("settings.ui.searchCustomModel")}
+                        refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
 

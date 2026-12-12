@@ -1,4 +1,4 @@
-import { StringRequest } from "@shared/proto/dline/common"
+import { ModelEndpointRequest } from "@shared/proto/dline/models"
 import { OllamaProviderConfig } from "@shared/proto/dline/provider/ollama"
 import { mergeCapabilities } from "@shared/providers/effective-model-info"
 // Mode import removed — no longer needed in profile-driven architecture
@@ -11,6 +11,7 @@ import { ModelsServiceClient } from "@/services/grpc-client"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { BaseUrlField } from "../common/BaseUrlField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
+import { ModelRefreshButton } from "../common/ModelRefreshButton"
 import OllamaModelPicker from "../OllamaModelPicker"
 import { ProfileNotice } from "../profile-ui"
 import { useApiConfigurationHandlers } from "../utils/useApiConfigurationHandlers"
@@ -40,12 +41,17 @@ export const OllamaProvider = ({ showModelOptions, isPopup: _isPopup, profile, o
     })
     const compatibilityNotice = getModelCompatibilityNotice({ capabilities: compatibilityCapabilities }, t)
 
-    const probeOllamaModels = useCallback(async () => {
-        const response = await ModelsServiceClient.getOllamaModels(StringRequest.create({ value: baseUrl }))
-        return response?.values ?? []
-    }, [baseUrl])
+    const probeOllamaModels = useCallback(
+        async (forceRefresh: boolean) => {
+            const response = await ModelsServiceClient.getOllamaModels(
+                ModelEndpointRequest.create({ value: baseUrl, forceRefresh }),
+            )
+            return response?.values ?? []
+        },
+        [baseUrl],
+    )
 
-    const { models: probedModels, refresh: refreshOllamaModels } = useModelProbe({
+    const { models: probedModels, modelRefresh } = useModelProbe({
         credentialsKey: baseUrl,
         enabled: true,
         probe: probeOllamaModels,
@@ -78,15 +84,22 @@ export const OllamaProvider = ({ showModelOptions, isPopup: _isPopup, profile, o
             <label htmlFor="ollama-model-selection">
                 <span className="font-semibold">{t("settings.ui.model")}</span>
             </label>
-            <OllamaModelPicker
-                ollamaModels={ollamaModels}
-                onFocus={refreshOllamaModels}
-                onModelChange={(modelId) => onUpdate({ modelId })}
-                placeholder={
-                    ollamaModels.length > 0 ? t("settings.ui.searchSelectModel") : t("settings.ui.example", { value: "llama3.1" })
-                }
-                selectedModelId={profile.modelId || ""}
-            />
+            <div className="flex min-w-0 items-start gap-1.5">
+                <div className="min-w-0 flex-1">
+                    <OllamaModelPicker
+                        ollamaModels={ollamaModels}
+                        onFocus={modelRefresh.onOpen}
+                        onModelChange={(modelId) => onUpdate({ modelId })}
+                        placeholder={
+                            ollamaModels.length > 0
+                                ? t("settings.ui.searchSelectModel")
+                                : t("settings.ui.example", { value: "llama3.1" })
+                        }
+                        selectedModelId={profile.modelId || ""}
+                    />
+                </div>
+                <ModelRefreshButton onRefresh={modelRefresh.onRefresh} refreshing={modelRefresh.refreshing} />
+            </div>
             {ollamaModels.length === 0 && (
                 <p className="text-sm mt-1 text-description italic">{t("settings.ui.ollama.fetchError")}</p>
             )}

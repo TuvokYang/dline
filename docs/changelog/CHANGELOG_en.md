@@ -10,6 +10,8 @@
 - General settings add a stream idle timeout in seconds (120 by default); when a model response produces nothing within that window, Dline stops the request and sends it again.
 
 ### Changed
+- Provider model pickers have a refresh button and refresh automatically on open only when the list is missing or expired.
+- OpenAI custom headers are collapsed by default, and model configuration has a more prominent section heading.
 - OpenAI defaults to GPT-6.2 Sol and uses `xhigh` for models that support it when thinking is enabled and no effort is selected.
 - Panels in the same workspace share quota readings for the active Profile, including the recent tasks view and narrow sidebars.
 - Compaction summaries show scrollable Markdown in a collapsible view with task progress listed separately.

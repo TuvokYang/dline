@@ -43,7 +43,7 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
         modelInfoSaneDefaults,
         options: modelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: "openai-codex",
         profileId: profile.id,
@@ -86,9 +86,9 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
                     <ModelAutocomplete
                         models={modelOptions}
                         onChange={(value) => onUpdate({ modelId: value, modelInfo: models[value] })}
-                        onOpen={refreshRemoteModels}
                         optionOrigins={optionOrigins}
                         placeholder={t("settings.ui.searchCustomModel")}
+                        refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
                     <ApiFormatSelector

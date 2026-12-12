@@ -17,7 +17,7 @@ interface AIhubmixProviderProps {
 
 export const AIhubmixProvider = ({ showModelOptions, isPopup, profile, onUpdate }: AIhubmixProviderProps) => {
     const { t } = useUiTranslation()
-    const { models, defaultModelId } = useProviderModels("aihubmix")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("aihubmix")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -46,6 +46,7 @@ export const AIhubmixProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

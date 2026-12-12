@@ -113,7 +113,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
         models: catalogModels,
         defaultModelId: catalogDefaultModelId,
         options: modelOptions,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: catalogKeyForPlan(plan),
         profileId: profile.id,
@@ -188,6 +188,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                 effort={reasoning?.effort}
                 enableThinking={reasoning?.enableThinking}
                 modelId={modelId}
+                modelRefresh={modelRefresh}
                 models={Object.keys(modelOptions)}
                 // `declaredFormats` leads with the default this build prefers, not
                 // with what the vendor publishes, so it cannot stand in for the
@@ -217,7 +218,6 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                     })
                 }
                 onPlanChange={changePlan}
-                onRefreshModels={refreshRemoteModels}
                 onThinkingBudgetChange={(budget) =>
                     writeBaseField("reasoning", { ...reasoning, enableThinking: budget > 0, thinkingBudget: budget })
                 }

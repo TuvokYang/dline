@@ -1,12 +1,13 @@
 // Mode import removed — no longer needed in profile-driven architecture
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
 import type { ApiProfile } from "./ProviderProfile"
+import { useModelRefresh } from "./useModelRefresh"
 import { useProviderModels } from "./useProviderModels"
 
 interface AskSageProviderProps {
@@ -25,24 +26,25 @@ export const AskSageProvider = ({ showModelOptions, isPopup, profile, onUpdate }
     const modelInfo = resolveProfileModelInfo(profile, { models: askSageModels, defaultModelId: asksageDefaultModelId })
     const modelId = modelInfo.id
 
-    const [availableModels, setAvailableModels] = useState(askSageModels)
-
-    useEffect(() => {
-        const apiUrl = baseUrl
-        fetch(`${apiUrl}/get-models`)
-            .then((r) => (r.ok ? r.json() : Promise.reject()))
-            .then((data) => {
-                const ids: string[] = data?.response ?? []
-                if (ids.length > 0) {
-                    const filtered: Record<string, any> = {}
-                    ids.forEach((id) => {
-                        if (askSageModels[id]) filtered[id] = askSageModels[id]
-                    })
-                    setAvailableModels(Object.keys(filtered).length > 0 ? filtered : askSageModels)
-                }
+    const { modelRefresh, value: listedIds } = useModelRefresh({
+        key: baseUrl,
+        load: async () => {
+            const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/get-models`, {
+                cache: "no-store",
+                signal: AbortSignal.timeout(10_000),
             })
-            .catch(() => setAvailableModels(askSageModels))
-    }, [baseUrl, askSageModels])
+            if (!response.ok) throw new Error(`AskSage model listing failed (${response.status})`)
+            const data = (await response.json()) as { response?: string[] }
+            return new Set(data.response ?? [])
+        },
+    })
+    const { onOpen } = modelRefresh
+    useEffect(() => {
+        if (showModelOptions) onOpen()
+    }, [onOpen, showModelOptions])
+
+    const listedModels = Object.entries(askSageModels).filter(([id]) => listedIds?.has(id))
+    const availableModels = listedModels.length > 0 ? Object.fromEntries(listedModels) : askSageModels
 
     return (
         <div>
@@ -59,9 +61,11 @@ export const AskSageProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                 <>
                     <ModelSelector
                         models={availableModels}
-                        onChange={(e: any) =>
-                            onUpdate({ modelId: e.target.value, modelInfo: availableModels[e.target.value] as any })
-                        }
+                        onChange={(event) => {
+                            const id = (event.target as HTMLSelectElement).value
+                            onUpdate({ modelId: id, modelInfo: availableModels[id] })
+                        }}
+                        refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

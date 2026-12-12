@@ -125,7 +125,7 @@ export function ProfileDisclosure({ title, defaultExpanded = false, className, c
             <button
                 aria-controls={contentId}
                 aria-expanded={expanded}
-                className="flex min-h-7 w-full items-center gap-1 rounded-xs border-0 bg-transparent px-1 text-left text-sm font-semibold text-description hover:bg-toolbar-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border"
+                className="flex min-h-8 w-full items-center gap-2 rounded-xs border-0 bg-transparent px-1 text-left text-base font-semibold text-foreground hover:bg-toolbar-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border"
                 onClick={() => setExpanded((value) => !value)}
                 type="button">
                 {expanded ? <ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}

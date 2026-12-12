@@ -14,7 +14,7 @@ interface NousresearchProviderProps {
 }
 
 export const NousResearchProvider = ({ showModelOptions, isPopup, profile, onUpdate }: NousresearchProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("nousResearch")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("nousResearch")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -35,6 +35,7 @@ export const NousResearchProvider = ({ showModelOptions, isPopup, profile, onUpd
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

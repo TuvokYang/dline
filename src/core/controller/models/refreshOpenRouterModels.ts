@@ -26,7 +26,7 @@ let pendingRefresh: Promise<Record<string, ModelInfo>> | null = null
  * @param controller The controller instance
  * @returns Record of model ID to ModelInfo (application types)
  */
-export async function refreshOpenRouterModels(controller: Controller): Promise<Record<string, ModelInfo>> {
+export async function refreshOpenRouterModels(controller: Controller, forceRefresh = false): Promise<Record<string, ModelInfo>> {
     // If a fetch is already in progress, return the same promise
     if (pendingRefresh) {
         return pendingRefresh
@@ -35,7 +35,7 @@ export async function refreshOpenRouterModels(controller: Controller): Promise<R
     // Start new fetch and track the promise
     pendingRefresh = (async () => {
         try {
-            return await fetchAndCacheModels(controller)
+            return await fetchAndCacheModels(controller, forceRefresh)
         } finally {
             // Clear pending promise when done (success or error)
             pendingRefresh = null
@@ -45,10 +45,10 @@ export async function refreshOpenRouterModels(controller: Controller): Promise<R
     return pendingRefresh
 }
 
-async function fetchAndCacheModels(controller: Controller): Promise<Record<string, ModelInfo>> {
+async function fetchAndCacheModels(controller: Controller, forceRefresh: boolean): Promise<Record<string, ModelInfo>> {
     let models: Record<string, ModelInfo> = {}
     try {
-        const discovered = await discoverProviderModels(OPENROUTER_PROVIDER_ID)
+        const discovered = await discoverProviderModels(OPENROUTER_PROVIDER_ID, undefined, { forceRefresh })
 
         if (Object.keys(discovered).length > 0) {
             for (const [modelId, listedModel] of Object.entries(discovered)) {

@@ -5,6 +5,7 @@
  * still typing, and profile creation calls it with `persist` so the result
  * lands in ~/.dline/providers/<id>.json. Nothing refreshes on startup.
  */
+import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
 import type { ModelInfo } from "@shared/providers/types"
 import { Logger } from "@shared/services/Logger"
@@ -20,11 +21,11 @@ export interface DiscoverProviderModelsOptions {
     readonly signal?: AbortSignal
     /** Preserve the provider error for callers that must distinguish failure from an empty catalog. */
     readonly throwOnError?: boolean
+    readonly forceRefresh?: boolean
 }
 
-const MODEL_CATALOG_TTL_MS = 30 * 60 * 1000
 interface CatalogFetch {
-    fetchedAt: number
+    fetchedAt?: number
     request: Promise<Record<string, ModelInfo>>
 }
 /** Fetch state follows the registry lifetime and is never written into provider configuration. */
@@ -56,13 +57,27 @@ export async function discoverProviderModels(
     const key = JSON.stringify([catalogKey, resolved.profileId, resolved.baseUrl, resolved.apiKey, resolved.vendorCredentials])
     try {
         let fetched = cache.get(key)
-        const now = Date.now()
-        if (!fetched || now - fetched.fetchedAt >= MODEL_CATALOG_TTL_MS) {
-            fetched = {
-                fetchedAt: now,
-                request: source.fetchModels({ ...resolved, catalogKey, signal: options?.signal }),
+        if (
+            !fetched ||
+            (fetched.fetchedAt !== undefined && (options?.forceRefresh || Date.now() - fetched.fetchedAt >= MODEL_LIST_TTL_MS))
+        ) {
+            const entries = cache
+            const previous = fetched
+            const lookup: CatalogFetch = {
+                request: source.fetchModels({ ...resolved, catalogKey, signal: options?.signal }).then(
+                    (models) => {
+                        lookup.fetchedAt = Date.now()
+                        return models
+                    },
+                    (error: unknown) => {
+                        if (previous) entries.set(key, previous)
+                        else entries.delete(key)
+                        throw error
+                    },
+                ),
             }
-            cache.set(key, fetched)
+            entries.set(key, lookup)
+            fetched = lookup
         }
         const models = await fetched.request
         if (options?.persist === true && Object.keys(models).length > 0) {
@@ -80,6 +95,7 @@ export async function discoverProviderModels(
     } catch (error) {
         Logger.warn(`[${providerId}] Model discovery failed: ${error instanceof Error ? error.message : String(error)}`)
         if (options?.throwOnError) throw error
-        return {}
+        const fallback = cache.get(key)
+        return fallback?.fetchedAt !== undefined ? await fallback.request : {}
     }
 }

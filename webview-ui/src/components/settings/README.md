@@ -71,7 +71,7 @@ interface MyNewProviderProps {
 }
 
 export const MyNewProvider = ({ showModelOptions, isPopup, profile, onUpdate }: MyNewProviderProps) => {
-  const { models, defaultModelId, options, optionOrigins, refreshRemoteModels } = useProviderModelOptions({
+  const { models, defaultModelId, options, optionOrigins, modelRefresh } = useProviderModelOptions({
     providerId: "mynewprovider",
     profileId: profile.id,
     baseUrl: profile.baseUrl,
@@ -95,8 +95,8 @@ export const MyNewProvider = ({ showModelOptions, isPopup, profile, onUpdate }: 
             label="Model"
             models={options}
             onChange={(newModelId) => onUpdate({ modelId: newModelId, modelInfo: models[newModelId] })}
-            onOpen={refreshRemoteModels}
             optionOrigins={optionOrigins}
+            refresh={modelRefresh}
             selectedModelId={modelId}
           />
           <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

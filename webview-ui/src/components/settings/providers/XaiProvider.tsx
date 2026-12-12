@@ -14,7 +14,7 @@ interface XaiProviderProps {
 }
 
 export const XaiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: XaiProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("xai")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("xai")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -35,6 +35,7 @@ export const XaiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: Xa
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

@@ -1,7 +1,5 @@
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import { VSCodeButton, VSCodeLink } from "@vscode/webview-ui-toolkit/react"
-import { RefreshCwIcon } from "lucide-react"
-import { useState } from "react"
+import { VSCodeLink } from "@vscode/webview-ui-toolkit/react"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { DebouncedTextField } from "../common/DebouncedTextField"
@@ -9,6 +7,7 @@ import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { LockIcon, RemotelyConfiguredInputWrapper } from "../common/RemotelyConfiguredInputWrapper"
 import type { ApiProfile } from "./ProviderProfile"
+import { useModelRefresh } from "./useModelRefresh"
 
 interface LiteLlmProviderProps {
     showModelOptions: boolean
@@ -21,7 +20,7 @@ export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate }
     const { t } = useUiTranslation()
     const { remoteConfigSettings, liteLlmModels, refreshLiteLlmModels } = useExtensionState()
     const remote = remoteConfigSettings as any
-    const [isLoading, setIsLoading] = useState(false)
+    const { modelRefresh } = useModelRefresh({ load: refreshLiteLlmModels, ttlMs: 0 })
     const modelInfo = resolveProfileModelInfo(profile, { models: liteLlmModels ?? {}, defaultModelId: "" })
     const modelId = modelInfo.id
 
@@ -61,28 +60,9 @@ export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                         models={liteLlmModels}
                         onChange={(newModelId, mi) => onUpdate({ modelId: newModelId, modelInfo: mi })}
                         placeholder={t("settings.ui.searchOrEnterModel")}
+                        refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
-                    <VSCodeButton
-                        className={`my-2 ${isLoading ? "animate-pulse" : ""}`}
-                        disabled={isLoading}
-                        onClick={async () => {
-                            setIsLoading(true)
-                            try {
-                                await refreshLiteLlmModels()
-                            } finally {
-                                setIsLoading(false)
-                            }
-                        }}>
-                        {isLoading ? (
-                            t("settings.ui.loading")
-                        ) : (
-                            <>
-                                <RefreshCwIcon className="ml-1" />
-                                {t("settings.ui.refreshModels")}
-                            </>
-                        )}
-                    </VSCodeButton>
                     {modelId && <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />}
                 </>
             )}

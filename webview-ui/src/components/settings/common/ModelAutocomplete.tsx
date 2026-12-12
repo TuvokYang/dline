@@ -7,6 +7,7 @@ import styled from "styled-components"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ProfileField } from "../profile-ui"
 import type { ModelOptionOrigin } from "../providers/useProviderModelOptions"
+import { type ModelRefresh, ModelRefreshButton } from "./ModelRefreshButton"
 import { type MatchSegment, toMatchSegments } from "./modelMatchSegments"
 
 interface ModelAutocompleteProps {
@@ -26,7 +27,7 @@ interface ModelAutocompleteProps {
     zIndex?: number
     label?: string
     placeholder?: string
-    onOpen?: () => void
+    refresh?: ModelRefresh
 }
 
 const AUTOCOMPLETE_Z_INDEX = 1_000
@@ -55,7 +56,7 @@ export const ModelAutocomplete = ({
     zIndex = AUTOCOMPLETE_Z_INDEX,
     label: customLabel,
     placeholder: customPlaceholder,
-    onOpen,
+    refresh,
 }: ModelAutocompleteProps) => {
     const { t } = useUiTranslation()
     const label = customLabel ?? t("settings.ui.model")
@@ -124,6 +125,7 @@ export const ModelAutocomplete = ({
         setSearchTerm("")
     }, [])
 
+    const onOpen = refresh?.onOpen
     const openDropdown = useCallback(() => {
         // An empty query lists every candidate instead of filtering by the
         // current selection, which would hide the rest of the catalog.
@@ -207,100 +209,106 @@ export const ModelAutocomplete = ({
 
     return (
         <ProfileField htmlFor={inputId} label={label}>
-            <DropdownWrapper ref={dropdownRef}>
-                <VSCodeTextField
-                    aria-activedescendant={activeDescendantId}
-                    aria-autocomplete="list"
-                    aria-controls={isDropdownVisible ? listboxId : undefined}
-                    aria-expanded={isDropdownVisible}
-                    aria-label={label}
-                    className="min-h-7 w-full"
-                    id={inputId}
-                    onClick={openDropdown}
-                    onFocus={openDropdown}
-                    onInput={(event) => {
-                        setSearchTerm((event.target as HTMLInputElement)?.value ?? "")
-                        setSelectedIndex(-1)
-                        setIsDropdownVisible(true)
-                    }}
-                    onKeyDown={handleKeyDown}
-                    placeholder={placeholder}
-                    role="combobox"
-                    style={{ zIndex, position: "relative" }}
-                    value={displayValue}>
-                    <button
-                        aria-label={
-                            isDropdownVisible ? t("settings.ui.closeOptions", { label }) : t("settings.ui.openOptions", { label })
-                        }
-                        className="flex h-full cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-description hover:text-foreground"
-                        onMouseDown={(event) => {
-                            // Keeping focus on the field means the toggle reads the
-                            // current open state instead of the state a focus-driven
-                            // open would have just produced.
-                            event.preventDefault()
-                            if (isDropdownVisible) {
-                                closeDropdown()
-                            } else {
-                                openDropdown()
-                            }
+            <div className="flex min-w-0 items-start gap-1.5">
+                <DropdownWrapper ref={dropdownRef}>
+                    <VSCodeTextField
+                        aria-activedescendant={activeDescendantId}
+                        aria-autocomplete="list"
+                        aria-controls={isDropdownVisible ? listboxId : undefined}
+                        aria-expanded={isDropdownVisible}
+                        aria-label={label}
+                        className="min-h-7 w-full"
+                        id={inputId}
+                        onClick={openDropdown}
+                        onFocus={openDropdown}
+                        onInput={(event) => {
+                            setSearchTerm((event.target as HTMLInputElement)?.value ?? "")
+                            setSelectedIndex(-1)
+                            setIsDropdownVisible(true)
                         }}
-                        slot="end"
-                        tabIndex={-1}
-                        type="button">
-                        {isDropdownVisible ? <ChevronUpIcon className="size-4" /> : <ChevronDownIcon className="size-4" />}
-                    </button>
-                </VSCodeTextField>
-                {isDropdownVisible && suggestions.length > 0 && (
-                    <DropdownList
-                        aria-label={t("settings.ui.suggestions", { label })}
-                        id={listboxId}
-                        ref={dropdownListRef}
-                        role="listbox"
-                        style={{ zIndex: zIndex - 1 }}>
-                        {suggestions.map((item, index) => (
-                            <DropdownItem
-                                $isSelected={index === selectedIndex}
-                                aria-selected={index === selectedIndex}
-                                id={`${listboxId}-option-${index}`}
-                                key={`${item.id}-${item.badge ?? "listed"}`}
-                                onClick={() => commitModel(item.id)}
-                                onMouseDown={(event) => event.preventDefault()}
-                                onMouseEnter={() => setSelectedIndex(index)}
-                                ref={(element) => {
-                                    itemRefs.current[index] = element
-                                }}
-                                role="option">
-                                <span className="min-w-0 break-all">
-                                    {item.segments.map((segment) =>
-                                        segment.matched ? (
-                                            <MatchText key={`${item.id}-match-${segment.start}`}>{segment.text}</MatchText>
-                                        ) : (
-                                            <span key={`${item.id}-plain-${segment.start}`}>{segment.text}</span>
-                                        ),
-                                    )}
-                                </span>
-                                {item.badge ? (
-                                    <Badge
-                                        title={
-                                            item.badge === "new"
-                                                ? t("settings.ui.newBadgeHelp")
-                                                : t("settings.ui.customBadgeHelp")
-                                        }>
-                                        {item.badge === "new" ? t("settings.ui.newBadge") : t("settings.ui.customBadge")}
-                                    </Badge>
-                                ) : null}
-                            </DropdownItem>
-                        ))}
-                    </DropdownList>
-                )}
-            </DropdownWrapper>
+                        onKeyDown={handleKeyDown}
+                        placeholder={placeholder}
+                        role="combobox"
+                        style={{ zIndex, position: "relative" }}
+                        value={displayValue}>
+                        <button
+                            aria-label={
+                                isDropdownVisible
+                                    ? t("settings.ui.closeOptions", { label })
+                                    : t("settings.ui.openOptions", { label })
+                            }
+                            className="flex h-full cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-description hover:text-foreground"
+                            onMouseDown={(event) => {
+                                // Keeping focus on the field means the toggle reads the
+                                // current open state instead of the state a focus-driven
+                                // open would have just produced.
+                                event.preventDefault()
+                                if (isDropdownVisible) {
+                                    closeDropdown()
+                                } else {
+                                    openDropdown()
+                                }
+                            }}
+                            slot="end"
+                            tabIndex={-1}
+                            type="button">
+                            {isDropdownVisible ? <ChevronUpIcon className="size-4" /> : <ChevronDownIcon className="size-4" />}
+                        </button>
+                    </VSCodeTextField>
+                    {isDropdownVisible && suggestions.length > 0 && (
+                        <DropdownList
+                            aria-label={t("settings.ui.suggestions", { label })}
+                            id={listboxId}
+                            ref={dropdownListRef}
+                            role="listbox"
+                            style={{ zIndex: zIndex - 1 }}>
+                            {suggestions.map((item, index) => (
+                                <DropdownItem
+                                    $isSelected={index === selectedIndex}
+                                    aria-selected={index === selectedIndex}
+                                    id={`${listboxId}-option-${index}`}
+                                    key={`${item.id}-${item.badge ?? "listed"}`}
+                                    onClick={() => commitModel(item.id)}
+                                    onMouseDown={(event) => event.preventDefault()}
+                                    onMouseEnter={() => setSelectedIndex(index)}
+                                    ref={(element) => {
+                                        itemRefs.current[index] = element
+                                    }}
+                                    role="option">
+                                    <span className="min-w-0 break-all">
+                                        {item.segments.map((segment) =>
+                                            segment.matched ? (
+                                                <MatchText key={`${item.id}-match-${segment.start}`}>{segment.text}</MatchText>
+                                            ) : (
+                                                <span key={`${item.id}-plain-${segment.start}`}>{segment.text}</span>
+                                            ),
+                                        )}
+                                    </span>
+                                    {item.badge ? (
+                                        <Badge
+                                            title={
+                                                item.badge === "new"
+                                                    ? t("settings.ui.newBadgeHelp")
+                                                    : t("settings.ui.customBadgeHelp")
+                                            }>
+                                            {item.badge === "new" ? t("settings.ui.newBadge") : t("settings.ui.customBadge")}
+                                        </Badge>
+                                    ) : null}
+                                </DropdownItem>
+                            ))}
+                        </DropdownList>
+                    )}
+                </DropdownWrapper>
+                {refresh && <ModelRefreshButton onRefresh={refresh.onRefresh} refreshing={refresh.refreshing} />}
+            </div>
         </ProfileField>
     )
 }
 
 const DropdownWrapper = styled.div`
 	position: relative;
-	width: 100%;
+	flex: 1;
+	min-width: 0;
 `
 
 const DropdownList = styled.div`

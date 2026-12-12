@@ -14,7 +14,7 @@ interface SambanovaProviderProps {
 }
 
 export const SambanovaProvider = ({ showModelOptions, isPopup, profile, onUpdate }: SambanovaProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("sambanova")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("sambanova")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -35,6 +35,7 @@ export const SambanovaProvider = ({ showModelOptions, isPopup, profile, onUpdate
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

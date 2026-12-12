@@ -15,7 +15,7 @@ interface DoubaoProviderProps {
 
 /** ByteDance Doubao provider �?all data from ApiProfile. */
 export const DoubaoProvider = ({ showModelOptions, isPopup, profile, onUpdate }: DoubaoProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("doubao")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("doubao")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -36,6 +36,7 @@ export const DoubaoProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

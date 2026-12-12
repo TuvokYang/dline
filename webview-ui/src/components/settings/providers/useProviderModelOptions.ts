@@ -2,6 +2,7 @@ import type { ModelInfo } from "@shared/proto/dline/models"
 import { ProviderModelsRequest } from "@shared/proto/dline/models"
 import { useCallback, useMemo } from "react"
 import { ModelsServiceClient } from "@/services/grpc-client"
+import type { ModelRefresh } from "../common/ModelRefreshButton"
 import { useModelProbe } from "./useModelProbe"
 import { type ProviderModelsResult, useProviderModels } from "./useProviderModels"
 
@@ -27,8 +28,7 @@ export interface ProviderModelOptions extends ProviderModelsResult {
      * entries the user typed.
      */
     optionOrigins: Record<string, ModelOptionOrigin>
-    /** Triggers a listing request; safe to bind to a picker's `onOpen`. */
-    refreshRemoteModels: () => void
+    modelRefresh: ModelRefresh
 }
 
 export interface ProviderModelOptionsInput {
@@ -65,15 +65,18 @@ export function useProviderModelOptions({
 }: ProviderModelOptionsInput): ProviderModelOptions {
     const catalog = useProviderModels(providerId)
 
-    const probe = useCallback(async () => {
-        const response = await ModelsServiceClient.refreshProviderModels(
-            ProviderModelsRequest.create({ providerId, profileId, baseUrl, apiKey }),
-        )
-        return response.values
-    }, [apiKey, baseUrl, profileId, providerId])
+    const probe = useCallback(
+        async (forceRefresh: boolean) => {
+            const response = await ModelsServiceClient.refreshProviderModels(
+                ProviderModelsRequest.create({ providerId, profileId, baseUrl, apiKey, forceRefresh }),
+            )
+            return response.values
+        },
+        [apiKey, baseUrl, profileId, providerId],
+    )
 
     // Listing-only entries carry identity; catalog declarations are merged separately.
-    const { models: discovered, refresh: refreshRemoteModels } = useModelProbe({
+    const { models: discovered, modelRefresh } = useModelProbe({
         probe,
         credentialsKey: `${providerId}|${profileId ?? ""}|${baseUrl ?? ""}|${apiKey ?? ""}`,
         enabled: true,
@@ -101,5 +104,5 @@ export function useProviderModelOptions({
         return origins
     }, [catalog.models, discovered])
 
-    return { ...catalog, options, optionOrigins, refreshRemoteModels }
+    return { ...catalog, options, optionOrigins, modelRefresh }
 }

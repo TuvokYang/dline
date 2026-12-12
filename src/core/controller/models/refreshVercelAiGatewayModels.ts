@@ -39,7 +39,10 @@ let pendingRefresh: Promise<Record<string, ModelInfo>> | null = null
  * @param controller The controller used to persist models and update the Webview
  * @returns Record of model ID to ModelInfo (application types)
  */
-export async function refreshVercelAiGatewayModels(controller: Controller): Promise<Record<string, ModelInfo>> {
+export async function refreshVercelAiGatewayModels(
+    controller: Controller,
+    forceRefresh = false,
+): Promise<Record<string, ModelInfo>> {
     // If a fetch is already in progress, return the same promise
     if (pendingRefresh) {
         return pendingRefresh
@@ -48,7 +51,7 @@ export async function refreshVercelAiGatewayModels(controller: Controller): Prom
     // Start new fetch and track the promise
     pendingRefresh = (async () => {
         try {
-            return await fetchAndCacheModels(controller)
+            return await fetchAndCacheModels(controller, forceRefresh)
         } finally {
             // Clear pending promise when done (success or error)
             pendingRefresh = null
@@ -58,11 +61,11 @@ export async function refreshVercelAiGatewayModels(controller: Controller): Prom
     return pendingRefresh
 }
 
-async function fetchAndCacheModels(controller: Controller): Promise<Record<string, ModelInfo>> {
+async function fetchAndCacheModels(controller: Controller, forceRefresh: boolean): Promise<Record<string, ModelInfo>> {
     let models: Record<string, ModelInfo> = {}
 
     try {
-        const discovered = await discoverProviderModels(VERCEL_PROVIDER_ID)
+        const discovered = await discoverProviderModels(VERCEL_PROVIDER_ID, undefined, { forceRefresh })
 
         if (Object.keys(discovered).length > 0) {
             models = discovered

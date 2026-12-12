@@ -18,7 +18,7 @@ interface MoonshotProviderProps {
 /** Moonshot AI provider �?all data from ApiProfile. moonshotVersion stored in providerConfig. */
 export const MoonshotProvider = ({ showModelOptions, isPopup, profile, onUpdate }: MoonshotProviderProps) => {
     const { t } = useUiTranslation()
-    const { models, defaultModelId } = useProviderModels("moonshot")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("moonshot")
     const pc = profile.moonshot ?? MoonshotProviderConfig.create()
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -54,6 +54,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />

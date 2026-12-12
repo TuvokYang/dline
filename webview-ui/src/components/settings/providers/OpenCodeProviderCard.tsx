@@ -6,6 +6,7 @@ import { LocalizedDropdown, LocalizedOption } from "@/components/common/Localize
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
+import { type ModelRefresh, ModelRefreshButton } from "../common/ModelRefreshButton"
 import { DropdownContainer } from "../common/ModelSelector"
 import { ProfileField } from "../profile-ui"
 import ReasoningEffortSelector from "../ReasoningEffortSelector"
@@ -121,7 +122,7 @@ export interface OpenCodeProviderCardProps {
     readonly onPlanChange: (plan: OpenCodePlan) => void
     readonly onThinkingBudgetChange?: (budget: number) => void
     /** Asks the provider listing for model ids the local catalog does not know yet. */
-    readonly onRefreshModels?: () => void
+    readonly modelRefresh?: ModelRefresh
 }
 
 /**
@@ -150,7 +151,7 @@ export function OpenCodeProviderCard({
     onModelChange,
     onPlanChange,
     onThinkingBudgetChange,
-    onRefreshModels,
+    modelRefresh,
 }: OpenCodeProviderCardProps) {
     const { t } = useUiTranslation()
     const planOptions = openCodePlanOptions(t)
@@ -192,27 +193,30 @@ export function OpenCodeProviderCard({
             <ApiKeyField initialValue={apiKey} onChange={onApiKeyChange} providerName="OpenCode" />
 
             <ProfileField
-                description={onRefreshModels ? t("settings.ui.opencode.modelsHelp") : undefined}
+                description={modelRefresh ? t("settings.ui.opencode.modelsHelp") : undefined}
                 htmlFor={modelSelectId}
                 label={t("settings.ui.model")}>
-                <DropdownContainer className="dropdown-container min-w-0">
-                    <VSCodeDropdown
-                        aria-label={t("settings.ui.model")}
-                        className="min-h-7 w-full"
-                        id={modelSelectId}
-                        onChange={dropdownChangeHandler(onModelChange)}
-                        // Focus is the trigger, matching the other listing providers:
-                        // the user is about to pick a model, so this is the moment the
-                        // list should reflect the gateway rather than the build.
-                        onFocus={onRefreshModels}
-                        value={modelId}>
-                        {models.map((candidate) => (
-                            <VSCodeOption key={candidate} value={candidate}>
-                                {candidate}
-                            </VSCodeOption>
-                        ))}
-                    </VSCodeDropdown>
-                </DropdownContainer>
+                <div className="flex min-w-0 items-start gap-1.5">
+                    <DropdownContainer className="dropdown-container min-w-0 flex-1">
+                        <VSCodeDropdown
+                            aria-label={t("settings.ui.model")}
+                            className="min-h-7 w-full"
+                            id={modelSelectId}
+                            onChange={dropdownChangeHandler(onModelChange)}
+                            onFocus={modelRefresh?.onOpen}
+                            onPointerDown={modelRefresh?.onOpen}
+                            value={modelId}>
+                            {models.map((candidate) => (
+                                <VSCodeOption key={candidate} value={candidate}>
+                                    {candidate}
+                                </VSCodeOption>
+                            ))}
+                        </VSCodeDropdown>
+                    </DropdownContainer>
+                    {modelRefresh && (
+                        <ModelRefreshButton onRefresh={modelRefresh.onRefresh} refreshing={modelRefresh.refreshing} />
+                    )}
+                </div>
             </ProfileField>
 
             <ProfileField
