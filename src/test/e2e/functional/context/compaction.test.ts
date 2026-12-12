@@ -21,7 +21,7 @@ import { countOccurrences, estimateTokens, expectCompactionBudgetFormula } from 
 import { expectComposerPlaceholder, expectComposerText, PASTED_PNG_CHIP_NAME } from "@e2e/utils/composer"
 import { functionalJourney } from "@e2e/utils/functional-steps"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
-import { closeElectronHost, quitElectronHost } from "@e2e/utils/host-lifecycle"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { readTaskConversation, snapshotTaskIds, waitForNewTaskId, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import { expect, type Frame, type Locator, type TestInfo } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
@@ -1067,7 +1067,7 @@ async function checkAutomaticBudgetFormula(launch: JourneyLaunch): Promise<void>
  */
 e2e(
     "Context compaction - a reduced cap stops the task on a terminal Pass and keeps the Responses wire immutable",
-    async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
+    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
         await configureReducedCapScenario(dlineDir)
         const app = await openVSCode(workspaceDir)
         try {
@@ -1078,7 +1078,7 @@ e2e(
                 [
                     {
                         name: "A terminal hidden Pass failure stops the task and explains the outcome",
-                        run: () => checkTerminalHiddenPassFailure(launch),
+                        run: () => checkTerminalHiddenPassFailure(launch, dlineDocsDir),
                     },
                     {
                         name: "A hidden Pass preserves the immutable Responses wire across max-output and normal retries",
@@ -1093,8 +1093,9 @@ e2e(
     },
 )
 
-async function checkTerminalHiddenPassFailure(launch: JourneyLaunch): Promise<void> {
+async function checkTerminalHiddenPassFailure(launch: JourneyLaunch, dlineDocsDir: string): Promise<void> {
     const { allowances, server, sidebar, userDataDir } = launch
+    const before = await snapshotTaskIds(dlineDocsDir)
     server.resetOpenAiMock()
     const turnAMarker = "E2E_TERMINAL_FAILURE_TURN_A"
     const turnBMarker = "E2E_TERMINAL_FAILURE_TURN_B"
@@ -1203,7 +1204,7 @@ async function checkTerminalHiddenPassFailure(launch: JourneyLaunch): Promise<vo
     // No delayed automatic retry may fire after the manual recovery has completed.
     await sidebar.page().waitForTimeout(9_000)
     expect(server.getRequestCount("openai-compatible-responses")).toBe(5)
-    await closeCurrentTask(sidebar)
+    await closeScenarioTask(sidebar, dlineDocsDir, before)
     await expectNoNewDlineErrors(userDataDir, allowances)
 }
 
@@ -1370,7 +1371,7 @@ e2e(
  */
 e2e(
     "Auto compact - the absolute cap applies the shared 2K tolerance and a post-compaction Retry replays its request",
-    async ({ dlineDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
+    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }) => {
         await configureTriggerBoundary(dlineDir, 1_000_000, 272_000)
         const app = await openVSCode(workspaceDir)
         try {
@@ -1381,7 +1382,7 @@ e2e(
                 [
                     {
                         name: "The absolute cap applies the shared 2K tolerance",
-                        run: () => checkAbsoluteCapTolerance(launch),
+                        run: () => checkAbsoluteCapTolerance(launch, dlineDocsDir),
                     },
                     {
                         name: "A manual Retry after a post-compaction Provider failure replays the request without recompacting",
@@ -1396,8 +1397,9 @@ e2e(
     },
 )
 
-async function checkAbsoluteCapTolerance(launch: JourneyLaunch): Promise<void> {
+async function checkAbsoluteCapTolerance(launch: JourneyLaunch, dlineDocsDir: string): Promise<void> {
     const { allowances, server, sidebar, userDataDir } = launch
+    const before = await snapshotTaskIds(dlineDocsDir)
     server.resetOpenAiMock()
     const belowFeedback = "E2E_ABSOLUTE_BELOW_CONTINUE"
     const triggerFeedback = "E2E_ABSOLUTE_TRIGGER_CONTINUE"
@@ -1452,7 +1454,7 @@ async function checkAbsoluteCapTolerance(launch: JourneyLaunch): Promise<void> {
     expect(
         server.getMockConsumptions("openai-compatible-responses").every((request) => request.contractError === undefined),
     ).toBe(true)
-    await closeCurrentTask(sidebar)
+    await closeScenarioTask(sidebar, dlineDocsDir, before)
     await expectNoNewDlineErrors(userDataDir, allowances)
 }
 
@@ -1896,7 +1898,7 @@ e2e(
             expect(recoveredConversation).not.toContain(middleMarker)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, [/context window/i])
         } finally {
-            await quitElectronHost(app)
+            await closeElectronHost(app)
             helper.clearCachedFrame()
         }
     },

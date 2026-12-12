@@ -1170,6 +1170,9 @@ const forceLocalSearchStep = step("Force Local executes local Web Search instead
     await finishStep(sidebar)
 })
 
+// Match the local Web Fetch execution budget, not the generic UI response timeout.
+const MANUAL_FETCH_TERMINAL_MS = 30_000
+
 const manualWebFetchTerminalStep = step(
     "A manual local Web Fetch reaches a terminal state within the product budget",
     async (journey) => {
@@ -1205,7 +1208,7 @@ const manualWebFetchTerminalStep = step(
                         ? "failed"
                         : "running"
                 },
-                { intervals: [250, 500, 1_000] },
+                { timeout: MANUAL_FETCH_TERMINAL_MS, intervals: [250, 500, 1_000] },
             )
             .toMatch(/completed|failed/)
         await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()

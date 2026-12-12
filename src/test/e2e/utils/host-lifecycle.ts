@@ -24,45 +24,44 @@ export async function quitElectronHost(app: ElectronApplication | undefined): Pr
     await app.close()
 }
 
-/**
- * Playwright's Electron close waits for the app to quit, which never settles when
- * window teardown hangs. Bound it and terminate the host, then wait for the exit so a
- * later launch cannot race a process that still owns the profile directory.
- */
+function waitForHostExit(host: ChildProcess): Promise<boolean> {
+    if (host.exitCode !== null || host.signalCode !== null) return Promise.resolve(true)
+    return new Promise((resolve) => {
+        const finish = (exited: boolean) => {
+            clearTimeout(timer)
+            host.off("exit", onExit)
+            resolve(exited)
+        }
+        const onExit = () => finish(true)
+        const timer = setTimeout(() => finish(false), FUNCTIONAL_RESPONSE_MS)
+        host.once("exit", onExit)
+    })
+}
+
+/** Wait for the process that owns the profile, not for Playwright's close RPC to settle. */
 export async function closeElectronHost(
     app: ElectronApplication | undefined,
     options?: { requireGraceful: boolean },
 ): Promise<void> {
     if (!app) return
     const host = hostProcesses.get(app) ?? app.process()
-    if (host.exitCode !== null || host.signalCode !== null) return
-    let deadline: ReturnType<typeof setTimeout> | undefined
-    let closeFailure: unknown
-    try {
-        await Promise.race([
-            quitElectronHost(app),
-            new Promise<never>((_, reject) => {
-                deadline = setTimeout(
-                    () => reject(new Error(`VS Code did not close in ${FUNCTIONAL_RESPONSE_MS}ms`)),
-                    FUNCTIONAL_RESPONSE_MS,
-                )
-            }),
-        ])
-    } catch (error) {
-        closeFailure = error
-        host.kill("SIGKILL")
-    } finally {
-        clearTimeout(deadline)
-    }
+    const exited = waitForHostExit(host)
     if (host.exitCode === null && host.signalCode === null) {
-        await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, FUNCTIONAL_RESPONSE_MS)
-            host.once("exit", () => {
-                clearTimeout(timer)
-                resolve()
-            })
-        })
+        // A disconnected Playwright transport can reject (or leave the RPC pending) after a clean exit.
+        void quitElectronHost(app).catch(() => undefined)
     }
-    // On teardown preserve the failure that ended the test; during a real restart report it.
-    if (options?.requireGraceful && closeFailure !== undefined) throw closeFailure
+    const exitedBeforeDeadline = await exited
+    if (!exitedBeforeDeadline) {
+        const killed = waitForHostExit(host)
+        host.kill("SIGKILL")
+        if (!(await killed)) throw new Error("VS Code process did not exit after SIGKILL")
+    }
+    // Let Node drain pending output before releasing pipe handles that outlive the host.
+    // Playwright removes the host from worker cleanup on `close`, not on `exit`.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    for (const pipe of host.stdio) pipe?.destroy()
+    if (options?.requireGraceful) {
+        if (!exitedBeforeDeadline) throw new Error(`VS Code did not exit gracefully in ${FUNCTIONAL_RESPONSE_MS}ms`)
+        if (host.exitCode !== 0) throw new Error(`VS Code did not exit cleanly: code=${host.exitCode}, signal=${host.signalCode}`)
+    }
 }

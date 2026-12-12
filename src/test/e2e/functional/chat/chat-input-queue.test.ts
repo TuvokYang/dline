@@ -263,16 +263,17 @@ folderE2e(
                     },
                 },
                 {
-                    // An interaction is created before its anchor is presented, and the composer is
-                    // disabled for that window. A send landing there was routed to the queue, but
-                    // the queue only drains at a turn end or tool round, so the entry sat there
-                    // while the task kept working and no Cancel was offered.
-                    name: "A send during the interaction opening window is not queued",
+                    name: "Input queued before a follow-up is delivered as its reply",
                     run: async () => {
                         server.resetOpenAiMock()
+                        const callId = "call_queue_followup"
+                        const reply = "E2E_OPENING_INPUT"
+                        const question = sidebar.getByText("E2E_OPENING_QUESTION", { exact: false }).last()
+                        const queue = sidebar.getByTestId("input-queue-toggle")
                         server.enqueueOpenAiResponses(
                             {
                                 type: "tool",
+                                id: callId,
                                 name: "ask_followup_question",
                                 arguments: { question: "E2E_OPENING_QUESTION" },
                                 holdUntilReleased: "queue-opening",
@@ -288,17 +289,28 @@ folderE2e(
                         await input.fill("E2E_OPENING_TASK")
                         await sidebar.getByTestId("send-button").click()
                         await expect.poll(() => server.openAiRequestCount).toBe(1)
+                        await expect(sidebar.locator('[data-testid="send-button"][data-action="cancel"]')).toBeVisible()
+                        await expect(question).toHaveCount(0)
 
-                        // Type while the interaction is still being opened rather than waiting for
-                        // the question to render, which is the window the user reported.
-                        await input.fill("E2E_OPENING_INPUT")
+                        // The gate holds the Provider response, not the dialog. Input queues while
+                        // the model is still working and must leave the queue once the ask can receive it.
+                        await input.fill(reply)
                         await input.press("Enter")
-
-                        // Whatever the composer decides, the input must not end up parked in a
-                        // queue: either it is sent, or it stays in the composer for the user.
-                        await expect(sidebar.getByTestId("input-queue-toggle")).toHaveCount(0)
+                        await expect(queue).toHaveText("Queue 1")
+                        expect(server.openAiRequestCount).toBe(1)
                         server.releaseResponseGate("queue-opening")
-                        await expect(sidebar.getByText("E2E_OPENING_QUESTION", { exact: false }).last()).toBeVisible()
+
+                        await expect(question).toBeVisible()
+                        await expect(sidebar.getByText("E2E_OPENING_DONE", { exact: false }).last()).toBeVisible()
+                        await expect.poll(() => server.openAiRequestCount).toBe(2)
+                        await expect(queue).toHaveCount(0)
+                        await expectComposerText(input, "")
+                        const delivered = server.getMockConsumptions()[1]
+                        if (!delivered) throw new Error("Missing follow-up queue delivery request")
+                        expectOwnedUserFeedback(delivered, [callId], [reply])
+                        const deliveredRow = sidebar.getByTestId("queued-user-input").filter({ hasText: reply })
+                        await expect(deliveredRow).toHaveCount(1)
+                        await expect(deliveredRow).toHaveAttribute("data-queue-state", "delivered")
                         await folderHost.expectNoNewDlineErrors()
                         await closeTaskBetweenScenarios(sidebar)
                     },

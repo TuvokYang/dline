@@ -153,7 +153,7 @@ folderE2e(
     "Task lifecycle - chat input, draft ownership and turn-end tools share one session",
     async function checkDraftOwnership({ folderHost, server }) {
         e2e.setTimeout(900_000)
-        const { page, sidebar, userDataDir } = folderHost
+        const { page, sidebar } = folderHost
         await folderHost.closeOpenTask()
 
         /** Return to the empty composer so the next step starts its own task. */
@@ -213,7 +213,7 @@ folderE2e(
                     await expectComposerText(input, "")
                     await page.waitForTimeout(500)
                     expect(server.openAiRequestCount).toBe(1)
-                    await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+                    await folderHost.expectNoNewDlineErrors()
                 },
             },
             {
@@ -257,7 +257,7 @@ folderE2e(
                     await expect(submittedFeedback).toHaveCount(0)
                     expect(server.openAiRequestCount).toBe(1)
                     expect(JSON.stringify(server.getOpenAiRequestBodies())).not.toContain(unsentDraft)
-                    await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+                    await folderHost.expectNoNewDlineErrors()
                 },
             },
             {
@@ -334,7 +334,7 @@ folderE2e(
                     await expect(
                         sidebar.getByTestId(/^(?:direct|queued)-user-input$/).filter({ hasText: finalDraft }),
                     ).toHaveCount(0)
-                    await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+                    await folderHost.expectNoNewDlineErrors()
                 },
             },
             {
@@ -389,7 +389,7 @@ folderE2e(
                     await expect(submittedFeedback).toHaveCount(0)
                     expect(server.openAiRequestCount).toBe(2)
                     expect(JSON.stringify(server.getOpenAiRequestBodies())).not.toContain(unsentDraft)
-                    await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+                    await folderHost.expectNoNewDlineErrors()
                 },
             },
             {
@@ -472,7 +472,7 @@ folderE2e(
                         },
                         "E2E_UNSENT_FOLLOWUP_TURN_END",
                     )
-                    await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+                    await folderHost.expectNoNewDlineErrors()
                 },
             },
         ]
@@ -485,7 +485,7 @@ folderE2e(
     "Task lifecycle - streaming draft ownership shares one DeepSeek session",
     async function checkStreamingDraftOwnership({ folderHost, server }) {
         e2e.setTimeout(600_000)
-        const { page, sidebar, userDataDir } = folderHost
+        const { page, sidebar } = folderHost
         await folderHost.closeOpenTask()
         await selectProfile(sidebar, E2E_PROFILE_NAMES.mockDeepSeek)
         await functionalJourney([
@@ -536,7 +536,7 @@ folderE2e(
                     expect(
                         JSON.stringify(server.getMockConsumptions("deepseek-chat").map((entry) => entry.requestBody)),
                     ).not.toContain(unsentDraft)
-                    await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+                    await folderHost.expectNoNewDlineErrors()
                 },
             },
             {
@@ -610,7 +610,7 @@ folderE2e(
                     await expect(thinkingButton).toBeVisible()
                     await thinkingButton.click()
                     await expect(partial).toHaveCount(1)
-                    await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+                    await folderHost.expectNoNewDlineErrors()
                 },
             },
         ])

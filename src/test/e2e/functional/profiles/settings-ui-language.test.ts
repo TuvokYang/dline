@@ -110,7 +110,7 @@ e2e(
 
             app = await openVSCode(workspaceDir, {}, { locale: "en" })
             page = await app.firstWindow()
-            await E2ETestHelper.openClineSidebar(page)
+            await E2ETestHelper.openClineSidebar(page, { restoring: true })
             const reopened = await helper.getSidebar(page)
             await helper.signin(reopened)
             await general(page, reopened)
@@ -356,7 +356,7 @@ e2e(
             app = undefined
             app = await openVSCode(workspaceDir, {}, { locale: "en" })
             page = await app.firstWindow()
-            await E2ETestHelper.openClineSidebar(page)
+            await E2ETestHelper.openClineSidebar(page, { restoring: true })
             const reopened = await helper.getSidebar(page)
             await helper.signin(reopened)
             await general(page, reopened)

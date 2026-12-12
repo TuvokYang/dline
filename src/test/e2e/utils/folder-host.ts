@@ -21,6 +21,7 @@ export interface FolderHost {
     readonly userDataDir: string
     /** The Dline data root of this host, for tests that inspect persisted files. */
     readonly dlineDir: string
+    readonly dlineHomeDir: string
     readonly dlineDocsDir: string
     /** The workspace this host opened, for tests that hand paths to the product. */
     readonly workspaceDir: string
@@ -198,6 +199,7 @@ export const folderE2e = e2e.extend<{ folderHost: FolderHost }, FolderWorkerFixt
                 ...opened,
                 userDataDir: folderLaunchIsolation.userDataDir,
                 dlineDir: folderDirectories.dlineDir,
+                dlineHomeDir: folderDirectories.dlineHomeDir,
                 dlineDocsDir: folderDirectories.dlineDocsDir,
                 workspaceDir: folderWorkspaceDir,
                 // A restart is part of the assertion, not a way to get a fresh host: the folder

@@ -77,4 +77,7 @@ folderE2e("Completion review annotates the selected snapshot in the VS Code diff
     await expect(editor.getByText(selectedSnapshot, { exact: true })).toBeVisible()
     await expect(editor.getByText(laterEdit, { exact: true })).toHaveCount(0)
     await expect(explainButtons.last()).toBeEnabled()
+    await folderHost.expectNoNewDlineErrors([
+        /\[error\] Error in explainChanges: "No inline explanations were returned for this completion"$/,
+    ])
 })

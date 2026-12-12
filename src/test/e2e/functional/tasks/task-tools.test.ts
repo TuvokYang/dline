@@ -1264,12 +1264,23 @@ e2e(
 
                     const emittedPath = path.join(workspaceDir, "e2e-terminal-tail.emitted")
                     const parentScriptPath = path.join(workspaceDir, "e2e-terminal-tail-parent.cjs")
-                    // Each emitted line is confirmed by appending its sequence. Windows cancels the
-                    // command with a force kill, so a truncating rewrite could leave the marker empty
-                    // even though every earlier line was emitted and drained.
+                    // Confirm only a completed write, and let the stream handle a full pipe rather than
+                    // failing the fixture with EAGAIN. Append so a force kill cannot erase earlier confirmations.
                     await writeFile(
                         parentScriptPath,
-                        `const fs = require("node:fs")\nconst emitted = ${JSON.stringify(emittedPath)}\nlet sequence = 0\nconsole.log("E2E_TERMINAL_CANCEL_DRAIN_STARTED")\nsetInterval(() => {\n  sequence += 1\n  fs.writeSync(1, \`E2E_TERMINAL_CANCEL_TAIL_\${sequence}\\n\`)\n  fs.appendFileSync(emitted, \`\${sequence}\\n\`)\n}, 1)\n`,
+                        `const fs = require("node:fs")
+const emitted = ${JSON.stringify(emittedPath)}
+let sequence = 0
+function emitNext() {
+  sequence += 1
+  process.stdout.write(\`E2E_TERMINAL_CANCEL_TAIL_\${sequence}\\n\`, (error) => {
+    if (error) throw error
+    fs.appendFileSync(emitted, \`\${sequence}\\n\`)
+    setTimeout(emitNext, 1)
+  })
+}
+process.stdout.write("E2E_TERMINAL_CANCEL_DRAIN_STARTED\\n", emitNext)
+`,
                         "utf8",
                     )
                     /** The greatest sequence whose confirmation line was written completely. */

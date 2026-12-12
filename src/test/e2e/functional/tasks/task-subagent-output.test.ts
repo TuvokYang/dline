@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import * as path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { folderE2e } from "@e2e/utils/folder-host"
-import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { e2e } from "@e2e/utils/helpers"
 import { captureRegion } from "@e2e/utils/region-screenshot"
 import { openSubagentCard, subagentCardByTask } from "@e2e/utils/subagent-card"
 import { sendTask, setAutoApproveAction } from "@e2e/utils/task-tool-fixture"
@@ -44,7 +44,7 @@ folderE2e(
     "Tools - subagent retains request history and applies its YAML output budget",
     async function checkSubagentBudget({ folderHost, server }) {
         e2e.setTimeout(180_000)
-        const { sidebar, userDataDir, workspaceDir } = folderHost
+        const { sidebar, workspaceDir } = folderHost
         await folderHost.closeOpenTask()
         const subagentDirectory = path.join(workspaceDir, ".agents", "subagents")
         const yamlSystemPromptMarker = "E2E_SUBAGENT_YAML_SYSTEM_PROMPT"
@@ -180,7 +180,7 @@ Return only the highest-value findings.`,
         expect(returnedResult).toContain("E2E_SUBAGENT_BUDGET_PREFIX_")
         expect(returnedResult).toContain(truncatedResultMarker)
         expect(returnedResult).not.toContain(omittedTailMarker)
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+        await folderHost.expectNoNewDlineErrors()
     },
 )
 
@@ -188,7 +188,7 @@ folderE2e(
     "Tools - subagent aligns header actions, wraps context, and orders Tools before output",
     async function checkSubagentLayout({ folderHost, server }) {
         e2e.setTimeout(180_000)
-        const { page, sidebar, userDataDir } = folderHost
+        const { page, sidebar } = folderHost
         await folderHost.closeOpenTask()
         await page.setViewportSize({ width: 1200, height: 800 })
         const subagentTask = "E2E_SUBAGENT_RENDERING_TASK"
@@ -395,6 +395,6 @@ folderE2e(
             }),
         ).toEqual({ overflowX: "hidden", overflowY: "auto" })
         await captureRegion(folderHost.app, subagentCard, e2e.info().outputPath("subagent-bounded-sections.png"))
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+        await folderHost.expectNoNewDlineErrors()
     },
 )
