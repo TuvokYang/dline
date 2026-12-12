@@ -1,6 +1,9 @@
 /**
  * OpenAI provider model definitions.
  * GPT-6 metadata verified against official OpenAI model pages (2026-09-30 UTC).
+ * GPT-6.3 Astra metadata and Standard pricing verified on 2026-12-12 UTC:
+ * https://developers.openai.com/api/docs/models/gpt-6.3-astra
+ * https://developers.openai.com/api/docs/pricing.md
  * GPT-6.2 verified on 2026-11-19 UTC:
  * https://developers.openai.com/api/docs/models/gpt-6.2-astra
  * https://developers.openai.com/api/docs/models/gpt-6.2-sol
@@ -107,7 +110,18 @@ const gpt54Thinking: FrontierOptions = {
 }
 
 export const openAiModels: Record<string, ModelInfo> = {
-    // GPT-6.2 tool calling requires Responses. The API does not accept effort "none".
+    // GPT-6.2 and 6.3 require Responses for tool calling and do not accept effort "none".
+    "gpt-6.3-astra": frontierModel(
+        "gpt-6.3-astra",
+        { inputPrice: 8, outputPrice: 40, cacheReadsPrice: 0.4, cacheWritesPrice: 10 },
+        {
+            name: "GPT-6.3 Astra",
+            effortLevels: ["low", "medium", "high", "xhigh", "max"],
+            defaultEnabled: true,
+            canDisable: false,
+            usagePricing: true,
+        },
+    ),
     "gpt-6.2-astra": frontierModel(
         "gpt-6.2-astra",
         { inputPrice: 8, outputPrice: 40, cacheReadsPrice: 0.4, cacheWritesPrice: 10 },
@@ -246,4 +260,4 @@ export const openAiModels: Record<string, ModelInfo> = {
 }
 
 /** Default model ID for the OpenAI API-key provider. */
-export const openAiDefaultModelId = "gpt-5.6-sol"
+export const openAiDefaultModelId = "gpt-6.2-sol"

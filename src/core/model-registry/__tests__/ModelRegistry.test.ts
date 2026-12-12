@@ -420,6 +420,41 @@ describe("ModelRegistry", () => {
     })
 
     describe("getProviderModels", () => {
+        it("publishes the built-in Astra model when the OpenAI gateway has no listing", async () => {
+            await fsPromises.writeFile(
+                path.join(tempDir, "openai.json"),
+                JSON.stringify({
+                    provider: "openai",
+                    providerName: "OpenAI",
+                    billingMode: "token",
+                    models: { "gpt-5.6-sol": { id: "gpt-5.6-sol" } },
+                    defaultModelId: "gpt-5.6-sol",
+                }),
+            )
+            await registry.initialize()
+
+            const discovered = await mockFetchForTesting(
+                async () => new Response(null, { status: 405 }),
+                () =>
+                    refreshProviderModels(
+                        {} as Controller,
+                        {
+                            providerId: "openai",
+                            baseUrl: "https://openai-gateway.example/v1",
+                            apiKey: "test-key",
+                        } as ProviderModelsRequest,
+                    ),
+            )
+            expect(discovered.values).to.deep.equal([])
+
+            const settings = await getAvailableModels({} as Controller)
+            const openai = settings.providers.find((group) => group.provider === "openai")
+            const astra = openai?.models.find((model) => model.id === "gpt-6.3-astra")
+            expect(astra?.apiFormats).to.deep.equal([ApiFormat.OPENAI_RESPONSES])
+            expect(astra?.capabilities?.contextWindow).to.equal(1_050_000)
+            expect(openai?.defaultModelId).to.equal("gpt-6.2-sol")
+        })
+
         it("marks every OpenAI conversation model as capable of the image generation server tool", async () => {
             await fsPromises.writeFile(
                 path.join(tempDir, "openai.json"),

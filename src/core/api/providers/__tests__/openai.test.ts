@@ -274,8 +274,11 @@ describe("OpenAiHandler", () => {
 
     it.each([
         { modelId: "gpt-5.4", config: undefined, expected: { effort: "none" } },
+        { modelId: "gpt-5.4", config: { enableThinking: true }, expected: { effort: "xhigh", summary: "auto" } },
         { modelId: "gpt-5.6-sol", config: { effort: "max" }, expected: { effort: "max", summary: "auto" } },
-        { modelId: "gpt-6.1-sol", config: undefined, expected: { effort: "medium", summary: "auto" } },
+        { modelId: "gpt-6.1-sol", config: undefined, expected: { effort: "xhigh", summary: "auto" } },
+        { modelId: "gpt-6.2-sol", config: undefined, expected: { effort: "xhigh", summary: "auto" } },
+        { modelId: "gpt-6.2-sol", config: { effort: "high" }, expected: { effort: "high", summary: "auto" } },
         { modelId: "gpt-5.5-pro", config: { enableThinking: false }, expected: { summary: "auto" } },
     ])("encodes the bundled $modelId default or legal preference in a real Responses request", async ({
         modelId,

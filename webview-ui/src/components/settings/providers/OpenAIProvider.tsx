@@ -1,10 +1,10 @@
-import { type ModelInfo, openAiModelInfoSaneDefaults } from "@shared/api"
+import { openAiModelInfoSaneDefaults } from "@shared/api"
 import { ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
 import { OpenAiProviderConfig } from "@shared/proto/dline/provider/openai"
 import { openAiEndpointToApiFormat, resolveApiFormat } from "@shared/providers/api-format"
 import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { resolveSearchModel, withSearchChoice } from "@shared/providers/model-web-search"
-import { resolveOpenAIModel } from "@shared/providers/openai-model-info"
+import { resolveOpenAIProviderModel } from "@shared/providers/openai-model-info"
 import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { isServerToolEnabled, withServerToolSwitch } from "@shared/providers/server-tool-switches"
@@ -95,13 +95,13 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
     const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
     const declaredModel = matchingModel ?? registryModel ?? { ...openAiModelInfoSaneDefaults, id: modelId }
     const searchModel = resolveSearchModel(registryModel ?? declaredModel, matchingModel)
-    const baseModel = resolveOpenAIModel(
+    const baseModel = resolveOpenAIProviderModel(
         modelId,
         { ...declaredModel, capabilities: { ...declaredModel.capabilities, tools: searchModel.capabilities?.tools } },
         models,
     )
     const searchUndeclared = (registryModel ?? declaredModel).capabilities?.tools === undefined
-    const modelInfo: ModelInfo = buildEffectiveModelInfo(modelId, baseModel, {
+    const modelInfo = buildEffectiveModelInfo(modelId, baseModel, {
         capabilities: pc.capabilities,
         pricing: pc.pricing,
         enableLongContext: pc.enableLongContext,

@@ -6,7 +6,7 @@ import { prioritizeApiFormat, resolveApiFormat } from "./api-format"
 import { buildEffectiveModelInfo, type ProviderModelOverrides } from "./effective-model-info"
 import { inheritModelInfo } from "./model-inheritance"
 import { resolveSearchModel, supportsSearchOverride } from "./model-web-search"
-import { resolveOpenAIModel } from "./openai-model-info"
+import { resolveOpenAIModel, resolveOpenAIProviderModel } from "./openai-model-info"
 import { type OpenCodeMode, type ProviderRegion, resolveCatalogProviderKey } from "./provider-catalog-key"
 import { readProviderConfigField } from "./provider-config"
 import type { ProviderModelsConfig } from "./types"
@@ -256,13 +256,15 @@ export function resolveProfileModelInfo(
         : selected
     const models = providerModels?.models ?? {}
     const baseModel =
-        profile.provider === "openai" || profile.provider === "openai-codex"
-            ? resolveOpenAIModel(modelId, selectedBase, models)
-            : profile.provider === "anthropic" || profile.provider === "claude-code"
-              ? inheritModelInfo(modelId, selectedBase, models, "claude")
-              : profile.provider === "antigravity"
-                ? resolveAntigravityModel(modelId, selectedBase)
-                : selectedBase
+        profile.provider === "openai"
+            ? resolveOpenAIProviderModel(modelId, selectedBase, models)
+            : profile.provider === "openai-codex"
+              ? resolveOpenAIModel(modelId, selectedBase, models)
+              : profile.provider === "anthropic" || profile.provider === "claude-code"
+                ? inheritModelInfo(modelId, selectedBase, models, "claude")
+                : profile.provider === "antigravity"
+                  ? resolveAntigravityModel(modelId, selectedBase)
+                  : selectedBase
 
     const modelInfo = buildEffectiveModelInfo(modelId || baseModel?.id, baseModel, {
         ...resolveProfileOverrides(profile),

@@ -12,7 +12,7 @@ import { ImageGenerationSource } from "@shared/proto/dline/profile"
 import { OpenAiPromptCacheMode } from "@shared/proto/dline/provider/openai"
 import { openAiEndpointToApiFormat, prioritizeApiFormat, resolveApiFormat } from "@shared/providers/api-format"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
-import { resolveOpenAIModel } from "@shared/providers/openai-model-info"
+import { resolveOpenAIProviderModel } from "@shared/providers/openai-model-info"
 import { normalizeOpenAiServiceTier } from "@shared/storage/types"
 import OpenAI from "openai"
 import type { ChatCompletionChunk, ChatCompletionFunctionTool, ChatCompletionTool } from "openai/resources/chat/completions"
@@ -308,7 +308,7 @@ export class OpenAiHandler extends ApiHandler {
             (this.modelInfo?.id === this.modelId ? this.modelInfo : undefined) ??
             openAiModels[this.modelId] ??
             openAiModelInfoSaneDefaults
-        return buildEffectiveModelInfo(this.modelId, resolveOpenAIModel(this.modelId, base, openAiModels), {
+        return buildEffectiveModelInfo(this.modelId, resolveOpenAIProviderModel(this.modelId, base, openAiModels), {
             capabilities: this.config?.capabilities,
             pricing: this.config?.pricing,
             enableLongContext: this.config?.enableLongContext,

@@ -407,6 +407,9 @@ export class ModelRegistry {
         }
 
         const seed = getProviderSeedConfig("openai")
+        const storedDefault = configured.defaultModelId
+        // Older installations have the previous stock default in their seed file.
+        const usesOldDefault = storedDefault === "gpt-5.6-sol" && configured.models[storedDefault]?.userDefined !== true
         const models = {
             ...(seed?.models ?? {}),
             ...(configured?.models ?? {}),
@@ -423,7 +426,7 @@ export class ModelRegistry {
                     withRequiredServerTool(model, ServerTool.IMAGE_GENERATION),
                 ]),
             ),
-            defaultModelId: configured?.defaultModelId ?? seed?.defaultModelId,
+            defaultModelId: usesOldDefault ? (seed?.defaultModelId ?? storedDefault) : (storedDefault ?? seed?.defaultModelId),
             imageModels: {
                 ...(seed?.imageModels ?? {}),
                 ...(configured?.imageModels ?? {}),

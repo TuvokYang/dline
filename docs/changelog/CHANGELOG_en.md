@@ -3,12 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- The built-in OpenAI model picker includes GPT-6.3 Astra without relying on remote model discovery.
 - The Antigravity provider uses your local `agy` sign-in and runs tools through Dline in standard mode, with optional tool delegation to `agy` for subagents under Dline’s approval settings.
 - Antigravity Profiles offer model-specific reasoning effort, five-hour and weekly quotas, and cost estimates based on custom prices.
 - Main tasks and standard subagents stop a repeating reply or reasoning stream and automatically continue the task.
 - General settings add a stream idle timeout in seconds (120 by default); when a model response produces nothing within that window, Dline stops the request and sends it again.
 
 ### Changed
+- OpenAI defaults to GPT-6.2 Sol and uses `xhigh` for models that support it when thinking is enabled and no effort is selected.
 - Panels in the same workspace share quota readings for the active Profile, including the recent tasks view and narrow sidebars.
 - Compaction summaries show scrollable Markdown in a collapsible view with task progress listed separately.
 - When a follow-up arrives during a task, Dline prompts the model to answer it and continue unfinished steps.
