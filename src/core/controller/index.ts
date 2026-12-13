@@ -1563,12 +1563,7 @@ export class Controller {
                             providerInfo,
                             this.stateManager.getGlobalStateKey("nativeToolCallEnabled") === true,
                         ),
-                    resolveParallelToolCallingEnabled: (providerInfo) =>
-                        this.stateManager.getGlobalSettingsKey("enableParallelToolCalling") === true &&
-                        isNativeToolCallingConfig(
-                            providerInfo,
-                            this.stateManager.getGlobalStateKey("nativeToolCallEnabled") === true,
-                        ),
+                    readParallelTools: () => this.stateManager.getGlobalSettingsKey("enableParallelToolCalling") === true,
                     getParentTaskId: async () => {
                         const { OrchestratorController } = await import("@/core/orchestrator/OrchestratorController")
                         return OrchestratorController.getInstance().getParentTaskId(taskId)

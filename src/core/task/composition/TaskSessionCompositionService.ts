@@ -192,7 +192,7 @@ export interface TaskSessionPromptHost {
     readonly shouldUseNativeToolCalls: Parameters<TaskPromptContextOwner["build"]>[0] extends infer _Provider
         ? (provider: Parameters<TaskPromptContextOwner["build"]>[0]) => boolean
         : never
-    readonly resolveParallelToolCallingEnabled: (provider: Parameters<TaskPromptContextOwner["build"]>[0]) => boolean
+    readonly readParallelTools: () => boolean
     readonly getParentTaskId: () => Promise<string | undefined>
 }
 
@@ -578,7 +578,7 @@ export class TaskSessionCompositionService {
                 getMode: () => settings.mode,
                 getTaskCapabilityToggles: options.prompt.readCapabilityToggles,
                 shouldUseNativeToolCalls: options.prompt.shouldUseNativeToolCalls,
-                resolveParallelToolCallingEnabled: options.prompt.resolveParallelToolCallingEnabled,
+                readParallelTools: options.prompt.readParallelTools,
                 getParentTaskId: options.prompt.getParentTaskId,
             },
             terminalExecutionMode: options.prompt.terminalExecutionMode,

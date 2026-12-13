@@ -49,7 +49,7 @@ interface PromptContextRuntime {
     readonly getMode: () => Mode
     readonly getTaskCapabilityToggles: () => TaskCapabilityToggles
     readonly shouldUseNativeToolCalls: (providerInfo: Readonly<ApiProviderInfo>) => boolean
-    readonly resolveParallelToolCallingEnabled: (providerInfo: Readonly<ApiProviderInfo>) => boolean
+    readonly readParallelTools: () => boolean
     readonly getParentTaskId: () => Promise<string | undefined>
 }
 
@@ -264,7 +264,7 @@ export class TaskPromptContextOwner {
             ...(selectedApiFormat === undefined ? {} : { selectedApiFormat }),
             enableNativeToolCalls: this.options.runtime.shouldUseNativeToolCalls(providerInfo),
             mcpToolsOnDemand: this.options.stateManager.getGlobalSettingsKey("mcpToolsOnDemandEnabled") === true,
-            enableParallelToolCalling: this.options.runtime.resolveParallelToolCallingEnabled(providerInfo),
+            enableParallelToolCalling: this.options.runtime.readParallelTools(),
             terminalExecutionMode: this.options.terminalExecutionMode,
             defaultTerminalProfile: this.options.stateManager.getGlobalSettingsKey("defaultTerminalProfile") ?? "default",
             terminalCommandTimeoutSeconds:

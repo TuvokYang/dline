@@ -25,7 +25,8 @@ import { buildPromptFreshnessBaseline, comparePromptFreshness } from "./PromptFr
 // a contract bump discards those stored projections for an in-flight task.
 // 7: main-task prompts add explicit communication and full-objective completion
 // contracts, so frozen tasks should rebuild the system prompt and tool guidance.
-export const SYSTEM_PROMPT_CONTRACT_VERSION = 7
+// 8: XML main tasks now honor the local parallel tool setting, including Lite guidance.
+export const SYSTEM_PROMPT_CONTRACT_VERSION = 8
 
 export interface BuiltSystemPrompt {
     readonly systemPrompt: string
