@@ -1,4 +1,4 @@
-import { acceptAwayDeadline, dueAwayInteraction, reduceAway, resumesAutomaticResponse } from "./away"
+import { acceptAwayDeadline, dueAwayInteraction, isAway, reduceAway, resumesAutomaticResponse } from "./away"
 import { reduceDialog, withoutAbandonedReview } from "./machines/dialog"
 import { composeRoundCommand, expireAbandonedCompaction, isPlainTextWarningTurn, reduceFlow } from "./machines/flow"
 import { ALL_HALT_PARTICIPANTS, reduceHalt, validateHaltEvent } from "./machines/halt"
@@ -27,6 +27,7 @@ import {
 } from "./turn/turn-progress"
 import type {
     Command,
+    ComposeRoundCommand,
     Diagnostic,
     DialogInteraction,
     JournalWatermark,
@@ -615,25 +616,35 @@ function applyCommandOwnership(state: TaskState, commands: readonly Command[]): 
     return next
 }
 
+/** Every reply continuation can deliver steering, even if there were no tool results. */
+function composeAfterReply(
+    state: TaskState,
+    sequence: number,
+    output: Pick<ComposeRoundCommand, "toolTerminals" | "continuation" | "continuationChannel"> = {},
+): ComposeRoundCommand {
+    const steering = selectRetainedQueueEntryIds(state.intake, "tool_round")
+    const base = commandBase(state, sequence)
+    return composeRoundCommand(base, {
+        ...output,
+        admittedEntryIds: [...pendingIntakeEntryIds(state.intake), ...steering],
+        ...(steering.length > 0
+            ? {
+                  queueDelivery: {
+                      deliveryId: `queue:tool_round:${base.commandId}`,
+                      point: "tool_round",
+                      ownerId: base.commandId,
+                      generation: state.generation,
+                  },
+              }
+            : {}),
+    })
+}
+
 /** Retire a settled turn and compose the round that reports every block's outcome. */
 function settledTurnCommands(next: TaskState, turnId: string): readonly Command[] {
-    const retained = selectRetainedQueueEntryIds(next.intake, "tool_round")
-    const compose = composeRoundCommand(commandBase(next, 1), {
-        admittedEntryIds: [...pendingIntakeEntryIds(next.intake), ...retained],
-        ...toolTerminalManifestPayload(next.turn),
-    })
-    const queueDelivery =
-        retained.length > 0
-            ? {
-                  deliveryId: `queue:tool_round:${compose.commandId}`,
-                  point: "tool_round" as const,
-                  ownerId: compose.commandId,
-                  generation: next.generation,
-              }
-            : undefined
     return [
         { ...commandBase(next, 0), type: "tool.retire", turnId },
-        queueDelivery === undefined ? compose : { ...compose, queueDelivery },
+        composeAfterReply(next, 1, toolTerminalManifestPayload(next.turn)),
     ]
 }
 
@@ -792,8 +803,7 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
         // queued meanwhile travels with the round, as every other round's input does.
         if (!canOpenNextRound(next)) return []
         return [
-            composeRoundCommand(commandBase(next, 0), {
-                admittedEntryIds: pendingIntakeEntryIds(next.intake),
+            composeAfterReply(next, 0, {
                 continuation: "generation_loop",
                 continuationChannel: event.channel,
             }),
@@ -810,16 +820,12 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
             // Anything that arrived while the turn ran is waiting for a round to
             // carry it. That is the user speaking again, not the model continuing
             // itself, so it opens a round regardless of the text-only budget.
-            const pending = pendingIntakeEntryIds(next.intake)
-            if (pending.length > 0 && canOpenNextRound(next)) {
-                return [composeRoundCommand(commandBase(next, 0), { admittedEntryIds: pending })]
-            }
+            const compose = composeAfterReply(next, 0)
+            if (compose.admittedEntryIds.length > 0 && canOpenNextRound(next)) return [compose]
             if (!activePrimary(previous) && next.dialog.primary?.kind === MISTAKE_LIMIT_DIALOG_KIND) {
                 return [{ ...commandBase(next, 0), type: "dialog.prepare", ...dialogCommandInput(next.dialog.primary) }]
             }
-            return continuesWithoutTools(next)
-                ? [composeRoundCommand(commandBase(next, 0), { admittedEntryIds: [], continuation: "no_tools_used" })]
-                : []
+            return continuesWithoutTools(next) ? [{ ...compose, continuation: "no_tools_used" }] : []
         }
         const readyBlocks = next.turn.blocks.filter((block) => block.phase === "ready")
         if (readyBlocks.length > 0) {
@@ -1095,7 +1101,7 @@ export function transition(state: TaskState, event: TaskEvent, awayTimeoutMs?: n
     if (invalid) return reject(state, invalid.reason, invalid.message)
 
     const nextRevision = state.revision + 1
-    const flow = reduceFlow(state.flow, event)
+    const flow = reduceFlow(state.flow, event, { countPlainTextAsMistake: isAway(state) })
     const turn = reduceTurn(state.turn, event)
     const dialog = reduceDialog(state.dialog, event, nextRevision)
     const intake = reduceIntake(state.intake, event, {

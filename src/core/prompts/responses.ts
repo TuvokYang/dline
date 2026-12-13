@@ -51,7 +51,10 @@ export const formatResponse = {
         ].join("\n\n"),
     awayExited: () => generateToolResponse("toolHandlers", "awayExited"),
     awayFeedback: () => generateToolResponse("toolHandlers", "awayFeedback"),
-    awayAskTimeout: () => generateToolResponse("toolHandlers", "awayAskTimeout"),
+    awayAskTimeout: () =>
+        [generateToolResponse("toolHandlers", "awayAskTimeout"), generateToolResponse("toolHandlers", "awayFeedback")].join(
+            "\n\n",
+        ),
     awayCommandTimeout: () => generateToolResponse("toolHandlers", "awayCommandTimeout"),
     interruptedCommand: () => generateToolResponse("toolHandlers", "interruptedCommand"),
     interactionFeedbackRecorded: (switchedToAct: boolean) =>
