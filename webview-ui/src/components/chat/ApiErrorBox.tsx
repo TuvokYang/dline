@@ -5,6 +5,7 @@ import { CopyButton } from "@/components/common/CopyButton"
 import { englishUiTranslator, type UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient } from "@/services/grpc-client"
+import { formatLocalTimestamp } from "@/utils/format"
 import { ClineError } from "../../../../src/services/error/ClineError"
 
 interface ApiErrorDetails {
@@ -14,7 +15,7 @@ interface ApiErrorDetails {
     providerId?: string
     modelId?: string
     requestId?: string
-    additionalDetails: Array<{ key: string; label: string; value: string }>
+    additionalDetails: Array<{ key: string; label: string; value: string; displayValue?: string }>
 }
 
 function readString(value: unknown): string | undefined {
@@ -101,10 +102,12 @@ function collectAdditionalDetails(
     if (displayValue !== undefined) {
         if (path.length === 0 || knownValues.has(displayValue)) return result
         const key = path.join("-")
+        const resetAt = path[0] === "usageLimit" && path[1] === "resetAt" && typeof value === "string"
         result.push({
             key: detailTestId(key),
             label: path.map(displayLabel).join(" / "),
             value: displayValue,
+            ...(resetAt ? { displayValue: formatLocalTimestamp(value) } : {}),
         })
         return result
     }
@@ -122,7 +125,7 @@ function collectAdditionalDetails(
  * Parse the serialized provider error into the fields users need to act on it.
  *
  * The translator only reaches the fallback shown when a payload carries no
- * message at all; provider messages and diagnostic values stay raw.
+ * message at all. Diagnostic values stay raw for copying.
  */
 export function parseApiErrorDetails(serializedError?: string, t: UiTranslator = englishUiTranslator): ApiErrorDetails {
     const directRecord = parseSerializedError(serializedError)
@@ -243,7 +246,7 @@ export function ApiErrorBox({
                                     <dd
                                         className="m-0 whitespace-pre-wrap break-words text-foreground"
                                         data-testid={`${testId}-detail-${field.key}`}>
-                                        {field.value}
+                                        {field.displayValue ?? field.value}
                                     </dd>
                                 </div>
                             ))}

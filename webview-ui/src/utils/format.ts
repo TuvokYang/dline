@@ -72,6 +72,22 @@ export function formatTimestamp(timestamp: string): string {
     return dateFormatter.format(date)
 }
 
+/** Render the local clock and the UTC offset that applies at this instant. */
+export function formatLocalTimestamp(timestamp: string): string | undefined {
+    const date = new Date(timestamp)
+    if (!Number.isFinite(date.getTime())) return undefined
+
+    const twoDigits = (value: number) => String(value).padStart(2, "0")
+    const day = [date.getFullYear(), twoDigits(date.getMonth() + 1), twoDigits(date.getDate())].join("-")
+    const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(twoDigits).join(":")
+    const offset = -date.getTimezoneOffset()
+    const sign = offset < 0 ? "-" : "+"
+    const hours = Math.floor(Math.abs(offset) / 60)
+    const minutes = Math.abs(offset) % 60
+
+    return `${day} ${time} (UTC ${sign}${hours}${minutes ? `:${twoDigits(minutes)}` : ""})`
+}
+
 export function formatSize(bytes?: number) {
     if (bytes === undefined) {
         return "--kb"
