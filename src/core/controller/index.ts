@@ -2586,8 +2586,17 @@ export class Controller {
                     updates.actModeProfile = resolution.profileName
                 }
             }
-            this.stateManager.setGlobalStateBatch(updates)
-            await this.stateManager.flushPendingState()
+            // With no Task open the surface is the workspace's start screen.
+            // Its Profile choice belongs to the bound workspace document so one
+            // workspace's selection cannot change the default another workspace
+            // reads. Only a session without a workspace document falls back to
+            // the global default.
+            if (this.stateManager.hasWorkspaceScope) {
+                await this.stateManager.mutateWorkspaceSettings(() => updates)
+            } else {
+                this.stateManager.setGlobalStateBatch(updates)
+                await this.stateManager.flushPendingState()
+            }
             this.restartAccountUsagePolling()
             await this.postStateToWebview({ immediate: true })
             return { status: "switched", operationId: randomUUID() }

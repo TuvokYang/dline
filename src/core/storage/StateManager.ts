@@ -1300,6 +1300,21 @@ export class StateManager {
         return (commit.snapshot.values[key] ?? getDefaultValue(key)) as Settings[K]
     }
 
+    /**
+     * Atomically mutate keys of the bound workspace Settings document.
+     *
+     * A workspace preference (for example the Profile a workspace opens with)
+     * belongs to that workspace's document. Writing it to global Settings would
+     * make one workspace's choice the default everywhere else.
+     */
+    async mutateWorkspaceSettings(resolvePatch: (values: Readonly<Settings>) => Partial<Settings>): Promise<SettingsSnapshot> {
+        this.ensureMutationAllowed()
+        const repository = this.workspaceSettingsRepository
+        if (!repository) throw new Error("Workspace settings repository is not initialized")
+        const commit = await repository.mutateResolved(resolvePatch)
+        return commit.snapshot
+    }
+
     /** Atomically merge Auto-Approve changes against the latest cross-process Settings snapshot. */
     async updateAutoApprovalSettings(patch: {
         version?: number

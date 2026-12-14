@@ -605,4 +605,55 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             expect(persisted.actModeReasoningOverrideKind).toBe("inherit")
         })
     })
+
+    describe("workspace-scoped Profile selection", () => {
+        /** A fresh StateManager bound to its own workspace document inside the shared data dir. */
+        async function openWorkspace(workspaceStorageDir: string): Promise<StateManager> {
+            await StateManager.resetForTest()
+            return StateManager.initialize(createStorageContext({ clineDir: tempDir, workspaceStorageDir }))
+        }
+
+        it("writes the workspace selection into its own document and leaves other workspaces on the global default", async () => {
+            const workspaceA = path.join(tempDir, "workspace-a")
+            const workspaceB = path.join(tempDir, "workspace-b")
+            const a = await openWorkspace(workspaceA)
+            a.setGlobalStateBatch({
+                planActSeparateModelsSetting: true,
+                planModeProfileId: "global-plan",
+                planModeProfile: "Global Plan",
+                actModeProfileId: "global-act",
+                actModeProfile: "Global Act",
+            })
+            await a.flushPendingState()
+            expect(
+                (
+                    await a.mutateWorkspaceSettings(() => ({
+                        planModeProfileId: "workspace-plan",
+                        planModeProfile: "Workspace Plan",
+                    }))
+                ).values.planModeProfileId,
+            ).toBe("workspace-plan")
+
+            const reopenedA = await openWorkspace(workspaceA)
+            expect(reopenedA.getWorkspaceApiConfiguration()).toMatchObject({
+                planModeProfileId: "workspace-plan",
+                actModeProfileId: "global-act",
+            })
+
+            const b = await openWorkspace(workspaceB)
+            expect(b.getWorkspaceApiConfiguration()).toMatchObject({
+                planModeProfileId: "global-plan",
+                actModeProfileId: "global-act",
+            })
+            expect(b.getGlobalApiConfiguration()).toMatchObject({
+                planModeProfileId: "global-plan",
+                actModeProfileId: "global-act",
+            })
+
+            // Clearing a workspace choice returns that workspace to the global default.
+            const clearedA = await openWorkspace(workspaceA)
+            await clearedA.mutateWorkspaceSettings(() => ({ planModeProfileId: undefined, planModeProfile: undefined }))
+            expect(clearedA.getWorkspaceApiConfiguration().planModeProfileId).toBe("global-plan")
+        })
+    })
 })
