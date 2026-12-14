@@ -3,6 +3,7 @@ import { ModelInfo } from "@/shared/api"
 import { ServerTool } from "@/shared/proto/dline/models/metadata"
 import { Logger } from "@/shared/services/Logger"
 import { ApiHandler } from "../ApiHandler"
+import { RetriableError } from "../retry"
 import { OutputLimitExceededError } from "../stream/OutputLimitExceededError"
 import { createResponsesWebSearchReplay } from "../transform/openai-response-format"
 import { createResponsesRegistry, createResponsesToolChunk } from "../transform/responses-identity-registry"
@@ -158,9 +159,88 @@ export async function* handleResponsesApiStreamResponse(
     const emittedArgumentSnapshots = new Set<string>()
     const completedArgumentItems = new Set<string>()
     const pendingArgumentSnapshots = new Map<string, string>()
+    let sawTerminalEvent = false
+    let emittedContent = false
+    let streamError: string | undefined
+
+    /**
+     * Build the error that reports a stream which never reached a terminal event.
+     *
+     * A retry replays the whole request, so it is only safe before any content
+     * reached the caller. Once text or tool arguments have been yielded, a retry
+     * would append the same output twice; that case is reported as a plain failure.
+     */
+    const interruptionError = (message: string): Error => (emittedContent ? new Error(message) : new RetriableError(message))
+
+    /**
+     * Project one terminal Responses payload into the unified usage chunk.
+     *
+     * Reading the payload rather than the event type is what keeps a billed
+     * response from losing its tokens: the same usage shape arrives on completed,
+     * incomplete and failed responses, and gateways differ on which of those they
+     * populate. A turn that stopped early still consumed its input.
+     */
+    const emitUsage = (response: OpenAI.Responses.Response): ApiStreamUsageChunk | undefined => {
+        const usage = response.usage
+        if (!usage) return undefined
+        const inputTokens = usage.input_tokens || 0
+        const outputTokens = usage.output_tokens || 0
+        const cacheReadTokens = usage.input_tokens_details?.cached_tokens || 0
+        const cacheWriteTokens = getResponsesCacheWriteTokens(usage.input_tokens_details)
+        const reasoningTokens = usage.output_tokens_details?.reasoning_tokens || 0
+        // Responses `output_tokens` already includes `reasoning_tokens`.
+        const reportedCost = readReportedCost?.(usage)
+        const nonCachedInputTokens = Math.max(0, inputTokens - cacheReadTokens - cacheWriteTokens)
+        const cost =
+            reportedCost?.totalCost !== undefined
+                ? undefined
+                : ApiHandler.calculateUsageCost(
+                      modelInfo.pricing,
+                      {
+                          inputTokens: nonCachedInputTokens,
+                          outputTokens,
+                          cacheWriteTokens,
+                          cacheReadTokens,
+                          thoughtsTokenCount: reasoningTokens,
+                      },
+                      sentAtMs,
+                  )
+        const amount =
+            reportedCost?.totalCost !== undefined
+                ? reportedCost
+                : cost?.kind === "calculated"
+                  ? { totalCost: cost.amount, currency: cost.currency }
+                  : undefined
+        const stopReason = normalizeResponsesStopReason(response.status, response.incomplete_details?.reason)
+        return {
+            type: "usage",
+            inputTokens: nonCachedInputTokens,
+            outputTokens: outputTokens,
+            cacheWriteTokens: cacheWriteTokens,
+            cacheReadTokens: cacheReadTokens,
+            thoughtsTokenCount: reasoningTokens,
+            ...amount,
+            provider_metadata: { response_id: response.id },
+            ...(stopReason ? { stopReason } : {}),
+        } as const
+    }
+
     try {
         // Process the response stream
         for await (const chunk of stream) {
+            // Events that put model output in front of the caller. A retry replays the
+            // whole request, so the interruption is only retryable before any of them.
+            if (
+                chunk.type === "response.output_text.delta" ||
+                chunk.type === "response.reasoning_text.delta" ||
+                chunk.type === "response.reasoning_summary_text.delta" ||
+                chunk.type === "response.reasoning_summary_part.added" ||
+                chunk.type === "response.function_call_arguments.delta" ||
+                chunk.type === "response.function_call_arguments.done" ||
+                chunk.type === "response.output_item.done"
+            ) {
+                emittedContent = true
+            }
             const imageGenerationChunk = mapResponsesImageGenerationEvent(chunk)
             if (imageGenerationChunk) {
                 yield imageGenerationChunk
@@ -309,15 +389,35 @@ export async function* handleResponsesApiStreamResponse(
                 }
             }
 
-            if (
-                chunk.type === "response.incomplete" &&
-                chunk.response?.status === "incomplete" &&
-                chunk.response?.incomplete_details?.reason === "max_output_tokens"
-            ) {
-                throw new OutputLimitExceededError("openai_responses", "max_output_tokens")
+            if (chunk.type === "response.incomplete") {
+                sawTerminalEvent = true
+                // Report the tokens the turn consumed before deciding whether the
+                // reason stops it. Every incomplete reason is terminal, so a reason
+                // without a dedicated branch must not fall through unhandled.
+                const usageChunk = emitUsage(chunk.response)
+                if (usageChunk) yield usageChunk
+                if (chunk.response?.incomplete_details?.reason === "max_output_tokens") {
+                    throw new OutputLimitExceededError("openai_responses", "max_output_tokens")
+                }
+            }
+
+            if (chunk.type === "error") {
+                // A bare error event has no response payload, so it cannot carry usage. It
+                // is recorded rather than raised here because a gateway may follow it with
+                // a response.failed that carries the attributable failure and its usage.
+                // Compatible gateways nest the detail under `error` rather than the SDK shape.
+                const detail = (chunk as { error?: { code?: string | null; message?: string } }).error
+                const code = chunk.code ?? detail?.code ?? "unknown"
+                const message = chunk.message ?? detail?.message ?? "no error details"
+                streamError ??= `Responses stream error: ${code}: ${message}`
             }
 
             if (chunk.type === "response.failed") {
+                sawTerminalEvent = true
+                // A failed response is billed for what it consumed, and the payload can
+                // still carry that usage. Report it before the failure ends the stream.
+                const usageChunk = emitUsage(chunk.response)
+                if (usageChunk) yield usageChunk
                 // Preserve the provider envelope so upper retry and diagnostics layers
                 // can classify the failure without parsing a flattened message string.
                 const failure = chunk.response?.error
@@ -352,50 +452,18 @@ export async function* handleResponsesApiStreamResponse(
                 pendingArgumentSnapshots.clear()
             }
 
-            if (chunk.type === "response.completed" && chunk.response?.usage) {
-                // Handle usage information when response is complete
-                const usage = chunk.response.usage
-                const inputTokens = usage.input_tokens || 0
-                const outputTokens = usage.output_tokens || 0
-                const cacheReadTokens = usage.input_tokens_details?.cached_tokens || 0
-                const cacheWriteTokens = getResponsesCacheWriteTokens(usage.input_tokens_details)
-                const reasoningTokens = usage.output_tokens_details?.reasoning_tokens || 0
-                // Responses `output_tokens` already includes `reasoning_tokens`.
-                const reportedCost = readReportedCost?.(usage)
-                const nonCachedInputTokens = Math.max(0, inputTokens - cacheReadTokens - cacheWriteTokens)
-                const cost =
-                    reportedCost?.totalCost !== undefined
-                        ? undefined
-                        : ApiHandler.calculateUsageCost(
-                              modelInfo.pricing,
-                              {
-                                  inputTokens: nonCachedInputTokens,
-                                  outputTokens,
-                                  cacheWriteTokens,
-                                  cacheReadTokens,
-                                  thoughtsTokenCount: reasoningTokens,
-                              },
-                              sentAtMs,
-                          )
-                const amount =
-                    reportedCost?.totalCost !== undefined
-                        ? reportedCost
-                        : cost?.kind === "calculated"
-                          ? { totalCost: cost.amount, currency: cost.currency }
-                          : undefined
-                const stopReason = normalizeResponsesStopReason(chunk.response.status)
-                yield {
-                    type: "usage",
-                    inputTokens: nonCachedInputTokens,
-                    outputTokens: outputTokens,
-                    cacheWriteTokens: cacheWriteTokens,
-                    cacheReadTokens: cacheReadTokens,
-                    thoughtsTokenCount: reasoningTokens,
-                    ...amount,
-                    provider_metadata: { response_id: chunk.response.id },
-                    ...(stopReason ? { stopReason } : {}),
-                } as const
+            if (chunk.type === "response.completed") {
+                sawTerminalEvent = true
+                const usageChunk = emitUsage(chunk.response)
+                if (usageChunk) yield usageChunk
             }
+        }
+        if (streamError !== undefined && !sawTerminalEvent) {
+            // No terminal response followed the error event, so the recorded message is
+            // the only account of why the turn stopped. A stream that simply ends without
+            // any terminal event stays silent: compatible gateways do that on a normal
+            // close, so treating it as a failure would reject their valid responses.
+            throw interruptionError(streamError)
         }
     } catch (error) {
         Logger.error(
