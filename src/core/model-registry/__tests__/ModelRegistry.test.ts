@@ -41,12 +41,16 @@ describe("ModelRegistry", () => {
     let registry: ModelRegistry
     let sandbox: any /* sinon.SinonSandbox → vitest */
     let tempDir: string
+    let previousHomeDir: string | undefined
 
     beforeEach(async () => {
         sandbox = { mockRestore: () => {} }
         // Create a temp directory for providers
         tempDir = path.join(process.env.TEMP || "/tmp", `model-registry-test-${Date.now()}`)
         await fsPromises.mkdir(tempDir, { recursive: true })
+        // Keep the listing cache inside the temp home so no run reads another's listing.
+        previousHomeDir = process.env.DLINE_HOME_DIR
+        process.env.DLINE_HOME_DIR = `${tempDir}-home`
 
         // Reset singleton
         ;(ModelRegistry as any).instance = undefined
@@ -73,6 +77,9 @@ describe("ModelRegistry", () => {
             // Ignore dispose errors
         }
         vi.restoreAllMocks()
+        if (previousHomeDir === undefined) delete process.env.DLINE_HOME_DIR
+        else process.env.DLINE_HOME_DIR = previousHomeDir
+        await fsPromises.rm(`${tempDir}-home`, { recursive: true, force: true }).catch(() => undefined)
         try {
             await fsPromises.rm(tempDir, { recursive: true, force: true })
         } catch {
