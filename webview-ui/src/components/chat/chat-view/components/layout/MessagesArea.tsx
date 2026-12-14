@@ -425,11 +425,12 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
 
     const scrollToBottomLast = useCallback(
         (behavior: "auto" | "smooth" = "auto") => {
-            virtuosoRef.current?.scrollToIndex({
-                index: "LAST",
-                align: "end",
-                behavior,
-            })
+            // Land on the scroller's real lower bound instead of asking for the last
+            // index. An index target is computed from the row heights Virtuoso has
+            // recorded, and those lag one frame behind a row that is still streaming,
+            // so every follow under-shot by the newly grown line and left the tail
+            // clipped until the content stopped changing.
+            virtuosoRef.current?.scrollTo({ top: Number.MAX_SAFE_INTEGER, behavior })
         },
         [virtuosoRef],
     )
