@@ -45,6 +45,7 @@ export const zhCN = {
     "settings.ui.profiles.actBadge": "执行",
     "settings.ui.profiles.planBadge": "规划",
     "settings.ui.profiles.subBadge": "子代理",
+    "settings.ui.profiles.speechBadge": "语音",
     "settings.ui.web.mode": "网页工具模式",
     "settings.ui.web.auto": "自动",
     "settings.ui.web.localOnly": "仅本地",

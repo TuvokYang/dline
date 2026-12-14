@@ -50,6 +50,16 @@ export const en = {
         "Prepare checkpoint support for files outside the open workspace. This rollout setting is not connected to file restore yet.",
     "settings.ui.features.hooks": "Hooks",
     "settings.ui.features.hooksHelp": "Enable lifecycle and tool hooks during task execution.",
+    "settings.ui.features.speech": "Voice input",
+    "settings.ui.features.speechHelp":
+        "Show a microphone button beside the send button to dictate into the chat input. Transcribed text is inserted into the input; sending stays manual.",
+    "settings.ui.speech.provider": "Voice provider",
+    "settings.ui.speech.providerHelp":
+        "Only API Profiles marked with the speech use and backed by a speech provider are listed. API keys and base URLs stay on the Profile.",
+    "settings.ui.speech.auto": "Automatic (first available)",
+    "settings.ui.speech.noProfiles":
+        "No API Profile is marked for speech. Enable speech on a compatible Profile to select it here.",
+    "settings.ui.speech.configure": "Open API Configuration",
     "settings.ui.features.parallelSubagents": ({ max }: { max: number }) => `Max Parallel Subagents (1-${max})`,
     "settings.ui.features.parallelTools": ({ max }: { max: number }) => `Max Parallel Tool Calls (1-${max})`,
     "settings.ui.features.reminder": "Reminder Interval (1-10)",

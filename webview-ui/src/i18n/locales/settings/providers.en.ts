@@ -44,6 +44,7 @@ export const en = {
     "settings.ui.profiles.actBadge": "ACT",
     "settings.ui.profiles.planBadge": "PLAN",
     "settings.ui.profiles.subBadge": "SUB",
+    "settings.ui.profiles.speechBadge": "SPEECH",
     "settings.ui.web.mode": "Web Tools mode",
     "settings.ui.web.auto": "Auto",
     "settings.ui.web.localOnly": "Local only",
