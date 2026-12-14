@@ -52,6 +52,22 @@ export function projectMcpAuthorizationFailure(server: McpServer, reauthorizatio
     return changed
 }
 
+/** Blocking availability state of an MCP server before any transport request. */
+export type McpServerAvailability = "not_connected" | "authorization_required"
+
+/**
+ * Resolve whether a server can accept a call. A disabled server is left to the
+ * task-level capability check, while a missing connection is not connected.
+ */
+export function resolveMcpServerAvailability(server: McpServer | undefined): McpServerAvailability | undefined {
+    if (!server) return "not_connected"
+    if (server.disabled === true) return undefined
+    if (server.oauthAuthStatus === "unauthenticated" || server.oauthAuthStatus === "reauthentication-required") {
+        return "authorization_required"
+    }
+    return server.status === "connected" ? undefined : "not_connected"
+}
+
 /**
  * Describe why a connection to an MCP server failed, for the server's error row.
  *

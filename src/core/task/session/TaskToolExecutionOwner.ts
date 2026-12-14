@@ -7,6 +7,7 @@ import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import { resolveMaxParallelSubagents } from "@shared/concurrency-limits"
 import type { TaskCapabilityToggles } from "@shared/TaskCapabilityToggles"
 import { DlineDefaultTool } from "@shared/tools"
+import { resolveMcpServerAvailability } from "@/services/mcp/connection-error"
 import type { TaskActivityStore } from "../activity/TaskActivityStore"
 import type { BackgroundResultDeliveryPort } from "../background/BackgroundResultDeliveryPort"
 import { approvalPolicySnapshotOf } from "../executors/policy/ProductionApprovalPolicyAdapter"
@@ -275,12 +276,18 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
 
     readAdmissionSnapshot(block: ToolUse): ToolAdmissionSnapshot {
         const workspaceRoots = this.options.workspaceManager?.getRoots()
+        const isMcpCall = block.name === DlineDefaultTool.MCP_USE || block.name === DlineDefaultTool.MCP_ACCESS
+        const mcpServerName = isMcpCall ? block.params.server_name : undefined
+        const mcpServer = mcpServerName
+            ? this.options.services.mcpHub.connections.find((connection) => connection.server.name === mcpServerName)?.server
+            : undefined
+        // Approval reads persisted policy, not live tool discovery: a disconnected or
+        // authorization-failed server no longer has tools but keeps the user's grant.
         const mcpToolAutoApprove =
-            block.name === DlineDefaultTool.MCP_USE
-                ? this.options.services.mcpHub.connections
-                      ?.find((connection) => connection.server.name === block.params.server_name)
-                      ?.server.tools?.find((tool) => tool.name === block.params.tool_name)?.autoApprove === true
+            block.name === DlineDefaultTool.MCP_USE && mcpServerName && block.params.tool_name
+                ? this.options.services.mcpHub.isToolAutoApproved(mcpServerName, block.params.tool_name)
                 : undefined
+        const mcpServerUnavailable = mcpServerName ? resolveMcpServerAvailability(mcpServer) : undefined
         const policy = approvalPolicySnapshotOf(this.options.stateManager.getGlobalSettingsKey("autoApprovalSettings"), {
             yoloMode: this.options.stateManager.getGlobalSettingsKey("yoloModeToggled") === true,
             approveAll: this.options.stateManager.getGlobalSettingsKey("autoApproveAllToggled") === true,
@@ -298,6 +305,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             settings: policy.settings,
             blanket: policy.blanket ?? {},
             mcpToolAutoApprove,
+            mcpServerUnavailable,
             awayActive: this.options.readAwayActive?.() === true,
         }
     }

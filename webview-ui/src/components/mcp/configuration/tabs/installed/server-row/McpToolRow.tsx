@@ -35,7 +35,7 @@ const McpToolRow = ({ tool, serverName }: McpToolRowProps) => {
             ToggleToolAutoApproveRequest.create({
                 serverName,
                 toolNames: [tool.name],
-                autoApprove: !(tool.autoApprove ?? true),
+                autoApprove: tool.autoApprove !== true,
             }),
         )
             .then((response) => {
@@ -62,7 +62,7 @@ const McpToolRow = ({ tool, serverName }: McpToolRowProps) => {
                 </div>
                 {serverName && (
                     <VSCodeCheckbox
-                        checked={tool.autoApprove ?? true}
+                        checked={tool.autoApprove === true}
                         data-tool={tool.name}
                         onChange={handleAutoApproveChange}
                         style={{ fontSize: "11px" }}>

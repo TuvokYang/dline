@@ -187,7 +187,7 @@ const ServerRow = ({
             ToggleToolAutoApproveRequest.create({
                 serverName: server.name,
                 toolNames: server.tools?.map((tool) => tool.name) || [],
-                autoApprove: !server.tools?.every((tool) => tool.autoApprove ?? true),
+                autoApprove: !server.tools?.every((tool) => tool.autoApprove === true),
             }),
         )
             .then((response) => {
@@ -405,7 +405,7 @@ const ServerRow = ({
                                         {/* Workspace servers get the same checkboxes; their grants are the user's own and stay in this workspace's settings. */}
                                         {server.name && (
                                             <VSCodeCheckbox
-                                                checked={server.tools.every((tool) => tool.autoApprove ?? true)}
+                                                checked={server.tools.every((tool) => tool.autoApprove === true)}
                                                 className="mb-1 text-xs"
                                                 data-tool="all-tools"
                                                 onChange={handleAutoApproveChange}>

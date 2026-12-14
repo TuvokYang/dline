@@ -2,6 +2,11 @@ import { resolveProvider } from "@core/api/provider-resolution"
 import type { ToolUse } from "@core/assistant-message"
 import { formatResponse } from "@core/prompts/responses"
 import { UiAskUseMcpServer, UiSayMcpServerResponse } from "@shared/ExtensionMessage"
+import {
+    classifyMcpConnectionError,
+    type McpServerAvailability,
+    resolveMcpServerAvailability,
+} from "@/services/mcp/connection-error"
 import { telemetryService } from "@/services/telemetry"
 import { boundToolText } from "@/shared/content-limits"
 import { Logger } from "@/shared/services/Logger"
@@ -106,6 +111,27 @@ export class UseMcpToolHandler implements IFullyManagedTool {
         }
         if (!isAvailable()) return unavailable()
 
+        const serverIssue = () =>
+            resolveMcpServerAvailability(
+                config.services.mcpHub.connections.find((connection) => connection.server.name === server_name)?.server,
+            )
+        const connectionFailure = (issue: McpServerAvailability) => {
+            const authorization = issue === "authorization_required"
+            const message = authorization
+                ? formatResponse.mcpServerAuthorizationFailed(server_name)
+                : formatResponse.mcpServerNotConnected(server_name)
+            return {
+                message,
+                result: failed(
+                    formatResponse.toolError(message),
+                    authorization ? "authorization" : "execution",
+                    authorization ? "mcp_authorization_failed" : "mcp_not_connected",
+                ),
+            }
+        }
+        const initialIssue = serverIssue()
+        if (initialIssue) return connectionFailure(initialIssue).result
+
         // Parse and validate arguments if provided
         let parsedArguments: Record<string, unknown> | undefined
         if (mcp_arguments) {
@@ -139,6 +165,20 @@ export class UseMcpToolHandler implements IFullyManagedTool {
             block.isNativeToolCall,
         )
 
+        const rejectUnavailable = async (issue: McpServerAvailability) => {
+            const failure = connectionFailure(issue)
+            await config.callbacks.say(
+                "mcp_server_response",
+                JSON.stringify({
+                    type: "mcp_server_response",
+                    requestTs,
+                    responses: [failure.message],
+                    isError: true,
+                } satisfies UiSayMcpServerResponse),
+            )
+            return failure.result
+        }
+
         // Run PreToolUse hook after admission but before execution
         try {
             const { ToolHookUtils } = await import("../utils/ToolHookUtils")
@@ -163,6 +203,8 @@ export class UseMcpToolHandler implements IFullyManagedTool {
 
             // Hooks and notifications may yield while the owner's live connection changes.
             if ((config.isSubagentExecution || config.subagentCapabilitySelection) && !isAvailable()) return unavailable()
+            const liveIssue = serverIssue()
+            if (liveIssue) return await rejectUnavailable(liveIssue)
             // Execute the MCP tool
             const toolResult = await config.services.mcpHub.callTool(server_name, tool_name, parsedArguments, config.ulid ?? "")
 
@@ -216,6 +258,15 @@ export class UseMcpToolHandler implements IFullyManagedTool {
             const response = formatResponse.toolResult(toolResultText, supportsImages ? toolResultImages : undefined)
             return toolResult?.isError ? failed(response, "remote", "remote_tool_error") : response
         } catch (error) {
+            const failureKind = classifyMcpConnectionError(error).kind
+            const connectionIssue: McpServerAvailability | undefined =
+                failureKind === "authorization_required"
+                    ? "authorization_required"
+                    : (serverIssue() ?? (failureKind === "server_unavailable" ? "not_connected" : undefined))
+            if (connectionIssue) {
+                Logger.log(`[UseMcpToolHandler] MCP server '${server_name}' unavailable: ${connectionIssue}`)
+                return await rejectUnavailable(connectionIssue)
+            }
             config.taskState.consecutiveMistakeCount++
             Logger.error(`[UseMcpToolHandler] ${server_name}/${tool_name} failed`, error instanceof Error ? error : undefined)
             const safeMessage = `MCP tool '${tool_name}' on server '${server_name}' failed. Check the MCP server logs for details.`

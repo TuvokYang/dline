@@ -27,7 +27,7 @@ import {
 
 /** Why a call cannot proceed, decided before anything is shown or run. */
 export interface ToolPreflightRejection {
-    reason: "invalid_parameters" | "unsupported_tool"
+    reason: "invalid_parameters" | "unsupported_tool" | "mcp_unavailable"
     /** Message shown to the model, already safe to surface. */
     message: string
     /** Parameter correction that must not create a user-facing error row. */

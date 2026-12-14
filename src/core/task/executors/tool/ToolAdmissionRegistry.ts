@@ -9,6 +9,7 @@ import { DlineDefaultTool } from "@shared/tools"
 import { CanonicalPathBoundary, isPathInsideRoot } from "@/core/workspace/CanonicalPathBoundary"
 import { normalizeWorkspaceRelativeInputPath } from "@/core/workspace/utils/normalizeWorkspaceRelativeInputPath"
 import { parseWorkspaceInlinePath } from "@/core/workspace/utils/parseWorkspaceInlinePath"
+import type { McpServerAvailability } from "@/services/mcp/connection-error"
 import { DlineRuntimeFileManager } from "@/services/runtime-files/DlineRuntimeFileManager"
 import { PATCH_MARKERS } from "@/shared/Patch"
 import { type ConfigurableCeilings, type PermissionScopeContext, resolveLaneContext, type ToolLaneContext } from "../../kernel"
@@ -35,6 +36,8 @@ export interface ToolAdmissionSnapshot {
     blanket: { yoloMode?: boolean; approveAll?: boolean }
     inheritsApproval?: boolean
     mcpToolAutoApprove?: boolean
+    /** Blocking MCP connectivity state decided before any approval is requested. */
+    mcpServerUnavailable?: McpServerAvailability
     awayActive?: boolean
     awayCommandScope?: "workspace" | "external"
 }
@@ -460,6 +463,19 @@ export function prepareRegisteredToolAdmission<T>(input: RegisteredToolAdmission
             ...(input.canonicalToolName === DlineDefaultTool.MCP_USE || input.canonicalToolName === DlineDefaultTool.MCP_ACCESS
                 ? { presentation: "model_only" as const }
                 : {}),
+        })
+    }
+    if (
+        (input.canonicalToolName === DlineDefaultTool.MCP_USE || input.canonicalToolName === DlineDefaultTool.MCP_ACCESS) &&
+        input.snapshot.mcpServerUnavailable
+    ) {
+        const serverName = String(parameterValue(input.block, "server_name") ?? "")
+        return rejectToolCall({
+            reason: "mcp_unavailable",
+            message:
+                input.snapshot.mcpServerUnavailable === "authorization_required"
+                    ? formatResponse.mcpServerAuthorizationFailed(serverName)
+                    : formatResponse.mcpServerNotConnected(serverName),
         })
     }
     const presentation =

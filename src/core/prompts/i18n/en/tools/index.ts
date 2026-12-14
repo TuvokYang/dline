@@ -138,6 +138,8 @@ export const toolPromptModules = [
     }),
     defineLegacyModule("toolHandlers", "tools", toolHandlers, {
         toolError: createRuntimeContract("ERROR"),
+        mcpServerNotConnected: createRuntimeContract("SERVER_NAME"),
+        mcpServerAuthorizationFailed: createRuntimeContract("SERVER_NAME"),
         noToolsUsed: createRuntimeContract("TOOL_REMINDER"),
         newTaskDeclinedFeedback: createRuntimeContract("FEEDBACK"),
         missingToolParameterError: createRuntimeContract("PARAM_NAME", "TOOL_REMINDER"),

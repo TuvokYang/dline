@@ -150,6 +150,11 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
     writeToFileApproachChange: "This has happened multiple times — Dline will try a different approach.",
     writeToFileNotUpdated: "The file was not updated, and maintains its original contents.",
     writeToFileNotCreated: "The file was not created.",
+
+    // UseMcpToolHandler / AccessMcpResourceHandler
+    mcpServerNotConnected: "MCP server '@SERVER_NAME@' is not connected. Check the server in MCP settings, then retry.",
+    mcpServerAuthorizationFailed:
+        "MCP server '@SERVER_NAME@' authorization failed. Re-authenticate the server in MCP settings, then retry.",
 }
 
 export default prompts

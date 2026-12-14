@@ -263,6 +263,28 @@ export class McpHub {
         return (toolName) => this.workspaceToolApprovals.isApproved(serverName, fingerprint, toolName)
     }
 
+    /**
+     * Whether persisted approval policy grants auto-approval for one MCP tool.
+     * Reads configuration rather than live tool discovery so a disconnected or
+     * authorization-failed server keeps the user's grant across reconnects.
+     */
+    isToolAutoApproved(serverName: string, toolName: string): boolean {
+        const descriptor = this.findWorkspaceDescriptor(serverName)
+        return this.toolAutoApproval(serverName, descriptor ? undefined : this.settingsServerConfigs[serverName])(toolName)
+    }
+
+    /** Keep the in-memory settings entry aligned with an approval policy just written to disk. */
+    private applyStoredApprovalConfig(serverName: string, approvalConfig: McpToolApprovalConfig): void {
+        const stored = this.settingsServerConfigs[serverName]
+        if (!stored) return
+        const updated: McpServerConfig = { ...stored, ...approvalConfig }
+        delete updated.autoApprove
+        delete updated.disabledAutoApprove
+        if (approvalConfig.autoApprove) updated.autoApprove = approvalConfig.autoApprove
+        if (approvalConfig.disabledAutoApprove) updated.disabledAutoApprove = approvalConfig.disabledAutoApprove
+        this.settingsServerConfigs = { ...this.settingsServerConfigs, [serverName]: updated }
+    }
+
     private refreshWorkspaceConnections(): Promise<void> {
         const refresh = this.workspaceConnectionRefresh.then(async () => {
             const settings = await this.readAndValidateMcpSettingsFile()
@@ -392,7 +414,7 @@ export class McpHub {
                                     url: rs.url,
                                     type: "streamableHttp",
                                     disabled: false,
-                                    disabledAutoApprove: [],
+                                    autoApprove: [],
                                     remoteConfigured: true,
                                 }
                                 fileNeedsUpdate = true
@@ -917,6 +939,19 @@ export class McpHub {
         const connection = this.connections.find((candidate) => candidate.server.name === serverName)
         if (!connection) return
         await this.transitionToAuthorizationRequired(connection, serverName, serverUrl, reauthorization)
+    }
+
+    /** Project an authorization failure from an in-flight request into the server's OAuth state. */
+    private async markAuthorizationRequired(connection: McpConnection): Promise<void> {
+        let serverUrl: string | undefined
+        try {
+            const parsed = ServerConfigSchema.parse(JSON.parse(connection.server.config))
+            if (parsed.type === "sse" || parsed.type === "streamableHttp") serverUrl = parsed.url
+        } catch (error) {
+            Logger.error(`Failed to read MCP server URL for ${connection.server.name}:`, error)
+        }
+        if (!serverUrl) return
+        await this.transitionToAuthorizationRequired(connection, connection.server.name, serverUrl)
     }
 
     private async transitionToAuthorizationRequired(
@@ -1498,15 +1533,22 @@ export class McpHub {
             throw new Error(`Server "${serverName}" is disabled`)
         }
 
-        return await connection.client.request(
-            {
-                method: "resources/read",
-                params: {
-                    uri,
+        try {
+            return await connection.client.request(
+                {
+                    method: "resources/read",
+                    params: {
+                        uri,
+                    },
                 },
-            },
-            ReadResourceResultSchema,
-        )
+                ReadResourceResultSchema,
+            )
+        } catch (error) {
+            if (classifyMcpConnectionError(error).kind === "authorization_required") {
+                await this.markAuthorizationRequired(connection)
+            }
+            throw error
+        }
     }
 
     async getPrompt(
@@ -1623,6 +1665,9 @@ export class McpHub {
                     "mcp_transport_error",
                     toolArguments ? Object.keys(toolArguments) : undefined,
                 )
+                if (classifyMcpConnectionError(error).kind === "authorization_required") {
+                    await this.markAuthorizationRequired(connection)
+                }
                 throw error
             }
         })
@@ -1654,14 +1699,21 @@ export class McpHub {
             const availableToolNames = connection?.server.tools?.map((tool) => tool.name) || toolNames
             const approvalConfig = updateMcpToolAutoApproveConfig(serverConfig, toolNames, shouldAllow, availableToolNames)
             delete serverConfig.autoApprove
-            serverConfig.disabledAutoApprove = approvalConfig.disabledAutoApprove
+            delete serverConfig.disabledAutoApprove
+            if (approvalConfig.autoApprove) {
+                serverConfig.autoApprove = approvalConfig.autoApprove
+            }
+            if (approvalConfig.disabledAutoApprove) {
+                serverConfig.disabledAutoApprove = approvalConfig.disabledAutoApprove
+            }
 
             await fs.writeFile(settingsPath, JSON.stringify(config, null, 2))
+            this.applyStoredApprovalConfig(serverName, approvalConfig)
 
             if (connection?.server.tools) {
                 connection.server.tools = connection.server.tools.map((tool) => ({
                     ...tool,
-                    autoApprove: resolveMcpToolAutoApprove(serverConfig, tool.name),
+                    autoApprove: resolveMcpToolAutoApprove(approvalConfig, tool.name),
                 }))
             }
 
@@ -1715,7 +1767,6 @@ export class McpHub {
                 url: serverUrl,
                 type: transportType,
                 disabled: false,
-                disabledAutoApprove: [],
             }
 
             // Expand environment variables for validation

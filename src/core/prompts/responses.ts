@@ -148,6 +148,12 @@ export const formatResponse = {
     invalidMcpToolArgumentError: (serverName: string, toolName: string) =>
         generateToolResponse("useMcpTool", "invalidMcpToolArgumentError", { SERVER_NAME: serverName, TOOL_NAME: toolName }),
 
+    mcpServerNotConnected: (serverName: string) =>
+        generateToolResponse("toolHandlers", "mcpServerNotConnected", { SERVER_NAME: serverName }),
+
+    mcpServerAuthorizationFailed: (serverName: string) =>
+        generateToolResponse("toolHandlers", "mcpServerAuthorizationFailed", { SERVER_NAME: serverName }),
+
     reportBugOpened: (hasAttachments: boolean): string =>
         generateToolResponse("toolHandlers", hasAttachments ? "reportBugOpenedWithAttachmentNotice" : "reportBugOpened"),
 
