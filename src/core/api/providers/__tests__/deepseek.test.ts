@@ -396,7 +396,7 @@ describe("DeepSeekHandler", () => {
             await requestOutputCaps(handler)
 
             expect(responsesCreate.mock.calls.map(([request]) => request.max_output_tokens)).to.deep.equal([
-                384_000, 30_000, 384_000,
+                393_216, 30_000, 393_216,
             ])
         })
 
@@ -417,7 +417,7 @@ describe("DeepSeekHandler", () => {
 
             await requestOutputCaps(handler)
 
-            expect(create.mock.calls.map(([request]) => request.max_completion_tokens)).to.deep.equal([384_000, 30_000, 384_000])
+            expect(create.mock.calls.map(([request]) => request.max_completion_tokens)).to.deep.equal([393_216, 30_000, 393_216])
         })
 
         it("emits reasoning before tool calls when DeepSeek coalesces them in one Chat delta", async () => {
@@ -639,7 +639,7 @@ describe("DeepSeekHandler", () => {
 
             await requestOutputCaps(handler)
 
-            expect(messagesCreate.mock.calls.map(([request]) => request.max_tokens)).to.deep.equal([384_000, 30_000, 384_000])
+            expect(messagesCreate.mock.calls.map(([request]) => request.max_tokens)).to.deep.equal([393_216, 30_000, 393_216])
         })
 
         for (const [configuredEffort, expectedEffort] of [
@@ -793,7 +793,7 @@ describe("DeepSeekHandler", () => {
         expect(resolved.id).to.equal("deepseek-v4-pro")
         expect(resolved.info.id).to.equal("deepseek-v4-pro")
         expect(resolved.info.capabilities?.contextWindow).to.equal(262_144)
-        expect(resolved.info.capabilities?.maxTokens).to.equal(384_000)
+        expect(resolved.info.capabilities?.maxTokens).to.equal(393_216)
         expect(resolved.info.capabilities?.supportsReasoning).to.equal(true)
     })
 

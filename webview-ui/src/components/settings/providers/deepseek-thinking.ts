@@ -27,10 +27,7 @@ export function resolveDeepSeekThinkingPreference(
     const requestedEffort = reasoning?.effort?.trim().toLowerCase() ?? ""
     const profileEffort =
         (requestedEffort === "xhigh" || requestedEffort === "ultra") && effortLevels.includes("max") ? "max" : requestedEffort
-    const explicitEffort =
-        (profileEffort === "low" || profileEffort === "high" || profileEffort === "max") && effortLevels.includes(profileEffort)
-            ? profileEffort
-            : undefined
+    const explicitEffort = effortLevels.includes(profileEffort) ? profileEffort : undefined
     const defaultEffort = thinking.defaultEffort && effortLevels.includes(thinking.defaultEffort) ? thinking.defaultEffort : ""
     const disabled = reasoning?.enableThinking === false || requestedEffort === "none"
     const enabled =

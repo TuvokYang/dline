@@ -102,7 +102,7 @@ describe("resolveProfileModelInfo", () => {
         })
 
         expect(result.id).to.equal("deepseek-v4-pro")
-        expect(result.capabilities?.contextWindow).to.equal(1_000_000)
+        expect(result.capabilities?.contextWindow).to.equal(1_048_576)
         expect(result.capabilities?.supportsPromptCache).to.equal(true)
     })
 

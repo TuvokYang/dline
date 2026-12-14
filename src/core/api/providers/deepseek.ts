@@ -29,6 +29,9 @@ import { convertOpenAIToolsToAnthropicTools, handleAnthropicMessagesApiStreamRes
 import { handleResponsesApiStreamResponse } from "../utils/responses_api_support"
 import { resolveDeepSeekReasoning } from "./deepseek/reasoning"
 
+/** The SDK's closed effort union; a model-declared level is checked before it reaches this cast. */
+type OpenAIReasoningEffort = NonNullable<OpenAI.Chat.ChatCompletionCreateParams["reasoning_effort"]>
+
 export class DeepSeekHandler extends ApiHandler {
     private client: OpenAI | undefined
     private anthropicClient: Anthropic | undefined
@@ -226,7 +229,7 @@ export class DeepSeekHandler extends ApiHandler {
                           extra_body: {
                               thinking: { type: thinking.enabled ? "enabled" : "disabled" },
                           },
-                          ...(thinking.enabled ? { reasoning_effort: thinking.effort } : {}),
+                          ...(thinking.enabled ? { reasoning_effort: thinking.effort as OpenAIReasoningEffort } : {}),
                       }
                     : {}),
             },
@@ -301,7 +304,9 @@ export class DeepSeekHandler extends ApiHandler {
             ...(hostedWebSearch
                 ? { include: ["web_search_call.results" as const, "web_search_call.action.sources" as const] }
                 : {}),
-            ...(thinking.enabled ? { reasoning: { effort: thinking.effort, summary: "auto" } } : {}),
+            ...(thinking.enabled
+                ? { reasoning: { effort: thinking.effort as OpenAIReasoningEffort, summary: "auto" as const } }
+                : {}),
             ...(typeof maxOutputTokens === "number" && maxOutputTokens > 0 ? { max_output_tokens: maxOutputTokens } : {}),
         }
         const sentAtMs = Date.now()
