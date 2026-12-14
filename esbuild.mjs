@@ -269,7 +269,10 @@ const extensionConfig = {
     ...baseConfig,
     entryPoints: ["src/extension.ts"],
     outfile: `${destDir}/extension.js`,
-    external: ["vscode"],
+    // `@mistralai/mistralai` statically imports its optional voice-agent
+    // transport, which needs `@livekit/rtc-node`. Nothing here uses voice
+    // agents, so the optional peer stays external instead of breaking the bundle.
+    external: ["vscode", "@livekit/rtc-node"],
 }
 
 // Standalone-specific configuration
