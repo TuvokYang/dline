@@ -1497,9 +1497,11 @@ export class Controller {
             // Resumed tasks already have their mode persisted via loadTaskSettings.
             const taskCache = this.stateManager.getTaskCacheRef(taskId)
             if (!taskCache.mode) {
-                const globalMode = this.stateManager.getGlobalSettingsKey("mode")
-                this.stateManager.setTaskSettings(taskId, "mode", globalMode || "plan")
-                Logger.debug(`[Task ${taskId}] initialized task-level mode from global: ${globalMode || "plan"}`)
+                // A new task starts in the mode the workspace opened with; the
+                // workspace layer falls back to the global default.
+                const startMode = this.stateManager.getWorkspaceSettingsKey("mode")
+                this.stateManager.setTaskSettings(taskId, "mode", startMode || "plan")
+                Logger.debug(`[Task ${taskId}] initialized task-level mode: ${startMode || "plan"}`)
             }
             this.bindTaskProfileOnCreate(taskId)
 
@@ -2500,7 +2502,11 @@ export class Controller {
             return this.requestHistoryDisplayModeSwitch(display, targetMode, chatContent)
         }
         if (!this.task) {
-            this.stateManager.setGlobalState("mode", targetMode)
+            // The start screen mode belongs to the bound workspace document;
+            // without one it is the global default.
+            if (this.stateManager.getWorkspaceSettingsKey("mode") !== targetMode) {
+                await this.stateManager.mutateWorkspaceDefaults(() => ({ mode: targetMode }))
+            }
             this.restartAccountUsagePolling?.()
             await this.postStateToWebview({ immediate: true })
             return { status: "switched", operationId: crypto.randomUUID() }
@@ -3382,7 +3388,7 @@ export class Controller {
         const mode =
             this.task?.owners.settings.mode ??
             this.historyDisplaySession?.historyItem.mode ??
-            this.stateManager.getGlobalSettingsKey("mode")
+            this.stateManager.getWorkspaceSettingsKey("mode")
         const strictPlanModeEnabled = this.stateManager.getGlobalSettingsKey("strictPlanModeEnabled")
         const yoloModeToggled = this.stateManager.getGlobalSettingsKey("yoloModeToggled")
         const useAutoCondense = this.stateManager.getGlobalSettingsKey("useAutoCondense")
@@ -3396,7 +3402,7 @@ export class Controller {
         const mcpDisplayMode = this.stateManager.getGlobalStateKey("mcpDisplayMode")
         const usageReportingSetting = this.stateManager.getGlobalSettingsKey("usageReportingSetting")
         const errorReportingSetting = this.stateManager.getGlobalSettingsKey("errorReportingSetting")
-        const planActSeparateModelsSetting = this.stateManager.getGlobalSettingsKey("planActSeparateModelsSetting")
+        const planActSeparateModelsSetting = this.stateManager.getWorkspaceSettingsKey("planActSeparateModelsSetting")
         const enableCheckpointsSetting = this.stateManager.getGlobalSettingsKey("enableCheckpointsSetting")
         const globalClineRulesToggles = this.readGlobalCapabilityToggles("rules")
         const globalWorkflowToggles = this.readGlobalCapabilityToggles("workflows")
@@ -4166,9 +4172,12 @@ export class Controller {
             this.profileTransitionEngine.reset("Task cleared during context transition."),
         ])
         logCloseStage("context_transition_reset")
-        if (task) {
-            // Sync task mode to global state so slider works after task closed
-            this.stateManager.setGlobalState("mode", task.owners.settings.mode)
+        if (task && this.stateManager.getWorkspaceSettingsKey("mode") !== task.owners.settings.mode) {
+            // Keep the closed task's mode on the workspace's start screen without
+            // rewriting another workspace's default.
+            await this.stateManager
+                .mutateWorkspaceDefaults(() => ({ mode: task.owners.settings.mode }))
+                .catch((error: unknown) => Logger.warn("[Controller] Failed to persist the workspace start mode:", error))
         }
         // Detach the surface before any durable teardown runs. The Webview decides
         // between the task view and the recent-tasks view purely from `this.task`,

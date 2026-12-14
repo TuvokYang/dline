@@ -26,7 +26,7 @@ export async function reportBug(controller: Controller, request: StringRequest):
     const taskId = controller.task?.taskId
     const mode = taskId
         ? (controller.stateManager.getSettingsKeyForTask("mode", taskId) ?? "act")
-        : (controller.stateManager.getGlobalSettingsKey("mode") ?? "act")
+        : (controller.stateManager.getWorkspaceSettingsKey("mode") ?? "act")
     const configuration = taskId
         ? controller.stateManager.resolveApiConfiguration(taskId).configuration
         : controller.stateManager.getWorkspaceApiConfiguration()

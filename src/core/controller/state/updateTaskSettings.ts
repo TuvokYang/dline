@@ -100,8 +100,7 @@ export async function updateTaskSettings(controller: Controller, request: Update
 
         if (mode !== undefined) {
             const converted = convertPlanActMode(mode)
-            const currentMode = controller.stateManager.getGlobalSettingsKey("mode")
-            if (converted !== currentMode) {
+            if (converted !== controller.stateManager.getSettingsKeyForTask("mode", taskId)) {
                 controller.stateManager.setTaskSettings(taskId, "mode", converted)
             }
         }

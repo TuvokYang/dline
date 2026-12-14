@@ -10,7 +10,7 @@ import {
 import { resolveMaxParallelSubagents, resolveMaxParallelToolCalls } from "@shared/concurrency-limits"
 import { Empty } from "@shared/proto/dline/common"
 import { PlanActMode, McpDisplayMode as ProtoMcpDisplayMode, UpdateSettingsRequest } from "@shared/proto/dline/state"
-import type { SettingsKey } from "@shared/storage/state-keys"
+import type { Settings, SettingsKey } from "@shared/storage/state-keys"
 import { TelemetrySetting } from "@shared/TelemetrySetting"
 import { isUiLanguagePreference } from "@shared/UiLanguage"
 import { isLocalSearchEngineId } from "@shared/web-search"
@@ -157,9 +157,10 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         }
 
         // Update plan/act separate models setting. An active Task must collapse
-        // its split bindings before the global unified-mode default is published.
+        // its split bindings before the workspace unified-mode default is published.
         if (request.planActSeparateModelsSetting !== undefined) {
-            const wasSeparate = controller.stateManager.getCanonicalSettingsKey("planActSeparateModelsSetting")
+            const wasSeparate = controller.stateManager.getWorkspaceSettingsKey("planActSeparateModelsSetting")
+            const workspaceBindings: Partial<Settings> = {}
             if (wasSeparate && !request.planActSeparateModelsSetting && controller.task) {
                 const settings = controller.task.owners.settings
                 const profileId = settings.mode === "plan" ? settings.planModeProfileId : settings.actModeProfileId
@@ -170,14 +171,15 @@ export async function updateSettings(controller: Controller, request: UpdateSett
                 const binding = { profileId: profileId ?? profileName, profileName }
                 settings.setProfileIdentityBindings({ plan: binding, act: binding })
                 await controller.task.owners.api.rebuild({ abortPrevious: true })
-                controller.stateManager.setGlobalStateBatch({
-                    planModeProfileId: profileId,
-                    planModeProfile: profileName,
-                    actModeProfileId: profileId,
-                    actModeProfile: profileName,
-                })
+                workspaceBindings.planModeProfileId = profileId
+                workspaceBindings.planModeProfile = profileName
+                workspaceBindings.actModeProfileId = profileId
+                workspaceBindings.actModeProfile = profileName
             }
-            controller.stateManager.setGlobalState("planActSeparateModelsSetting", request.planActSeparateModelsSetting)
+            await controller.stateManager.mutateWorkspaceDefaults(() => ({
+                ...workspaceBindings,
+                planActSeparateModelsSetting: request.planActSeparateModelsSetting,
+            }))
         }
 
         // Update checkpoints setting
@@ -212,7 +214,7 @@ export async function updateSettings(controller: Controller, request: UpdateSett
 
         if (request.mode !== undefined) {
             const mode = request.mode === PlanActMode.PLAN ? "plan" : "act"
-            controller.stateManager.setGlobalState("mode", mode)
+            await controller.stateManager.mutateWorkspaceDefaults(() => ({ mode }))
         }
 
         if (request.preferredLanguage !== undefined) {
@@ -578,36 +580,40 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             imageProfile: request.imageProfile,
         })
         const didChangeProfile = request.planModeProfile !== undefined || request.actModeProfile !== undefined
+        const profileUpdates: Partial<Settings> = {}
         if (request.planModeProfile !== undefined) {
-            controller.stateManager.setGlobalState("planModeProfile", request.planModeProfile)
+            profileUpdates.planModeProfile = request.planModeProfile
         }
         if (request.actModeProfile !== undefined) {
             Logger.info("[updateSettings] setting actModeProfile=", request.actModeProfile)
-            controller.stateManager.setGlobalState("actModeProfile", request.actModeProfile)
+            profileUpdates.actModeProfile = request.actModeProfile
         }
         if (request.imageProfileId !== undefined) {
-            controller.stateManager.setGlobalState("imageProfileId", request.imageProfileId)
+            profileUpdates.imageProfileId = request.imageProfileId
         }
         if (request.imageProfile !== undefined) {
-            controller.stateManager.setGlobalState("imageProfile", request.imageProfile)
+            profileUpdates.imageProfile = request.imageProfile
         }
 
         // Synchronize profiles when unified mode is active (planActSeparateModelsSetting = false)
         if (didChangeProfile) {
-            const separateModels = controller.stateManager.getGlobalSettingsKey("planActSeparateModelsSetting")
+            const separateModels = controller.stateManager.getWorkspaceSettingsKey("planActSeparateModelsSetting")
 
             if (separateModels === false) {
                 // Unified mode: synchronize both profiles to the same value
                 const newProfile = request.planModeProfile || request.actModeProfile
                 if (newProfile) {
                     Logger.info("[updateSettings] Unified mode: synchronizing both profiles to", newProfile)
-                    controller.stateManager.setGlobalState("planModeProfile", newProfile)
-                    controller.stateManager.setGlobalState("actModeProfile", newProfile)
+                    profileUpdates.planModeProfile = newProfile
+                    profileUpdates.actModeProfile = newProfile
                 }
             }
 
-            // Global profile changes are welcome/new-task defaults only. Existing
+            // Profile defaults belong to the bound workspace document. Existing
             // tasks retain their task-local bindings and handlers unchanged.
+        }
+        if (Object.keys(profileUpdates).length > 0) {
+            await controller.stateManager.mutateWorkspaceDefaults(() => profileUpdates)
         }
 
         // A successful Settings RPC is a durable commit boundary. Reconfigure

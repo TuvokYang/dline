@@ -163,7 +163,7 @@ export class TaskStateManager {
 
     /** Persist a resolved identity to one split binding or both unified bindings. */
     adoptResolvedProfileIdentity(mode: Mode, profileId: string, profileName: string): void {
-        if (this.globalSm.getCanonicalSettingsKey("planActSeparateModelsSetting")) {
+        if (this.globalSm.getWorkspaceSettingsKey("planActSeparateModelsSetting")) {
             this.adoptProfileIdentity(mode, profileId, profileName)
             return
         }

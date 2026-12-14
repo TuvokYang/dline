@@ -655,5 +655,66 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             await clearedA.mutateWorkspaceSettings(() => ({ planModeProfileId: undefined, planModeProfile: undefined }))
             expect(clearedA.getWorkspaceApiConfiguration().planModeProfileId).toBe("global-plan")
         })
+
+        it("keeps start-screen mode, split setting and Profile defaults in the workspace document", async () => {
+            const workspaceA = path.join(tempDir, "workspace-a")
+            const workspaceB = path.join(tempDir, "workspace-b")
+            const a = await openWorkspace(workspaceA)
+            a.setGlobalStateBatch({
+                mode: "act",
+                planActSeparateModelsSetting: false,
+                planModeProfileId: "global-plan",
+                planModeProfile: "Global Plan",
+                actModeProfileId: "global-act",
+                actModeProfile: "Global Act",
+            })
+            await a.flushPendingState()
+
+            await a.mutateWorkspaceDefaults(() => ({
+                mode: "plan",
+                planActSeparateModelsSetting: true,
+                planModeProfileId: "workspace-plan",
+                planModeProfile: "Workspace Plan",
+            }))
+
+            const reopenedA = await openWorkspace(workspaceA)
+            expect(reopenedA.getWorkspaceSettingsKey("mode")).toBe("plan")
+            expect(reopenedA.getWorkspaceSettingsKey("planActSeparateModelsSetting")).toBe(true)
+            expect(reopenedA.getWorkspaceSettingsKey("planModeProfileId")).toBe("workspace-plan")
+            // The global document keeps its own defaults for every other workspace.
+            expect(reopenedA.getGlobalSettingsKey("mode")).toBe("act")
+            expect(reopenedA.getGlobalSettingsKey("planActSeparateModelsSetting")).toBe(false)
+            expect(reopenedA.getGlobalSettingsKey("planModeProfileId")).toBe("global-plan")
+
+            const b = await openWorkspace(workspaceB)
+            expect(b.getWorkspaceSettingsKey("mode")).toBe("act")
+            expect(b.getWorkspaceSettingsKey("planActSeparateModelsSetting")).toBe(false)
+            expect(b.getWorkspaceSettingsKey("planModeProfileId")).toBe("global-plan")
+        })
+
+        it("lets a Task inherit workspace defaults before the global ones", async () => {
+            const workspaceA = path.join(tempDir, "workspace-a")
+            const a = await openWorkspace(workspaceA)
+            a.setGlobalStateBatch({
+                mode: "act",
+                planActSeparateModelsSetting: false,
+                planModeProfileId: "global-plan",
+                planModeProfile: "Global Plan",
+                actModeProfileId: "global-act",
+                actModeProfile: "Global Act",
+            })
+            await a.flushPendingState()
+            await a.mutateWorkspaceDefaults(() => ({
+                mode: "plan",
+                planModeProfileId: "workspace-plan",
+                planModeProfile: "Workspace Plan",
+            }))
+
+            expect(a.getSettingsKeyForTask("mode", "task-untouched")).toBe("plan")
+            expect(a.resolveApiConfiguration("task-untouched").configuration.planModeProfileId).toBe("workspace-plan")
+            // A Task's own binding still wins over the workspace default.
+            a.setTaskSettings("task-explicit", "planModeProfileId", "task-plan")
+            expect(a.resolveApiConfiguration("task-explicit").configuration.planModeProfileId).toBe("task-plan")
+        })
     })
 })

@@ -75,6 +75,7 @@ function createController() {
                 if (key === "mode") return "act"
                 return undefined
             }),
+            getSettingsKeyForTask: vi.fn((key: string) => (key === "mode" ? "act" : undefined)),
         },
         task: createSessionFixture({
             taskId: "task-1",

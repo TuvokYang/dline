@@ -1065,6 +1065,31 @@ export class StateManager {
     }
 
     /**
+     * Read a Settings key for the workspace surface.
+     *
+     * Precedence: away preferences, remote configuration, session override,
+     * the bound workspace document, the global Settings document, then the
+     * declared default. A Task is not consulted; the start screen and other
+     * workspace-scoped readers need the workspace's own value.
+     */
+    getWorkspaceSettingsKey<K extends keyof Settings>(key: K): Settings[K] {
+        if (!this.isInitialized) {
+            throw new Error(STATE_MANAGER_NOT_INITIALIZED)
+        }
+        if (isAwayPreference(key)) return this.getCanonicalSettingsKey(key)
+        if (this.remoteConfigCache[key] !== undefined) {
+            return this.remoteConfigCache[key] as Settings[K]
+        }
+        if (this.sessionOverrideCache[key] !== undefined) {
+            return this.sessionOverrideCache[key] as Settings[K]
+        }
+        const workspaceValue = this.workspaceSettingsRepository?.readSnapshot().values[key]
+        if (workspaceValue !== undefined) return workspaceValue
+        if (this.settingsCache[key] !== undefined) return this.settingsCache[key]
+        return this.resolveSettingsFallback(key)
+    }
+
+    /**
      * Convenience method for setting API configuration
      * Automatically categorizes keys based on STATE_DEFINITION and SecretKeys
      */
@@ -1313,6 +1338,23 @@ export class StateManager {
         if (!repository) throw new Error("Workspace settings repository is not initialized")
         const commit = await repository.mutateResolved(resolvePatch)
         return commit.snapshot
+    }
+
+    /**
+     * Commit workspace-surface defaults to the bound workspace document.
+     *
+     * Without a workspace document the same values belong to the global Settings
+     * document. Start-surface Profile defaults, mode and the model split use this
+     * boundary so one workspace's choice cannot change another workspace's default.
+     */
+    async mutateWorkspaceDefaults(resolvePatch: (values: Readonly<Settings>) => Partial<Settings>): Promise<void> {
+        this.ensureMutationAllowed()
+        if (this.workspaceSettingsRepository) {
+            await this.mutateWorkspaceSettings(resolvePatch)
+            return
+        }
+        this.setGlobalStateBatch(resolvePatch(this.settingsCache))
+        await this.flushPendingState()
     }
 
     /** Atomically merge Auto-Approve changes against the latest cross-process Settings snapshot. */
@@ -1756,6 +1798,10 @@ export class StateManager {
             if (taskValue !== undefined) {
                 return taskValue
             }
+        }
+        const workspaceValue = this.workspaceSettingsRepository?.readSnapshot().values[key]
+        if (workspaceValue !== undefined) {
+            return workspaceValue
         }
         if (this.settingsCache[key] !== undefined) {
             return this.settingsCache[key]

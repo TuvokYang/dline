@@ -8,6 +8,7 @@ import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { startSettingControlStabilityObserver, stopSettingControlStabilityObserver } from "@e2e/utils/ui-stability"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import { ApiFormat, type ModelPricing, type PriceSet } from "@shared/proto/dline/models/metadata"
+import { createStorageContext } from "@shared/storage/storage-context"
 import type { ElectronApplication } from "playwright"
 import { expectRemovedTiers, removeModelTiers, seedModelTiers } from "./model-tier-scenario"
 
@@ -72,6 +73,17 @@ async function readProfiles(dlineDir: string): Promise<StoredProfile[]> {
 
 async function readSettings(dlineDir: string): Promise<Record<string, unknown>> {
     return JSON.parse(await readFile(settingsPath(dlineDir), "utf8")) as Record<string, unknown>
+}
+
+/** Workspace-scoped start-screen defaults live in the storage document bound to the opened folder. */
+async function readWorkspaceSettings(dlineDir: string, workspaceDir: string): Promise<Record<string, unknown>> {
+    const storage = createStorageContext({ clineDir: dlineDir, workspacePath: workspaceDir })
+    try {
+        return JSON.parse(await readFile(storage.workspaceSettingsFilePath, "utf8")) as Record<string, unknown>
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
+        throw error
+    }
 }
 
 async function waitForProfile(
@@ -590,7 +602,7 @@ e2e(
 
 e2e(
     "Mode-specific profiles - Plan uses OpenAI Medium and Act uses Anthropic High",
-    async ({ dlineDir, helper, page, server, sidebar, userDataDir }) => {
+    async ({ dlineDir, helper, page, server, sidebar, userDataDir, workspaceDir }) => {
         e2e.setTimeout(210_000)
         await helper.signin(sidebar)
         await openApiSettings(page, sidebar)
@@ -644,7 +656,9 @@ e2e(
             await enableSplitModels.press("Enter")
             await expect(sidebar.getByTitle("Disable per-mode models")).toHaveAttribute("aria-checked", "true")
             await E2ETestHelper.waitForValue(async () => {
-                const settings = await readSettings(dlineDir)
+                // A start-screen toggle belongs to the opened workspace's document,
+                // leaving every other workspace's default untouched.
+                const settings = await readWorkspaceSettings(dlineDir, workspaceDir)
                 return settings.planActSeparateModelsSetting === true ? true : undefined
             })
         }
@@ -662,7 +676,7 @@ e2e(
             .filter({ has: sidebar.getByText(E2E_PROFILE_NAMES.mockOpenAi, { exact: true }) })
             .press("Enter")
         await E2ETestHelper.waitForValue(async () => {
-            const settings = await readSettings(dlineDir)
+            const settings = await readWorkspaceSettings(dlineDir, workspaceDir)
             return settings.planActSeparateModelsSetting === true &&
                 settings.planModeProfile === E2E_PROFILE_NAMES.mockOpenAi &&
                 settings.actModeProfile === E2E_PROFILE_NAMES.mockAnthropic
