@@ -1,14 +1,19 @@
-import { AssistantMessage } from "@mistralai/mistralai/models/components/assistantmessage"
-import { SystemMessage } from "@mistralai/mistralai/models/components/systemmessage"
-import { ToolMessage } from "@mistralai/mistralai/models/components/toolmessage"
-import { UserMessage } from "@mistralai/mistralai/models/components/usermessage"
 import { type ClineStorageMessage, imageSourceToUrl } from "@/shared/messages/content"
 
-export type MistralMessage =
-    | (SystemMessage & { role: "system" })
-    | (UserMessage & { role: "user" })
-    | (AssistantMessage & { role: "assistant" })
-    | (ToolMessage & { role: "tool" })
+/** One text or image block of the Mistral chat-completions content array. */
+export type MistralContentPart = { type: "text"; text: string } | { type: "image_url"; imageUrl: { url: string } }
+
+/**
+ * One message as the Mistral chat-completions API accepts it.
+ *
+ * The wire shape is declared here instead of imported from the vendor SDK:
+ * message assembly belongs to this transform, and importing the SDK for four
+ * type names pulled its optional voice transport into the extension bundle.
+ */
+export interface MistralMessage {
+    role: "system" | "user" | "assistant" | "tool"
+    content: string | MistralContentPart[]
+}
 
 export function convertToMistralMessages(anthropicMessages: ClineStorageMessage[]): MistralMessage[] {
     const mistralMessages: MistralMessage[] = []
