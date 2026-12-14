@@ -9,7 +9,49 @@ import { flatPricing } from "./pricing"
 // M2.x thinking is always active; the Anthropic-compatible API has no budget control.
 const M2_THINKING: ThinkingConfig = { supported: true, mode: "effort", effortLevels: [], defaultEnabled: true, canDisable: false }
 
+// M4 exposes explicit effort levels, defaults to high, and cannot disable thinking.
+const M4_THINKING: ThinkingConfig = {
+    supported: true,
+    mode: "effort",
+    effortLevels: ["low", "medium", "high", "xhigh", "max"],
+    defaultEffort: "high",
+    defaultEnabled: true,
+    canDisable: false,
+}
+
 export const minimaxModels: Record<string, ModelInfo> = {
+    // M4 widened the context to 1M, raised the output ceiling to 262,144 and added
+    // five selectable effort levels; the API rejects a request that disables thinking.
+    "MiniMax-M4": {
+        id: "MiniMax-M4",
+        name: "MiniMax-M4",
+        description: "Multimodal flagship with a 1M context window and selectable effort",
+        capabilities: {
+            supportsTools: true,
+            supportsImages: true,
+            maxTokens: 262_144,
+            contextWindow: 1_000_000,
+            supportsPromptCache: true,
+            supportsReasoning: true,
+            thinking: { ...M4_THINKING },
+        },
+        pricing: flatPricing(0.8, 3.1, undefined, 0.05),
+    },
+    "MiniMax-M4-highspeed": {
+        id: "MiniMax-M4-highspeed",
+        name: "MiniMax-M4-highspeed",
+        description: "High-speed version of M4 for low-latency scenarios",
+        capabilities: {
+            supportsTools: true,
+            supportsImages: true,
+            maxTokens: 262_144,
+            contextWindow: 1_000_000,
+            supportsPromptCache: true,
+            supportsReasoning: true,
+            thinking: { ...M4_THINKING },
+        },
+        pricing: flatPricing(1.6, 6.2, undefined, 0.1),
+    },
     "MiniMax-M2.7": {
         id: "MiniMax-M2.7",
         name: "MiniMax-M2.7",
@@ -111,4 +153,4 @@ export const minimaxModels: Record<string, ModelInfo> = {
 }
 
 /** Default model ID for MiniMax provider */
-export const minimaxDefaultModelId = "MiniMax-M2.7"
+export const minimaxDefaultModelId = "MiniMax-M4"

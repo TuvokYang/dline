@@ -1,10 +1,17 @@
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
+import {
+    applyThinkingMode,
+    type ThinkingMode as ReasoningMode,
+    resolveThinkingMode,
+    selectableThinkingModes,
+} from "@shared/providers/openai-thinking-mode"
 import { resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
 import { memo, useCallback, useEffect, useMemo, useState } from "react"
 import styled from "styled-components"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { formatReasoningEffort } from "./utils/uiLabels"
 
@@ -67,6 +74,18 @@ type ThinkingMode = "effort" | "budget"
 /** Sentinel for "leave the provider field unset", which cannot be an empty Select value. */
 const DISPLAY_UNSET = "none"
 
+/** One label per offered mode, so a new mode cannot silently render its key. */
+function thinkingModeLabel(t: UiTranslator, offeredMode: string): string {
+    switch (offeredMode) {
+        case "none":
+            return t("settings.ui.thinkingModeNone")
+        case "persistent":
+            return t("settings.ui.thinkingModePersistent")
+        default:
+            return t("settings.ui.thinkingModeEffort")
+    }
+}
+
 interface ThinkingDisplayOption {
     value: string
     label: string
@@ -91,6 +110,10 @@ interface ThinkingControlProps {
     defaultEnabled?: boolean
     defaultEffort?: string
     disableSupported?: boolean
+    /** Offer the persistent reasoning mode when the model declares it. */
+    persistentSupported?: boolean
+    /** Help text shown while persistent reasoning is selected. */
+    persistentDescription?: string
     showModeSelector?: boolean
     modeSelectorLabel?: string
     modeSelectorOptions?: Array<{ value: ThinkingMode; label: string }>
@@ -122,6 +145,8 @@ const ThinkingControl = ({
     defaultEnabled = false,
     defaultEffort,
     disableSupported = true,
+    persistentSupported = false,
+    persistentDescription,
     showModeSelector = true,
     modeSelectorLabel: customModeSelectorLabel,
     modeSelectorOptions: customModeSelectorOptions,
@@ -169,6 +194,21 @@ const ThinkingControl = ({
         }
         return "effort"
     }, [reasoningConfig?.thinkingBudget, selectedMode])
+
+    // Persistent reasoning replaces the enable/disable switch with one exclusive
+    // mode choice, because the provider rejects effort and persistent together.
+    const offeredThinkingModes = useMemo<ReasoningMode[]>(
+        () =>
+            selectableThinkingModes({
+                ...(persistentSupported ? { persistentSupported: true } : {}),
+                canDisable: disableSupported,
+            }),
+        [disableSupported, persistentSupported],
+    )
+    const persistentModeOffered = offeredThinkingModes.length > 0
+    const activeThinkingMode = persistentModeOffered
+        ? resolveThinkingMode(reasoningConfig, { persistentSupported: true, canDisable: disableSupported })
+        : undefined
 
     const effort = reasoningConfig?.effort
     const budget = reasoningConfig?.thinkingBudget ?? 0
@@ -273,6 +313,14 @@ const ThinkingControl = ({
         [display, onModeChange, onReasoningConfigUpdate, selectedEffort, storedBudget],
     )
 
+    const handleThinkingModeChange = useCallback(
+        (value: string) => {
+            if (value !== "none" && value !== "effort" && value !== "persistent") return
+            onReasoningConfigUpdate(applyThinkingMode(value, reasoningConfig, selectedEffort || defaultEffort))
+        },
+        [defaultEffort, onReasoningConfigUpdate, reasoningConfig, selectedEffort],
+    )
+
     const handleDisplayChange = useCallback(
         (value: string) => {
             onReasoningConfigUpdate({
@@ -284,13 +332,17 @@ const ThinkingControl = ({
     )
 
     // The Enable Thinking checkbox is the single visibility gate for all thinking detail controls.
-    const showThinkingOptions = enableThinking
+    const showThinkingOptions = persistentModeOffered ? activeThinkingMode !== "none" : enableThinking
     const shouldShowEffort =
         showThinkingOptions &&
         selectableEfforts.length > 0 &&
+        activeThinkingMode !== "persistent" &&
         (mode === "effort-only" || (mode === "both" && activeType === "effort"))
     const shouldShowBudget =
-        showThinkingOptions && bounds !== undefined && (mode === "budget-only" || (mode === "both" && activeType === "budget"))
+        showThinkingOptions &&
+        bounds !== undefined &&
+        activeThinkingMode !== "persistent" &&
+        (mode === "budget-only" || (mode === "both" && activeType === "budget"))
     const shouldShowModeSelector = showThinkingOptions && mode === "both" && showModeSelector
     const shouldShowDisplaySelector = showThinkingOptions && (displayOptions?.length ?? 0) > 0
 
@@ -301,17 +353,45 @@ const ThinkingControl = ({
 
     return (
         <div className="flex w-full min-w-0 flex-col gap-[var(--profile-field-gap,0.5rem)]">
-            {/* Enable Thinking Checkbox */}
-            <VSCodeCheckbox
-                aria-label={t("settings.ui.enableThinking")}
-                checked={enableThinking}
-                disabled={!disableSupported}
-                onChange={(event) => {
-                    const target = event.target as (EventTarget & { checked?: boolean }) | null
-                    handleEnableChange(target?.checked === true)
-                }}>
-                {t("settings.ui.enableThinking")}
-            </VSCodeCheckbox>
+            {persistentModeOffered ? (
+                <div>
+                    <Label className="text-xs font-medium">{t("settings.ui.thinkingMode")}</Label>
+                    <Select onValueChange={handleThinkingModeChange} value={activeThinkingMode}>
+                        <SelectTrigger aria-label={t("settings.ui.thinkingMode")} className="w-full mt-1">
+                            <SelectValue placeholder={t("settings.ui.chooseThinkingMode")} />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {offeredThinkingModes.map((offeredMode) => (
+                                <SelectItem key={offeredMode} value={offeredMode}>
+                                    {thinkingModeLabel(t, offeredMode)}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    {activeThinkingMode === "persistent" && persistentDescription && (
+                        <p
+                            style={{
+                                fontSize: "12px",
+                                marginTop: 3,
+                                marginBottom: 0,
+                                color: "var(--vscode-descriptionForeground)",
+                            }}>
+                            {persistentDescription}
+                        </p>
+                    )}
+                </div>
+            ) : (
+                <VSCodeCheckbox
+                    aria-label={t("settings.ui.enableThinking")}
+                    checked={enableThinking}
+                    disabled={!disableSupported}
+                    onChange={(event) => {
+                        const target = event.target as (EventTarget & { checked?: boolean }) | null
+                        handleEnableChange(target?.checked === true)
+                    }}>
+                    {t("settings.ui.enableThinking")}
+                </VSCodeCheckbox>
+            )}
 
             {showThinkingOptions && (
                 <>

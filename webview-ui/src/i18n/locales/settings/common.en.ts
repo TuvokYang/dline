@@ -70,6 +70,11 @@ export const en = {
     "settings.ui.thinkingBudget": "Thinking Budget",
     "settings.ui.thinkingMode": "Thinking Mode",
     "settings.ui.chooseThinkingMode": "Choose a thinking mode",
+    "settings.ui.thinkingModeNone": "None",
+    "settings.ui.thinkingModeEffort": "Thinking effort",
+    "settings.ui.thinkingModePersistent": "Persistent",
+    "settings.ui.persistentHelp":
+        "Lets the model keep reworking one request for up to 24 hours. It uses substantially more tokens.",
     "settings.ui.effort": "Effort",
     "settings.ui.budget": "Budget",
     "settings.ui.reasoningDisplay": "Reasoning Display",

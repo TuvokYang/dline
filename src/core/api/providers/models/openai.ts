@@ -30,6 +30,7 @@ type FrontierOptions = Pick<ModelInfo, "name" | "temperature" | "apiFormats"> & 
     defaultEffort?: string
     defaultEnabled?: boolean
     canDisable?: boolean
+    persistentSupported?: boolean
     usagePricing?: boolean
 }
 
@@ -80,6 +81,9 @@ function frontierModel(id: string, prices: FrontierPrices, options: FrontierOpti
                           ...(options.defaultEffort !== undefined ? { defaultEffort: options.defaultEffort } : {}),
                           ...(options.defaultEnabled !== undefined ? { defaultEnabled: options.defaultEnabled } : {}),
                           ...(options.canDisable !== undefined ? { canDisable: options.canDisable } : {}),
+                          ...(options.persistentSupported !== undefined
+                              ? { persistentSupported: options.persistentSupported }
+                              : {}),
                       },
                   }
                 : {}),
@@ -119,6 +123,7 @@ export const openAiModels: Record<string, ModelInfo> = {
             effortLevels: ["low", "medium", "high", "xhigh", "max"],
             defaultEnabled: true,
             canDisable: false,
+            persistentSupported: true,
             usagePricing: true,
         },
     ),

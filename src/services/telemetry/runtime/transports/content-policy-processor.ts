@@ -1,5 +1,5 @@
 import type { Context } from "@opentelemetry/api"
-import type { LogRecord, LogRecordProcessor } from "@opentelemetry/sdk-logs"
+import type { SdkLogRecord as LogRecord, LogRecordProcessor } from "@opentelemetry/sdk-logs"
 import { RuntimeContentPolicy } from "../content-policy"
 
 /**

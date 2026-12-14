@@ -13,6 +13,7 @@ import { OpenAiPromptCacheMode, type OpenAiProviderConfig } from "@shared/proto/
 import { openAiEndpointToApiFormat, prioritizeApiFormat, resolveApiFormat } from "@shared/providers/api-format"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { resolveOpenAIProviderModel } from "@shared/providers/openai-model-info"
+import { resolvePersistentDeadline, thinkingModeFacts } from "@shared/providers/openai-thinking-mode"
 import { normalizeOpenAiServiceTier } from "@shared/storage/types"
 import OpenAI from "openai"
 import type { ChatCompletionChunk, ChatCompletionFunctionTool, ChatCompletionTool } from "openai/resources/chat/completions"
@@ -580,6 +581,12 @@ export class OpenAiProtocolHandler extends ApiHandler {
                 parameters: tool.function.parameters ?? null,
                 strict: tool.function.strict ?? true,
             }))
+        const persistentDeadline = resolvePersistentDeadline(this.config?.reasoning, thinkingModeFacts(model.info.capabilities))
+        if (persistentDeadline) {
+            // Persistent reasoning reads the time it has left through the hosted clock,
+            // so the tool is part of the mode rather than an optional extra.
+            responseTools.push({ type: "clock" })
+        }
         if (hostedWebSearch) {
             responseTools.push({ type: "web_search" })
         }
@@ -625,6 +632,9 @@ export class OpenAiProtocolHandler extends ApiHandler {
                 ...(promptCache.promptCacheOptions ? { prompt_cache_options: promptCache.promptCacheOptions } : {}),
                 stream: true,
                 store: false,
+                // Persistent reasoning needs background execution: a single turn may
+                // outlive any streaming connection Dline keeps open.
+                ...(persistentDeadline ? { background: true } : {}),
                 ...(chainPreviousResponseId ? { previous_response_id: chainPreviousResponseId } : {}),
                 ...(responseTools?.length ? { tools: responseTools } : {}),
                 ...(hostedWebSearch

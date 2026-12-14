@@ -202,7 +202,8 @@ export class OtelLogTransport {
         )
         if (!exporter) return undefined
 
-        return new BatchLogRecordProcessor(exporter, {
+        return new BatchLogRecordProcessor({
+            exporter,
             maxQueueSize: options.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE,
             maxExportBatchSize: options.maxExportBatchSize ?? DEFAULT_MAX_EXPORT_BATCH_SIZE,
             scheduledDelayMillis: options.scheduledDelayMs ?? DEFAULT_SCHEDULED_DELAY_MS,

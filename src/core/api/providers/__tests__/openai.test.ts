@@ -280,6 +280,11 @@ describe("OpenAiHandler", () => {
         { modelId: "gpt-6.2-sol", config: undefined, expected: { effort: "xhigh", summary: "auto" } },
         { modelId: "gpt-6.2-sol", config: { effort: "high" }, expected: { effort: "high", summary: "auto" } },
         { modelId: "gpt-5.5-pro", config: { enableThinking: false }, expected: { summary: "auto" } },
+        {
+            modelId: "gpt-6.3-astra",
+            config: { persistentDeadline: "24h" },
+            expected: { experimental: { persistent: { deadline: "24h" } } },
+        },
     ])("encodes the bundled $modelId default or legal preference in a real Responses request", async ({
         modelId,
         config,
@@ -299,6 +304,47 @@ describe("OpenAiHandler", () => {
         for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hi" }])) {
         }
         expect(create.mock.calls[0][0].reasoning).to.deep.equal(expected)
+    })
+
+    it("runs persistent reasoning in the background with the hosted clock", async () => {
+        const handler = new OpenAiHandler({
+            profile: ApiProfile.create({
+                provider: "openai",
+                modelId: "gpt-6.3-astra",
+                modelInfo: openAiModels["gpt-6.3-astra"],
+                openai: { apiFormat: ApiFormat.OPENAI_RESPONSES, reasoning: { persistentDeadline: "24h" } },
+            }),
+            mode: "act",
+        })
+        const create = vi.fn().mockResolvedValue(createAsyncIterable())
+        vi.spyOn(handler as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({ responses: { create } })
+        for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hi" }])) {
+        }
+        const body = create.mock.calls[0][0]
+        expect(body.background).to.equal(true)
+        expect(body.tools).to.deep.include({ type: "clock" })
+        // The provider rejects effort alongside persistent reasoning.
+        expect(body.reasoning.effort).to.equal(undefined)
+    })
+
+    it("keeps the standard effort request out of background mode", async () => {
+        const handler = new OpenAiHandler({
+            profile: ApiProfile.create({
+                provider: "openai",
+                modelId: "gpt-6.3-astra",
+                modelInfo: openAiModels["gpt-6.3-astra"],
+                openai: { apiFormat: ApiFormat.OPENAI_RESPONSES, reasoning: { effort: "high" } },
+            }),
+            mode: "act",
+        })
+        const create = vi.fn().mockResolvedValue(createAsyncIterable())
+        vi.spyOn(handler as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({ responses: { create } })
+        for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hi" }])) {
+        }
+        const body = create.mock.calls[0][0]
+        expect(body.background).to.equal(undefined)
+        expect(body.tools ?? []).to.not.deep.include({ type: "clock" })
+        expect(body.reasoning).to.deep.equal({ effort: "high", summary: "auto" })
     })
 
     describe("createMessage", () => {

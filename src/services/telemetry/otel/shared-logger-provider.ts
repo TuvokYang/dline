@@ -93,12 +93,14 @@ export function resetSharedLoggerProviderForTesting(): void {
 function ensureProvider(): LoggerProvider {
     if (provider) return provider
 
-    const created = new LoggerProvider({ resource: sharedResource ?? createTelemetryResource() })
     const scopeRouter = new ScopeRouterProcessor()
     // The router is the provider's only processor: everything else hangs off
     // it, which is what keeps scope isolation from depending on registration
-    // order at each call site.
-    created.addLogRecordProcessor(scopeRouter)
+    // order at each call site. The SDK only accepts processors at construction.
+    const created = new LoggerProvider({
+        resource: sharedResource ?? createTelemetryResource(),
+        processors: [scopeRouter],
+    })
 
     provider = created
     router = scopeRouter

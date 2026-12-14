@@ -316,6 +316,8 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
                                 minBudget={thinking?.minBudget}
                                 mode={effortSupported ? "effort-only" : "budget-only"}
                                 onReasoningConfigUpdate={(reasoning) => onUpdate({ openai: { ...configToUpdate(), reasoning } })}
+                                persistentDescription={t("settings.ui.persistentHelp")}
+                                persistentSupported={thinking?.persistentSupported === true}
                                 reasoningConfig={pc.reasoning}
                                 showModeSelector={false}
                             />

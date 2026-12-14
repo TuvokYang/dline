@@ -32,6 +32,9 @@ message ThinkingConfig {
   // Lower bound for positive thinking budgets. Absence remains unknown.
   // A zero bound does not authorize disabling thinking; can_disable owns that policy.
   optional int64 min_budget = 8;
+  // Only explicit true declares a persistent reasoning mode; absence keeps the
+  // model on the standard effort control.
+  optional bool persistent_supported = 9;
 }
 
 /** Context window tier for models with selectable context windows. */
