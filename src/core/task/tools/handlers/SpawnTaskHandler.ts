@@ -60,7 +60,7 @@ export class SpawnTaskHandler implements IToolHandler {
 
             // Resolve the parent task's frozen profile instead of relying on the
             // process-wide active-task routing cursor.
-            const apiConfiguration = config.services.stateManager.getApiConfigurationForTask(config.taskId)
+            const apiConfiguration = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
             const selectedProfile = requestedMode === "plan" ? apiConfiguration.planModeProfile : apiConfiguration.actModeProfile
             if (!selectedProfile) {
                 return formatResponse.toolError(`No profile configured for ${requestedMode} mode`)

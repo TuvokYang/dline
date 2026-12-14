@@ -132,7 +132,7 @@ async function openTaskMetricsFor(
         // wrong. The global writer records its own health when a pass fails.
         Logger.warn(`[Metrics] Global metrics writer failed to start: ${error instanceof Error ? error.message : String(error)}`)
     })
-    const configuration = options.stateManager.getApiConfigurationForTask(options.taskId)
+    const configuration = options.stateManager.resolveApiConfiguration(options.taskId).configuration
     // The task's own mode, never the global one. `TaskStateManager.mode` is deliberately
     // per-task ("never fall back to global state"), and the session builds its handler
     // from it, so resolving here with the global mode would label the first requests with
@@ -517,7 +517,7 @@ export class TaskSessionCompositionService {
                 // an unreadable Profile list degrades attribution to the opening identity,
                 // which is still a real Profile this Task was opened with.
                 try {
-                    const configuration = options.stateManager.getApiConfigurationForTask(options.taskId)
+                    const configuration = options.stateManager.resolveApiConfiguration(options.taskId).configuration
                     // The task's own mode, then the Profiles: `settings` here is the task's
                     // settings override, so the reference it yields is the one the handler
                     // was built from.
@@ -906,7 +906,7 @@ export class TaskSessionCompositionService {
         // The Profile the task's current Mode runs under: the task's own binding,
         // or the configuration's when the task never chose one.
         const activeProfile = () => {
-            const configuration = options.stateManager.getApiConfigurationForTask(options.taskId)
+            const configuration = options.stateManager.resolveApiConfiguration(options.taskId).configuration
             const plan = settings.mode === "plan"
             return {
                 profileId:

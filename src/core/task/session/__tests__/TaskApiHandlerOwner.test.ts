@@ -56,7 +56,9 @@ function invalid(message: string): ApiProfileRecoveryResult {
 const adoptedIdentities = vi.fn<(mode: string, profileId: string, profileName: string) => void>()
 
 function createOwner() {
-    const stateManager = { getApiConfigurationForTask: vi.fn(() => ({})) } as unknown as StateManager
+    const stateManager = {
+        resolveApiConfiguration: vi.fn(() => ({ configuration: {}, sources: {}, usedFallback: false })),
+    } as unknown as StateManager
     const settings = { mode: "act", adoptResolvedProfileIdentity: adoptedIdentities } as unknown as TaskStateManager
     return new TaskApiHandlerOwner({ taskId: "task-1", taskIncarnationId: "incarnation-1", stateManager, settings })
 }

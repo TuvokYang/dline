@@ -1,6 +1,7 @@
 import { PROVIDER_API_KEY_MAP, readApiProfiles } from "@core/controller/file/getApiProfiles"
 import { type AutoApprovalSettings, DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
 import type { ApiConfiguration } from "@shared/api"
+import type { ApiConfigurationScope, ResolvedApiConfiguration } from "@shared/api-configuration-scope"
 import { type AwayPreferencePatch, isAwayPreference } from "@shared/away"
 import type { HistoryItem } from "@shared/HistoryItem"
 import {
@@ -1014,27 +1015,45 @@ export class StateManager {
     }
 
     /**
-     * Convenience method for getting API configuration
-     * Ensures cache is initialized if not already done
+     * Global scope only: away preferences, the global Settings document, then the
+     * declared default. Never consults remote configuration, session overrides, a
+     * Task, or the workspace document.
      */
-    getApiConfiguration(): ApiConfiguration {
+    getGlobalApiConfiguration(): ApiConfiguration {
         if (!this.isInitialized) {
             throw new Error(STATE_MANAGER_NOT_INITIALIZED)
         }
-
-        // Construct API configuration from cached component keys
-        return this.constructApiConfigurationFromCache(this.activeTaskId)
+        return this.constructApiConfiguration(["global"], undefined)
     }
 
     /**
-     * Build API configuration for an explicit task without mutating the shared
-     * activeTaskId routing cursor used by legacy callers.
+     * Workspace scope: the global scope overlaid by the bound workspace Settings
+     * document. Without a bound document both scopes read the same values, so this
+     * equals getGlobalApiConfiguration(). That equality is an invariant of having
+     * one document, not a fallback to another scope.
      */
-    getApiConfigurationForTask(taskId?: string): ApiConfiguration {
+    getWorkspaceApiConfiguration(): ApiConfiguration {
         if (!this.isInitialized) {
             throw new Error(STATE_MANAGER_NOT_INITIALIZED)
         }
-        return this.constructApiConfigurationFromCache(taskId)
+        return this.constructApiConfiguration(["workspace", "global"], undefined)
+    }
+
+    /**
+     * The one effective resolution: remote → session → task → workspace → global.
+     *
+     * Every field records the layer that answered it, so an inherited Profile is
+     * never indistinguishable from one the Task chose itself.
+     */
+    resolveApiConfiguration(taskId: string): ResolvedApiConfiguration {
+        if (!this.isInitialized) {
+            throw new Error(STATE_MANAGER_NOT_INITIALIZED)
+        }
+        const layers = ["remote", "session", "task", "workspace", "global"] as const
+        const sources: Partial<Record<keyof ApiConfiguration, ApiConfigurationScope>> = {}
+        const configuration = this.constructApiConfiguration(layers, taskId, sources)
+        const mode = this.readScopedSetting("mode", layers, taskId).value === "plan" ? "plan" : "act"
+        return { configuration, sources, usedFallback: !this.taskBoundProfile(taskId, mode) }
     }
 
     /** Resolve a settings value for one explicit task without changing activeTaskId. */
@@ -1087,8 +1106,11 @@ export class StateManager {
     }
 
     /**
-     * Get method for global settings keys - reads from in-memory cache
-     * Precedence: remote config > session override > task settings > global settings
+     * Read a global settings key.
+     *
+     * Precedence: away preference > remote config > session override > global
+     * document > legacy fallback > declared default. A Task is not consulted; use
+     * an explicit-task entry point when a Task's own choice must apply.
      */
     getCanonicalSettingsKey<K extends keyof Settings>(key: K): Settings[K] {
         if (!this.isInitialized) {
@@ -1747,35 +1769,84 @@ export class StateManager {
         return complete(current) ? current : complete(alternate) ? alternate : (current ?? alternate)
     }
 
-    private resolveProfileBindings(taskId?: string): ProfileBindings {
-        const separateModels = this.getCanonicalSettingsKey("planActSeparateModelsSetting")
-        const taskCache = taskId ? this.taskStateCache.get(taskId) : undefined
-        const taskBindings: ProfileBindings = {
-            plan: this.readProfileBinding(taskCache, "plan"),
-            act: this.readProfileBinding(taskCache, "act"),
+    /**
+     * Profile binding for each mode, resolved through the given layers in order.
+     *
+     * The Task's own choice wins; otherwise the workspace's applies, then the
+     * global one. With one shared model the binding of the effective mode stands
+     * for both modes, which is what a single-model setting means.
+     */
+    private resolveProfileBindings(read: <K extends keyof Settings>(key: K) => Settings[K]): ProfileBindings {
+        const bindings: ProfileBindings = {
+            plan: this.readProfileBinding(
+                { planModeProfileId: read("planModeProfileId"), planModeProfile: read("planModeProfile") },
+                "plan",
+            ),
+            act: this.readProfileBinding(
+                { actModeProfileId: read("actModeProfileId"), actModeProfile: read("actModeProfile") },
+                "act",
+            ),
         }
-        const hasTaskBinding = taskBindings.plan !== undefined || taskBindings.act !== undefined
-        if (hasTaskBinding) {
-            if (separateModels) return taskBindings
-            const taskMode = taskCache?.mode === "act" ? "act" : "plan"
-            const binding = this.selectUnifiedProfileBinding(taskBindings, taskMode)
-            return { plan: binding, act: binding }
-        }
-
-        const globalBindings: ProfileBindings = {
-            plan: {
-                profileId: this.getCanonicalSettingsKey("planModeProfileId"),
-                profileName: this.getCanonicalSettingsKey("planModeProfile"),
-            },
-            act: {
-                profileId: this.getCanonicalSettingsKey("actModeProfileId"),
-                profileName: this.getCanonicalSettingsKey("actModeProfile"),
-            },
-        }
-        if (separateModels) return globalBindings
-        const globalMode = this.getCanonicalSettingsKey("mode") === "act" ? "act" : "plan"
-        const binding = this.selectUnifiedProfileBinding(globalBindings, globalMode)
+        // The single-model setting describes the binding it sits beside, so it
+        // resolves through the same layers rather than the global document alone.
+        if (read("planActSeparateModelsSetting")) return bindings
+        const mode = read("mode") === "plan" ? "plan" : "act"
+        const binding = this.selectUnifiedProfileBinding(bindings, mode)
         return { plan: binding, act: binding }
+    }
+
+    /**
+     * Read one key from the first layer that defines it.
+     *
+     * A layer that leaves the key unset is skipped, never substituted, so the
+     * returned scope always names the layer that actually answered.
+     */
+    private readScopedSetting<K extends keyof Settings>(
+        key: K,
+        layers: readonly ApiConfigurationScope[],
+        taskId?: string,
+    ): { value: Settings[K] | undefined; scope?: ApiConfigurationScope } {
+        // Away preferences live in their own snapshot and inherit from no scope.
+        if (isAwayPreference(key)) return { value: this.getCanonicalSettingsKey(key), scope: "global" }
+        for (const layer of layers) {
+            const value = this.readLayerValue(layer, key, taskId)
+            if (value !== undefined) return { value, scope: layer }
+        }
+        return { value: undefined }
+    }
+
+    private readLayerValue<K extends keyof Settings>(
+        layer: ApiConfigurationScope,
+        key: K,
+        taskId?: string,
+    ): Settings[K] | undefined {
+        switch (layer) {
+            case "remote":
+                return (this.remoteConfigCache as Record<string, unknown>)[key as string] as Settings[K] | undefined
+            case "session":
+                return (this.sessionOverrideCache as Record<string, unknown>)[key as string] as Settings[K] | undefined
+            case "task": {
+                if (!taskId) return undefined
+                const cache = this.taskStateCache.get(taskId) as Record<string, unknown> | undefined
+                return cache?.[key as string] as Settings[K] | undefined
+            }
+            case "workspace": {
+                const values = this.workspaceSettingsRepository?.readSnapshot().values as Record<string, unknown> | undefined
+                return values?.[key as string] as Settings[K] | undefined
+            }
+            case "global":
+                return this.settingsCache[key]
+        }
+    }
+
+    /** Whether the Task itself bound a Profile for that mode. */
+    private taskBoundProfile(taskId: string, mode: "plan" | "act"): boolean {
+        if (!taskId) return false
+        const cache = this.taskStateCache.get(taskId) as Record<string, unknown> | undefined
+        if (!cache) return false
+        const profileId = mode === "plan" ? cache.planModeProfileId : cache.actModeProfileId
+        const profileName = mode === "plan" ? cache.planModeProfile : cache.actModeProfile
+        return profileId !== undefined || profileName !== undefined
     }
 
     /**
@@ -1783,8 +1854,20 @@ export class StateManager {
      * Additionally fills in apiKey fields from data/secrets/api_keys.json
      * for any enabled profiles whose keys are missing from secretsCache.
      */
-    private constructApiConfigurationFromCache(taskId?: string): ApiConfiguration {
-        // Build secrets object from legacy cache
+    private constructApiConfiguration(
+        layers: readonly ApiConfigurationScope[],
+        taskId?: string,
+        sources?: Partial<Record<keyof ApiConfiguration, ApiConfigurationScope>>,
+    ): ApiConfiguration {
+        const read = <K extends keyof Settings>(key: K): Settings[K] => {
+            const resolved = this.readScopedSetting(key, layers, taskId)
+            if (sources !== undefined && resolved.value !== undefined && resolved.scope !== undefined) {
+                sources[key as keyof ApiConfiguration] = resolved.scope
+            }
+            return resolved.value ?? this.resolveSettingsFallback(key)
+        }
+
+        // Secrets are process-wide credentials, not a Settings scope.
         const secrets = Object.fromEntries(SecretKeys.map((key) => [key, this.getSecret(key)])) as Secrets
 
         // Preserve legacy fallback behavior for LiteLLM API key:
@@ -1813,8 +1896,9 @@ export class StateManager {
             // If api_profiles.json can't be read, fall back to secretsCache only
         }
 
+        // Reasoning and service-tier overrides are Task-local by definition: they
+        // never become global defaults, so they are read from the Task alone.
         const taskCache = taskId ? this.taskStateCache.get(taskId) : undefined
-        const profileBindings = this.resolveProfileBindings(taskId)
         const planModeReasoningOverride = taskReasoningOverrideFromFields({
             kind: taskCache?.planModeReasoningOverrideKind,
             effort: taskCache?.planModeReasoningOverrideEffort,
@@ -1834,21 +1918,23 @@ export class StateManager {
             tier: taskCache?.actModeServiceTierOverrideTier,
         })
 
+        const profileBindings = this.resolveProfileBindings(read)
+
         return {
             workspaceId: this.storage.workspaceId,
             planModeProfileId: profileBindings.plan?.profileId,
             planModeProfile: profileBindings.plan?.profileName,
             actModeProfileId: profileBindings.act?.profileId,
             actModeProfile: profileBindings.act?.profileName,
-            imageProfileId: this.getSettingWithOverrideForTask("imageProfileId", taskId),
-            imageProfile: this.getSettingWithOverrideForTask("imageProfile", taskId),
+            imageProfileId: read("imageProfileId"),
+            imageProfile: read("imageProfile"),
             ...(planModeReasoningOverride && { planModeReasoningOverride }),
             ...(actModeReasoningOverride && { actModeReasoningOverride }),
             ...(planModeServiceTierOverride && { planModeServiceTierOverride }),
             ...(actModeServiceTierOverride && { actModeServiceTierOverride }),
-            requestTimeoutMs: this.getSettingWithOverrideForTask("requestTimeoutMs", taskId),
-            streamIdleTimeoutSeconds: this.getSettingWithOverrideForTask("streamIdleTimeoutSeconds", taskId),
-            enableParallelToolCalling: this.getSettingWithOverrideForTask("enableParallelToolCalling", taskId),
+            requestTimeoutMs: read("requestTimeoutMs"),
+            streamIdleTimeoutSeconds: read("streamIdleTimeoutSeconds"),
+            enableParallelToolCalling: read("enableParallelToolCalling"),
         } satisfies ApiConfiguration
     }
 

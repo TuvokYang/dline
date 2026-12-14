@@ -52,7 +52,7 @@ export class ListFilesToolHandler implements IFullyManagedTool {
         const recursive = recursiveRaw?.toLowerCase() === "true"
 
         // Extract provider using the proven pattern from ReportBugHandler
-        const apiConfig = config.services.stateManager.getApiConfiguration()
+        const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
         const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
         const provider = resolveProvider(apiConfig, currentMode)
 

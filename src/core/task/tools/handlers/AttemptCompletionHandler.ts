@@ -161,7 +161,7 @@ export class AttemptCompletionHandler implements IToolHandler, IPartialBlockHand
                         messageStateHandler: config.messageState,
                         taskId: config.taskId,
                         hooksEnabled: getHooksEnabledSafe(config.services.stateManager.getGlobalSettingsKey("hooksEnabled")),
-                        model: getHookModelContext(config.api, config.services.stateManager),
+                        model: getHookModelContext(config.api, config.services.stateManager, config.taskId),
                     },
                     { message: result },
                 )
@@ -322,7 +322,7 @@ export class AttemptCompletionHandler implements IToolHandler, IPartialBlockHand
                 messageStateHandler: config.messageState,
                 taskId: config.taskId,
                 hooksEnabled,
-                model: getHookModelContext(config.api, config.services.stateManager),
+                model: getHookModelContext(config.api, config.services.stateManager, config.taskId),
             })
         } catch (error) {
             // TaskComplete hook failed - non-fatal, just log

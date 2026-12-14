@@ -725,7 +725,7 @@ async function presentSubagentUse(
     toolName: DlineDefaultTool,
     approvalBody: string,
 ): Promise<void> {
-    const apiConfig = config.services.stateManager.getApiConfiguration()
+    const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
     const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
     const provider = resolveProvider(apiConfig, currentMode)
     const outcome = config.admissionOutcome

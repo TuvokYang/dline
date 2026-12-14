@@ -615,7 +615,7 @@ export class Controller {
     getAccountUsage(): AccountUsage | undefined {
         const target = this.resolveAccountUsageTarget()
         if (!target) {
-            return this.stateManager && typeof this.stateManager.getApiConfigurationForTask === "function"
+            return this.stateManager && typeof this.stateManager.resolveApiConfiguration === "function"
                 ? undefined
                 : this._accountUsage
         }
@@ -641,14 +641,16 @@ export class Controller {
     private resolveAccountUsageTarget(): WorkspaceAccountUsageTarget | undefined {
         if (
             !this.stateManager ||
-            typeof this.stateManager.getApiConfigurationForTask !== "function" ||
+            typeof this.stateManager.resolveApiConfiguration !== "function" ||
             typeof this.stateManager.getSettingsKeyForTask !== "function"
         ) {
             return undefined
         }
         try {
             const taskId = this.task?.taskId
-            const apiConfig = this.stateManager.getApiConfigurationForTask(taskId)
+            const apiConfig = taskId
+                ? this.stateManager.resolveApiConfiguration(taskId).configuration
+                : this.stateManager.getWorkspaceApiConfiguration()
             const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
             const profileName = mode === "plan" ? apiConfig.planModeProfile : apiConfig.actModeProfile
             const profileId = mode === "plan" ? apiConfig.planModeProfileId : apiConfig.actModeProfileId
@@ -685,7 +687,9 @@ export class Controller {
 
     private isActiveProviderUsageProfile(profileId: string): boolean {
         const taskId = this.task?.taskId
-        const apiConfig = this.stateManager.getApiConfigurationForTask(taskId)
+        const apiConfig = taskId
+            ? this.stateManager.resolveApiConfiguration(taskId).configuration
+            : this.stateManager.getWorkspaceApiConfiguration()
         const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
         const profileReference =
             mode === "plan"
@@ -713,7 +717,9 @@ export class Controller {
         const profile = readApiProfiles().find((candidate) => candidate.id === normalizedProfileId && candidate.enabled !== false)
         if (!profile) throw new Error("The requested Provider Profile does not exist.")
         const taskId = this.task?.taskId
-        const apiConfiguration = this.stateManager.getApiConfigurationForTask(taskId)
+        const apiConfiguration = taskId
+            ? this.stateManager.resolveApiConfiguration(taskId).configuration
+            : this.stateManager.getWorkspaceApiConfiguration()
         const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
         return { profile, handler: buildApiHandlerFromProfile(apiConfiguration, mode, profile) }
     }
@@ -1732,7 +1738,7 @@ export class Controller {
                         say: type as UiMessage["say"],
                         text,
                     }) as unknown as number,
-                model: () => getHookModelContext(session.owners.api.current(), this.stateManager),
+                model: () => getHookModelContext(session.owners.api.current(), this.stateManager, session.taskId),
             })
             return await port.collect({
                 taskId: session.taskId,
@@ -1756,7 +1762,10 @@ export class Controller {
         try {
             const settings = new TaskStateManager(taskId, this.stateManager)
             const mode = settings.mode
-            const resolution = await resolveTaskApiProfileFresh(this.stateManager.getApiConfigurationForTask(taskId), mode)
+            const resolution = await resolveTaskApiProfileFresh(
+                this.stateManager.resolveApiConfiguration(taskId).configuration,
+                mode,
+            )
             if (resolution.usedFallback || !resolution.resolvedProfileId || !resolution.resolvedProfile) return false
             settings.adoptResolvedProfileIdentity(mode, resolution.resolvedProfileId, resolution.resolvedProfile)
             await this.stateManager.flushPendingState()
@@ -2322,7 +2331,7 @@ export class Controller {
     private bindTaskProfileOnCreate(taskId: string): void {
         const cache = this.stateManager.getTaskCacheRef(taskId)
         if (cache.planModeProfileId ?? cache.planModeProfile ?? cache.actModeProfileId ?? cache.actModeProfile) return
-        const configuration = this.stateManager.getApiConfigurationForTask(taskId)
+        const configuration = this.stateManager.resolveApiConfiguration(taskId).configuration
         const bindings = [
             {
                 id: "planModeProfileId",
@@ -2346,7 +2355,7 @@ export class Controller {
     /** Resolve the stable task-local Profile identity for one mode. */
     private resolveTaskProfileId(mode: Mode): string | undefined {
         if (!this.task) return undefined
-        const config = this.stateManager.getApiConfigurationForTask(this.task.taskId)
+        const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
         return mode === "plan"
             ? (this.task.owners.settings.planModeProfileId ?? config.planModeProfileId)
             : (this.task.owners.settings.actModeProfileId ?? config.actModeProfileId)
@@ -2355,7 +2364,7 @@ export class Controller {
     /** Resolve the effective task-local Profile name for one mode. */
     private resolveTaskProfileName(mode: Mode): string | undefined {
         if (!this.task) return undefined
-        const config = this.stateManager.getApiConfigurationForTask(this.task.taskId)
+        const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
         return mode === "plan"
             ? (this.task.owners.settings.planModeProfile ?? config.planModeProfile)
             : (this.task.owners.settings.actModeProfile ?? config.actModeProfile)
@@ -2364,7 +2373,7 @@ export class Controller {
     /** Resolve effective profile metadata for one task-local mode. */
     private resolveModeProfile(mode: Mode): ResolvedModeProfile | undefined {
         if (!this.task) return undefined
-        const config = this.stateManager.getApiConfigurationForTask(this.task.taskId)
+        const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
         const profileReference = this.resolveTaskProfileId(mode) ?? this.resolveTaskProfileName(mode)
         const resolution = resolveProfileReference(readApiProfiles(), profileReference)
         if (resolution.status !== "resolved") return undefined
@@ -2416,7 +2425,7 @@ export class Controller {
         if (resolution.status !== "resolved" || resolution.profileName !== profileName) return undefined
         const providerContextWindow = getProfileModelInfo(resolution.profile).capabilities?.contextWindow
         if (!providerContextWindow) return undefined
-        const config = this.stateManager.getApiConfigurationForTask(this.task.taskId)
+        const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
         const effectiveConfig = {
             ...config,
             ...(mode === "plan"
@@ -2781,7 +2790,7 @@ export class Controller {
             await this.authService.handleAuthCallback(customToken, provider ? provider : "google")
 
             const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-            const currentApiConfiguration = this.stateManager.getApiConfiguration()
+            const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
             // Mark welcome view as completed since user has successfully logged in
             this.stateManager.setGlobalState("welcomeViewCompleted", true)
@@ -2813,7 +2822,7 @@ export class Controller {
             await this.ocaAuthService.handleAuthCallback(code, state)
 
             const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-            const currentApiConfiguration = this.stateManager.getApiConfiguration()
+            const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
             // Mark welcome view as completed since user has successfully logged in
             this.stateManager.setGlobalState("welcomeViewCompleted", true)
@@ -2882,7 +2891,7 @@ export class Controller {
         }
 
         const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-        const currentApiConfiguration = this.stateManager.getApiConfiguration()
+        const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
         const orProfiles = findEnabledProfiles("openrouter")
         if (orProfiles.length > 0) {
@@ -2906,7 +2915,7 @@ export class Controller {
 
     async handleRequestyCallback(code: string) {
         const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-        const currentApiConfiguration = this.stateManager.getApiConfiguration()
+        const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
         const requestyProfiles = findEnabledProfiles("requesty")
         for (const p of requestyProfiles) {
@@ -2941,7 +2950,7 @@ export class Controller {
         const apiKey: string = code
 
         const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-        const currentApiConfiguration = this.stateManager.getApiConfiguration()
+        const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
         const hcProfiles = findEnabledProfiles("hicap")
         if (hcProfiles.length > 0) {
@@ -3323,16 +3332,13 @@ export class Controller {
         const startTime = performance.now()
         // Ensure per-task settings isolation: set active task before reading
         // any settings that depend on task-level overrides (apiConfiguration, mode, etc.).
+        // The surface Task's own Profile, resolved explicitly. Reading a shared
+        // routing cursor here would let another window's Task answer for this one.
         const surfaceTaskId = this.getCurrentTaskId()
-        if (surfaceTaskId) {
-            this.stateManager.setActiveTaskId(surfaceTaskId)
-        } else {
-            this.stateManager.setActiveTaskId(undefined)
-        }
-        // Get API configuration from cache — must be AFTER setActiveTaskId
-        // so that getSettingWithOverride() can read task-level profile overrides.
         const onboardingModels = getClineOnboardingModels()
-        let apiConfiguration = this.stateManager.getApiConfiguration()
+        let apiConfiguration = surfaceTaskId
+            ? this.stateManager.resolveApiConfiguration(surfaceTaskId).configuration
+            : this.stateManager.getWorkspaceApiConfiguration()
 
         // Override with task-level profile settings if available (multi-window isolation fix)
         if (this.task?.owners.settings) {
@@ -3692,7 +3698,9 @@ export class Controller {
     private async handleOpenAiCodexRuntimeMutation(event: OpenAiCodexRuntimeMutationEvent): Promise<void> {
         if (this.disposed) return
         const taskId = this.task?.taskId
-        const apiConfig = this.stateManager.getApiConfigurationForTask(taskId)
+        const apiConfig = taskId
+            ? this.stateManager.resolveApiConfiguration(taskId).configuration
+            : this.stateManager.getWorkspaceApiConfiguration()
         const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
         const selectedProfileReference =
             (mode === "plan" ? apiConfig.planModeProfileId : apiConfig.actModeProfileId) ??

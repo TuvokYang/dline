@@ -1018,7 +1018,7 @@ export async function getApiProfiles(controller: Controller, _request: EmptyRequ
  * so Task admission can fail closed instead of silently selecting a fallback.
  */
 function ensureProfileDefaults(controller: Controller, profiles: ApiProfile[]): boolean {
-    const apiConfig = controller.stateManager.getApiConfiguration()
+    const apiConfig = controller.stateManager.getGlobalApiConfiguration()
 
     let lastUsedProvider: string | undefined
     try {

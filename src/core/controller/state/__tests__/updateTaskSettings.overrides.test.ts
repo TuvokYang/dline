@@ -52,11 +52,15 @@ function createController() {
     const postStateToWebview = vi.fn(async () => {
         order.push("post")
     })
-    const getApiConfigurationForTask = vi.fn(() => ({
-        planModeProfileId: "profile-1",
-        planModeProfile: "OpenAI profile",
-        actModeProfileId: "profile-1",
-        actModeProfile: "OpenAI profile",
+    const resolveApiConfiguration = vi.fn(() => ({
+        configuration: {
+            planModeProfileId: "profile-1",
+            planModeProfile: "OpenAI profile",
+            actModeProfileId: "profile-1",
+            actModeProfile: "OpenAI profile",
+        },
+        sources: {},
+        usedFallback: false,
     }))
     const controller = {
         stateManager: {
@@ -64,7 +68,7 @@ function createController() {
             setTaskSettings,
             clearTaskSetting,
             flushPendingState,
-            getApiConfigurationForTask,
+            resolveApiConfiguration,
             getGlobalSettingsKey: vi.fn((key: string) => {
                 if (key === "autoApprovalSettings") return { actions: {} }
                 if (key === "browserSettings") return { viewport: { width: 900, height: 600 } }
@@ -88,7 +92,7 @@ function createController() {
         controller,
         flushPendingState,
         flushPromptFreshnessInvalidation,
-        getApiConfigurationForTask,
+        resolveApiConfiguration,
         order,
         postStateToWebview,
         rebuildApiHandler,
@@ -194,11 +198,15 @@ describe("updateTaskSettings Task runtime overrides", () => {
 
     it("uses the stable Profile ID when the compatibility name is stale", async () => {
         const fixture = createController()
-        fixture.getApiConfigurationForTask.mockReturnValue({
-            planModeProfileId: "profile-1",
-            planModeProfile: "OpenAI profile",
-            actModeProfileId: "profile-1",
-            actModeProfile: "stale-profile-name",
+        fixture.resolveApiConfiguration.mockReturnValue({
+            configuration: {
+                planModeProfileId: "profile-1",
+                planModeProfile: "OpenAI profile",
+                actModeProfileId: "profile-1",
+                actModeProfile: "stale-profile-name",
+            },
+            sources: {},
+            usedFallback: false,
         })
         findEnabledProfileByName.mockReturnValue(undefined)
 

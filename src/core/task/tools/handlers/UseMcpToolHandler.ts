@@ -69,7 +69,7 @@ export class UseMcpToolHandler implements IFullyManagedTool {
         const mcp_arguments: string | undefined = block.params.arguments
 
         // Extract provider information for telemetry
-        const apiConfig = config.services.stateManager.getApiConfiguration()
+        const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
         const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
         const provider = resolveProvider(apiConfig, currentMode)
 

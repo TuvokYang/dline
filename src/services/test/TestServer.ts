@@ -209,7 +209,7 @@ export async function createTestServer(controller: Controller): Promise<http.Ser
                         Logger.log("API key provided, updating API configuration")
 
                         // Get current API configuration
-                        const apiConfiguration = visibleWebview.controller.stateManager.getApiConfiguration()
+                        const apiConfiguration = visibleWebview.controller.stateManager.getGlobalApiConfiguration()
 
                         // Update API configuration with API key
                         const updatedConfig = {
@@ -224,7 +224,7 @@ export async function createTestServer(controller: Controller): Promise<http.Ser
                         visibleWebview.controller.stateManager.setApiConfiguration(updatedConfig)
 
                         // Update cache service to use cline provider
-                        const currentConfig = visibleWebview.controller.stateManager.getApiConfiguration()
+                        const currentConfig = visibleWebview.controller.stateManager.getGlobalApiConfiguration()
                         visibleWebview.controller.stateManager.setApiConfiguration({
                             ...currentConfig,
                             planModeProfile: "cline",

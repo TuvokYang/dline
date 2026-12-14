@@ -85,7 +85,7 @@ export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlo
         )
 
         // Get API configuration
-        const apiConfiguration = config.services.stateManager.getApiConfiguration()
+        const apiConfiguration = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
         if (!apiConfiguration) {
             await config.callbacks.say(
                 "generate_explanation",

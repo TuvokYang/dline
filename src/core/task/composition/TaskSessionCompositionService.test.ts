@@ -49,7 +49,7 @@ function stateManagerFixture() {
     }
     return {
         getTaskCacheRef: () => ({ mode: "act" }),
-        getApiConfigurationForTask: () => ({}),
+        resolveApiConfiguration: () => ({ configuration: {}, sources: {}, usedFallback: false }),
         subscribeAwaySettings: () => () => undefined,
         readAwaySettingsSnapshot: () => snapshot,
         revokeAwayMode: async () => snapshot,

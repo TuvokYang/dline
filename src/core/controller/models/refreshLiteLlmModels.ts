@@ -22,7 +22,7 @@ function resolveLiteLlmCredentials(): { apiKey?: string; baseUrl: string } {
         }
     }
 
-    const apiConfiguration = StateManager.get().getApiConfiguration()
+    const apiConfiguration = StateManager.get().getGlobalApiConfiguration()
     return {
         apiKey: (apiConfiguration as any).liteLlmApiKey,
         baseUrl: (apiConfiguration as any).liteLlmBaseUrl || DEFAULT_LITELLM_BASE_URL,

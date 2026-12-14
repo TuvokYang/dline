@@ -12,7 +12,7 @@ import { computeLineDiffStats } from "./lineDiffStats"
  * Extracts provider and model information from task config for telemetry.
  */
 export function getModelInfo(config: TaskConfig): { providerId: string; modelId: string } {
-    const apiConfig = config.services.stateManager.getApiConfiguration()
+    const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
     // Use task-level mode instead of global mode to avoid cross-task interference
     const currentMode = config.mode
     const providerId = resolveProvider(apiConfig, currentMode)

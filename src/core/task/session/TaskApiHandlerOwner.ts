@@ -130,7 +130,7 @@ export class TaskApiHandlerOwner {
 
     private configuration(): ApiConfiguration {
         return {
-            ...this.options.stateManager.getApiConfigurationForTask(this.options.taskId),
+            ...this.options.stateManager.resolveApiConfiguration(this.options.taskId).configuration,
             ulid: this.options.taskIncarnationId,
         }
     }

@@ -32,8 +32,7 @@ export async function explainChanges(controller: Controller, request: ExplainCha
             return Empty.create()
         }
 
-        const apiConfiguration = controller.stateManager.getApiConfiguration()
-        if (!apiConfiguration) throw new Error("API configuration not available")
+        const { configuration: apiConfiguration } = controller.stateManager.resolveApiConfiguration(session.taskId)
         const context = stringifyConversationHistory(await session.owners.messages.readConversationHistory())
         if (openingChanged()) return Empty.create()
 

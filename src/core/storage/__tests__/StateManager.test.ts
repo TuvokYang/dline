@@ -176,37 +176,54 @@ describe("StateManager — Per-Task Settings Isolation", () => {
         })
     })
 
-    describe("getApiConfiguration with per-task overrides", () => {
-        it("should project the canonical workspace identity into every API configuration", () => {
-            const current = sm.getApiConfiguration()
-            const explicitTask = sm.getApiConfigurationForTask("task-A")
-            if (!current.workspaceId || !explicitTask.workspaceId) throw new Error("Workspace identity was not projected")
+    describe("scoped API configuration resolution", () => {
+        it("projects the canonical workspace identity into every scope", () => {
+            const global = sm.getGlobalApiConfiguration()
+            const workspace = sm.getWorkspaceApiConfiguration()
+            const explicitTask = sm.resolveApiConfiguration("task-A").configuration
+            if (!global.workspaceId || !workspace.workspaceId || !explicitTask.workspaceId) {
+                throw new Error("Workspace identity was not projected")
+            }
 
-            current.workspaceId.should.match(/^dline_workspace_[0-9a-f]{32}$/)
-            explicitTask.workspaceId.should.equal(current.workspaceId)
+            global.workspaceId.should.match(/^dline_workspace_[0-9a-f]{32}$/)
+            workspace.workspaceId.should.equal(global.workspaceId)
+            explicitTask.workspaceId.should.equal(global.workspaceId)
         })
 
-        it("should return per-task provider in ApiConfiguration", () => {
+        it("equals the global scope when no workspace document is bound", () => {
+            // Without a bound workspace document the workspace scope has no second
+            // document to read, so it holds exactly the global values.
+            expect(sm.getWorkspaceApiConfiguration()).toEqual(sm.getGlobalApiConfiguration())
+        })
+
+        it("reads the Task's own binding without consulting the active-task cursor", () => {
             sm.setGlobalState("planModeProfile" as any, "openrouter" as any)
-            sm.setActiveTask("task-A")
             sm.setTaskSettings("task-A", "planModeProfile", "anthropic" as any)
-            sm.getApiConfiguration().planModeProfile?.should.equal("anthropic")
-        })
-        it("should return global provider when no task override", () => {
-            sm.setGlobalState("planModeProfile" as any, "openrouter" as any)
-            sm.setActiveTask("task-empty")
-            sm.getApiConfiguration().planModeProfile?.should.equal("openrouter")
-        })
-        it("should fallback to global provider after clearing a task override", () => {
-            sm.setGlobalState("planModeProfile", "openrouter")
-            sm.setActiveTask("task-A")
-            sm.setTaskSettings("task-A", "planModeProfile", "anthropic")
-            sm.getApiConfiguration().planModeProfile?.should.equal("anthropic")
-            sm.clearTaskSetting("task-A", "planModeProfile")
-            sm.getApiConfiguration().planModeProfile?.should.equal("openrouter")
+
+            sm.getGlobalApiConfiguration().planModeProfile?.should.equal("openrouter")
+            sm.resolveApiConfiguration("task-A").configuration.planModeProfile?.should.equal("anthropic")
         })
 
-        it("returns the global image profile independently from plan and act profiles", () => {
+        it("does not let another Task's loaded settings answer for this Task", () => {
+            sm.setGlobalState("planModeProfile", "openrouter")
+            sm.setTaskSettings("task-A", "planModeProfile", "anthropic")
+            sm.setTaskSettings("task-B", "planModeProfile", "gemini")
+            sm.setActiveTask("task-B")
+
+            sm.resolveApiConfiguration("task-A").configuration.planModeProfile?.should.equal("anthropic")
+            sm.resolveApiConfiguration("task-B").configuration.planModeProfile?.should.equal("gemini")
+        })
+
+        it("falls back to the global Profile after the Task's override is cleared", () => {
+            sm.setGlobalState("planModeProfile", "openrouter")
+            sm.setTaskSettings("task-A", "planModeProfile", "anthropic")
+
+            sm.resolveApiConfiguration("task-A").configuration.planModeProfile?.should.equal("anthropic")
+            sm.clearTaskSetting("task-A", "planModeProfile")
+            sm.resolveApiConfiguration("task-A").configuration.planModeProfile?.should.equal("openrouter")
+        })
+
+        it("keeps the image profile independent from plan and act profiles", () => {
             // Separate plan/act models keep both bindings distinct; without it the
             // unified binding collapses plan and act onto the same profile.
             sm.setGlobalState("planActSeparateModelsSetting", true)
@@ -214,7 +231,7 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             sm.setGlobalState("actModeProfile", "openai-act")
             sm.setGlobalState("imageProfile", "openai-images")
 
-            expect(sm.getApiConfiguration()).toMatchObject({
+            expect(sm.getGlobalApiConfiguration()).toMatchObject({
                 planModeProfile: "anthropic-plan",
                 actModeProfile: "openai-act",
                 imageProfile: "openai-images",
@@ -228,11 +245,28 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             sm.setGlobalState("actModeProfile", "openai-act")
             sm.setGlobalState("imageProfile", "openai-images")
 
-            expect(sm.getApiConfiguration()).toMatchObject({
+            expect(sm.getGlobalApiConfiguration()).toMatchObject({
                 planModeProfile: "openai-act",
                 actModeProfile: "openai-act",
                 imageProfile: "openai-images",
             })
+        })
+
+        it("reports which layer answered each field", () => {
+            sm.setGlobalState("planModeProfile", "openrouter")
+            sm.setTaskSettings("task-A", "planModeProfile", "anthropic")
+
+            const resolved = sm.resolveApiConfiguration("task-A")
+            resolved.sources.planModeProfile?.should.equal("task")
+            resolved.configuration.planModeProfile?.should.equal("anthropic")
+        })
+
+        it("marks an inherited Profile as a fallback", () => {
+            sm.setGlobalState("planModeProfile", "openrouter")
+
+            const resolved = sm.resolveApiConfiguration("task-without-binding")
+            resolved.usedFallback.should.equal(true)
+            resolved.configuration.planModeProfile?.should.equal("openrouter")
         })
     })
 

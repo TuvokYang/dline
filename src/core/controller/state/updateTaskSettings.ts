@@ -51,7 +51,10 @@ export async function updateTaskSettings(controller: Controller, request: Update
             ([key, value]) => value !== undefined && TASK_RUNTIME_OVERRIDE_KEYS.has(key),
         )
         const taskRuntimeOverrideUpdate = hasTaskRuntimeOverrideUpdate
-            ? prepareTaskRuntimeOverrideUpdate(request.settings, controller.stateManager.getApiConfigurationForTask(taskId))
+            ? prepareTaskRuntimeOverrideUpdate(
+                  request.settings,
+                  controller.stateManager.resolveApiConfiguration(taskId).configuration,
+              )
             : { mutations: [], changed: false }
         const { autoApprovalSettings, planModeProfile, actModeProfile, mode, customPrompt, browserSettings, ...simpleSettings } =
             request.settings

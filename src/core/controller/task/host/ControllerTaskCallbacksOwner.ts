@@ -472,7 +472,7 @@ export class ControllerTaskCallbacksOwner {
             messageStateHandler: this.options.messages,
             taskId: this.options.taskId,
             hooksEnabled: getHooksEnabledSafe(this.options.stateManager.getGlobalSettingsKey("hooksEnabled")),
-            model: getHookModelContext(this.options.api.current(), this.options.stateManager),
+            model: getHookModelContext(this.options.api.current(), this.options.stateManager, this.options.taskId),
         })
     }
 
