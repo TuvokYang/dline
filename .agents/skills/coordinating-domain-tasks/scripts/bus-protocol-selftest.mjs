@@ -1,10 +1,35 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
+import { writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { fileURLToPath } from "node:url"
 import { readChannel } from "./bus-channel.mjs"
+import { listenerStatus } from "./bus-listener.mjs"
 import { tickWait } from "./bus-protocol.mjs"
+
+/** Run an existing CLI wait scenario alongside its own real resident listener. */
+export async function withListener(bus, role, scenario) {
+    const daemon = fileURLToPath(new URL("bus-daemon.mjs", import.meta.url))
+    const child = spawn(process.execPath, [daemon, "--bus", bus, "--as", role, "--interval", "100"], {
+        stdio: ["ignore", "ignore", "inherit"],
+        timeout: 30_000,
+    })
+    const closed = once(child, "close")
+    try {
+        const deadline = Date.now() + 5_000
+        while (Date.now() < deadline && child.exitCode === null) {
+            const { label, status } = await listenerStatus(bus, role)
+            if (label === "listening" && status.pid === child.pid) return await scenario()
+            await delay(50)
+        }
+        throw new Error(`${role} listener did not start`)
+    } finally {
+        if (child.exitCode === null) await writeFile(join(bus, "stream", `${role}.stop`), "", "utf8")
+        await closed
+    }
+}
 
 export async function checkProtocol(root, script) {
     const bus = join(root, "typed", "bus")
@@ -58,30 +83,32 @@ export async function checkProtocol(root, script) {
     const questionScope = ["--item", "port", "--rev", "1"]
     cli(["ask", ...domain, "--body", "which interface?"])
     const question = String(await tail())
-    const child = spawn(
-        process.execPath,
-        [script, "--bus", bus, "wait", "--as", role, "--after", question, "--timeout", "1", "--reason", "interface name"],
-        { timeout: 10_000 },
-    )
-    const closed = once(child, "close")
-    let stdout = ""
-    child.stdout.on("data", (chunk) => {
-        stdout += chunk
+    await withListener(bus, role, async () => {
+        const child = spawn(
+            process.execPath,
+            [script, "--bus", bus, "wait", "--as", role, "--after", question, "--timeout", "1", "--reason", "interface name"],
+            { timeout: 10_000 },
+        )
+        const closed = once(child, "close")
+        let stdout = ""
+        child.stdout.on("data", (chunk) => {
+            stdout += chunk
+        })
+        try {
+            await once(child.stdout, "data")
+            cli(["assign", "--to", role, ...questionScope, "--body", "unrelated update"])
+            const questionWait = (await journal()).at(-2)
+            await tickWait(bus, role, await journal(), Date.parse(questionWait.at) + 600_000)
+            await delay(2200)
+            assert.match(stdout, /Still waiting/)
+            assert.equal(child.exitCode, null)
+            cli(["answer", ...owner, "--reply-to", question, "--body", "use PortV2"])
+            assert.equal((await closed)[0], 0)
+            assert.match(stdout, /use PortV2/)
+        } finally {
+            if (child.exitCode === null) child.kill()
+        }
     })
-    try {
-        await once(child.stdout, "data")
-        cli(["assign", "--to", role, ...questionScope, "--body", "unrelated update"])
-        const questionWait = (await journal()).at(-2)
-        await tickWait(bus, role, await journal(), Date.parse(questionWait.at) + 600_000)
-        await delay(2200)
-        assert.match(stdout, /Still waiting/)
-        assert.equal(child.exitCode, null)
-        cli(["answer", ...owner, "--reply-to", question, "--body", "use PortV2"])
-        assert.equal((await closed)[0], 0)
-        assert.match(stdout, /use PortV2/)
-    } finally {
-        if (child.exitCode === null) child.kill()
-    }
     assert.match(cli(["status", "--channel", role]), /port rev 1 — domain owes next/)
     cli(["release", ...owner])
     cli(["release", "--to", role])

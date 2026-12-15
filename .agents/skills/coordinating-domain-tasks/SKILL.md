@@ -70,8 +70,7 @@ Apply these rules to domain communication and lifecycle.
    After it, re-read the current step's records and the actual files, then continue. When the window runs high, shrink the read
    scope per step so compaction interleaves between steps. Do not ask for reports to free context, and do not treat a completed
    checklist as a finished objective. A domain reporting "context is high" owes you its next evidence run, not a release.
-4. **Reuse the resident listener.** Check `bus presence` at startup or recovery. Start a missing listener only when authorized, never a second one to unblock a peer. Keep it running for the assignment.
-   It records deliveries, not decisions. A live listener does not prove that the coordinator has read a private request or that its caller can resume.
+4. **Require continuous background delivery for every member**, including yourself, feature and wiring roles. Check each role with `bus presence --as <role>` at startup, on recovery and between batches. Require the owner to restore a missing listener. Neither a foreground wait nor a delivery cursor proves a live, responsive Task.
 5. **Content travels through the bus and the bus owns the storage.** Every domain owns one single bidirectional channel file
    (`<domain>.jsonl`) holding both coordinator-to-domain and domain-to-coordinator traffic. Send what a role must act on with
    `post`/`assign`/`revise`/`ack`/`ask`/`answer`/`verdict`/`release`/`dismiss`/`progress`, and let `bus render` rewrite the coordination file and archive what it
@@ -178,7 +177,7 @@ Use the requested review cadence. For a 20-minute cadence, compare with the prev
 
 ## Keep the coordinator able to act
 
-Never block the coordinator on `bus wait`, a group cursor, or a single peer. A private delivery can already be ready while the group is silent.
+Keep working while any action is available. Only when fully blocked, use a separate foreground `$BUS wait --as coordinator --reason "waiting for domain requests"` (`background: false`, `synchronous: true`, `timeout: 0`). Never narrow it to one group or peer. Keep the background daemon running.
 Run bus commands sequentially. At resumption and between meaningful work batches:
 
 1. Check `$BUS waiting --as coordinator --pending` and read new direct messages for every active domain, including evidence without a wait. Use each channel's own sequence.
@@ -194,15 +193,15 @@ Run bus commands sequentially. At resumption and between meaningful work batches
 
 ### Listener and delivery
 
-`$BUS presence` checks liveness, not blocked work. Exit 0 requires fresh running listeners; exit 4 means at least one is stopped, stale, dead or absent. A status file alone does not prove a live process. Only if needed and authorized, start one listener via `execute_command` (`background: true`, `timeout: 0`), never a detached shell:
+Each role keeps one daemon through work, idle time, review, `release`, compaction and **every foreground wait**. Reuse a healthy daemon. Start a missing one via its owner's `execute_command` (`background: true`, `timeout: 0`), never a detached shell, `--once` or idle exit:
 
 ```bash
 node .agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs --bus <bus> --as coordinator --interval 1000
 ```
 
-Stop via `stream/<role>.stop` or `kill_command(function_id)`. The coordinator receives all channels; domains receive their own and groups. Cursors are per channel. `$BUS current --as coordinator` reads the stream without acknowledging it; `--all` includes archived messages. The daemon's `--once` drains and exits; do not duplicate a resident listener. Ten-minute reminders do not resume parked TURN-END interactions.
+`presence` and `wait` exit 4 on lost background delivery. Restore it without duplicating a live PID, verify `presence`, read `current` and resume the unresolved request. `probe` is diagnostic only. Domains receive private traffic and all groups; the coordinator receives all channels. Read `current` before and after waiting; `--all` includes archived messages. Only stop after final dismissal and `may-finish` success.
 
-Send private findings directly. Relay shared decisions with their original evidence. Only the coordinator can cancel another role's wait; cancellation (exit 6) never replaces a typed reply.
+Send corrections or new proposals directly. For urgent redirection during a filtered wait, send the instruction first, then `unwait` with its reference. Exit 6 ends only the foreground wait, not delivery or the outstanding request. Require acknowledgement; a listener cannot resume a parked TURN-END interaction.
 
 ```bash
 $BUS relay --group ws106 --channel P03 --seq 33 --note "P03-18 closed; P06 can proceed"
