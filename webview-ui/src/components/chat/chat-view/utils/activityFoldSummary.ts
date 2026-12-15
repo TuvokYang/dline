@@ -1,8 +1,9 @@
 import { parseMcpToolRequest } from "@shared/chat/mcpResponseRows"
 import { readCommandRow } from "@shared/commandRow"
-import type { UiAskUseMcpServer, UiMessage, UiSayBrowserAction, UiSaySubagentStatus } from "@shared/ExtensionMessage"
+import type { UiAskUseMcpServer, UiMessage, UiSayBrowserAction, UiSaySubagentStatus, UiSayTool } from "@shared/ExtensionMessage"
 import { translateUi, type UiTranslator } from "@/i18n/messages"
 import type { ActivityFold, FoldFailureKind } from "./chatRowKinds"
+import { readLoadCapability } from "./foldContext"
 
 const englishUi: UiTranslator = (key, ...args) => translateUi("en", key, ...args)
 
@@ -48,6 +49,8 @@ export interface ActivityFoldSummary {
     readonly subagents: ReadonlyMap<string, number>
     /** Distinct MCP services and total tool calls, including the failed subset. */
     readonly mcp?: { readonly servers: number; readonly tools: number; readonly failed: number }
+    readonly skills?: { readonly count: number; readonly calls: number; readonly failed: number }
+    readonly workflows: number
     readonly checkpoints: number
     /** Reasoning blocks the model streamed in the folded rounds. */
     readonly thoughts: number
@@ -109,6 +112,11 @@ export function summarizeActivityFold(
     const subagents = new Map<string, number>()
     const failures = fold._failures ?? new Map<FoldFailureKind, number>()
     const mcpServers = new Set<string>()
+    const capabilityCalls = new Set<number>()
+    const skillNames = new Set<string>()
+    const workflowNames = new Set<string>()
+    let skillCalls = 0
+    let failedSkills = 0
     let mcpTools = 0
     let checkpoints = 0
     let thoughts = 0
@@ -136,8 +144,32 @@ export function summarizeActivityFold(
         else if (member.say === "subagent" || member.say === "use_subagents") {
             countSubagents(member, work, subagents)
         } else if (member.say === "tool" || member.ask === "tool") {
-            const name = toolName(member)
-            if (!name) continue
+            const tool = parseJson<UiSayTool>(member.text)
+            const name = tool?.tool
+            if (typeof name !== "string") continue
+            const capability = tool && readLoadCapability(tool)
+            if (capability && (capability.kind === "skill" || capability.kind === "workflow")) {
+                if (
+                    member.type !== "say" ||
+                    member.partial === true ||
+                    (capability.status !== "completed" && capability.status !== "failed") ||
+                    capabilityCalls.has(member.ts)
+                ) {
+                    continue
+                }
+                // The handler uses the same block timestamp for preview and result.
+                capabilityCalls.add(member.ts)
+                const identity = capability.name?.trim()
+                if (capability.kind === "skill") {
+                    if (identity) skillNames.add(identity)
+                    skillCalls++
+                    if (capability.status === "failed") failedSkills++
+                } else if (identity) {
+                    workflowNames.add(identity)
+                }
+                count(tools, `load_${capability.kind}`)
+                continue
+            }
             // An orphaned partial low-stakes read preview from a past round renders
             // nothing in ToolGroupRenderer, so do not inflate the fold's read tally.
             if (member.partial === true && member.say === "tool" && READ_TOOLS.has(name)) continue
@@ -179,7 +211,21 @@ export function summarizeActivityFold(
     }
     const rounds = fold._roundCount
     const mcp = mcpTools > 0 ? { servers: mcpServers.size, tools: mcpTools, failed: failures.get("mcp") ?? 0 } : undefined
-    return { rounds, work, external, tools, subagents, mcp, checkpoints, thoughts, assistantMessages, failures }
+    const skills = skillCalls > 0 ? { count: skillNames.size, calls: skillCalls, failed: failedSkills } : undefined
+    return {
+        rounds,
+        work,
+        external,
+        tools,
+        subagents,
+        mcp,
+        skills,
+        workflows: workflowNames.size,
+        checkpoints,
+        thoughts,
+        assistantMessages,
+        failures,
+    }
 }
 
 /**
@@ -261,7 +307,16 @@ export function describeActivityFold(summary: ActivityFoldSummary, t: UiTranslat
 /** One stated fact about a block, and whether it includes failed work. */
 export interface ActivityFoldPart {
     /** Stable presentation identity, independent of translated text and changing counts. */
-    readonly kind: "rounds" | "mcp" | `work.${FoldWorkKind}` | "thoughts" | "checkpoints" | "messages" | "finished"
+    readonly kind:
+        | "rounds"
+        | "mcp"
+        | "skills"
+        | "workflows"
+        | `work.${FoldWorkKind}`
+        | "thoughts"
+        | "checkpoints"
+        | "messages"
+        | "finished"
     readonly text: string
     readonly isFailure: boolean
 }
@@ -311,6 +366,16 @@ export function describeActivityFoldParts(summary: ActivityFoldSummary, t: UiTra
     }
     if (summary.mcp) {
         parts.push({ kind: "mcp", text: t("chatInput.fold.mcp", summary.mcp), isFailure: summary.mcp.failed > 0 })
+    }
+    if (summary.skills) {
+        parts.push({ kind: "skills", text: t("chatInput.fold.skills", summary.skills), isFailure: summary.skills.failed > 0 })
+    }
+    if (summary.workflows > 0) {
+        parts.push({
+            kind: "workflows",
+            text: t("chatInput.fold.workflows", { count: summary.workflows }),
+            isFailure: (summary.failures.get("workflow") ?? 0) > 0,
+        })
     }
     const otherFacts = [
         [summary.thoughts, "thoughts"],
@@ -363,11 +428,6 @@ export function describeFoldDetail(summary: ActivityFoldSummary, t: UiTranslator
 
 function numberOr(value: unknown, fallback: number): number {
     return typeof value === "number" && Number.isFinite(value) ? value : fallback
-}
-
-function toolName(message: UiMessage): string | undefined {
-    const tool = parseJson<{ tool?: unknown }>(message.text)?.tool
-    return typeof tool === "string" ? tool : undefined
 }
 
 function parseJson<T>(text: string | undefined): T | undefined {

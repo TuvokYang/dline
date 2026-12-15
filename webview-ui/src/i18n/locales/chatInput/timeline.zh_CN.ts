@@ -26,6 +26,9 @@ export const timelineZhCN = {
     "chatInput.fold.work.compaction": ({ count }) => `${count} 次上下文压缩`,
     "chatInput.fold.work.other": ({ count }) => `${count} 次其他操作`,
     "chatInput.fold.mcp": ({ servers, tools, failed }) => `${servers} 个 MCP（${tools} 次工具调用，${failed} 次失败）`,
+    "chatInput.fold.skills": ({ count, calls, failed }) =>
+        `${count} 个技能（${calls} 次调用${failed ? `，${failed} 次失败` : ""}）`,
+    "chatInput.fold.workflows": ({ count }) => `${count} 个工作流`,
     "chatInput.fold.thoughts": ({ count }) => `${count} 段思考`,
     "chatInput.fold.checkpoints": ({ count }) => `${count} 个检查点`,
     "chatInput.fold.messages": ({ count }) => `${count} 条消息`,

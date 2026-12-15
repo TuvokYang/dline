@@ -27,11 +27,14 @@ export const timelineEn = {
     "chatInput.fold.work.command": ({ count }: { count: number }) => plural(count, "cmd"),
     "chatInput.fold.work.subagent": ({ count }: { count: number }) => plural(count, "subagent"),
     "chatInput.fold.work.web": ({ count }: { count: number }) => `${count} web tools`,
-    "chatInput.fold.work.browser": ({ count }: { count: number }) => plural(count, "browser"),
+    "chatInput.fold.work.browser": ({ count }: { count: number }) => plural(count, "browser action"),
     "chatInput.fold.work.compaction": ({ count }: { count: number }) => plural(count, "context compaction"),
     "chatInput.fold.work.other": ({ count }: { count: number }) => plural(count, "other"),
     "chatInput.fold.mcp": ({ servers, tools, failed }: { servers: number; tools: number; failed: number }) =>
         `${servers} MCP (${plural(tools, "tool")}, ${failed} failed)`,
+    "chatInput.fold.skills": ({ count, calls, failed }: { count: number; calls: number; failed: number }) =>
+        `${plural(count, "skill")} (${plural(calls, "call")}${failed ? `, ${failed} failed` : ""})`,
+    "chatInput.fold.workflows": ({ count }: { count: number }) => plural(count, "workflow"),
     "chatInput.fold.thoughts": ({ count }: { count: number }) => plural(count, "thought"),
     "chatInput.fold.checkpoints": ({ count }: { count: number }) => plural(count, "checkpoint"),
     "chatInput.fold.messages": ({ count }: { count: number }) => plural(count, "message"),
