@@ -61,7 +61,7 @@ export const headerZhCN = {
     "chatInput.speech.recording": "正在聆听…",
     "chatInput.speech.transcribing": "正在转写…",
     "chatInput.speech.failed": ({ message }) => `语音输入失败：${message}`,
-    "chatInput.speech.unavailable": "语音输入不可用",
+    "chatInput.speech.unavailable": "语音输入不可用，点击重试",
     "chatInput.profile.tooltip.modelId": "模型 ID",
     "chatInput.profile.tooltip.provider": "提供商",
     "chatInput.profile.tooltip.context": "上下文窗口",

@@ -318,6 +318,14 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             controller.stateManager.setGlobalState("imageGenerationEnabled", request.imageGenerationEnabled)
         }
 
+        if (request.speechInputEnabled !== undefined) {
+            controller.stateManager.setGlobalState("speechInputEnabled", request.speechInputEnabled)
+        }
+        if (request.speechProfileId !== undefined) {
+            // An empty selection returns to the automatic first available Profile.
+            controller.stateManager.setGlobalState("speechProfileId", request.speechProfileId.trim() || undefined)
+        }
+
         // Update Web Tools settings. Credentials must remain in Secret Storage.
         if (request.clineWebToolsEnabled !== undefined) {
             if (controller.task) {

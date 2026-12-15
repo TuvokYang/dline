@@ -55,7 +55,8 @@ export const zhCN = {
     "settings.ui.speech.providerHelp":
         "仅列出勾选了语音用途且由支持语音的提供商实现的 API 配置；API Key 与 Base URL 仍在该配置中维护。",
     "settings.ui.speech.auto": "自动（第一个可用）",
-    "settings.ui.speech.noProfiles": "没有标记为语音用途的 API 配置。请在支持语音的配置中启用语音用途后在此选择。",
+    "settings.ui.speech.noProfiles":
+        "暂无支持语音输入的 API 配置。请在支持语音的配置（如 DeepSeek）中启用语音用途后再选择，或先配置一个支持语音的 API。",
     "settings.ui.speech.configure": "打开 API 配置",
     "settings.ui.features.parallelSubagents": ({ max }) => `最大并行子代理数（1-${max}）`,
     "settings.ui.features.parallelTools": ({ max }) => `最大并行工具调用数（1-${max}）`,

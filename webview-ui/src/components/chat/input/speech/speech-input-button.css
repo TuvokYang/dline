@@ -1,0 +1,9 @@
+/*
+ * The voice button is a bare glyph like the composer action: no frame appears on
+ * hover. Keyboard focus keeps a solid outline so the control stays reachable
+ * without a pointer.
+ */
+.speech-input-button:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+}

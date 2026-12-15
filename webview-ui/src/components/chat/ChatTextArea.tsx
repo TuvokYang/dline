@@ -47,12 +47,21 @@ import { openResource, retryResource } from "./input/semantic-composer/resource-
 import { SemanticComposerEditor, type SemanticComposerEditorHandle } from "./input/semantic-composer/SemanticComposerEditor"
 import { type ComposerSendDraft, captureComposerSend, describeSendBlock } from "./input/semantic-composer/send-draft"
 import type { ComposerDraft } from "./input/semantic-composer/useComposerDraft"
+import { SpeechInputButton } from "./input/speech/SpeechInputButton"
+import { SpeechInputOverlay } from "./input/speech/SpeechInputOverlay"
+import { useSpeechInput } from "./input/speech/useSpeechInput"
 import { useComposerMenus } from "./input/useComposerMenus"
 import { useComposerResourceInput } from "./input/useComposerResourceInput"
 import ServersToggleModal from "./ServersToggleModal"
 import { UsageBar } from "./UsageBar"
 
 const { MAX_IMAGES_AND_FILES_PER_MESSAGE } = CHAT_CONSTANTS
+
+/** Swallows keyboard and paste events before the editor sees them while voice input owns the composer. */
+function blockSpeechComposerInput(event: React.SyntheticEvent) {
+    event.preventDefault()
+    event.stopPropagation()
+}
 
 /**
  * Above this length (~20K characters) the composer stops re-lexing the draft on every keystroke for
@@ -218,7 +227,12 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
         } = useExtensionState()
         const { engine, draftId, documentId } = composer
         const segments = composer.state.segments
+        const speech = useSpeechInput(composer)
+        const speechActive = speech.overlayStatus !== undefined
         const editorRef = useRef<SemanticComposerEditorHandle>(null)
+        useEffect(() => {
+            if (speechActive) editorRef.current?.blur()
+        }, [speechActive])
         const handle = useMemo<SemanticComposerEditorHandle>(
             () => ({
                 focus: () => editorRef.current?.focus(),
@@ -418,6 +432,10 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
             if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) setIsDraggingOver(false)
         }
         const handleDrop = (event: React.DragEvent) => {
+            if (speechActive) {
+                event.preventDefault()
+                return
+            }
             setIsDraggingOver(false)
             clearTransientNotice()
             resourceInput.handleDrop(event, editorRef.current?.offsetAtPoint(event.clientX, event.clientY))
@@ -448,6 +466,15 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
 
         return (
             <div>
+                {speech.errorMessage && (
+                    <div
+                        aria-live="polite"
+                        className="px-4 pt-1.5 text-xs leading-snug break-words text-error"
+                        data-testid="speech-input-notice"
+                        role="status">
+                        {t("chatInput.speech.failed", { message: speech.errorMessage })}
+                    </div>
+                )}
                 {/* In the flow between the controls above and the input, so it never covers the auto-approve bar and wraps instead of being cut off. */}
                 {notice && (
                     <div
@@ -458,8 +485,12 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                         {notice.text}
                     </div>
                 )}
+                {/* biome-ignore lint/a11y/noNoninteractiveElementInteractions: capture handlers block input before the editor while the voice overlay owns the composer. */}
+                {/* biome-ignore lint/a11y/noStaticElementInteractions: capture handlers block input before the editor while the voice overlay owns the composer. */}
                 <div
                     className="relative flex transition-colors ease-in-out duration-100 px-3.5 py-2.5"
+                    onBeforeInputCapture={speechActive ? blockSpeechComposerInput : undefined}
+                    onCutCapture={speechActive ? blockSpeechComposerInput : undefined}
                     onDragEnter={(event) => {
                         event.preventDefault()
                         // File names and types are unreliable until the drop, so they are checked there.
@@ -470,7 +501,9 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                         event.preventDefault()
                         if (!isDraggingOver) setIsDraggingOver(true)
                     }}
-                    onDrop={handleDrop}>
+                    onDrop={handleDrop}
+                    onKeyDownCapture={speechActive ? blockSpeechComposerInput : undefined}
+                    onPasteCapture={speechActive ? blockSpeechComposerInput : undefined}>
                     {transientNotice && (
                         <div className="absolute inset-2.5 bg-[rgba(var(--vscode-errorForeground-rgb),0.1)] border-2 border-error rounded-xs flex items-center justify-center z-10 pointer-events-none">
                             <span className="text-error font-bold text-xs text-center">
@@ -519,6 +552,10 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                         }}
                         onChipAction={handleChipAction}
                         onFocus={() => {
+                            if (speechActive) {
+                                editorRef.current?.blur()
+                                return
+                            }
                             setIsFocused(true)
                             onFocusChange?.(true)
                         }}
@@ -558,27 +595,42 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                         }}
                         testId="chat-input"
                     />
+                    {speech.overlayStatus && (
+                        <SpeechInputOverlay elapsedMs={speech.elapsedMs} frames={speech.frames} status={speech.overlayStatus} />
+                    )}
                     {segments.length === 0 && (
                         <div className="text-xs absolute bottom-5 left-6.5 right-16 text-(--vscode-input-placeholderForeground)/50 whitespace-nowrap overflow-hidden text-ellipsis pointer-events-none z-1">
                             {t("chatInput.composer.hint")}
                         </div>
                     )}
                     <div
-                        className="absolute flex items-end bottom-[13px] right-4 z-10 text-xs"
+                        className="absolute flex items-end bottom-[13px] right-4 z-30 text-xs"
                         style={{ height: COMPOSER_MIN_HEIGHT }}>
-                        <ComposerActionButton
-                            onCancel={onCancelTask}
-                            onSend={trySend}
-                            outputTokensPerSecond={outputTokensPerSecond}
-                            shortcuts={composerShortcutLabels(chatInputSendShortcut)}
-                            state={{
-                                canSend: !sendingDisabled,
-                                submitKind,
-                                canQueue: Boolean(onSendBlocked) && queueAvailable,
-                                canCancel: Boolean(onCancelTask),
-                                hasContent: segments.length > 0,
-                            }}
-                        />
+                        <div className="flex items-center gap-1">
+                            {speech.visible && <SpeechInputButton onToggle={speech.toggle} phase={speech.phase} />}
+                            <ComposerActionButton
+                                onCancel={speechActive ? speech.cancel : onCancelTask}
+                                onSend={trySend}
+                                outputTokensPerSecond={outputTokensPerSecond}
+                                shortcuts={composerShortcutLabels(chatInputSendShortcut)}
+                                state={
+                                    speechActive
+                                        ? {
+                                              canSend: false,
+                                              canQueue: false,
+                                              canCancel: true,
+                                              hasContent: segments.length > 0,
+                                          }
+                                        : {
+                                              canSend: !sendingDisabled,
+                                              submitKind,
+                                              canQueue: Boolean(onSendBlocked) && queueAvailable,
+                                              canCancel: Boolean(onCancelTask),
+                                              hasContent: segments.length > 0,
+                                          }
+                                }
+                            />
+                        </div>
                     </div>
                 </div>
                 <div className="flex items-center -mt-0.5 px-3 pb-2 gap-2">

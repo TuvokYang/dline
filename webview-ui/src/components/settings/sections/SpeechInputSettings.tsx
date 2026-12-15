@@ -45,7 +45,6 @@ export function SpeechInputSettings({
                 <Switch
                     aria-label={t("settings.ui.features.speech")}
                     checked={enabled}
-                    disabled={noProfiles && !enabled}
                     onCheckedChange={onEnabledChange}
                     size="lg"
                 />

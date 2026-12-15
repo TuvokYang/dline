@@ -243,6 +243,10 @@ const USER_SETTINGS_FIELDS = {
     // instead of sending every connected tool's schema as a native tool definition.
     mcpToolsOnDemandEnabled: { default: true as boolean },
     imageGenerationEnabled: { default: false as boolean },
+    // Speech input is opt-in; the optional speech Profile selects which enabled
+    // Profile marked with the `speech` purpose transcribes recordings.
+    speechInputEnabled: { default: false as boolean },
+    speechProfileId: { default: undefined as string | undefined },
     clineWebToolsEnabled: { default: true as boolean },
     localWebSearchEngine: { default: DEFAULT_LOCAL_SEARCH_ENGINE as LocalSearchEngineId },
     searxngSearchUrl: { default: undefined as string | undefined },

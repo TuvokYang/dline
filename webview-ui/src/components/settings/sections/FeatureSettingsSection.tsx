@@ -5,8 +5,9 @@ import {
     resolveMaxParallelSubagents,
     resolveMaxParallelToolCalls,
 } from "@shared/concurrency-limits"
+import { EmptyRequest, StringRequest } from "@shared/proto/dline/common"
 import type { UpdateSettingsRequest } from "@shared/proto/dline/state"
-import { memo, type ReactNode, useCallback } from "react"
+import { memo, type ReactNode, useCallback, useEffect, useState } from "react"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
@@ -14,11 +15,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { SpeechServiceClient, UiServiceClient } from "@/services/grpc-client"
 import AutoCondenseSettings from "../AutoCondenseSettings"
 import AwayModeSettings from "../AwayModeSettings"
 import Section from "../Section"
 import SettingsSlider from "../SettingsSlider"
 import { updateSetting } from "../utils/settingsHandlers"
+import { SpeechInputSettings, type SpeechProfileOption } from "./SpeechInputSettings"
 import WebToolsSettings from "./WebToolsSettings"
 
 // Reusable checkbox component for feature settings
@@ -301,7 +304,38 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         lazyTeammateModeEnabled,
         showFeatureTips,
         showActiveTasksInEnvDetails,
+        speechInputEnabled,
+        speechProfileId,
+        profileCatalogRevision,
     } = useExtensionState()
+
+    const [speechProfiles, setSpeechProfiles] = useState<SpeechProfileOption[]>([])
+
+    // biome-ignore lint/correctness/useExhaustiveDependencies: profileCatalogRevision re-runs the profile list fetch when the Profile catalog changes.
+    useEffect(() => {
+        let active = true
+        SpeechServiceClient.listSpeechProfiles(EmptyRequest.create())
+            .then((response) => {
+                if (!active) return
+                setSpeechProfiles(
+                    response.profiles.map((profile) => ({
+                        profileId: profile.id,
+                        name: profile.name,
+                        provider: profile.provider,
+                    })),
+                )
+            })
+            .catch(() => {
+                if (active) setSpeechProfiles([])
+            })
+        return () => {
+            active = false
+        }
+    }, [profileCatalogRevision])
+
+    const handleOpenApiConfiguration = useCallback(() => {
+        void UiServiceClient.scrollToSettings(StringRequest.create({ value: "api-config" })).catch(() => undefined)
+    }, [])
 
     const handleFocusChainIntervalChange = useCallback(
         (value: number) => {
@@ -447,6 +481,14 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
                                     )}
                                 </div>
                             ))}
+                            <SpeechInputSettings
+                                enabled={speechInputEnabled === true}
+                                onEnabledChange={(enabled) => updateSetting("speechInputEnabled", enabled)}
+                                onOpenApiConfiguration={handleOpenApiConfiguration}
+                                onProfileChange={(profileId) => updateSetting("speechProfileId", profileId ?? "")}
+                                profileId={speechProfileId}
+                                profiles={speechProfiles}
+                            />
                         </div>
                     </div>
 

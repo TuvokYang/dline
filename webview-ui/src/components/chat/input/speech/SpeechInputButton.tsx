@@ -1,5 +1,6 @@
 import { AudioLinesIcon, LoaderCircleIcon, MicIcon } from "lucide-react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import "./speech-input-button.css"
 
 /** Voice input phase as the button renders it; `unavailable` keeps the glyph muted. */
 export type SpeechInputPhase = "idle" | "starting" | "recording" | "transcribing" | "unavailable"
@@ -37,7 +38,7 @@ export function SpeechInputButton({ phase, onToggle, disabled = false }: SpeechI
                   : t("chatInput.speech.unavailable")
     const unavailable = phase === "unavailable"
     const busy = phase === "starting" || phase === "transcribing"
-    const isDisabled = disabled || unavailable || busy
+    const isDisabled = disabled || busy
 
     return (
         <button
@@ -45,7 +46,7 @@ export function SpeechInputButton({ phase, onToggle, disabled = false }: SpeechI
             aria-disabled={isDisabled}
             aria-label={label}
             className={[
-                "chat-input-control-outline inline-flex size-[18.5px] shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-foreground shadow-none transition-colors duration-150 hover:bg-toolbar-hover focus-visible:bg-toolbar-hover disabled:cursor-not-allowed disabled:opacity-50",
+                "speech-input-button inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-foreground opacity-[0.85] shadow-none transition-[opacity,color] duration-150 hover:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-50",
                 phase === "recording" ? "text-error" : "",
                 unavailable ? "opacity-50" : "",
             ]
@@ -58,11 +59,11 @@ export function SpeechInputButton({ phase, onToggle, disabled = false }: SpeechI
             title={label}
             type="button">
             {phase === "starting" || phase === "transcribing" ? (
-                <LoaderCircleIcon aria-hidden="true" className="size-3.5 animate-spin" />
+                <LoaderCircleIcon aria-hidden="true" className="size-[15px] animate-spin" />
             ) : phase === "recording" ? (
-                <AudioLinesIcon aria-hidden="true" className="size-3.5 animate-pulse" />
+                <AudioLinesIcon aria-hidden="true" className="size-[15px] animate-pulse" />
             ) : (
-                <MicIcon aria-hidden="true" className="size-3.5" />
+                <MicIcon aria-hidden="true" className="size-[15px]" />
             )}
         </button>
     )

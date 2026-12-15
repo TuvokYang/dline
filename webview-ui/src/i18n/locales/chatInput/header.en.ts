@@ -60,7 +60,7 @@ export const headerEn = {
     "chatInput.speech.recording": "Listening…",
     "chatInput.speech.transcribing": "Transcribing…",
     "chatInput.speech.failed": ({ message }: { message: string }) => `Voice input failed: ${message}`,
-    "chatInput.speech.unavailable": "Voice input is unavailable",
+    "chatInput.speech.unavailable": "Voice input is unavailable. Click to retry.",
     "chatInput.profile.tooltip.modelId": "Model ID",
     "chatInput.profile.tooltip.provider": "Provider",
     "chatInput.profile.tooltip.context": "Context",

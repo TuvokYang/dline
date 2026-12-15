@@ -185,6 +185,32 @@ const copyWasmFiles = {
     },
 }
 
+/**
+ * Packs the speech native module beside the extension bundle.
+ *
+ * `SpeechRecorder` resolves `@picovoice/pvrecorder-node` through
+ * `createRequire(extension.js)`, and VSCE's collector excludes the repository
+ * root `node_modules`. Copying the runtime package under `dist/node_modules`
+ * makes the resolver find it in the installed VSIX, with its platform `.node`
+ * binary next to the loader that locates it.
+ */
+const copySpeechNativeModule = {
+    name: "copy-speech-native-module",
+    setup(build) {
+        build.onEnd((result) => {
+            if (result.errors.length > 0) return
+            if (!build.initialOptions.outfile?.endsWith("extension.js")) return
+            const sourceDir = path.join(__dirname, "node_modules", "@picovoice", "pvrecorder-node")
+            const targetDir = path.join(destDir, "node_modules", "@picovoice", "pvrecorder-node")
+            fs.rmSync(targetDir, { recursive: true, force: true })
+            fs.mkdirSync(targetDir, { recursive: true })
+            fs.copyFileSync(path.join(sourceDir, "package.json"), path.join(targetDir, "package.json"))
+            fs.cpSync(path.join(sourceDir, "dist"), path.join(targetDir, "dist"), { recursive: true })
+            fs.cpSync(path.join(sourceDir, "lib"), path.join(targetDir, "lib"), { recursive: true })
+        })
+    },
+}
+
 const buildEnvVars = {
     "import.meta.url": "_importMetaUrl",
     "process.env.IS_STANDALONE": JSON.stringify(standalone ? "true" : "false"),
@@ -248,6 +274,7 @@ const baseConfig = {
     tsconfig: path.resolve(__dirname, "tsconfig.json"),
     plugins: [
         copyWasmFiles,
+        copySpeechNativeModule,
         aliasResolverPlugin,
         writeBuildIdentity,
         /* add to the end of plugins array */

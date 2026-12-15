@@ -51,13 +51,13 @@ export function SpeechInputOverlay({ status, elapsedMs, frames = [] }: SpeechInp
                 <span
                     aria-hidden="true"
                     className={[
-                        "inline-flex size-6 shrink-0 items-center justify-center rounded-full",
+                        "inline-flex size-[22px] shrink-0 items-center justify-center rounded-full",
                         status === "recording" ? "bg-error/20 text-error" : "bg-toolbar-hover text-description",
                     ].join(" ")}>
                     {status === "recording" ? (
-                        <MicIcon className="size-3.5 animate-pulse" />
+                        <MicIcon className="size-[13px] animate-pulse" />
                     ) : (
-                        <AudioLinesIcon className="size-3.5 animate-pulse" />
+                        <AudioLinesIcon className="size-[13px] animate-pulse" />
                     )}
                 </span>
                 <span className="truncate text-xs font-medium">{text}</span>

@@ -3432,6 +3432,8 @@ export class Controller {
         const mcpEnabled = this.stateManager.getGlobalSettingsKey("mcpEnabled")
         const mcpToolsOnDemandEnabled = this.stateManager.getGlobalSettingsKey("mcpToolsOnDemandEnabled")
         const imageGenerationEnabled = this.stateManager.getCanonicalSettingsKey("imageGenerationEnabled")
+        const speechInputEnabled = this.stateManager.getCanonicalSettingsKey("speechInputEnabled")
+        const speechProfileId = this.stateManager.getCanonicalSettingsKey("speechProfileId")
         const showFeatureTips = this.stateManager.getGlobalSettingsKey("showFeatureTips")
         const showActiveTasksInEnvDetails = this.stateManager.getGlobalSettingsKey("showActiveTasksInEnvDetails")
 
@@ -3666,6 +3668,8 @@ export class Controller {
             mcpEnabled,
             mcpToolsOnDemandEnabled,
             imageGenerationEnabled,
+            speechInputEnabled,
+            speechProfileId,
             showFeatureTips,
             showActiveTasksInEnvDetails,
             openAiCodexIsAuthenticated,

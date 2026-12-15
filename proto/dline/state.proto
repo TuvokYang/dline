@@ -73,6 +73,16 @@ message AutoApprovalActions {
   optional bool focus_chain = 9;
   optional bool use_web = 10;
   optional bool generate_images = 11;
+  optional bool create_workspace_entries = 12;
+  optional bool create_external_entries = 13;
+  optional bool copy_workspace_entries = 14;
+  optional bool copy_external_entries = 15;
+  optional bool delete_workspace_entries = 16;
+  optional bool delete_external_entries = 17;
+  optional bool move_workspace_entries = 18;
+  optional bool move_external_entries = 19;
+  optional bool rename_workspace_entries = 20;
+  optional bool rename_external_entries = 21;
 }
 
 // Auto approval settings for task execution
@@ -256,6 +266,8 @@ message Settings {
   optional string ui_language = 261;
   optional int32 stream_idle_timeout_seconds = 262;
   optional bool auto_retry_usage_limit = 263;
+  optional bool speech_input_enabled = 264;
+  optional string speech_profile_id = 265;
 }
 
 // Account usage quota for rate-limited providers (e.g., Codex, Copilot)
@@ -570,6 +582,8 @@ message UpdateSettingsRequest {
   optional string ui_language = 71;
   optional int32 stream_idle_timeout_seconds = 72;
   optional bool auto_retry_usage_limit = 73;
+  optional bool speech_input_enabled = 74;
+  optional string speech_profile_id = 75;
 }
 
 message UpdateTerminalConnectionTimeoutRequest {

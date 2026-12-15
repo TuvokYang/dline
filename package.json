@@ -594,6 +594,7 @@
         "@opentelemetry/sdk-trace-base": "^2.9.0",
         "@opentelemetry/sdk-trace-node": "^2.9.0",
         "@opentelemetry/semantic-conventions": "^1.37.0",
+        "@picovoice/pvrecorder-node": "^1.2.9",
         "@sap-ai-sdk/ai-api": "^2.7.0",
         "@sap-ai-sdk/orchestration": "^2.7.0",
         "@sap-cloud-sdk/connectivity": "^4.6.0",

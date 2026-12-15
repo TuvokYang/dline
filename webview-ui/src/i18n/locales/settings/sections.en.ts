@@ -58,7 +58,7 @@ export const en = {
         "Only API Profiles marked with the speech use and backed by a speech provider are listed. API keys and base URLs stay on the Profile.",
     "settings.ui.speech.auto": "Automatic (first available)",
     "settings.ui.speech.noProfiles":
-        "No API Profile is marked for speech. Enable speech on a compatible Profile to select it here.",
+        "No API Profile supports voice input. Enable speech on a compatible Profile such as DeepSeek, or configure a speech-capable API first.",
     "settings.ui.speech.configure": "Open API Configuration",
     "settings.ui.features.parallelSubagents": ({ max }: { max: number }) => `Max Parallel Subagents (1-${max})`,
     "settings.ui.features.parallelTools": ({ max }: { max: number }) => `Max Parallel Tool Calls (1-${max})`,

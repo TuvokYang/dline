@@ -1,4 +1,4 @@
-export const API_PROFILE_USES = ["act", "plan", "subagents"] as const
+export const API_PROFILE_USES = ["act", "plan", "subagents", "speech"] as const
 
 export type ApiProfileUse = (typeof API_PROFILE_USES)[number]
 

@@ -28,6 +28,7 @@ function ComposerFrame({
     draft = "",
     onToggle,
     onCancel,
+    error,
 }: {
     label: string
     phase: SpeechInputPhase
@@ -37,6 +38,8 @@ function ComposerFrame({
     draft?: string
     onToggle?: () => void
     onCancel?: () => void
+    /** Failure notice shown near the composer once the overlay closes. */
+    error?: string
 }) {
     return (
         <div style={{ width: 360 }}>
@@ -74,6 +77,11 @@ function ComposerFrame({
                     />
                 </div>
             </div>
+            {error ? (
+                <div role="status" style={{ ...caption, color: "var(--vscode-errorForeground)", marginTop: 4, fontSize: 12 }}>
+                    {error}
+                </div>
+            ) : null}
         </div>
     )
 }
@@ -115,6 +123,12 @@ function SpeechStates() {
                 label="Transcribing after stop"
                 overlay="transcribing"
                 phase="transcribing"
+            />
+            <ComposerFrame
+                draft="Refactor the composer action"
+                error="Voice input failed: transcription failed after 3 retries."
+                label="Error after retries are exhausted: overlay closed, recording cleared, draft preserved"
+                phase="idle"
             />
             <ComposerFrame draft="Refactor the composer action" label="Feature off / no speech Profile" phase="unavailable" />
         </div>
@@ -233,3 +247,15 @@ export const States: Story = {}
 export const Timeline: Story = { render: () => <SpeechTimeline /> }
 export const ButtonGlyphs: Story = { render: () => <SpeechButtonGlyphs /> }
 export const InteractiveFlow: Story = { render: () => <SpeechFlow /> }
+export const ErrorState: Story = {
+    render: () => (
+        <div style={{ display: "grid", gap: 12, padding: 16 }}>
+            <ComposerFrame
+                draft="Refactor the composer action"
+                error="Voice input failed: transcription failed after 3 retries."
+                label="Error: overlay closed, recording cleared, failure shown near the composer, draft kept"
+                phase="idle"
+            />
+        </div>
+    ),
+}

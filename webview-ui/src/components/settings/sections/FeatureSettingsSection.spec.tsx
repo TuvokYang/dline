@@ -35,6 +35,15 @@ vi.mock("../utils/settingsHandlers", () => ({
     updateSetting: (...args: unknown[]) => mockUpdateSetting(...args),
 }))
 
+vi.mock("@/services/grpc-client", () => ({
+    SpeechServiceClient: {
+        listSpeechProfiles: vi.fn(async () => ({ profiles: [], selectedProfileId: undefined, enabled: false })),
+    },
+    UiServiceClient: {
+        scrollToSettings: vi.fn(async () => ({ key: "scrollToSettings", value: "" })),
+    },
+}))
+
 describe("FeatureSettingsSection", () => {
     it("updates feature metadata and search labels in the same tree while preserving raw drafts and engine values", () => {
         mockUpdateSetting.mockClear()

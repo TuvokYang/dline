@@ -9,6 +9,7 @@
 - Antigravity Profiles offer model-specific reasoning effort, five-hour and weekly quotas, and cost estimates based on custom prices.
 - Main tasks and standard subagents stop a repeating reply or reasoning stream and automatically continue the task.
 - General settings add a stream idle timeout in seconds (120 by default); when a model response produces nothing within that window, Dline stops the request and sends it again.
+- The composer adds voice input that transcribes recordings into the draft.
 
 ### Changed
 - Provider model pickers have a refresh button and refresh automatically on open only when the list is missing or expired.

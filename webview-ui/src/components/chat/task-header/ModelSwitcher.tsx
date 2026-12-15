@@ -90,7 +90,8 @@ function ProfileMenuRow({ profile, selected, hovered, onSelect, onHover }: Profi
                         ? profile.usedFor
                               .map((usage) => {
                                   if (usage === "act" || usage === "plan") return t(`chatInput.mode.${usage}`)
-                                  if (usage === "subagents" || usage === "image") return t(`chatInput.profile.usage.${usage}`)
+                                  if (usage === "subagents" || usage === "image" || usage === "speech")
+                                      return t(`chatInput.profile.usage.${usage}`)
                                   return usage
                               })
                               .join(", ")
