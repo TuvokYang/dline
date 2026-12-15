@@ -97,8 +97,6 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     const profileName = profileDisplayName(profile, t)
     const currentCatalog = useProviderModels(profile.provider ? resolvePrimaryCatalogKey(profile.provider) : "")
     const selectedModelInfo = resolveProfileModelInfo(profile, currentCatalog)
-    const imageControls = imageGenerationEnabled && (hasProvider || imageProfiles.some((candidate) => candidate.enabled))
-    const hasImageSection = profile.provider === "openai" || profile.provider === "openai-codex"
 
     const isAntigravityDelegatedSubagent =
         profile.provider === "antigravity" &&
@@ -305,14 +303,14 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                         ) : null}
                     </ProfileSection>
 
-                    {imageControls && !hasImageSection ? (
+                    {!hasProvider && imageGenerationEnabled && imageProfiles.some((candidate) => candidate.enabled) ? (
                         <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
                     ) : null}
 
                     {hasProvider ? (
                         <ProfileSection>
                             <ApiProfileEditor
-                                imageProfiles={imageControls ? imageProfiles : undefined}
+                                imageProfiles={imageGenerationEnabled ? imageProfiles : undefined}
                                 isPopup={false}
                                 onUpdateProfile={onUpdate}
                                 profile={profile}

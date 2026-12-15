@@ -6,7 +6,7 @@ import { resolveApiFormat } from "@shared/providers/api-format"
 import { mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiFormatSelector } from "../common/ApiFormatSelector"
 import { ApiKeyField } from "../common/ApiKeyField"
@@ -27,6 +27,7 @@ import { useProviderModelOptions } from "./useProviderModelOptions"
 interface DeepSeekProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    imageControls?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
@@ -36,7 +37,7 @@ interface DeepSeekProviderProps {
  * All data sourced from ApiProfile.
  * Reasoning effort stored in deepseek.
  */
-export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate }: DeepSeekProviderProps) => {
+export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate, imageControls }: DeepSeekProviderProps) => {
     const { t } = useUiTranslation()
     const propConfig = useMemo(() => profile.deepseek ?? BaseProviderConfig.create(), [profile.deepseek])
     const { config: pc, latest, publish } = usePendingProviderConfig(profile.id, propConfig)
@@ -202,11 +203,14 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                     <ModelConfiguration
                         capabilities={pc.capabilities}
                         capabilityControls={
-                            <ProviderWebToolsSettings
-                                hostedAvailable={hostedWebSearchAvailable}
-                                onChange={(webToolsMode) => onUpdate({ webToolsMode })}
-                                value={profile.webToolsMode}
-                            />
+                            <>
+                                <ProviderWebToolsSettings
+                                    hostedAvailable={hostedWebSearchAvailable}
+                                    onChange={(webToolsMode) => onUpdate({ webToolsMode })}
+                                    value={profile.webToolsMode}
+                                />
+                                {imageControls}
+                            </>
                         }
                         defaults={modelDefaults}
                         fields={{

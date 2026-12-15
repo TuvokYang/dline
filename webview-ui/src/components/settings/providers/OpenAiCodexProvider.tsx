@@ -207,9 +207,7 @@ export const OpenAiCodexProvider = ({
                         capabilityControls={
                             <>
                                 {webTools}
-                                {imageProfiles && (
-                                    <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
-                                )}
+                                <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
                             </>
                         }
                         defaults={baseModel}

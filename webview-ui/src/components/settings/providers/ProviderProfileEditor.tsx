@@ -28,6 +28,7 @@ import { GroqProvider } from "./GroqProvider"
 import { HicapProvider } from "./HicapProvider"
 import { HuaweiCloudMaasProvider } from "./HuaweiCloudMaasProvider"
 import { HuggingFaceProvider } from "./HuggingFaceProvider"
+import { ImageSourceSettings } from "./ImageSourceSettings"
 import { LiteLlmProvider } from "./LiteLlmProvider"
 import { LMStudioProvider } from "./LMStudioProvider"
 import { MinimaxProvider } from "./MiniMaxProvider"
@@ -94,27 +95,34 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, i
 
     const common = { isPopup, onUpdate, profile, showModelOptions }
     const webTools = <WebToolsModeControl onChange={(webToolsMode) => onUpdate({ webToolsMode })} value={profile.webToolsMode} />
+    const images = <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
+    const sharedControls = (
+        <>
+            {webTools}
+            {images}
+        </>
+    )
     switch (profile.provider) {
         case "openai-codex":
             return <OpenAiCodexProvider {...common} imageProfiles={imageProfiles} webTools={webTools} />
         case "openai":
             return <OpenAIProvider {...common} imageProfiles={imageProfiles} />
         case "azure-openai":
-            return <AzureOpenAIProvider onUpdate={onUpdate} profile={profile} webTools={webTools} />
+            return <AzureOpenAIProvider onUpdate={onUpdate} profile={profile} webTools={sharedControls} />
         case "anthropic":
-            return <AnthropicProvider {...common} webTools={webTools} />
+            return <AnthropicProvider {...common} webTools={sharedControls} />
         case "deepseek":
-            return <DeepSeekProvider {...common} />
+            return <DeepSeekProvider {...common} imageControls={images} />
         case "opencode":
-            return <OpenCodeProvider {...common} webTools={webTools} />
+            return <OpenCodeProvider {...common} webTools={sharedControls} />
         case "antigravity":
-            return <AntigravityProvider {...common} webTools={webTools} />
+            return <AntigravityProvider {...common} webTools={sharedControls} />
         default: {
             const editor = renderProviderEditor(common)
             return editor ? (
                 <>
                     {editor}
-                    <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>{webTools}</ProfileDisclosure>
+                    <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>{sharedControls}</ProfileDisclosure>
                 </>
             ) : (
                 <div className="text-xs text-description">{t("settings.ui.configureProvider")}</div>

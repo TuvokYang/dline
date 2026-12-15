@@ -58,7 +58,10 @@ e2e(
             await expect(azure.locator('vscode-text-field[aria-label="Legacy Azure API version"] input')).toHaveValue(
                 "2025-04-01-preview",
             )
-            await expect(azure.getByRole("button", { name: "Capability Configuration", exact: true })).toBeVisible()
+            const capabilities = azure.getByRole("button", { name: "Capability Configuration", exact: true })
+            await expect(capabilities).toBeVisible()
+            await capabilities.click()
+            await expect(azure.getByRole("switch", { name: "Enable Image Generation" })).toBeChecked()
             await expect(azure.getByRole("combobox", { name: "Image source", exact: true }).locator("option:checked")).toHaveText(
                 "GPT API",
             )

@@ -1,8 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
+import { requestToolNames } from "@e2e/utils/context-window-fixture"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
-import { expect } from "@playwright/test"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
+import { expect, type Frame } from "@playwright/test"
 
 interface StoredProfile {
     name: string
@@ -18,6 +20,101 @@ const remoteChat = "e2e-chat-with-image-input"
 const refreshedChat = "e2e-refreshed-chat"
 const astra = "gpt-6.3-astra"
 const imageModel = "gpt-image-2"
+
+async function openCapabilities(sidebar: Frame, name: string) {
+    const expand = sidebar.getByRole("button", { name: `Expand ${name}`, exact: true })
+    const collapse = sidebar.getByRole("button", { name: `Collapse ${name}`, exact: true })
+    if (await expand.isVisible()) await expand.click()
+    const card = sidebar.getByTestId("api-profile-card").filter({ has: collapse })
+    const disclosure = card.getByRole("button", { name: "Capability Configuration", exact: true })
+    if ((await disclosure.getAttribute("aria-expanded")) !== "true") await disclosure.click()
+    return card.getByRole("region", { name: "Capability Configuration", exact: true })
+}
+
+e2e("image generation from defaults", async ({ dlineDir, helper, openVSCode, server, workspaceDir }) => {
+    const directory = path.join(dlineDir, "data", "settings")
+    const file = path.join(directory, "api_profiles.json")
+    const catalog = async () => JSON.parse(await readFile(file, "utf8")) as StoredProfile[]
+    const enabled = async () => JSON.parse(await readFile(path.join(directory, "settings.json"), "utf8")).imageGenerationEnabled
+    const codex = {
+        id: "image-codex",
+        name: "Image Codex",
+        modelId: astra,
+        provider: "openai-codex",
+        enabled: true,
+        usedFor: [],
+        openaiCodex: { apiFormat: "OPENAI_RESPONSES" },
+    }
+    await writeFile(file, JSON.stringify([...(await catalog()), codex]))
+    server.resetOpenAiMock()
+    const open = async () => {
+        const app = await openVSCode(workspaceDir)
+        try {
+            const page = await app.firstWindow()
+            await E2ETestHelper.openClineSidebar(page)
+            const sidebar = await helper.getSidebar(page)
+            await E2ETestHelper.dismissWhatsNewModal(sidebar)
+            await helper.signin(sidebar)
+            await page.getByRole("button", { name: "Settings", exact: true }).click()
+            await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+            return { app, sidebar }
+        } catch (error) {
+            await closeElectronHost(app)
+            throw error
+        }
+    }
+    const first = await open()
+    try {
+        const ai = await openCapabilities(first.sidebar, E2E_PROFILE_NAMES.mockOpenAi)
+        const toggle = ai.getByRole("switch", { name: "Enable Image Generation" })
+        const source = ai.getByRole("combobox", { name: "Image source" })
+        await expect(toggle).toBeVisible()
+        await expect(toggle).not.toBeChecked()
+        await expect(source).toHaveCount(0)
+        await toggle.click()
+        await expect.poll(enabled).toBe(true)
+        await source.selectOption({ label: "GPT API" })
+        await expect
+            .poll(async () => (await catalog()).find((p) => p.name === E2E_PROFILE_NAMES.mockOpenAi)?.imageSource)
+            .toBe("IMAGE_GENERATION_SOURCE_GPT_API")
+        await toggle.click()
+        await expect.poll(enabled).toBe(false)
+        await expect(source).toHaveCount(0)
+        const account = await openCapabilities(first.sidebar, codex.name)
+        await account.getByRole("switch", { name: "Enable Image Generation" }).click()
+        const codexSource = account.getByRole("combobox", { name: "Image source" })
+        await expect(codexSource.getByRole("option", { name: "GPT API" })).toHaveCount(0)
+        await codexSource.selectOption({ label: "Hosted" })
+        await expect
+            .poll(async () => (await catalog()).find((p) => p.name === codex.name)?.imageSource)
+            .toBe("IMAGE_GENERATION_SOURCE_HOSTED")
+    } finally {
+        await closeElectronHost(first.app)
+    }
+    helper.clearCachedFrame()
+    const second = await open()
+    try {
+        for (const [name, source] of [
+            [codex.name, "Hosted"],
+            [E2E_PROFILE_NAMES.mockOpenAi, "GPT API"],
+        ]) {
+            const region = await openCapabilities(second.sidebar, name)
+            await expect(region.getByRole("switch", { name: "Enable Image Generation" })).toBeChecked()
+            await expect(region.getByRole("combobox", { name: "Image source" }).locator("option:checked")).toHaveText(source)
+        }
+        await second.sidebar.getByRole("button", { name: "Done", exact: true }).click()
+        server.enqueueOpenAiResponses({ type: "tool", name: "qna_respond", arguments: { response: "IMAGE_TOOL_READY" } })
+        const input = second.sidebar.getByTestId("chat-input")
+        await input.fill("Check the available tools without generating an image")
+        await input.press("Enter")
+        await expect(second.sidebar.getByText("IMAGE_TOOL_READY", { exact: true })).toBeVisible()
+        const [request] = server.getMockConsumptions("openai-compatible-chat")
+        expect(request.contractError).toBeUndefined()
+        expect(requestToolNames(request)).toContain("generate_image")
+    } finally {
+        await closeElectronHost(second.app)
+    }
+})
 
 e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSCode, server, workspaceDir }) => {
     const settingsDir = path.join(dlineDir, "data", "settings")
@@ -129,6 +226,8 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
             await disclosure.click()
             const region = profileCard.getByRole("region", { name: "Capability Configuration", exact: true })
             await expect(region.getByRole("combobox", { name: "Web Tools mode", exact: true })).toBeVisible()
+            await expect(region.getByRole("switch", { name: "Enable Image Generation" })).toBeChecked()
+            await expect(region.getByRole("combobox", { name: "Image source", exact: true })).toBeVisible()
         }
     } finally {
         await app.close()

@@ -3,17 +3,20 @@ import { ProviderModelsRequest } from "@shared/proto/dline/models"
 import { ApiFormat } from "@shared/proto/dline/models/metadata"
 import { type ImageGenerationProfile, ImageGenerationSource as Source } from "@shared/proto/dline/profile"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
-import { useEffect, useId } from "react"
+import { useEffect, useId, useState } from "react"
+import { Switch } from "@/components/ui/switch"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelsServiceClient } from "@/services/grpc-client"
 import { ProfileField, ProfileSection } from "../profile-ui"
+import { updateSetting } from "../utils/settingsHandlers"
 import type { ApiProfile } from "./ProviderProfile"
 import { useModelRefresh } from "./useModelRefresh"
 import { getCachedProviderDefaultImageModelId, useProviderModels } from "./useProviderModels"
 
 interface Props {
     profile: ApiProfile
-    imageProfiles: readonly ImageGenerationProfile[]
+    /** Undefined when the global feature is off; an empty list still permits provider-native sources. */
+    imageProfiles?: readonly ImageGenerationProfile[]
     apiFormat?: ApiFormat
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
@@ -25,7 +28,42 @@ const gptApi = Source.IMAGE_GENERATION_SOURCE_GPT_API
 const independent = Source.IMAGE_GENERATION_SOURCE_INDEPENDENT
 const hosted = Source.IMAGE_GENERATION_SOURCE_HOSTED
 
-export function ImageSourceSettings({ profile, imageProfiles, apiFormat, onUpdate }: Props) {
+export function ImageSourceSettings({ imageProfiles, ...props }: Props) {
+    const { t } = useUiTranslation()
+    const id = useId()
+    const [pending, setPending] = useState<boolean>()
+    const [failed, setFailed] = useState(false)
+    const enabled = imageProfiles !== undefined
+    const toggle = async (next: boolean) => {
+        setFailed(false)
+        setPending(next)
+        try {
+            await updateSetting("imageGenerationEnabled", next)
+        } catch {
+            setFailed(true)
+        } finally {
+            setPending(undefined)
+        }
+    }
+
+    return (
+        <ProfileSection>
+            <ProfileField
+                actions={
+                    <Switch checked={pending ?? enabled} disabled={pending !== undefined} id={id} onCheckedChange={toggle} />
+                }
+                description={t("settings.ui.imageScope")}
+                error={failed ? t("settings.ui.imageToggleFailed") : undefined}
+                htmlFor={id}
+                label={t("settings.ui.features.images")}
+            />
+            {imageProfiles && pending !== false && <ImageBinding {...props} imageProfiles={imageProfiles} />}
+        </ProfileSection>
+    )
+}
+
+// Do not mount discovery hooks for a stored subscription while image generation is disabled.
+function ImageBinding({ profile, imageProfiles, apiFormat, onUpdate }: Required<Pick<Props, "imageProfiles">> & Props) {
     const { t } = useUiTranslation()
     const id = useId()
     const openai = profile.provider === "openai"
@@ -101,7 +139,10 @@ export function ImageSourceSettings({ profile, imageProfiles, apiFormat, onUpdat
         (source === subscription || source === gptApi || (source === independent && boundProfile)) && modelIds.size > 0
     return (
         <ProfileSection aria-label={t("settings.ui.imageSource")}>
-            <ProfileField htmlFor={`${id}-source`} label={t("settings.ui.imageSource")}>
+            <ProfileField
+                description={options.length === 1 ? t("settings.ui.imageIndependentHelp") : undefined}
+                htmlFor={`${id}-source`}
+                label={t("settings.ui.imageSource")}>
                 <select
                     className={controlClass}
                     id={`${id}-source`}
