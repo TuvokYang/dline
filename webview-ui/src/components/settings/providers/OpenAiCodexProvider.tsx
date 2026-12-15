@@ -1,4 +1,5 @@
 import { ApiFormat, type ModelCapabilities, type ModelPricing } from "@shared/proto/dline/models/metadata"
+import type { ImageGenerationProfile } from "@shared/proto/dline/profile"
 import { OpenAiCodexProviderConfig } from "@shared/proto/dline/provider/openai_codex"
 import { resolveApiFormat } from "@shared/providers/api-format"
 import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
@@ -14,6 +15,7 @@ import { ModelInfoView } from "../common/ModelInfoView"
 import OpenAIServiceTierSelector from "../OpenAIServiceTierSelector"
 import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
+import { ImageSourceSettings } from "./ImageSourceSettings"
 import { OpenAiCodexOAuthControl } from "./OpenAiCodexOAuthControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModelOptions } from "./useProviderModelOptions"
@@ -22,6 +24,7 @@ interface OpenAiCodexProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
     profile: ApiProfile
+    imageProfiles?: readonly ImageGenerationProfile[]
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -35,7 +38,13 @@ function getCodexConfig(profile: ApiProfile): OpenAiCodexProviderConfig {
     return profile.openaiCodex ?? OpenAiCodexProviderConfig.create()
 }
 
-export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpdate }: OpenAiCodexProviderProps) => {
+export const OpenAiCodexProvider = ({
+    showModelOptions,
+    isPopup,
+    profile,
+    imageProfiles,
+    onUpdate,
+}: OpenAiCodexProviderProps) => {
     const { t } = useUiTranslation()
     const pc = getCodexConfig(profile)
     const {
@@ -54,7 +63,8 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
     })
     const modelId = resolveProfileModelId(profile, { defaultModelId })
     const registryModel = models[modelId]
-    const rawModel = profile.modelInfo?.id === modelId ? profile.modelInfo : registryModel
+    const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
+    const rawModel = registryModel ?? matchingModel
     // Retain the declared layer for help attribution; inherited effort levels are
     // declarations too, even when they equal the generic compatibility choices.
     const declaredModel = inheritModelInfo(modelId, rawModel, models, "gpt")
@@ -149,6 +159,11 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
                     />
                     <ModelConfiguration
                         capabilities={pc.capabilities}
+                        capabilityControls={
+                            imageProfiles && (
+                                <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
+                            )
+                        }
                         defaults={baseModel}
                         fields={{ capabilities: ["contextWindow", "maxTokens"] }}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}

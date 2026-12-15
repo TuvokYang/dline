@@ -37,6 +37,10 @@ export async function refreshProviderModels(controller: Controller, request: Pro
     const startedAt = Date.now()
     const profileScoped = Boolean(request.profileId)
     const codex = providerId === "openai-codex"
+    const imageModelsOnly = request.imageModelsOnly === true
+    if (imageModelsOnly && (!profileScoped || (providerId !== "openai" && !codex))) {
+        return StringArray.create({ values: [] })
+    }
     Logger.debug(
         `[ModelDiscovery] Dropdown refresh started provider=${providerId} profileScoped=${profileScoped} baseUrl=${request.baseUrl ? "custom" : "default"}`,
     )
@@ -51,18 +55,19 @@ export async function refreshProviderModels(controller: Controller, request: Pro
             ? { apiKey: SecretsManager.getApiKey(request.profileId), baseUrl: undefined }
             : resolveSavedCredentials(providerId)
         const ownerId = getProviderCatalog(providerId)?.provider.provider ?? providerId
-        const persist = PERSISTED_DISCOVERY_PROVIDER_IDS.has(ownerId)
+        const persist = !imageModelsOnly && PERSISTED_DISCOVERY_PROVIDER_IDS.has(ownerId)
         const models = await discoverProviderModels(
             providerId,
             {
                 profileId: request.profileId || undefined,
                 baseUrl: request.baseUrl || saved.baseUrl,
                 apiKey: request.apiKey || saved.apiKey,
+                imageModelsOnly,
             },
             // A listing carrier persists what it discovers so the catalog the
             // settings page actually reads can answer with the vendor's limits
             // and capabilities. Other providers keep the preview-only behaviour.
-            { persist, throwOnError: codex, forceRefresh: request.forceRefresh },
+            { persist, throwOnError: codex && !imageModelsOnly, forceRefresh: request.forceRefresh },
         )
         // A persisted catalog is what the settings page reads its limits and
         // capabilities from, so the write has to reach the Webview. The writer

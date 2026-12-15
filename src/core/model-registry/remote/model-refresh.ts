@@ -65,6 +65,7 @@ export async function discoverProviderModels(
         baseUrl: resolved.baseUrl,
         apiKey: resolved.apiKey,
         vendorCredentials: resolved.vendorCredentials,
+        imageModelsOnly: resolved.imageModelsOnly,
     })
     const forceRefresh = options?.forceRefresh === true
     try {
@@ -115,7 +116,7 @@ export async function discoverProviderModels(
             fetched = lookup
         }
         const models = await fetched.request
-        if (options?.persist === true && Object.keys(models).length > 0) {
+        if (options?.persist === true && !resolved.imageModelsOnly && Object.keys(models).length > 0) {
             await persistProviderCatalog({
                 providerId: catalogKey,
                 providerName: source.providerName,

@@ -3,7 +3,7 @@ import { type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/p
 import type { PricingShapeKind } from "@shared/providers/pricing-shape"
 import { declaredServerTools, isServerToolEnabled, withServerToolSwitch } from "@shared/providers/server-tool-switches"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { useEffect, useId, useState } from "react"
+import { type ReactNode, useEffect, useId, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ProfileDisclosure, ProfileField, ProfileInlineGrid, ProfileSection, ProfileSectionTitle } from "../profile-ui"
 import { supportsBrowserUse } from "../utils/pricingUtils"
@@ -60,6 +60,7 @@ interface ModelConfigurationProps {
 
     // Explicit Search choice for the selected model when its hosted tools are undeclared.
     onWebSearchUpdate?: (enabled: boolean) => void
+    capabilityControls?: ReactNode
 
     // Which fields to display (data-driven)
     fields: {
@@ -110,6 +111,7 @@ export const ModelConfiguration = ({
     disabledServerTools,
     onDisabledServerToolsUpdate,
     onWebSearchUpdate,
+    capabilityControls,
     fields,
     defaults,
     tiersEditable = false,
@@ -433,8 +435,11 @@ export const ModelConfiguration = ({
 
     return (
         <>
-            {hasOptionsFields || hasCapabilityFields ? (
-                <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>{capabilitySections}</ProfileDisclosure>
+            {hasOptionsFields || hasCapabilityFields || capabilityControls ? (
+                <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>
+                    {capabilitySections}
+                    {capabilityControls}
+                </ProfileDisclosure>
             ) : null}
             {hasPricingFields ? (
                 <ProfileDisclosure title={t("settings.ui.pricingConfiguration")}>

@@ -1,5 +1,4 @@
-import { GPT_IMAGE_2_SUBSCRIPTION_MODEL_ID } from "@shared/image-generation"
-import { ApiFormat, type ThinkingConfig } from "@shared/proto/dline/models/metadata"
+import type { ThinkingConfig } from "@shared/proto/dline/models/metadata"
 import { type ImageGenerationProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import { AntigravityExecutionMode } from "@shared/proto/dline/provider/antigravity"
@@ -17,6 +16,7 @@ import { getCurrencySymbol } from "@/utils/currency"
 import { ProfileField, ProfileForm, ProfileSection } from "../profile-ui"
 import { formatReasoningEffort } from "../utils/uiLabels"
 import { formatDeepSeekThinkingSummary } from "./deepseek-thinking"
+import { ImageSourceSettings } from "./ImageSourceSettings"
 import { ProfileCapabilityIcons } from "./ProfileCapabilityIcons"
 import { ProfileUsageBadges } from "./ProfileUsageBadges"
 import { type ApiProfile, defaultProviderConfig } from "./ProviderProfile"
@@ -95,63 +95,35 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     const modelLabel = profile.modelId || (hasProvider ? t("settings.ui.selectModel") : "")
     const profileName = profileDisplayName(profile, t)
     const currentCatalog = useProviderModels(profile.provider ? resolvePrimaryCatalogKey(profile.provider) : "")
-    const source =
-        profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION ||
-        profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API ||
-        profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT ||
-        profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_HOSTED
-            ? profile.imageSource
-            : ImageGenerationSource.IMAGE_GENERATION_SOURCE_UNSPECIFIED
-    const selectedImageProfile = imageProfiles.find((candidate) => candidate.id === profile.imageProfileId && candidate.enabled)
-    const keepsAzureImageSource =
-        profile.provider === "azure-openai" &&
-        source !== ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT &&
-        source !== ImageGenerationSource.IMAGE_GENERATION_SOURCE_UNSPECIFIED
-    const imageProvider =
-        source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT
-            ? selectedImageProfile?.provider || ""
-            : keepsAzureImageSource
-              ? "openai"
-              : profile.provider || ""
-    const selectedCatalog = useProviderModels(imageProvider ? resolvePrimaryCatalogKey(imageProvider) : "")
-    const hasIndependent = imageProfiles.some((candidate) => candidate.enabled)
-    const imageModels = Object.fromEntries(
-        Object.entries(selectedCatalog.imageModels).filter(([modelId]) => modelId !== GPT_IMAGE_2_SUBSCRIPTION_MODEL_ID),
-    )
-    const defaultImageModelId = selectedCatalog.defaultImageModelId
-    const effectiveImageModelId =
-        profile.imageModelId && imageModels[profile.imageModelId] ? profile.imageModelId : defaultImageModelId
-    const models = currentCatalog.models
-    const catalogModelInfo = models[profile.modelId]
     const selectedModelInfo = resolveProfileModelInfo(profile, currentCatalog)
-    const selectedApiFormat = profile.openai?.apiFormat ?? profile.modelInfo?.apiFormats?.[0] ?? catalogModelInfo?.apiFormats?.[0]
-    const supportsResponses = selectedApiFormat === ApiFormat.OPENAI_RESPONSES
-    const hasCurrentImageCatalog =
-        Object.keys(currentCatalog.imageModels).length > 0 && Boolean(currentCatalog.defaultImageModelId)
-    const supportsGptSubscription =
-        (((profile.provider === "openai" && supportsResponses) || profile.provider === "openai-codex") &&
-            hasCurrentImageCatalog) ||
-        (keepsAzureImageSource && source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION)
-    const supportsGptApi =
-        (profile.provider === "openai" && hasCurrentImageCatalog) ||
-        (keepsAzureImageSource && source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API)
-    const supportsHosted =
-        (((profile.provider === "openai" && supportsResponses) || profile.provider === "openai-codex") &&
-            hasCurrentImageCatalog) ||
-        (keepsAzureImageSource && source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_HOSTED)
+    const imageControls = imageGenerationEnabled && (hasProvider || imageProfiles.some((candidate) => candidate.enabled))
+    const hasImageSection = profile.provider === "openai" || profile.provider === "openai-codex"
 
     const isAntigravityDelegatedSubagent =
         profile.provider === "antigravity" &&
         profile.antigravity?.executionMode === AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT
     const effectiveUsedFor = isAntigravityDelegatedSubagent ? ["subagents"] : profile.usedFor
 
-    const toggleUse = (mode: "act" | "plan" | "subagents"): void => {
+    const toggleUse = (mode: "act" | "plan" | "subagents" | "speech"): void => {
         if (isAntigravityDelegatedSubagent) return
         onUpdate({
             usedFor: profile.usedFor.includes(mode)
                 ? profile.usedFor.filter((item) => item !== mode)
                 : [...profile.usedFor, mode],
         })
+    }
+
+    const usageLabel = (mode: "act" | "plan" | "subagents" | "speech"): string => {
+        switch (mode) {
+            case "act":
+                return t("settings.ui.act")
+            case "plan":
+                return t("settings.ui.plan")
+            case "subagents":
+                return t("settings.ui.subagents")
+            case "speech":
+                return t("settings.ui.features.speech")
+        }
     }
 
     // Build detailed tooltip from modelInfo
@@ -321,7 +293,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
 
                     <ProfileSection aria-label={t("settings.ui.profileUsage")}>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                            {(["act", "plan", "subagents"] as const).map((mode) => {
+                            {(["act", "plan", "subagents", "speech"] as const).map((mode) => {
                                 const checked = effectiveUsedFor.includes(mode)
                                 return (
                                     <label
@@ -334,13 +306,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                                             onChange={() => toggleUse(mode)}
                                             type="checkbox"
                                         />
-                                        <span>
-                                            {mode === "act"
-                                                ? t("settings.ui.act")
-                                                : mode === "plan"
-                                                  ? t("settings.ui.plan")
-                                                  : t("settings.ui.subagents")}
-                                        </span>
+                                        <span>{usageLabel(mode)}</span>
                                     </label>
                                 )
                             })}
@@ -352,116 +318,18 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                         ) : null}
                     </ProfileSection>
 
-                    {imageGenerationEnabled ? (
-                        <ProfileSection aria-label={t("settings.ui.imageSource")}>
-                            <ProfileField label={t("settings.ui.imageSource")}>
-                                <select
-                                    aria-label={t("settings.ui.imageSource")}
-                                    className="min-h-7 w-full rounded-xs border border-input-border bg-input-background px-2 text-sm"
-                                    onChange={(event) => {
-                                        const nextSource = Number(event.target.value) as ImageGenerationSource
-                                        const independent = imageProfiles.find((candidate) => candidate.enabled)
-                                        const provider =
-                                            nextSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION ||
-                                            nextSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API
-                                                ? profile.provider
-                                                : nextSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT
-                                                  ? independent?.provider
-                                                  : undefined
-                                        onUpdate({
-                                            imageSource: nextSource,
-                                            imageProfileId:
-                                                nextSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT
-                                                    ? independent?.id
-                                                    : undefined,
-                                            imageModelId:
-                                                nextSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION ||
-                                                nextSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API ||
-                                                nextSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT
-                                                    ? getCachedProviderDefaultImageModelId(provider || "") || undefined
-                                                    : undefined,
-                                        })
-                                    }}
-                                    value={source}>
-                                    <option value={ImageGenerationSource.IMAGE_GENERATION_SOURCE_UNSPECIFIED}>
-                                        {t("settings.ui.none")}
-                                    </option>
-                                    {supportsGptSubscription ? (
-                                        <option value={ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION}>
-                                            {t("settings.ui.gptSubscription")}
-                                        </option>
-                                    ) : null}
-                                    {supportsGptApi ? (
-                                        <option value={ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API}>GPT API</option>
-                                    ) : null}
-                                    {hasIndependent ? (
-                                        <option value={ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT}>
-                                            {t("settings.ui.independent")}
-                                        </option>
-                                    ) : null}
-                                    {supportsHosted ? (
-                                        <option value={ImageGenerationSource.IMAGE_GENERATION_SOURCE_HOSTED}>
-                                            {t("settings.ui.hosted")}
-                                        </option>
-                                    ) : null}
-                                </select>
-                            </ProfileField>
-                            {source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT ? (
-                                <ProfileField label={t("settings.ui.imageProfile")}>
-                                    <select
-                                        aria-label={t("settings.ui.imageProfile")}
-                                        className="min-h-7 w-full rounded-xs border border-input-border bg-input-background px-2 text-sm"
-                                        onChange={(event) => {
-                                            const selected = imageProfiles.find(
-                                                (candidate) => candidate.id === event.target.value,
-                                            )
-                                            onUpdate({
-                                                imageProfileId: selected?.id,
-                                                imageModelId:
-                                                    getCachedProviderDefaultImageModelId(selected?.provider || "") || undefined,
-                                            })
-                                        }}
-                                        value={selectedImageProfile?.id || ""}>
-                                        <option value="">{t("settings.ui.selectImageProfile")}</option>
-                                        {imageProfiles
-                                            .filter((candidate) => candidate.enabled)
-                                            .map((candidate) => (
-                                                <option key={candidate.id} value={candidate.id}>
-                                                    {candidate.name}
-                                                </option>
-                                            ))}
-                                    </select>
-                                </ProfileField>
-                            ) : null}
-                            {source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_HOSTED ? (
-                                <p className="m-0 text-xs text-description">
-                                    {profile.provider === "openai-codex"
-                                        ? t("settings.ui.hostedCodexHelp")
-                                        : t("settings.ui.hostedApiHelp")}
-                                </p>
-                            ) : source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION ||
-                              source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API ||
-                              source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT ? (
-                                <ProfileField label={t("settings.ui.imageModel")}>
-                                    <select
-                                        aria-label={t("settings.ui.imageModel")}
-                                        className="min-h-7 w-full rounded-xs border border-input-border bg-input-background px-2 text-sm"
-                                        onChange={(event) => onUpdate({ imageModelId: event.target.value })}
-                                        value={effectiveImageModelId || ""}>
-                                        {Object.entries(imageModels).map(([modelId, model]) => (
-                                            <option key={modelId} value={modelId}>
-                                                {model.name || modelId}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </ProfileField>
-                            ) : null}
-                        </ProfileSection>
+                    {imageControls && !hasImageSection ? (
+                        <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
                     ) : null}
 
                     {hasProvider ? (
                         <ProfileSection>
-                            <ApiProfileEditor isPopup={false} onUpdateProfile={onUpdate} profile={profile} />
+                            <ApiProfileEditor
+                                imageProfiles={imageControls ? imageProfiles : undefined}
+                                isPopup={false}
+                                onUpdateProfile={onUpdate}
+                                profile={profile}
+                            />
                         </ProfileSection>
                     ) : null}
                 </ProfileForm>

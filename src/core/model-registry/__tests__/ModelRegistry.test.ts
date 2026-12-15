@@ -11,8 +11,10 @@ import { refreshProviderModels } from "@core/controller/models/refreshProviderMo
 import { mockFetchForTesting } from "@shared/net"
 import type { ProviderModelsRequest } from "@shared/proto/dline/models"
 import { ApiFormat, ServerTool } from "@shared/proto/dline/models/metadata"
+import { ApiProfile } from "@shared/proto/dline/profile"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
+import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { expect } from "chai"
 import fsPromises from "fs/promises"
 import * as path from "path"
@@ -117,7 +119,7 @@ describe("ModelRegistry", () => {
 
         it("should increment on each reload", async () => {
             await registry.initialize()
-            expect(registry.getAllProviders()).to.deep.equal([])
+            expect(registry.getAllProviders().map(({ provider }) => provider)).to.deep.equal(["openai"])
             const v1 = registry.version
 
             // Write another file and reload
@@ -304,8 +306,12 @@ describe("ModelRegistry", () => {
             await registry.waitForDeferredProviders()
 
             const response = await getAvailableModels({} as never)
-            expect(registry.getAllProviders().map((provider) => provider.provider)).to.deep.equal(["opencode"])
-            expect(response.providers.map((group) => group.provider)).to.deep.equal(["opencode-console", "opencode-go"])
+            expect(registry.getAllProviders().map(({ provider }) => provider)).to.deep.equal(["opencode", "openai"])
+            expect(response.providers.map(({ provider }) => provider)).to.deep.equal([
+                "opencode-console",
+                "opencode-go",
+                "openai",
+            ])
             expect(response.providers[0].models.map((model) => model.id)).to.deep.equal(["console-only"])
             // The Go catalog declares no model of its own; it is populated by
             // discovery, so an empty stored catalog reads back empty.
@@ -370,10 +376,9 @@ describe("ModelRegistry", () => {
             await registry.initialize()
 
             const allModels = registry.getAllModels()
-            expect(allModels).to.have.lengthOf(1)
-            expect(allModels[0].provider).to.equal("doubao")
-            expect(allModels[0].defaultModelId).to.equal("doubao-pro-256k")
-            expect(allModels[0].models).to.have.lengthOf(2)
+            const doubao = allModels.find((group) => group.provider === "doubao")
+            expect(doubao?.defaultModelId).to.equal("doubao-pro-256k")
+            expect(doubao?.models).to.have.lengthOf(2)
         })
 
         it("returns image models and their default separately from chat models", async () => {
@@ -539,6 +544,70 @@ describe("ModelRegistry", () => {
             expect(openai?.defaultModelId).to.equal("gpt-6.2-sol")
         })
 
+        it("keeps local tools when an OpenAI listing is partial and inherits tools for a newer Astra", async () => {
+            const localId = "gpt-6.2-astra"
+            const remoteId = "gpt-6.4-astra"
+            await fsPromises.writeFile(
+                path.join(tempDir, "openai.json"),
+                JSON.stringify({
+                    provider: "openai",
+                    providerName: "OpenAI",
+                    billingMode: "token",
+                    models: { private: { id: "private", userDefined: true, capabilities: { supportsTools: true } } },
+                }),
+            )
+            await registry.initialize()
+            await mockFetchForTesting(
+                async () =>
+                    Response.json({
+                        data: [
+                            { id: localId, supported_features: ["reasoning"] },
+                            { id: remoteId, context_window: 800_000 },
+                            { id: "gpt-6.5-astra", supported_features: { tools: false } },
+                            { id: "private", supported_features: { tools: false } },
+                        ],
+                    }),
+                () => discoverProviderModels("openai", {}, { persist: true, throwOnError: true }),
+            )
+            const catalog = registry.getProviderCatalog("openai")
+            const model = (modelId: string) =>
+                resolveProfileModelInfo(ApiProfile.create({ provider: "openai", modelId }), catalog)
+            for (const id of [localId, remoteId]) {
+                expect(model(id).capabilities?.supportsTools).to.equal(true)
+                expect(model(id).capabilities?.tools).to.include(ServerTool.WEB_SEARCH)
+            }
+            expect(model(remoteId).capabilities?.contextWindow).to.equal(800_000)
+            expect(model(remoteId).pricing).to.equal(undefined)
+            expect(model("gpt-6.5-astra").capabilities?.supportsTools).to.equal(false)
+            expect(model("gpt-6.5-astra").capabilities?.tools).to.include(ServerTool.WEB_SEARCH)
+            expect(model("private").capabilities?.supportsTools).to.equal(true)
+        })
+
+        it("previews subscription images separately from chat models and never writes them to the provider catalog", async () => {
+            const snapshot = "gpt-image-2-2026-12-01"
+            const listing = () =>
+                Response.json({
+                    data: [
+                        { id: "chat-fixture" },
+                        { id: snapshot },
+                        { id: "dall-e-3" },
+                        { id: "gpt-image-2-sub" },
+                        { id: "gpt-image-inactive", active: false },
+                    ],
+                })
+            const request = { providerId: "openai", profileId: "fixture", baseUrl: "https://listing.example/v1", apiKey: "test" }
+            const refresh = async (imageModelsOnly: boolean) =>
+                (await refreshProviderModels({} as Controller, { ...request, imageModelsOnly } as ProviderModelsRequest)).values
+            await mockFetchForTesting(
+                async () => listing(),
+                async () => {
+                    expect(await refresh(false)).to.deep.equal(["chat-fixture"])
+                    expect(await refresh(true)).to.deep.equal([snapshot])
+                },
+            )
+            expect(await fsPromises.readdir(tempDir)).not.to.include("openai.json")
+        })
+
         it("exposes OpenAI image models separately from conversations in the settings catalog", async () => {
             await fsPromises.writeFile(
                 path.join(tempDir, "openai.json"),
@@ -564,7 +633,7 @@ describe("ModelRegistry", () => {
             const settings = await getAvailableModels({} as Controller)
             const openai = settings.providers.find((group) => group.provider === "openai")
             const model = openai?.models.find(({ id }) => id === "custom-responses-model")
-            expect(model?.capabilities?.tools).to.deep.equal([ServerTool.WEB_SEARCH, ServerTool.IMAGE_GENERATION])
+            expect(model?.capabilities?.tools).to.deep.equal([ServerTool.WEB_SEARCH])
             expect(openai?.models.map(({ id }) => id)).not.to.include("gpt-image-2")
             expect(openai?.models.map(({ id }) => id)).not.to.include("dall-e-3")
             expect(openai?.imageModels.map(({ id }) => id)).to.include("gpt-image-2")
@@ -1535,7 +1604,7 @@ describe("ModelRegistry", () => {
             // Re-initialize after dispose
             await registry.initialize()
             expect(registry.isInitialized).to.be.true
-            expect(registry.getAllModels()).to.have.lengthOf(1)
+            expect(registry.getAllModels().map(({ provider }) => provider)).to.include(config.provider)
         })
     })
 })

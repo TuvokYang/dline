@@ -217,6 +217,8 @@ message ProviderModelsRequest {
   string profile_id = 5;
   // Bypass a completed cached listing for an explicit refresh.
   bool force_refresh = 6;
+  // Preview only the image-generation models visible to this OpenAI or Codex profile.
+  bool image_models_only = 7;
 }
 
 // Request for fetching SAP AI Core models

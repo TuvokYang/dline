@@ -252,13 +252,14 @@ export function resolveProfileModelInfo(
     const configuredBase = configuredBaseId ? providerModels?.models?.[configuredBaseId] : undefined
     const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
     const selected = registryModel ?? configuredBase ?? matchingModel ?? (profile.modelId ? undefined : defaultModel)
-    const selectedBase = supportsSearchOverride(profile.provider)
-        ? resolveSearchModel(selected ?? { id: modelId }, matchingModel)
-        : selected
+    const selectedBase =
+        profile.provider !== "openai" && supportsSearchOverride(profile.provider)
+            ? resolveSearchModel(selected ?? { id: modelId }, matchingModel)
+            : selected
     const models = providerModels?.models ?? {}
     const baseModel =
         profile.provider === "openai"
-            ? resolveOpenAIProviderModel(modelId, selectedBase, models)
+            ? resolveSearchModel(resolveOpenAIProviderModel(modelId, selectedBase, models), matchingModel)
             : profile.provider === "openai-codex"
               ? resolveOpenAIModel(modelId, selectedBase, models)
               : profile.provider === "anthropic" || profile.provider === "claude-code"

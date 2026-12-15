@@ -6,6 +6,7 @@
  * do not override is handled here, so adding a vendor is normally a matter of
  * declaring an endpoint and a couple of field readers.
  */
+import { isGptSubscriptionImageModelId } from "@shared/image-generation"
 import type { ModelCapabilities, ModelInfo, ModelPricing } from "@shared/providers/types"
 import { Logger } from "@shared/services/Logger"
 import { fetch } from "@/shared/net"
@@ -121,14 +122,15 @@ export abstract class ModelListingSource implements ProviderRemoteSource {
         const entries = await this.fetchAllPages(context)
         const models: Record<string, ModelInfo> = {}
         for (const entry of entries) {
-            if (!this.isChatModel(entry)) {
-                continue
-            }
             const modelId = this.readModelId(entry)
-            if (!modelId) {
-                continue
+            if (!modelId) continue
+            if (context.imageModelsOnly) {
+                if (isGptSubscriptionImageModelId(modelId) && this.isAvailable(entry)) {
+                    models[modelId] = { id: modelId, name: this.readModelName(entry, modelId) }
+                }
+            } else if (this.isChatModel(entry)) {
+                models[modelId] = this.toModelInfo(entry, modelId)
             }
-            models[modelId] = this.toModelInfo(entry, modelId)
         }
         return models
     }
@@ -171,13 +173,12 @@ export abstract class ModelListingSource implements ProviderRemoteSource {
         return readString(raw, "id")
     }
 
+    protected isAvailable(raw: unknown): boolean {
+        return isRecord(raw) && raw.active !== false
+    }
+
     protected isChatModel(raw: unknown): boolean {
-        if (!isRecord(raw)) {
-            return false
-        }
-        if (Object.hasOwn(raw, "active") && raw.active === false) {
-            return false
-        }
+        if (!this.isAvailable(raw)) return false
         const modelId = this.readModelId(raw)?.toLowerCase()
         if (!modelId) {
             return false

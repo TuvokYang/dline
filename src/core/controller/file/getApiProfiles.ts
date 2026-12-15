@@ -731,8 +731,7 @@ export function applyRegistryModelDefaults(profiles: ApiProfile[]): boolean {
         }
 
         if (
-            (profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION ||
-                profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API) &&
+            profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API &&
             !profile.imageModelId &&
             providerModels?.defaultImageModelId
         ) {

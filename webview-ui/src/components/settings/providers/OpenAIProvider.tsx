@@ -1,5 +1,6 @@
 import { openAiModelInfoSaneDefaults } from "@shared/api"
 import { ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
+import type { ImageGenerationProfile } from "@shared/proto/dline/profile"
 import { OpenAiProviderConfig } from "@shared/proto/dline/provider/openai"
 import { openAiEndpointToApiFormat, resolveApiFormat } from "@shared/providers/api-format"
 import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
@@ -23,6 +24,7 @@ import OpenAIServiceTierSelector from "../OpenAIServiceTierSelector"
 import { ProfileField, ProfileNotice, ProfileSection } from "../profile-ui"
 import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
+import { ImageSourceSettings } from "./ImageSourceSettings"
 import { getModelCompatibilityNotice } from "./modelCompatibilityNotice"
 import type { ApiProfile } from "./ProviderProfile"
 import { ProviderWebToolsSettings } from "./ProviderWebToolsSettings"
@@ -33,6 +35,7 @@ interface OpenAIProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
     profile: ApiProfile
+    imageProfiles?: readonly ImageGenerationProfile[]
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -43,7 +46,13 @@ function getOpenAiConfig(profile: ApiProfile): OpenAiProviderConfig {
 }
 
 /** Unified OpenAI API-key provider for official and custom OpenAI-compatible models. */
-export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: onUpdateProfile }: OpenAIProviderProps) => {
+export const OpenAIProvider = ({
+    showModelOptions,
+    isPopup,
+    profile,
+    imageProfiles,
+    onUpdate: onUpdateProfile,
+}: OpenAIProviderProps) => {
     const { t } = useUiTranslation()
     // Every field below rebuilds the whole config from `pc`. Debounced inputs
     // commit on independent timers, so without this the second commit would
@@ -95,14 +104,10 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
     const modelId = resolveProfileModelId(profile, customModelEnabled ? undefined : { defaultModelId })
     const registryModel = customModelEnabled ? undefined : models[modelId]
     const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
-    const declaredModel = matchingModel ?? registryModel ?? { ...openAiModelInfoSaneDefaults, id: modelId }
-    const searchModel = resolveSearchModel(registryModel ?? declaredModel, matchingModel)
-    const baseModel = resolveOpenAIProviderModel(
-        modelId,
-        { ...declaredModel, capabilities: { ...declaredModel.capabilities, tools: searchModel.capabilities?.tools } },
-        models,
-    )
-    const searchUndeclared = (registryModel ?? declaredModel).capabilities?.tools === undefined
+    const declaredModel = registryModel ?? matchingModel
+    const inheritedModel = resolveOpenAIProviderModel(modelId, declaredModel, models)
+    const baseModel = resolveSearchModel(inheritedModel, matchingModel)
+    const searchUndeclared = resolveOpenAIProviderModel(modelId, registryModel, models).capabilities?.tools === undefined
     const modelInfo = buildEffectiveModelInfo(modelId, baseModel, {
         capabilities: pc.capabilities,
         pricing: pc.pricing,
@@ -335,6 +340,16 @@ export const OpenAIProvider = ({ showModelOptions, isPopup, profile, onUpdate: o
 
                     <ModelConfiguration
                         capabilities={pc.capabilities}
+                        capabilityControls={
+                            imageProfiles && (
+                                <ImageSourceSettings
+                                    apiFormat={selectedApiFormat}
+                                    imageProfiles={imageProfiles}
+                                    onUpdate={onUpdate}
+                                    profile={profile}
+                                />
+                            )
+                        }
                         defaults={baseModel}
                         disabledServerTools={pc.disabledServerTools}
                         fields={{

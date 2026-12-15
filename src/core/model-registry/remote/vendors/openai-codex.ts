@@ -4,6 +4,7 @@ import {
     OPENAI_CODEX_PRODUCTION_RUNTIME_CONFIG,
     resolveOpenAiCodexRuntimeConfig,
 } from "@integrations/openai-codex/runtime-config"
+import { isOpenAIImageModelId } from "@shared/image-generation"
 import type { ModelCapabilities, ModelInfo } from "@shared/providers/types"
 import { Logger } from "@shared/services/Logger"
 import { buildExternalBasicHeaders } from "@/services/EnvUtils"
@@ -164,9 +165,13 @@ export class OpenAiCodexModelSource extends ModelListingSource {
         return readString(raw, "slug")
     }
 
+    protected override isAvailable(raw: unknown): boolean {
+        return isRecord(raw) && raw.active !== false && raw.supported_in_api !== false && raw.visibility !== "hide"
+    }
+
     protected override isChatModel(raw: unknown): boolean {
-        if (!isRecord(raw) || raw.supported_in_api === false || raw.visibility === "hide") return false
-        return this.readModelId(raw) !== undefined
+        const modelId = this.readModelId(raw)
+        return this.isAvailable(raw) && modelId !== undefined && !isOpenAIImageModelId(modelId)
     }
 
     protected override readModelName(raw: unknown, modelId: string): string {

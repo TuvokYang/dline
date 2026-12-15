@@ -7,6 +7,7 @@
 import { getDlineHomePath } from "@core/storage/disk"
 import { isOpenAIImageModelId } from "@shared/image-generation"
 import { ApiFormat, apiFormatFromJSON, ServerTool, serverToolFromJSON } from "@shared/proto/dline/models/metadata"
+import { mergeDefined } from "@shared/providers/effective-model-info"
 import { getProviderCatalog, getProviderCatalogKeys, getProviderSeedConfig } from "@shared/providers/model-infos"
 import { migrateModelPricing } from "@shared/providers/pricing-shape"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
@@ -28,18 +29,6 @@ function enrichMissingSeedMetadata(providerId: string, config: ProviderModelsCon
         return config
     }
     return reconcileProviderModels(seedConfig, config, "fill-missing")
-}
-
-function withRequiredServerTool(model: ModelInfo, tool: ServerTool): ModelInfo {
-    const tools = model.capabilities?.tools ?? []
-    if (tools.includes(tool)) return model
-    return {
-        ...model,
-        capabilities: {
-            ...model.capabilities,
-            tools: [...tools, tool],
-        },
-    }
 }
 
 function parseProviderModelsConfig(providerId: string, raw: string): ProviderModelsConfig {
@@ -378,10 +367,11 @@ export class ModelRegistry {
                               {
                                   ...seedModel,
                                   ...(storedModel.apiFormats ? { apiFormats: [...storedModel.apiFormats] } : {}),
-                                  // The stored entry states this model whole,
-                                  // including a declaration that only publishes a
-                                  // support flag.
-                                  capabilities: storedModel.capabilities ?? seedModel.capabilities,
+                                  // Fill absent fields without mixing a published thinking
+                                  // declaration with another source's effort defaults.
+                                  capabilities: storedModel.capabilities
+                                      ? mergeDefined(seedModel.capabilities, storedModel.capabilities)
+                                      : seedModel.capabilities,
                                   pricing: storedModel.pricing ?? seedModel.pricing,
                               },
                           ]
@@ -402,12 +392,9 @@ export class ModelRegistry {
 
     /** Resolve the canonical OpenAI provider config from memory, using the seed catalog only as a field fallback. */
     private getUnifiedOpenAiConfig(): ProviderModelsConfig | undefined {
-        const configured = this.cache.get("openai")
-        if (!configured) {
-            return undefined
-        }
-
         const seed = getProviderSeedConfig("openai")
+        const configured = this.cache.get("openai") ?? seed
+        if (!configured) return undefined
         const storedDefault = configured.defaultModelId
         // Older installations have the previous stock default in their seed file.
         const usesOldDefault = storedDefault === "gpt-5.6-sol" && configured.models[storedDefault]?.userDefined !== true
@@ -421,11 +408,7 @@ export class ModelRegistry {
             provider: "openai",
             providerName: "OpenAI",
             billingMode: configured?.billingMode ?? seed?.billingMode ?? "token",
-            models: Object.fromEntries(
-                Object.entries(models)
-                    .filter(([modelId]) => !isOpenAIImageModelId(modelId))
-                    .map(([modelId, model]) => [modelId, withRequiredServerTool(model, ServerTool.IMAGE_GENERATION)]),
-            ),
+            models: Object.fromEntries(Object.entries(models).filter(([modelId]) => !isOpenAIImageModelId(modelId))),
             defaultModelId:
                 storedDefault && !usesOldDefault && !isOpenAIImageModelId(storedDefault) ? storedDefault : seed?.defaultModelId,
             imageModels: {
@@ -443,7 +426,7 @@ export class ModelRegistry {
         const providers = Array.from(this.cache.entries())
             .filter(([providerId]) => providerId !== "openai")
             .map(([, config]) => config)
-        const openai = this.getUnifiedOpenAiConfig()
+        const openai = this.initialized || this.cache.has("openai") ? this.getUnifiedOpenAiConfig() : undefined
         if (openai) providers.push(openai)
         return providers
     }

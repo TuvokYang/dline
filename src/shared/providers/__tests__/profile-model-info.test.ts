@@ -1,6 +1,6 @@
 import { deepSeekModels } from "@core/api/providers/models/deepseek"
 import { openAiCodexModels } from "@core/api/providers/models/openai-codex"
-import { ApiFormat } from "@shared/proto/dline/models/metadata"
+import { ApiFormat, ServerTool } from "@shared/proto/dline/models/metadata"
 import { ApiProfile } from "@shared/proto/dline/profile"
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
@@ -34,6 +34,29 @@ describe("resolveProfileModelInfo", () => {
         ])
         expect(result.capabilities?.thinking?.defaultEffort).to.equal(undefined)
         expect(result.capabilities?.thinking?.defaultEnabled).to.equal(true)
+    })
+
+    it("inherits Astra tool support from an older model without borrowing limits or an unrelated variant", () => {
+        const profile = ApiProfile.create({ provider: "openai", modelId: "gpt-6.3-astra" })
+        const result = resolveProfileModelInfo(profile, {
+            models: {
+                "gpt-6.3-astra": { id: "gpt-6.3-astra", capabilities: { contextWindow: 800_000 } },
+                "gpt-6.2-astra": {
+                    id: "gpt-6.2-astra",
+                    apiFormats: [ApiFormat.OPENAI_RESPONSES],
+                    capabilities: { maxTokens: 16_384, supportsTools: true, tools: [ServerTool.WEB_SEARCH] },
+                },
+                "gpt-6.2-sol": {
+                    id: "gpt-6.2-sol",
+                    capabilities: { supportsTools: false },
+                },
+            },
+        })
+        expect(result.capabilities?.supportsTools).to.equal(true)
+        expect(result.capabilities?.tools).to.deep.equal([ServerTool.WEB_SEARCH])
+        expect(result.capabilities?.contextWindow).to.equal(800_000)
+        expect(result.capabilities?.maxTokens).to.equal(undefined)
+        expect(result.apiFormats).to.equal(undefined)
     })
 
     it("keeps a matching explicit negative/empty declaration intact", () => {

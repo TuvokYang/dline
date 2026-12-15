@@ -1,7 +1,9 @@
 import { ApiFormat } from "@shared/proto/dline/models/metadata"
 import { type ApiProfile, type ImageGenerationProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
-import { describe, expect, it } from "vitest"
-import { ImageGenerationError } from "../contracts"
+import type OpenAI from "openai"
+import { describe, expect, it, vi } from "vitest"
+import { OpenAIHostedImageGenerationAdapter } from "../adapters/OpenAIHostedImageGenerationAdapter"
+import { ImageGenerationError, type ImageGenerationEvent } from "../contracts"
 import { ImageProfileResolver, OPENAI_HOSTED_IMAGE_ADAPTER_ID } from "../ImageProfileResolver"
 
 const modelCatalog = {
@@ -97,6 +99,51 @@ describe("ImageProfileResolver", () => {
         expect(resolved.profile.baseUrl).toBe("https://current.example.test/v1")
         expect(resolved.profile.apiKey).toBe("current-secret")
         expect(resolved).toMatchObject({ adapterId: OPENAI_HOSTED_IMAGE_ADAPTER_ID, model: { id: "gpt-image-2" } })
+    })
+
+    it("uses a saved, listing-only subscription model in a Responses request without borrowing capabilities", async () => {
+        const imageModelId = "gpt-image-2-2026-12-01"
+        const profile = { ...currentProfile, imageModelId }
+        const resolved = createResolver([profile], [], profile.id).resolve()
+        expect(resolved.adapterId).toBe(OPENAI_HOSTED_IMAGE_ADAPTER_ID)
+        expect(resolved.model).toEqual({ id: imageModelId, capabilities: { supportsGeneration: true } })
+        const create = vi.fn(async (_params: OpenAI.Responses.ResponseCreateParamsStreaming) => ({
+            async *[Symbol.asyncIterator](): AsyncIterator<OpenAI.Responses.ResponseStreamEvent> {
+                yield {
+                    type: "response.output_item.done",
+                    output_index: 0,
+                    sequence_number: 1,
+                    item: { type: "image_generation_call", id: "img_fixture", status: "completed", result: "aW1hZ2U=" },
+                }
+            },
+        }))
+        const adapter = new OpenAIHostedImageGenerationAdapter({
+            profile: resolved.profile,
+            modelId: resolved.model.id,
+            client: { responses: { create } },
+        })
+        const events: ImageGenerationEvent[] = []
+        for await (const event of adapter.generate(
+            {
+                requestId: "listing-only",
+                profileId: profile.id,
+                providerId: profile.provider,
+                modelId: resolved.model.id,
+                operation: "generate",
+                prompt: "Paint a mountain lake",
+                count: 1,
+                references: [],
+            },
+            { signal: new AbortController().signal },
+        ))
+            events.push(event)
+        expect(create.mock.calls[0]?.[0]).toMatchObject({
+            model: profile.modelId,
+            tools: [{ type: "image_generation", model: imageModelId }],
+        })
+        expect(events.at(-1)).toMatchObject({ type: "completed", outputs: [{ id: "img_fixture" }] })
+        const direct = { ...profile, imageSource: ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API }
+        expect(createResolver([direct], [], direct.id).resolveAvailable()).toBeUndefined()
     })
 
     it("uses only the explicitly bound independent Image Profile connection", () => {

@@ -29,6 +29,7 @@ export interface ProviderRemoteContext {
      */
     readonly catalogKey?: string
     readonly signal?: AbortSignal
+    readonly imageModelsOnly?: boolean
     /**
      * Vendor-specific credential fields that do not generalise, such as an
      * OAuth client pair or a tenant scope. Only the owning source reads these,

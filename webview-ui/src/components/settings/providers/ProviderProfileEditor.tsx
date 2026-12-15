@@ -1,8 +1,11 @@
+import type { ImageGenerationProfile } from "@shared/proto/dline/profile"
 import {
     canStoreRegistryModelInfoOverrides,
     getModelInfoOverrideFields,
+    mergeModelInfo,
     pickModelInfoOverride,
 } from "@shared/providers/model-info-overrides"
+import { pickSearchOverride, supportsSearchOverride } from "@shared/providers/model-web-search"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { AIhubmixProvider } from "./AihubmixProvider"
@@ -55,6 +58,7 @@ import { ZAiProvider } from "./ZAiProvider"
 interface ApiProfileEditorProps {
     profile: ApiProfile
     isPopup?: boolean
+    imageProfiles?: readonly ImageGenerationProfile[]
     onUpdateProfile: (updates: Partial<ApiProfile>) => void
 }
 
@@ -63,7 +67,7 @@ interface ApiProfileEditorProps {
  * based on profile.provider, passing profile + onUpdate for profile-driven API.
  * Does NOT know about profile list structure.
  */
-const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, onUpdateProfile }) => {
+const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, imageProfiles, onUpdateProfile }) => {
     const { t } = useUiTranslation()
     const showModelOptions = true
     const { models } = useProviderModels(profile.provider ? resolvePrimaryCatalogKey(profile.provider) : "")
@@ -74,13 +78,13 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, o
             const modelId = normalized.modelId ?? profile.modelId
             const baseModelInfo = modelId ? models[modelId] : undefined
             if (baseModelInfo) {
-                normalized.modelInfo = canStoreRegistryModelInfoOverrides(profile.provider)
-                    ? (pickModelInfoOverride(
-                          normalized.modelInfo,
-                          baseModelInfo,
-                          getModelInfoOverrideFields(profile.provider),
-                      ) as ApiProfile["modelInfo"])
+                const overrides = canStoreRegistryModelInfoOverrides(profile.provider)
+                    ? pickModelInfoOverride(normalized.modelInfo, baseModelInfo, getModelInfoOverrideFields(profile.provider))
                     : undefined
+                const search = supportsSearchOverride(profile.provider)
+                    ? pickSearchOverride(baseModelInfo, normalized.modelInfo)
+                    : undefined
+                normalized.modelInfo = mergeModelInfo(search, overrides)
             }
         }
         onUpdateProfile(normalized)
@@ -92,6 +96,7 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, o
         case "openai-codex":
             return (
                 <OpenAiCodexProvider
+                    imageProfiles={imageProfiles}
                     isPopup={isPopup}
                     onUpdate={onUpdate}
                     profile={profile}
@@ -101,7 +106,15 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, o
         case "gemini":
             return <GeminiProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
         case "openai":
-            return <OpenAIProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+            return (
+                <OpenAIProvider
+                    imageProfiles={imageProfiles}
+                    isPopup={isPopup}
+                    onUpdate={onUpdate}
+                    profile={profile}
+                    showModelOptions={showModelOptions}
+                />
+            )
         case "azure-openai":
             return <AzureOpenAIProvider onUpdate={onUpdate} profile={profile} />
         case "anthropic":

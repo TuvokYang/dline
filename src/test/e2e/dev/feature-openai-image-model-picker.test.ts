@@ -72,10 +72,15 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
 
         await models.getByRole("option", { name: astra, exact: true }).click()
         await expect(search).toHaveValue(astra)
-        await card.getByRole("combobox", { name: "Image source", exact: true }).selectOption({ label: "GPT Subscription" })
+        await card.getByRole("button", { name: "Capability Configuration", exact: true }).click()
+        const imageSource = card.getByRole("combobox", { name: "Image source", exact: true })
+        await expect(card.getByRole("combobox", { name: "Image model", exact: true })).toHaveCount(0)
+        server.setModelList("openai-compatible-chat", [refreshedChat, "gpt-image-2-2026-12-01"])
+        await imageSource.selectOption({ label: "GPT Subscription" })
         const images = card.getByRole("combobox", { name: "Image model", exact: true })
-        await expect(images.getByRole("option", { name: "GPT Image 2", exact: true })).toHaveCount(1)
-        await images.selectOption(imageModel)
+        const remoteImage = "gpt-image-2-2026-12-01"
+        await expect(images.getByRole("option", { name: remoteImage, exact: true })).toBeAttached()
+        await images.selectOption(remoteImage)
         await expect(search).toHaveValue(astra)
         await expect
             .poll(async () => {
@@ -90,7 +95,7 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
             })
             .toEqual({
                 modelId: astra,
-                imageModelId: imageModel,
+                imageModelId: remoteImage,
                 source: "IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION",
                 isCustom: false,
             })

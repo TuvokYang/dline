@@ -24,8 +24,8 @@ function compatibleThinking(thinking: ThinkingConfig | undefined): ThinkingConfi
 /**
  * Fill effective OpenAI metadata before Profile overrides are applied.
  *
- * Only cache and reasoning can inherit across a GPT minor version. Identity,
- * rates, limits, protocols and hosted tools remain the selected model's own.
+ * GPT minor versions inherit missing compatibility capabilities from the same
+ * variant. Identity, rates, limits and protocols remain the selected model's own.
  * Explicit false values and empty effort lists survive; an unselected effort
  * stays absent so enabling compatibility never fabricates a medium preference.
  */

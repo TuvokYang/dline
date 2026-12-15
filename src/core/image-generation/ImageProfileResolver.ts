@@ -1,5 +1,5 @@
 import { resolveProfileReference } from "@core/profiles/profile-binding"
-import { GPT_IMAGE_2_SUBSCRIPTION_MODEL_ID } from "@shared/image-generation"
+import { GPT_IMAGE_2_SUBSCRIPTION_MODEL_ID, isGptSubscriptionImageModelId } from "@shared/image-generation"
 import type { ImageModelInfo } from "@shared/proto/dline/models"
 import { ApiFormat } from "@shared/proto/dline/models/metadata"
 import { ApiProfile, type ImageGenerationProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
@@ -99,7 +99,16 @@ export class ImageProfileResolver {
             if (!apiProfile.modelId) return unavailable("Responses image generation requires a configured conversation model.")
             const imageModelId = apiProfile.imageModelId || this.options.getDefaultImageModelId(imageProvider)
             if (!imageModelId) return unavailable("The current API Profile has no available image model.")
-            const model = findImageModel(imageModelId)
+            // A subscription listing can expose IDs newer than the bundled catalog.
+            // Keep only the minimum capability the image listing establishes; do
+            // not infer editing, reference formats or prices from another model.
+            const model =
+                findImageModel(imageModelId) ??
+                (source === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION &&
+                !isAzure &&
+                isGptSubscriptionImageModelId(imageModelId)
+                    ? { id: imageModelId, capabilities: { supportsGeneration: true } }
+                    : undefined)
             const capabilities = model?.capabilities
             if (!model || (capabilities?.supportsGeneration !== true && capabilities?.supportsEditing !== true)) {
                 return unavailable("The selected image model is unavailable for the current API Profile.")

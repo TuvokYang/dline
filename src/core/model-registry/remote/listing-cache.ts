@@ -25,6 +25,7 @@ export interface ListingCacheIdentity {
     readonly baseUrl?: string
     readonly apiKey?: string
     readonly vendorCredentials?: Readonly<Record<string, string>>
+    readonly imageModelsOnly?: boolean
 }
 
 export interface CachedListing {
@@ -46,6 +47,7 @@ export function listingCacheKey(identity: ListingCacheIdentity): string {
         identity.baseUrl ?? "",
         identity.apiKey ?? "",
         identity.vendorCredentials ?? {},
+        ...(identity.imageModelsOnly ? ["images"] : []),
     ])
     return createHash("sha256").update(material).digest("hex")
 }

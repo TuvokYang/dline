@@ -10,6 +10,14 @@ export function isOpenAIImageModelId(modelId: string): boolean {
     return /^(?:gpt-image-|dall-e-|chatgpt-image-latest$)/i.test(modelId)
 }
 
+/** Real image IDs selectable for a GPT Subscription profile, not legacy aliases. */
+export function isGptSubscriptionImageModelId(modelId: string): boolean {
+    return (
+        /^(?:gpt-image-[\w.-]+|chatgpt-image-latest)$/i.test(modelId) &&
+        modelId.toLowerCase() !== GPT_IMAGE_2_SUBSCRIPTION_MODEL_ID
+    )
+}
+
 export type ImageGenerationPresentationStatus =
     | "awaiting_approval"
     | "queued"
