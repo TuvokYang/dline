@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
-import type { ApiProfile } from "@shared/proto/dline/profile"
+import { ApiProfile, type ProfileCatalogMutation } from "@shared/proto/dline/profile"
+import { isApiProfileUse, normalizeApiProfileUses } from "@shared/providers/api-profile-use"
 import { Logger } from "@shared/services/Logger"
 import chokidar, { type FSWatcher } from "chokidar"
 import { recordPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
@@ -105,6 +106,46 @@ export function mergeProfileCatalog(
     return hasRequestedOrderChange(baseline, requested) ? applyRequestedOrder(merged, requested) : merged
 }
 
+const EDITABLE_FIELDS = new Set(Object.keys(ApiProfile.create()).filter((key) => !["id", "legacyNames", "usedFor"].includes(key)))
+
+/** Apply only the client's declared edit; all other data comes from the locked read. */
+export function applyCatalogMutation(
+    latest: ApiProfile[],
+    requested: readonly ApiProfile[],
+    mutation: ProfileCatalogMutation,
+): ApiProfile[] {
+    if (mutation.reorderProfiles === true) return applyRequestedOrder(latest, requested)
+    if (mutation.deleteProfileId !== undefined) return latest.filter((profile) => profile.id !== mutation.deleteProfileId)
+    if (mutation.createProfileId !== undefined) {
+        const profile = requested.find((entry) => entry.id === mutation.createProfileId)
+        if (!profile || latest.some((entry) => entry.id === profile.id)) throw new Error("Invalid Profile creation")
+        return [...latest, structuredClone(profile)]
+    }
+    const edit = mutation.update
+    if (!edit) throw new Error("Missing Profile Catalog operation")
+    const current = latest.find((entry) => entry.id === edit.profileId)
+    const updated = requested.find((entry) => entry.id === edit.profileId)
+    if (!current || !updated || current.provider !== edit.expectedProvider) {
+        throw new Error("The Profile was removed or its provider changed before the edit was saved")
+    }
+    const patch = Object.fromEntries(
+        edit.fields.map((field) => {
+            if (!EDITABLE_FIELDS.has(field)) throw new Error("Invalid Profile field edit")
+            return [field, updated[field as keyof ApiProfile]]
+        }),
+    )
+    const patchEntry = { ...current, ...patch }
+    if (edit.addUses.length || edit.removeUses.length) {
+        if (![...edit.addUses, ...edit.removeUses].every(isApiProfileUse)) throw new Error("Invalid Profile use")
+        patchEntry.usedFor = normalizeApiProfileUses([
+            ...current.usedFor.filter((use) => !edit.removeUses.includes(use)),
+            ...edit.addUses,
+        ])
+    }
+    if (patchEntry.name !== current.name) patchEntry.legacyNames = mergeLegacyNames(patchEntry.name, current, patchEntry, current)
+    return latest.map((profile) => (profile.id === edit.profileId ? patchEntry : profile))
+}
+
 /** Cross-process transactional repository for the Profile Catalog array. */
 export class ProfileCatalogRepository {
     private readonly fileLock = new FileLock()
@@ -140,6 +181,10 @@ export class ProfileCatalogRepository {
     }
 
     async mutate(baseline: readonly ApiProfile[], requested: readonly ApiProfile[]): Promise<ProfileCatalogCommit> {
+        return this.transact((latest) => mergeProfileCatalog(baseline, requested, latest))
+    }
+
+    async transact(resolve: (latest: ApiProfile[]) => ApiProfile[]): Promise<ProfileCatalogCommit> {
         const requestedAt = performance.now()
         return this.enqueue(async () => {
             const queueMs = Math.round(performance.now() - requestedAt)
@@ -151,7 +196,7 @@ export class ProfileCatalogRepository {
             await this.fileLock.withLock(this.options.filePath, async () => {
                 lockAcquiredAt = performance.now()
                 const latest = await this.options.read()
-                const profiles = mergeProfileCatalog(baseline, requested, latest)
+                const profiles = resolve(latest)
                 await this.options.write(profiles)
                 this.snapshot = cloneProfiles(profiles)
                 this.snapshotHash = profileHash(this.snapshot)
@@ -162,13 +207,12 @@ export class ProfileCatalogRepository {
                 queueMs,
                 lockWaitMs: Math.round(lockAcquiredAt - lockRequestedAt),
                 transactionMs: Math.round(performance.now() - lockAcquiredAt),
-                baseline: baseline.length,
-                requested: requested.length,
+                previous: commit.previous.length,
                 committed: commit.profiles.length,
             })
             if (Logger.isDebugEnabled()) {
                 Logger.debug(
-                    `[ProfilePerf] phase=catalog_mutate queueMs=${queueMs} lockWaitMs=${Math.round(lockAcquiredAt - lockRequestedAt)} transactionMs=${Math.round(performance.now() - lockAcquiredAt)} totalMs=${Math.round(performance.now() - requestedAt)} baseline=${baseline.length} requested=${requested.length} committed=${commit.profiles.length}`,
+                    `[ProfilePerf] phase=catalog_mutate queueMs=${queueMs} lockWaitMs=${Math.round(lockAcquiredAt - lockRequestedAt)} transactionMs=${Math.round(performance.now() - lockAcquiredAt)} totalMs=${Math.round(performance.now() - requestedAt)} previous=${commit.previous.length} committed=${commit.profiles.length}`,
                 )
             }
             return commit

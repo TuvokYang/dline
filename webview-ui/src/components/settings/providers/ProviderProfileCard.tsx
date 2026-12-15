@@ -67,6 +67,7 @@ interface ApiProfileCardProps {
     onToggleExpand: () => void
     onDelete: () => void
     onUpdate: (updates: Partial<ApiProfile>) => void
+    onSetUse: (use: string, checked: boolean) => void
     selected?: boolean
     onToggleSelect?: () => void
     dragHandle?: ReactNode
@@ -84,6 +85,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     imageGenerationEnabled,
     onToggleExpand,
     onUpdate,
+    onSetUse,
     selected,
     onToggleSelect,
     dragHandle,
@@ -103,13 +105,9 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
         profile.antigravity?.executionMode === AntigravityExecutionMode.ANTIGRAVITY_EXECUTION_MODE_DELEGATED_SUBAGENT
     const effectiveUsedFor = isAntigravityDelegatedSubagent ? ["subagents"] : profile.usedFor
 
-    const toggleUse = (mode: "act" | "plan" | "subagents" | "speech"): void => {
+    const changeUse = (use: string, checked: boolean): void => {
         if (isAntigravityDelegatedSubagent) return
-        onUpdate({
-            usedFor: profile.usedFor.includes(mode)
-                ? profile.usedFor.filter((item) => item !== mode)
-                : [...profile.usedFor, mode],
-        })
+        onSetUse(use, checked)
     }
 
     const usageLabel = (mode: "act" | "plan" | "subagents" | "speech"): string => {
@@ -292,7 +290,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                                             checked={checked}
                                             className="w-3 h-3"
                                             disabled={isAntigravityDelegatedSubagent}
-                                            onChange={() => toggleUse(mode)}
+                                            onChange={(event) => changeUse(mode, event.currentTarget.checked)}
                                             type="checkbox"
                                         />
                                         <span>{usageLabel(mode)}</span>

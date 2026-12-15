@@ -169,6 +169,13 @@ Standard advertises enabled capabilities with their loaders. Lite omits the skil
 
 Follow `storage` for owner, scope and authority before adding persistent state; load `changing-persistent-state` for mutation, migration and durability techniques. Keys, repositories and UI/Proto round trips must use their owning contracts rather than direct ExtensionContext persistence or ad-hoc files.
 
+## Configuration editing without snapback
+
+- Drive text inputs, selects, checkboxes and switches from the current draft or pending intent. Keep the last confirmed value separate. A background refresh, normalization response or older save acknowledgement must not reset a newer edit, selection, focus or cursor position.
+- Capture the actual value from the user event. Save the changed field or list member, identified by stable record and field identities; do not infer the edit by comparing a stale full form with a newer server snapshot. Apply the edit to the latest state under the owning repository's transaction. Reordering must not rewrite record values, and editing must not recreate a concurrently deleted record.
+- Resolve pending edits by request generation or revision. On a failed or unconfirmed save, show the failure and preserve the draft for retry, or explicitly reconcile to a fresh confirmed value. A transport timeout alone does not prove the write was rejected; read back before undoing it or retrying a non-idempotent change.
+- Verify the value while a read is delayed, after the save settles, and after reload. When multiple windows can edit the same store, force one older snapshot to arrive after a newer write and prove unrelated edits survive on disk. Cover rapid reversals and rejected writes where the control permits them. A click handler or an optimistic render alone is not persistence evidence.
+
 ## Loading, cancellation, and recovery UI
 
 A UI row that shows running state must also define cancelled, interrupted, failed, restored, and completed projections. Prefer canonical Task phase, persisted interaction/activity state, and causal identities over heuristics based only on whether a message is last.

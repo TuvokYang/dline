@@ -27,6 +27,7 @@ const ApiConfigurationSection = ({ renderSectionHeader }: ApiConfigurationSectio
         setEditMode,
         addProfile,
         updateProfile,
+        setProfileUse,
         reorderProfiles,
         removeProfile,
         toggleExpand,
@@ -66,6 +67,7 @@ const ApiConfigurationSection = ({ renderSectionHeader }: ApiConfigurationSectio
                         onAddProfile={addProfile}
                         onDeleteProfile={removeProfile}
                         onReorderProfiles={reorderProfiles}
+                        onSetProfileUse={setProfileUse}
                         onToggleEditMode={() => setEditMode(!editMode)}
                         onToggleExpand={toggleExpand}
                         onUpdateProfile={updateProfile}

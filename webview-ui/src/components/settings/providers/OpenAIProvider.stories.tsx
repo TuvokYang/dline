@@ -143,6 +143,12 @@ function CardFixture({
                         imageProfiles={[]}
                         isExpanded={expanded}
                         onDelete={() => {}}
+                        onSetUse={(use, checked) => {
+                            setProfile((current) => ({
+                                ...current,
+                                usedFor: checked ? [...current.usedFor, use] : current.usedFor.filter((item) => item !== use),
+                            }))
+                        }}
                         onToggleExpand={() => setExpanded((current) => !current)}
                         onUpdate={onUpdate}
                         profile={profile}
