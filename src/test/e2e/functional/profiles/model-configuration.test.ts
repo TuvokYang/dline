@@ -10,6 +10,7 @@ import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import { ApiFormat, type ModelPricing, type PriceSet } from "@shared/proto/dline/models/metadata"
 import { createStorageContext } from "@shared/storage/storage-context"
 import type { ElectronApplication } from "playwright"
+import { URI } from "vscode-uri"
 import { expectRemovedTiers, removeModelTiers, seedModelTiers } from "./model-tier-scenario"
 
 type StoredPricing = Pick<ModelPricing, "currency" | "strategy">
@@ -77,7 +78,8 @@ async function readSettings(dlineDir: string): Promise<Record<string, unknown>> 
 
 /** Workspace-scoped start-screen defaults live in the storage document bound to the opened folder. */
 async function readWorkspaceSettings(dlineDir: string, workspaceDir: string): Promise<Record<string, unknown>> {
-    const storage = createStorageContext({ clineDir: dlineDir, workspacePath: workspaceDir })
+    // Match the extension's workspaceFolders[0].uri.fsPath before hashing, including Windows drive casing.
+    const storage = createStorageContext({ clineDir: dlineDir, workspacePath: URI.file(workspaceDir).fsPath })
     try {
         return JSON.parse(await readFile(storage.workspaceSettingsFilePath, "utf8")) as Record<string, unknown>
     } catch (error) {
@@ -620,7 +622,8 @@ e2e(
         )
 
         const anthropicCard = await openProfileEditor(sidebar, E2E_PROFILE_NAMES.mockAnthropic)
-        const anthropicWebToolsMode = anthropicCard.getByRole("combobox", { name: "Web Tools mode" })
+        await ensureDisclosureExpanded(anthropicCard, "Capability Configuration")
+        const anthropicWebToolsMode = anthropicCard.getByRole("combobox", { name: "Web Tools mode", exact: true })
         await anthropicWebToolsMode.selectOption({ label: "Off" })
         await expect(anthropicWebToolsMode).toHaveValue("2")
         await waitForProfile(

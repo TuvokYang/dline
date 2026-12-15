@@ -121,10 +121,20 @@ export function workModelPickerInput(card: Locator): Locator {
     return card.locator('vscode-text-field[role="combobox"] input')
 }
 
+export async function openWebToolsMode(card: Locator): Promise<Locator> {
+    const capabilities = { name: "Capability Configuration", exact: true }
+    const disclosure = card.getByRole("button", capabilities)
+    await expect(disclosure).toBeVisible()
+    if ((await disclosure.getAttribute("aria-expanded")) !== "true") await disclosure.click()
+    const region = card.getByRole("region", capabilities)
+    const mode = region.getByRole("combobox", { name: "Web Tools mode", exact: true })
+    await expect(mode).toBeVisible()
+    return mode
+}
+
 export async function setWorkWebToolsMode(card: Locator, label: "Auto" | "Local only" | "Off" | "Hosted only"): Promise<void> {
     const values = { Auto: "0", "Local only": "1", Off: "2", "Hosted only": "3" } as const
-    const mode = card.getByRole("combobox", { name: "Web Tools mode" })
-    await expect(mode).toBeVisible()
+    const mode = await openWebToolsMode(card)
     await mode.selectOption({ label })
     await expect(mode).toHaveValue(values[label])
 }
