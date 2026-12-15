@@ -408,10 +408,10 @@ export class E2ETestHelper {
                 deadline === undefined ? undefined : Math.min(deadline, performance.now() + PALETTE_PREPARATION_MS)
             try {
                 commandOption = await E2ETestHelper.openCommandPaletteOption(page, command, prepareDeadline)
-                // A trial click proves the option is still actionable without executing it.
+                // A late palette match must not consume the trial click's budget. Both phases share the outer deadline.
                 await commandOption.click({
                     trial: true,
-                    timeout: remainingTime(prepareDeadline) ?? COMMAND_OPTION_ACTIONABLE_TIMEOUT_MS,
+                    timeout: Math.min(COMMAND_OPTION_ACTIONABLE_TIMEOUT_MS, remainingTime(deadline) ?? Number.POSITIVE_INFINITY),
                 })
                 break
             } catch (error) {
