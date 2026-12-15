@@ -50,6 +50,33 @@ export function isSilentLevel(levelDb: number): boolean {
     return levelDb < SPEECH_SILENCE_THRESHOLD_DBFS
 }
 
+// Only recover sustained low-gain input that stands out from the recording's own background.
+const QUIET_FLOOR_DBFS = -60
+const BACKGROUND_MARGIN_DB = 10
+const BACKGROUND_QUANTILE = 0.2
+
+/** Shared frame decisions for the live timeline and the PCM sent for transcription. */
+export function voicedFrames(frames: readonly SpeechLevelFrame[]): boolean[] {
+    const normal = frames.map((frame) => !isSilentLevel(frame.levelDb))
+    if (normal.some(Boolean) || frames.length < 3) return normal
+
+    // The lower fifth estimates background without letting one dropout set the gate.
+    const levels = frames.map((frame) => frame.levelDb).sort((a, b) => a - b)
+    const background = levels[Math.floor(levels.length * BACKGROUND_QUANTILE)]
+    const threshold = Math.max(QUIET_FLOOR_DBFS, background + BACKGROUND_MARGIN_DB)
+    const voiced = frames.map(() => false)
+    for (let i = 1; i < frames.length; i++) {
+        const previous = frames[i - 1]
+        const current = frames[i]
+        if (current.offsetMs - previous.offsetMs !== SPEECH_FRAME_DURATION_MS) continue
+        if (previous.levelDb >= threshold && current.levelDb >= threshold) {
+            voiced[i - 1] = true
+            voiced[i] = true
+        }
+    }
+    return voiced
+}
+
 /** Map a frame level to the waveform bar height; silent frames do not draw a bar. */
 export function waveformBarHeightPx(levelDb: number): number {
     if (isSilentLevel(levelDb)) return 0

@@ -1,17 +1,14 @@
+import {
+    SPEECH_SILENCE_HOLD_MS,
+    SPEECH_SILENCE_THRESHOLD_DBFS,
+    type SpeechLevelFrame,
+    voicedFrames,
+} from "@shared/speech/audio-level"
 import { type RefObject, useEffect, useMemo, useReducer, useRef, useState } from "react"
 
-/** One loudness sample at a recording offset. */
-export interface SpeechWaveformFrame {
-    /** Offset from the start of the recording. */
-    readonly offsetMs: number
-    /** Loudness in dBFS; a silent frame sits at or below the gate. */
-    readonly levelDb: number
-}
-
-/** Bars below this loudness are dropped so silence never grows a bar. */
-export const SPEECH_SILENCE_GATE_DB = -45
-/** A quiet run up to this long keeps its bars, so soft word endings survive. */
-export const SPEECH_SILENCE_HANGOVER_MS = 150
+export type SpeechWaveformFrame = SpeechLevelFrame
+export const SPEECH_SILENCE_GATE_DB = SPEECH_SILENCE_THRESHOLD_DBFS
+export const SPEECH_SILENCE_HANGOVER_MS = SPEECH_SILENCE_HOLD_MS
 export const SPEECH_BAR_WIDTH = 2
 export const SPEECH_BAR_GAP = 1
 export const SPEECH_BAR_STRIDE = SPEECH_BAR_WIDTH + SPEECH_BAR_GAP
@@ -71,8 +68,9 @@ export function audibleFrames(frames: readonly SpeechWaveformFrame[]): SpeechWav
     const audible: SpeechWaveformFrame[] = []
     let quietRunStart: number | undefined
     let pending: SpeechWaveformFrame[] = []
-    for (const frame of frames) {
-        if (frame.levelDb > SPEECH_SILENCE_GATE_DB) {
+    const voiced = voicedFrames(frames)
+    for (const [index, frame] of frames.entries()) {
+        if (voiced[index]) {
             if (quietRunStart !== undefined) {
                 const quietRunMs = frame.offsetMs - quietRunStart
                 if (quietRunMs <= SPEECH_SILENCE_HANGOVER_MS) audible.push(...pending)

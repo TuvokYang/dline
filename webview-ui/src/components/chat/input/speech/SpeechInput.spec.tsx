@@ -283,6 +283,32 @@ describe("useSpeechInput state machine", () => {
         expect(result.current.frames).toEqual([])
     })
 
+    it("gives each microphone failure ten seconds, even on an identical retry", async () => {
+        const draft = makeComposer("keep this draft")
+        const failure = new Error("No audio input device is available.")
+        mocks.startSpeechInput.mockRejectedValue(failure)
+        const { result, unmount } = renderHook(() => useSpeechInput(draft.composer), { wrapper })
+        await waitFor(() => expect(result.current.phase).toBe("idle"))
+        vi.useFakeTimers()
+        try {
+            await act(async () => result.current.toggle())
+            expect(result.current.errorMessage).toBe(failure.message)
+            act(() => void vi.advanceTimersByTime(6_000))
+            await act(async () => result.current.toggle())
+            act(() => void vi.advanceTimersByTime(9_999))
+            expect(result.current.errorMessage).toBe(failure.message)
+            act(() => void vi.advanceTimersByTime(1))
+            expect(result.current.errorMessage).toBeUndefined()
+            expect(draft.text()).toBe("keep this draft")
+            mocks.startSpeechInput.mockResolvedValue(recordingSnap())
+            await act(async () => result.current.toggle())
+            expect(result.current.phase).toBe("recording")
+        } finally {
+            unmount()
+            vi.useRealTimers()
+        }
+    })
+
     it("clears the failure notice after the next input edits the draft", async () => {
         const draft = makeComposer("")
         mocks.startSpeechInput.mockRejectedValue(new Error("Speech recording could not start."))

@@ -36,9 +36,18 @@ describe("SpeechWaveform pure timeline", () => {
         expect(bars.every((bar) => bar.level >= 0 && bar.level <= 1)).toBe(true)
     })
 
-    it("drops silence at or below the gate and keeps quiet gaps up to 150 ms", () => {
-        // Gate is exclusive: -45 dBFS is already silent.
-        expect(audibleFrames([frame(0, SPEECH_SILENCE_GATE_DB), frame(100, -60)])).toEqual([])
+    it("shows sustained quiet syllables above background but not steady noise or a single spike", () => {
+        const levels = [-75, -72, -49, -52, -48, -73, -75, -50]
+        const frames = levels.map((level, i) => frame(i * 100, level))
+        expect(audibleFrames(frames).map((item) => item.offsetMs)).toEqual([200, 300, 400])
+        expect(toSpeechBars(frames)).toHaveLength(2)
+        expect(toSpeechBars(frames.map((item) => ({ ...item, levelDb: -49 })))).toEqual([])
+    })
+
+    it("includes the upload gate itself and keeps quiet gaps up to 150 ms", () => {
+        const boundary = frame(0, SPEECH_SILENCE_GATE_DB)
+        expect(audibleFrames([boundary, frame(100, -60)])).toEqual([boundary])
+        expect(audibleFrames([frame(0, -45.01), frame(100, -60)])).toEqual([])
 
         const shortGap = [frame(0, -20), frame(100, -60), frame(200, -30)]
         expect(audibleFrames(shortGap).map((item) => item.offsetMs)).toEqual([0, 100, 200])

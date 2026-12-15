@@ -5,10 +5,10 @@ import {
     SPEECH_FRAME_DURATION_MS,
     SPEECH_SAMPLE_RATE,
     SPEECH_SILENCE_HOLD_MS,
-    SPEECH_SILENCE_THRESHOLD_DBFS,
     SPEECH_TRIM_PADDING_MS,
     SPEECH_WAV_HEADER_BYTES,
     type SpeechLevelFrame,
+    voicedFrames,
 } from "@shared/speech/audio-level"
 import { SpeechError } from "./contracts"
 
@@ -34,13 +34,9 @@ export function measureLevelFrames(pcm: Int16Array, sampleRate = SPEECH_SAMPLE_R
  */
 export function trimSilence(pcm: Int16Array, sampleRate = SPEECH_SAMPLE_RATE): TrimmedSpeechAudio {
     const frameSamples = frameSamplesFor(sampleRate)
-    const frameCount = Math.ceil(pcm.length / frameSamples)
-    const voiced: boolean[] = []
-    for (let index = 0; index < frameCount; index += 1) {
-        const start = index * frameSamples
-        const frame = pcm.subarray(start, Math.min(pcm.length, start + frameSamples))
-        voiced.push(levelDbFromPcm(frame) >= SPEECH_SILENCE_THRESHOLD_DBFS)
-    }
+    const frames = measureLevelFrames(pcm, sampleRate)
+    const voiced = voicedFrames(frames)
+    const frameCount = frames.length
 
     const maxGapFrames = Math.floor(SPEECH_SILENCE_HOLD_MS / SPEECH_FRAME_DURATION_MS)
     const segments: Array<{ startFrame: number; endFrame: number }> = []
@@ -73,7 +69,7 @@ export function trimSilence(pcm: Int16Array, sampleRate = SPEECH_SAMPLE_RATE): T
     if (segments.length === 0) {
         throw new SpeechError({
             code: "empty_audio",
-            message: "No speech was detected in the recording.",
+            message: inputDiagnostic(pcm, frames),
             retryable: false,
         })
     }
@@ -102,6 +98,13 @@ export function trimSilence(pcm: Int16Array, sampleRate = SPEECH_SAMPLE_RATE): T
         pcm: trimmed,
         durationMs: Math.round((trimmed.length / sampleRate) * 1000),
     }
+}
+
+function inputDiagnostic(pcm: Int16Array, frames: readonly SpeechLevelFrame[]): string {
+    if (!pcm.length) return "No audio samples arrived. Wait for recording to start before stopping."
+    if (!pcm.some(Boolean)) return "The default audio input returned silence. Check the selected microphone and mute switch."
+    const loudest = Math.max(...frames.map((frame) => frame.levelDb))
+    return `No clear speech detected (loudest frame: ${loudest.toFixed(1)} dBFS). Check the default microphone and input volume.`
 }
 
 /** Encode mono 16-bit PCM as a canonical RIFF/WAVE file. */

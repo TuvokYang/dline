@@ -144,6 +144,41 @@ describe("SpeechRecorder", () => {
         })
     })
 
+    it("retains low-gain syllables above background with one frame of padding on each side", async () => {
+        const { worker, recorder } = createHarness()
+        const start = recorder.start()
+        worker.emit("message", { type: "started" })
+        await start
+        const frames = [8, 8, 160, 110, 200, 8, 8].map((peak) =>
+            Int16Array.from({ length: 1600 }, (_, i) => Math.round(peak * Math.sin((Math.PI * i) / 32))),
+        )
+        frames.forEach((frame, index) => worker.emit("message", frameMessage(frame, index * 100)))
+        const stop = recorder.stop()
+        worker.emit("message", { type: "stopped" })
+        const audio = await stop
+        expect(audio.durationMs).toBe(500)
+        const samples = new Int16Array(audio.bytes.buffer, audio.bytes.byteOffset + 44)
+        expect(samples).toEqual(Int16Array.from(frames.slice(1, -1).flatMap((frame) => Array.from(frame))))
+    })
+
+    it("distinguishes missing samples, muted input and weak noise without producing a WAV", async () => {
+        const diagnostics = new Set<string>()
+        for (const amplitudes of [[], [0, 0], [100, 100, 100], [0, 150, 0], [0, 10, 10, 0]]) {
+            const { worker, recorder } = createHarness()
+            const start = recorder.start()
+            worker.emit("message", { type: "started" })
+            await start
+            amplitudes.forEach((value, index) => worker.emit("message", frameMessage(voiceFrame(value), index * 100)))
+            const stop = recorder.stop()
+            worker.emit("message", { type: "stopped" })
+            const error = await expectSpeechError(stop, { code: "empty_audio" })
+            diagnostics.add(error.message)
+            expect(recorder.isRecording()).toBe(false)
+        }
+        expect(diagnostics.size).toBeGreaterThanOrEqual(3)
+        expect(await readdir(tempDirectory)).toEqual([])
+    })
+
     it("rejects a second start while a recording is in progress", async () => {
         const harness = createHarness()
         const firstStart = harness.recorder.start()

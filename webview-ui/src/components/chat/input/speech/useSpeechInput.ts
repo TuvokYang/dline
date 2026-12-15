@@ -31,6 +31,7 @@ export interface SpeechInputView {
 }
 
 const MAX_FRAMES = Math.ceil(SPEECH_MAX_DURATION_MS / SPEECH_FRAME_DURATION_MS)
+const FAILURE_NOTICE_MS = 10_000
 
 function toFrame(frame: { offsetMs: number; levelDb: number }): SpeechWaveformFrame {
     return { offsetMs: frame.offsetMs, levelDb: frame.levelDb }
@@ -81,10 +82,18 @@ export function useSpeechInput(composer: ComposerDraft): SpeechInputView {
     }, [])
 
     useEffect(() => {
-        if (!failure || failure.segments === composer.state.segments) return
-        setFailure(undefined)
-        if (statusRef.current === "error") updateStatus("idle")
-    }, [composer.state.segments, failure, updateStatus])
+        if (!failure) return
+        const dismiss = () => {
+            setFailure((current) => (current === failure ? undefined : current))
+            if (statusRef.current === "error") updateStatus("idle")
+        }
+        if (!enabled || failure.segments !== composer.state.segments) {
+            dismiss()
+            return
+        }
+        const timer = window.setTimeout(dismiss, FAILURE_NOTICE_MS)
+        return () => window.clearTimeout(timer)
+    }, [composer.state.segments, enabled, failure, updateStatus])
 
     const clearRecording = useCallback(() => {
         setFrames([])

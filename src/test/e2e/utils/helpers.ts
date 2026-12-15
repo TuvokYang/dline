@@ -815,6 +815,8 @@ export const e2e = test
                 forceDeviceScaleFactor?: number
                 locale?: string
                 extensionPaths?: readonly string[]
+                /** Isolated source copy for tests that replace a bundled native module. */
+                sourceExtensionPath?: string
                 // A host shared by a whole folder outlives one test, so it cannot use the
                 // per-test directories, extension slot or launch isolation below: each of them
                 // is deleted when its test ends. Callers owning a worker-lifetime host pass the
@@ -917,10 +919,11 @@ export const e2e = test
                 const launchExtensionsDir = overrides?.extensionsDir ?? extensionsDir
                 const launchIsolationForHost = overrides?.launchIsolation ?? launchIsolation
                 const electronEnvironment = buildEnvironment(launchIsolationForHost, launchIsolationForHost.userDataDir)
+                if (installVsix && launchOptions.sourceExtensionPath) throw new Error("Source fixture requires a source run")
                 if (installVsix) ensureDlineVsixInstalled(executablePath, launchExtensionsDir, vsixPath)
                 const extensionLaunchArguments = createVSCodeExtensionLaunchArguments(
                     launchExtensionsDir,
-                    installVsix ? undefined : E2ETestHelper.CODEBASE_ROOT_DIR,
+                    installVsix ? undefined : (launchOptions.sourceExtensionPath ?? E2ETestHelper.CODEBASE_ROOT_DIR),
                 )
                 const app = await launchElectronHost({
                     executablePath,
