@@ -2,6 +2,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { closeElectronHost } from "@e2e/utils/host-lifecycle"
 import { readTaskUiMessages, rewriteTaskUiMessages, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import { expect, type Frame, type TestInfo } from "@playwright/test"
 import type { UiMessage } from "@shared/ExtensionMessage"
@@ -16,10 +17,13 @@ interface RecordedRound {
     status: string
 }
 
-async function configureMessageFolding(dlineDir: string): Promise<void> {
+async function configureMessageFolding(
+    dlineDir: string,
+    level: "message_segment" | "user_turn" = "message_segment",
+): Promise<void> {
     const settingsPath = path.join(dlineDir, "data", "settings", "settings.json")
     const settings = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>
-    settings.aggressiveRendering = "message_segment"
+    settings.aggressiveRendering = level
     settings.enableCheckpointsSetting = true
     await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, "utf8")
 }
@@ -172,6 +176,47 @@ async function evidence(sidebar: Frame, testInfo: TestInfo, details: object): Pr
     await sidebar.page().screenshot({ path: screenshotPath })
     await testInfo.attach("message-folding-screen", { path: screenshotPath, contentType: "image/png" })
 }
+
+e2e("turn folding: live checkpoint", async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, workspaceDir }) => {
+    await configureMessageFolding(dlineDir, "user_turn")
+    server.resetOpenAiMock()
+    server.enqueueOpenAiResponses(
+        { type: "tool", id: "first_read", name: "read_file", arguments: { path: "README.md" } },
+        {
+            type: "tool",
+            name: "qna_respond",
+            arguments: { response: "TURN_CHECKPOINTS_DONE" },
+            holdUntilReleased: "next-request",
+            expectedToolResults: [{ callId: "first_read", contentIncludes: "# Test Workspace" }],
+        },
+    )
+    const app = await openVSCode(workspaceDir, { DLINE_EXPERIMENTAL_AGGRESSIVE_RENDERING: "true" })
+    try {
+        const sidebar = await openSidebar(app, helper)
+        await send(sidebar, "Inspect the workspace")
+        const taskId = await onlyTaskId(dlineDocsDir)
+        await expect.poll(() => server.openAiRequestCount).toBe(2)
+        await expect
+            .poll(async () => {
+                const messages = await readTaskUiMessages(dlineDocsDir, taskId)
+                return messages.filter((m) => m.say === "checkpoint_created").length
+            })
+            .toBe(2)
+        const header = sidebar.getByTestId("activity-fold-header")
+        await expect(header).toContainText("2 checkpoints")
+        await expect(sidebar.getByText("Checkpoint", { exact: true })).toHaveCount(0)
+        await header.click()
+        await expect(sidebar.getByTestId("activity-fold-children").getByText("Checkpoint", { exact: true })).toHaveCount(2)
+        await header.click()
+        await expect(sidebar.getByText("Checkpoint", { exact: true })).toHaveCount(0)
+        server.releaseResponseGate("next-request")
+        await expect(sidebar.getByText("TURN_CHECKPOINTS_DONE", { exact: true })).toBeVisible()
+        const calls = server.getMockConsumptions("openai-compatible-chat")
+        expect(calls.map((item) => item.contractError)).toEqual([undefined, undefined])
+    } finally {
+        await closeElectronHost(app)
+    }
+})
 
 e2e("BUG264 B01 - mixed bulk", async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, workspaceDir }, testInfo) => {
     e2e.setTimeout(120_000)
