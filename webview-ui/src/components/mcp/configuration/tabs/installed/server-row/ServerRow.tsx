@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
+import type { useTaskCapabilityToggles } from "@/hooks/useTaskCapabilityToggles"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { McpServiceClient } from "@/services/grpc-client"
@@ -22,6 +23,7 @@ import { getMcpServerDisplayName } from "@/utils/mcp"
 import McpPromptRow from "./McpPromptRow"
 import McpResourceRow from "./McpResourceRow"
 import McpToolRow from "./McpToolRow"
+import { ServerStatus } from "./ServerStatus"
 
 const TIMEOUT_OPTIONS = [
     { value: "30", labelKey: "capabilities.mcp.timeout.30" },
@@ -36,8 +38,13 @@ const ServerRow = ({
     server,
     isExpandable = true,
     hasTrashIcon = true,
+    chatScope,
 }: {
     server: McpServer
+    chatScope?: {
+        hasWorkspace?: boolean
+        task?: Pick<ReturnType<typeof useTaskCapabilityToggles>, "snapshot" | "updateToggle">
+    }
     isExpandable?: boolean
     hasTrashIcon?: boolean
 }) => {
@@ -48,8 +55,19 @@ const ServerRow = ({
     const [isDeleting, setIsDeleting] = useState(false)
     const [isRestarting, setIsRestarting] = useState(false)
     const [isClearingVariables, setIsClearingVariables] = useState(false)
+    const [pendingToggle, setPendingToggle] = useState<boolean>()
+    const [toggleFailed, setToggleFailed] = useState(false)
     const isWorkspaceServer = server.source === "workspace"
     const canConnect = !(server.connectionDisabled ?? server.disabled)
+    // Only the global settings row (or a window with no workspace) owns the connection.
+    const task = chatScope?.task
+    const global = !isWorkspaceServer && !task && (!chatScope || chatScope.hasWorkspace === false)
+    const included = task?.snapshot?.mcpServers[server.name] ?? !server.disabled
+    const checked = global ? canConnect : canConnect && included
+    const showActions = !chatScope || checked
+    const needsAuth =
+        server.oauthRequired &&
+        (server.oauthAuthStatus === "unauthenticated" || server.oauthAuthStatus === "reauthentication-required")
     const serverDisplayName = server.displayName ?? getMcpServerDisplayName(server.name, mcpMarketplaceCatalog)
     // Only servers that reference ${env:...} can have saved variable values to clear.
     const hasEnvironmentReferences = server.config.includes("${env:")
@@ -196,21 +214,23 @@ const ServerRow = ({
             })
     }
 
-    const handleToggleMcpServer = () => {
-        McpServiceClient.toggleMcpServer(
-            ToggleMcpServerRequest.create({
-                serverName: server.name,
-                disabled: canConnect,
-                globalSettings: true,
-            }),
-        )
-            .then((response) => {
-                const mcpServers = convertProtoMcpServersToMcpServers(response.mcpServers)
-                setMcpServers(mcpServers)
-            })
-            .catch((error) => {
-                console.error("Error toggling MCP server", error)
-            })
+    const toggleServer = async (enabled: boolean) => {
+        setPendingToggle(enabled)
+        setToggleFailed(false)
+        try {
+            if (task) {
+                await task.updateToggle("mcpServers", server.name, enabled)
+            } else {
+                const response = await McpServiceClient.toggleMcpServer(
+                    ToggleMcpServerRequest.create({ serverName: server.name, disabled: !enabled, globalSettings: global }),
+                )
+                setMcpServers(convertProtoMcpServersToMcpServers(response.mcpServers))
+            }
+        } catch {
+            setToggleFailed(true)
+        } finally {
+            setPendingToggle(undefined)
+        }
     }
 
     // Helper to extract server URL from config
@@ -233,10 +253,24 @@ const ServerRow = ({
         return remoteServer?.alwaysEnabled === true
     })()
 
+    const locked = !global && !canConnect
+    const required = global && isAlwaysEnabled
+    const unknownScope =
+        chatScope && !task && (chatScope.hasWorkspace === undefined || (!chatScope.hasWorkspace && isWorkspaceServer))
+    const switchHint = required
+        ? t("capabilities.mcp.required")
+        : locked
+          ? t("capabilities.mcp.connectionDisabled")
+          : task
+            ? t("capabilities.mcp.taskUse")
+            : global
+              ? t("capabilities.mcp.connectionUse")
+              : t("capabilities.mcp.workspaceUse")
+
     return (
         <div className="mb-2.5">
             <div
-                className={cn("flex bg-code-block-background p-2 gap-4 items-center", {
+                className={cn("flex bg-code-block-background p-2 gap-2 items-center", {
                     "cursor-pointer": !server.error && isExpandable,
                 })}
                 onClick={handleRowClick}>
@@ -251,7 +285,7 @@ const ServerRow = ({
                 <span className="flex-1 overflow-hidden break-all whitespace-normal flex items-center">{serverDisplayName}</span>
                 {/* Collapsed view controls */}
                 {/* On the row itself, so clearing a wrong saved value does not depend on expanding the server first. */}
-                {hasEnvironmentReferences && (
+                {showActions && hasEnvironmentReferences && (
                     <Button
                         aria-label={t("capabilities.mcp.clearVariables")}
                         disabled={server.status === "connecting" || isRestarting || isClearingVariables}
@@ -265,7 +299,7 @@ const ServerRow = ({
                         <KeyRoundIcon />
                     </Button>
                 )}
-                {!server.error && (
+                {showActions && !server.error && (
                     <Button
                         aria-label={t("capabilities.mcp.restart")}
                         disabled={server.status === "connecting" || isRestarting || !canConnect}
@@ -293,65 +327,58 @@ const ServerRow = ({
                         <Trash2Icon />
                     </Button>
                 )}
-                {!isWorkspaceServer && (
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <div className="flex items-center gap-2">
-                                <Switch
-                                    aria-label={t("capabilities.mcp.enable", { name: serverDisplayName })}
-                                    checked={canConnect}
-                                    disabled={isAlwaysEnabled}
-                                    onClick={(e) => {
-                                        e.stopPropagation()
-                                        handleToggleMcpServer()
-                                    }}
-                                />
-                                {isAlwaysEnabled && <i className="codicon codicon-lock text-description text-sm" />}
-                            </div>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs" hidden={!isAlwaysEnabled} side="top">
-                            {t("capabilities.mcp.required")}
-                        </TooltipContent>
-                    </Tooltip>
-                )}
-                <div
-                    className={cn("h-2 w-2 ml-0.5 rounded-full", {
-                        "bg-success": server.status === "connected",
-                        "bg-warning": server.status === "connecting",
-                        "bg-error": server.status === "disconnected",
-                    })}
+                <Tooltip>
+                    <TooltipTrigger asChild>
+                        <div className="flex items-center gap-2">
+                            <Switch
+                                aria-label={t("capabilities.mcp.enable", { name: serverDisplayName })}
+                                checked={pendingToggle ?? checked}
+                                disabled={locked || required || unknownScope || pendingToggle !== undefined}
+                                onCheckedChange={toggleServer}
+                                onClick={(event) => event.stopPropagation()}
+                            />
+                            {required && <i className="codicon codicon-lock text-description text-sm" />}
+                        </div>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">{switchHint}</TooltipContent>
+                </Tooltip>
+                <ServerStatus
+                    disabled={!canConnect}
+                    needsAuth={Boolean(needsAuth)}
+                    status={isRestarting ? "connecting" : server.status}
                 />
             </div>
+            {toggleFailed && <div role="alert">{t("capabilities.mcp.toggleFailed")}</div>}
 
-            {server.error ? (
+            {showActions && (server.error || needsAuth) ? (
                 <div className="text-sm bg-text-block-background rounded-b-sm">
                     <div className="text-failed-icon mb-2 px-2.5 break-words" role="alert">
                         {t("capabilities.mcp.connectionError")}
-                        <details>
-                            <summary>{t("capabilities.diagnostics")}</summary>
-                            {server.error}
-                        </details>
-                    </div>
-                    {canConnect &&
-                        server.oauthRequired &&
-                        (server.oauthAuthStatus === "unauthenticated" ||
-                            server.oauthAuthStatus === "reauthentication-required") && (
-                            <Button
-                                className="m-2.5 mt-0 max-w-[calc(100%-20px)]"
-                                onClick={(e) => {
-                                    e.stopPropagation()
-                                    void McpServiceClient.authenticateMcpServer(
-                                        StringRequest.create({ value: server.name }),
-                                    ).catch((error) => console.error("Error authorizing MCP server", error))
-                                }}
-                                variant="default">
-                                {t(
-                                    server.oauthAuthStatus === "reauthentication-required"
-                                        ? "capabilities.mcp.reauthorize"
-                                        : "capabilities.mcp.authenticate",
-                                )}
-                            </Button>
+                        {server.error && (
+                            <details>
+                                <summary>{t("capabilities.diagnostics")}</summary>
+                                {server.error}
+                            </details>
                         )}
+                    </div>
+                    {canConnect && needsAuth && (
+                        <Button
+                            className="m-2.5 mt-0 max-w-[calc(100%-20px)]"
+                            disabled={isRestarting || server.status === "connecting"}
+                            onClick={(e) => {
+                                e.stopPropagation()
+                                void McpServiceClient.authenticateMcpServer(StringRequest.create({ value: server.name })).catch(
+                                    (error) => console.error("Error authorizing MCP server", error),
+                                )
+                            }}
+                            variant="default">
+                            {t(
+                                server.oauthAuthStatus === "reauthentication-required"
+                                    ? "capabilities.mcp.reauthorize"
+                                    : "capabilities.mcp.authenticate",
+                            )}
+                        </Button>
+                    )}
                     {/* Authentication state can outlive the server that asked for it, so retrying stays available. */}
                     <Button
                         className="m-2.5 mt-0 max-w-[calc(100%-20px)]"
@@ -367,7 +394,7 @@ const ServerRow = ({
 
                     {hasEnvironmentReferences && clearVariablesButton("m-2.5 mt-0 max-w-[calc(100%-20px)]")}
 
-                    {!isRemoteManagedServer && !isWorkspaceServer && (
+                    {!chatScope && !isRemoteManagedServer && !isWorkspaceServer && (
                         <Button
                             className="m-2.5 mt-0 max-w-[calc(100%-20px)]"
                             disabled={isDeleting}

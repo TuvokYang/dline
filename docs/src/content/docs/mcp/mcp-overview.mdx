@@ -141,15 +141,15 @@ timeout: 120
 
 ## Managing servers
 
-Enabling or disabling a server is saved per task while a task is open, and per workspace otherwise. See [Capability toggle scopes](/customization/capability-scopes/).
+The input toolbar switch controls the current task, or the workspace default for new tasks when no task is open. With neither a workspace nor a task, it controls the global connection. Hover over the dot to check the connection status. An enabled server can also be restarted or authorized from this menu. See [Capability toggle scopes](/customization/capability-scopes/).
 
 On the **Configure** tab, each server can be:
 
-- enabled or disabled with its switch, including workspace servers. The switch applies to the current workspace and is kept in Dline's local workspace state; it does not change `mcp_settings.json` or a descriptor file in the repository;
+- turned on or off with its switch. For global servers this controls the shared connection. For project servers this changes the workspace default without disconnecting the server or editing the repository descriptor;
 - restarted with **Restart Server**, or reconnected with **Retry Connection** after a failed connection;
 - given a timeout from 30 seconds to 1 hour in **Request Timeout** (servers from the global configuration only);
 - configured to auto-approve individual tools with **Auto-approve**, or all tools with **Auto-approve all tools** (for a workspace server, the choice applies only to this workspace and starts unchecked);
-- removed with **Delete Server**.
+- removed with **Delete Server** if it is a user-managed global server.
 
 ## OAuth authentication
 

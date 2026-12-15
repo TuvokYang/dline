@@ -6,6 +6,55 @@ import { expect } from "@playwright/test"
 
 const serverName = "e2e-shared-mcp"
 
+e2e("MCP workspace controls in both views", async ({ helper, openVSCode, workspaceDir }) => {
+    const name = "project-echo"
+    const descriptor = path.join(workspaceDir, ".agents", "mcp", `${name}.json`)
+    await mkdir(path.dirname(descriptor), { recursive: true })
+    const original = JSON.stringify({
+        name,
+        description: "Isolated workspace fixture",
+        type: "stdio",
+        command: process.execPath,
+        args: [path.join(E2ETestHelper.E2E_TESTS_DIR, "fixtures", "workspace-mcp-server.mjs")],
+    })
+    await writeFile(descriptor, original)
+    const app = await openVSCode(workspaceDir)
+    try {
+        const page = await app.firstWindow()
+        await E2ETestHelper.openClineSidebar(page)
+        const sidebar = await helper.getSidebar(page)
+        await E2ETestHelper.dismissWhatsNewModal(sidebar)
+        await helper.signin(sidebar)
+        const show = sidebar.getByRole("button", { name: "Show MCP Servers", exact: true })
+        const settings = sidebar.getByRole("button", { name: "Go to MCP server settings" })
+        const toggle = sidebar.getByRole("switch", { name: `Enable ${name}`, exact: true })
+        await show.click()
+        await expect(toggle).toBeChecked()
+        const status = sidebar.getByRole("img", { name: "Connected", exact: true })
+        await status.hover()
+        await expect(sidebar.getByRole("tooltip")).toHaveText("Connected")
+        const size = await status.evaluate((node) => node.getBoundingClientRect().width)
+        expect(size).toBeGreaterThan(0)
+        expect(size).toBeLessThanOrEqual(8)
+        await expect(sidebar.getByRole("button", { name: "Restart Server", exact: true })).toBeEnabled()
+        await settings.click()
+        await expect(sidebar.getByRole("heading", { name: "MCP Servers" })).toBeVisible()
+        await toggle.click()
+        await expect(toggle).not.toBeChecked()
+        await expect(status).toBeVisible()
+        await sidebar.getByRole("button", { name: "Done", exact: true }).click()
+        await show.click()
+        await expect(toggle).not.toBeChecked()
+        await toggle.click()
+        await expect(toggle).toBeChecked()
+        await settings.click()
+        await expect(toggle).toBeChecked()
+        expect(await readFile(descriptor, "utf8")).toBe(original)
+    } finally {
+        await closeElectronHost(app)
+    }
+})
+
 e2e("MCP workspace inclusion does not stop a shared connection", async ({ dlineDocsDir, helper, openVSCode, workspaceDir }) => {
     const settingsPath = path.join(dlineDocsDir, "settings", "mcp_settings.json")
     await mkdir(path.dirname(settingsPath), { recursive: true })

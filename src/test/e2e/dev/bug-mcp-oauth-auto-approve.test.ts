@@ -296,13 +296,16 @@ e2e(
 
             await e2e.step("restart turns the server into an authorization-required server", async () => {
                 mcp.setMode("require-auth")
-                await openMcpConfigure(sidebar)
+                await sidebar.getByRole("button", { name: "Show MCP Servers", exact: true }).click()
                 const row = sidebar.getByText(SERVER_NAME, { exact: true }).filter({ visible: true })
                 await expect(row).toHaveCount(1, { timeout: 60_000 })
                 await sidebar.getByRole("button", { name: "Restart Server", exact: true }).click()
-                await expect(sidebar.getByRole("button", { name: "Authenticate", exact: true })).toBeVisible({
-                    timeout: 60_000,
-                })
+                const authenticate = sidebar.getByRole("button", { name: "Authenticate", exact: true })
+                await expect(authenticate).toBeVisible({ timeout: 60_000 })
+                await expect(sidebar.getByRole("button", { name: "Retry Connection", exact: true })).toBeEnabled()
+                await sidebar.getByRole("button", { name: "Go to MCP server settings", exact: true }).click()
+                await expect(sidebar.getByRole("heading", { name: "MCP Servers", exact: true })).toBeVisible()
+                await expect(authenticate).toBeVisible()
                 await returnToChat(sidebar)
             })
 
