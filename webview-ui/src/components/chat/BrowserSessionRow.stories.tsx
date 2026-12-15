@@ -1,7 +1,7 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useState } from "react"
-import { userEvent, within } from "storybook/test"
+import { expect, userEvent, within } from "storybook/test"
 import BrowserSessionRow from "./BrowserSessionRow"
 import { BrowserMessageSummary } from "./browser-session/BrowserMessageSummary"
 import { browserSessionAnchor } from "./browser-session/browser-session-model"
@@ -43,7 +43,9 @@ const error = (ts: number, text: string): UiMessage => ({ ts, type: "say", say: 
 const DOCS = "http://localhost:4321/docs/usage/ide/"
 
 /** A launch round followed by browser rounds, each with its restore point, as the task writes them. */
-function browsingRounds(options: { thoughts?: boolean; changedFilesAt?: number; close?: boolean } = {}): UiMessage[] {
+function browsingRounds(
+    options: { thoughts?: boolean; changedFilesAt?: number; checkedOutAt?: number; close?: boolean } = {},
+): UiMessage[] {
     const thought = (ts: number, text: string) => (options.thoughts ? [reasoning(ts, text)] : [])
     const steps: Array<[Record<string, string>, string, string]> = [
         [{ action: "click", coordinate: "860,24" }, `${DOCS}#theme`, "#5b6ee1"],
@@ -64,7 +66,7 @@ function browsingRounds(options: { thoughts?: boolean; changedFilesAt?: number; 
         const ts = 200 + index * 100
         const files = options.changedFilesAt === index ? "files-2" : "files-1"
         messages.push(
-            checkpoint(ts, files),
+            checkpoint(ts, files, options.checkedOutAt === index),
             request(ts + 1),
             ...thought(ts + 2, `Step ${index + 1}: check what the page shows after this action.`),
             action(ts + 3, payload),
@@ -149,12 +151,34 @@ export const WithThinkingSteps: Story = {
     play: showSteps,
 }
 
-/** Files changed during the session: that restore point stays visible while the rounds are folded. */
+/** Only the leading restore point stays outside the round details, even after file changes or checkout. */
 export const FilesChangedMidSession: Story = {
-    args: { transcript: browsingRounds({ changedFilesAt: 2 }) },
+    args: { transcript: browsingRounds({ changedFilesAt: 2, checkedOutAt: 4 }) },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement)
+        const rounds = () => canvas.getByTestId("browser-session-steps-toggle")
+        const header = () => canvas.getByTestId("browser-session-header")
+        const checkpoints = () => canvas.getAllByTestId("checkpoint-trailing-line")
+
+        await expect(rounds()).toHaveAttribute("aria-expanded", "false")
+        await expect(checkpoints()).toHaveLength(1)
+        await userEvent.click(rounds())
+        const steps = within(canvas.getByTestId("browser-session-steps"))
+        await expect(steps.getAllByTestId("checkpoint-trailing-line")).toHaveLength(6)
+        await expect(checkpoints()).toHaveLength(7)
+        await userEvent.click(rounds())
+        await expect(checkpoints()).toHaveLength(1)
+
+        await userEvent.click(header())
+        await expect(header()).toHaveAttribute("aria-expanded", "false")
+        await expect(canvas.queryByTestId("browser-session-steps-toggle")).not.toBeInTheDocument()
+        await expect(checkpoints()).toHaveLength(1)
+        await userEvent.click(header())
+        await expect(rounds()).toHaveAttribute("aria-expanded", "false")
+    },
 }
 
-/** Files changed during the session, card folded: the restore point is still reachable. */
+/** A folded card keeps the leading restore point; reopen the round details to reach the others. */
 export const FilesChangedFolded: Story = {
     args: { transcript: browsingRounds({ changedFilesAt: 2 }), folded: true },
 }

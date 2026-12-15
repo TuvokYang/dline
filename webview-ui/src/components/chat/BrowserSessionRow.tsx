@@ -28,7 +28,6 @@ import {
     projectBrowserSession,
     resolveBrowserSessionPhase,
     summarizeBrowserSession,
-    unfoldableCheckpoints,
 } from "./browser-session/browser-session-model"
 
 interface BrowserSessionRowProps {
@@ -149,7 +148,6 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
     // Round details are a reading aid, like console logs; they need not survive a remount.
     const [stepsVisible, setStepsVisible] = useState(false)
     const head = useMemo(() => headCheckpoint(steps), [steps])
-    const unfoldable = useMemo(() => unfoldableCheckpoints(steps), [steps])
     const notices = useMemo(() => steps.flatMap((step) => step.notices), [steps])
     const summary = useMemo(() => summarizeBrowserSession(steps, t), [steps, t])
     const stepsId = `browser-session-${anchor?.ts ?? "empty"}-steps`
@@ -252,8 +250,8 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
             <span className="text-xs text-ellipsis overflow-hidden whitespace-nowrap">{displayState.url || "http"}</span>
         </div>
     )
-    // Rows a reader must still find while the rounds are folded.
-    const showLooseRows = isFolded || !stepsVisible
+    // Notices stay readable outside the round details; round restore points do not.
+    const showLooseNotices = isFolded || !stepsVisible
 
     const header = (
         <button
@@ -462,16 +460,7 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
                     )}
                 </div>
             )}
-            {showLooseRows && (
-                <>
-                    {unfoldable.map((checkpoint) => (
-                        <div className="mb-2" data-testid="browser-session-unfoldable-checkpoint" key={checkpoint.ts}>
-                            <CheckpointMarker message={checkpoint} />
-                        </div>
-                    ))}
-                    {notices.map(renderNotice)}
-                </>
-            )}
+            {showLooseNotices && notices.map(renderNotice)}
         </BrowserSessionRowContainer>,
     )
 

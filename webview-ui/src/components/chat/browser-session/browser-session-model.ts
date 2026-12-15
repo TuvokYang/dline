@@ -1,7 +1,7 @@
 import { type BrowserAction, browserActions, type UiMessage } from "@shared/ExtensionMessage"
 import { englishUiTranslator, type UiTranslator } from "@/i18n/messages"
 import type { BrowserSessionEnd } from "../chat-view/utils/chatRowKinds"
-import { isRoundStartCheckpoint, restoresSameFiles } from "../chat-view/utils/checkpointRows"
+import { isRoundStartCheckpoint } from "../chat-view/utils/checkpointRows"
 
 export interface BrowserSessionState {
     url?: string
@@ -266,24 +266,6 @@ export function projectBrowserSession(messages: UiMessage[]): BrowserSessionProj
 /** The restore point that heads the session card: the first one the session holds. */
 export function headCheckpoint(steps: readonly BrowserSessionStep[]): UiMessage | undefined {
     return steps.find((step) => step.checkpoint)?.checkpoint
-}
-
-/**
- * Restore points that stay visible while the session is folded.
- *
- * Browser calls change no workspace files, so a later restore point normally
- * brings back what the head one does and folds away. One that brings back
- * different files — the user edited them meanwhile — or that is checked out
- * is a point the user must still be able to find.
- */
-export function unfoldableCheckpoints(steps: readonly BrowserSessionStep[]): UiMessage[] {
-    const head = headCheckpoint(steps)
-    if (!head) return []
-    return steps.flatMap(({ checkpoint }) =>
-        checkpoint && checkpoint !== head && (checkpoint.isCheckpointCheckedOut || !restoresSameFiles(head, checkpoint))
-            ? [checkpoint]
-            : [],
-    )
 }
 
 /**
