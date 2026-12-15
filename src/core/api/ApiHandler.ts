@@ -98,6 +98,8 @@ export interface ApiRequestOptions {
     readonly serverTools?: readonly ServerTool[]
     /** Stable Task identity used to isolate Provider-side prompt cache routing. */
     readonly taskNamespace?: string
+    /** Start of the current stretch of work, stable across tool returns and retries. */
+    readonly workStartedAt?: number
     /** Upper layer that owns retry orchestration; omitted requests use the Provider decorator. */
     readonly retryOwner?: ApiRetryOwner
     /** Optional generation policy for internal requests; ordinary requests omit this field. */

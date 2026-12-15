@@ -5,13 +5,13 @@ import { useModelRefresh } from "./useModelRefresh"
 
 export interface ModelProbeOptions {
     /**
-     * Fetches the model IDs the configured endpoint currently exposes.
+     * Fetches model IDs or declared metadata from the configured endpoint.
      *
      * The hook always calls the newest function it received, so the callback
      * does not need a stable identity; `credentialsKey` decides when previously
      * discovered IDs stop describing the configured endpoint.
      */
-    probe: (force: boolean) => Promise<string[]>
+    probe: (force: boolean) => Promise<readonly (string | ModelInfo)[]>
     /**
      * Identifies the endpoint the probe reads.
      *
@@ -34,21 +34,24 @@ export interface ModelProbeResult {
 }
 
 /**
- * Discovers model IDs from a user-configured endpoint.
- *
- * Endpoints reached this way report identities only. Mark discovered entries
- * `userDefined` without borrowing another model's capabilities or prices;
- * complete catalog metadata comes from `useProviderModels` instead.
+ * Discovers models from a user-configured endpoint. A listing that returns only
+ * IDs stays identity-only; an account listing may provide its own metadata.
  */
 export function useModelProbe({ probe, credentialsKey, enabled, selectedModelId }: ModelProbeOptions): ModelProbeResult {
-    const { modelRefresh, error, value: discoveredIds } = useModelRefresh({ key: credentialsKey, enabled, load: probe, ttlMs: 0 })
+    const { modelRefresh, error, value: discovered } = useModelRefresh({ key: credentialsKey, enabled, load: probe, ttlMs: 0 })
     const models = useMemo<Record<string, ModelInfo>>(() => {
-        const ids = new Set(discoveredIds?.filter(Boolean))
-        if (selectedModelId) {
-            ids.add(selectedModelId)
+        const result: Record<string, ModelInfo> = Object.fromEntries(
+            (discovered ?? [])
+                .filter(Boolean)
+                .map<[string, ModelInfo]>((item) =>
+                    typeof item === "string" ? [item, { id: item, name: item, userDefined: true }] : [item.id, item],
+                ),
+        )
+        if (selectedModelId && !result[selectedModelId]) {
+            result[selectedModelId] = { id: selectedModelId, name: selectedModelId, userDefined: true }
         }
-        return Object.fromEntries(Array.from(ids).map((id) => [id, { id, name: id, userDefined: true }]))
-    }, [discoveredIds, selectedModelId])
+        return result
+    }, [discovered, selectedModelId])
 
     return { models, modelRefresh, error }
 }

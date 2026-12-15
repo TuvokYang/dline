@@ -48,6 +48,15 @@ describe("openai thinking mode", () => {
         expect(none.display).toBe("summary")
     })
 
+    it("round-trips a Codex mode selection without a public API deadline", () => {
+        const facts = { persistentSupported: true, canDisable: false, persistentPreference: "effort" } as const
+        const selected = applyThinkingMode("persistent", { effort: "high" }, undefined, "effort")
+        expect(resolveThinkingMode(selected, facts)).toBe("persistent")
+        expect(resolvePersistentDeadline(selected, facts)).toBeUndefined()
+        expect(resolveThinkingMode(applyThinkingMode("effort", selected, "high", "effort"), facts)).toBe("effort")
+        expect(resolveThinkingMode(selected, { ...facts, persistentSupported: false })).toBe("effort")
+    })
+
     it("sends the deadline only for a model that declares persistent reasoning", () => {
         const reasoning = { persistentDeadline: "24h" }
         expect(resolvePersistentDeadline(reasoning, { persistentSupported: true, canDisable: false })).toBe("24h")

@@ -99,6 +99,7 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
             ...frame,
             messages,
             turnId,
+            ...(draft.workStartedAt === undefined ? {} : { options: { ...frame.options, workStartedAt: draft.workStartedAt } }),
             ...(authority === undefined ? {} : { authority }),
             modelInfo: {
                 modelId: frame.api.getModel().id,

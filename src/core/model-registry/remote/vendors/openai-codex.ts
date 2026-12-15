@@ -5,6 +5,7 @@ import {
     resolveOpenAiCodexRuntimeConfig,
 } from "@integrations/openai-codex/runtime-config"
 import { isOpenAIImageModelId } from "@shared/image-generation"
+import { PERSISTENT_REASONING_EFFORT } from "@shared/providers/openai-thinking-mode"
 import type { ModelCapabilities, ModelInfo } from "@shared/providers/types"
 import { Logger } from "@shared/services/Logger"
 import { buildExternalBasicHeaders } from "@/services/EnvUtils"
@@ -18,21 +19,34 @@ import {
     openAiCodexClientVersionResolver,
 } from "./openai-codex-client-version"
 
-/** Decode the backend's explicit effort presets without consulting model identities. */
+function positiveSeconds(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 0xffff_ffff ? value : undefined
+}
+
+/** Decode the account's presets and optional root-turn budget without guessing from model IDs. */
 function readListedThinking(raw: unknown): ModelCapabilities["thinking"] {
     if (!isRecord(raw) || !Array.isArray(raw.supported_reasoning_levels)) return undefined
-    const effortLevels = raw.supported_reasoning_levels.flatMap((option) => {
+    const presets = raw.supported_reasoning_levels.flatMap((option) => {
         const effort = readString(option, "effort")?.trim()
         return effort ? [effort] : []
     })
-    if (raw.supported_reasoning_levels.length > 0 && effortLevels.length === 0) return undefined
-    const supported = effortLevels.some((effort) => effort !== "none")
+    if (raw.supported_reasoning_levels.length > 0 && presets.length === 0) return undefined
+    const persistentSupported = presets.includes(PERSISTENT_REASONING_EFFORT)
+    const effortLevels = presets.filter((effort) => effort !== PERSISTENT_REASONING_EFFORT)
+    const supported = persistentSupported || effortLevels.some((effort) => effort !== "none")
+    const messages = isRecord(raw.model_messages) ? raw.model_messages : undefined
+    const budget = messages?.persistent_turn_budget
+    const persistentBudgetSeconds = persistentSupported && isRecord(budget) ? positiveSeconds(budget.budget_seconds) : undefined
+    const persistentRefreshSeconds =
+        persistentBudgetSeconds !== undefined && isRecord(budget) ? positiveSeconds(budget.refresh_interval_seconds) : undefined
     const candidate = readString(raw, "default_reasoning_level")?.trim()
     const defaultEffort = candidate && effortLevels.includes(candidate) ? candidate : undefined
     return {
         supported,
         mode: "effort",
         effortLevels,
+        persistentSupported,
+        ...(persistentBudgetSeconds !== undefined ? { persistentBudgetSeconds, persistentRefreshSeconds } : {}),
         ...(supported ? { canDisable: effortLevels.includes("none") } : {}),
         ...(defaultEffort !== undefined ? { defaultEffort, defaultEnabled: defaultEffort !== "none" } : {}),
     }

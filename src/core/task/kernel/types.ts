@@ -130,6 +130,8 @@ export interface PolicyEvaluationState extends CommandFlowState {
 
 export interface FlowState {
     readonly phase: FlowPhase
+    /** Wall-clock start of the current stretch of work, shared by all its provider rounds. */
+    readonly workStartedAt?: number
     readonly error?: string
     /**
      * One ordinary reply the user may send while no dialog owns the composer:

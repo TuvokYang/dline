@@ -1,6 +1,9 @@
 // English system response prompts — key-value pairs only, no code logic.
 
 const prompts: Record<string, string> = {
+    codexPersistentMode:
+        "Keep working toward the user's goal while there is useful progress to make. Verify the result before finishing. Continue to follow the existing permissions and approval rules.",
+    codexPersistentDeadline: "The current reasoning deadline is @DEADLINE@. Finish and report progress by that time.",
     windsurfRulesWorkspaceInstructions:
         "# .windsurfrules\n\nThe following instructions apply to workspace @WORKSPACE_NAME@.\n\n@CONTENT@",
     cursorRulesWorkspaceFileInstructions:

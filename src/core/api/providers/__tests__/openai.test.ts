@@ -2,6 +2,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { ApiHandler, type ProviderAttemptObserver, type ProviderAttemptTerminalStatus } from "@core/api/ApiHandler"
+import * as codexModels from "@core/model-registry/remote/codex-models"
 import { OpenAiCodexProfileAuthRepository } from "@core/storage/secrets/OpenAiCodexProfileAuthRepository"
 import { ApiFormat, type ModelCapabilities, ServerTool } from "@shared/proto/dline/models/metadata"
 import { ApiProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
@@ -1486,6 +1487,73 @@ describe("OpenAiHandler", () => {
 })
 
 describe("OpenAiCodexHandler request configuration", () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it("uses the account's persistent preset and keeps the deadline through a tool continuation", async () => {
+        const id = "gpt-6.3-astra"
+        const start = Date.parse("2026-12-15T01:00:00Z")
+        const handler = new OpenAiCodexHandler({
+            profile: ApiProfile.create({
+                id: "codex-persistent",
+                provider: "openai-codex",
+                modelId: id,
+                openaiCodex: { reasoning: { effort: "persistent" } },
+            }),
+            mode: "act",
+        })
+        vi.spyOn(openAiCodexOAuthManager, "getCredentialContext").mockResolvedValue({
+            accessToken: "test-token",
+            accountId: "test-account",
+            expires: start + 60_000,
+        })
+        vi.spyOn(codexModels, "discoverCodexModels").mockResolvedValue({
+            [id]: {
+                id,
+                capabilities: {
+                    thinking: { supported: true, mode: "effort", persistentSupported: true, persistentBudgetSeconds: 3600 },
+                },
+            },
+        })
+        const create = vi.fn((_body: OpenAI.Responses.ResponseCreateParamsStreaming) => createAsyncIterable())
+        Object.assign(handler, { client: { responses: { create } } })
+        const user: ClineStorageMessage = { role: "user", content: "Verify the result" }
+        const call: ClineStorageMessage = {
+            role: "assistant",
+            content: [{ type: "tool_use", function_id: "call_1", dline_tid: "check-1", name: "check_result", input: {} }],
+        }
+        const result: ClineStorageMessage = {
+            role: "user",
+            content: [{ type: "tool_result", function_id: "call_1", dline_tid: "check-1", content: "OK" }],
+        }
+
+        for (const messages of [[user], [user, call, result]]) {
+            for await (const _chunk of handler.createMessage("system", messages, undefined, { workStartedAt: start })) {
+                // Consume the stream so the handler sends its actual request.
+            }
+        }
+
+        expect(create.mock.calls).to.have.length(2)
+        for (const [body] of create.mock.calls) {
+            expect(body.reasoning).to.deep.equal({ effort: "disabled" })
+            expect(body.store).to.equal(false)
+            expect(body.include).to.deep.equal(["reasoning.encrypted_content"])
+            expect(JSON.stringify(body.input)).to.include("2026-12-15 02:00:00 UTC")
+        }
+        expect(create.mock.calls[1][0].input).to.deep.include({ type: "function_call_output", call_id: "call_1", output: "OK" })
+
+        vi.mocked(codexModels.discoverCodexModels).mockResolvedValue({ [id]: { id } })
+        let rejected: unknown
+        try {
+            for await (const _chunk of handler.createMessage("system", [user], undefined, { workStartedAt: start })) {
+            }
+        } catch (error) {
+            rejected = error
+        }
+        expect(rejected).to.have.property("status", 400)
+        expect(create.mock.calls).to.have.length(2)
+    })
     it("adds service tier to the shared SDK and fallback request body", () => {
         const handler = new OpenAiCodexHandler({
             profile: ApiProfile.create({

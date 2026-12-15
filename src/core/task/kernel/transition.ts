@@ -1215,6 +1215,13 @@ export function transition(state: TaskState, event: TaskEvent, awayTimeoutMs?: n
                     : command,
         ),
     ]
+    if (
+        event.now !== undefined &&
+        commands.some((command) => command.type === "compose.round") &&
+        (next.flow.workStartedAt === undefined || state.flow.phase === "completed" || state.flow.replyAdmission === "user_turn")
+    ) {
+        next = { ...next, flow: { ...next.flow, workStartedAt: event.now } }
+    }
     next = applyCommandOwnership(next, commands)
     return { kind: "accepted", state: next, commands }
 }

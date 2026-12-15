@@ -103,6 +103,47 @@ describe("task kernel", () => {
         ])
     })
 
+    it("keeps the work start while new input is queued and starts fresh after completion", () => {
+        const startedAt = 1000
+        const initial = accepted(
+            transition(createInitialTaskState("task-1"), {
+                type: "user.submit",
+                generation: 0,
+                entryId: "entry-1",
+                payloadRef: "payload-1",
+                now: startedAt,
+            }),
+        )
+        expect(initial.state.flow.workStartedAt).toBe(startedAt)
+
+        const queued = accepted(
+            transition(initial.state, {
+                type: "user.submit",
+                generation: 0,
+                entryId: "entry-2",
+                payloadRef: "payload-2",
+                now: 2000,
+            }),
+        )
+        expect(queued.state.flow.workStartedAt).toBe(startedAt)
+        expect(queued.commands.some((command) => command.type === "compose.round")).toBe(false)
+
+        const completed: TaskState = {
+            ...createInitialTaskState("task-1"),
+            flow: { phase: "completed", workStartedAt: startedAt },
+        }
+        const next = accepted(
+            transition(completed, {
+                type: "user.submit",
+                generation: 0,
+                entryId: "entry-3",
+                payloadRef: "payload-3",
+                now: 3000,
+            }),
+        )
+        expect(next.state.flow.workStartedAt).toBe(3000)
+    })
+
     it("includes the generation in command identity after a rewind can reuse revisions", () => {
         const state: TaskState = {
             ...createInitialTaskState("task-1"),

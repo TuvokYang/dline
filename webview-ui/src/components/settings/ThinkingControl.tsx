@@ -1,6 +1,7 @@
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import {
     applyThinkingMode,
+    type PersistentPreference,
     type ThinkingMode as ReasoningMode,
     resolveThinkingMode,
     selectableThinkingModes,
@@ -112,6 +113,7 @@ interface ThinkingControlProps {
     disableSupported?: boolean
     /** Offer the persistent reasoning mode when the model declares it. */
     persistentSupported?: boolean
+    persistentPreference?: PersistentPreference
     /** Help text shown while persistent reasoning is selected. */
     persistentDescription?: string
     showModeSelector?: boolean
@@ -146,6 +148,7 @@ const ThinkingControl = ({
     defaultEffort,
     disableSupported = true,
     persistentSupported = false,
+    persistentPreference = "deadline",
     persistentDescription,
     showModeSelector = true,
     modeSelectorLabel: customModeSelectorLabel,
@@ -207,7 +210,7 @@ const ThinkingControl = ({
     )
     const persistentModeOffered = offeredThinkingModes.length > 0
     const activeThinkingMode = persistentModeOffered
-        ? resolveThinkingMode(reasoningConfig, { persistentSupported: true, canDisable: disableSupported })
+        ? resolveThinkingMode(reasoningConfig, { persistentSupported: true, canDisable: disableSupported, persistentPreference })
         : undefined
 
     const effort = reasoningConfig?.effort
@@ -316,9 +319,11 @@ const ThinkingControl = ({
     const handleThinkingModeChange = useCallback(
         (value: string) => {
             if (value !== "none" && value !== "effort" && value !== "persistent") return
-            onReasoningConfigUpdate(applyThinkingMode(value, reasoningConfig, selectedEffort || defaultEffort))
+            onReasoningConfigUpdate(
+                applyThinkingMode(value, reasoningConfig, selectedEffort || defaultEffort, persistentPreference),
+            )
         },
-        [defaultEffort, onReasoningConfigUpdate, reasoningConfig, selectedEffort],
+        [defaultEffort, onReasoningConfigUpdate, persistentPreference, reasoningConfig, selectedEffort],
     )
 
     const handleDisplayChange = useCallback(

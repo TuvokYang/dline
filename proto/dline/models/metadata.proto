@@ -35,6 +35,10 @@ message ThinkingConfig {
   // Only explicit true declares a persistent reasoning mode; absence keeps the
   // model on the standard effort control.
   optional bool persistent_supported = 9;
+  // Duration of the provider-declared time budget for one persistent turn.
+  optional uint32 persistent_budget_seconds = 10;
+  // Interval after which the next request may renew that turn's budget.
+  optional uint32 persistent_refresh_seconds = 11;
 }
 
 /** Context window tier for models with selectable context windows. */

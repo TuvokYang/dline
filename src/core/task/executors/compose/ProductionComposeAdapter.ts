@@ -345,6 +345,7 @@ export class ProductionComposeAdapter implements ComposePort {
             inputPayloadRefs,
             journalThrough: this.options.journal.watermark(),
             turnId: input.turnId,
+            ...(state.flow.workStartedAt === undefined ? {} : { workStartedAt: state.flow.workStartedAt }),
         }
         for (const payloadRef of envelope.inputPayloadRefs) {
             decodeTaskPayload(await this.options.payloads.read(payloadRef))
@@ -372,9 +373,10 @@ export class ProductionComposeAdapter implements ComposePort {
         plan: RoundMaterialPlan,
         entries: ReturnType<ProductionComposeAdapter["admittedEntries"]>,
     ): Promise<ComposeRoundResult> {
+        const state = this.options.readState()
         try {
-            await this.appendContinuation(input, this.options.readState())
-            await this.appendGenerationLoopCorrection(input, this.options.readState())
+            await this.appendContinuation(input, state)
+            await this.appendGenerationLoopCorrection(input, state)
             const retainedBatches: RetainedBatchReceipt[] = []
             if (input.respondedQueue) {
                 retainedBatches.push(
@@ -442,6 +444,7 @@ export class ProductionComposeAdapter implements ComposePort {
                     turnId: input.turnId,
                     admittedEntryIds: input.admittedEntryIds,
                     inputPayloadRefs: [...new Set(plan.inputs.map((item) => item.payloadRef))],
+                    ...(state.flow.workStartedAt === undefined ? {} : { workStartedAt: state.flow.workStartedAt }),
                     ...(input.continuation ? { continuation: input.continuation } : {}),
                     ...(input.continuationChannel ? { continuationChannel: input.continuationChannel } : {}),
                     materialPlan: plan,

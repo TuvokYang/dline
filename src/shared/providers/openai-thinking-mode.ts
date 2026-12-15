@@ -3,6 +3,9 @@ import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 
 /** The only deadline the Responses API accepts for persistent reasoning. */
 export const PERSISTENT_REASONING_DEADLINE = "24h"
+export const PERSISTENT_REASONING_EFFORT = "persistent"
+
+export type PersistentPreference = "deadline" | "effort"
 
 /**
  * Thinking controls an OpenAI Profile can select.
@@ -19,6 +22,7 @@ export type ThinkingMode = "none" | "effort" | "persistent"
 export interface ThinkingModeFacts {
     persistentSupported?: boolean
     canDisable?: boolean
+    persistentPreference?: PersistentPreference
 }
 
 /** Read the mode facts from a model declaration; absence keeps the legacy controls. */
@@ -48,7 +52,11 @@ export function selectableThinkingModes(facts: ThinkingModeFacts | undefined): T
 /** Project the stored preference onto one of the offered modes. */
 export function resolveThinkingMode(reasoning: ReasoningConfig | undefined, facts: ThinkingModeFacts | undefined): ThinkingMode {
     const modes = selectableThinkingModes(facts)
-    if (modes.includes("persistent") && reasoning?.persistentDeadline?.trim()) return "persistent"
+    const persistentSelected =
+        facts?.persistentPreference === "effort"
+            ? reasoning?.effort === PERSISTENT_REASONING_EFFORT
+            : Boolean(reasoning?.persistentDeadline?.trim())
+    if (modes.includes("persistent") && persistentSelected) return "persistent"
     if (!modes.includes("none")) return "effort"
     const disabled = reasoning?.enableThinking === false || reasoning?.effort?.trim().toLowerCase() === "none"
     return disabled ? "none" : "effort"
@@ -61,15 +69,20 @@ export function resolveThinkingMode(reasoning: ReasoningConfig | undefined, fact
  * fields that belong to the others. The reasoning display choice is orthogonal
  * and is carried through.
  */
-export function applyThinkingMode(mode: ThinkingMode, current: ReasoningConfig | undefined, effort?: string): ReasoningConfig {
+export function applyThinkingMode(
+    mode: ThinkingMode,
+    current: ReasoningConfig | undefined,
+    effort?: string,
+    persistentPreference: PersistentPreference = "deadline",
+): ReasoningConfig {
     const display = current?.display
     switch (mode) {
         case "persistent":
             return {
                 enableThinking: true,
-                effort: undefined,
+                effort: persistentPreference === "effort" ? PERSISTENT_REASONING_EFFORT : undefined,
                 thinkingBudget: undefined,
-                persistentDeadline: PERSISTENT_REASONING_DEADLINE,
+                persistentDeadline: persistentPreference === "deadline" ? PERSISTENT_REASONING_DEADLINE : undefined,
                 display,
             }
         case "none":

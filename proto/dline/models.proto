@@ -33,6 +33,8 @@ service ModelsService {
   rpc refreshOpenAiModels(OpenAiModelsRequest) returns (StringArray);
   // Lists the model ids a provider currently exposes, without persisting them
   rpc refreshProviderModels(ProviderModelsRequest) returns (StringArray);
+  // Returns model capabilities visible to one authenticated Codex profile.
+  rpc refreshOpenAiCodexModels(OpenAiCodexModelsRequest) returns (ProviderModelGroup);
   // Refreshes and returns Requesty models
   rpc refreshRequestyModels(EmptyRequest) returns (OpenRouterCompatibleModelInfo);
   // Refreshes and returns Hicap models
@@ -219,6 +221,11 @@ message ProviderModelsRequest {
   bool force_refresh = 6;
   // Preview only the image-generation models visible to this OpenAI or Codex profile.
   bool image_models_only = 7;
+}
+
+message OpenAiCodexModelsRequest {
+  string profile_id = 1;
+  bool force_refresh = 2;
 }
 
 // Request for fetching SAP AI Core models

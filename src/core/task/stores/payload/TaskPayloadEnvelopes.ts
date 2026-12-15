@@ -136,6 +136,7 @@ export interface ProviderDraftEnvelope {
      */
     readonly journalThrough?: JournalWatermark
     readonly turnId?: string
+    readonly workStartedAt?: number
     /** Present when the kernel opened this round instead of the user; see TurnContinuationEnvelope. */
     readonly continuation?: TurnContinuationReason
     /** Which channel repeated, when this round corrects a stopped generation. */

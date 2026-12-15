@@ -76,6 +76,7 @@ export const zhCN = {
     "settings.ui.thinkingModeEffort": "推理强度",
     "settings.ui.thinkingModePersistent": "持久推理",
     "settings.ui.persistentHelp": "允许模型对同一请求持续尝试最多 24 小时，会显著增加 Token 消耗。",
+    "settings.ui.codexPersistentHelp": "让 Codex 持续处理同一个任务，可能显著增加订阅额度的消耗。",
     "settings.ui.effort": "强度",
     "settings.ui.budget": "预算",
     "settings.ui.reasoningDisplay": "推理显示",

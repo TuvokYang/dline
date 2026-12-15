@@ -19,9 +19,11 @@ import { expect } from "chai"
 import fsPromises from "fs/promises"
 import * as path from "path"
 import { afterEach, beforeEach, describe, it, vi } from "vitest"
+import { openAiCodexOAuthManager } from "@/integrations/openai-codex/oauth"
 import { ModelRegistry } from "../ModelRegistry"
 import { persistProviderCatalog } from "../provider-catalog-storage"
 import { discoverProviderModels } from "../remote/model-refresh"
+import { OpenAiCodexModelSource } from "../remote/vendors/openai-codex"
 
 /**
  * Wait for a watcher-driven effect the test cannot await directly.
@@ -541,6 +543,7 @@ describe("ModelRegistry", () => {
             const astra = openai?.models.find((model) => model.id === "gpt-6.3-astra")
             expect(astra?.apiFormats).to.deep.equal([ApiFormat.OPENAI_RESPONSES])
             expect(astra?.capabilities?.contextWindow).to.equal(1_050_000)
+            expect(astra?.capabilities?.thinking?.persistentSupported).to.equal(true)
             expect(openai?.defaultModelId).to.equal("gpt-6.2-sol")
         })
 
@@ -581,6 +584,44 @@ describe("ModelRegistry", () => {
             expect(model("gpt-6.5-astra").capabilities?.supportsTools).to.equal(false)
             expect(model("gpt-6.5-astra").capabilities?.tools).to.include(ServerTool.WEB_SEARCH)
             expect(model("private").capabilities?.supportsTools).to.equal(true)
+        })
+
+        it("decodes subscription persistent reasoning only when this model's account listing declares it", async () => {
+            const source = new OpenAiCodexModelSource({ resolve: async () => "0.177.4" })
+            vi.spyOn(openAiCodexOAuthManager, "getCredentialContext").mockResolvedValue({
+                accountId: "account-a",
+                accessToken: "test-token",
+                expires: 1_900_000_000_000,
+            })
+            const budget = { budget_seconds: 7200, refresh_interval_seconds: 3600 }
+            const ordinary = {
+                supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }],
+                default_reasoning_level: "low",
+            }
+            const models = await mockFetchForTesting(
+                async () =>
+                    Response.json({
+                        models: [
+                            {
+                                ...ordinary,
+                                slug: "gpt-6.3-astra",
+                                supported_reasoning_levels: [...ordinary.supported_reasoning_levels, { effort: "persistent" }],
+                                model_messages: { persistent_turn_budget: budget },
+                            },
+                            { ...ordinary, slug: "gpt-6.2-astra", model_messages: { persistent_turn_budget: budget } },
+                        ],
+                    }),
+                () => source.fetchModels({ profileId: "test-codex-profile" }),
+            )
+            expect(models["gpt-6.3-astra"].capabilities?.thinking).to.deep.include({
+                persistentSupported: true,
+                persistentBudgetSeconds: 7200,
+                persistentRefreshSeconds: 3600,
+                effortLevels: ["low", "high"],
+                defaultEffort: "low",
+            })
+            expect(models["gpt-6.2-astra"].capabilities?.thinking).to.deep.include({ persistentSupported: false })
+            expect(models["gpt-6.2-astra"].capabilities?.thinking).not.to.have.property("persistentBudgetSeconds")
         })
 
         it("previews subscription images separately from chat models and never writes them to the provider catalog", async () => {

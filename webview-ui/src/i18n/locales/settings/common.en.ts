@@ -75,6 +75,8 @@ export const en = {
     "settings.ui.thinkingModePersistent": "Persistent",
     "settings.ui.persistentHelp":
         "Lets the model keep reworking one request for up to 24 hours. It uses substantially more tokens.",
+    "settings.ui.codexPersistentHelp":
+        "Lets Codex keep working on one task over time. It can use substantially more of your subscription quota.",
     "settings.ui.effort": "Effort",
     "settings.ui.budget": "Budget",
     "settings.ui.reasoningDisplay": "Reasoning Display",

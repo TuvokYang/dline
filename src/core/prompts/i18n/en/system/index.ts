@@ -77,6 +77,7 @@ export const systemPromptModules = [
         connectedMcpServers: createRuntimeContract("NAMES"),
     }),
     defineLegacyModule("responses", "system", responses, {
+        codexPersistentDeadline: createRuntimeContract("DEADLINE"),
         windsurfRulesWorkspaceInstructions: createRuntimeContract("WORKSPACE_NAME", "CONTENT"),
         cursorRulesWorkspaceFileInstructions: createRuntimeContract("WORKSPACE_NAME", "CONTENT"),
         cursorRulesWorkspaceDirInstructions: createRuntimeContract("WORKSPACE_NAME", "CONTENT"),
