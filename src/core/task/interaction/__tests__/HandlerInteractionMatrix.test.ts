@@ -4,6 +4,7 @@ import path from "node:path"
 import type { ToolUse } from "@core/assistant-message"
 import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it, vi } from "vitest"
+import { taskApiResolver } from "@/test/task-api-resolver"
 import { ExecuteCommandToolHandler } from "../../tools/handlers/ExecuteCommandToolHandler"
 import { FocusChainHandler } from "../../tools/handlers/FocusChainHandler"
 import { PhaseReportHandler } from "../../tools/handlers/PhaseReportHandler"
@@ -142,7 +143,7 @@ describe("handler interaction matrix", () => {
             api: { getModel: vi.fn(() => ({ id: "test-model" })) },
             services: {
                 stateManager: {
-                    getApiConfiguration: vi.fn(() => ({})),
+                    resolveApiConfiguration: taskApiResolver(taskConfig.taskId),
                     getGlobalSettingsKey: vi.fn(() => "act"),
                 },
                 commandPermissionController: { validateCommand: vi.fn(() => ({ allowed: true })) },
@@ -182,7 +183,7 @@ describe("handler interaction matrix", () => {
                 api: { getModel: vi.fn(() => ({ id: "test-model" })) },
                 services: {
                     stateManager: {
-                        getApiConfiguration: vi.fn(() => ({})),
+                        resolveApiConfiguration: taskApiResolver(taskConfig.taskId),
                         getGlobalSettingsKey: vi.fn(() => "act"),
                     },
                     commandPermissionController: { validateCommand: vi.fn(() => ({ allowed: true })) },
@@ -231,7 +232,7 @@ describe("handler interaction matrix", () => {
             api: { getModel: vi.fn(() => ({ id: "test-model" })) },
             services: {
                 stateManager: {
-                    getApiConfiguration: vi.fn(() => ({})),
+                    resolveApiConfiguration: taskApiResolver(taskConfig.taskId),
                     getGlobalSettingsKey: vi.fn((key: string) =>
                         key === "mode" ? "act" : key === "terminalCommandTimeoutSeconds" ? configuredTimeout : undefined,
                     ),
