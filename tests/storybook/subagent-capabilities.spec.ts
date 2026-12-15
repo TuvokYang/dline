@@ -103,6 +103,75 @@ test("MCP tool and resource selections have independent prerequisites", async ({
     await expect(page.getByLabel("Active MCP items", { exact: true })).toHaveText("3")
 })
 
+test("MCP configuration checkboxes track hidden tools and resources without changing other configurations", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.goto(`/iframe.html?id=${STORY}--production-editor&viewMode=story`)
+    await expandEditor(page)
+    await tab(page, "MCP")
+
+    const group = (name: string) => page.getByRole("checkbox", { name: `Select all available items for ${name}`, exact: true })
+    const gateway = group("mcp-gateway")
+    const docs = group("workspace-docs")
+    const wiki = group("wiki")
+    const resource = page.getByRole("checkbox", { name: "Use MCP resource mcp-gateway/docs://guidelines/index", exact: true })
+    const tool = page.getByRole("checkbox", { name: "Use MCP tool mcp-gateway/list_sources", exact: true })
+
+    await expect(gateway).toHaveJSProperty("indeterminate", true)
+    await expect(docs).toBeChecked()
+    await expect(wiki).not.toBeChecked()
+    await expect(wiki).toHaveJSProperty("indeterminate", false)
+    await expect(group("archived-docs")).toBeDisabled()
+    await expect(tool).not.toBeVisible()
+
+    const search = page.getByRole("searchbox", { name: "Search MCP", exact: true })
+    await search.fill("list_sources")
+    await expect(docs).not.toBeVisible()
+    await gateway.press("Space")
+    await expect(gateway).toBeChecked()
+    await expect(gateway).toHaveAccessibleDescription(/4\/4/)
+    await expect(saveStatus(page)).toHaveText("Subagent configuration saved.")
+    const [batch] = await readPatches(page)
+    expect(await readPatches(page)).toHaveLength(1)
+    expect(batch.mcp).toEqual([
+        { server: "workspace-docs", tools: ["query"], resources: ["workspace://guide"] },
+        { server: "mcp-gateway", tools: ["search_docs", "fetch_page", "list_sources"], resources: ["docs://guidelines/index"] },
+    ])
+    expect(batch.replaceMcp).toBe(true)
+
+    await page.getByRole("button", { name: "Expand mcp-gateway", exact: true }).click()
+    await expect(tool).toBeChecked()
+    await expect(resource).toBeChecked()
+    await resource.uncheck()
+    await expect(gateway).toHaveJSProperty("indeterminate", true)
+    await expect(gateway).toHaveAccessibleDescription(/3\/4/)
+
+    await page.getByRole("button", { name: "Collapse mcp-gateway", exact: true }).click()
+    await expect(resource).not.toBeVisible()
+    await tab(page, "Tools")
+    await expect(gateway).not.toBeVisible()
+    await tab(page, "MCP")
+    await configureButton(page).click()
+    await expect(gateway).not.toBeVisible()
+    await expandEditor(page)
+    await expect(gateway).toHaveAccessibleDescription(/3\/4/)
+    await page.getByRole("button", { name: "Expand mcp-gateway", exact: true }).click()
+    await expect(tool).toBeChecked()
+    await expect(resource).not.toBeChecked()
+
+    await gateway.click()
+    await expect(resource).toBeChecked()
+    await gateway.click()
+    await expect(gateway).toHaveAccessibleDescription(/0\/4/)
+    await expect(gateway).toHaveJSProperty("indeterminate", false)
+    await expect(tool).not.toBeChecked()
+    await expect(resource).not.toBeChecked()
+    await expect(docs).toBeChecked()
+    await expect(wiki).not.toBeChecked()
+    await expect
+        .poll(async () => (await readStoredAgent(page))?.mcp)
+        .toEqual([{ server: "workspace-docs", tools: ["query"], resources: ["workspace://guide"] }])
+})
+
 test("empty catalogs expose no selectable resources and tabs support keyboard navigation", async ({ page }) => {
     await openStory(page, "empty-catalog")
     await expect(page.getByTestId("capability-catalog").getByRole("checkbox")).toHaveCount(0)
@@ -136,7 +205,7 @@ for (const theme of ["vs_dark", "vs_light"]) {
 // ---------------------------------------------------------------------------
 // Production editor
 //
-// The ProductionEditor story mounts the shipped SubagentRow against the
+// The PrerequisitesEditor story mounts the shipped SubagentRow against the
 // in-memory fixture (storybook/SubagentRowStoryFixture.tsx). Every case starts
 // with its own navigation so no fixture RPC state can leak between cases, and
 // every expectation is derived from the fixture's documented input state and
@@ -187,7 +256,7 @@ interface FixtureSnapshot {
 }
 
 const FIXTURE_KEY = "__SUBAGENT_ROW_FIXTURE__"
-const PRODUCTION_STORY = `${STORY}--production-editor`
+const PRODUCTION_STORY = `${STORY}--prerequisites-editor`
 const AGENT_NAME = "reviewer"
 const AGENT_PATH = "/workspace/.agents/subagents/reviewer.yml"
 // The fixture's stored reviewer, restated here so each expected patch is built
@@ -272,6 +341,30 @@ async function expectPatches(page: Page, expected: PatchView[]) {
     expect(await readPatches(page)).toEqual(expected)
 }
 
+test("production editor: built-in tool purposes follow the UI language without changing selections", async ({ page }) => {
+    await openProduction(page)
+    await expandEditor(page)
+    await page.getByRole("searchbox", { name: "Search Tools", exact: true }).fill("read_file")
+    const englishTool = page.getByRole("checkbox", { name: "Use read_file", exact: true })
+    await expect(englishTool).toHaveAccessibleDescription("Read files and directories")
+    await expect(englishTool).toBeChecked()
+
+    await page.getByRole("button", { name: "切换为中文", exact: true }).click()
+    const search = page.getByRole("searchbox", { name: "搜索工具", exact: true })
+    const chineseTool = page.getByRole("checkbox", { name: "使用 read_file", exact: true })
+    await expect(search).toHaveValue("read_file")
+    await expect(chineseTool).toHaveAccessibleDescription("读取文件内容")
+    await expect(chineseTool).toBeChecked()
+    await search.fill("读取文件内容")
+    await expect(chineseTool).toBeVisible()
+    await search.fill("read_file")
+
+    await page.getByRole("button", { name: "Switch to English", exact: true }).click()
+    await expect(englishTool).toHaveAccessibleDescription("Read files and directories")
+    await expect(englishTool).toBeChecked()
+    await expectPatches(page, [])
+})
+
 test("production editor: rules need no loader while the required remote policy stays locked", async ({ page }) => {
     await openProduction(page)
     await expandEditor(page)
@@ -287,9 +380,9 @@ test("production editor: rules need no loader while the required remote policy s
     await expect(required.getByRole("checkbox", { name: "Use rule remote/policy.md", exact: true })).toBeChecked()
     await expect(required.getByRole("checkbox", { name: "Use rule remote/policy.md", exact: true })).toBeDisabled()
     await expect(policy).toBeDisabled()
-    // Rules are injected directly into the system prompt, so no loader is needed.
+    // The checked workspace rule and required policy are both active without a loader.
     await expect(page.getByRole("note")).toHaveCount(0)
-    await expect(page.getByLabel("Active rules", { exact: true })).toHaveText("1")
+    await expect(page.getByLabel("Active rules", { exact: true })).toHaveText("2")
     await expectPatches(page, [])
 
     // Toggling is possible without enabling any loader tool.
@@ -297,8 +390,8 @@ test("production editor: rules need no loader while the required remote policy s
     const clearedRules = AGENT_RULES.filter((rule) => rule.path !== REVIEW_RULE.path)
     await expectPatches(page, [patchWith({ rules: clearedRules, replaceRules: true })])
     await expect(saveStatus(page)).toHaveText("Subagent configuration saved.")
-    await expect(page.getByLabel("Active rules", { exact: true })).toHaveText("0")
-    // The required remote policy is never persisted as an ordinary selection.
+    await expect(page.getByLabel("Active rules", { exact: true })).toHaveText("1")
+    // The required remote policy remains active without being persisted as an ordinary selection.
     const stored = await readStoredAgent(page)
     expect(stored?.rules).toEqual([])
     expect(stored?.rules).not.toContainEqual(REQUIRED_RULE)
@@ -359,7 +452,9 @@ test("production editor: MCP tools and resources have independent prerequisites"
     await openProduction(page)
     await expandEditor(page)
     await tab(page, "MCP")
+    await page.getByRole("button", { name: `Expand Docs (${MCP_SERVER})`, exact: true }).click()
 
+    const group = page.getByRole("checkbox", { name: `Select all available items for Docs (${MCP_SERVER})`, exact: true })
     const tool = page.getByRole("checkbox", { name: `Use MCP tool ${MCP_SERVER}/${MCP_TOOL}`, exact: true })
     const resource = page.getByRole("checkbox", { name: `Use MCP resource ${MCP_SERVER}/${MCP_RESOURCE}`, exact: true })
     // load_mcp + use_mcp_tool exist, access_mcp_resource does not.
@@ -368,7 +463,9 @@ test("production editor: MCP tools and resources have independent prerequisites"
     await expect(resource).toBeDisabled()
     await expect(resource).not.toBeChecked()
 
-    await tool.check()
+    await group.check()
+    await expect(tool).toBeChecked()
+    await expect(resource).not.toBeChecked()
     const withTool: McpRef[] = [{ server: MCP_SERVER, tools: [MCP_TOOL], resources: [] }]
     await expectPatches(page, [patchWith({ mcp: withTool, replaceMcp: true })])
 
@@ -387,13 +484,15 @@ test("production editor: MCP tools and resources have independent prerequisites"
     ])
 
     await tab(page, "MCP")
+    await page.getByRole("button", { name: `Expand Docs (${MCP_SERVER})`, exact: true }).click()
     await expect(tool).toBeDisabled()
     // Selection is retained even while its prerequisites are gone.
     await expect(tool).toBeChecked()
     await expect(resource).toBeEnabled()
     await expect(page.getByLabel("Active MCP items", { exact: true })).toHaveText("0")
 
-    await resource.check()
+    await group.check()
+    await expect(resource).toBeChecked()
     const exact: McpRef[] = [{ server: MCP_SERVER, tools: [MCP_TOOL], resources: [MCP_RESOURCE] }]
     await expectPatches(page, [
         patchWith({ mcp: withTool, replaceMcp: true }),
@@ -453,9 +552,9 @@ test("production editor: a failed save rolls back and later fields still save", 
     await review.click()
     await expect(status).toHaveText("Some changes were not saved.")
     await expect(page.getByRole("alert")).toContainText("Could not save rules: Simulated save failure (story control)")
-    // The rejected edit is rolled back to the acknowledged value and never stored.
+    // Rolling back the workspace rule restores it alongside the required policy.
     await expect(review).toBeChecked()
-    await expect(page.getByLabel("Active rules", { exact: true })).toHaveText("1")
+    await expect(page.getByLabel("Active rules", { exact: true })).toHaveText("2")
     await expectPatches(page, [])
     expect((await readStoredAgent(page))?.rules).toEqual(AGENT_RULES)
 
@@ -484,8 +583,8 @@ test("production editor: cleared selections stay empty after reopening the edito
     await tab(page, "Rules")
     // The remounted editor reads the stored agent: the clear is not undone.
     await expect(review).not.toBeChecked()
-    await expect(page.getByLabel("Active rules", { exact: true })).toHaveText("0")
-    // The required remote policy is unaffected by the clear and stays checked.
+    await expect(page.getByLabel("Active rules", { exact: true })).toHaveText("1")
+    // The required remote policy is unaffected by the clear and remains active.
     await expect(page.getByRole("checkbox", { name: "Use rule remote/policy.md", exact: true })).toBeChecked()
     // Reopening is a read, never another write.
     await expectPatches(page, [patchWith({ rules: [], replaceRules: true })])
@@ -500,7 +599,12 @@ for (const theme of ["vs_dark", "vs_light"]) {
         await openProduction(page, theme)
         await expandEditor(page)
         await tab(page, "MCP")
-        await expect(page.getByRole("checkbox", { name: `Use MCP tool ${MCP_SERVER}/${MCP_TOOL}`, exact: true })).toBeEnabled()
+        const group = page.getByRole("checkbox", { name: `Select all available items for Docs (${MCP_SERVER})`, exact: true })
+        await expect(group).toHaveCSS("accent-color", "rgb(0, 90, 158)")
+        await page.getByRole("button", { name: `Expand Docs (${MCP_SERVER})`, exact: true }).click()
+        const tool = page.getByRole("checkbox", { name: `Use MCP tool ${MCP_SERVER}/${MCP_TOOL}`, exact: true })
+        await expect(tool).toBeEnabled()
+        await expect(tool).toHaveCSS("accent-color", "rgb(0, 90, 158)")
         const fixture = page.getByTestId("subagent-row-fixture")
         const section = page.getByRole("region", { name: `${AGENT_NAME} configuration`, exact: true })
         await expect.poll(() => fixture.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)

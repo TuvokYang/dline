@@ -17,6 +17,7 @@ import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient } from "@/services/grpc-client"
 import { CapabilityRichText } from "./CapabilityRichText"
+import { type McpChoiceGroup, SubagentMcpList } from "./SubagentMcpList"
 import useSubagentConfig, { type SubagentConfig } from "./useSubagentConfig"
 
 interface SubagentRowProps {
@@ -44,6 +45,11 @@ interface Choice {
     unavailableReason?: string
     selected: boolean
     requires: string[]
+}
+
+interface McpChoice extends Choice {
+    server: string
+    kind: "tools" | "resources"
 }
 
 const TABS: Tab[] = ["tools", "rules", "skills", "workflows", "mcp"]
@@ -132,8 +138,8 @@ function resourceChoices(
     return [...choices.values()]
 }
 
-function mcpChoices(catalog: SubagentCapabilitiesResponse["mcp"], config: SubagentConfig, t: UiTranslator): Choice[] {
-    const choices = new Map<string, Choice>()
+function mcpChoices(catalog: SubagentCapabilitiesResponse["mcp"], config: SubagentConfig, t: UiTranslator): McpChoice[] {
+    const choices = new Map<string, McpChoice>()
     for (const server of catalog) {
         const selected = config.mcp.filter((item) => item.server === server.name)
         const source = mcpSource(server.name, server.displayName)
@@ -224,7 +230,7 @@ function SelectionRow({
                     aria-invalid={invalid || undefined}
                     aria-label={choiceLabel(tab, item, t)}
                     checked={item.required || item.selected}
-                    className="mt-0.5 shrink-0 accent-[var(--vscode-button-background)]"
+                    className={`mt-0.5 shrink-0 ${tab === "mcp" ? "" : "accent-[var(--vscode-button-background)]"}`}
                     disabled={locked}
                     onChange={(event) => onChange(event.target.checked)}
                     type="checkbox"
@@ -390,7 +396,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
             key: tool.name,
             name: tool.name,
             value: tool.name,
-            description: tool.description,
+            description: t("capabilities.subagent.toolPurpose", tool),
             source: group.name,
             required: tool.required,
             available: true,
@@ -413,12 +419,13 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
             requires: [],
         })
     }
+    const mcp = mcpChoices(capabilities.mcp, config, t)
     const inventory: Record<Tab, Choice[]> = {
         tools,
         rules: resourceChoices("rules", capabilities.rules, config, t),
         skills: resourceChoices("skills", capabilities.skills, config, t),
         workflows: resourceChoices("workflows", capabilities.workflows, config, t),
-        mcp: mcpChoices(capabilities.mcp, config, t),
+        mcp,
     }
     const missingTools = (item: Choice) => item.requires.filter((tool) => !effectiveTools.has(tool))
     const counts = (kind: Tab) => ({
@@ -431,6 +438,24 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
     const setTool = (name: string, checked: boolean) => {
         if (requiredTools.has(name)) return
         edit("tools", (current) => changeMembership(current, name, checked).filter((tool) => !requiredTools.has(tool)))
+    }
+    const setMcpChoices = (server: string, items: readonly Pick<McpChoice, "kind" | "value">[], checked: boolean) => {
+        edit("mcp", (current) => {
+            const existing = current.filter((entry) => entry.server === server)
+            const members = {
+                tools: new Set(existing.flatMap((entry) => entry.tools)),
+                resources: new Set(existing.flatMap((entry) => entry.resources)),
+            }
+            for (const { kind, value } of items) {
+                if (checked) members[kind].add(value)
+                else members[kind].delete(value)
+            }
+            const next = current.filter((entry) => entry.server !== server)
+            if (members.tools.size || members.resources.size) {
+                next.push({ server, tools: [...members.tools], resources: [...members.resources] })
+            }
+            return next
+        })
     }
     const setChoice = (item: Choice, checked: boolean) => {
         if (item.required) return
@@ -447,21 +472,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
             )
             edit(tab, (current) => changeMembership(current, item.value, checked).filter((name) => !required.has(name)))
         } else if (item.server && item.kind) {
-            const server = item.server
-            const kind = item.kind
-            edit("mcp", (current) => {
-                // Preserve every unrelated server, exact tool name, and exact URI.
-                const existing = current.filter((selection) => selection.server === server)
-                const selection = {
-                    server,
-                    tools: [...new Set(existing.flatMap((entry) => entry.tools))],
-                    resources: [...new Set(existing.flatMap((entry) => entry.resources))],
-                }
-                selection[kind] = changeMembership(selection[kind], item.value, checked)
-                const next = current.filter((entry) => entry.server !== server)
-                if (selection.tools.length || selection.resources.length) next.push(selection)
-                return next
-            })
+            setMcpChoices(item.server, [{ kind: item.kind, value: item.value }], checked)
         }
     }
     const handleToggle = async () => {
@@ -512,6 +523,42 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
     const catalogError = tab === "tools" ? errors.tools : errors.capabilities
     // Rules do not depend on either loaders or the tool directory being readable.
     const readOnly = catalogLoading || !!catalogError || (tab !== "rules" && (loading.tools || !!errors.tools))
+    const renderChoice = (item: Choice) => (
+        <SelectionRow
+            disabled={readOnly}
+            item={item}
+            key={item.key}
+            missing={missingTools(item)}
+            onChange={(checked) => setChoice(item, checked)}
+            tab={tab}
+        />
+    )
+    const mcpGroups: McpChoiceGroup[] = []
+    if (tab === "mcp") {
+        const servers = new Map<string, McpChoice[]>()
+        for (const item of mcp) {
+            const items = servers.get(item.server)
+            if (items) items.push(item)
+            else servers.set(item.server, [item])
+        }
+        for (const [server, items] of servers) {
+            if (!items.some(matches)) continue
+            const eligible = items.filter((item) => item.available && missingTools(item).length === 0)
+            const scope = eligible.length ? eligible : items
+            const checked = scope.filter((item) => item.selected).length
+            mcpGroups.push({
+                server,
+                label: items[0].source,
+                available: items.some((item) => item.available),
+                count: items.filter((item) => item.selected).length,
+                total: items.length,
+                state: checked === 0 ? "none" : checked === scope.length ? "all" : "partial",
+                disabled: readOnly || eligible.length === 0,
+                select: (next) => setMcpChoices(server, eligible, next),
+                details: items.map(renderChoice),
+            })
+        }
+    }
 
     return (
         <div className="mb-2.5">
@@ -742,6 +789,8 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                                             : t("capabilities.subagent.directoryHelp")}
                                     </span>
                                 </div>
+                            ) : tab === "mcp" ? (
+                                <SubagentMcpList groups={mcpGroups} />
                             ) : (
                                 <>
                                     {required.length > 0 && (
@@ -772,18 +821,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                                                 className={
                                                     tab === "tools" ? "grid grid-cols-1 min-[480px]:grid-cols-2" : undefined
                                                 }>
-                                                {ordinary
-                                                    .filter((item) => item.source === source)
-                                                    .map((item) => (
-                                                        <SelectionRow
-                                                            disabled={readOnly}
-                                                            item={item}
-                                                            key={item.key}
-                                                            missing={missingTools(item)}
-                                                            onChange={(checked) => setChoice(item, checked)}
-                                                            tab={tab}
-                                                        />
-                                                    ))}
+                                                {ordinary.filter((item) => item.source === source).map(renderChoice)}
                                             </div>
                                         </div>
                                     ))}

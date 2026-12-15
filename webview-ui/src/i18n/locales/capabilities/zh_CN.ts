@@ -1,5 +1,35 @@
+import { DlineDefaultTool as Tool } from "@shared/tools"
 import type { UiResource } from "../../resource"
 import type { en } from "./en"
+
+// Built-in purposes from the subagent tool directory, keyed by tool ID rather than English prose.
+const toolPurposes = new Map<string, string>([
+    [Tool.FILE_READ, "读取文件内容"],
+    [Tool.SEARCH, "使用正则表达式搜索文件"],
+    [Tool.LIST_FILES, "列出目录内容"],
+    [Tool.LIST_CODE_DEF, "列出代码定义"],
+    [Tool.BROWSER, "自动执行浏览器操作"],
+    [Tool.WEB_FETCH, "获取网页内容"],
+    [Tool.WEB_SEARCH, "搜索网页"],
+    [Tool.LOAD_SKILL, "加载技能指令"],
+    [Tool.LOAD_WORKFLOW, "加载工作流指令"],
+    [Tool.LOAD_MCP, "加载 MCP 工具的元数据"],
+    [Tool.MCP_USE, "调用 MCP 工具"],
+    [Tool.MCP_ACCESS, "访问 MCP 资源"],
+    [Tool.MCP_DOCS, "加载 MCP 配置文档"],
+    [Tool.GENERATE_EXPLANATION, "生成代码改动说明"],
+    [Tool.FIND_REFERENCES, "查找符号引用"],
+    [Tool.GENERATE_IMAGE, "生成或编辑任务中的图像文件"],
+    [Tool.FILE_NEW, "写入新文件"],
+    [Tool.FILE_EDIT, "编辑现有文件"],
+    [Tool.BASH, "执行命令行指令"],
+    [Tool.ATTEMPT, "完成任务"],
+    [Tool.APPLY_PATCH, "应用统一差异格式的补丁"],
+    [Tool.SPAWN_TASK, "启动新任务"],
+    [Tool.CHANGE_TODO_LIST, "修改待办事项列表"],
+    [Tool.RENAME, "重命名符号"],
+    [Tool.REPLACE_TEXT, "在多个文件中替换文本"],
+])
 
 export const zhCN = {
     "capabilities.scope.global": "开关设置保存到全局",
@@ -111,6 +141,7 @@ export const zhCN = {
     "capabilities.subagent.useMcpResource": ({ server, value }) => `使用 MCP 资源 ${server}/${value}`,
     "capabilities.subagent.useMcpTool": ({ server, value }) => `使用 MCP 工具 ${server}/${value}`,
     "capabilities.subagent.useTool": ({ name }) => `使用 ${name}`,
+    "capabilities.subagent.toolPurpose": ({ name, description }) => toolPurposes.get(name) ?? description,
     "capabilities.subagent.tool": "工具",
     "capabilities.subagent.resource": "资源",
     "capabilities.subagent.requiredSelection": "策略要求 · 不作为普通选项保存",
@@ -147,7 +178,11 @@ export const zhCN = {
     "capabilities.subagent.searchPlaceholder": ({ name }) => `搜索${name}…`,
     "capabilities.subagent.ruleHelp": "所选规则会直接注入此子智能体的系统提示词，无需加载工具。",
     "capabilities.subagent.mcpHelp":
-        "选择具体的 MCP 工具和精确的资源 URI。工具需要 load_mcp + use_mcp_tool；资源仅需要 access_mcp_resource。选择不会绕过审批。",
+        "勾选配置可批量选择或清除当前可用的项，也可展开逐项选择工具和资源。不可用的已选项会保留。勾选不会绕过审批。",
+    "capabilities.subagent.mcpGroupToggle": ({ name }) => `批量选择 ${name} 的可用项`,
+    "capabilities.subagent.mcpGroupDisclosure": ({ name, expanded }) => `${expanded ? "折叠" : "展开"} ${name}`,
+    "capabilities.subagent.mcpGroupStatus": ({ available, count, total }) =>
+        `${available ? "可用" : "不可用"}，已选 ${count}/${total}`,
     "capabilities.subagent.loadHelp": ({ name }) => `选择此子智能体可按需加载的${name}，而非预先加载。`,
     "capabilities.subagent.missingPrerequisites": "缺少前置工具",
     "capabilities.subagent.prerequisiteHelp": "选项会保留，但需启用所需工具后才能生效。",
