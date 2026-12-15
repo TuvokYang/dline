@@ -43,6 +43,7 @@ export function convertMcpServersToProtoMcpServers(mcpServers: McpServer[]): Pro
         prompts: (server.prompts || []).map(convertPrompt),
 
         disabled: server.disabled,
+        connectionDisabled: server.connectionDisabled,
         timeout: server.timeout,
         oauthRequired: server.oauthRequired,
         oauthAuthStatus: server.oauthAuthStatus,
@@ -149,6 +150,7 @@ export function convertProtoMcpServersToMcpServers(protoServers: ProtoMcpServer[
             prompts: protoServer.prompts.map(convertProtoPrompt),
 
             disabled: protoServer.disabled,
+            connectionDisabled: protoServer.connectionDisabled,
             timeout: protoServer.timeout,
             oauthRequired: protoServer.oauthRequired,
             oauthAuthStatus: protoServer.oauthAuthStatus === "" ? undefined : (protoServer.oauthAuthStatus as McpOAuthAuthStatus),

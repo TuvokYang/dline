@@ -251,6 +251,7 @@ export const en = {
     "capabilities.mcp.delete": "Delete Server",
     "capabilities.mcp.enable": ({ name }: { name: string }) => `Enable ${name}`,
     "capabilities.mcp.required": "This server can't be disabled because it is enabled by your organization",
+    "capabilities.mcp.connectionDisabled": "Connection is turned off in MCP server settings.",
     "capabilities.mcp.connectionError": "Could not connect to the MCP server.",
     "capabilities.mcp.reauthorize": "Reauthorize",
     "capabilities.mcp.authenticate": "Authenticate",

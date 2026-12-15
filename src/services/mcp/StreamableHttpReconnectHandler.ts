@@ -142,11 +142,11 @@ export class StreamableHttpReconnectHandler {
 
         // Verify connection still exists and hasn't been replaced during the delay
         const currentConnection = this.callbacks.findConnection()
-        if (!currentConnection || currentConnection !== connection) {
+        if (!currentConnection || currentConnection !== connection || currentConnection.server.disabled) {
             this.observer.record({
                 transport: "streamableHttp",
                 classification: "expected",
-                outcome: "superseded",
+                outcome: currentConnection?.server.disabled ? "skipped_disabled" : "superseded",
                 attempt: this.attempts,
                 maxAttempts: this.config.maxAttempts,
             })

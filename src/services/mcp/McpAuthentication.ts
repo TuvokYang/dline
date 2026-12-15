@@ -55,7 +55,7 @@ export class McpAuthentication {
                 await this.oauth.prepareReauthorization(serverName, serverUrl)
                 await this.host.restartConnection(serverName)
                 const restarted = this.host.connections().find((candidate) => candidate.server.name === serverName)
-                if (restarted?.server.status === "connected") return
+                if (!restarted || restarted.server.status === "connected") return
                 flow = await this.oauth.startOAuthFlow(serverName, serverUrl, displayName)
             } else {
                 if (error instanceof McpOAuthReregistrationRequiredError) {

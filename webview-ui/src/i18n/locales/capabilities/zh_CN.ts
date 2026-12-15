@@ -225,6 +225,7 @@ export const zhCN = {
     "capabilities.mcp.delete": "删除服务器",
     "capabilities.mcp.enable": ({ name }) => `启用 ${name}`,
     "capabilities.mcp.required": "此服务器由你的组织启用，不能禁用",
+    "capabilities.mcp.connectionDisabled": "MCP 服务器设置中的连接已关闭。",
     "capabilities.mcp.connectionError": "无法连接到 MCP 服务器。",
     "capabilities.mcp.reauthorize": "重新授权",
     "capabilities.mcp.authenticate": "身份验证",

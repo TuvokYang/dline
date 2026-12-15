@@ -16,8 +16,8 @@ export async function authenticateMcpServer(controller: Controller, request: Str
             throw new Error("Server name is required")
         }
 
-        // Call the McpHub method to initiate OAuth
-        await controller.mcpHub?.initiateOAuth(serverName)
+        const server = controller.mcpHub.getAllServersForOwner(controller.mcpOwnerId).find(({ name }) => name === serverName)
+        if (server && server.disabled !== true) await controller.mcpHub?.initiateOAuth(serverName)
 
         return Empty.create()
     } catch (error) {

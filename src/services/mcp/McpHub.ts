@@ -167,7 +167,7 @@ export class McpHub {
         this.clientVersion = clientVersion
         this.telemetryService = telemetryService
         this.authentication = new McpAuthentication({
-            connections: () => this.connections,
+            connections: () => this.connections.filter(({ server }) => !server.disabled && this.getEnabledConfig(server.name)),
             restartConnection: (serverName) => this.restartConnection(serverName),
             authorizationRequired: (serverName, serverUrl, reauthorization) =>
                 this.authorizationRequired(serverName, serverUrl, reauthorization),
@@ -228,6 +228,15 @@ export class McpHub {
         )
         // A settings entry wins the unlikely case where its name matches an internal workspace name.
         return { ...workspaceConfigs, ...this.settingsServerConfigs }
+    }
+
+    private getServerConfig(name: string): McpServerConfig | undefined {
+        return this.settingsServerConfigs[name] ?? this.findWorkspaceDescriptor(name)?.config
+    }
+
+    private getEnabledConfig(name: string): McpServerConfig | undefined {
+        const config = this.getServerConfig(name)
+        return config?.disabled ? undefined : config
     }
 
     private getConnectionMetadata(serverName: string): McpConnectionMetadata | undefined {
@@ -505,29 +514,21 @@ export class McpHub {
         }
 
         if (config.disabled) {
-            //Logger.log(`[MCP Debug] Creating disabled connection object for server "${name}"`)
-            // Create a connection object for disabled server so it appears in UI
-            const disabledConnection: McpConnection = {
-                server: {
-                    name,
-                    ...metadata,
-                    config: JSON.stringify(config),
-                    status: "disconnected",
-                    disabled: true,
-                },
-                client: null as unknown as Client,
-                transport: null as unknown as Transport,
-            }
-            this.connections.push(disabledConnection)
+            this.connections.push(this.createDisabledServer(name, config, metadata))
             return
         }
+
+        const isEnabled = () => this.getEnabledConfig(name) !== undefined
+        if (!isEnabled()) return
 
         // Resolve ${env:...} before the connect timeout starts: a missing value may wait for the user.
         const resolution = await this.variableResolver.resolve(
             { source: metadata?.source ?? "settings", serverName: name },
             metadata?.displayName ?? name,
             config,
+            isEnabled,
         )
+        if (!isEnabled()) return
         if (resolution.kind === "missing") {
             this.connections.push({
                 server: {
@@ -619,7 +620,7 @@ export class McpHub {
                         })
                         Logger.error(`MCP stdio transport failed.`)
                         const connection = this.findConnection(name, source)
-                        if (connection) {
+                        if (connection?.transport === transport) {
                             connection.server.status = "disconnected"
                             forgetServerKey(connection.server.uid || name)
                             this.appendErrorMessage(connection, describeMcpConnectionError(error))
@@ -631,7 +632,7 @@ export class McpHub {
                     transport.onclose = async () => {
                         Logger.debug(`[MCP ${name}] transport onclose`)
                         const connection = this.findConnection(name, source)
-                        if (connection) {
+                        if (connection?.transport === transport) {
                             connection.server.status = "disconnected"
                             forgetServerKey(connection.server.uid || name)
                         }
@@ -641,6 +642,7 @@ export class McpHub {
 
                     // The command line and its arguments can carry tokens and local paths, so
                     // only their shape is logged. The full configuration stays in mcpSettings.
+                    if (!isEnabled()) return
                     Logger.debug(`[MCP ${name}] spawning: argCount=${(expandedConfig.args || []).length}`)
                     await transport.start()
                     Logger.debug(`[MCP ${name}] process spawned, pid: ${transport.pid}`)
@@ -714,7 +716,7 @@ export class McpHub {
                             error,
                         })
                         const connection = this.findConnection(name, source)
-                        if (connection) {
+                        if (connection?.transport === transport) {
                             forgetServerKey(connection.server.uid || name)
                             if (failure.kind === "authorization_required") {
                                 await this.transitionToAuthorizationRequired(connection, name, expandedConfig.url)
@@ -761,7 +763,10 @@ export class McpHub {
                     const reconnectHandler = new StreamableHttpReconnectHandler(name, {
                         findConnection: () => this.findConnection(name, source),
                         deleteConnection: () => this.deleteConnection(name),
-                        connectToServer: () => this.connectToServer(name, config, source, metadata),
+                        connectToServer: async () => {
+                            const latest = this.getEnabledConfig(name)
+                            if (latest) await this.connectToServer(name, latest, source)
+                        },
                         notifyWebviewOfServerChanges: () => this.notifyWebviewOfServerChanges(),
                         appendErrorMessage: (conn, msg) => this.appendErrorMessage(conn as McpConnection, msg),
                         deleteServerKey: forgetServerKey,
@@ -769,6 +774,7 @@ export class McpHub {
                     })
 
                     transport.onerror = async (error) => {
+                        if (!isEnabled() || this.findConnection(name, source)?.transport !== transport) return
                         if (classifyMcpConnectionError(error).kind !== "authorization_required") {
                             void reconnectHandler.handleError(error)
                             return
@@ -785,6 +791,10 @@ export class McpHub {
                     throw new Error(`Unknown transport type: ${(config as any).type}`)
             }
 
+            if (!isEnabled()) {
+                await transport.close()
+                return
+            }
             const connection: McpConnection = {
                 server: {
                     name,
@@ -818,6 +828,7 @@ export class McpHub {
                     if (timeoutHandle) clearTimeout(timeoutHandle)
                 }
             } catch (error) {
+                if (!isEnabled() || connection.server.disabled) return
                 if (
                     connection.server.oauthAuthStatus === "unauthenticated" ||
                     connection.server.oauthAuthStatus === "reauthentication-required"
@@ -837,6 +848,7 @@ export class McpHub {
                 throw error
             }
 
+            if (!isEnabled() || connection.server.disabled) return
             connection.server.status = "connected"
             connection.server.error = ""
             if (authProvider && remoteServerUrl && this.authentication.oauth.hasSavedTokens(name, remoteServerUrl)) {
@@ -960,6 +972,7 @@ export class McpHub {
         serverUrl: string,
         explicitReauthorization?: boolean,
     ): Promise<void> {
+        if (!this.getEnabledConfig(serverName) || connection.server.disabled) return
         const reauthorization =
             explicitReauthorization ??
             (this.authentication.oauth.isReauthorizationRequired(serverName, serverUrl) ||
@@ -1081,22 +1094,26 @@ export class McpHub {
         }
     }
 
+    private createDisabledServer(name: string, config: McpServerConfig, metadata?: McpConnectionMetadata): McpConnection {
+        return {
+            server: { name, ...metadata, config: JSON.stringify(config), status: "disconnected", disabled: true },
+            client: null as unknown as Client,
+            transport: null as unknown as Transport,
+        }
+    }
+
+    private async closeConnection(connection: McpConnection): Promise<void> {
+        const { client, server, transport } = connection
+        if (server.uid) forgetServerKey(server.uid)
+        await transport?.close().catch((error) => Logger.error(`Failed to close transport for ${server.name}:`, error))
+        await client?.close().catch((error) => Logger.error(`Failed to close client for ${server.name}:`, error))
+    }
+
     async deleteConnection(name: string): Promise<void> {
         const connection = this.connections.find((conn) => conn.server.name === name)
-        if (connection) {
-            try {
-                // Only close transport and client if they exist (disabled servers don't have them)
-                if (connection.transport) {
-                    await connection.transport.close()
-                }
-                if (connection.client) {
-                    await connection.client.close()
-                }
-            } catch (error) {
-                Logger.error(`Failed to close transport for ${name}:`, error)
-            }
-            this.connections = this.connections.filter((conn) => conn.server.name !== name)
-        }
+        if (!connection) return
+        this.connections = this.connections.filter((candidate) => candidate !== connection)
+        await this.closeConnection(connection)
     }
 
     async clearOAuthForConnection(name: string): Promise<void> {
@@ -1155,8 +1172,10 @@ export class McpHub {
             }
 
             // Update or add the effective settings + workspace server set.
-            for (const [name, config] of Object.entries(newServers)) {
-                if (config.type === "stdio") this.setupFileWatcher(name, config)
+            for (const name of newNames) {
+                const config = this.getServerConfig(name)
+                if (!config) continue
+                if (config.type === "stdio" && !config.disabled) this.setupFileWatcher(name, config)
                 const metadata = this.getConnectionMetadata(name)
                 const currentConnection = this.connections.find((conn) => conn.server.name === name)
 
@@ -1169,12 +1188,13 @@ export class McpHub {
                     }
                 } else if (this.configsRequireRestart(JSON.parse(currentConnection.server.config), config)) {
                     try {
-                        currentConnection.server.status = "connecting"
+                        currentConnection.server.disabled = config.disabled
+                        currentConnection.server.status = config.disabled ? "disconnected" : "connecting"
                         currentConnection.server.error = ""
                         if (source === "internal") await this.notifyWebviewOfServerChanges()
                         await this.deleteConnection(name)
                         await this.connectToServer(name, config, source, metadata)
-                        Logger.log(`Reconnected MCP server with updated config: ${name}`)
+                        Logger.log(`Applied updated MCP server config: ${name}`)
                         connectionChangesOccurred = true
                     } catch (error) {
                         Logger.error(`Failed to reconnect MCP server ${name}:`, withDiagnosticSite(error, "mcp.connect"))
@@ -1182,7 +1202,7 @@ export class McpHub {
                 } else if (currentConnection.missingVariable !== undefined) {
                     // The user declined a variable for this unchanged config: stay closed instead of
                     // prompting again on every reconcile. Restart or clearing saved values reconnects.
-                } else if (currentConnection.server.status === "disconnected") {
+                } else if (!config.disabled && currentConnection.server.status === "disconnected") {
                     // Config is unchanged but the connection is down (e.g. the
                     // first connect attempt failed while the server was still
                     // starting). Retry automatically so a transient failure does
@@ -1304,13 +1324,7 @@ export class McpHub {
         for (const connection of waiting) {
             const name = connection.server.name
             try {
-                await this.deleteConnection(name)
-                await this.connectToServer(
-                    name,
-                    JSON.parse(connection.server.config),
-                    "internal",
-                    this.getConnectionMetadata(name),
-                )
+                await this.reconnectEnabledServer(name, "internal")
             } catch (error) {
                 Logger.error(`Failed to connect MCP server ${name} after Dline opened:`, withDiagnosticSite(error, "mcp.connect"))
             }
@@ -1320,7 +1334,7 @@ export class McpHub {
     }
 
     /** Forget the values saved for this server's `${env:...}` references in its own scope, then reconnect. */
-    async clearSavedVariablesRPC(serverName: string): Promise<McpServer[]> {
+    async clearSavedVariablesRPC(serverName: string, reconnect = true): Promise<McpServer[]> {
         const connection = this.connections.find((conn) => conn.server.name === serverName)
         if (!connection) {
             throw new Error(`MCP server ${serverName} not found`)
@@ -1328,10 +1342,18 @@ export class McpHub {
         // Same owner resolution as connectToServer, so the cleared scope is the one the next connect reads.
         const source = this.getConnectionMetadata(serverName)?.source ?? "settings"
         await getMcpVariableStore().clear({ source, serverName })
-        return this.restartConnectionRPC(serverName)
+        return reconnect ? this.restartConnectionRPC(serverName) : this.getLatestMcpServersRPC()
+    }
+
+    private async reconnectEnabledServer(name: string, source: "rpc" | "internal"): Promise<void> {
+        if (!this.getEnabledConfig(name)) return
+        await this.deleteConnection(name)
+        const config = this.getEnabledConfig(name)
+        if (config) await this.connectToServer(name, config, source)
     }
 
     async restartConnectionRPC(serverName: string): Promise<McpServer[]> {
+        if (!this.getEnabledConfig(serverName)) return this.getLatestMcpServersRPC()
         this.isConnecting = true
 
         // Get existing connection and update its status
@@ -1342,9 +1364,7 @@ export class McpHub {
             connection.server.error = ""
             await setTimeoutPromise(500) // artificial delay to show user that server is restarting
             try {
-                await this.deleteConnection(serverName)
-                // Try to connect again using existing config
-                await this.connectToServer(serverName, JSON.parse(inMemoryConfig), "rpc")
+                await this.reconnectEnabledServer(serverName, "rpc")
             } catch (error) {
                 Logger.error(`Failed to restart connection for ${serverName}:`, error)
             }
@@ -1357,6 +1377,7 @@ export class McpHub {
     }
 
     async restartConnection(serverName: string): Promise<void> {
+        if (!this.getEnabledConfig(serverName)) return
         this.isConnecting = true
 
         // Get existing connection and update its status
@@ -1372,13 +1393,13 @@ export class McpHub {
             await this.notifyWebviewOfServerChanges()
             await setTimeoutPromise(500) // artificial delay to show user that server is restarting
             try {
-                await this.deleteConnection(serverName)
-                // Try to connect again using existing config
-                await this.connectToServer(serverName, JSON.parse(config), "internal")
-                HostProvider.window.showMessage({
-                    type: ShowMessageType.INFORMATION,
-                    message: `${serverName} MCP server connected`,
-                })
+                await this.reconnectEnabledServer(serverName, "internal")
+                if (this.getEnabledConfig(serverName)) {
+                    HostProvider.window.showMessage({
+                        type: ShowMessageType.INFORMATION,
+                        message: `${serverName} MCP server connected`,
+                    })
+                }
             } catch (error) {
                 Logger.error(`Failed to restart connection for ${serverName}:`, error)
                 HostProvider.window.showMessage({
@@ -1495,17 +1516,23 @@ export class McpHub {
                 const settingsPath = await getMcpSettingsFilePathHelper(await this.getSettingsDirectoryPath())
                 await fs.writeFile(settingsPath, JSON.stringify(config, null, 2))
 
-                const connection = this.connections.find((conn) => conn.server.name === serverName)
-                if (connection) {
-                    connection.server.disabled = disabled
-                    // When enabling a server, set status to "connecting" so UI shows yellow indicator
-                    if (!disabled) {
-                        connection.server.status = "connecting"
-                        connection.server.error = ""
-                    }
+                if (disabled) {
+                    this.settingsServerConfigs = { ...this.settingsServerConfigs, [serverName]: config.mcpServers[serverName] }
+                    const connection = this.connections.find((candidate) => candidate.server.name === serverName)
+                    if (connection) connection.server.disabled = true
+                    const closing = this.deleteConnection(serverName)
+                    this.connections.push(
+                        this.createDisabledServer(serverName, config.mcpServers[serverName], { source: "settings" }),
+                    )
+                    const watcher = this.fileWatchers.get(serverName)
+                    this.fileWatchers.delete(serverName)
+                    this.publishPromptCatalogIfChanged()
+                    // Stopping one server must not wait behind another server's ENV prompt.
+                    await Promise.all([closing, watcher?.close()])
+                } else {
+                    await this.updateServerConnectionsRPC(config.mcpServers)
                 }
-
-                this.publishPromptCatalogIfChanged()
+                await this.notifyWebviewOfServerChanges()
                 const serverOrder = Object.keys(config.mcpServers || {})
                 return this.getSortedMcpServers(serverOrder)
             }
@@ -1925,6 +1952,7 @@ export class McpHub {
 
     /** Starts the server's OAuth authorization in the browser; the outcome is reported to the user. */
     initiateOAuth(serverName: string): Promise<void> {
+        if (!this.getEnabledConfig(serverName)) return Promise.resolve()
         return this.authentication.initiate(serverName)
     }
 

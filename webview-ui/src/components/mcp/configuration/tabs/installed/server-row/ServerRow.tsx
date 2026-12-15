@@ -36,14 +36,10 @@ const ServerRow = ({
     server,
     isExpandable = true,
     hasTrashIcon = true,
-    enabled,
-    onToggleEnabled,
 }: {
     server: McpServer
     isExpandable?: boolean
     hasTrashIcon?: boolean
-    enabled?: boolean
-    onToggleEnabled?: (enabled: boolean) => void
 }) => {
     const { t } = useUiTranslation()
     const { mcpMarketplaceCatalog, setMcpServers, remoteConfigSettings } = useExtensionState()
@@ -52,8 +48,8 @@ const ServerRow = ({
     const [isDeleting, setIsDeleting] = useState(false)
     const [isRestarting, setIsRestarting] = useState(false)
     const [isClearingVariables, setIsClearingVariables] = useState(false)
-    const isServerEnabled = enabled ?? !server.disabled
     const isWorkspaceServer = server.source === "workspace"
+    const canConnect = !(server.connectionDisabled ?? server.disabled)
     const serverDisplayName = server.displayName ?? getMcpServerDisplayName(server.name, mcpMarketplaceCatalog)
     // Only servers that reference ${env:...} can have saved variable values to clear.
     const hasEnvironmentReferences = server.config.includes("${env:")
@@ -113,6 +109,7 @@ const ServerRow = ({
     }
 
     const handleRestart = () => {
+        if (!canConnect) return
         // Set local state to show "connecting" status
         setIsRestarting(true)
 
@@ -200,14 +197,11 @@ const ServerRow = ({
     }
 
     const handleToggleMcpServer = () => {
-        if (onToggleEnabled) {
-            onToggleEnabled(!isServerEnabled)
-            return
-        }
         McpServiceClient.toggleMcpServer(
             ToggleMcpServerRequest.create({
                 serverName: server.name,
-                disabled: !server.disabled,
+                disabled: canConnect,
+                globalSettings: true,
             }),
         )
             .then((response) => {
@@ -274,7 +268,7 @@ const ServerRow = ({
                 {!server.error && (
                     <Button
                         aria-label={t("capabilities.mcp.restart")}
-                        disabled={server.status === "connecting" || isRestarting || !isServerEnabled}
+                        disabled={server.status === "connecting" || isRestarting || !canConnect}
                         onClick={(e) => {
                             e.stopPropagation()
                             handleRestart()
@@ -299,28 +293,27 @@ const ServerRow = ({
                         <Trash2Icon />
                     </Button>
                 )}
-                {/* Toggle Switch: every server, including workspace descriptor servers, is switched for
-                    the current workspace; a task can still switch a server off for itself. */}
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                        <div className="flex items-center gap-2">
-                            <Switch
-                                aria-label={t("capabilities.mcp.enable", { name: serverDisplayName })}
-                                checked={isServerEnabled}
-                                disabled={isAlwaysEnabled}
-                                key={server.name}
-                                onClick={(e) => {
-                                    e.stopPropagation()
-                                    handleToggleMcpServer()
-                                }}
-                            />
-                            {isAlwaysEnabled && <i className="codicon codicon-lock text-description text-sm" />}
-                        </div>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs" hidden={!isAlwaysEnabled} side="top">
-                        {t("capabilities.mcp.required")}
-                    </TooltipContent>
-                </Tooltip>
+                {!isWorkspaceServer && (
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <div className="flex items-center gap-2">
+                                <Switch
+                                    aria-label={t("capabilities.mcp.enable", { name: serverDisplayName })}
+                                    checked={canConnect}
+                                    disabled={isAlwaysEnabled}
+                                    onClick={(e) => {
+                                        e.stopPropagation()
+                                        handleToggleMcpServer()
+                                    }}
+                                />
+                                {isAlwaysEnabled && <i className="codicon codicon-lock text-description text-sm" />}
+                            </div>
+                        </TooltipTrigger>
+                        <TooltipContent className="max-w-xs" hidden={!isAlwaysEnabled} side="top">
+                            {t("capabilities.mcp.required")}
+                        </TooltipContent>
+                    </Tooltip>
+                )}
                 <div
                     className={cn("h-2 w-2 ml-0.5 rounded-full", {
                         "bg-success": server.status === "connected",
@@ -339,7 +332,8 @@ const ServerRow = ({
                             {server.error}
                         </details>
                     </div>
-                    {server.oauthRequired &&
+                    {canConnect &&
+                        server.oauthRequired &&
                         (server.oauthAuthStatus === "unauthenticated" ||
                             server.oauthAuthStatus === "reauthentication-required") && (
                             <Button
@@ -361,7 +355,7 @@ const ServerRow = ({
                     {/* Authentication state can outlive the server that asked for it, so retrying stays available. */}
                     <Button
                         className="m-2.5 mt-0 max-w-[calc(100%-20px)]"
-                        disabled={server.status === "connecting" || isRestarting}
+                        disabled={!canConnect || server.status === "connecting" || isRestarting}
                         onClick={handleRestart}
                         variant="secondary">
                         {t(
@@ -480,7 +474,7 @@ const ServerRow = ({
                         )}
                         <Button
                             className="w-[calc(100%-14px)] mt-1 mx-1.5 mb-3"
-                            disabled={server.status === "connecting" || isRestarting}
+                            disabled={!canConnect || server.status === "connecting" || isRestarting}
                             onClick={handleRestart}
                             variant="secondary">
                             {t(
