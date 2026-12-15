@@ -17,6 +17,8 @@ import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient } from "@/services/grpc-client"
 import { CapabilityRichText } from "./CapabilityRichText"
+import { SubagentCapabilityGroup, SubagentCapabilityList, SubagentSourceHeading } from "./SubagentCapabilityList"
+import capabilityStyles from "./SubagentCapabilityList.module.css"
 import { type McpChoiceGroup, SubagentMcpList } from "./SubagentMcpList"
 import useSubagentConfig, { type SubagentConfig } from "./useSubagentConfig"
 
@@ -223,14 +225,14 @@ function SelectionRow({
     const locked = disabled || item.required || !item.available || missing.length > 0
     const invalid = (item.required || item.selected) && (!item.available || missing.length > 0)
     return (
-        <div className="rounded px-2 py-2 hover:bg-foreground/5">
+        <div className={`rounded px-2 py-2 ${tab === "mcp" ? "hover:bg-foreground/5" : capabilityStyles.item}`}>
             <label className={`flex gap-2.5 ${invalid ? "text-error" : locked ? "opacity-70" : "cursor-pointer"}`}>
                 <input
                     aria-describedby={`${id}-description`}
                     aria-invalid={invalid || undefined}
                     aria-label={choiceLabel(tab, item, t)}
                     checked={item.required || item.selected}
-                    className={`mt-0.5 shrink-0 ${tab === "mcp" ? "" : "accent-[var(--vscode-button-background)]"}`}
+                    className="mt-0.5 size-3.5 shrink-0"
                     disabled={locked}
                     onChange={(event) => onChange(event.target.checked)}
                     type="checkbox"
@@ -516,8 +518,16 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
             .toLowerCase()
             .includes(query.trim().toLowerCase())
     const visible = inventory[tab].filter(matches)
-    const ordinary = visible.filter((item) => !item.required)
     const required = visible.filter((item) => item.required)
+    const sources = new Map<string, Choice[]>()
+    if (tab !== "mcp") {
+        for (const item of visible) {
+            if (item.required) continue
+            const items = sources.get(item.source)
+            if (items) items.push(item)
+            else sources.set(item.source, [item])
+        }
+    }
     const prerequisites = PREREQUISITES[tab].filter((tool) => !effectiveTools.has(tool))
     const catalogLoading = tab === "tools" ? loading.tools : loading.capabilities
     const catalogError = tab === "tools" ? errors.tools : errors.capabilities
@@ -687,7 +697,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                                     aria-controls={`${id}-panel-${kind}`}
                                     aria-label={t("capabilities.subagent.categoryCount", { name: t(LABELS[kind]), ...count })}
                                     aria-selected={tab === kind}
-                                    className={`flex min-w-0 flex-1 flex-wrap items-center justify-center gap-1 border-0 border-b-2 bg-transparent px-1 py-2 text-xs ${tab === kind ? "border-link text-link" : "border-transparent text-description"}`}
+                                    className={`flex min-w-0 flex-1 flex-wrap items-center justify-center gap-1 border-0 border-b-2 bg-transparent px-1 py-2 text-xs ${tab === kind ? "border-link font-medium text-foreground" : "border-transparent text-foreground/85"}`}
                                     id={`${id}-tab-${kind}`}
                                     key={kind}
                                     onClick={() => changeTab(kind)}
@@ -792,40 +802,38 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                             ) : tab === "mcp" ? (
                                 <SubagentMcpList groups={mcpGroups} />
                             ) : (
-                                <>
+                                <SubagentCapabilityList>
                                     {required.length > 0 && (
-                                        <section
-                                            aria-label={t("capabilities.subagent.requiredCategory", { name: t(LABELS[tab]) })}
-                                            className="mb-2 border-b border-editor-group-border pb-2">
-                                            <h4 className="my-1 px-2 text-[11px] font-semibold text-description">
-                                                {t("capabilities.subagent.requiredHelp")}
-                                            </h4>
-                                            {required.map((item) => (
-                                                <SelectionRow
-                                                    disabled={readOnly}
-                                                    item={item}
-                                                    key={item.key}
-                                                    missing={missingTools(item)}
-                                                    onChange={() => undefined}
-                                                    tab={tab}
-                                                />
-                                            ))}
-                                        </section>
+                                        <SubagentCapabilityGroup
+                                            heading={
+                                                <SubagentSourceHeading>
+                                                    {t("capabilities.subagent.requiredHelp")}
+                                                </SubagentSourceHeading>
+                                            }>
+                                            <section
+                                                aria-label={t("capabilities.subagent.requiredCategory", { name: t(LABELS[tab]) })}
+                                                className="space-y-1.5">
+                                                {required.map(renderChoice)}
+                                            </section>
+                                        </SubagentCapabilityGroup>
                                     )}
-                                    {[...new Set(ordinary.map((item) => item.source))].map((source) => (
-                                        <div className="mb-2" key={source}>
-                                            <h4 className="my-1 border-b border-editor-group-border px-2 py-1.5 text-[11px] font-semibold text-description">
-                                                {ordinary.find((item) => item.source === source)?.sourceLabel ?? source}
-                                            </h4>
+                                    {[...sources].map(([source, items]) => (
+                                        <SubagentCapabilityGroup
+                                            heading={
+                                                <SubagentSourceHeading>{items[0].sourceLabel ?? source}</SubagentSourceHeading>
+                                            }
+                                            key={source}>
                                             <div
                                                 className={
-                                                    tab === "tools" ? "grid grid-cols-1 min-[480px]:grid-cols-2" : undefined
+                                                    tab === "tools"
+                                                        ? "grid grid-cols-1 gap-1.5 min-[480px]:grid-cols-2"
+                                                        : "space-y-1.5"
                                                 }>
-                                                {ordinary.filter((item) => item.source === source).map(renderChoice)}
+                                                {items.map(renderChoice)}
                                             </div>
-                                        </div>
+                                        </SubagentCapabilityGroup>
                                     ))}
-                                </>
+                                </SubagentCapabilityList>
                             )}
                         </div>
                     </div>

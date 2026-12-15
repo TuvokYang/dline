@@ -1,0 +1,19 @@
+.group {
+    /* Keep the original card surface distinct from the editor background. */
+    --subagent-card-tone: color-mix(
+        in srgb,
+        var(--vscode-textCodeBlock-background, var(--vscode-sideBar-background)) 68%,
+        var(--vscode-editor-background)
+    );
+    --subagent-card-background: color-mix(in srgb, var(--subagent-card-tone) 96%, black);
+    background-color: var(--subagent-card-background);
+}
+
+/* The foreground tint reverses the contrast between the group and its rows in light themes. */
+.item {
+    background-color: color-mix(in srgb, var(--subagent-card-background) 92%, var(--vscode-editor-foreground));
+}
+
+.item:hover {
+    background-color: color-mix(in srgb, var(--subagent-card-background) 88%, var(--vscode-editor-foreground));
+}

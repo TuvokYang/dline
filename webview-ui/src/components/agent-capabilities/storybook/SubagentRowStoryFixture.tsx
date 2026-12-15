@@ -57,6 +57,17 @@ const TOOL_GROUPS = [
     },
 ]
 
+const SAMPLE_TOOL_GROUPS = [
+    { name: "Read-only", tools: TOOL_GROUPS.flatMap(({ tools }) => tools) },
+    {
+        name: "Write",
+        tools: [
+            { name: "replace_in_file", description: "Edit an existing file", isReadOnly: false },
+            { name: "write_to_file", description: "Write a new file", isReadOnly: false },
+        ],
+    },
+]
+
 const CAPABILITIES = SubagentCapabilitiesResponse.create({
     rules: [
         {
@@ -116,15 +127,25 @@ const CAPABILITIES = SubagentCapabilitiesResponse.create({
 const PREVIEW_AGENT = SubagentInfo.create({
     ...AGENT,
     path: "/workspace/.agents/subagents/reviewer-mcp-preview.yml",
-    tools: [...AGENT.tools, "access_mcp_resource"],
+    tools: [...AGENT.tools, "access_mcp_resource", "load_skill", "load_workflow"],
     mcp: [
         { server: "mcp-gateway", tools: ["search_docs", "fetch_page"], resources: [] },
         { server: "workspace-docs", tools: ["query"], resources: ["workspace://guide"] },
     ],
 })
 
-const GROUPED_CAPABILITIES = SubagentCapabilitiesResponse.create({
+const SAMPLE_CAPABILITIES = SubagentCapabilitiesResponse.create({
     ...CAPABILITIES,
+    workflows: [
+        ...CAPABILITIES.workflows,
+        {
+            name: "release-checklist",
+            description: "Review release readiness and the required verification evidence.",
+            scope: "global",
+            path: "release-checklist.md",
+            available: true,
+        },
+    ],
     mcp: [
         {
             name: "mcp-gateway",
@@ -297,8 +318,8 @@ function clonePatches(path: string): PatchRecord[] {
         }))
 }
 
-export function SubagentRowStoryFixture({ sampleMcp = false }: { sampleMcp?: boolean }) {
-    const agent = sampleMcp ? PREVIEW_AGENT : AGENT
+export function SubagentRowStoryFixture({ sampleCatalog = false }: { sampleCatalog?: boolean }) {
+    const agent = sampleCatalog ? PREVIEW_AGENT : AGENT
     const [ready, setReady] = useState(false)
     const [mountId, setMountId] = useState(0)
     const [language, setLanguage] = useState<UiLanguage>("en")
@@ -313,8 +334,9 @@ export function SubagentRowStoryFixture({ sampleMcp = false }: { sampleMcp?: boo
             openFile: FileServiceClient.openFile,
             deleteSubagentFile: FileServiceClient.deleteSubagentFile,
         }
-        FileServiceClient.getAvailableTools = async () => AvailableToolsResponse.create({ groups: TOOL_GROUPS })
-        FileServiceClient.getSubagentCapabilities = async () => (sampleMcp ? GROUPED_CAPABILITIES : CAPABILITIES)
+        FileServiceClient.getAvailableTools = async () =>
+            AvailableToolsResponse.create({ groups: sampleCatalog ? SAMPLE_TOOL_GROUPS : TOOL_GROUPS })
+        FileServiceClient.getSubagentCapabilities = async () => (sampleCatalog ? SAMPLE_CAPABILITIES : CAPABILITIES)
         FileServiceClient.getApiProfiles = async () => ApiProfilesResponse.create({ profiles: PROFILES })
         FileServiceClient.updateSubagentConfig = (request) => {
             if (holdNextSave) {
@@ -342,13 +364,13 @@ export function SubagentRowStoryFixture({ sampleMcp = false }: { sampleMcp?: boo
             FileServiceClient.deleteSubagentFile = originals.deleteSubagentFile
             delete window.__SUBAGENT_ROW_FIXTURE__
         }
-    }, [agent, sampleMcp])
+    }, [agent, sampleCatalog])
 
     return (
         <main className="mx-auto max-w-[720px] p-4 text-foreground" data-testid="subagent-row-fixture">
             <div className="mb-3 rounded border border-editor-group-border bg-text-block-background p-3 text-xs">
                 <div className="font-semibold">
-                    {sampleMcp ? "子智能体 MCP · 展开 reviewer 后选择 MCP" : "Storybook fixture · in-memory RPC mock"}
+                    {sampleCatalog ? "子智能体能力 · 展开 reviewer 后切换页签" : "Storybook fixture · in-memory RPC mock"}
                 </div>
                 <p className="mb-0 mt-1 text-description">
                     Renders the production SubagentRow with its RPC methods replaced by this fixture's in-memory mock: nothing is
