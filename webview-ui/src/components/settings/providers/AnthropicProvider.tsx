@@ -15,7 +15,7 @@ import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { withServerToolSwitch } from "@shared/providers/server-tool-switches"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { useCallback, useId, useMemo, useState } from "react"
+import { type ReactNode, useCallback, useId, useMemo, useState } from "react"
 import styled from "styled-components"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -48,6 +48,7 @@ interface AnthropicProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
     profile: ApiProfile
+    webTools?: ReactNode
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -55,7 +56,13 @@ interface AnthropicProviderProps {
  * The Anthropic provider configuration component.
  * All data sourced from ApiProfile.anthropic (the proto oneof field) â€? * typed as AnthropicProviderConfig | undefined, no unsafe casts.
  */
-export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate: onUpdateProfile }: AnthropicProviderProps) => {
+export const AnthropicProvider = ({
+    showModelOptions,
+    isPopup,
+    profile,
+    webTools,
+    onUpdate: onUpdateProfile,
+}: AnthropicProviderProps) => {
     const customModelFieldId = useId()
     const [customUrlToggle, setCustomUrlToggle] = useState<{ profileId: string; enabled: boolean }>()
     const customUrlEnabled = customUrlToggle?.profileId === profile.id ? customUrlToggle.enabled : !!profile.baseUrl
@@ -315,6 +322,7 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
 
                     <ModelConfiguration
                         capabilities={pc.capabilities}
+                        capabilityControls={webTools}
                         contextWindowValue={contextWindowValue}
                         defaults={registryModel}
                         disabledServerTools={pc.disabledServerTools}

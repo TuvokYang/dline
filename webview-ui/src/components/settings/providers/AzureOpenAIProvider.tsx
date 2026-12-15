@@ -4,7 +4,7 @@ import { AzureOpenAiProviderConfig } from "@shared/proto/dline/provider/azure_op
 import { parseAzureOpenAiEndpoint } from "@shared/providers/azure-openai-endpoint"
 import { mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { hasBands } from "@shared/providers/pricing-shape"
-import { useId } from "react"
+import { type ReactNode, useId } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiFormatSelector } from "../common/ApiFormatSelector"
 import { ApiKeyField } from "../common/ApiKeyField"
@@ -21,10 +21,11 @@ const formats = [ApiFormat.OPENAI_RESPONSES, ApiFormat.OPENAI_CHAT]
 
 interface AzureOpenAIProviderProps {
     profile: ApiProfile
+    webTools?: ReactNode
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
-export function AzureOpenAIProvider({ profile, onUpdate }: AzureOpenAIProviderProps) {
+export function AzureOpenAIProvider({ profile, onUpdate, webTools }: AzureOpenAIProviderProps) {
     const { t } = useUiTranslation()
     const id = useId()
     const { config, latest, publish } = usePendingProviderConfig(profile.id, profile.azureOpenai ?? defaultConfig)
@@ -99,6 +100,7 @@ export function AzureOpenAIProvider({ profile, onUpdate }: AzureOpenAIProviderPr
             </ProfileSection>
             <ModelConfiguration
                 capabilities={config.capabilities}
+                capabilityControls={webTools}
                 defaults={profile.modelInfo ?? openAiModelInfoSaneDefaults}
                 fields={{
                     capabilities: [

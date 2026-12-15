@@ -7,7 +7,7 @@ import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
 import { CheckCircle2Icon, CircleDashedIcon, LoaderIcon, TriangleAlertIcon } from "lucide-react"
-import { useCallback, useEffect, useId, useMemo, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { AccountServiceClient } from "@/services/grpc-client"
 import { DebouncedTextField } from "../common/DebouncedTextField"
@@ -32,6 +32,7 @@ interface AntigravityProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
     profile: ApiProfile
+    webTools?: ReactNode
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -50,6 +51,7 @@ export const AntigravityProvider = ({
     showModelOptions,
     isPopup,
     profile,
+    webTools,
     onUpdate: onUpdateProfile,
 }: AntigravityProviderProps) => {
     const { t } = useUiTranslation()
@@ -407,6 +409,7 @@ export const AntigravityProvider = ({
 
                     <ModelConfiguration
                         capabilities={isModeA ? config.capabilities : undefined}
+                        capabilityControls={isModeA ? webTools : undefined}
                         defaults={baseModel}
                         fields={{
                             capabilities: isModeA ? ["contextWindow", "maxTokens"] : [],

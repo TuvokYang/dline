@@ -7,6 +7,7 @@ import { inheritModelInfo } from "@shared/providers/model-inheritance"
 import { resolveOpenAIModel } from "@shared/providers/openai-model-info"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiFormatSelector } from "../common/ApiFormatSelector"
 import { ModelAutocomplete } from "../common/ModelAutocomplete"
@@ -25,6 +26,7 @@ interface OpenAiCodexProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     imageProfiles?: readonly ImageGenerationProfile[]
+    webTools?: ReactNode
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -43,6 +45,7 @@ export const OpenAiCodexProvider = ({
     isPopup,
     profile,
     imageProfiles,
+    webTools,
     onUpdate,
 }: OpenAiCodexProviderProps) => {
     const { t } = useUiTranslation()
@@ -160,9 +163,12 @@ export const OpenAiCodexProvider = ({
                     <ModelConfiguration
                         capabilities={pc.capabilities}
                         capabilityControls={
-                            imageProfiles && (
-                                <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
-                            )
+                            <>
+                                {webTools}
+                                {imageProfiles && (
+                                    <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
+                                )}
+                            </>
                         }
                         defaults={baseModel}
                         fields={{ capabilities: ["contextWindow", "maxTokens"] }}

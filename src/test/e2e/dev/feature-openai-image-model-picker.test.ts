@@ -9,6 +9,7 @@ interface StoredProfile {
     modelId?: string
     imageModelId?: string
     imageSource?: string
+    webToolsMode?: string
     openai?: { customModelEnabled?: boolean }
 }
 
@@ -72,8 +73,17 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
 
         await models.getByRole("option", { name: astra, exact: true }).click()
         await expect(search).toHaveValue(astra)
-        await card.getByRole("button", { name: "Capability Configuration", exact: true }).click()
+        const capabilities = card.getByRole("button", { name: "Capability Configuration", exact: true })
+        const webMode = card.getByRole("combobox", { name: "Web Tools mode", exact: true })
         const imageSource = card.getByRole("combobox", { name: "Image source", exact: true })
+        await expect(capabilities).toHaveCount(1)
+        await expect(webMode).toHaveCount(0)
+        await expect(imageSource).toHaveCount(0)
+        await capabilities.click()
+        const capabilityRegion = card.getByRole("region", { name: "Capability Configuration", exact: true })
+        await expect(capabilityRegion.getByRole("combobox", { name: "Image source", exact: true })).toBeVisible()
+        const webTools = capabilityRegion.getByRole("combobox", { name: "Web Tools mode", exact: true })
+        await webTools.selectOption({ label: "Local only" })
         await expect(card.getByRole("combobox", { name: "Image model", exact: true })).toHaveCount(0)
         server.setModelList("openai-compatible-chat", [refreshedChat, "gpt-image-2-2026-12-01"])
         await imageSource.selectOption({ label: "GPT Subscription" })
@@ -90,6 +100,7 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
                     modelId: profile?.modelId,
                     imageModelId: profile?.imageModelId,
                     source: profile?.imageSource,
+                    webToolsMode: profile?.webToolsMode,
                     isCustom: profile?.openai?.customModelEnabled === true,
                 }
             })
@@ -97,8 +108,28 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
                 modelId: astra,
                 imageModelId: remoteImage,
                 source: "IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION",
+                webToolsMode: "WEB_TOOLS_MODE_FORCE_LOCAL",
                 isCustom: false,
             })
+        await capabilities.click()
+        await expect(webMode).toHaveCount(0)
+        await capabilities.click()
+        await expect(webTools.locator("option:checked")).toHaveText("Local only")
+        await expect(images).toHaveValue(remoteImage)
+
+        for (const name of [E2E_PROFILE_NAMES.mockDeepSeek, E2E_PROFILE_NAMES.mockAnthropic, E2E_PROFILE_NAMES.mockClaudeCode]) {
+            const expand = sidebar.getByRole("button", { name: `Expand ${name}`, exact: true })
+            const collapse = sidebar.getByRole("button", { name: `Collapse ${name}`, exact: true })
+            if (await expand.isVisible()) await expand.click()
+            const profileCard = sidebar.getByTestId("api-profile-card").filter({ has: collapse })
+            const disclosure = profileCard.getByRole("button", { name: "Capability Configuration", exact: true })
+            const mode = profileCard.getByRole("combobox", { name: "Web Tools mode", exact: true })
+            await expect(disclosure).toHaveCount(1)
+            await expect(mode).toHaveCount(0)
+            await disclosure.click()
+            const region = profileCard.getByRole("region", { name: "Capability Configuration", exact: true })
+            await expect(region.getByRole("combobox", { name: "Web Tools mode", exact: true })).toBeVisible()
+        }
     } finally {
         await app.close()
     }

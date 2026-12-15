@@ -7,7 +7,7 @@ import { resolveOpenCodeReasoningConfig, resolveOpenCodeThinkingBudget } from "@
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { OPENCODE_CONSOLE_CATALOG, OPENCODE_GO_CATALOG } from "@shared/providers/provider-catalog-key"
 import { readProviderConfigField, withProviderConfigField } from "@shared/providers/provider-config"
-import { useMemo } from "react"
+import { type ReactNode, useMemo } from "react"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ProviderForm } from "../profile-ui/ProviderForm"
@@ -21,6 +21,7 @@ interface OpenCodeProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
     profile: ApiProfile
+    webTools?: ReactNode
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -66,7 +67,7 @@ function planOf(config: OpenCodeProviderConfig | undefined): OpenCodePlan {
  * the provider's nested config so the shipped `BaseProviderConfig` fields keep
  * their usual meaning.
  */
-export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate }: OpenCodeProviderProps) => {
+export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate, webTools }: OpenCodeProviderProps) => {
     const propConfig = useMemo<OpenCodeProviderConfig>(
         () => profile.opencode ?? OpenCodeProviderConfig.create({ mode: OpenCodeMode.OPEN_CODE_MODE_UNSPECIFIED }),
         [profile.opencode],
@@ -237,6 +238,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                     */}
                     <ModelConfiguration
                         capabilities={capabilityOverride}
+                        capabilityControls={webTools}
                         defaults={catalogModel}
                         fields={{ capabilities: ["contextWindow", "maxTokens"] }}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}

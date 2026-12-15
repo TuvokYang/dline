@@ -302,12 +302,6 @@ export const OpenAIProvider = ({
                             </VSCodeCheckbox>
                         ) : null}
 
-                        <ProviderWebToolsSettings
-                            hostedAvailable={hostedWebSearchAvailable}
-                            onChange={(webToolsMode) => onUpdate({ webToolsMode })}
-                            value={profile.webToolsMode}
-                        />
-
                         {(effortSupported || budgetSupported) && (
                             <ThinkingControl
                                 defaultEffort={thinking?.defaultEffort}
@@ -341,14 +335,21 @@ export const OpenAIProvider = ({
                     <ModelConfiguration
                         capabilities={pc.capabilities}
                         capabilityControls={
-                            imageProfiles && (
-                                <ImageSourceSettings
-                                    apiFormat={selectedApiFormat}
-                                    imageProfiles={imageProfiles}
-                                    onUpdate={onUpdate}
-                                    profile={profile}
+                            <>
+                                <ProviderWebToolsSettings
+                                    hostedAvailable={hostedWebSearchAvailable}
+                                    onChange={(webToolsMode) => onUpdate({ webToolsMode })}
+                                    value={profile.webToolsMode}
                                 />
-                            )
+                                {imageProfiles && (
+                                    <ImageSourceSettings
+                                        apiFormat={selectedApiFormat}
+                                        imageProfiles={imageProfiles}
+                                        onUpdate={onUpdate}
+                                        profile={profile}
+                                    />
+                                )}
+                            </>
                         }
                         defaults={baseModel}
                         disabledServerTools={pc.disabledServerTools}

@@ -8,6 +8,7 @@ import {
 import { pickSearchOverride, supportsSearchOverride } from "@shared/providers/model-web-search"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { ProfileDisclosure } from "../profile-ui"
 import { AIhubmixProvider } from "./AihubmixProvider"
 import { AnthropicProvider } from "./AnthropicProvider"
 import { AntigravityProvider } from "./AntigravityProvider"
@@ -52,6 +53,7 @@ import { VercelAIGatewayProvider } from "./VercelAIGatewayProvider"
 import { VertexProvider } from "./VertexProvider"
 import { VSCodeLmProvider } from "./VSCodeLmProvider"
 import { WandbProvider } from "./WandbProvider"
+import { WebToolsModeControl } from "./WebToolsModeControl"
 import { XaiProvider } from "./XaiProvider"
 import { ZAiProvider } from "./ZAiProvider"
 
@@ -90,45 +92,54 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, i
         onUpdateProfile(normalized)
     }
 
+    const common = { isPopup, onUpdate, profile, showModelOptions }
+    const webTools = <WebToolsModeControl onChange={(webToolsMode) => onUpdate({ webToolsMode })} value={profile.webToolsMode} />
+    switch (profile.provider) {
+        case "openai-codex":
+            return <OpenAiCodexProvider {...common} imageProfiles={imageProfiles} webTools={webTools} />
+        case "openai":
+            return <OpenAIProvider {...common} imageProfiles={imageProfiles} />
+        case "azure-openai":
+            return <AzureOpenAIProvider onUpdate={onUpdate} profile={profile} webTools={webTools} />
+        case "anthropic":
+            return <AnthropicProvider {...common} webTools={webTools} />
+        case "deepseek":
+            return <DeepSeekProvider {...common} />
+        case "opencode":
+            return <OpenCodeProvider {...common} webTools={webTools} />
+        case "antigravity":
+            return <AntigravityProvider {...common} webTools={webTools} />
+        default: {
+            const editor = renderProviderEditor(common)
+            return editor ? (
+                <>
+                    {editor}
+                    <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>{webTools}</ProfileDisclosure>
+                </>
+            ) : (
+                <div className="text-xs text-description">{t("settings.ui.configureProvider")}</div>
+            )
+        }
+    }
+}
+
+interface ProviderEditorProps {
+    profile: ApiProfile
+    isPopup?: boolean
+    onUpdate: (updates: Partial<ApiProfile>) => void
+    showModelOptions: boolean
+}
+
+function renderProviderEditor({ profile, isPopup, onUpdate, showModelOptions }: ProviderEditorProps) {
     switch (profile.provider) {
         case "cline":
             return <ClineProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "openai-codex":
-            return (
-                <OpenAiCodexProvider
-                    imageProfiles={imageProfiles}
-                    isPopup={isPopup}
-                    onUpdate={onUpdate}
-                    profile={profile}
-                    showModelOptions={showModelOptions}
-                />
-            )
         case "gemini":
             return <GeminiProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "openai":
-            return (
-                <OpenAIProvider
-                    imageProfiles={imageProfiles}
-                    isPopup={isPopup}
-                    onUpdate={onUpdate}
-                    profile={profile}
-                    showModelOptions={showModelOptions}
-                />
-            )
-        case "azure-openai":
-            return <AzureOpenAIProvider onUpdate={onUpdate} profile={profile} />
-        case "anthropic":
-            return (
-                <AnthropicProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
         case "bedrock":
             return <BedrockProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
         case "vscode-lm":
             return <VSCodeLmProvider onUpdate={onUpdate} profile={profile} />
-        case "deepseek":
-            return (
-                <DeepSeekProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
         case "openrouter":
             return (
                 <OpenRouterProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
@@ -247,21 +258,8 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, i
             )
         case "wandb":
             return <WandbProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "opencode":
-            return (
-                <OpenCodeProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
-        case "antigravity":
-            return (
-                <AntigravityProvider
-                    isPopup={isPopup}
-                    onUpdate={onUpdate}
-                    profile={profile}
-                    showModelOptions={showModelOptions}
-                />
-            )
         default:
-            return <div className="text-xs text-description">{t("settings.ui.configureProvider")}</div>
+            return undefined
     }
 }
 

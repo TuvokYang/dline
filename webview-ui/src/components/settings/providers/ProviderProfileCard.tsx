@@ -23,7 +23,6 @@ import { type ApiProfile, defaultProviderConfig } from "./ProviderProfile"
 import ApiProfileEditor from "./ProviderProfileEditor"
 import { profileDisplayName } from "./profileDisplayName"
 import { getCachedProviderDefaultImageModelId, getCachedProviderDefaultModelId, useProviderModels } from "./useProviderModels"
-import { WebToolsModeControl } from "./WebToolsModeControl"
 
 function formatThinkingSummary(t: UiTranslator, reasoning: ReasoningConfig | undefined, thinking: ThinkingConfig | undefined) {
     if (thinking?.supported !== true || (thinking.mode !== "effort" && thinking.mode !== "budget")) return undefined
@@ -280,16 +279,6 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                             ))}
                         </select>
                     </ProfileField>
-
-                    {hasProvider &&
-                        profile.provider !== "openai" &&
-                        profile.provider !== "deepseek" &&
-                        !isAntigravityDelegatedSubagent && (
-                            <WebToolsModeControl
-                                onChange={(webToolsMode) => onUpdate({ webToolsMode })}
-                                value={profile.webToolsMode}
-                            />
-                        )}
 
                     <ProfileSection aria-label={t("settings.ui.profileUsage")}>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

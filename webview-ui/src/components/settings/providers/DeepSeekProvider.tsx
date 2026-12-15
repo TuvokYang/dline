@@ -157,12 +157,6 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                         selectedApiFormat={selectedApiFormat}
                     />
 
-                    <ProviderWebToolsSettings
-                        hostedAvailable={hostedWebSearchAvailable}
-                        onChange={(webToolsMode) => onUpdate({ webToolsMode })}
-                        value={profile.webToolsMode}
-                    />
-
                     {supportsThinking ? (
                         <>
                             <div style={{ marginTop: 8 }}>
@@ -207,6 +201,13 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
 
                     <ModelConfiguration
                         capabilities={pc.capabilities}
+                        capabilityControls={
+                            <ProviderWebToolsSettings
+                                hostedAvailable={hostedWebSearchAvailable}
+                                onChange={(webToolsMode) => onUpdate({ webToolsMode })}
+                                value={profile.webToolsMode}
+                            />
+                        }
                         defaults={modelDefaults}
                         fields={{
                             capabilities: ["contextWindow", "maxTokens"],
