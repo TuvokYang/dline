@@ -73,16 +73,14 @@ message AutoApprovalActions {
   optional bool focus_chain = 9;
   optional bool use_web = 10;
   optional bool generate_images = 11;
-  optional bool create_workspace_entries = 12;
-  optional bool create_external_entries = 13;
-  optional bool copy_workspace_entries = 14;
-  optional bool copy_external_entries = 15;
+  // Do not interpret an old, narrower permission as approval for the entire group.
+  reserved 12 to 15, 18 to 21;
+  reserved "create_workspace_entries", "create_external_entries", "copy_workspace_entries", "copy_external_entries";
+  reserved "move_workspace_entries", "move_external_entries", "rename_workspace_entries", "rename_external_entries";
   optional bool delete_workspace_entries = 16;
   optional bool delete_external_entries = 17;
-  optional bool move_workspace_entries = 18;
-  optional bool move_external_entries = 19;
-  optional bool rename_workspace_entries = 20;
-  optional bool rename_external_entries = 21;
+  optional bool change_workspace_entries = 22;
+  optional bool change_external_entries = 23;
 }
 
 // Auto approval settings for task execution

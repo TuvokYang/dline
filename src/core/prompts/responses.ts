@@ -99,6 +99,18 @@ export const formatResponse = {
 
     toolCanonicalizationFailed: () => generateToolResponse("toolHandlers", "toolCanonicalizationFailed"),
 
+    filesystemInvalid: (param: string) => generateToolResponse("toolHandlers", "filesystemInvalid", { PARAM: param }),
+
+    filesystemResult: (result: object) =>
+        generateToolResponse("toolHandlers", "filesystemResult", { RESULT: JSON.stringify(result) }),
+
+    previewResult: (result: object) => generateToolResponse("toolHandlers", "previewResult", { RESULT: JSON.stringify(result) }),
+
+    previewError: (code: string) => generateToolResponse("toolHandlers", "previewError", { CODE: code }),
+
+    filesystemNotApproved: () => generateToolResponse("toolHandlers", "filesystemNotApproved"),
+    filesystemActionChanged: () => generateToolResponse("toolHandlers", "filesystemActionChanged"),
+
     postCommitRefused: () => generateToolResponse("toolHandlers", "postCommitRefused"),
 
     missingToolParameterError: (paramName: string) =>

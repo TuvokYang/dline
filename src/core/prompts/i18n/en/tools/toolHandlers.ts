@@ -129,6 +129,15 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
         "The editable GitHub issue form was opened. Attachments were not uploaded by Dline; the user must add them in the GitHub form before submitting.",
     reportBugCancelled: "The user cancelled the bug report preview. No GitHub issue or support authorization was opened.",
 
+    filesystemInvalid: "Invalid or missing filesystem_operation parameter: @PARAM@. Check the operation's permitted arguments.",
+    filesystemResult: "Filesystem operation result: @RESULT@",
+    previewResult: "UI preview result: @RESULT@",
+    previewError:
+        "UI preview request did not return a result [@CODE@]. If a save was interrupted, do not assume it was published or discarded.",
+    filesystemNotApproved: "The filesystem operation has no verified approval for its paths. Nothing was changed.",
+    filesystemActionChanged:
+        "[filesystem_action_changed] Resolving path aliases changed the approved action between a move and a rename. Nothing was changed. Verify the source and destination before submitting a new call.",
+
     // ApprovedToolBoundary
     toolScopeWidened:
         "[scope_widened] Tool execution was refused because the canonical target escapes the scope approved for this call. Retry with the canonical external path so the correct approval can be requested.",

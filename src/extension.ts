@@ -55,6 +55,7 @@ import { VscodeTerminalManager } from "./hosts/vscode/terminal/VscodeTerminalMan
 import { VscodeTerminalPool } from "./hosts/vscode/terminal/VscodeTerminalPool"
 import { DefaultVscodeTerminalPoolRuntime } from "./hosts/vscode/terminal/VscodeTerminalPoolRuntime"
 import { VscodeWindowsProcessTreeProvider } from "./hosts/vscode/terminal/VscodeWindowsProcessTreeProvider"
+import { UiPreviewPanels } from "./hosts/vscode/ui-preview/UiPreviewPanel"
 import { VscodeDiffViewProvider } from "./hosts/vscode/VscodeDiffViewProvider"
 import { VscodeWebviewProvider } from "./hosts/vscode/VscodeWebviewProvider"
 import { VscodeWorkspaceTreeWatch } from "./hosts/vscode/VscodeWorkspaceTreeWatch"
@@ -870,6 +871,11 @@ function setupHostProvider(context: ExtensionContext) {
         windowsProcessTreeProvider,
         new VscodeWorkspaceTreeWatch(),
     )
+    if (vscode.env.uiKind === vscode.UIKind.Desktop) {
+        const previews = new UiPreviewPanels()
+        HostProvider.get().openPreviewPanel = (input) => previews.open(input)
+        context.subscriptions.push(previews)
+    }
 }
 
 function getUriPath(url: string): string | undefined {

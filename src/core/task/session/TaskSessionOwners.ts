@@ -1,3 +1,4 @@
+import type { PreviewService } from "@core/ui-preview/PreviewService"
 import type { TaskFileTracker } from "@integrations/checkpoints/TaskFileTracker"
 import type { ICheckpointManager } from "@integrations/checkpoints/types"
 import type { CommandExecutor } from "@integrations/terminal/CommandExecutor"
@@ -34,6 +35,7 @@ export interface TaskSessionOwners {
     readonly promptCache: PromptCacheHealthTracker
     readonly toolState: DefaultToolHandlerState
     readonly toolExecution: TaskToolExecutionOwner
+    readonly previews?: PreviewService
     readonly interactions: TaskInteractionOwner
     readonly browser: BrowserSession
     readonly commands: CommandExecutor

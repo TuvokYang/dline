@@ -16,6 +16,7 @@ import { openGlobalMetricsRuntime } from "@core/metrics/GlobalMetricsRuntime"
 import { formatResponse } from "@core/prompts/responses"
 import { executeReportBugOutcome } from "@core/reporting/ReportBugWorkflow"
 import type { StateManager } from "@core/storage/StateManager"
+import { PreviewService } from "@core/ui-preview/PreviewService"
 import { isMultiRootEnabled } from "@core/workspace/multi-root-utils"
 import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import type { ContextWindowIndicatorSnapshot } from "@shared/context-window-indicator"
@@ -768,6 +769,19 @@ export class TaskSessionCompositionService {
         // One owner per task session: the provider request grants the turn's
         // authority and the tool gate reads it back under the same turn identity.
         const turnAuthority = new TaskTurnAuthority()
+        const previews = persistence.layout
+            ? new PreviewService(persistence.layout, options.taskId, {
+                  canWrite: () => session?.assembly.runtime.isWritable() === true,
+              })
+            : undefined
+        if (previews) {
+            resources.add({
+                release: async () => {
+                    previews.stopWriting()
+                    await previews.drain()
+                },
+            })
+        }
         const toolExecution = new TaskToolExecutionOwner({
             taskId: options.taskId,
             taskIncarnationId,
@@ -783,6 +797,7 @@ export class TaskSessionCompositionService {
             api,
             toolState,
             services: tool.services,
+            previews,
             interactions,
             callbacks: tool.callbacks,
             readState,
@@ -883,6 +898,7 @@ export class TaskSessionCompositionService {
             promptCache,
             toolState,
             toolExecution,
+            previews,
             interactions,
             browser: tool.browser,
             commands: tool.commands,

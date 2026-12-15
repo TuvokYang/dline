@@ -1,11 +1,13 @@
-import { AutoApprovalSettings } from "@shared/AutoApprovalSettings"
+import type { AutoApprovalSettings } from "@shared/AutoApprovalSettings"
+
+type ActionId = keyof AutoApprovalSettings["actions"]
 
 export interface ActionMetadata {
-    id: keyof AutoApprovalSettings["actions"] | "enableNotifications"
+    id: ActionId | "enableNotifications"
     label: string
     shortName: string
     icon: string
     subAction?: ActionMetadata
     sub?: boolean
-    parentActionId?: string
+    parentActionId?: ActionId
 }

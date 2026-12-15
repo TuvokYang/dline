@@ -3,6 +3,7 @@ import {
     type GenerationLoopVerdict,
     readableReasoning,
 } from "@core/api/stream/generation-loop-detector"
+import { StreamBudget } from "@core/api/stream/StreamBudget"
 import { createIdentityFactory, type IdentityFactory } from "@core/api/transform/block-identity"
 import type { ApiStreamChunk, ApiStreamToolCallsChunk } from "@core/api/transform/stream"
 import { createStreamNormalizer, normalizeApiStream } from "@core/api/transform/stream-identity-normalizer"
@@ -197,7 +198,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                 const stream = yield* this.openStream(turn, input.signal, retryBudget, clock, quotaWait)
                 if (!stream) return
                 try {
+                    const budget = new StreamBudget()
                     for await (const chunk of stream) {
+                        const pause = budget.pause()
+                        if (pause) await pause
                         if (input.signal.aborted) break
                         if (turnEnded && chunk.type !== "usage") {
                             // Leaving the loop closes the iterator; aborting the handler also
@@ -215,9 +219,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                                 break
                             case "text": {
                                 text += chunk.text
-                                const frame = partialParse.time("xml", () =>
-                                    xmlPreview.read(replyMarkup(text, { holdOpenCall: true })),
-                                )
+                                const frame = partialParse.time("xml", () => {
+                                    const markup = replyMarkup(text, { holdOpenCall: true })
+                                    return xmlPreview.read(markup, markup === text ? chunk.text : undefined)
+                                })
                                 prose = frame.prose
                                 // Judge this chunk's own prose. A verdict leaves before anything of
                                 // the stopped reply is shown: the check below the switch aborts the

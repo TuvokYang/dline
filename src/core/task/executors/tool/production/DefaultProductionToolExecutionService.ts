@@ -381,7 +381,9 @@ export class DefaultProductionToolExecutionService implements ProductionToolExec
             const message =
                 boundary.code === "scope_widened"
                     ? formatResponse.toolScopeWidened()
-                    : formatResponse.toolCanonicalizationFailed()
+                    : boundary.code === "filesystem_action_changed"
+                      ? formatResponse.filesystemActionChanged()
+                      : formatResponse.toolCanonicalizationFailed()
             await presentToolRefusal(config, block, message)
             return serializeResult(input.invocation, formatResponse.toolError(message), description, {
                 stage: "authorization",
@@ -404,6 +406,7 @@ export class DefaultProductionToolExecutionService implements ProductionToolExec
             }
             config = createLocalWebSearchFallbackConfig(config, message)
         }
+        if (boundary.filesystem) config = { ...config, approvedFilesystemCall: boundary.filesystem }
         const result = normalizeToolExecutionResult(await this.options.runtime.execute(config, block))
         const response = await this.deferWithoutRoom(
             config,

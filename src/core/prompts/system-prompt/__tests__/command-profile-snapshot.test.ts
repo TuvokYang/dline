@@ -1,29 +1,51 @@
-import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
-import { condenseToolResponse } from "../../commands"
-import { assertPromptContent } from "./snapshot-content"
+import { afterAll, describe, expect, it } from "vitest"
+import {
+    condenseToolResponse,
+    deepPlanningToolResponse,
+    explainChangesToolResponse,
+    newRuleToolResponse,
+    newTaskToolResponse,
+    reportBugToolResponse,
+} from "../../commands"
+import { SNAPSHOT_PROFILES, SNAPSHOT_TRANSPORTS } from "./profile-snapshot-cases"
+import { checkSnapshot, checkSnapshotSet } from "./snapshot-files"
 
 const snapshotDir = join(__dirname, "__snapshots__", "profiles", "commands")
-const updateSnapshots = process.env.UPDATE_NEW_PROMPT_SNAPSHOTS === "true"
-
 const focusCases = [
     { name: "focus-on", enabled: true },
     { name: "focus-off", enabled: false },
 ]
 
-describe("compact command snapshots", () => {
-    it.each(focusCases)("renders the summary instruction with $name", async ({ name, enabled }) => {
-        const filename = `compact.${name}.command.snap`
-        const snapshot = join(snapshotDir, filename)
-        const content = condenseToolResponse({ enabled })
+const cases = [
+    ...SNAPSHOT_PROFILES.flatMap((profile) =>
+        SNAPSHOT_TRANSPORTS.flatMap((transport) =>
+            focusCases.map(({ name, enabled }) => ({
+                name: `deep-planning.${profile}.${transport}.${name}.command.snap`,
+                generate: () => deepPlanningToolResponse(profile, { enabled }, undefined, transport === "native"),
+            })),
+        ),
+    ),
+    ...focusCases.map(({ name, enabled }) => ({
+        name: `compact.${name}.command.snap`,
+        generate: () => {
+            const content = condenseToolResponse({ enabled })
+            expect(content.startsWith('<explicit_instructions type="summarize_task">\n')).toBe(true)
+            return content
+        },
+    })),
+    { name: "new-task.xml.command.snap", generate: newTaskToolResponse },
+    { name: "new-rule.xml.command.snap", generate: newRuleToolResponse },
+    { name: "report-bug.xml.command.snap", generate: reportBugToolResponse },
+    { name: "explain-changes.xml.command.snap", generate: explainChangesToolResponse },
+]
 
-        expect(content.startsWith('<explicit_instructions type="summarize_task">\n')).toBe(true)
-        assertPromptContent(filename, content)
-        if (updateSnapshots) {
-            await writeFile(snapshot, content, "utf-8")
-            return
-        }
-        expect(content).toBe(await readFile(snapshot, "utf-8"))
-    })
+describe("complete command snapshots", () => {
+    afterAll(() =>
+        checkSnapshotSet(
+            snapshotDir,
+            cases.map(({ name }) => name),
+        ),
+    )
+    it.each(cases)("$name", ({ name, generate }) => checkSnapshot(snapshotDir, name, generate()))
 })

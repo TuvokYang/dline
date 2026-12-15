@@ -293,7 +293,7 @@
           },
           "requires_approval": {
             "type": "boolean",
-            "description": "A boolean indicating whether this command requires explicit user approval before execution when auto-approve is enabled. Set to true for potentially impactful operations such as installing or uninstalling packages, deleting or overwriting files, changing system configuration, performing network operations, or running commands with other unintended side effects. Set to false for safe operations such as reading files or directories, running development servers, and building projects, or for a series of non-dangerous operations that the user has explicitly authorized."
+            "description": "Set false for safe in-scope commands such as local tests, lint, type checks, and builds. Also set false for a documented maintenance command that only refreshes expected, recoverable generated test artifacts such as prompt snapshots within the authorized scope. Set true for potentially impactful operations such as package installation or removal, deleting or overwriting other files, changing system configuration, network operations, or other unintended side effects, unless the user explicitly authorizes the specific non-dangerous operation. This parameter does not override tool permissions or other approval rules."
           },
           "background": {
             "type": "boolean",
@@ -684,6 +684,153 @@
         },
         "required": [
           "input"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "filesystem_operation",
+      "description": "Create an empty file or directory, or delete, copy, or move filesystem entries without a shell. For file contents, use write_to_file. Deletion does not use a trash folder. Every call requires approval under the tool's policy. Only completed means success. A partial result reports recorded changes, failed steps, and work not executed; inspect the affected paths before continuing. An error reports the failing path and code; a structured cancelled result records no changes. If a restored call has no usable result or only a generic interruption notice, its effects are unknown: verify the affected paths before retrying. Do not assume nothing changed or that changes were rolled back.",
+      "strict": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "description": "Use create, delete, copy, or move. To rename a file or directory, use move with a new name in the same parent directory; never pass rename as the operation.",
+            "enum": [
+              "create",
+              "delete",
+              "copy",
+              "move"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "The source for copy or move, otherwise the target. Use a workspace-relative path, optionally prefixed with @root: in multi-root workspaces. Use an absolute path outside the workspace."
+          },
+          "destination_path": {
+            "type": "string",
+            "description": "Required for copy and move. Omit for create or delete. Uses the same path syntax as path."
+          },
+          "entry_type": {
+            "type": "string",
+            "description": "file or directory. Required for create. For other operations omit it to use the actual entry type, or provide it as a precondition.",
+            "enum": [
+              "file",
+              "directory"
+            ]
+          },
+          "recursive": {
+            "type": "boolean",
+            "description": "Set true to delete a non-empty directory, copy a directory, or replace an existing directory with copy or move. Omit for create. Defaults to false."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Permit replacing an existing destination for copy or move, or truncating an existing regular file to empty for create. Omit for delete. Defaults to false. Scope-based auto-approval for overwrite also requires delete permission in the same approval scope."
+          },
+          "create_parents": {
+            "type": "boolean",
+            "description": "Permit creation of missing parent directories for create, copy, or move. Defaults to false."
+          },
+          "access": {
+            "type": "string",
+            "description": "Declare write. Even if you declare read, this operation still requires write permission.",
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "is_safe": {
+            "type": "boolean",
+            "description": "Set true only when the operation is safe. Set false for destructive or uncertain operations, including deleting entries, moving sources, or replacing data; false rules out scope-based auto-approval."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Use external if either path is outside the workspace, otherwise workspace. Declaring workspace cannot reduce the actual scope.",
+            "enum": [
+              "workspace",
+              "external"
+            ]
+          },
+          "requires_approval": {
+            "type": "boolean",
+            "description": "Set true to request user approval and rule out scope-based auto-approval. Task-wide approval settings still apply; false does not grant approval."
+          }
+        },
+        "required": [
+          "operation",
+          "path",
+          "access",
+          "is_safe",
+          "scope",
+          "requires_approval"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "render_ui",
+      "description": "Save a new UI prototype or source revision for this task, returning the preview and version IDs and adding a chat card. By default this only saves source. You can optionally request playback of the newly published HTML version in the desktop editor. This tool does not run host commands, use host paths, or write to the workspace.",
+      "strict": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "change": {
+            "type": "string",
+            "description": "A JSON string. To create: {\"kind\":\"create\",\"title\":\"…\",\"framework\":\"html|react|vue|angular\",\"files\":[{\"path\":\"index.html\",\"content\":\"…\"}]}. Supply one framework value. To update: {\"kind\":\"update\",\"previewId\":\"…\",\"baseId\":\"…\",\"edits\":[{\"kind\":\"add|replace|delete\",\"path\":\"…\",\"content\":\"…\"}]}. Use one edit kind per entry; delete omits content. Paths are relative with / separators. An ordinary update must start at the latest saved version. Set \"derive\":true only to publish a new version from a deliberately selected older base. Omitted files are inherited."
+          },
+          "run": {
+            "type": "boolean",
+            "description": "Defaults to false. Set true only to request playback of the saved HTML revision, subject to the tool approval policy. Set up HTML in index.html and keep JavaScript and CSS within the saved files. A result of run=requested means playback was requested, not that scripts ran successfully. To let the user start it from the card, omit run."
+          }
+        },
+        "required": [
+          "change"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "read_ui_preview",
+      "description": "Read the file list or text from an exact published UI preview version in this task. Use the IDs from a saved result. Drafts, host paths, and other tasks cannot be read with this tool.",
+      "strict": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "description": "The preview ID returned by render_ui."
+          },
+          "version_id": {
+            "type": "string",
+            "description": "The exact saved version ID returned by render_ui."
+          },
+          "path": {
+            "type": "string",
+            "description": "A relative virtual file path listed in that version. Omit to list files."
+          },
+          "start_line": {
+            "type": "integer",
+            "description": "The first line to read, starting at 1. Only valid when path is supplied."
+          },
+          "end_line": {
+            "type": "integer",
+            "description": "The last line to read, inclusive. Only valid with path, and at most 200 lines per read. Large text may be truncated."
+          }
+        },
+        "required": [
+          "preview_id",
+          "version_id"
         ],
         "additionalProperties": false
       }

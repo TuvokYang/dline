@@ -1,3 +1,8 @@
+import {
+    FILESYSTEM_APPROVAL_KEYS,
+    type FilesystemApprovalAction,
+    type FilesystemApprovalActions,
+} from "@shared/AutoApprovalSettings"
 import { KERNEL_CONVERSATIONAL_TOOL_IDS, KernelToolId } from "./tool-identities"
 
 export interface AutoApprovalSettingsLike {
@@ -13,7 +18,7 @@ export interface AutoApprovalSettingsLike {
         useMcp?: boolean
         generateImages?: boolean
         focusChain?: boolean
-    }
+    } & FilesystemApprovalActions
 }
 
 /**
@@ -89,6 +94,9 @@ export interface PermissionScopeContext {
     isSafeCommand?: boolean
     /** Optional tool-local gate applied in addition to its permission-scope toggle. */
     isToolAutoApproveEnabled?: boolean
+    /** Tree operation facts; deliberately independent of legacy text editing toggles. */
+    filesystemAction?: FilesystemApprovalAction
+    filesystemOverwrite?: boolean
 }
 
 /** Scopes whose ceiling the user may configure. */
@@ -209,6 +217,7 @@ const EDIT_TOOLS: ReadonlySet<KernelToolId> = new Set([
     KernelToolId.FILE_EDIT,
     KernelToolId.NEW_RULE,
     KernelToolId.APPLY_PATCH,
+    KernelToolId.FILESYSTEM_OPERATION,
     KernelToolId.REPLACE_TEXT,
     KernelToolId.RENAME,
 ])
@@ -225,6 +234,7 @@ const DIRECT_SCOPES: Partial<Record<KernelToolId, PermissionScope>> = {
     [KernelToolId.LOAD_MCP]: "mcp",
     [KernelToolId.KILL_COMMAND]: "terminate_command",
     [KernelToolId.GENERATE_IMAGE]: "generate_image",
+    [KernelToolId.READ_UI_PREVIEW]: "read_workspace",
     [KernelToolId.TODO]: "focus_chain",
     [KernelToolId.CHANGE_TODO_LIST]: "focus_chain",
     [KernelToolId.NEW_TASK]: "subagent",
@@ -313,6 +323,17 @@ function isScopeToggledOn(scope: PermissionScope, settings: AutoApprovalSettings
     }
 }
 
+function isFilesystemToggledOn(settings: AutoApprovalSettingsLike, context?: PermissionScopeContext): boolean {
+    const action = context?.filesystemAction
+    if (!action) return false
+    const scope = context?.isExternalPath ? "external" : "workspace"
+    const permission = action === "delete" ? "delete" : "change"
+    return (
+        settings.actions[FILESYSTEM_APPROVAL_KEYS[permission][scope]] === true &&
+        (context?.filesystemOverwrite !== true || settings.actions[FILESYSTEM_APPROVAL_KEYS.delete[scope]] === true)
+    )
+}
+
 /** Inputs to one approval decision. */
 export interface ApprovalKindInput {
     toolName: string
@@ -379,7 +400,11 @@ export function resolveApprovalKind(input: ApprovalKindInput): ApprovalDecision 
     }
 
     const blanketGrants = input.blanket?.yoloMode === true || input.blanket?.approveAll === true
-    const scopedToggleGrants = input.context?.isToolAutoApproveEnabled !== false && isScopeToggledOn(scope, input.settings)
+    const scopeToggledOn =
+        tool === KernelToolId.FILESYSTEM_OPERATION
+            ? isFilesystemToggledOn(input.settings, input.context)
+            : isScopeToggledOn(scope, input.settings)
+    const scopedToggleGrants = input.context?.isToolAutoApproveEnabled !== false && scopeToggledOn
     if (blanketGrants || scopedToggleGrants) {
         return { kind: "automatic", scope, ceiling }
     }

@@ -2,6 +2,9 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { ContextBudgetLedger } from "@core/context/context-management/context-budget-ledger"
+import * as hookExecutor from "@core/hooks/hook-executor"
+import { InstanceLayout } from "@core/storage/instance"
+import { PreviewService } from "@core/ui-preview/PreviewService"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
 import { MAX_TOOL_RESULT_TEXT_BYTES } from "@shared/content-limits"
 import { WebToolsMode } from "@shared/proto/dline/provider/common"
@@ -9,6 +12,9 @@ import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it, vi } from "vitest"
 import { replayDurableToolResult } from "../../../../DurableToolResult"
 import type { ToolInvocationEnvelope } from "../../../../stores/payload/TaskPayloadEnvelopes"
+import { FilesystemOperationToolHandler } from "../../../../tools/handlers/FilesystemOperationToolHandler"
+import { ReadUiPreviewToolHandler } from "../../../../tools/handlers/ReadUiPreviewToolHandler"
+import { RenderUiToolHandler } from "../../../../tools/handlers/RenderUiToolHandler"
 import { ToolExecutorCoordinator } from "../../../../tools/ToolExecutorCoordinator"
 import type { TaskConfig } from "../../../../tools/types/TaskConfig"
 import { createDeniedSurface } from "../../ToolDomainSurface"
@@ -245,6 +251,189 @@ describe("DefaultProductionToolExecutionService", () => {
             )
         } finally {
             await fs.rm(temporaryRoot, { recursive: true, force: true })
+        }
+    })
+
+    it.each([true, false])("records the filesystem result once when PreToolUse cancels: %s", async (cancel) => {
+        const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "dline-fs-hook-"))
+        const entry = path.join(cwd, "fixture.txt")
+        const retained = path.join(cwd, "retained.txt")
+        const states: string[] = []
+        const hook = vi.spyOn(hookExecutor, "executeHook").mockResolvedValue({ cancel, wasCancelled: false })
+        try {
+            await fs.writeFile(entry, "to be deleted")
+            await fs.writeFile(retained, "leave alone")
+            const state = {
+                ...toolConfig().taskState,
+                didEditFile: false,
+                operationSignal: new AbortController().signal,
+                fileReadCache: new Map([
+                    [entry.toLowerCase(), {}],
+                    [retained.toLowerCase(), {}],
+                ]),
+            }
+            const trackModification = vi.fn()
+            const trackFileContext = vi.fn()
+            const say = vi.fn(async (_type: string, text?: string) => {
+                states.push(JSON.parse(text ?? "{}").filesystemOperation.status)
+                return approvalRow.ts
+            })
+            const coordinator = admittedCoordinator()
+            const handler = new FilesystemOperationToolHandler()
+            coordinator.register(handler)
+            const service = new DefaultProductionToolExecutionService({
+                taskId: "task-1",
+                config: configFactory(
+                    {
+                        api: { getModel: () => ({ id: "fixture" }) },
+                        taskState: state,
+                        services: {
+                            stateManager: {
+                                getGlobalSettingsKey: (key: string) => (key === "hooksEnabled" ? true : 4),
+                                getSettingsKeyForTask: () => "act",
+                                resolveApiConfiguration: () => ({ configuration: {} }),
+                            },
+                            taskFileTracker: { trackModification },
+                            fileContextTracker: { trackFileContext },
+                        },
+                        callbacks: {
+                            say,
+                            clearActiveHookExecution: async () => {},
+                            cancelTask: async () => states.push("teardown"),
+                        },
+                        messageState: { clineMessages: [approvalRow] },
+                    } as unknown as Partial<TaskConfig>,
+                    cwd,
+                ),
+                runtime: {
+                    coordinator,
+                    execute: (...args: Parameters<typeof handler.execute>) => handler.execute(...args),
+                } as unknown as ProductionToolHandlerRuntime,
+            })
+            const result = await service.execute({
+                command: { commandId: "command-1", turnId: "turn-1", dlineTid: INVOCATION.dlineTid, invocationRef: "ref-1" },
+                invocation: {
+                    ...INVOCATION,
+                    toolName: DlineDefaultTool.FILESYSTEM_OPERATION,
+                    input: {
+                        operation: "delete",
+                        path: "fixture.txt",
+                        access: "write",
+                        scope: "workspace",
+                        is_safe: false,
+                        requires_approval: true,
+                    },
+                },
+                surface: createDeniedSurface("detached_domain"),
+            })
+
+            expect(states).toEqual(cancel ? ["cancelled", "teardown"] : ["completed"])
+            expect(say.mock.calls).toHaveLength(1)
+            expect(state.didEditFile).toBe(!cancel)
+            expect(state.fileReadCache.has(entry.toLowerCase())).toBe(cancel)
+            expect(state.fileReadCache.has(retained.toLowerCase())).toBe(true)
+            expect(trackFileContext).not.toHaveBeenCalled()
+            if (cancel) {
+                expect(result).toMatchObject({ failed: true, failure: { code: "hook_cancelled" } })
+                await expect(fs.readFile(entry, "utf8")).resolves.toBe("to be deleted")
+                expect(trackModification).not.toHaveBeenCalled()
+            } else {
+                expect(result.failed).toBeUndefined()
+                expect(replayDurableToolResult(result.content)).toMatchObject([
+                    { type: "tool_result", content: expect.stringContaining('"status":"completed"') },
+                ])
+                await expect(fs.stat(entry)).rejects.toMatchObject({ code: "ENOENT" })
+                expect(trackModification).toHaveBeenCalledWith(entry)
+            }
+        } finally {
+            hook.mockRestore()
+            await fs.rm(cwd, { recursive: true, force: true })
+        }
+    })
+
+    it("publishes and reads an exact UI preview revision through approved tool execution", async () => {
+        const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "dline-preview-tools-"))
+        const layout = new InstanceLayout(path.join(cwd, "task-1"))
+        const previews = new PreviewService(layout, "task-1", { canWrite: () => true })
+        const render = new RenderUiToolHandler()
+        const read = new ReadUiPreviewToolHandler()
+        const coordinator = admittedCoordinator()
+        coordinator.register(render)
+        coordinator.register(read)
+        const say = vi.fn(async (_kind: string, _text: string) => 99)
+        const requests: { previewId: string; versionId: string }[] = []
+        const runPreview: NonNullable<TaskConfig["callbacks"]["runPreview"]> = async (ref) => {
+            requests.push(ref)
+            return true
+        }
+        const runtime = {
+            coordinator,
+            execute: (config: TaskConfig, block: Parameters<typeof render.execute>[1]) =>
+                block.name === render.name ? render.execute(config, block) : read.execute(config, block),
+        } as unknown as ProductionToolHandlerRuntime
+        const config = configFactory(
+            {
+                previews,
+                taskState: { ...toolConfig().taskState, operationSignal: new AbortController().signal },
+                callbacks: { say, runPreview },
+                messageState: { clineMessages: [approvalRow] },
+            } as unknown as Partial<TaskConfig>,
+            cwd,
+        )
+        const execution = new DefaultProductionToolExecutionService({ taskId: "task-1", config, runtime })
+        const run = (toolName: DlineDefaultTool, input: ToolInvocationEnvelope["input"]) =>
+            execution.execute({
+                command: { commandId: "command-1", turnId: "turn-1", dlineTid: INVOCATION.dlineTid, invocationRef: "ref-1" },
+                invocation: { ...INVOCATION, toolName, input },
+                surface: createDeniedSurface("detached_domain"),
+            })
+        try {
+            const change = {
+                kind: "create",
+                title: "Fixture",
+                framework: "html",
+                files: [{ path: "index.html", content: "before\n<p>Read only this line</p>\nafter" }],
+            }
+            const renderInput = { change: JSON.stringify(change), run: true }
+            const saved = await run(render.name, renderInput)
+            expect(saved.failed).toBeUndefined()
+            expect(say).toHaveBeenCalledOnce()
+            const { uiPreview } = JSON.parse(say.mock.calls[0][1])
+            expect(uiPreview).toMatchObject({ title: "Fixture", framework: "html" })
+            const ref = { preview_id: uiPreview.previewId, version_id: uiPreview.versionId }
+            const result = await run(read.name, { ...ref, path: "index.html", start_line: 2, end_line: 2 })
+            const [toolResult] = replayDurableToolResult(result.content) ?? []
+            expect(toolResult).toMatchObject({ type: "tool_result", content: expect.any(String) })
+            if (toolResult?.type !== "tool_result" || typeof toolResult.content !== "string")
+                throw new Error("Missing UI preview result")
+            expect(JSON.parse(toolResult.content.slice(toolResult.content.indexOf("{")))).toMatchObject({
+                previewId: uiPreview.previewId,
+                versionId: uiPreview.versionId,
+                path: "index.html",
+                start: 2,
+                end: 2,
+                totalLines: 3,
+                text: "<p>Read only this line</p>",
+            })
+            await expect(run(read.name, { ...ref, path: "../notes.txt" })).resolves.toMatchObject({
+                failed: true,
+                failure: { stage: "validation" },
+            })
+            const replay = await run(render.name, renderInput)
+            expect(replay.failed).toBeUndefined()
+            const [replayed] = replayDurableToolResult(replay.content) ?? []
+            if (replayed?.type !== "tool_result" || typeof replayed.content !== "string")
+                throw new Error("Missing replayed UI preview result")
+            expect(JSON.parse(replayed.content.slice(replayed.content.indexOf("{")))).toMatchObject({
+                versionId: uiPreview.versionId,
+                run: "not_started",
+            })
+            expect(requests).toEqual([{ previewId: uiPreview.previewId, versionId: uiPreview.versionId }])
+            await expect(fs.stat(path.join(cwd, "index.html"))).rejects.toMatchObject({ code: "ENOENT" })
+        } finally {
+            previews.stopWriting()
+            await previews.drain()
+            await fs.rm(cwd, { recursive: true, force: true })
         }
     })
 

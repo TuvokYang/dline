@@ -8,6 +8,8 @@ import type { CommandPermissionController } from "@core/permissions"
 import type { ExplicitInstructionAuthorization, ExplicitInstructionConsumePort } from "@core/task/explicit-instructions/types"
 import type { FocusChainUpdateResult } from "@core/task/focus-chain/update-result"
 import type { ChecklistChange } from "@core/task/telemetry/ChecklistDiff"
+import type { RevisionRef } from "@core/ui-preview/PreviewRevisions"
+import type { PreviewService } from "@core/ui-preview/PreviewService"
 import type { TaskFileTracker } from "@integrations/checkpoints/TaskFileTracker"
 import type { DiffViewProvider } from "@integrations/editor/DiffViewProvider"
 import type { CommandCancellationResult, CommandExecutionOptions, CommandExecutionOutcome } from "@integrations/terminal"
@@ -41,6 +43,7 @@ import type {
 } from "../../interaction/InteractionProtocol"
 import type { MessageStateHandler } from "../../message-state"
 import type { HookExecution } from "../../types/HookExecution"
+import type { ApprovedFilesystemCall } from "../filesystem/FilesystemCall"
 import type { ToolHandlerState } from "../state/ToolHandlerState"
 import type { SubagentCapabilitySelection } from "../subagent/SubagentCapabilitySelection"
 import type { SubagentFanoutBudget } from "../subagent/SubagentFanoutBudget"
@@ -131,6 +134,9 @@ export interface TaskConfig {
     settlePrecedingProgress?: () => Promise<void>
     /** Manual approval outcome delivered once to this handler invocation. */
     admissionOutcome?: ToolAdmissionOutcome
+    /** Scope and path facts for this approved filesystem invocation, resolved outside the handler. */
+    approvedFilesystemCall?: ApprovedFilesystemCall
+    previews?: Pick<PreviewService, "commitWithOutcome" | "read" | "readFile">
 
     // Callbacks (strongly typed)
     callbacks: TaskCallbacks
@@ -187,6 +193,8 @@ export interface TaskServices {
  * All callback functions available to tool handlers
  */
 export interface TaskCallbacks {
+    /** Request playback of an already published revision in the current editor opening. */
+    runPreview?(ref: RevisionRef, signal?: AbortSignal): Promise<boolean>
     say: (
         type: UiSay,
         text?: string,

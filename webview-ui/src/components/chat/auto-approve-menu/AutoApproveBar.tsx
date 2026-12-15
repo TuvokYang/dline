@@ -5,14 +5,16 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { getAsVar, VSC_TITLEBAR_INACTIVE_FOREGROUND } from "@/utils/vscStyles"
 import { ChatUiText } from "../chat-view/components/ChatUiText"
 import AutoApproveModal from "./AutoApproveModal"
+import type { updateAutoApproveSettings } from "./AutoApproveSettingsAPI"
 import { ACTION_METADATA, autoApproveText } from "./constants"
 
 interface AutoApproveBarProps {
     style?: React.CSSProperties
+    saveSettings?: typeof updateAutoApproveSettings
 }
 
 /** The ref reaches the bar's outer box. */
-const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style }, ref) => {
+const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style, saveSettings }, ref) => {
     const { t } = useUiTranslation()
     const { autoApprovalSettings, yoloModeToggled, navigateToSettings } = useExtensionState()
 
@@ -157,6 +159,7 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style 
             />
 
             <div
+                aria-expanded={isModalVisible}
                 aria-label={t(isModalVisible ? "chatInput.auto.close" : "chatInput.auto.open")}
                 className="group cursor-pointer pt-3 pb-3.5 pr-2 px-3.5 flex items-center justify-between gap-0"
                 onClick={() => {
@@ -169,7 +172,9 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style 
                         setIsModalVisible((prev) => !prev)
                     }
                 }}
-                ref={buttonRef}>
+                ref={buttonRef}
+                role="button"
+                tabIndex={0}>
                 <div className="flex flex-nowrap items-center gap-1 min-w-0 flex-1">
                     <span className="whitespace-nowrap">{t("chatInput.auto.title")}</span>
                     {getEnabledActionsText()}
@@ -178,9 +183,9 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style 
             </div>
 
             <AutoApproveModal
-                ACTION_METADATA={ACTION_METADATA}
                 buttonRef={buttonRef}
                 isVisible={isModalVisible}
+                saveSettings={saveSettings}
                 setIsVisible={setIsModalVisible}
             />
         </div>

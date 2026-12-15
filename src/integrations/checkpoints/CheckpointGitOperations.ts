@@ -9,6 +9,7 @@ import { recordDiagnostic } from "@/services/telemetry/instrumentation/diagnosti
 import { recordPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
+import { CHECKPOINT_EMAIL, CHECKPOINT_NAME, isGitTimeout } from "./CheckpointCommit"
 import { getLfsPatterns, loadWorkspaceIgnoreContent, writeExcludesFile } from "./CheckpointExclusions"
 import { detectCheckpointWorkspaceTopology } from "./CheckpointWorkspaceTopology"
 import { NestedRepositoryBoundaryDetector } from "./NestedRepositoryBoundaryDetector"
@@ -289,8 +290,8 @@ export class GitOperations {
         // Configure repo with git settings
         await git.addConfig("core.worktree", cwd)
         await git.addConfig("commit.gpgSign", "false")
-        await git.addConfig("user.name", "Dline Checkpoint")
-        await git.addConfig("user.email", "checkpoint@dline.cc")
+        await git.addConfig("user.name", CHECKPOINT_NAME)
+        await git.addConfig("user.email", CHECKPOINT_EMAIL)
 
         // Set up LFS patterns
         const lfsPatterns = await getLfsPatterns(cwd)
@@ -384,14 +385,14 @@ export class GitOperations {
      */
     public async ensureShadowGitIdentity(git: SimpleGit): Promise<void> {
         const userName = await git.getConfig("user.name")
-        if (userName.value !== "Dline Checkpoint") {
-            Logger.warn(`Shadow git user.name is "${userName.value}" — resetting to Dline Checkpoint`)
-            await git.addConfig("user.name", "Dline Checkpoint")
+        if (userName.value !== CHECKPOINT_NAME) {
+            Logger.warn("Resetting shadow git user.name to the checkpoint identity")
+            await git.addConfig("user.name", CHECKPOINT_NAME)
         }
         const userEmail = await git.getConfig("user.email")
-        if (userEmail.value !== "checkpoint@dline.cc") {
-            Logger.warn(`Shadow git user.email is "${userEmail.value}" — resetting to checkpoint@dline.cc`)
-            await git.addConfig("user.email", "checkpoint@dline.cc")
+        if (userEmail.value !== CHECKPOINT_EMAIL) {
+            Logger.warn("Resetting shadow git user.email to the checkpoint identity")
+            await git.addConfig("user.email", CHECKPOINT_EMAIL)
         }
     }
 
@@ -631,7 +632,9 @@ export class GitOperations {
             }
             return { success: true, stagedCount: 0, unstageableFiles: [] }
         } catch (error) {
-            return reportFailure("git_error", error)
+            const failure = reportFailure("git_error", error)
+            if (isGitTimeout(error)) throw error
+            return failure
         }
     }
 
@@ -655,6 +658,8 @@ export class GitOperations {
                 stagedCount += batch.length
                 continue
             } catch (error) {
+                // A timed-out process says nothing about whether its paths are stageable.
+                if (isGitTimeout(error)) throw error
                 if (batch.length === 1) {
                     rejectedPaths.push(batch[0])
                     Logger.warn(`[Task ${taskId}] Checkpoint add rejected '${batch[0]}':`, error)
@@ -670,6 +675,7 @@ export class GitOperations {
                     await git.add(["-A", "-f", "--", toLiteralGitPathspec(relativePath)])
                     stagedCount += 1
                 } catch (error) {
+                    if (isGitTimeout(error)) throw error
                     rejectedPaths.push(relativePath)
                     Logger.warn(`[Task ${taskId}] Checkpoint add rejected '${relativePath}':`, error)
                 }
@@ -751,6 +757,7 @@ export class GitOperations {
             Logger.debug(`[Task ${taskId}] Workspace change preflight: ${hasChanges ? "changes detected" : "clean"}`)
             return hasChanges
         } catch (error) {
+            if (isGitTimeout(error)) throw error
             Logger.warn(`[Task ${taskId}] Workspace change preflight failed; assuming changes exist:`, error)
             return true
         }
@@ -772,6 +779,7 @@ export class GitOperations {
             )
             return hasChanges
         } catch (error) {
+            if (isGitTimeout(error)) throw error
             Logger.warn(`[Task ${taskId}] Failed to inspect staged checkpoint changes:`, error)
             return true
         }

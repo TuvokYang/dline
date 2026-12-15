@@ -1,3 +1,5 @@
+import type { UiLanguage } from "@shared/UiLanguage"
+import type { PreviewService } from "@/core/ui-preview/PreviewService"
 import { WebviewProvider } from "@/core/webview"
 import { CommentReviewController } from "@/integrations/editor/CommentReviewController"
 import { DiffViewProvider } from "@/integrations/editor/DiffViewProvider"
@@ -5,6 +7,19 @@ import type { WindowsProcessTreeProvider } from "@/integrations/terminal/process
 import { ITerminalManager } from "@/integrations/terminal/types"
 import type { WorkspaceTreeWatchHost } from "@/services/file-watch/WorkspaceTreeWatchHost"
 import { HostBridgeClientProvider } from "./host-provider-types"
+
+export interface OpenPreviewPanel {
+    readonly taskId: string
+    readonly previewId: string
+    readonly versionId: string
+    readonly title: string
+    readonly language: UiLanguage
+    readonly previews: Pick<PreviewService, "editorSnapshot" | "isWritable" | "saveDraft" | "commit">
+    /** Present only on the initial show for an already-approved model request. */
+    readonly runWhenReady?: () => boolean
+    continueWith(versionId: string): Promise<void>
+}
+
 /**
  * Singleton class that manages host-specific providers for dependency injection.
  *
@@ -22,6 +37,7 @@ export class HostProvider {
     private static instance: HostProvider | null = null
 
     createWebviewProvider: WebviewProviderCreator
+    openPreviewPanel?: (input: OpenPreviewPanel) => Promise<void>
     createDiffViewProvider: DiffViewProviderCreator
     createCommentReviewController: CommentReviewControllerCreator
     createTerminalManager: TerminalManagerCreator

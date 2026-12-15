@@ -42,6 +42,7 @@ import { OptionsButtons } from "@/components/chat/OptionsButtons"
 import { CheckmarkControl } from "@/components/common/CheckmarkControl"
 import { WithCopyButton } from "@/components/common/CopyButton"
 import McpResponseDisplay from "@/components/mcp/chat-display/McpResponseDisplay"
+import { UiPreviewCard } from "@/components/ui-preview/UiPreviewCard"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useWorkspaceDisplayPath } from "@/hooks/useWorkspaceDisplayPath"
 import { type UiMessageKey } from "@/i18n/messages"
@@ -70,6 +71,7 @@ import { DiffEditRow } from "./DiffEditRow"
 import { EditResultRow } from "./EditResultRow"
 import ErrorRow from "./ErrorRow"
 import { FeatureTip } from "./FeatureTip"
+import { FilesystemOperationRow } from "./FilesystemOperationRow"
 import { FocusChainChangeRow } from "./FocusChainChangeRow"
 import GenerateReportRow from "./GenerateReportRow"
 import HookMessage from "./HookMessage"
@@ -996,6 +998,14 @@ export const ChatRowContent = memo(
                     return <WebFetchRow messageType={message.type} url={tool.path} webFetch={tool.webFetch} />
                 case "webSearch":
                     return <WebSearchRow messageType={message.type} query={tool.path} webSearch={tool.webSearch} />
+                case "uiPreview":
+                    return tool.uiPreview ? <UiPreviewCard preview={tool.uiPreview} /> : null
+                case "filesystemOperation":
+                    return tool.filesystemOperation ? (
+                        <FilesystemOperationRow presentation={tool.filesystemOperation} />
+                    ) : (
+                        <InvisibleSpacer />
+                    )
                 case "generateImage": {
                     const imageGeneration = message.imageGeneration ?? parseImageGenerationPresentation(tool.imageGeneration)
                     return imageGeneration ? (

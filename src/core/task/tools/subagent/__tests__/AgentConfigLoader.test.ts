@@ -151,6 +151,20 @@ Prompt body`
         assert.deepEqual(parsed.tools, [DlineDefaultTool.FILE_READ, DlineDefaultTool.LIST_FILES])
     })
 
+    it("loads explicit filesystem access from a named subagent definition", () => {
+        const content = `---
+name: file-maintainer
+description: File maintenance
+tools:
+  - filesystem_operation
+---
+
+Maintain the selected project tree.`
+
+        const parsed = parseAgentConfigFromYaml(content)
+        assert.deepEqual(parsed.tools, [DlineDefaultTool.FILESYSTEM_OPERATION])
+    })
+
     it("migrates the retired use_skill tool id to load_skill", () => {
         const content = `---
 name: legacy-skill-agent
@@ -203,6 +217,7 @@ Prompt body`
 
         assert.equal(createdPath, path.join(directoryPath, "default.yml"))
         assert.equal(parsed.name, "default")
+        assert.ok(!parsed.tools.includes(DlineDefaultTool.FILESYSTEM_OPERATION))
         assert.match(parsed.systemPrompt, /default readonly research subagent/)
     })
 

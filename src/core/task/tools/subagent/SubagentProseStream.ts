@@ -1,4 +1,5 @@
-import { assistantProse, streamingProse } from "@core/task/executors/provider/service/XmlToolPreview"
+import { ReplyStream } from "@core/assistant-message/ReplyStream"
+import { assistantProse } from "@core/task/executors/provider/service/XmlToolPreview"
 
 /**
  * Turns a subagent reply that grows chunk by chunk into the prose its activity shows.
@@ -9,22 +10,11 @@ import { assistantProse, streamingProse } from "@core/task/executors/provider/se
  * held back until the parser can tell which it is.
  */
 export class SubagentProseStream {
-    private shown = ""
+    private readonly reply = new ReplyStream()
 
-    /**
-     * The prose the reply added since the previous call.
-     *
-     * @param reply The whole reply received so far in this request.
-     * @returns The new prose, or an empty string when nothing new may be shown yet.
-     */
-    next(reply: string): string {
-        const prose = streamingProse(reply)
-        // Prose only grows while a reply streams; should a re-parse ever disagree with
-        // what was shown, wait for the final prose instead of appending a contradiction.
-        if (!prose.startsWith(this.shown)) return ""
-        const delta = prose.slice(this.shown.length)
-        this.shown = prose
-        return delta
+    /** Accept only newly received text, never the accumulated reply. */
+    append(delta: string): string {
+        return this.reply.append(delta)
     }
 
     /** The complete prose of a finished reply. */

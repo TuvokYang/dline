@@ -1,4 +1,4 @@
-import type { AutoApprovalSettings } from "@shared/AutoApprovalSettings"
+import { type AutoApprovalSettings, isFilesystemApprovalAction } from "@shared/AutoApprovalSettings"
 import {
     type AutoApprovalSettingsLike,
     type ConfigurableCeilings,
@@ -41,11 +41,14 @@ export class ProductionApprovalPolicyAdapter implements ApprovalPolicyPort {
         const snapshot = await this.options.readSnapshot()
         if (input.signal.aborted) throw input.signal.reason
         const awayCommand = input.riskFacts.awayCommand
+        const filesystemAction = input.riskFacts.filesystemAction
         const context: PermissionScopeContext = {
             ...(awayCommand === "workspace" || awayCommand === "external" ? { awayCommand } : {}),
             isExternalPath: booleanFact(input.riskFacts, "isExternalPath"),
             isSafeCommand: booleanFact(input.riskFacts, "isSafeCommand"),
             isToolAutoApproveEnabled: booleanFact(input.riskFacts, "isToolAutoApproveEnabled"),
+            filesystemAction: isFilesystemApprovalAction(filesystemAction) ? filesystemAction : undefined,
+            filesystemOverwrite: booleanFact(input.riskFacts, "filesystemOverwrite"),
         }
         const decision = resolveApprovalKind({
             toolName,

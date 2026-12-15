@@ -27,6 +27,8 @@ function riskFacts(
     if (scope?.awayCommand !== undefined) facts.awayCommand = scope.awayCommand
     if (scope?.isSafeCommand !== undefined) facts.isSafeCommand = scope.isSafeCommand
     if (scope?.isToolAutoApproveEnabled !== undefined) facts.isToolAutoApproveEnabled = scope.isToolAutoApproveEnabled
+    if (scope?.filesystemAction !== undefined) facts.filesystemAction = scope.filesystemAction
+    if (scope?.filesystemOverwrite !== undefined) facts.filesystemOverwrite = scope.filesystemOverwrite
     if (admission.inheritsApproval !== undefined) facts.inheritsApproval = admission.inheritsApproval
     return facts
 }

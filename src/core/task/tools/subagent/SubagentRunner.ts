@@ -14,6 +14,7 @@ import {
     type GenerationLoopVerdict,
     readableReasoning,
 } from "@core/api/stream/generation-loop-detector"
+import { StreamBudget } from "@core/api/stream/StreamBudget"
 import { createIdentityFactory } from "@core/api/transform/block-identity"
 import type { ApiStopReason } from "@core/api/transform/stream"
 import { createStreamNormalizer, normalizeApiStream } from "@core/api/transform/stream-identity-normalizer"
@@ -34,7 +35,7 @@ import {
     type TurnFailureKind,
 } from "@core/prompts/turn-diagnosis"
 import { isRetryableProviderError } from "@core/task/auto-retry"
-import { limitRetryDelay } from "@core/task/auto-retry-schedule"
+import { getRetryDelay, MAX_AUTO_RETRY_ATTEMPTS } from "@core/task/auto-retry-schedule"
 import { resolveRequestWebSearchRoutingPlan } from "@core/task/RequestApiScope"
 import { StreamResponseHandler } from "@core/task/StreamResponseHandler"
 import { DEFAULT_API_PROVIDER } from "@shared/api"
@@ -76,7 +77,7 @@ import { ToolValidator } from "../ToolValidator"
 import type { TaskConfig } from "../types/TaskConfig"
 import { resolveToolResultBudget } from "../utils/tool-result-budget"
 import type { AgentBaseConfig } from "./AgentConfigLoader"
-import { forwardProviderAttempt, producesUnreplayableOutput } from "./SubagentAttemptForwarding"
+import { forwardProviderAttempt } from "./SubagentAttemptForwarding"
 import { SUBAGENT_COMPLETION_CONTRACT, SubagentBuilder, type SubagentCapabilityConfig } from "./SubagentBuilder"
 import { resolveSubagentCapabilitySelection, type SubagentCapabilitySelection } from "./SubagentCapabilitySelection"
 import { buildContextBudgetSection, resolveFinalResultTokens } from "./SubagentContextBudget"
@@ -147,8 +148,7 @@ const HOSTED_SERVER_TOOL_STREAM_ENDED_REASON = "Provider stream ended before thi
 const HOSTED_SERVER_TOOL_CANCELLED_REASON = "Subagent run cancelled before this hosted tool call returned a result."
 const HOSTED_SERVER_TOOL_DEFERRED_ABANDONED_REASON =
     "The provider never ran this deferred hosted call: no later request of the subagent could resume it."
-const INITIAL_STREAM_RETRY_DELAYS_MS = [5_000, 8_000, 11_000, 14_000, 17_000] as const
-const MAX_INITIAL_STREAM_ATTEMPTS = INITIAL_STREAM_RETRY_DELAYS_MS.length + 1
+const MAX_STREAM_ATTEMPTS = MAX_AUTO_RETRY_ATTEMPTS + 1
 
 export interface SubagentRunnerOptions {
     /** Keep ordinary subagents coupled to parent Task cancellation unless an explicit Activity owns their lifecycle. */
@@ -1060,7 +1060,7 @@ export class SubagentRunner {
                         .filter((section): section is string => Boolean(section))
                         .join("\n\n") || undefined,
                 )
-                const providerStream = this.createMessageWithInitialChunkRetry(
+                const providerStream = this.streamWithRetry(
                     api,
                     systemPrompt,
                     conversation,
@@ -1091,8 +1091,20 @@ export class SubagentRunner {
                     }),
                 )
 
+                const streamBudget = new StreamBudget()
+                const hostedLifecycle = activeHostedServerToolLifecycle
+                const cancelStream = async () => {
+                    await hostedLifecycle.finalizeOpen(HOSTED_SERVER_TOOL_CANCELLED_REASON)
+                    await this.abort()
+                    const error = "Subagent run cancelled."
+                    onProgress({ status: "cancelled", error, stats: { ...stats } })
+                    return { status: "cancelled" as const, error, retryable: true, stats }
+                }
                 try {
                     for await (const chunk of stream) {
+                        const pause = streamBudget.pause()
+                        if (pause) await pause
+                        if (this.shouldAbort()) return await cancelStream()
                         switch (chunk.type) {
                             case "usage": {
                                 requestId = requestId ?? chunk.provider_metadata?.response_id
@@ -1147,7 +1159,7 @@ export class SubagentRunner {
                                 requestId = requestId ?? chunk.provider_metadata?.response_id
                                 assistantText += chunk.text || ""
                                 assistantTextSignature = chunk.signature || assistantTextSignature
-                                const proseDelta = proseStream.next(assistantText)
+                                const proseDelta = proseStream.append(chunk.text || "")
                                 if (proseDelta) {
                                     onProgress({ event: { kind: "assistant_message", phase: "delta", text: proseDelta } })
                                     // Judge the prose the run would have shown, never the tool markup.
@@ -1202,13 +1214,7 @@ export class SubagentRunner {
                         }
 
                         // A parent cancel outranks the stop: the run is over, not pausing.
-                        if (this.shouldAbort()) {
-                            await activeHostedServerToolLifecycle.finalizeOpen(HOSTED_SERVER_TOOL_CANCELLED_REASON)
-                            await this.abort()
-                            const error = "Subagent run cancelled."
-                            onProgress({ status: "cancelled", error, stats: { ...stats } })
-                            return { status: "cancelled", error, retryable: true, stats }
-                        }
+                        if (this.shouldAbort()) return await cancelStream()
                         if (this.pendingLoopVerdict !== undefined) {
                             stoppedForLoop = true
                             break
@@ -1257,13 +1263,7 @@ export class SubagentRunner {
                     const loopVerdict = this.takePendingLoopVerdict()
                     this.loopDetector.reset()
                     // A parent cancel happened while the stop was unwinding: it owns the outcome.
-                    if (this.shouldAbort()) {
-                        await activeHostedServerToolLifecycle.finalizeOpen(HOSTED_SERVER_TOOL_CANCELLED_REASON)
-                        await this.abort()
-                        const error = "Subagent run cancelled."
-                        onProgress({ status: "cancelled", error, stats: { ...stats } })
-                        return { status: "cancelled", error, retryable: true, stats }
-                    }
+                    if (this.shouldAbort()) return await cancelStream()
                     // Close what the Provider already ran, then bill it. A hosted call
                     // cannot be asked for again, so its result survives the dropped reply.
                     await activeHostedServerToolLifecycle.finalizeOpen(HOSTED_SERVER_TOOL_LOOP_STOPPED_REASON)
@@ -1581,9 +1581,14 @@ export class SubagentRunner {
                                     },
                                     inheritsApproval: true,
                                 },
-                                () =>
+                                (filesystem) =>
                                     observeSubagentToolExecution({ taskId: subagentConfig.taskId, requestId, call }, () =>
-                                        handler.execute(subagentConfig, toolCallBlock),
+                                        filesystem
+                                            ? subagentConfig.coordinator.execute(
+                                                  { ...subagentConfig, approvedFilesystemCall: filesystem },
+                                                  toolCallBlock,
+                                              )
+                                            : handler.execute(subagentConfig, toolCallBlock),
                                     ),
                             )
                             if (admission.outcome === "admitted" && admission.confirm) admission = await admission.confirm()
@@ -1804,7 +1809,7 @@ export class SubagentRunner {
         return requestTotalTokens >= maxAllowedSize
     }
 
-    private async *createMessageWithInitialChunkRetry(
+    private async *streamWithRetry(
         api: ReturnType<typeof buildApiHandler>,
         systemPrompt: string,
         fullConversation: ClineStorageMessage[],
@@ -1823,7 +1828,7 @@ export class SubagentRunner {
         // asked for settle together under this identity.
         const telemetryRequestId = `${SUBAGENT_TELEMETRY_ROLE}:${crypto.randomUUID()}`
         this.roundUsage.begin(telemetryRequestId)
-        for (let attempt = 1; attempt <= MAX_INITIAL_STREAM_ATTEMPTS; attempt += 1) {
+        for (let attempt = 1; attempt <= MAX_STREAM_ATTEMPTS; attempt += 1) {
             this.roundUsage.attemptChanged(attempt - 1)
             // Only a pre-finish abort is expected; a later attempt is the finish turn and reports its real failure.
             const startedBeforeFinish = this.finishRequested === undefined
@@ -1856,27 +1861,29 @@ export class SubagentRunner {
             // send and only this send. The run keeps its own controllers.
             const attemptAbort = api.abort?.bind(api)
             this.activeAttemptAbort = attemptAbort
-            const stream = recordProviderAdapterOutput(
-                adapterRoundContext,
-                api.createMessage(systemPrompt, providerConversation, nativeTools, {
-                    serverTools: webSearchRoutingPlan.serverTools,
-                    taskNamespace: this.baseConfig.taskId,
-                    retryOwner: "subagent",
-                    telemetryRole: SUBAGENT_TELEMETRY_ROLE,
-                    telemetryRequestId,
-                    telemetryAttempt: attempt - 1,
-                }),
-            )
-            let didYieldUnreplayableOutput = false
+            let didYieldHostedTool = false
+            let didYieldProse = false
             try {
+                const stream = recordProviderAdapterOutput(
+                    adapterRoundContext,
+                    api.createMessage(systemPrompt, providerConversation, nativeTools, {
+                        serverTools: webSearchRoutingPlan.serverTools,
+                        taskNamespace: this.baseConfig.taskId,
+                        retryOwner: "subagent",
+                        telemetryRole: SUBAGENT_TELEMETRY_ROLE,
+                        telemetryRequestId,
+                        telemetryAttempt: attempt - 1,
+                    }),
+                )
                 for await (const chunk of forwardProviderAttempt(stream[Symbol.asyncIterator]())) {
-                    if (producesUnreplayableOutput(chunk)) didYieldUnreplayableOutput = true
+                    if (chunk.type === "server_tool") didYieldHostedTool = true
+                    if (chunk.type === "text" && chunk.text.trim()) didYieldProse = true
                     yield chunk
                 }
                 return
             } catch (error) {
                 if (startedBeforeFinish && this.finishRequested && !this.shouldAbort()) {
-                    if (!didYieldUnreplayableOutput) onReplayableAttemptDiscarded()
+                    if (!didYieldHostedTool && !didYieldProse) onReplayableAttemptDiscarded()
                     return
                 }
 
@@ -1886,9 +1893,9 @@ export class SubagentRunner {
                 // is deliberately skipped because it also clears the pending verdict.
                 if (this.pendingLoopVerdict !== undefined) throw error
 
-                // Usage and content-free scaffolding remain replayable.
-                // Once observable output exists, replay would duplicate content or tool lifecycles.
-                if (didYieldUnreplayableOutput) {
+                // Text and native tool drafts have not been committed to the conversation.
+                // Hosted calls can already have side effects and must not be sent again.
+                if (didYieldHostedTool) {
                     throw error
                 }
 
@@ -1899,11 +1906,11 @@ export class SubagentRunner {
                         contextState.conversationHistoryDeletedRange,
                     )
                     contextState.conversationHistoryDeletedRange = compactResult.conversationHistoryDeletedRange
-                    if (!compactResult.didCompact || this.shouldAbort() || attempt >= MAX_INITIAL_STREAM_ATTEMPTS) {
+                    if (!compactResult.didCompact || this.shouldAbort() || attempt >= MAX_STREAM_ATTEMPTS) {
                         throw error
                     }
                     Logger.warn(
-                        `[SubagentRunner] Context window exceeded on initial stream attempt ${attempt}; compacted conversation and retrying.`,
+                        `[SubagentRunner] Context window exceeded on stream attempt ${attempt}; compacted conversation and retrying.`,
                     )
                     onReplayableAttemptDiscarded()
                     continue
@@ -1911,27 +1918,25 @@ export class SubagentRunner {
 
                 const shouldRetry =
                     !this.shouldAbort() &&
-                    attempt < MAX_INITIAL_STREAM_ATTEMPTS &&
+                    attempt < MAX_STREAM_ATTEMPTS &&
                     this.shouldRetryStreamError(error, providerId, modelId)
                 if (!shouldRetry) {
                     throw error
                 }
 
-                const scheduledDelay = INITIAL_STREAM_RETRY_DELAYS_MS[attempt - 1]
-                if (scheduledDelay === undefined) throw error
-                const delayMs = limitRetryDelay(scheduledDelay)
+                const delayMs = getRetryDelay(attempt)
                 onReplayableAttemptDiscarded()
                 cumulativeRetryDelayMs += delayMs
                 onProgress({
                     event: {
                         kind: "retry",
                         retryAttempt: attempt,
-                        maxRetries: INITIAL_STREAM_RETRY_DELAYS_MS.length,
+                        maxRetries: MAX_AUTO_RETRY_ATTEMPTS,
                         delayMs,
                         cumulativeDelayMs: cumulativeRetryDelayMs,
                     },
                 })
-                Logger.warn(`[SubagentRunner] Initial stream failed. Retrying attempt ${attempt + 1} after ${delayMs}ms.`, error)
+                Logger.warn(`[SubagentRunner] Stream failed. Retrying attempt ${attempt + 1} after ${delayMs}ms.`, error)
                 try {
                     await waitForSubagentRetry(delayMs, this.activeRetryAbortController?.signal)
                 } catch (waitError) {

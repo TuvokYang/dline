@@ -48,6 +48,8 @@ const DELEGATION_TOOL_NAMES: ReadonlySet<DlineDefaultTool> = new Set([
  */
 export function isForbiddenSubagentTool(tool: string): boolean {
     if (tool === REQUIRED_SUBAGENT_TOOL) return false
+    // Preview revisions belong only to the task that owns the editor surface.
+    if (tool === DlineDefaultTool.RENDER_UI || tool === DlineDefaultTool.READ_UI_PREVIEW) return true
     return (
         TURN_ENDING_TOOL_NAMES.has(tool) ||
         CONVERSATIONAL_TOOL_NAMES.has(tool as DlineDefaultTool) ||

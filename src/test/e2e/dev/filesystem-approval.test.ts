@@ -1,0 +1,107 @@
+import { readFile, writeFile } from "node:fs/promises"
+import * as path from "node:path"
+import { e2e } from "@e2e/utils/helpers"
+import { sendTask } from "@e2e/utils/task-tool-fixture"
+import { expect } from "@playwright/test"
+
+const MARKER = "filesystem approval fixture\n"
+const SOURCE = "original.txt"
+const RENAMED = "renamed.txt"
+const APPROVAL = { scope: "workspace", access: "write", is_safe: true, requires_approval: false } as const
+
+async function readApprovals(dlineDir: string) {
+    const settingsPath = path.join(dlineDir, "data", "settings", "settings.json")
+    const settings = JSON.parse(await readFile(settingsPath, "utf8")) as {
+        autoApprovalSettings?: { actions?: Record<string, boolean> }
+    }
+    const actions = settings.autoApprovalSettings?.actions
+    return {
+        changeProject: actions?.changeWorkspaceEntries === true,
+        changeOutside: actions?.changeExternalEntries === true,
+        deleteProject: actions?.deleteWorkspaceEntries === true,
+        deleteOutside: actions?.deleteExternalEntries === true,
+    }
+}
+
+e2e(
+    "project file operation permission persists and does not auto-approve deletion",
+    async ({ dlineDir, helper, server, sidebar, workspaceDir }) => {
+        await helper.signin(sidebar)
+        await writeFile(path.join(workspaceDir, SOURCE), MARKER)
+
+        const open = sidebar.getByRole("button", { name: "Open auto-approve settings" })
+        const close = sidebar.getByRole("button", { name: "Close auto-approve settings" })
+        const writeGroup = sidebar.getByRole("group", { name: "Write operations", exact: true })
+        const changeProject = writeGroup.getByRole("checkbox", {
+            name: "Create, copy, move or rename project files",
+            exact: true,
+        })
+        const changeAll = writeGroup.getByRole("checkbox", { name: "Create, copy, move or rename all files", exact: true })
+        const deleteProject = writeGroup.getByRole("checkbox", { name: "Delete project files", exact: true })
+        const deleteAll = writeGroup.getByRole("checkbox", { name: "Delete all files", exact: true })
+
+        await e2e.step("save only the project file operation permission", async () => {
+            await open.click()
+            await expect(sidebar.getByRole("group", { name: /^(Read|Write|Command|Feature) operations$/ })).toHaveCount(4)
+            await expect(changeProject).not.toBeChecked()
+            await expect(changeAll).toHaveCount(0)
+            await expect(deleteProject).not.toBeChecked()
+            await expect(deleteAll).toHaveCount(0)
+            await changeProject.click()
+            await expect(changeAll).not.toBeChecked()
+            await changeAll.click()
+            await expect.poll(() => readApprovals(dlineDir)).toMatchObject({ changeProject: true, changeOutside: true })
+            await changeProject.click()
+            await expect(changeAll).toHaveCount(0)
+            await expect.poll(() => readApprovals(dlineDir)).toMatchObject({ changeProject: false, changeOutside: false })
+            await changeProject.click()
+            await expect
+                .poll(() => readApprovals(dlineDir))
+                .toEqual({ changeProject: true, changeOutside: false, deleteProject: false, deleteOutside: false })
+            await close.click()
+            await open.click()
+            await expect(changeProject).toBeChecked()
+            await expect(changeAll).not.toBeChecked()
+            await expect(deleteProject).not.toBeChecked()
+            await expect(deleteAll).toHaveCount(0)
+            await close.click()
+        })
+
+        await e2e.step("auto-approve the rename and wait for the user before deleting", async () => {
+            server.resetOpenAiMock()
+            server.enqueueOpenAiResponses(
+                {
+                    type: "tool",
+                    id: "call_filesystem_rename",
+                    name: "filesystem_operation",
+                    arguments: { ...APPROVAL, operation: "move", path: SOURCE, destination_path: RENAMED },
+                },
+                {
+                    type: "tool",
+                    id: "call_filesystem_delete",
+                    name: "filesystem_operation",
+                    arguments: { ...APPROVAL, operation: "delete", path: RENAMED },
+                    expectedToolResults: [{ callId: "call_filesystem_rename", contentIncludes: '"status":"completed"' }],
+                },
+                {
+                    type: "tool",
+                    id: "call_filesystem_completion",
+                    name: "attempt_completion",
+                    arguments: { result: "The renamed file was not deleted." },
+                },
+            )
+
+            await sendTask(sidebar, "Rename the fixture in place, then ask before deleting it.")
+            const cards = sidebar.getByTestId("filesystem-operation")
+            await expect(cards.and(sidebar.locator('[data-status="pending"]'))).toContainText(RENAMED)
+            await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible()
+            await expect(cards.and(sidebar.locator('[data-status="completed"]'))).toContainText(RENAMED)
+            await expect(readFile(path.join(workspaceDir, SOURCE), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+            await expect(readFile(path.join(workspaceDir, RENAMED), "utf8")).resolves.toBe(MARKER)
+
+            await sidebar.getByText("Reject", { exact: true }).click()
+            await expect(sidebar.getByText("The renamed file was not deleted.", { exact: true })).toBeVisible()
+            await expect(readFile(path.join(workspaceDir, RENAMED), "utf8")).resolves.toBe(MARKER)
+        })
+    },
+)

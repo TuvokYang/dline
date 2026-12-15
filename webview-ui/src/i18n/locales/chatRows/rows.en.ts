@@ -160,6 +160,44 @@ export const rowsEn = {
     "chatRows.codeExecution.showOutput": "Show output",
     "chatRows.codeExecution.exitCode": ({ code }: { code: number }) => `Exit code: ${code}`,
     "chatRows.codeExecution.files": "Files",
+    "chatRows.uiPreview.version": ({ version }: { version: string }) => `Saved version ${version}`,
+    "chatRows.uiPreview.noThumbnail": "No preview image for this version.",
+    "chatRows.uiPreview.open": "Preview",
+    "chatRows.uiPreview.openFailed": "Could not open this preview version.",
+    "chatRows.filesystem.create": "Create filesystem entry",
+    "chatRows.filesystem.delete": "Delete filesystem entry",
+    "chatRows.filesystem.copy": "Copy filesystem entry",
+    "chatRows.filesystem.move": "Move filesystem entry",
+    "chatRows.filesystem.rename": "Rename filesystem entry",
+    "chatRows.filesystem.pending": "Awaiting approval",
+    "chatRows.filesystem.completed": "Completed",
+    "chatRows.filesystem.failed": "Failed",
+    "chatRows.filesystem.partial": "Partially completed",
+    "chatRows.filesystem.cancelled": "Cancelled",
+    "chatRows.filesystem.source": "Source",
+    "chatRows.filesystem.target": "Target",
+    "chatRows.filesystem.destination": "Destination",
+    "chatRows.filesystem.scope": "Scope",
+    "chatRows.filesystem.external": "Outside workspace",
+    "chatRows.filesystem.workspace": "Workspace",
+    "chatRows.filesystem.flags": ({ recursive, overwrite }: { recursive: boolean; overwrite: boolean }) =>
+        `Recursive: ${recursive ? "yes" : "no"} · Overwrite: ${overwrite ? "yes" : "no"}`,
+    "chatRows.filesystem.warning": "This operation can remove or replace entries.",
+    "chatRows.filesystem.externalWarning":
+        "This operation can remove or replace entries. Checkpoints cannot restore changes outside the workspace.",
+    "chatRows.filesystem.counts": ({
+        created,
+        removed,
+        modified,
+        failed,
+        pending,
+    }: {
+        created: number
+        removed: number
+        modified: number
+        failed: number
+        pending: number
+    }) => `Created ${created} · Removed ${removed} · Modified ${modified} · Failed ${failed} · Not run ${pending}`,
     "chatRows.image.status.awaitingApproval": "Dline wants to generate an image",
     "chatRows.image.status.queued": "Image generation queued",
     "chatRows.image.status.started": "Generating image",

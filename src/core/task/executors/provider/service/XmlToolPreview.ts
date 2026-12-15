@@ -1,6 +1,7 @@
 import { parseAssistantMessage, type ToolUse } from "@core/assistant-message"
-import type { ParseTsRegistry } from "@core/assistant-message/parse-assistant-message"
-import { DlineDefaultTool, getToolUseNames } from "@shared/tools"
+import type { ParsedTool, ParseTsRegistry } from "@core/assistant-message/parse-assistant-message"
+import { ReplyStream } from "@core/assistant-message/ReplyStream"
+import { DlineDefaultTool } from "@shared/tools"
 import { isExplicitOnlyTool } from "../../../explicit-instructions/policy"
 
 type AssistantBlocks = ReturnType<typeof parseAssistantMessage>
@@ -33,30 +34,19 @@ export function proseOf(blocks: AssistantBlocks): string {
  * reach the chat as text while it streams any more than after it settles.
  */
 export function assistantProse(text: string): string {
-    return proseOf(parsePreview(text).blocks)
-}
-
-/**
- * The prose of a reply that is still streaming: tool markup removed, and a
- * trailing tag that may still open a call held back until it settles.
- */
-export function streamingProse(text: string): string {
-    const { blocks } = parsePreview(text)
-    return withoutOpeningTagPrefix(proseOf(blocks), text, blocks)
+    return proseOf(
+        parseAssistantMessage(text, {
+            getOrCreateTsForBlock: () => 0,
+            getOrCreateToolIdentityForBlock: () => PREVIEW_IDENTITY,
+        }),
+    )
 }
 
 /** The reply so far as the chat shows it while it streams. */
 export interface XmlPreviewFrame {
     /** Prose without tool markup, holding back a trailing tag that may still open a call. */
     readonly prose: string
-    /**
-     * The prose this frame added, measured against the previous frame.
-     *
-     * A streamed reply only appends, and the one thing that can take prose back is
-     * the opening tag the previous frame held out, which no tool name can outgrow.
-     * So the watermark is confirmed over that bounded window instead of re-reading
-     * the reply, and a retraction re-anchors rather than feeding prose twice.
-     */
+    /** Only newly confirmed prose is fed to the generation loop detector. */
     readonly proseDelta: string
     /**
      * The tool cards whose content changed since the previous frame.
@@ -67,67 +57,41 @@ export interface XmlPreviewFrame {
     cards(): ToolUse[]
 }
 
-/** How far back prose can retract: a withheld opening tag is shorter than any tool name. */
-const RETRACTION_WINDOW = Math.max(0, ...getToolUseNames().map((name) => name.length + 2))
-
-/**
- * Previews the tool calls a reply writes as markup while it streams.
- *
- * Each frame is parsed with the parser and source-offset keys the final parse
- * uses, so a call keeps one chat row from its opening tag to its settlement:
- * the row id is drawn once per opening tag, and the final parse reads it back
- * through `registry`. Canonical call identities are drawn by the final parse
- * only, so a call that never settles never consumes one.
- *
- * The preview only presents. A card appears once its opening tag is complete
- * and is never turned back into prose: a call that never closes, or that the
- * final parse does not materialize, keeps a row nobody settles, which the
- * presenter withdraws when the turn ends.
- */
+/** Preview only. Row ids are keyed by markup offsets, not by frame or chunk. */
 export class XmlToolPreview {
     private readonly rows = new Map<string, number>()
     /** The content each card last showed, so a chunk that changed nothing is not redrawn. */
     private readonly drawn = new Map<string, string>()
-    /** The prose the previous frame showed; all that is needed to find what was added. */
+    private stream = new ReplyStream()
     private prose = ""
+    private markup = ""
+    private translated = false
 
     constructor(private readonly nextPresentationId: () => number) {}
 
-    /** Read the whole reply so far, and what it added to the prose. */
-    read(text: string): XmlPreviewFrame {
-        const { blocks, toolKeys } = parsePreview(text)
-        const tools = blocks.filter((block): block is ToolUse => block.type === "tool_use")
-        const prose = withoutOpeningTagPrefix(proseOf(blocks), text, blocks)
-        const proseDelta = this.advanceProse(prose)
-        return { prose, proseDelta, cards: () => this.changedCards(tools, toolKeys) }
-    }
-
-    /**
-     * What this frame added, given the prose the previous one showed.
-     *
-     * The reply appends, so the watermark is confirmed over the window a withheld
-     * tag could have taken back. Prose that shrank, or changed inside that window,
-     * is a retraction: the new text re-anchors without being fed, because it was
-     * already judged before it was held back.
-     */
-    private advanceProse(prose: string): string {
+    /** The ordinary route supplies the original delta directly. A dialect normalizer
+     * may instead retract an unfinished opening tag or rewrite a completed call. */
+    read(markup: string, delta?: string): XmlPreviewFrame {
         const previous = this.prose
-        this.prose = prose
-        if (previous.length === 0) return prose
-        if (prose.length <= previous.length) return ""
-        const window = Math.min(previous.length, RETRACTION_WINDOW)
-        const anchored = prose.slice(previous.length - window, previous.length) === previous.slice(previous.length - window)
-        return anchored ? prose.slice(previous.length) : ""
+        const calls: ParsedTool[] = []
+        const direct = delta !== undefined && !this.translated && this.markup.length + delta.length === markup.length
+        const rebase = !direct && !markup.startsWith(this.markup)
+        if (rebase) this.resetProse()
+        const added = this.stream.append(direct ? delta : markup.slice(this.markup.length), (call) => calls.push(call))
+        this.markup = markup
+        this.translated = delta === undefined
+        this.prose += added
+        const proseDelta = rebase ? (this.prose.startsWith(previous) ? this.prose.slice(previous.length) : "") : added
+        return { prose: this.prose, proseDelta, cards: () => this.changedCards(calls) }
     }
 
-    /**
-     * Begin judging prose from nothing again.
-     *
-     * A resent stream starts its reply over, so whatever the dropped one had
-     * shown is no longer the prefix the next frame extends.
-     */
+    /** A retried attempt starts over, retaining only the presentation row identities. */
     resetProse(): void {
+        this.stream = new ReplyStream()
         this.prose = ""
+        this.markup = ""
+        this.translated = false
+        this.drawn.clear()
     }
 
     /** The registry of the final parse: a settled call keeps the row its preview drew. */
@@ -138,16 +102,24 @@ export class XmlToolPreview {
         }
     }
 
-    private changedCards(tools: readonly ToolUse[], keys: readonly string[]): ToolUse[] {
+    private changedCards(tools: readonly ParsedTool[]): ToolUse[] {
         const cards: ToolUse[] = []
-        tools.forEach((block, index) => {
-            const key = keys[index]
-            if (key === undefined || !mayPreviewToolCall(block.name)) return
-            const content = JSON.stringify([block.name, block.params])
-            if (this.drawn.get(key) === content) return
+        for (const { name, offset, params } of tools) {
+            if (!mayPreviewToolCall(name)) continue
+            const key = `${TOOL_BLOCK_KEY_PREFIX}${offset}`
+            const content = JSON.stringify([name, params])
+            if (this.drawn.get(key) === content) continue
             this.drawn.set(key, content)
-            cards.push({ ...block, ts: this.rowFor(key), partial: true })
-        })
+            cards.push({
+                type: "tool_use",
+                name,
+                params,
+                ...PREVIEW_IDENTITY,
+                isNativeToolCall: false,
+                ts: this.rowFor(key),
+                partial: true,
+            })
+        }
         return cards
     }
 
@@ -160,20 +132,6 @@ export class XmlToolPreview {
     }
 }
 
-/** Parse without drawing identities, collecting the key of each tool block in order. */
-function parsePreview(text: string): { blocks: AssistantBlocks; toolKeys: string[] } {
-    const toolKeys: string[] = []
-    const blocks = parseAssistantMessage(text, {
-        // Asked once per block as it opens, so the keys line up with the tool blocks.
-        getOrCreateTsForBlock: (key) => {
-            if (key.startsWith(TOOL_BLOCK_KEY_PREFIX)) toolKeys.push(key)
-            return 0
-        },
-        getOrCreateToolIdentityForBlock: () => PREVIEW_IDENTITY,
-    })
-    return { blocks, toolKeys }
-}
-
 /**
  * Whether a call may be drawn before it settles, written as markup or natively.
  *
@@ -183,27 +141,4 @@ function parsePreview(text: string): { blocks: AssistantBlocks; toolKeys: string
  */
 export function mayPreviewToolCall(tool: string): boolean {
     return tool !== DlineDefaultTool.CONDENSE && !isExplicitOnlyTool(tool as DlineDefaultTool)
-}
-
-/**
- * Hold back a trailing `<…` that may still grow into a tool's opening tag.
- *
- * Shown as prose it would vanish a chunk later, once the tag completes and the
- * parser reads it as a call. As soon as it can no longer open one it is prose,
- * and the next frame shows it.
- */
-function withoutOpeningTagPrefix(prose: string, text: string, blocks: AssistantBlocks): string {
-    if (blocks[blocks.length - 1]?.type !== "text") return prose
-    const start = text.lastIndexOf("<")
-    if (start < 0) return prose
-    const tail = text.slice(start)
-    if (!prose.endsWith(tail) || !mayOpenToolTag(tail)) return prose
-    return prose.slice(0, prose.length - tail.length).trimEnd()
-}
-
-function mayOpenToolTag(tail: string): boolean {
-    return getToolUseNames().some((name) => {
-        const tag = `<${name}>`
-        return tag.length > tail.length && tag.startsWith(tail)
-    })
 }

@@ -1,3 +1,6 @@
+import { parseAssistantMessage } from "@core/assistant-message"
+import { parseFilesystemCall } from "@core/task/tools/filesystem/FilesystemCall"
+import type { FilesystemOperationResult } from "@core/task/tools/filesystem/types"
 import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it } from "vitest"
 import {
@@ -8,7 +11,9 @@ import {
 import { SystemPromptGenerator } from "../../generators/SystemPromptGenerator"
 import { ToolPromptGenerator } from "../../generators/ToolPromptGenerator"
 import { PromptProfile } from "../../profiles/types"
+import { formatResponse } from "../../responses"
 import type { SystemPromptContext } from "../context"
+import { assertPromptContent } from "./snapshot-content"
 
 const CONNECTED_MCP_HUB = {
     getServers: () => [
@@ -100,6 +105,8 @@ describe("Standard/Lite transport and capability behavior matrix", () => {
         expect(result.profile).toBe(profile)
         expect(result.warnings).toEqual([])
         expect(exposes(result, transport, "read_file")).toBe(true)
+        expect(exposes(result, transport, "execute_command")).toBe(true)
+        expect(exposes(result, transport, "filesystem_operation")).toBe(profile === PromptProfile.Standard)
         expect(exposes(result, transport, "browser_action")).toBe(profile === PromptProfile.Standard)
         expect(exposes(result, transport, "use_mcp_tool")).toBe(profile === PromptProfile.Standard)
         expect(exposes(result, transport, "web_search")).toBe(profile === PromptProfile.Standard)
@@ -107,6 +114,120 @@ describe("Standard/Lite transport and capability behavior matrix", () => {
         expect(exposes(result, transport, "make_plan")).toBe(true)
         expect(exposes(result, transport, "qna_respond")).toBe(true)
         expect(exposes(result, transport, "generate_report")).toBe(true)
+    })
+
+    it("exposes the same filesystem call contract to native tools and the XML parser", async () => {
+        const native = await generate(PromptProfile.Standard, "native")
+        const xml = await generate(PromptProfile.Standard, "xml")
+        const tool = native.tools?.find(
+            (candidate) => "function" in candidate && candidate.function.name === "filesystem_operation",
+        )
+        if (!tool || !("function" in tool)) throw new Error("Missing filesystem_operation native function")
+        const { description, parameters } = tool.function
+        const { properties, required } = parameters as {
+            properties: Record<string, { type: string; description: string; enum?: string[] }>
+            required: string[]
+        }
+        expect(required).toEqual(["operation", "path", "access", "is_safe", "scope", "requires_approval"])
+        expect(Object.keys(properties)).toEqual([
+            "operation",
+            "path",
+            "destination_path",
+            "entry_type",
+            "recursive",
+            "overwrite",
+            "create_parents",
+            "access",
+            "is_safe",
+            "scope",
+            "requires_approval",
+            "task_progress",
+        ])
+        expect(properties).toMatchObject({
+            operation: { type: "string", enum: ["create", "delete", "copy", "move"] },
+            entry_type: { type: "string", enum: ["file", "directory"] },
+            access: { type: "string", enum: ["read", "write"] },
+            scope: { type: "string", enum: ["workspace", "external"] },
+            is_safe: { type: "boolean" },
+            requires_approval: { type: "boolean" },
+        })
+
+        const section = xml.systemPrompt.match(
+            /^## filesystem_operation\nDescription: (.+)\nParameters:\n([\s\S]*?)\nUsage:\n(<filesystem_operation>[\s\S]*?<\/filesystem_operation>)/m,
+        )
+        if (!section) throw new Error("Missing filesystem_operation XML documentation")
+        const [documentation, xmlDescription, lines, example] = section
+        assertPromptContent("filesystem_operation", documentation)
+        expect(xmlDescription).toBe(description)
+        const xmlParams = Array.from(lines.matchAll(/^- (\w+): \((required|optional)\) (.+)$/gm), ([, name, marker, text]) => [
+            name,
+            marker === "required",
+            text,
+        ])
+        expect(xmlParams).toEqual(
+            Object.entries(properties).map(([name, field]) => [name, required.includes(name), field.description]),
+        )
+
+        const args = {
+            operation: "move",
+            path: "fixtures/before.txt",
+            destination_path: "fixtures/after.txt",
+            entry_type: "file",
+            recursive: false,
+            overwrite: true,
+            create_parents: false,
+            access: "write",
+            is_safe: false,
+            scope: "workspace",
+            requires_approval: true,
+        }
+        const xmlCall = example.replaceAll(/<(\w+)><\/\1>\n/g, (_, key: string) =>
+            Object.hasOwn(args, key) ? `<${key}>${args[key as keyof typeof args]}</${key}>\n` : "",
+        )
+        const blocks = parseAssistantMessage(xmlCall, {
+            getOrCreateTsForBlock: () => 1,
+            getOrCreateToolIdentityForBlock: () => ({ function_id: "call-1", dline_tid: "block-1" }),
+        })
+        expect(blocks).toHaveLength(1)
+        const [block] = blocks
+        if (block?.type !== "tool_use") throw new Error("Filesystem example did not parse as a tool call")
+        expect(block).toMatchObject({ name: "filesystem_operation", partial: false })
+        const callFacts = {
+            request: {
+                operation: "move",
+                path: "fixtures/before.txt",
+                destinationPath: "fixtures/after.txt",
+                entryType: "file",
+                recursive: false,
+                overwrite: true,
+                createParents: false,
+            },
+            declaredScope: "workspace",
+            allowScopedApproval: false,
+            destructive: true,
+        }
+        expect(parseFilesystemCall(args)).toEqual(callFacts)
+        expect(parseFilesystemCall(block.params)).toEqual(callFacts)
+        expect(parseFilesystemCall({ ...args, operation: "rename" })).toEqual({ invalid: "operation" })
+    })
+
+    it("preserves recorded filesystem effects and distinguishes terminal outcomes in tool responses", () => {
+        const change = { path: "fixtures/after.txt", kind: "file", effect: "created" } as const
+        const results = [
+            { status: "completed", changes: [change] },
+            { status: "error", code: "target_exists", path: change.path },
+            { status: "cancelled", changes: [] },
+            {
+                status: "partial",
+                changes: [change],
+                failed: [{ path: "fixtures/before.txt", phase: "remove_source", code: "EBUSY" }],
+                notExecuted: ["fixtures/remaining.txt"],
+            },
+        ] satisfies readonly FilesystemOperationResult[]
+        for (const result of results) {
+            const response = formatResponse.filesystemResult(result)
+            expect(JSON.parse(response.slice(response.indexOf("{")))).toEqual(result)
+        }
     })
 
     it.each(["act", "plan"] as const)("keeps make_plan available in %s mode", async (mode) => {

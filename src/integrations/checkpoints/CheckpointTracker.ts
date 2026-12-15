@@ -9,6 +9,7 @@ import { recordPerfPhase } from "@/services/telemetry/instrumentation/duration-r
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { runWithSignalSpan, type SignalSpanHandle, startSignalSpan } from "@/services/telemetry/service/pipeline-port"
 import { Logger } from "@/shared/services/Logger"
+import { isGitTimeout, runCheckpointCommit } from "./CheckpointCommit"
 import { GitOperations, resolveCheckpointWorktreePath, toLiteralGitPathspec } from "./CheckpointGitOperations"
 import { releaseCheckpointLock, tryAcquireCheckpointLockWithRetry } from "./CheckpointLockUtils"
 import { CheckpointMutexRegistry } from "./CheckpointMutexRegistry"
@@ -548,6 +549,10 @@ class CheckpointTracker {
 
             return commitHash
         } catch (error) {
+            await this.sendCheckpointSubscriptionEvent("CHECKPOINT_COMMIT", false)
+            if (isGitTimeout(error)) {
+                Logger.warn(`[Task ${this.taskId}] Checkpoint Git timed out; retaining pending changes for the next checkpoint`)
+            }
             Logger.error("Failed to create checkpoint:", {
                 taskId: this.taskId,
                 error,
@@ -617,37 +622,38 @@ class CheckpointTracker {
      * modified files.
      */
     private async doCommitFiles(files: string[], options: CheckpointCommitOptions): Promise<string | undefined> {
-        const gitPath = this.shadowGitPath
-        const git = simpleGit(path.dirname(gitPath))
-        const requiresWorkspaceScan = options.forceWorkspaceScan || (this.taskFileTracker?.isWorkspaceScanRequired() ?? false)
-        const attributeScan = options.attributeScanToTask ?? this.taskFileTracker?.isScanAttributedToTask() ?? true
-        // Read before the paths are staged: a change recorded while this commit
-        // runs is not in it, so the next checkpoint must still owe that path.
+        // Read before staging: a newer change to an offered file still belongs to the next checkpoint.
         const watermark = this.taskFileTracker?.pendingWatermark()
-        const observedFiles = options.observedFiles ?? []
-        const offeredFiles = [...files, ...observedFiles]
-        const settleOffered = () => {
-            if (watermark !== undefined) this.taskFileTracker?.settlePending(offeredFiles, watermark)
+        const requiresScan = options.forceWorkspaceScan || (this.taskFileTracker?.isWorkspaceScanRequired() ?? false)
+        const revision = await runCheckpointCommit(this.shadowGitPath, this.cwd, (git) =>
+            this.stageCheckpoint(git, files, options, requiresScan),
+        )
+        if (revision && watermark !== undefined) {
+            this.taskFileTracker?.settlePending([...files, ...(options.observedFiles ?? [])], watermark)
+            if (requiresScan) this.taskFileTracker?.clearWorkspaceScanRequired()
         }
+        return revision
+    }
 
-        Logger.trace(`[Task ${this.taskId}] Using shadow git at: ${gitPath}`)
-        await this.resetIndexToHead(git)
+    private async stageCheckpoint(
+        git: SimpleGit,
+        files: string[],
+        options: CheckpointCommitOptions,
+        requiresWorkspaceScan: boolean,
+    ): Promise<boolean> {
+        const attributeScan = options.attributeScanToTask ?? this.taskFileTracker?.isScanAttributedToTask() ?? true
+        const observedFiles = options.observedFiles ?? []
 
         // The subject of the last commit, which holds whatever the branches below left staged.
         let finalMessage = this.getTaskCheckpointCommitMessage()
         if (requiresWorkspaceScan) {
             const hasWorkspaceChanges = await this.gitOperations.hasWorkspaceChanges(git, this.taskId)
-            if (!hasWorkspaceChanges) {
-                this.taskFileTracker?.clearWorkspaceScanRequired()
-                settleOffered()
-                Logger.debug(`[CheckpointTracker] No workspace changes for task ${this.taskId}; reusing shadow HEAD`)
-                return this.getCurrentRestorePoint(git)
-            }
+            if (!hasWorkspaceChanges) return true
             if (!attributeScan) {
                 // The scan may find anyone's changes. The files this task edited are
                 // committed first under its own subject, and the rest goes apart.
                 if (files.length > 0 && !(await this.commitPaths(git, files, this.getTaskCheckpointCommitMessage()))) {
-                    return undefined
+                    return false
                 }
                 finalMessage = this.getObservedChangesCommitMessage()
             }
@@ -662,7 +668,7 @@ class CheckpointTracker {
                     `[CheckpointTracker] Failed workspace-scan staging for task ${this.taskId} ` +
                         `(consecutive failures: ${this.consecutiveStagingFailures})`,
                 )
-                return undefined
+                return false
             }
             this.consecutiveStagingFailures = 0
         } else {
@@ -670,50 +676,18 @@ class CheckpointTracker {
             const observedOnly = (await this.gitOperations.stageableObservedPaths(git, observedFiles)).filter(
                 (file) => !ownedKeys.has(pathKey(file)),
             )
-            if (files.length === 0 && observedOnly.length === 0) {
-                // Every watched path is one the shadow excludes, so nothing is owed.
-                settleOffered()
-                return this.getCurrentRestorePoint(git)
-            }
+            if (files.length === 0 && observedOnly.length === 0) return true
             // A watched path may have been written by another task or by the user.
             // It is committed on its own, under a subject no task claims, so the
             // checkpoint can restore it without reporting it as this task's change.
             if (observedOnly.length > 0 && !(await this.commitPaths(git, observedOnly, this.getObservedChangesCommitMessage()))) {
-                return undefined
+                return false
             }
-            if (files.length > 0 && !(await this.stageTrackedFiles(git, files))) return undefined
+            if (files.length > 0 && !(await this.stageTrackedFiles(git, files))) return false
         }
 
-        const commitHash = await this.commitStaged(git, finalMessage)
-        if (commitHash === undefined) {
-            settleOffered()
-            this.taskFileTracker?.clearWorkspaceScanRequired()
-            Logger.debug(`[CheckpointTracker] No staged task changes for task ${this.taskId}; reusing shadow HEAD`)
-            return this.getCurrentRestorePoint(git)
-        }
-
-        // Clear tracked files after a successful commit so the next
-        // checkpoint only captures newly modified files.
-        if (commitHash) {
-            settleOffered()
-            this.taskFileTracker?.clearWorkspaceScanRequired()
-            Logger.debug(`[CheckpointTracker] Cleared tracked files after successful commit for task ${this.taskId}`)
-        }
-
-        return commitHash
-    }
-
-    /**
-     * Make the shadow index equal to HEAD, leaving the worktree alone.
-     *
-     * Every task on this workspace shares the index, and a commit files whatever
-     * is staged under its own subject. An attempt that failed or was interrupted
-     * between staging and committing, or a diff that staged the workspace, would
-     * otherwise hand its paths to the next commit, which may claim them for the
-     * wrong owner. Each commit therefore stages only what it attributes.
-     */
-    private async resetIndexToHead(git: SimpleGit): Promise<void> {
-        await git.raw(["read-tree", "--reset", "HEAD"])
+        await this.commitStaged(git, finalMessage)
+        return true
     }
 
     /**
@@ -757,26 +731,12 @@ class CheckpointTracker {
         return true
     }
 
-    /**
-     * Commit whatever is staged under the given subject.
-     *
-     * @returns The new commit hash, "" when Git reported none, or undefined when
-     *   nothing was staged
-     */
-    private async commitStaged(git: SimpleGit, commitMessage: string): Promise<string | undefined> {
-        if (!(await this.gitOperations.hasStagedChanges(git, this.taskId))) return undefined
-
-        // Ensure shadow git identity is set before committing to prevent
-        // leaking the user's global git name/email into checkpoint history.
-        await this.gitOperations.ensureShadowGitIdentity(git)
-
+    /** The private HEAD may advance twice; the caller publishes only the final validated revision. */
+    private async commitStaged(git: SimpleGit, commitMessage: string): Promise<void> {
+        if (!(await this.gitOperations.hasStagedChanges(git, this.taskId))) return
         Logger.info(`[Task ${this.taskId}] Creating checkpoint commit with message: ${commitMessage}`)
-        const result = await git.commit(commitMessage, {
-            "--no-verify": null,
-        })
-        const commitHash = (result.commit || "").replace(/^HEAD\s+/, "")
-        Logger.warn(`[Task ${this.taskId}] Checkpoint commit created: ${commitHash}`)
-        return commitHash
+        const result = await git.commit(commitMessage, { "--no-verify": null })
+        if (!result.commit) throw new Error("Git returned no revision for staged checkpoint changes")
     }
 
     /**
@@ -797,15 +757,6 @@ class CheckpointTracker {
                     `to prevent repeated checkpoint failures`,
             )
         }
-    }
-
-    /** Return the current validated shadow revision without creating an empty commit. */
-    private async getCurrentRestorePoint(git: SimpleGit): Promise<string> {
-        const revision = (await git.revparse(["HEAD"])).trim()
-        if (!revision) {
-            throw new Error("Checkpoint shadow repository has no valid HEAD revision")
-        }
-        return this.cleanCommitHash(revision)
     }
 
     /**
@@ -1141,22 +1092,17 @@ class CheckpointTracker {
         const gitPath = this.shadowGitPath
         const git = simpleGit(path.dirname(gitPath))
 
-        // When comparing two commits, use read-only `git diff --name-only`
-        // to get the file list without staging — avoids expensive `git add .`
-        let changedFileNames: string[]
-        if (cleanRhs) {
-            // Two-commit comparison: pure read, no index mutation needed
-            const nameOnlyOutput = await git.raw(["diff", "--name-only", diffRange])
-            changedFileNames = nameOnlyOutput.split("\n").filter((f) => f.length > 0)
-        } else {
-            // Working-directory comparison: stage files to discover untracked changes,
-            // then diff. Serialized via mutex to protect the shared shadow git index.
-            changedFileNames = await CheckpointMutexRegistry.getInstance().runExclusive(this.cwdHash, async () => {
-                await this.gitOperations.addCheckpointFiles({ git, mode: "workspace-scan", taskId: this.taskId })
-                const summary = await git.diffSummary([diffRange])
-                return summary.files.map((f) => f.file)
-            })
-        }
+        // Restore operates on exact paths. A rename must yield both the removed and added path,
+        // not a formatted rename summary or just the destination name.
+        const readPaths = async () =>
+            (await git.raw(["diff", "--no-renames", "--name-only", "-z", diffRange])).split("\0").filter(Boolean)
+        const changedFileNames = cleanRhs
+            ? await readPaths()
+            : await CheckpointMutexRegistry.getInstance().runExclusive(this.cwdHash, async () => {
+                  // Stage to discover untracked files while holding the shared shadow index lock.
+                  await this.gitOperations.addCheckpointFiles({ git, mode: "workspace-scan", taskId: this.taskId })
+                  return readPaths()
+              })
 
         return this.readDiffSet(git, cleanLhs, cleanRhs, changedFileNames, startTime)
     }

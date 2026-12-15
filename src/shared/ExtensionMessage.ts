@@ -167,6 +167,8 @@ export interface ExtensionState {
     mcpEnabled?: boolean
     mcpToolsOnDemandEnabled?: boolean
     imageGenerationEnabled?: boolean
+    speechInputEnabled?: boolean
+    speechProfileId?: string
     clineWebToolsEnabled?: boolean
     localWebSearchEngine?: LocalSearchEngineId
     searxngSearchUrl?: string
@@ -706,6 +708,8 @@ export interface TaskViewState {
 }
 
 export interface UiSayTool {
+    filesystemOperation?: import("./filesystem-operation").FilesystemOperationPresentation
+    uiPreview?: import("./ui-preview").UiPreviewCard
     tool:
         | "editedExistingFile"
         | "newFileCreated"
@@ -729,6 +733,8 @@ export interface UiSayTool {
         | "actModeRespond"
         | "killCommand"
         | "generateImage"
+        | "filesystemOperation"
+        | "uiPreview"
         /** A tool without a dedicated presentation; its approval shows a neutral card. */
         | "genericTool"
     path?: string

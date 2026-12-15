@@ -17,6 +17,12 @@ export type ToolLane = string
 /** The shared DiffViewProvider instance and its mutable per-edit state. */
 export const LANE_DIFF_EDITOR = "diff-editor"
 
+/** Tree mutations exclude other file edits even when their declared paths differ. */
+export const LANE_FILESYSTEM = "filesystem"
+
+/** Keep a preview publication and its optional editor launch together. */
+const LANE_UI_PREVIEW = "ui-preview"
+
 /** The shared browser session, which unrelated tools also close and replace. */
 export const LANE_BROWSER_SESSION = "browser-session"
 
@@ -85,6 +91,8 @@ export interface ToolLaneContext {
      * lane would be hiding that rather than solving it.
      */
     canonicalWritePaths?: readonly string[]
+    /** Value-only keys for a tool whose static lane also excludes path aliases. */
+    declaredWritePaths?: readonly string[]
     /** Fall back to one global write lane when canonical targets cannot be confirmed. */
     conservativeWriteFanout?: boolean
 }
@@ -114,12 +122,14 @@ const STATIC_LANES: Partial<Record<KernelToolId, readonly ToolLane[]>> = {
     // Every file-editing tool drives the one shared DiffViewProvider. Its
     // open() overwrites editType, originalContent and isEditing, so two edits
     // corrupt each other even when their paths differ.
-    [KernelToolId.FILE_NEW]: [LANE_DIFF_EDITOR],
-    [KernelToolId.FILE_EDIT]: [LANE_DIFF_EDITOR],
-    [KernelToolId.NEW_RULE]: [LANE_DIFF_EDITOR],
-    [KernelToolId.APPLY_PATCH]: [LANE_DIFF_EDITOR],
-    [KernelToolId.REPLACE_TEXT]: [LANE_DIFF_EDITOR, LANE_DYNAMIC_WRITE_FANOUT],
-    [KernelToolId.RENAME]: [LANE_DIFF_EDITOR, LANE_DYNAMIC_WRITE_FANOUT],
+    [KernelToolId.FILE_NEW]: [LANE_DIFF_EDITOR, LANE_FILESYSTEM],
+    [KernelToolId.FILE_EDIT]: [LANE_DIFF_EDITOR, LANE_FILESYSTEM],
+    [KernelToolId.NEW_RULE]: [LANE_DIFF_EDITOR, LANE_FILESYSTEM],
+    [KernelToolId.APPLY_PATCH]: [LANE_DIFF_EDITOR, LANE_FILESYSTEM],
+    [KernelToolId.REPLACE_TEXT]: [LANE_DIFF_EDITOR, LANE_DYNAMIC_WRITE_FANOUT, LANE_FILESYSTEM],
+    [KernelToolId.RENAME]: [LANE_DIFF_EDITOR, LANE_DYNAMIC_WRITE_FANOUT, LANE_FILESYSTEM],
+    [KernelToolId.FILESYSTEM_OPERATION]: [LANE_FILESYSTEM],
+    [KernelToolId.RENDER_UI]: [LANE_UI_PREVIEW],
 
     // The browser handler reassigns config.services.browserSession on launch,
     // so a concurrent action would address a session that no longer exists.
@@ -180,7 +190,7 @@ export function resolveToolLanes(toolName: string, context: ToolLaneContext = {}
     if (context.mcpServerName) {
         lanes.add(mcpServerLane(context.mcpServerName))
     }
-    for (const writePath of context.canonicalWritePaths ?? []) {
+    for (const writePath of [...(context.canonicalWritePaths ?? []), ...(context.declaredWritePaths ?? [])]) {
         if (writePath) {
             lanes.add(writePathLane(writePath))
         }
@@ -222,6 +232,7 @@ export const MCP_SCOPED_TOOLS: ReadonlySet<KernelToolId> = new Set([KernelToolId
  * once the editor itself stops being the bottleneck.
  */
 export const PATH_SCOPED_TOOLS: ReadonlySet<KernelToolId> = new Set([
+    KernelToolId.FILESYSTEM_OPERATION,
     KernelToolId.FILE_NEW,
     KernelToolId.FILE_EDIT,
     KernelToolId.NEW_RULE,
@@ -238,6 +249,7 @@ export const PATH_SCOPED_TOOLS: ReadonlySet<KernelToolId> = new Set([
  * than silently defaulting to unrestricted concurrency.
  */
 export const UNRESTRICTED_TOOLS: ReadonlySet<KernelToolId> = new Set([
+    KernelToolId.READ_UI_PREVIEW,
     KernelToolId.SEARCH,
     KernelToolId.LIST_FILES,
     KernelToolId.LIST_CODE_DEF,

@@ -55,6 +55,7 @@ export interface TaskToolExecutionOwnerOptions {
     readonly api: TaskApiHandlerOwner
     readonly toolState: DefaultToolHandlerState
     readonly services: TaskServices
+    readonly previews?: TaskConfig["previews"]
     readonly interactions: TaskInteractionPorts
     readonly callbacks: TaskCallbacks
     readonly readState: () => Readonly<TaskState>
@@ -230,6 +231,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             messageState: this.options.messages,
             api,
             services: this.options.services,
+            previews: this.options.previews,
             autoApprovalSettings: this.options.stateManager.getGlobalSettingsKey("autoApprovalSettings"),
             browserSettings: this.options.stateManager.getGlobalSettingsKey("browserSettings"),
             focusChainSettings: this.options.stateManager.getGlobalSettingsKey("focusChainSettings"),

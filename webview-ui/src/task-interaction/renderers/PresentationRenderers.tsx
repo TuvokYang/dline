@@ -4,6 +4,7 @@ import { parseImageGenerationToolText } from "@shared/image-generation"
 import { parseNewTaskAsk } from "@shared/new-task-ask"
 import { useState } from "react"
 import { ApiFailureContent } from "@/components/chat/ApiFailureContent"
+import { FilesystemOperationRow } from "@/components/chat/FilesystemOperationRow"
 import ImageGenerationRow from "@/components/chat/ImageGenerationRow"
 import NewTaskPreview from "@/components/chat/NewTaskPreview"
 import ReportBugPreview from "@/components/chat/ReportBugPreview"
@@ -46,6 +47,8 @@ const TOOL_APPROVAL_TITLES = {
     actModeRespond: "chatInput.approval.actModeRespond",
     killCommand: "chatInput.approval.killCommand",
     generateImage: "chatInput.approval.generateImage",
+    filesystemOperation: "chatInput.approval.genericTool",
+    uiPreview: "chatInput.approval.genericTool",
     genericTool: "chatInput.approval.genericTool",
 } as const satisfies Record<UiSayTool["tool"], string>
 
@@ -206,6 +209,13 @@ export function ApprovalRenderer(props: PresentationProps) {
         )
     }
     const tool = parseTool(props.message.text)
+    if (tool?.tool === "filesystemOperation" && tool.filesystemOperation) {
+        return (
+            <div className="mx-3.5 mb-2" data-testid="tool-approval-summary">
+                <FilesystemOperationRow presentation={tool.filesystemOperation} />
+            </div>
+        )
+    }
     if (tool) {
         return (
             <ApprovalCard

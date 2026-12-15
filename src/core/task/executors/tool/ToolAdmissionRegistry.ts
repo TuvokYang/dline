@@ -3,8 +3,10 @@ import { isTaskReadScopePath } from "@core/artifacts/runtime"
 import type { ToolUse } from "@core/assistant-message"
 import { formatResponse } from "@core/prompts/responses"
 import { getTaskTempDirectory } from "@core/storage/task-temp"
-import type { AutoApprovalSettings } from "@shared/AutoApprovalSettings"
+import { parsePreviewRead, parsePreviewRender } from "@core/ui-preview/PreviewCall"
+import type { AutoApprovalSettings, FilesystemApprovalAction } from "@shared/AutoApprovalSettings"
 import { type BrowserAction, browserActions, type UiAsk, type UiSayTool } from "@shared/ExtensionMessage"
+import type { FilesystemOperationPresentation } from "@shared/filesystem-operation"
 import { DlineDefaultTool } from "@shared/tools"
 import { CanonicalPathBoundary, isPathInsideRoot } from "@/core/workspace/CanonicalPathBoundary"
 import { normalizeWorkspaceRelativeInputPath } from "@/core/workspace/utils/normalizeWorkspaceRelativeInputPath"
@@ -13,6 +15,9 @@ import type { McpServerAvailability } from "@/services/mcp/connection-error"
 import { DlineRuntimeFileManager } from "@/services/runtime-files/DlineRuntimeFileManager"
 import { PATCH_MARKERS } from "@/shared/Patch"
 import { type ConfigurableCeilings, type PermissionScopeContext, resolveLaneContext, type ToolLaneContext } from "../../kernel"
+import { type ApprovedFilesystemCall, filesystemPaths, parseFilesystemCall } from "../../tools/filesystem/FilesystemCall"
+import { samePath } from "../../tools/filesystem/FilesystemTree"
+import type { FilesystemOperationRequest } from "../../tools/filesystem/types"
 import { findReplaceTextFiles } from "../../tools/utils/replace-text-files"
 import { declaresWritePath, resolveToolPathParam } from "../../tools/utils/tool-path-params"
 import {
@@ -21,7 +26,6 @@ import {
     type ToolApprovalPresentation,
     type ToolPreflightAdmission,
     type ToolPreflightResult,
-    type ToolSideEffect,
 } from "./ToolPreflight"
 
 /** Frozen, value-only inputs available while preparing one admission. */
@@ -52,7 +56,7 @@ export interface RegisteredToolAdmissionInput<T> {
     snapshotProvider?: () => ToolAdmissionSnapshot
     /** Tool-specific payload already frozen before approval. */
     presentation?: ToolApprovalPresentation
-    run: ToolSideEffect<T>
+    run: (filesystem?: ApprovedFilesystemCall) => Promise<T>
 }
 
 type RequiredParameter = string | readonly string[]
@@ -96,6 +100,7 @@ const REQUIRED_PARAMETERS: Partial<Record<DlineDefaultTool, readonly RequiredPar
     [DlineDefaultTool.REPLACE_TEXT]: ["file_pattern", "find", "replace"],
     [DlineDefaultTool.PHASE_REPORT]: ["response"],
     [DlineDefaultTool.GENERATE_IMAGE]: ["prompt"],
+    [DlineDefaultTool.FILESYSTEM_OPERATION]: ["operation", "path", "access", "is_safe", "scope", "requires_approval"],
 }
 
 /** Presentation tool names accepted by the existing generic tool renderer. */
@@ -122,6 +127,7 @@ const PRESENTATION_TOOLS: Partial<Record<DlineDefaultTool, UiSayTool["tool"]>> =
     [DlineDefaultTool.PHASE_REPORT]: "statusUpdate",
     [DlineDefaultTool.KILL_COMMAND]: "killCommand",
     [DlineDefaultTool.GENERATE_IMAGE]: "generateImage",
+    [DlineDefaultTool.FILESYSTEM_OPERATION]: "filesystemOperation",
 }
 
 function parameterValue(block: ToolUse, name: string): unknown {
@@ -132,7 +138,17 @@ function hasValue(value: unknown): boolean {
     return value !== undefined && value !== null && (typeof value !== "string" || value.trim().length > 0)
 }
 
-function validateParameters(block: ToolUse, toolName: DlineDefaultTool): string | undefined {
+function validateParameters(block: ToolUse, toolName: DlineDefaultTool, snapshot: ToolAdmissionSnapshot): string | undefined {
+    if (toolName === DlineDefaultTool.FILESYSTEM_OPERATION) {
+        const call = resolveFilesystemCall(block, snapshot)
+        if ("invalid" in call) return formatResponse.filesystemInvalid(call.invalid)
+    }
+    if (
+        (toolName === DlineDefaultTool.RENDER_UI && !parsePreviewRender(block.params)) ||
+        (toolName === DlineDefaultTool.READ_UI_PREVIEW && !parsePreviewRead(block.params))
+    ) {
+        return formatResponse.previewError("invalid_input")
+    }
     if (declaresWritePath(toolName)) {
         const resolution = resolveToolPathParam(block.params)
         if (resolution.error) return resolution.error
@@ -183,7 +199,12 @@ function validateParameters(block: ToolUse, toolName: DlineDefaultTool): string 
 }
 
 function declaredPaths(block: ToolUse, toolName?: DlineDefaultTool): string[] {
+    if (toolName === DlineDefaultTool.READ_UI_PREVIEW || toolName === DlineDefaultTool.RENDER_UI) return []
     const params = block.params as Record<string, unknown> | undefined
+    if (toolName === DlineDefaultTool.FILESYSTEM_OPERATION) {
+        const call = parseFilesystemCall(block.params)
+        return "invalid" in call ? [] : filesystemPaths(call.request)
+    }
     if (toolName && declaresWritePath(toolName)) {
         const resolution = resolveToolPathParam(block.params)
         return resolution.param ? [resolution.param.value] : []
@@ -239,6 +260,57 @@ function resolveLexicalPath(candidate: string | undefined, snapshot: ToolAdmissi
     return path.isAbsolute(normalizedInput) ? path.resolve(normalizedInput) : path.resolve(snapshot.cwd, normalizedInput)
 }
 
+function filesystemPath(value: string, snapshot: ToolAdmissionSnapshot): string | undefined {
+    const { workspaceHint, relPath } = parseWorkspaceInlinePath(value)
+    if (workspaceHint !== undefined) {
+        const entries = snapshot.workspaceRootEntries?.length
+            ? snapshot.workspaceRootEntries
+            : workspaceRoots(snapshot).map((root) => ({ name: path.basename(root), path: root }))
+        if (
+            !snapshot.isMultiRootEnabled ||
+            entries.filter((root) => root.name === workspaceHint || root.path === workspaceHint).length !== 1 ||
+            !relPath ||
+            path.isAbsolute(normalizeWorkspaceRelativeInputPath(relPath))
+        ) {
+            return undefined
+        }
+    }
+    const candidate = normalizeWorkspaceRelativeInputPath(relPath)
+    if (process.platform === "win32" && /^[a-z]:($|[^/\\])/i.test(candidate)) return undefined
+    const absolute = resolveLexicalPath(value, snapshot)
+    if (!absolute || !path.basename(absolute)) return undefined
+    if (process.platform === "win32") {
+        if (/^[\\/]{2}[.?][\\/]/.test(absolute)) return undefined
+        const segments = absolute.slice(path.parse(absolute).root.length).split(path.sep)
+        if (segments.some((part) => /[<>:"|?*]|[. ]$|^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])([.]|$)/i.test(part))) {
+            return undefined
+        }
+    }
+    return absolute
+}
+
+function resolveFilesystemCall(block: ToolUse, snapshot: ToolAdmissionSnapshot) {
+    const call = parseFilesystemCall(block.params)
+    if ("invalid" in call) return call
+    const source = filesystemPath(call.request.path, snapshot)
+    if (!source) return { invalid: "path" } as const
+    if (!("destinationPath" in call.request)) return { ...call, request: { ...call.request, path: source } }
+    const destinationPath = filesystemPath(call.request.destinationPath, snapshot)
+    if (!destinationPath) return { invalid: "destination_path" } as const
+    return { ...call, request: { ...call.request, path: source, destinationPath } }
+}
+
+function filesystemAction(
+    operation: FilesystemOperationRequest["operation"],
+    targets: readonly string[],
+): FilesystemApprovalAction {
+    return operation === "move" && samePath(path.dirname(targets[0]), path.dirname(targets[1])) ? "rename" : operation
+}
+
+function workspaceRoots(snapshot: ToolAdmissionSnapshot): readonly string[] {
+    return snapshot.workspaceRoots.length > 0 ? snapshot.workspaceRoots : [snapshot.cwd]
+}
+
 /**
  * Roots whose contents count as project files for permission scope.
  *
@@ -246,9 +318,9 @@ function resolveLexicalPath(candidate: string | undefined, snapshot: ToolAdmissi
  * searching, or writing there is project work rather than an external access.
  */
 function projectRoots(snapshot: ToolAdmissionSnapshot): readonly string[] {
-    const workspaceRoots = snapshot.workspaceRoots.length > 0 ? snapshot.workspaceRoots : [snapshot.cwd]
+    const roots = workspaceRoots(snapshot)
     const taskTempRoot = resolveTaskTempRoot(snapshot.taskId)
-    return taskTempRoot ? [...workspaceRoots, taskTempRoot] : workspaceRoots
+    return taskTempRoot ? [...roots, taskTempRoot] : roots
 }
 
 function resolveTaskTempRoot(taskId: string): string | undefined {
@@ -272,6 +344,19 @@ function resolveScopeContext(
     toolName: DlineDefaultTool,
     snapshot: ToolAdmissionSnapshot,
 ): PermissionScopeContext {
+    if (toolName === DlineDefaultTool.FILESYSTEM_OPERATION) {
+        const call = resolveFilesystemCall(block, snapshot)
+        if ("invalid" in call) return { isExternalPath: true, isToolAutoApproveEnabled: false }
+        const roots = workspaceRoots(snapshot)
+        return {
+            isExternalPath:
+                call.declaredScope === "external" ||
+                filesystemPaths(call.request).some((target) => !roots.some((root) => isPathInsideRoot(target, root))),
+            isToolAutoApproveEnabled: call.allowScopedApproval,
+            filesystemAction: filesystemAction(call.request.operation, filesystemPaths(call.request)),
+            filesystemOverwrite: "overwrite" in call.request && call.request.overwrite === true,
+        }
+    }
     const roots = projectRoots(snapshot)
     const absolutePaths = declaredPaths(block, toolName).map((candidate) => resolveLexicalPath(candidate, snapshot))
     const requiresApproval = String(parameterValue(block, "requires_approval") ?? "").toLowerCase() === "true"
@@ -313,8 +398,12 @@ interface ConfirmedScopeContext {
 }
 
 export type RegisteredToolBoundaryReview =
-    | { readonly outcome: "approved"; readonly canonicalPaths: readonly string[] }
-    | { readonly outcome: "rejected"; readonly code: "canonicalization_failed" | "scope_widened" }
+    | {
+          readonly outcome: "approved"
+          readonly canonicalPaths: readonly string[]
+          readonly filesystem?: ApprovedFilesystemCall
+      }
+    | { readonly outcome: "rejected"; readonly code: "canonicalization_failed" | "scope_widened" | "filesystem_action_changed" }
 
 export class ToolBoundaryReviewError extends Error {
     constructor(readonly code: Extract<RegisteredToolBoundaryReview, { outcome: "rejected" }>["code"]) {
@@ -378,12 +467,68 @@ async function confirmScopeContext(
     }
 }
 
+function filesystemPresentation(
+    block: ToolUse,
+    snapshot: ToolAdmissionSnapshot,
+    scope: ApprovedFilesystemCall["scope"],
+): FilesystemOperationPresentation | undefined {
+    const call = resolveFilesystemCall(block, snapshot)
+    if ("invalid" in call) return undefined
+    const roots = workspaceRoots(snapshot)
+    const [source, destination] = filesystemPaths(call.request).map((target) => {
+        const root = roots.find((candidate) => isPathInsideRoot(target, candidate))
+        if (!root) return target
+        const relative = path.relative(root, target) || "."
+        const name = snapshot.workspaceRootEntries?.find((entry) => entry.path === root)?.name ?? path.basename(root)
+        return roots.length > 1 ? `@${name}:${relative}` : relative
+    })
+    return {
+        operation: filesystemAction(call.request.operation, filesystemPaths(call.request)),
+        source,
+        ...(destination ? { destination } : {}),
+        scope,
+        recursive: "recursive" in call.request && call.request.recursive === true,
+        overwrite: "overwrite" in call.request && call.request.overwrite === true,
+        destructive: call.destructive,
+        status: "pending",
+    }
+}
+
+async function reviewFilesystemCall(block: ToolUse, snapshot: ToolAdmissionSnapshot): Promise<RegisteredToolBoundaryReview> {
+    const call = resolveFilesystemCall(block, snapshot)
+    if ("invalid" in call) return { outcome: "rejected", code: "canonicalization_failed" }
+    const scopeContext = resolveScopeContext(block, DlineDefaultTool.FILESYSTEM_OPERATION, snapshot)
+    const scope = scopeContext.isExternalPath ? "external" : "workspace"
+    const roots = workspaceRoots(snapshot)
+    const reviewed = await canonicalPathBoundary.review({ targets: filesystemPaths(call.request), roots, preserveLeaf: true })
+    if (reviewed.outcome === "failed") return { outcome: "rejected", code: "canonicalization_failed" }
+    if (scope === "workspace" && reviewed.isExternal) return { outcome: "rejected", code: "scope_widened" }
+    if (scopeContext.filesystemAction !== filesystemAction(call.request.operation, reviewed.canonicalTargets)) {
+        return { outcome: "rejected", code: "filesystem_action_changed" }
+    }
+    const presentation = filesystemPresentation(block, snapshot, scope)
+    if (!presentation) return { outcome: "rejected", code: "canonicalization_failed" }
+    return {
+        outcome: "approved",
+        canonicalPaths: reviewed.canonicalTargets,
+        filesystem: {
+            request: call.request,
+            scope,
+            roots,
+            canonicalRoots: reviewed.canonicalRoots,
+            targets: reviewed.canonicalTargets,
+            presentation,
+        },
+    }
+}
+
 /** Recheck canonical path scope after approval and reject any widening without reopening approval. */
 export async function reviewRegisteredToolBoundary(
     block: ToolUse,
     toolName: DlineDefaultTool,
     snapshot: ToolAdmissionSnapshot,
 ): Promise<RegisteredToolBoundaryReview> {
+    if (toolName === DlineDefaultTool.FILESYSTEM_OPERATION) return reviewFilesystemCall(block, snapshot)
     const lexical = resolveScopeContext(block, toolName, snapshot)
     const confirmed = await confirmScopeContext(block, toolName, snapshot)
     if (confirmed.confirmationFailed) return { outcome: "rejected", code: "canonicalization_failed" }
@@ -437,6 +582,12 @@ function buildPresentation(
     if (ask !== "tool") {
         return { ask, body: JSON.stringify(block.params ?? {}), notify }
     }
+    if (toolName === DlineDefaultTool.FILESYSTEM_OPERATION) {
+        const scope = resolveScopeContext(block, toolName, snapshot).isExternalPath ? "external" : "workspace"
+        const filesystemOperation = filesystemPresentation(block, snapshot, scope)
+        const body: UiSayTool = { tool: "filesystemOperation", path: filesystemOperation?.source, filesystemOperation }
+        return { ask, body: JSON.stringify(body), notify }
+    }
     // An unmapped tool gets a neutral card; borrowing another tool's key would render
     // its approval as that tool (a phase report, for instance).
     const body: UiSayTool = {
@@ -455,7 +606,7 @@ function buildPresentation(
  * accepted by this function, so target I/O cannot accidentally enter admission.
  */
 export function prepareRegisteredToolAdmission<T>(input: RegisteredToolAdmissionInput<T>): ToolPreflightResult<T> {
-    const invalid = validateParameters(input.block, input.canonicalToolName)
+    const invalid = validateParameters(input.block, input.canonicalToolName, input.snapshot)
     if (invalid) {
         return rejectToolCall({
             reason: "invalid_parameters",
@@ -487,7 +638,13 @@ export function prepareRegisteredToolAdmission<T>(input: RegisteredToolAdmission
             input.snapshot.settings.enableNotifications,
             input.snapshot,
         )
+    const filesystem =
+        input.canonicalToolName === DlineDefaultTool.FILESYSTEM_OPERATION
+            ? resolveFilesystemCall(input.block, input.snapshot)
+            : undefined
     const baseLaneContext = resolveLaneContext({ ...input.block, name: input.canonicalToolName })
+    // These are lexical resource keys, not permission evidence. The filesystem lane also excludes aliases and descendants.
+    if (filesystem && !("invalid" in filesystem)) baseLaneContext.declaredWritePaths = filesystemPaths(filesystem.request)
     const admissionFor = (
         snapshot: ToolAdmissionSnapshot,
         scope: PermissionScopeContext,
@@ -498,7 +655,7 @@ export function prepareRegisteredToolAdmission<T>(input: RegisteredToolAdmission
         const run = async () => {
             const boundary = await reviewRegisteredToolBoundary(input.block, input.canonicalToolName, snapshot)
             if (boundary.outcome === "rejected") throw new ToolBoundaryReviewError(boundary.code)
-            return input.run()
+            return input.run(boundary.filesystem)
         }
         return admitToolCall(
             {
@@ -508,7 +665,7 @@ export function prepareRegisteredToolAdmission<T>(input: RegisteredToolAdmission
                 scope,
                 lanes,
                 blanket: snapshot.blanket,
-                inheritsApproval: snapshot.inheritsApproval,
+                inheritsApproval: filesystem ? false : snapshot.inheritsApproval,
             },
             run,
             presentation,
