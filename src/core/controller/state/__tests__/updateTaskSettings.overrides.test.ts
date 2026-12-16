@@ -77,6 +77,7 @@ function createController() {
             }),
             getSettingsKeyForTask: vi.fn((key: string) => (key === "mode" ? "act" : undefined)),
         },
+        syncTaskMcp: vi.fn(),
         task: createSessionFixture({
             taskId: "task-1",
             owners: {
@@ -337,6 +338,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
             UpdateTaskSettingsRequest.create({ taskId: "task-1", settings: { taskCapabilityToggles } }),
         )
 
+        expect(fixture.controller.syncTaskMcp).toHaveBeenCalledOnce()
         expect(fixture.flushPromptFreshnessInvalidation).toHaveBeenCalledWith("task_capability_toggle")
         expect(fixture.order).toEqual(["flush", "freshness"])
         expect(fixture.postStateToWebview).not.toHaveBeenCalled()

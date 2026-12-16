@@ -55,6 +55,43 @@ e2e("MCP workspace controls in both views", async ({ helper, openVSCode, workspa
     }
 })
 
+e2e("List and stop a pending MCP handshake", async ({ dlineDocsDir, helper, openVSCode, workspaceDir }) => {
+    const file = path.join(dlineDocsDir, "settings", "mcp_settings.json")
+    await mkdir(path.dirname(file), { recursive: true })
+    const config = {
+        type: "stdio",
+        command: process.execPath,
+        args: [path.join(E2ETestHelper.E2E_TESTS_DIR, "fixtures", "hanging-mcp-server.mjs")],
+    }
+    await writeFile(file, JSON.stringify({ mcpServers: { slow: config, off: { ...config, disabled: true } } }))
+    const app = await openVSCode(workspaceDir)
+    try {
+        const page = await app.firstWindow()
+        await E2ETestHelper.openClineSidebar(page)
+        const sidebar = await helper.getSidebar(page)
+        await E2ETestHelper.dismissWhatsNewModal(sidebar)
+        await helper.signin(sidebar)
+        const slow = sidebar.getByRole("switch", { name: "Enable slow", exact: true })
+        const off = sidebar.getByRole("switch", { name: "Enable off", exact: true })
+        const connecting = sidebar.getByRole("img", { name: "Connecting...", exact: true })
+        await sidebar.getByRole("button", { name: "Show MCP Servers", exact: true }).click()
+        await expect(slow).toBeChecked()
+        await expect(off).toBeDisabled()
+        await expect(connecting).toBeVisible()
+        await sidebar.getByRole("button", { name: "Go to MCP server settings" }).click()
+        await expect(sidebar.getByRole("heading", { name: "MCP Servers", exact: true })).toBeVisible()
+        await expect(connecting).toBeVisible()
+        await expect(off).not.toBeChecked()
+        await slow.click()
+        await expect.poll(async () => JSON.parse(await readFile(file, "utf8")).mcpServers.slow.disabled).toBe(true)
+        await expect(connecting).toHaveCount(0)
+        await expect(slow).not.toBeChecked()
+        await expect(off).not.toBeChecked()
+    } finally {
+        await closeElectronHost(app)
+    }
+})
+
 e2e("MCP workspace inclusion does not stop a shared connection", async ({ dlineDocsDir, helper, openVSCode, workspaceDir }) => {
     const settingsPath = path.join(dlineDocsDir, "settings", "mcp_settings.json")
     await mkdir(path.dirname(settingsPath), { recursive: true })

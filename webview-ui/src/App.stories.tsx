@@ -18,7 +18,9 @@ const MockApp = () => {
     return (
         <HeroUIProvider>
             {showWelcome ? (
-                <OnboardingView />
+                <div className="mx-auto h-screen w-full max-w-[700px] overflow-hidden">
+                    <OnboardingView />
+                </div>
             ) : (
                 <ChatView
                     hideAnnouncement={() => {}}
@@ -31,10 +33,6 @@ const MockApp = () => {
     )
 }
 
-// Constants
-// ChatLayout sizes itself to the viewport (min-height: 100vh), as it does in the
-// webview. A fixed-height surface shorter than the canvas clips the composer.
-const STORY_SURFACE_CLASS = "flex h-screen w-[700px] max-w-full flex-col overflow-hidden"
 const ExtensionStateProviderMock = ExtensionStateContext.Provider
 
 const meta: Meta<typeof MockApp> = {
@@ -75,10 +73,8 @@ The ChatView component is the main interface for interacting with Cline. It prov
     },
     decorators: [
         (Story) => (
-            <div className="flex min-h-screen w-full items-center justify-center overflow-hidden">
-                <div className={STORY_SURFACE_CLASS}>
-                    <Story />
-                </div>
+            <div className="flex h-screen w-full flex-col overflow-hidden">
+                <Story />
             </div>
         ),
     ],
@@ -383,7 +379,21 @@ export const EmptyState: Story = {
     },
 }
 
+const checkChatWidth: Story["play"] = async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const surface = canvasElement.getBoundingClientRect()
+    const footer = canvas.getByRole("contentinfo").getBoundingClientRect()
+    const input = canvas.getByTestId("chat-input")
+    await expect(input).toBeVisible()
+    await expect(footer.width).toBeCloseTo(Math.min(surface.width, 768))
+    await expect(footer.left - surface.left).toBeCloseTo(surface.right - footer.right)
+    const editor = input.getBoundingClientRect()
+    await expect(editor.left).toBeGreaterThanOrEqual(footer.left)
+    await expect(editor.right).toBeLessThanOrEqual(footer.right)
+}
+
 export const ReturnUser: Story = {
+    play: checkChatWidth,
     decorators: [
         createStoryDecorator({
             activeTask: false,
@@ -404,6 +414,7 @@ export const ReturnUser: Story = {
 
 export const ActiveConversation: Story = {
     decorators: [createStoryDecorator({ currentTaskItem: mockTaskHistory[0] })],
+    play: checkChatWidth,
     parameters: {
         docs: {
             description: {

@@ -1002,7 +1002,11 @@ export const ChatRowContent = memo(
                     return tool.uiPreview ? <UiPreviewCard preview={tool.uiPreview} /> : null
                 case "filesystemOperation":
                     return tool.filesystemOperation ? (
-                        <FilesystemOperationRow presentation={tool.filesystemOperation} />
+                        <FilesystemOperationRow
+                            isExpanded={isExpanded}
+                            onToggleExpand={handleToggle}
+                            presentation={tool.filesystemOperation}
+                        />
                     ) : (
                         <InvisibleSpacer />
                     )

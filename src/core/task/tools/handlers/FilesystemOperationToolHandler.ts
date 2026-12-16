@@ -12,13 +12,18 @@ import { type ApprovedFilesystemCall, filesystemPaths } from "../filesystem/File
 import { FilesystemOperationPlanner } from "../filesystem/FilesystemOperationPlanner"
 import { FilesystemOperationService } from "../filesystem/FilesystemOperationService"
 import { samePath, statEntry } from "../filesystem/FilesystemTree"
-import type { FilesystemChange, FilesystemOperationResult } from "../filesystem/types"
+import type { FilesystemChange, FilesystemOperationPlan, FilesystemOperationResult } from "../filesystem/types"
 import type { ToolHandlerResult } from "../ToolExecutionResult"
 import type { IToolHandler } from "../ToolExecutorCoordinator"
 import type { TaskConfig } from "../types/TaskConfig"
 import { ToolHookUtils } from "../utils/ToolHookUtils"
 
 type Result = FilesystemOperationResult | { readonly status: "cancelled"; readonly code: "hook_cancelled"; readonly changes: [] }
+
+interface Outcome {
+    readonly result: Result
+    readonly plan?: FilesystemOperationPlan
+}
 
 function counts(result: Result): NonNullable<FilesystemOperationPresentation["counts"]> {
     const total = {
@@ -34,13 +39,30 @@ function counts(result: Result): NonNullable<FilesystemOperationPresentation["co
     return total
 }
 
-async function presentResult(config: TaskConfig, block: ToolUse, call: ApprovedFilesystemCall, result: Result): Promise<void> {
-    if (config.isSubagentExecution) return
-    const filesystemOperation: FilesystemOperationPresentation = {
+function resultPresentation(call: ApprovedFilesystemCall, { result, plan }: Outcome): FilesystemOperationPresentation {
+    // A recursive delete records children before the root. Use the reviewed root, never the first change.
+    const entryKind = call.request.operation === "create" ? call.request.entryType : plan?.source?.kind
+    const destination = plan?.destination
+    const removedDestination =
+        destination &&
+        result.status !== "error" &&
+        result.changes.some((change) => change.effect === "removed" && change.path === destination.path)
+            ? destination.kind
+            : undefined
+    const failureCode = result.status === "error" ? result.code : result.status === "partial" ? result.failed[0]?.code : undefined
+    return {
         ...call.presentation,
+        entryKind: failureCode === "not_empty" ? "directory" : entryKind,
+        removedDestination,
+        failureCode,
         status: result.status === "error" ? "failed" : result.status,
         counts: counts(result),
     }
+}
+
+async function presentResult(config: TaskConfig, block: ToolUse, call: ApprovedFilesystemCall, outcome: Outcome): Promise<void> {
+    if (config.isSubagentExecution) return
+    const filesystemOperation = resultPresentation(call, outcome)
     const row: UiSayTool = { tool: "filesystemOperation", path: call.presentation.source, filesystemOperation }
     try {
         await config.callbacks.say("tool", JSON.stringify(row), undefined, undefined, false, block.ts)
@@ -115,10 +137,11 @@ export class FilesystemOperationToolHandler implements IToolHandler {
         config.taskState.consecutiveMistakeCount = 0
         // Hook cancellation must publish before teardown; the final result reuses that write.
         let presentation: Promise<void> | undefined
-        const present = (result: Result) => (presentation ??= presentResult(config, block, call, result))
-        const result = await this.run(config, block, call, present)
+        const present = (outcome: Outcome) => (presentation ??= presentResult(config, block, call, outcome))
+        const outcome = await this.run(config, block, call, present)
+        const { result } = outcome
         if (result.status !== "error") await recordEffects(config, call, result.changes)
-        await present(result)
+        await present(outcome)
         const response = formatResponse.filesystemResult(result)
         if (result.status === "completed") return response
         const stage =
@@ -133,30 +156,33 @@ export class FilesystemOperationToolHandler implements IToolHandler {
         config: TaskConfig,
         block: ToolUse,
         call: ApprovedFilesystemCall,
-        present: (result: Result) => Promise<void>,
-    ): Promise<Result> {
+        present: (outcome: Outcome) => Promise<void>,
+    ): Promise<Outcome> {
         const signal = config.taskState.operationSignal
         const roots = Array.from(new Set([...call.roots, ...call.canonicalRoots]))
         const cancelled = { status: "cancelled", code: "hook_cancelled", changes: [] } as const satisfies Result
+        let plan: FilesystemOperationPlan | undefined
         try {
-            if (signal.aborted) return { status: "cancelled", changes: [] }
+            signal.throwIfAborted()
             const planned = await new FilesystemOperationPlanner().plan(call.request, call.scope, call.roots, {
                 allow: filesystemAccess(roots),
                 signal,
             })
-            if (planned.status === "error") return planned
+            if (planned.status === "error") return { result: planned }
             if (planned.plan.targets.some((target, index) => !samePath(target, call.targets[index]))) {
-                return { status: "error", path: call.request.path, code: "target_changed" }
+                return { result: { status: "error", path: call.request.path, code: "target_changed" } }
             }
+            plan = planned.plan
             signal.throwIfAborted()
             const proceed = await ToolHookUtils.runPreToolUseIfEnabled(config, block, {
-                beforeTaskCancellation: () => present(cancelled),
+                beforeTaskCancellation: () => present({ result: cancelled, plan }),
             })
-            if (!proceed) return cancelled
-            return new FilesystemOperationService().execute(planned.plan, signal, filesystemAccess(roots))
+            if (!proceed) return { result: cancelled, plan }
+            const result = await new FilesystemOperationService().execute(plan, signal, filesystemAccess(roots))
+            return { result, plan }
         } catch (error) {
-            if (error instanceof PreToolUseHookCancellationError) return cancelled
-            if (signal.aborted) return { status: "cancelled", changes: [] }
+            if (error instanceof PreToolUseHookCancellationError) return { result: cancelled, plan }
+            if (signal.aborted) return { result: { status: "cancelled", changes: [] }, plan }
             throw error
         }
     }

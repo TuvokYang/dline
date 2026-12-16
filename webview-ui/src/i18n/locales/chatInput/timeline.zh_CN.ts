@@ -25,6 +25,12 @@ export const timelineZhCN = {
     "chatInput.fold.work.browser": ({ count }) => `${count} 次浏览器操作`,
     "chatInput.fold.work.compaction": ({ count }) => `${count} 次上下文压缩`,
     "chatInput.fold.work.other": ({ count }) => `${count} 次其他操作`,
+    "chatInput.fold.filesystem": ({ operations, failed, cancelled }) => {
+        const labels = { create: "创建", delete: "删除", move: "移动", rename: "重命名", copy: "复制" }
+        const work = Array.from(operations, ([action, count]) => `${count} 个${labels[action]}`)
+        const outcomes = [failed && `${failed} 个失败`, cancelled && `${cancelled} 个取消`].filter(Boolean)
+        return `${work.join("，")}${outcomes.length ? `（${outcomes.join("，")}）` : ""}`
+    },
     "chatInput.fold.mcp": ({ servers, tools, failed }) => `${servers} 个 MCP（${tools} 次工具调用，${failed} 次失败）`,
     "chatInput.fold.skills": ({ count, calls, failed }) =>
         `${count} 个技能（${calls} 次调用${failed ? `，${failed} 次失败` : ""}）`,

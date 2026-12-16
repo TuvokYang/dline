@@ -630,6 +630,7 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         const flushStartedAt = performance.now()
         await controller.stateManager.flushPendingState()
         const flushMs = Math.round(performance.now() - flushStartedAt)
+        if (request.mcpEnabled !== undefined) controller.mcpHub.refreshMcpUsage()
         const configureStartedAt = performance.now()
         if (!isUiLanguageOnly) await controller.configureGlobalComponents()
         const configureMs = Math.round(performance.now() - configureStartedAt)

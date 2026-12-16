@@ -7,7 +7,7 @@ export default {
         "The source for copy or move, otherwise the target. Use a workspace-relative path, optionally prefixed with @root: in multi-root workspaces. Use an absolute path outside the workspace.",
     destinationInstruction: "Required for copy and move. Omit for create or delete. Uses the same path syntax as path.",
     entryTypeInstruction:
-        "file or directory. Required for create. For other operations omit it to use the actual entry type, or provide it as a precondition.",
+        "file or directory. Required for create. For other operations supply the known type as a precondition, especially for deletion. Do not guess from a filename; omit for a link or when the type is unknown.",
     recursiveInstruction:
         "Set true to delete a non-empty directory, copy a directory, or replace an existing directory with copy or move. Omit for create. Defaults to false.",
     overwriteInstruction:
@@ -15,9 +15,9 @@ export default {
     parentsInstruction: "Permit creation of missing parent directories for create, copy, or move. Defaults to false.",
     accessInstruction: "Declare write. Even if you declare read, this operation still requires write permission.",
     safeInstruction:
-        "Set true only when the operation is safe. Set false for destructive or uncertain operations, including deleting entries, moving sources, or replacing data; false rules out scope-based auto-approval.",
+        "Use true for a safe, authorized operation on known workspace targets, including moving a project file or removing a recoverable task-generated file. The operation name alone does not determine safety. Use false for uncertain scope, unexpected data loss, or destructive external changes. False blocks scope-based auto-approval.",
     scopeInstruction:
         "Use external if either path is outside the workspace, otherwise workspace. Declaring workspace cannot reduce the actual scope.",
     approvalInstruction:
-        "Set true to request user approval and rule out scope-based auto-approval. Task-wide approval settings still apply; false does not grant approval.",
+        "Use false for routine authorized workspace work so the user's Auto-Approve settings decide. Use true when a separate confirmation is needed. False does not grant permission. Task-wide approval settings still apply.",
 }

@@ -2,9 +2,8 @@ import { EmptyRequest } from "@shared/proto/dline/common"
 import type { McpServers } from "@shared/proto/dline/mcp"
 import { convertProtoMcpServersToMcpServers } from "@shared/proto-conversions/mcp/mcp-server-conversion"
 import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
-import React, { useEffect, useRef, useState } from "react"
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { useWindowSize } from "react-use"
 import PopupModalContainer from "@/components/common/PopupModalContainer"
 import ServerRow from "@/components/mcp/configuration/tabs/installed/server-row/ServerRow"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -21,8 +20,7 @@ const ServersToggleModal: React.FC = () => {
     const [hasWorkspace, setHasWorkspace] = useState<boolean>()
     const buttonRef = useRef<HTMLDivElement>(null)
     const modalRef = useRef<HTMLDivElement>(null)
-    const { width: viewportWidth, height: viewportHeight } = useWindowSize()
-    const [arrowPosition, setArrowPosition] = useState(0)
+    const [arrowPosition, setArrowPosition] = useState<number>()
     const [menuPosition, setMenuPosition] = useState(0)
 
     useEffect(() => {
@@ -64,17 +62,21 @@ const ServersToggleModal: React.FC = () => {
         return () => document.removeEventListener("pointerdown", dismissOutside)
     }, [isVisible])
 
-    // Calculate positions for modal and arrow
-    useEffect(() => {
-        if (isVisible && buttonRef.current) {
-            const buttonRect = buttonRef.current.getBoundingClientRect()
-            const buttonCenter = buttonRect.left + buttonRect.width / 2
-            const rightPosition = document.documentElement.clientWidth - buttonCenter - 5
-
-            setArrowPosition(rightPosition)
-            setMenuPosition(buttonRect.top + 1)
+    useLayoutEffect(() => {
+        if (!isVisible || mcpEnabled === false) return
+        const position = () => {
+            const button = buttonRef.current?.getBoundingClientRect()
+            const panel = modalRef.current?.getBoundingClientRect()
+            if (!button || !panel) return
+            const fromRight = panel.right - (button.left + button.width / 2)
+            // The shared popup subtracts its 10px gutter. Hide the pointer if the trigger is outside the panel.
+            setArrowPosition(fromRight >= 10 && fromRight <= panel.width - 10 ? fromRight + 5 : undefined)
+            setMenuPosition(button.top + 1)
         }
-    }, [isVisible])
+        position()
+        window.addEventListener("resize", position)
+        return () => window.removeEventListener("resize", position)
+    }, [isVisible, mcpEnabled])
 
     if (mcpEnabled === false) {
         return null
@@ -87,6 +89,8 @@ const ServersToggleModal: React.FC = () => {
                     {!isVisible && <TooltipContent>{t("chatRows.menu.servers.manage")}</TooltipContent>}
                     <TooltipTrigger asChild>
                         <button
+                            aria-expanded={isVisible}
+                            aria-haspopup="dialog"
                             aria-label={isVisible ? t("chatRows.menu.servers.hide") : t("chatRows.menu.servers.show")}
                             className="chat-input-control-outline inline-flex size-[18.5px] shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-foreground shadow-none transition-colors duration-150 hover:bg-toolbar-hover focus-visible:bg-toolbar-hover"
                             onClick={() => {
@@ -102,7 +106,13 @@ const ServersToggleModal: React.FC = () => {
 
             {isVisible &&
                 createPortal(
-                    <PopupModalContainer $arrowPosition={arrowPosition} $menuPosition={menuPosition} ref={modalRef}>
+                    <PopupModalContainer
+                        $arrowPosition={arrowPosition ?? 0}
+                        $menuPosition={menuPosition}
+                        aria-label={t("chatRows.menu.servers.title")}
+                        className={`mx-auto box-border max-w-[400px] ${arrowPosition === undefined ? "after:hidden" : ""}`}
+                        ref={modalRef}
+                        role="dialog">
                         <div className="flex-shrink-0 px-3 pt-2">
                             <div className="flex justify-between items-center mb-2.5">
                                 <div className="m-0 text-sm font-medium">{t("chatRows.menu.servers.title")}</div>
@@ -118,7 +128,7 @@ const ServersToggleModal: React.FC = () => {
                             </div>
                         </div>
 
-                        <div className="flex-1 overflow-y-auto px-3 pb-3" style={{ minHeight: 0 }}>
+                        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 pb-3">
                             {mcpServers.length === 0 && (
                                 <div className="my-5 text-center text-description">{t("capabilities.mcp.noInstalled")}</div>
                             )}

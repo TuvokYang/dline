@@ -2,8 +2,8 @@ import React, { forwardRef, HTMLAttributes, useCallback } from "react"
 
 type TabProps = HTMLAttributes<HTMLDivElement>
 
-export const Tab = ({ className, children, ...props }: TabProps) => (
-    <div className={`fixed inset-0 flex flex-col ${className}`} {...props}>
+export const Tab = ({ className = "", children, ...props }: TabProps) => (
+    <div className={`view-column fixed inset-0 flex flex-col ${className}`} role="main" {...props}>
         {children}
     </div>
 )

@@ -9,7 +9,7 @@ export const zhCN = {
     "settings.ui.features.subagents": "子代理",
     "settings.ui.features.subagentsHelp": "让 Dline 并行运行专注的子代理，为你探索代码库。",
     "settings.ui.features.mcp": "启用 MCP",
-    "settings.ui.features.mcpHelp": "在聊天输入区显示 MCP 服务器控件。",
+    "settings.ui.features.mcpHelp": "在聊天输入区显示 MCP 控件并自动连接已启用的服务器。关闭后保留已建立的共享连接。",
     "settings.ui.features.mcpOnDemand": "按需加载 MCP 工具",
     "settings.ui.features.mcpOnDemandHelp":
         "在提示中按服务器列出 MCP 工具，仅在需要时加载工具的输入结构，而不是在每次请求中发送所有 MCP 工具定义。",

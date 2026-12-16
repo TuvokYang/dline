@@ -1,3 +1,5 @@
+import type { FilesystemEntryKind, FilesystemOperationPresentation } from "@shared/filesystem-operation"
+
 /** Product-owned copy of the chat tool rows, one entry per row kind. */
 export const rowsEn = {
     "chatRows.header.dlineTrouble": "Dline is having trouble...",
@@ -164,11 +166,12 @@ export const rowsEn = {
     "chatRows.uiPreview.noThumbnail": "No preview image for this version.",
     "chatRows.uiPreview.open": "Preview",
     "chatRows.uiPreview.openFailed": "Could not open this preview version.",
-    "chatRows.filesystem.create": "Create filesystem entry",
-    "chatRows.filesystem.delete": "Delete filesystem entry",
-    "chatRows.filesystem.copy": "Copy filesystem entry",
-    "chatRows.filesystem.move": "Move filesystem entry",
-    "chatRows.filesystem.rename": "Rename filesystem entry",
+    "chatRows.filesystem.title": ({ operation, entryKind }: Pick<FilesystemOperationPresentation, "operation" | "entryKind">) => {
+        const verbs = { create: "Create", delete: "Delete", move: "Move", copy: "Copy", rename: "Rename" }
+        const kinds = { file: "file", directory: "directory", link: "link" }
+        return entryKind ? `${verbs[operation]} ${kinds[entryKind]}` : verbs[operation]
+    },
+    "chatRows.filesystem.truncated": "Clear file",
     "chatRows.filesystem.pending": "Awaiting approval",
     "chatRows.filesystem.completed": "Completed",
     "chatRows.filesystem.failed": "Failed",
@@ -182,22 +185,53 @@ export const rowsEn = {
     "chatRows.filesystem.workspace": "Workspace",
     "chatRows.filesystem.flags": ({ recursive, overwrite }: { recursive: boolean; overwrite: boolean }) =>
         `Recursive: ${recursive ? "yes" : "no"} · Overwrite: ${overwrite ? "yes" : "no"}`,
-    "chatRows.filesystem.warning": "This operation can remove or replace entries.",
-    "chatRows.filesystem.externalWarning":
-        "This operation can remove or replace entries. Checkpoints cannot restore changes outside the workspace.",
+    "chatRows.filesystem.deleteFile": "This file will be deleted without going to the trash.",
+    "chatRows.filesystem.deleteEmpty": "Only an empty directory will be deleted. It will not go to the trash.",
+    "chatRows.filesystem.deleteTree": "This directory and all its contents will be deleted without going to the trash.",
+    "chatRows.filesystem.deleteLink": "Only the link will be deleted, not its target.",
+    "chatRows.filesystem.deleteUnspecified": ({ recursive }: { recursive: boolean }) =>
+        recursive
+            ? "No type specified. Deletion skips the trash and includes all directory contents. Links are not followed."
+            : "No type specified. Deletion skips the trash, leaves nonempty directories intact and does not follow links.",
+    "chatRows.filesystem.moveSource": "After the move, the source path will no longer exist.",
+    "chatRows.filesystem.renameSource": "After renaming, the old name will no longer be available.",
+    "chatRows.filesystem.truncate": "If a file already exists here, its contents will be cleared.",
+    "chatRows.filesystem.replace": ({ recursive }: { recursive: boolean }) =>
+        recursive
+            ? "An existing destination will be removed first, including all contents of a destination directory."
+            : "An existing file or link at the destination will be removed first. Directories will not be replaced.",
+    "chatRows.filesystem.externalWarning": "Checkpoints cannot restore changes outside the workspace.",
+    "chatRows.filesystem.deleted": ({ kind }: { kind: FilesystemEntryKind }) =>
+        ({
+            file: "File deleted without going to the trash.",
+            directory: "Directory deleted without going to the trash.",
+            link: "Link deleted. Its target was not touched.",
+        })[kind],
+    "chatRows.filesystem.destinationRemoved": ({ kind }: { kind: FilesystemEntryKind }) =>
+        ({
+            file: "The previous destination file was removed.",
+            directory: "The previous destination directory and its contents were removed.",
+            link: "The previous destination link was removed, not its target.",
+        })[kind],
+    "chatRows.filesystem.cleared": "The existing file was emptied.",
+    "chatRows.filesystem.noChanges": "No changes made.",
+    "chatRows.filesystem.error": ({ code }: { code: string }) => `Error: ${code}`,
     "chatRows.filesystem.counts": ({
         created,
         removed,
         modified,
         failed,
         pending,
-    }: {
-        created: number
-        removed: number
-        modified: number
-        failed: number
-        pending: number
-    }) => `Created ${created} · Removed ${removed} · Modified ${modified} · Failed ${failed} · Not run ${pending}`,
+    }: NonNullable<FilesystemOperationPresentation["counts"]>) =>
+        [
+            created && `Created ${created}`,
+            removed && `Removed ${removed}`,
+            modified && `Modified ${modified}`,
+            failed && `Failed ${failed}`,
+            pending && `Not run ${pending}`,
+        ]
+            .filter(Boolean)
+            .join(" · "),
     "chatRows.image.status.awaitingApproval": "Dline wants to generate an image",
     "chatRows.image.status.queued": "Image generation queued",
     "chatRows.image.status.started": "Generating image",

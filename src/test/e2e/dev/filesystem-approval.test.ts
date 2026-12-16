@@ -105,3 +105,47 @@ e2e(
         })
     },
 )
+
+e2e("Auto-approve workspace overwrite and delete", async ({ dlineDir, helper, server, sidebar, workspaceDir }) => {
+    await helper.signin(sidebar)
+    await writeFile(path.join(workspaceDir, SOURCE), MARKER)
+    await writeFile(path.join(workspaceDir, RENAMED), "replace this fixture")
+    await sidebar.getByRole("button", { name: "Open auto-approve settings" }).click()
+    const writes = sidebar.getByRole("group", { name: "Write operations", exact: true })
+    await writes.getByRole("checkbox", { name: "Create, copy, move or rename project files", exact: true }).click()
+    await writes.getByRole("checkbox", { name: "Delete project files", exact: true }).click()
+    await expect
+        .poll(() => readApprovals(dlineDir))
+        .toEqual({ changeProject: true, changeOutside: false, deleteProject: true, deleteOutside: false })
+    await sidebar.getByRole("button", { name: "Close auto-approve settings" }).click()
+
+    server.resetOpenAiMock()
+    server.enqueueOpenAiResponses(
+        {
+            type: "tool",
+            id: "call_replace",
+            name: "filesystem_operation",
+            arguments: { ...APPROVAL, operation: "move", path: SOURCE, destination_path: RENAMED, overwrite: true },
+        },
+        {
+            type: "tool",
+            id: "call_cleanup",
+            name: "filesystem_operation",
+            arguments: { ...APPROVAL, operation: "delete", path: RENAMED, entry_type: "file" },
+            expectedToolResults: [{ callId: "call_replace", contentIncludes: '"status":"completed"' }],
+        },
+        {
+            type: "tool",
+            name: "attempt_completion",
+            arguments: { result: "Replacement and cleanup finished." },
+            expectedToolResults: [{ callId: "call_cleanup", contentIncludes: '"status":"completed"' }],
+        },
+    )
+    await sendTask(sidebar, "Replace the destination with the original fixture, then delete the result.")
+    await expect(sidebar.getByText("Replacement and cleanup finished.", { exact: true })).toBeVisible()
+    const calls = server.getMockConsumptions("openai-compatible-chat")
+    expect(calls.map((call) => call.contractError)).toEqual([undefined, undefined, undefined])
+    for (const file of [SOURCE, RENAMED]) {
+        await expect(readFile(path.join(workspaceDir, file), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    }
+})

@@ -8,6 +8,7 @@
 - Voice input transcribes recordings into the draft, retains quiet passages that stand out from the background, and clears errors after 10 seconds.
 - Tasks in VS Code can save and inspect UI prototype revisions and preview HTML in the editor.
 - The new `filesystem_operation` tool creates, copies, moves, or deletes files and directories under the configured approval policy.
+- File operation results collapse by default and distinguish deleted files, directories, and links, with activity summaries counting calls and failures by operation.
 - Profiles can select persistent reasoning for supported models, with Codex options based on the selected account's model capabilities.
 
 ### Changed
@@ -17,12 +18,15 @@
 - The Web Tools dropdown translates `Auto` in the Simplified Chinese interface.
 - OpenAI defaults to GPT-6.2 Sol and uses `xhigh` for models that support it when thinking is enabled and no effort is selected.
 - Capability Configuration groups Web Tools, the global image generation switch, and the Profile's image source, retaining bindings when generation is off.
-- The MCP quick menu shows connection status with small dots and tooltips and offers reconnection and authorization when needed.
-- MCP settings now control workspace server defaults, and turning off a server for a workspace or task leaves the shared connection running.
+- The MCP quick menu and settings show centered messages that match the status dot color and sit between the diagnostics toggle and action buttons when diagnostics are available.
+- MCP settings now control workspace server defaults, and turning off a server for a workspace or task leaves established shared connections open.
+- Opening a window no longer starts MCP servers automatically when MCP is off or the workspace excludes those servers by default.
+- MCP settings and the quick menu list connecting servers immediately, so slow connections no longer delay other servers from appearing or starting.
 - Subagent MCP capability selection groups tools by server.
 - Provider model lists can reuse the local cache after a restart.
 - DeepSeek model discovery reads model capabilities supplied by the server.
 - Each workspace saves its own default Profile selected on the start screen.
+- Chat, Settings, MCP management, and History use a centered column up to 768 pixels wide and fill the available width in narrower windows.
 
 ### Fixed
 - OpenAI image-only models no longer appear in the conversation model picker and are selected separately under the image source.

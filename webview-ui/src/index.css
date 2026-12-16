@@ -70,6 +70,14 @@
     }
 }
 
+@layer components {
+    .view-column {
+        width: 100%;
+        max-width: 768px;
+        margin-inline: auto;
+    }
+}
+
 /**
  * LaTeX formula blocks rendered by MathJax (SVG output).
  * Glyphs are vector paths inheriting currentColor, so light/dark VS Code themes

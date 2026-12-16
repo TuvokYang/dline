@@ -22,7 +22,7 @@ const buttonVariants = cva(
                 cline: "bg-cline border-foreground/20 text-cline-foreground",
                 success:
                     "bg-success/10 text-success border-[#176f2c] text-white hover:bg-[#197f31] hover:border-[#197f31] active:bg-[#156528] active:border-[#156528] hover:text-white",
-                danger: "bg-[#c42b2b] border-[#c42b2b]! text-white! hover:bg-[#a82424]! hover:border-[#a82424]! active:bg-[#8f1f1f]! active:border-[#8f1f1f]!",
+                danger: "bg-[#963838] border-[#963838]! text-white! hover:bg-[#842e2e]! hover:border-[#842e2e]! active:bg-[#712626]! active:border-[#712626]!",
             },
             size: {
                 default: "py-1.5 px-4 [&_svg]:size-3",

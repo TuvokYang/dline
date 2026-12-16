@@ -146,6 +146,14 @@ describe("ToolAdmissionRegistry", () => {
         })
         const deleteCall = { operation: "delete", destination_path: undefined } as const
         expect(prepare(deleteCall)).toMatchObject({ decision: { kind: "manual", scope: "edit_workspace" } })
+        const typedDelete = prepare({ ...deleteCall, entry_type: "directory", recursive: "true" })
+        if (typedDelete.outcome !== "admitted") throw new Error("expected admission")
+        expect(JSON.parse(typedDelete.presentation?.body ?? "{}").filesystemOperation).toMatchObject({
+            status: "pending",
+            operation: "delete",
+            entryKind: "directory",
+            recursive: true,
+        })
         const deleteOnly = {
             ...current,
             settings: {
@@ -228,6 +236,39 @@ describe("ToolAdmissionRegistry", () => {
         settings = { ...settings, actions: { ...settings.actions, changeWorkspaceEntries: false } }
         await expect(policy.evaluate(input)).resolves.toEqual({ approved: false })
         expect(planProductionTool(coordinator, copy, snapshot({ settings })).approval.kind).toBe("manual")
+    })
+
+    it.each([
+        { operation: "delete", path: "tmp/probe.js", entry_type: "file" },
+        { operation: "delete", path: "tmp/fixtures", entry_type: "directory", recursive: "true" },
+        { operation: "move", path: "docs/a", destination_path: "archive/a", overwrite: "true" },
+    ] as const)("rechecks workspace deletion permission for $operation $path", async (params) => {
+        const coordinator = new ToolExecutorCoordinator()
+        coordinator.register(new FilesystemOperationToolHandler())
+        const call = block(DlineDefaultTool.FILESYSTEM_OPERATION, {
+            ...params,
+            access: "write",
+            scope: "workspace",
+            is_safe: "true",
+            requires_approval: "false",
+        })
+        const current = snapshot()
+        const actions = {
+            ...current.settings.actions,
+            editFiles: false,
+            changeWorkspaceEntries: true,
+            deleteWorkspaceEntries: true,
+        }
+        const settings = { ...current.settings, actions }
+        const plan = () => planProductionTool(coordinator, call, snapshot({ settings }))
+        const { approval, attempt } = plan()
+        if (approval.kind !== "automatic") throw new Error("Expected the matching workspace permissions to grant approval")
+        const policy = new ProductionApprovalPolicyAdapter({ readSnapshot: () => ({ settings }) })
+        const input = { ...approval, attempt, blockId: call.dline_tid, signal: new AbortController().signal }
+        await expect(policy.evaluate(input)).resolves.toEqual({ approved: true })
+        settings.actions = { ...actions, deleteWorkspaceEntries: false }
+        expect(plan().approval.kind).toBe("manual")
+        await expect(policy.evaluate(input)).resolves.toEqual({ approved: false })
     })
 
     it("allows an approved operation on the link entry but not through a link outside the approved root", async () => {

@@ -4,29 +4,34 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 
 const states = {
-    disabled: ["capabilities.mcp.connectionDisabled", "bg-description"],
-    connecting: ["capabilities.mcp.connecting", "bg-warning"],
-    authorization: ["capabilities.mcp.needsAuth", "bg-warning"],
-    connected: ["capabilities.mcp.connected", "bg-success"],
-    disconnected: ["capabilities.mcp.disconnected", "bg-error"],
+    disabled: ["capabilities.mcp.connectionDisabled", "text-description"],
+    idle: ["capabilities.mcp.idle", "text-description"],
+    connecting: ["capabilities.mcp.connecting", "text-warning"],
+    authorization: ["capabilities.mcp.needsAuth", "text-warning"],
+    connected: ["capabilities.mcp.connected", "text-success"],
+    disconnected: ["capabilities.mcp.disconnected", "text-error"],
 } as const
 
 interface Props {
-    status: McpServer["status"]
+    status: McpServer["status"] | "idle"
     disabled: boolean
     needsAuth: boolean
 }
 
-export function ServerStatus({ status, disabled, needsAuth }: Props) {
-    const { t } = useUiTranslation()
+export function resolveStatus({ status, disabled, needsAuth }: Props) {
     const state = disabled ? "disabled" : needsAuth && status !== "connecting" ? "authorization" : status
-    const [key, color] = states[state]
-    const label = t(key)
+    const [labelKey, color] = states[state]
+    return { labelKey, color }
+}
+
+export function ServerStatus({ labelKey, color }: ReturnType<typeof resolveStatus>) {
+    const { t } = useUiTranslation()
+    const label = t(labelKey)
     return (
         <Tooltip>
             <TooltipTrigger asChild>
                 <span className="inline-flex shrink-0 items-center justify-center p-1">
-                    <span aria-label={label} className={cn("h-[6px] w-[6px] rounded-full", color)} role="img" />
+                    <span aria-label={label} className={cn("h-[6px] w-[6px] rounded-full bg-current", color)} role="img" />
                 </span>
             </TooltipTrigger>
             <TooltipContent side="left">{label}</TooltipContent>

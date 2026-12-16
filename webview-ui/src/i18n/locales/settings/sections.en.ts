@@ -6,7 +6,8 @@ export const en = {
     "settings.ui.features.subagents": "Subagents",
     "settings.ui.features.subagentsHelp": "Let Dline run focused subagents in parallel to explore the codebase for you.",
     "settings.ui.features.mcp": "Enable MCP",
-    "settings.ui.features.mcpHelp": "Show MCP server controls in the chat input.",
+    "settings.ui.features.mcpHelp":
+        "Show MCP controls in chat and automatically connect enabled servers. Turning this off keeps established connections open.",
     "settings.ui.features.mcpOnDemand": "Load MCP Tools on Demand",
     "settings.ui.features.mcpOnDemandHelp":
         "List MCP tools by server in the prompt and load a tool's input schema only when it is needed, instead of sending every MCP tool definition with each request.",

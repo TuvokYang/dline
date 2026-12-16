@@ -12,7 +12,7 @@ interface ChatLayoutProps {
  */
 export const ChatLayout: React.FC<ChatLayoutProps> = ({ isHidden, children }) => {
     return (
-        <ChatLayoutContainer isHidden={isHidden}>
+        <ChatLayoutContainer className="view-column" isHidden={isHidden}>
             <MainContent>{children}</MainContent>
         </ChatLayoutContainer>
     )
@@ -27,8 +27,6 @@ const ChatLayoutContainer = styled.div.withConfig({
 	grid-template-rows: minmax(0, 1fr) auto;
 	overflow: hidden;
 	padding: 0;
-	margin: 0;
-	width: 100%;
 	height: 100%;
 	min-height: 100vh;
 	position: relative;

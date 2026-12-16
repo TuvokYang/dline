@@ -227,6 +227,28 @@
     --sidebar-ring: oklch(0.708 0 0);
 }
 
+/* Lift secondary actions off dark code blocks without changing light or high-contrast palettes. */
+body[data-vscode-theme-kind="vscode-dark"] {
+    --color-button-secondary-background: color-mix(
+        in srgb,
+        var(--vscode-button-secondaryBackground) 85%,
+        var(--vscode-button-secondaryForeground)
+    );
+    --color-button-secondary-background-hover: color-mix(
+        in srgb,
+        var(--vscode-button-secondaryHoverBackground) 87%,
+        var(--vscode-button-secondaryForeground)
+    );
+
+    /* Toolkit and native buttons that read host tokens directly share the same resolved colors. */
+    & :is(button, vscode-button) {
+        --button-secondary-background: var(--color-button-secondary-background);
+        --button-secondary-hover-background: var(--color-button-secondary-background-hover);
+        --vscode-button-secondaryBackground: var(--color-button-secondary-background);
+        --vscode-button-secondaryHoverBackground: var(--color-button-secondary-background-hover);
+    }
+}
+
 .dark {
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);

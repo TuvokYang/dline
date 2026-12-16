@@ -36,19 +36,18 @@ const LOW_STAKES_TOOLS = new Set([
     "findReferences",
 ])
 
-/**
- * Check if a tool message is a low-stakes tool
- */
-export function isLowStakesTool(message: UiMessage): boolean {
-    if (message.say !== "tool" && message.ask !== "tool") {
-        return false
-    }
+function readTool(message: UiMessage): UiSayTool | undefined {
+    if (message.say !== "tool" && message.ask !== "tool") return undefined
     try {
-        const tool = JSON.parse(message.text || "{}") as UiSayTool
-        return LOW_STAKES_TOOLS.has(tool.tool)
+        return JSON.parse(message.text || "{}") as UiSayTool
     } catch {
-        return false
+        return undefined
     }
+}
+
+export function isLowStakesTool(message: UiMessage): boolean {
+    const tool = readTool(message)
+    return !!tool && LOW_STAKES_TOOLS.has(tool.tool)
 }
 
 export function isImageGenerationMessage(message: UiMessage | undefined): boolean {
@@ -60,7 +59,11 @@ export function resolveMessageRowExpanded(
     expandedRows: Readonly<Record<number, boolean>>,
 ): boolean {
     if (!message) return false
-    return expandedRows[message.ts] ?? isImageGenerationMessage(message)
+    return (
+        expandedRows[message.ts] ??
+        (isImageGenerationMessage(message) ||
+            (message.ask === "tool" && readTool(message)?.filesystemOperation?.status === "pending"))
+    )
 }
 
 export function toggleMessageRowExpansion(

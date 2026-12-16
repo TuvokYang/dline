@@ -327,7 +327,7 @@ const HistoryView = ({ onDone }: HistoryViewProps) => {
     )
 
     return (
-        <div className="fixed overflow-hidden inset-0 flex flex-col w-full">
+        <main className="view-column fixed inset-0 flex flex-col overflow-hidden">
             {/* HEADER */}
             <ViewHeader environment={environment} onDone={onDone} title={t("shell.history.title")} />
 
@@ -496,7 +496,7 @@ const HistoryView = ({ onDone }: HistoryViewProps) => {
                     </Button>
                 )}
             </div>
-        </div>
+        </main>
     )
 }
 

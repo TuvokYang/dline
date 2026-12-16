@@ -584,14 +584,14 @@ Parameters:
 - operation: (required) Use create, delete, copy, or move. To rename a file or directory, use move with a new name in the same parent directory; never pass rename as the operation.
 - path: (required) The source for copy or move, otherwise the target. Use a workspace-relative path, optionally prefixed with @root: in multi-root workspaces. Use an absolute path outside the workspace.
 - destination_path: (optional) Required for copy and move. Omit for create or delete. Uses the same path syntax as path.
-- entry_type: (optional) file or directory. Required for create. For other operations omit it to use the actual entry type, or provide it as a precondition.
+- entry_type: (optional) file or directory. Required for create. For other operations supply the known type as a precondition, especially for deletion. Do not guess from a filename; omit for a link or when the type is unknown.
 - recursive: (optional) Set true to delete a non-empty directory, copy a directory, or replace an existing directory with copy or move. Omit for create. Defaults to false.
 - overwrite: (optional) Permit replacing an existing destination for copy or move, or truncating an existing regular file to empty for create. Omit for delete. Defaults to false. Scope-based auto-approval for overwrite also requires delete permission in the same approval scope.
 - create_parents: (optional) Permit creation of missing parent directories for create, copy, or move. Defaults to false.
 - access: (required) Declare write. Even if you declare read, this operation still requires write permission.
-- is_safe: (required) Set true only when the operation is safe. Set false for destructive or uncertain operations, including deleting entries, moving sources, or replacing data; false rules out scope-based auto-approval.
+- is_safe: (required) Use true for a safe, authorized operation on known workspace targets, including moving a project file or removing a recoverable task-generated file. The operation name alone does not determine safety. Use false for uncertain scope, unexpected data loss, or destructive external changes. False blocks scope-based auto-approval.
 - scope: (required) Use external if either path is outside the workspace, otherwise workspace. Declaring workspace cannot reduce the actual scope.
-- requires_approval: (required) Set true to request user approval and rule out scope-based auto-approval. Task-wide approval settings still apply; false does not grant approval.
+- requires_approval: (required) Use false for routine authorized workspace work so the user's Auto-Approve settings decide. Use true when a separate confirmation is needed. False does not grant permission. Task-wide approval settings still apply.
 - task_progress: (optional) Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins.
 Usage:
 <filesystem_operation>

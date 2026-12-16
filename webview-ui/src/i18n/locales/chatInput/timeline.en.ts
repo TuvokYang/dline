@@ -1,3 +1,5 @@
+import type { FilesystemApprovalAction } from "@shared/AutoApprovalSettings"
+
 const plural = (count: number, singular: string, pluralForm = `${singular}s`) => `${count} ${count === 1 ? singular : pluralForm}`
 type ScaleArgs = { count: number; files?: number; truncated: boolean }
 const scale = ({ count, files, truncated }: ScaleArgs, singular: string, pluralForm: string) => {
@@ -30,6 +32,22 @@ export const timelineEn = {
     "chatInput.fold.work.browser": ({ count }: { count: number }) => plural(count, "browser action"),
     "chatInput.fold.work.compaction": ({ count }: { count: number }) => plural(count, "context compaction"),
     "chatInput.fold.work.other": ({ count }: { count: number }) => plural(count, "other"),
+    "chatInput.fold.filesystem": ({
+        operations,
+        failed,
+        cancelled,
+    }: {
+        operations: ReadonlyMap<FilesystemApprovalAction, number>
+        failed: number
+        cancelled: number
+    }) => {
+        const labels = { create: "creation", delete: "deletion", move: "move", rename: "rename", copy: "copy" }
+        const work = Array.from(operations, ([action, count]) =>
+            plural(count, labels[action], action === "copy" ? "copies" : undefined),
+        )
+        const outcomes = [failed && `${failed} failed`, cancelled && `${cancelled} cancelled`].filter(Boolean)
+        return `${work.join(", ")}${outcomes.length ? ` (${outcomes.join(", ")})` : ""}`
+    },
     "chatInput.fold.mcp": ({ servers, tools, failed }: { servers: number; tools: number; failed: number }) =>
         `${servers} MCP (${plural(tools, "tool")}, ${failed} failed)`,
     "chatInput.fold.skills": ({ count, calls, failed }: { count: number; calls: number; failed: number }) =>

@@ -329,6 +329,10 @@ describe("DefaultProductionToolExecutionService", () => {
 
             expect(states).toEqual(cancel ? ["cancelled", "teardown"] : ["completed"])
             expect(say.mock.calls).toHaveLength(1)
+            expect(JSON.parse(say.mock.calls[0][1] ?? "{}").filesystemOperation).toMatchObject({
+                entryKind: "file",
+                counts: { removed: cancel ? 0 : 1 },
+            })
             expect(state.didEditFile).toBe(!cancel)
             expect(state.fileReadCache.has(entry.toLowerCase())).toBe(cancel)
             expect(state.fileReadCache.has(retained.toLowerCase())).toBe(true)
@@ -347,6 +351,74 @@ describe("DefaultProductionToolExecutionService", () => {
             }
         } finally {
             hook.mockRestore()
+            await fs.rm(cwd, { recursive: true, force: true })
+        }
+    })
+
+    it("reports the reviewed root and actual replacement even when deletion starts with a child file", async () => {
+        const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "dline-fs-display-"))
+        const directory = path.join(cwd, "bundle.js")
+        const target = path.join(cwd, "target")
+        const source = path.join(cwd, "LICENSE")
+        const say = vi.fn(async (_type: string, _text: string) => approvalRow.ts)
+        const handler = new FilesystemOperationToolHandler()
+        const coordinator = admittedCoordinator()
+        coordinator.register(handler)
+        const service = new DefaultProductionToolExecutionService({
+            taskId: "task-1",
+            config: configFactory(
+                {
+                    taskState: {
+                        ...toolConfig().taskState,
+                        operationSignal: new AbortController().signal,
+                        fileReadCache: new Map(),
+                    },
+                    services: {
+                        stateManager: { getGlobalSettingsKey: (key: string) => (key === "hooksEnabled" ? false : 4) },
+                        taskFileTracker: { trackModification: vi.fn(), markWorkspaceScanRequired: vi.fn() },
+                        fileContextTracker: { trackFileContext: vi.fn() },
+                    },
+                    callbacks: { say },
+                    messageState: { clineMessages: [approvalRow] },
+                } as unknown as Partial<TaskConfig>,
+                cwd,
+            ),
+            runtime: {
+                coordinator,
+                execute: (...args: Parameters<typeof handler.execute>) => handler.execute(...args),
+            } as unknown as ProductionToolHandlerRuntime,
+        })
+        async function run(input: ToolInvocationEnvelope["input"]) {
+            say.mockClear()
+            await service.execute({
+                command: { commandId: "command-1", turnId: "turn-1", dlineTid: INVOCATION.dlineTid, invocationRef: "ref-1" },
+                invocation: {
+                    ...INVOCATION,
+                    toolName: DlineDefaultTool.FILESYSTEM_OPERATION,
+                    input: { access: "write", scope: "workspace", is_safe: false, requires_approval: true, ...input },
+                },
+                surface: createDeniedSurface("detached_domain"),
+            })
+            return JSON.parse(say.mock.calls[0][1]).filesystemOperation
+        }
+        try {
+            await fs.mkdir(directory)
+            await fs.writeFile(path.join(directory, "child"), "content")
+            await fs.writeFile(source, "keep")
+            await fs.symlink(directory, target, process.platform === "win32" ? "junction" : "dir")
+            const copy = { operation: "copy", path: "LICENSE", destination_path: "target", overwrite: true }
+            expect(await run(copy)).toMatchObject({ status: "completed", entryKind: "file", removedDestination: "link" })
+            expect(await fs.readFile(target, "utf8")).toBe("keep")
+            expect(await run({ ...copy, destination_path: "new" })).not.toHaveProperty("removedDestination")
+            const remove = { operation: "delete", path: "bundle.js" }
+            expect(await run(remove)).toMatchObject({ status: "failed", failureCode: "not_empty", entryKind: "directory" })
+            expect(await run({ ...remove, recursive: true })).toMatchObject({
+                status: "completed",
+                entryKind: "directory",
+                counts: { removed: 2 },
+            })
+            await expect(fs.stat(directory)).rejects.toMatchObject({ code: "ENOENT" })
+        } finally {
             await fs.rm(cwd, { recursive: true, force: true })
         }
     })

@@ -164,6 +164,7 @@ function workKindOf(message: UiMessage): FoldFailureKind | undefined {
         // A hosted web lookup reads no workspace file, so it is counted apart from
         // `file read` and its failure is reported as its own error.
         if (tool.webFetch || tool.webSearch) return "web"
+        if (tool.tool === "filesystemOperation" && tool.filesystemOperation) return "filesystem"
         if (FILE_EDIT_TOOLS.has(tool.tool)) return "edit"
         if (FILE_READ_TOOLS.has(tool.tool)) return "read"
     }
@@ -372,6 +373,22 @@ function toolRowState(message: UiMessage, context: FoldContext): RowState {
     if (!tool) return imageGeneration ? imageGenerationState(imageGeneration) : "settled"
 
     switch (tool.tool) {
+        case "filesystemOperation": {
+            const status = tool.filesystemOperation?.status
+            switch (status) {
+                case undefined:
+                case "pending":
+                    return "live"
+                case "failed":
+                case "partial":
+                    return "failed"
+                case "completed":
+                case "cancelled":
+                    return "settled"
+                default:
+                    return unknownStatus(status)
+            }
+        }
         case "killCommand":
             // The target command carries the durable outcome; no identity means no command matched.
             return !tool.activityId || context.commandEnds.has(tool.activityId) ? "settled" : "live"

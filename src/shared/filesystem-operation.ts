@@ -1,7 +1,14 @@
 import type { FilesystemApprovalAction } from "./AutoApprovalSettings"
 
+export type FilesystemEntryKind = "file" | "directory" | "link"
+
 export interface FilesystemOperationPresentation {
     readonly operation: FilesystemApprovalAction
+    /** Requested constraint while pending; reviewed root kind on results. Older rows omit it. */
+    readonly entryKind?: FilesystemEntryKind
+    /** The previous destination was actually removed, not just authorized for overwrite. */
+    readonly removedDestination?: FilesystemEntryKind
+    readonly failureCode?: string
     readonly source: string
     readonly destination?: string
     readonly scope: "workspace" | "external"

@@ -497,6 +497,12 @@ export class Controller {
         const toggles = { ...(this.stateManager.getWorkspaceStateKey("mcpServersToggles") || {}) }
         toggles[serverName] = enabled
         this.stateManager.setWorkspaceState("mcpServersToggles", toggles)
+        this.mcpHub.refreshMcpUsage()
+    }
+
+    syncTaskMcp(): void {
+        const selected = parseTaskCapabilityToggles(this.task?.owners.settings.taskCapabilityToggles)?.mcpServers
+        this.mcpHub.setTaskUsage(this.mcpOwnerId, selected)
     }
 
     private updateWorkspaceMcpRegistration(workspaceRoots?: readonly string[]): Promise<void> {
@@ -844,6 +850,7 @@ export class Controller {
             onSyncExternalChange: async (event) => {
                 const startedAt = performance.now()
                 const changedKeys = event.source === "settings" ? event.commit.changedKeys : []
+                if (changedKeys.includes("mcpEnabled")) this.mcpHub.refreshMcpUsage()
                 // An idle window sees a steady stream of these events from its own
                 // bookkeeping, so what each source actually requires is decided
                 // once, in one place, instead of being re-derived inline.
@@ -1595,6 +1602,7 @@ export class Controller {
             throw error
         }
         logInitStage("task_construct", taskId)
+        this.syncTaskMcp()
         this.restartAccountUsagePolling()
         const taskInstance = this.task
         const initializedTaskId = taskInstance.taskId
@@ -4190,6 +4198,7 @@ export class Controller {
         task?.beginClose()
         task?.owners.prompt.beginDispose()
         this.task = undefined
+        this.syncTaskMcp()
         this.historyDisplaySession = undefined
         // Ends trajectory streams of the detached opening; teardown may outlive it.
         this.trajectoryAdmission.revoke()

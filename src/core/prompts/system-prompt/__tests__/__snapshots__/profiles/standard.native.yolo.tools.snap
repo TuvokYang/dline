@@ -756,7 +756,7 @@
           },
           "entry_type": {
             "type": "string",
-            "description": "file or directory. Required for create. For other operations omit it to use the actual entry type, or provide it as a precondition.",
+            "description": "file or directory. Required for create. For other operations supply the known type as a precondition, especially for deletion. Do not guess from a filename; omit for a link or when the type is unknown.",
             "enum": [
               "file",
               "directory"
@@ -784,7 +784,7 @@
           },
           "is_safe": {
             "type": "boolean",
-            "description": "Set true only when the operation is safe. Set false for destructive or uncertain operations, including deleting entries, moving sources, or replacing data; false rules out scope-based auto-approval."
+            "description": "Use true for a safe, authorized operation on known workspace targets, including moving a project file or removing a recoverable task-generated file. The operation name alone does not determine safety. Use false for uncertain scope, unexpected data loss, or destructive external changes. False blocks scope-based auto-approval."
           },
           "scope": {
             "type": "string",
@@ -796,7 +796,7 @@
           },
           "requires_approval": {
             "type": "boolean",
-            "description": "Set true to request user approval and rule out scope-based auto-approval. Task-wide approval settings still apply; false does not grant approval."
+            "description": "Use false for routine authorized workspace work so the user's Auto-Approve settings decide. Use true when a separate confirmation is needed. False does not grant permission. Task-wide approval settings still apply."
           },
           "task_progress": {
             "type": "string",

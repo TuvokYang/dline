@@ -1,8 +1,9 @@
+import type { FilesystemEntryKind } from "@shared/filesystem-operation"
 import type { FilesystemEntry } from "./FilesystemTree"
 
+export type { FilesystemEntryKind }
 export type FilesystemScope = "workspace" | "external"
-export type FilesystemEntryType = "file" | "directory"
-export type FilesystemEntryKind = FilesystemEntryType | "link"
+export type FilesystemEntryType = Exclude<FilesystemEntryKind, "link">
 export type FilesystemAccess = "read" | "write"
 export type FilesystemPermission = (
     path: string,

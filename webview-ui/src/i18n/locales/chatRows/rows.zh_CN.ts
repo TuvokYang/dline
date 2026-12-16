@@ -146,11 +146,12 @@ export const rowsZhCN = {
     "chatRows.uiPreview.noThumbnail": "此版本暂无预览图。",
     "chatRows.uiPreview.open": "预览",
     "chatRows.uiPreview.openFailed": "无法打开此预览版本。",
-    "chatRows.filesystem.create": "创建文件或目录",
-    "chatRows.filesystem.delete": "删除文件或目录",
-    "chatRows.filesystem.copy": "复制文件或目录",
-    "chatRows.filesystem.move": "移动文件或目录",
-    "chatRows.filesystem.rename": "重命名文件或目录",
+    "chatRows.filesystem.title": ({ operation, entryKind }) => {
+        const verbs = { create: "创建", delete: "删除", move: "移动", copy: "复制", rename: "重命名" }
+        const kinds = { file: "文件", directory: "目录", link: "链接" }
+        return entryKind ? `${verbs[operation]}${kinds[entryKind]}` : verbs[operation]
+    },
+    "chatRows.filesystem.truncated": "清空文件",
     "chatRows.filesystem.pending": "等待审批",
     "chatRows.filesystem.completed": "已完成",
     "chatRows.filesystem.failed": "失败",
@@ -164,10 +165,47 @@ export const rowsZhCN = {
     "chatRows.filesystem.workspace": "工作区内",
     "chatRows.filesystem.flags": ({ recursive, overwrite }) =>
         `递归：${recursive ? "是" : "否"} · 覆盖：${overwrite ? "是" : "否"}`,
-    "chatRows.filesystem.warning": "此操作可能删除或替换条目。",
-    "chatRows.filesystem.externalWarning": "此操作可能删除或替换条目。检查点无法恢复工作区外的变更。",
+    "chatRows.filesystem.deleteFile": "将直接删除此文件，不移入回收站。",
+    "chatRows.filesystem.deleteEmpty": "仅在目录为空时删除，不移入回收站。",
+    "chatRows.filesystem.deleteTree": "将删除此目录及其全部内容，不移入回收站。",
+    "chatRows.filesystem.deleteLink": "只删除链接本身，不删除它指向的目标。",
+    "chatRows.filesystem.deleteUnspecified": ({ recursive }) =>
+        recursive
+            ? "未指定目标类型。将直接删除，不移入回收站。若为目录，一并删除全部内容；若为链接，只删除链接本身。"
+            : "未指定目标类型。将直接删除，不移入回收站。非空目录不会删除，链接只删除链接本身。",
+    "chatRows.filesystem.moveSource": "移动后，原路径将不再存在。",
+    "chatRows.filesystem.renameSource": "重命名后，原名称将不再可用。",
+    "chatRows.filesystem.truncate": "如果目标文件已存在，将清空其内容。",
+    "chatRows.filesystem.replace": ({ recursive }) =>
+        recursive
+            ? "如果目标已存在，将先删除原目标。目标为目录时，其全部内容也会删除。"
+            : "如果目标是已有文件或链接，将先删除该文件或链接。不会替换目录。",
+    "chatRows.filesystem.externalWarning": "检查点无法恢复工作区外的变更。",
+    "chatRows.filesystem.deleted": ({ kind }) =>
+        ({
+            file: "已删除文件，未移入回收站。",
+            directory: "已删除目录，未移入回收站。",
+            link: "已删除链接，未删除它指向的目标。",
+        })[kind],
+    "chatRows.filesystem.destinationRemoved": ({ kind }) =>
+        ({
+            file: "已删除原目标文件。",
+            directory: "已删除原目标目录及其全部内容。",
+            link: "已删除原目标链接，未删除它指向的目标。",
+        })[kind],
+    "chatRows.filesystem.cleared": "已清空原文件的内容。",
+    "chatRows.filesystem.noChanges": "未作任何更改。",
+    "chatRows.filesystem.error": ({ code }) => `错误：${code}`,
     "chatRows.filesystem.counts": ({ created, removed, modified, failed, pending }) =>
-        `创建 ${created} · 删除 ${removed} · 修改 ${modified} · 失败 ${failed} · 未执行 ${pending}`,
+        [
+            created && `创建 ${created}`,
+            removed && `删除 ${removed}`,
+            modified && `修改 ${modified}`,
+            failed && `失败 ${failed}`,
+            pending && `未执行 ${pending}`,
+        ]
+            .filter(Boolean)
+            .join(" · "),
     "chatRows.image.status.awaitingApproval": "Dline 想要生成图片",
     "chatRows.image.status.queued": "图片生成已排队",
     "chatRows.image.status.started": "正在生成图片",

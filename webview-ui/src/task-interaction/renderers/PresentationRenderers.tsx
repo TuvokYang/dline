@@ -195,16 +195,13 @@ function askApprovalSummary(message: UiMessage, t: UiTranslator): ApprovalSummar
 /** Render approval-oriented interaction content from the exact persisted ask anchor. */
 export function ApprovalRenderer(props: PresentationProps) {
     const { t } = useUiTranslation()
-    const [imageExpanded, setImageExpanded] = useState(true)
+    const [expanded, setExpanded] = useState(true)
+    const toggleExpanded = () => setExpanded((current) => !current)
     const imageGeneration = props.message.imageGeneration ?? parseImageGenerationToolText(props.message.text)
     if (imageGeneration) {
         return (
             <div className="mx-3.5 mb-2">
-                <ImageGenerationRow
-                    isExpanded={imageExpanded}
-                    onToggleExpand={() => setImageExpanded((expanded) => !expanded)}
-                    presentation={imageGeneration}
-                />
+                <ImageGenerationRow isExpanded={expanded} onToggleExpand={toggleExpanded} presentation={imageGeneration} />
             </div>
         )
     }
@@ -212,7 +209,11 @@ export function ApprovalRenderer(props: PresentationProps) {
     if (tool?.tool === "filesystemOperation" && tool.filesystemOperation) {
         return (
             <div className="mx-3.5 mb-2" data-testid="tool-approval-summary">
-                <FilesystemOperationRow presentation={tool.filesystemOperation} />
+                <FilesystemOperationRow
+                    isExpanded={expanded}
+                    onToggleExpand={toggleExpanded}
+                    presentation={tool.filesystemOperation}
+                />
             </div>
         )
     }

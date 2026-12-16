@@ -484,6 +484,7 @@ function filesystemPresentation(
     })
     return {
         operation: filesystemAction(call.request.operation, filesystemPaths(call.request)),
+        entryKind: call.request.entryType,
         source,
         ...(destination ? { destination } : {}),
         scope,

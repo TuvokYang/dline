@@ -1,3 +1,4 @@
+import type { FilesystemApprovalAction } from "@shared/AutoApprovalSettings"
 import { parseMcpToolRequest } from "@shared/chat/mcpResponseRows"
 import { readCommandRow } from "@shared/commandRow"
 import type { UiAskUseMcpServer, UiMessage, UiSayBrowserAction, UiSaySubagentStatus, UiSayTool } from "@shared/ExtensionMessage"
@@ -50,6 +51,11 @@ export interface ActivityFoldSummary {
     /** Distinct MCP services and total tool calls, including the failed subset. */
     readonly mcp?: { readonly servers: number; readonly tools: number; readonly failed: number }
     readonly skills?: { readonly count: number; readonly calls: number; readonly failed: number }
+    readonly filesystem?: {
+        readonly operations: ReadonlyMap<FilesystemApprovalAction, number>
+        readonly failed: number
+        readonly cancelled: number
+    }
     readonly workflows: number
     readonly checkpoints: number
     /** Reasoning blocks the model streamed in the folded rounds. */
@@ -113,6 +119,8 @@ export function summarizeActivityFold(
     const failures = fold._failures ?? new Map<FoldFailureKind, number>()
     const mcpServers = new Set<string>()
     const capabilityCalls = new Set<number>()
+    const operations = new Map<FilesystemApprovalAction, number>()
+    let cancelled = 0
     const skillNames = new Set<string>()
     const workflowNames = new Set<string>()
     let skillCalls = 0
@@ -147,6 +155,14 @@ export function summarizeActivityFold(
             const tool = parseJson<UiSayTool>(member.text)
             const name = tool?.tool
             if (typeof name !== "string") continue
+            if (name === "filesystemOperation" && tool?.filesystemOperation) {
+                // A directory tree is one call, regardless of how many entries it changed.
+                const { operation, status } = tool.filesystemOperation
+                count(operations, operation)
+                if (status === "cancelled") cancelled++
+                count(tools, `${name}:${operation}`)
+                continue
+            }
             const capability = tool && readLoadCapability(tool)
             if (capability && (capability.kind === "skill" || capability.kind === "workflow")) {
                 if (
@@ -220,6 +236,7 @@ export function summarizeActivityFold(
         subagents,
         mcp,
         skills,
+        filesystem: operations.size ? { operations, failed: failures.get("filesystem") ?? 0, cancelled } : undefined,
         workflows: workflowNames.size,
         checkpoints,
         thoughts,
@@ -309,6 +326,7 @@ export interface ActivityFoldPart {
     /** Stable presentation identity, independent of translated text and changing counts. */
     readonly kind:
         | "rounds"
+        | "filesystem"
         | "mcp"
         | "skills"
         | "workflows"
@@ -362,6 +380,13 @@ export function describeActivityFoldParts(summary: ActivityFoldSummary, t: UiTra
             kind: `work.${kind}`,
             text: describeWork(work, external, failed, t),
             isFailure: failed > 0,
+        })
+    }
+    if (summary.filesystem) {
+        parts.push({
+            kind: "filesystem",
+            text: t("chatInput.fold.filesystem", summary.filesystem),
+            isFailure: summary.filesystem.failed > 0,
         })
     }
     if (summary.mcp) {

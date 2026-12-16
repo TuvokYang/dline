@@ -44,6 +44,7 @@ const ThemeHandler: React.FC<{ children: React.ReactNode; theme?: string }> = ({
             root.style.setProperty(property, value)
         }
 
+        document.body.dataset.vscodeThemeKind = styles === StorybookThemes.light ? "vscode-light" : "vscode-dark"
         document.body.style.backgroundColor = styles["--vscode-editor-background"]
         document.body.style.color = styles["--vscode-editor-foreground"]
         document.body.style.fontFamily = styles["--vscode-font-family"]
@@ -71,6 +72,7 @@ const ThemeHandler: React.FC<{ children: React.ReactNode; theme?: string }> = ({
 
     React.useEffect(
         () => () => {
+            delete document.body.dataset.vscodeThemeKind
             for (const property of previousPalette.current) document.documentElement.style.removeProperty(property)
             previousPalette.current = []
         },
