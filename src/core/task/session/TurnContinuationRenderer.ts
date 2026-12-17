@@ -41,7 +41,7 @@ export class TurnContinuationRenderer implements ComposeContinuationPort {
             return formatResponse.generationLoopWarning({ channel: input.loopChannel ?? "text" })
         if (input.reason !== "no_tools_used") return undefined
         const usesNativeToolCalls = this.options.usesNativeToolCalls()
-        const reminder = formatResponse.noToolsUsed(usesNativeToolCalls)
+        const reminder = formatResponse.noToolsUsed(usesNativeToolCalls, input.awayActive)
         const observation = observeToollessTurn(input.previousResponse)
         if (!observation) return reminder
         const diagnosis = buildTurnDiagnosis(classifyToollessTurn(observation, KNOWN_TOOL_NAMES), {

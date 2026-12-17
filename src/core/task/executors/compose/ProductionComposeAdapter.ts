@@ -8,6 +8,7 @@ import {
     type TaskState,
     type TurnContinuationReason,
 } from "../../kernel"
+import { isAway } from "../../kernel/away"
 import type { ConversationJournal, JournalWatermark } from "../../stores"
 import type { TaskPayloadStore } from "../../stores/contracts"
 import { decodeTaskPayload, encodeTaskPayload } from "../../stores/payload/TaskPayloadCodec"
@@ -72,6 +73,7 @@ export interface ComposeContinuationPort {
 /** What a kernel-opened round knows about the response that caused it. */
 export interface TurnContinuationInput {
     readonly reason: TurnContinuationReason
+    readonly awayActive?: boolean
     readonly previousResponse: PreviousResponseObservation
     /** Responses without a tool call in a row, including the previous one. */
     readonly toollessStreak: number
@@ -293,7 +295,7 @@ export class ProductionComposeAdapter implements ComposePort {
             return "draftRef" in result && presentation ? { ...result, presentation } : result
         }
 
-        await this.appendContinuation(input, state)
+        await this.appendContinuation(input, state, isAway(state))
         await this.appendGenerationLoopCorrection(input, state)
         // Tool feedback carries its model text in the paired result. These original
         // refs carry admission metadata only: never append their text a second time.
@@ -375,7 +377,7 @@ export class ProductionComposeAdapter implements ComposePort {
     ): Promise<ComposeRoundResult> {
         const state = this.options.readState()
         try {
-            await this.appendContinuation(input, state)
+            await this.appendContinuation(input, state, !!plan.activeAway)
             await this.appendGenerationLoopCorrection(input, state)
             const retainedBatches: RetainedBatchReceipt[] = []
             if (input.respondedQueue) {
@@ -555,7 +557,7 @@ export class ProductionComposeAdapter implements ComposePort {
      * next request repeats the previous one verbatim and the model has no reason
      * to answer differently.
      */
-    private async appendContinuation(input: ComposeRoundInput, state: Readonly<TaskState>): Promise<void> {
+    private async appendContinuation(input: ComposeRoundInput, state: Readonly<TaskState>, awayActive: boolean): Promise<void> {
         // A stopped reply is answered by the correction path below, which is the
         // only one that knows the stop being answered and therefore the only one
         // that can name the answer the resumed task will recognise. Stating the
@@ -566,6 +568,7 @@ export class ProductionComposeAdapter implements ComposePort {
         if (!continuation) return
         const text = continuation.render({
             reason: input.continuation,
+            awayActive,
             previousResponse: await this.observePreviousResponse(),
             toollessStreak: state.flow.textOnlyTurnStreak ?? 0,
             toollessLimit: mistakeLimit(state),

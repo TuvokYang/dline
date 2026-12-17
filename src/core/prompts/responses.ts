@@ -88,8 +88,8 @@ export const formatResponse = {
             ),
         }),
 
-    noToolsUsed: (usingNativeToolCalls: boolean) =>
-        generateToolResponse("toolHandlers", "noToolsUsed", {
+    noToolsUsed: (usingNativeToolCalls: boolean, awayActive = false) =>
+        generateToolResponse("toolHandlers", awayActive ? "noToolsAway" : "noToolsUsed", {
             TOOL_REMINDER: usingNativeToolCalls ? "" : generateToolResponse("toolHandlers", "toolUseInstructionsReminder"),
         }),
 

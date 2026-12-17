@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { serializeDurableToolResult } from "../../DurableToolResult"
 import type { RoundMaterialPlan, TaskState } from "../../kernel"
 import { createInitialTaskState } from "../../kernel"
+import { TurnContinuationRenderer } from "../../session/TurnContinuationRenderer"
 import type { TaskPayloadStore } from "../../stores/contracts"
 import { InMemoryConversationJournal, InMemoryTaskPayloadStore } from "../../stores/InMemoryRuntimeStores"
 import { decodeTaskPayload, encodeTaskPayload } from "../../stores/payload/TaskPayloadCodec"
@@ -714,6 +715,45 @@ describe("ProductionComposeAdapter draft", () => {
 })
 
 describe("ProductionComposeAdapter continuation", () => {
+    it.each([true, false])("routes recovery to tools usable in the frozen round (native: %s)", async (native) => {
+        async function instructions(away: boolean) {
+            const store = payloadStore()
+            const journal = new InMemoryConversationJournal()
+            const adapter = new ProductionComposeAdapter({
+                payloads: store,
+                journal,
+                readState: () => createInitialTaskState("task-1"),
+                continuation: new TurnContinuationRenderer({ usesNativeToolCalls: () => native }),
+            })
+            const result = await adapter.compose({
+                admittedEntryIds: [],
+                signal: new AbortController().signal,
+                continuation: "no_tools_used",
+                composeCommandId: "compose",
+                freezeMaterial: async () => ({
+                    id: "round-material:compose",
+                    frozenRevision: 1,
+                    notices: [],
+                    inputs: [],
+                    activeAway: away ? { source: "command", enteredRevision: 1, modeRevocation: 0 } : undefined,
+                }),
+            })
+            if (!("draftRef" in result)) throw new Error("Expected a frozen draft")
+            const payloads = [...store.contents.values()].map((bytes) =>
+                decodeTaskPayload<{ kind: string; text?: string }>(bytes),
+            )
+            const reminder = payloads.find((payload) => payload.kind === "turn_continuation")?.text ?? ""
+            expect(reminder.includes("<tool_name>")).toBe(!native)
+            return [...reminder.matchAll(/`([a-z_]+)`/g)].map((match) => match[1])
+        }
+        const interactive = await instructions(false)
+        expect(interactive).toEqual(expect.arrayContaining(["ask_followup_question", "qna_respond", "attempt_completion"]))
+        const unattended = await instructions(true)
+        expect(unattended).toContain("attempt_completion")
+        expect(unattended).not.toContain("ask_followup_question")
+        expect(unattended).not.toContain("qna_respond")
+    })
+
     async function composeContinuation(
         journalAnswer: boolean,
         answer: Record<string, unknown> = {

@@ -940,12 +940,13 @@ function exhaustedMistakeBudget(previous: TaskState, next: TaskState, event: Tas
     const limit = mistakeLimit(next)
     if (event.type === "provider.turn_ready") {
         if (event.turnPlan.blocks.length > 0) return undefined
-        if (isPlainTextWarningTurn(event.turnPlan)) {
-            return (next.flow.consecutiveMistakeCount ?? 0) >= limit ? "rule_violations" : undefined
-        }
+        if (isPlainTextWarningTurn(event.turnPlan) && (next.flow.consecutiveMistakeCount ?? 0) >= limit) return "rule_violations"
         return (next.flow.textOnlyTurnStreak ?? 0) >= limit ? "no_tool_turns" : undefined
     }
-    if (!settlesTurn(previous, next, event) || (next.flow.consecutiveMistakeCount ?? 0) < limit) return undefined
+    if (!settlesTurn(previous, next, event)) return undefined
+    // Let the last suppressed call publish its paired result before opening recovery.
+    if (isAway(next) && (next.flow.textOnlyTurnStreak ?? 0) >= limit) return "no_tool_turns"
+    if ((next.flow.consecutiveMistakeCount ?? 0) < limit) return undefined
     return (next.flow.plainTextWarningMistakes ?? 0) > 0 ? "rule_violations" : "tool_mistakes"
 }
 
@@ -1101,7 +1102,7 @@ export function transition(state: TaskState, event: TaskEvent, awayTimeoutMs?: n
     if (invalid) return reject(state, invalid.reason, invalid.message)
 
     const nextRevision = state.revision + 1
-    const flow = reduceFlow(state.flow, event, { countPlainTextAsMistake: isAway(state) })
+    const flow = reduceFlow(state.flow, event, { awayActive: isAway(state) })
     const turn = reduceTurn(state.turn, event)
     const dialog = reduceDialog(state.dialog, event, nextRevision)
     const intake = reduceIntake(state.intake, event, {

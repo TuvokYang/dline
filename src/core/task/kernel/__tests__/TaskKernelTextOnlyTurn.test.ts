@@ -155,14 +155,55 @@ describe("kernel continuation after a turn that used no tool", () => {
         }
     })
 
-    it("hands an away task back after three plain-text replies without a tool by default", () => {
-        let state: TaskState = {
+    function unattended(): TaskState {
+        return {
             ...awaitingProvider(),
             away: {
                 configuration: { enabled: true, automatic: false, modeRevocation: 0, automaticRevocation: 0 },
                 mode: { source: "command", enteredRevision: 1, modeRevocation: 0 },
             },
         }
+    }
+
+    function settleCall(state: TaskState, feedback: boolean) {
+        const block: ProviderTurnBlockPlan = {
+            ...toolBlock(`b${state.revision}`),
+            ...(feedback ? { turnEnding: true, disposition: "away_feedback_only" as const } : {}),
+        }
+        const planned = accepted(transition(state, providerReady(state, [block])))
+        const identity = {
+            generation: state.generation,
+            turnId: planned.state.turn.turnId!,
+            blockId: block.blockId,
+            attempt: block.attempt,
+        }
+        const running = accepted(transition(planned.state, { type: "tool.started", ...identity }))
+        return accepted(transition(running.state, { type: "tool.completed", ...identity, successful: true, mistakeCount: 0 }))
+    }
+
+    it.each(["feedback only", "text first", "text last"])("bounds unattended retries: %s", (sequence) => {
+        const first = unattended()
+        const prose = (state: TaskState) => accepted(transition(state, providerReady(state, [], "text_only")))
+        const one = sequence === "text first" ? prose(first) : settleCall(first, true)
+        const two = settleCall(awaitingNextProvider(one.state), true)
+        expect(composeRounds(two.commands)).toHaveLength(1)
+        const last = awaitingNextProvider(two.state)
+        const three = sequence === "text last" ? prose(last) : settleCall(last, true)
+        expect(three.state.flow.phase).toBe("waiting")
+        expect(three.commands).toEqual([expect.objectContaining({ type: "dialog.prepare", kind: "mistake_limit" })])
+    })
+
+    it("allows another unattended decision after real work resets the streak", () => {
+        const first = settleCall(unattended(), true)
+        const second = settleCall(awaitingNextProvider(first.state), true)
+        const work = settleCall(awaitingNextProvider(second.state), false)
+        const next = settleCall(awaitingNextProvider(work.state), true)
+        expect(composeRounds(next.commands)).toHaveLength(1)
+        expect(next.state.dialog.primary).toBeUndefined()
+    })
+
+    it("hands an away task back after three plain-text replies without a tool by default", () => {
+        let state = unattended()
         for (let reply = 1; reply <= 3; reply += 1) {
             const result = accepted(transition(state, providerReady(state, [], "text_only")))
             expect(composeRounds(result.commands)).toHaveLength(reply < 3 ? 1 : 0)

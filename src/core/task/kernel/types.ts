@@ -150,12 +150,8 @@ export interface FlowState {
     readonly provider?: ProviderFlowState
     readonly compaction?: CompactionFlowState
     /**
-     * How many turns in a row answered without calling any tool.
-     *
-     * Such a turn has no block that will ever report completion, so the round
-     * only continues because the kernel says so. Counting the streak is what
-     * bounds that continuation: a model that never calls a tool releases the
-     * task back to the user instead of looping forever.
+     * Consecutive turns without a usable tool. Away also counts turns containing
+     * only automatic hand-back feedback; those still settle before recovery.
      */
     readonly textOnlyTurnStreak?: number
     /** Plain-text warnings since the last successful tool completion. */

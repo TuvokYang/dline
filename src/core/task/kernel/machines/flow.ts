@@ -57,7 +57,7 @@ export function isPlainTextWarningTurn(turnPlan: ProviderTurnPlan): boolean {
 export function reduceFlow(
     state: FlowState,
     event: TaskEvent,
-    { countPlainTextAsMistake = false }: { readonly countPlainTextAsMistake?: boolean } = {},
+    { awayActive = false }: { readonly awayActive?: boolean } = {},
 ): FlowReduction {
     switch (event.type) {
         case "lifecycle.open":
@@ -96,7 +96,12 @@ export function reduceFlow(
         case "provider.turn_ready": {
             const warning = isPlainTextWarningTurn(event.turnPlan)
             const warningCount = warning ? (state.plainTextWarningCount ?? 0) + 1 : (state.plainTextWarningCount ?? 0)
-            const promoted = warning && (countPlainTextAsMistake || warningCount >= 5)
+            const promoted = warning && (awayActive || warningCount >= 5)
+            // Away hand-backs produce automatic feedback, not progress. Count the round once,
+            // including empty and text-only replies, so alternating them cannot reset the limit.
+            const withoutWork = awayActive
+                ? event.turnPlan.blocks.every((block) => block.disposition === "away_feedback_only")
+                : event.turnPlan.blocks.length === 0 && !warning
             const warningMistakes = (state.plainTextWarningMistakes ?? 0) + (promoted ? 1 : 0)
             const toolMistakes = toolMistakesOf(state)
             return {
@@ -105,9 +110,7 @@ export function reduceFlow(
                     phase: "running",
                     error: undefined,
                     replyAdmission: undefined,
-                    // Visible prose uses the warning budget; unattended work promotes each warning immediately.
-                    // Other no-tool outcomes retain the strict raw-turn guard.
-                    textOnlyTurnStreak: event.turnPlan.blocks.length === 0 && !warning ? (state.textOnlyTurnStreak ?? 0) + 1 : 0,
+                    textOnlyTurnStreak: withoutWork ? (state.textOnlyTurnStreak ?? 0) + 1 : 0,
                     plainTextWarningCount: warning ? (promoted ? 0 : warningCount) : state.plainTextWarningCount,
                     plainTextWarningMistakes: warningMistakes,
                     toolMistakeCount: toolMistakes,

@@ -7,13 +7,13 @@ const prompts: Record<string, string> = {
     generationLoopChannelText: "the same text",
     generationLoopChannelReasoning: "the same reasoning",
     awayActive:
-        "Away Mode is active. The user is unavailable. Make routine decisions within the task scope and call the next work tool; do not wait for confirmation or repeat a status-only reply. Run necessary commands that stay within the workspace without asking for another approval. Do not read, write, or modify unrelated files outside the workspace, including through commands. Necessary access outside the workspace still requires explicit authorization; using a workspace working directory does not change that. Respect existing task constraints and tool restrictions. If approval is missing, leave that operation blocked and continue any independent work. Complete only when the requested outcome is verified.",
+        "Away Mode is active. Continue the user's task using the decisions and permissions already given in this conversation. Choose routine implementation details yourself and perform necessary in-scope project work, including local commands and verification, without asking again. Call a work tool, not a plain-text status reply. The user cannot answer questions, plans or reports now. Respect explicit limits and tool restrictions. Access outside the workspace still needs explicit authorization, including through commands. If a step genuinely needs a new decision, continue independent work first. Never repeat a blocked request or a finished check to stay busy. Complete only after verifying the requested outcome.",
     awaySubagents:
         "Available subagents may help with independent research or review within their advertised capabilities and the task scope.",
     awayExited:
         "Away Mode has ended. Disregard the earlier Away Mode directions to proceed without user input. Follow the normal task rules and interaction requirements again, including asking the user when those rules require a decision.",
     awayFeedback:
-        "The user is away and is not available to answer. While Away Mode is active, choose your recommended in-scope approach and call the next work tool now. For routine decisions and necessary workspace-local commands, do not wait for another confirmation. This is not approval for operations that still require it.",
+        "No user answer was received. Do not repeat or rephrase this request, switch to another hand-back tool, or reply in plain text. Apply the user's existing instructions and authorizations and perform the next necessary project step. This notice grants no new permissions.",
     awayAskTimeout: "The user has not responded.",
     awayCommandTimeout:
         "No approval response was received before the deadline. This command was not approved and must not run. For operations inside the workspace that the user has already authorized, do not request approval again. This does not authorize new or unapproved operations.",
@@ -21,6 +21,9 @@ const prompts: Record<string, string> = {
         "This command was interrupted while waiting for a decision and was not executed. Reassess the current task before proposing further work.",
     interactionFeedbackRecorded: "The user response was received. Its content follows this tool result.",
     toolError: "The tool execution failed with the following error:\n<error>\n@ERROR@\n</error>",
+    noToolsAway: `[ERROR] No tool call was received. Use a work tool now, not plain text or a request for a user response. Continue from the established facts and prior authorizations. Do not redo completed work. Use \`attempt_completion\` only for a fully verified result.
+
+@TOOL_REMINDER@`,
     noToolsUsed: `[ERROR] You did not use a tool in your previous response! Please retry with a tool use.
 
 @TOOL_REMINDER@
