@@ -222,22 +222,12 @@ export const UsageBar = () => {
                 {!open && tooltipOpen ? (
                     <TooltipContent
                         align="end"
-                        arrowStyle={{
-                            background: "var(--vscode-dropdown-background, var(--vscode-menu-background))",
-                            borderColor: "var(--vscode-dropdown-border, var(--vscode-menu-border))",
-                            fill: "var(--vscode-dropdown-background, var(--vscode-menu-background))",
-                        }}
-                        className="w-72 overflow-visible border-dropdown-border bg-menu text-foreground"
+                        className="w-72 overflow-visible border-dropdown-border text-foreground"
                         contentClassName="block w-full p-0"
                         contentTag="div"
                         data-usage-surface="preview"
                         side="top"
-                        sideOffset={4}
-                        style={{
-                            background: "var(--vscode-dropdown-background, var(--vscode-menu-background))",
-                            borderColor: "var(--vscode-dropdown-border, var(--vscode-menu-border))",
-                            color: "var(--vscode-foreground, var(--vscode-menu-foreground))",
-                        }}>
+                        sideOffset={4}>
                         <div className="w-full p-3">
                             <ProviderUsageDetails
                                 consumeResetCredit={ignoreResetCredit}

@@ -134,7 +134,6 @@ export class ClineHandler extends ApiHandler {
                 this.thinkingBudgetTokens,
                 (this.config as any)?.openRouterProviderSorting,
                 tools,
-                this.ctx.enableParallelToolCalling,
                 this.config?.reasoning,
             )
 

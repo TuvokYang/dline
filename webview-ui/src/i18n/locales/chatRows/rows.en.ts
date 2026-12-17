@@ -1,10 +1,29 @@
 import type { FilesystemEntryKind, FilesystemOperationPresentation } from "@shared/filesystem-operation"
 
+const fileReasons = new Map([
+    ["source_missing", "Source missing"],
+    ["delete_failed", "Trash move unconfirmed"],
+    ["target_exists", "Target exists"],
+    ["parent_missing", "Parent folder missing"],
+    ["not_empty", "Directory not empty"],
+    ["type_mismatch", "Type mismatch"],
+    ["recursive_required", "Recursion required"],
+    ["destination_inside_source", "Target inside source"],
+    ["destination_contains_source", "Target contains source"],
+    ["same_path", "Same path"],
+    ["scope_widened", "Outside approved scope"],
+    ["canonicalization_failed", "Unresolved path"],
+    ["target_changed", "Target changed"],
+    ["agentignore_denied", "Access denied"],
+    ["shared_file", "Multiple hard links"],
+    ["link_kind_unverified", "Unknown link type"],
+])
+
 /** Product-owned copy of the chat tool rows, one entry per row kind. */
 export const rowsEn = {
     "chatRows.header.dlineTrouble": "Dline is having trouble...",
     "chatRows.header.taskCompleted": "Task Completed",
-    "chatRows.header.question": "Dline has a question:",
+    "chatRows.header.question": "Question",
     "chatRows.mcp.heading.pending": ({ server }: { server: string }) => `Request to use the ${server} MCP server:`,
     "chatRows.mcp.heading.running": ({ server }: { server: string }) => `Using the ${server} MCP server:`,
     "chatRows.mcp.heading.completed": ({ server }: { server: string }) => `Used the ${server} MCP server:`,
@@ -13,28 +32,23 @@ export const rowsEn = {
     "chatRows.header.mcpNotification": "MCP Notification:",
     "chatRows.header.outsideWorkspace": "This file is outside of your workspace",
     "chatRows.header.outsideWorkspaceDirectory": "This is outside of your workspace",
-    "chatRows.header.loadingMcpDocs": "Loading MCP documentation",
+    "chatRows.header.mcpDocs": "documentation",
     "chatRows.header.shellIntegrationUnavailable": "Shell Integration Unavailable",
     "chatRows.header.shellIntegrationIssues": "Shell integration issues",
-    "chatRows.header.readFile": "Dline wants to read this file:",
+    "chatRows.header.readFile": ({ ask }: { ask: boolean }) => (ask ? "Dline wants to read this file:" : "Read file"),
     "chatRows.header.listFilesTopLevel": ({ ask }: { ask: boolean }) =>
-        ask
-            ? "Dline wants to view the top level files in this directory:"
-            : "Dline viewed the top level files in this directory:",
+        ask ? "Dline wants to view the top level files in this directory:" : "List top-level files",
     "chatRows.header.listFilesRecursive": ({ ask }: { ask: boolean }) =>
-        ask
-            ? "Dline wants to recursively view all files in this directory:"
-            : "Dline recursively viewed all files in this directory:",
+        ask ? "Dline wants to recursively view all files in this directory:" : "List files recursively",
     "chatRows.header.listCodeDefinitions": ({ ask }: { ask: boolean }) =>
-        ask
-            ? "Dline wants to view source code definition names used in this directory:"
-            : "Dline viewed source code definition names used in this directory:",
-    "chatRows.header.searchFiles": ({ regex }: { regex: string }) => `Dline wants to search this directory for ${regex}:`,
-    "chatRows.header.loadedSkill": "Dline loaded the skill:",
-    "chatRows.header.newTask": "Dline wants to start a new task:",
-    "chatRows.header.spawnTask": "Dline wants to spawn an independent task:",
-    "chatRows.header.condense": "Dline wants to condense your conversation:",
-    "chatRows.header.reportBug": "Dline wants to create a Github issue:",
+        ask ? "Dline wants to view code definitions in this directory:" : "List code definitions",
+    "chatRows.header.searchFiles": ({ ask, regex }: { ask: boolean; regex: string }) =>
+        ask ? `Dline wants to search this directory for ${regex}:` : `Search files: ${regex}`,
+    "chatRows.header.newTask": "New task",
+    "chatRows.header.spawnTask": ({ ask }: { ask: boolean }) =>
+        ask ? "Dline wants to spawn an independent task:" : "Independent task",
+    "chatRows.header.condense": "Condense conversation",
+    "chatRows.header.reportBug": "GitHub issue draft",
     "chatRows.shellIntegration.warning": ({ profile, shortcut }: { profile: string; shortcut: string }) =>
         `Dline may have trouble viewing the command's output. Please update VSCode (${shortcut} → "Update") and make sure you're using a supported shell: zsh, bash, fish, or PowerShell (${shortcut} → "${profile}").`,
     "chatRows.shellIntegration.terminalProfile": "Terminal: Select Default Profile",
@@ -53,21 +67,15 @@ export const rowsEn = {
     "chatRows.compaction.retryingRefit": "Summary refit was interrupted; retrying:",
     "chatRows.compaction.retrying": "Compaction was interrupted; retrying:",
     "chatRows.compaction.completedRefit": "Cumulative summary refit completed:",
-    "chatRows.compaction.completed": "Dline condensed the conversation:",
-    "chatRows.compaction.receivingRefit": "Dline is refitting the cumulative summary:",
-    "chatRows.compaction.receiving": "Dline is condensing the conversation:",
+    "chatRows.compaction.completed": "Conversation condensed",
+    "chatRows.compaction.receivingRefit": "Refitting the cumulative summary",
+    "chatRows.compaction.receiving": "Condensing the conversation",
     "chatRows.compaction.labelRefit": "Refitted summary:",
     "chatRows.compaction.label": "Summary:",
     "chatRows.compaction.labelPartialRetry": "Partial summary (not applied):",
     "chatRows.compaction.labelPartial": "Partial summary:",
     "chatRows.compaction.attempt": ({ attempt, maxAttempts }: { attempt: number; maxAttempts: number }) =>
         `Attempt ${attempt} of ${maxAttempts}`,
-    "chatRows.explanation.generating": "Generating explanation",
-    "chatRows.explanation.failed": "Failed to generate explanation",
-    "chatRows.explanation.cancelled": "Explanation cancelled",
-    "chatRows.explanation.generated": "Generated explanation",
-    "chatRows.explanation.defaultTitle": "code changes",
-    "chatRows.explanation.workingDirectory": "working directory",
     "chatRows.resultStats.start": "Started",
     "chatRows.resultStats.end": "Ended",
     "chatRows.resultStats.elapsed": "Total time",
@@ -126,7 +134,7 @@ export const rowsEn = {
     "chatRows.capability.unnamed": "Unnamed capability",
     "chatRows.capability.kind.skill": "Skill",
     "chatRows.capability.kind.workflow": "Workflow",
-    "chatRows.kill.requested": "Dline requested command termination",
+    "chatRows.kill.requested": "Command termination requested",
     "chatRows.kill.terminating": "Terminating command…",
     "chatRows.kill.terminated": "Command terminated",
     "chatRows.kill.alreadyFinished": "Command had already finished",
@@ -135,20 +143,18 @@ export const rowsEn = {
     "chatRows.kill.viewActivity": "View command activity",
     "chatRows.deferred.search": "Waiting for the local tool results. The provider runs this search with the next request.",
     "chatRows.deferred.fetch": "Waiting for the local tool results. The provider runs this fetch with the next request.",
-    "chatRows.webSearch.title.openPage": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to open a web page:" : "Dline opened a web page:",
+    "chatRows.webSearch.title.openPage": ({ ask }: { ask: boolean }) => (ask ? "Dline wants to open a page:" : "Open page"),
     "chatRows.webSearch.title.findInPage": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to search within a web page:" : "Dline searched within a web page:",
-    "chatRows.webSearch.title.search": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to search the web for:" : "Dline searched the web for:",
+        ask ? "Dline wants to search within a web page:" : "Find in page",
+    "chatRows.webSearch.title.search": ({ ask }: { ask: boolean }) => (ask ? "Dline wants to search the web:" : "Web search"),
     "chatRows.webSearch.execution.hosted": "Hosted",
-    "chatRows.webSearch.execution.dline": "Dline",
+    "chatRows.webSearch.execution.dline": "Local",
+    "chatRows.webSearch.deferred": "Deferred",
     "chatRows.webSearch.collapseResults": "Collapse web search results",
     "chatRows.webSearch.expandResults": "Expand web search results",
     "chatRows.webSearch.hideResults": "Hide results",
     "chatRows.webSearch.showResults": ({ count }: { count: number }) => `Show results (${count})`,
-    "chatRows.webFetch.title": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to fetch content from this URL:" : "Dline fetched content from this URL:",
+    "chatRows.webFetch.title": ({ ask }: { ask: boolean }) => (ask ? "Dline wants to fetch a page:" : "Fetch page"),
     "chatRows.webFetch.collapseContent": "Collapse fetched web content",
     "chatRows.webFetch.expandContent": "Expand fetched web content",
     "chatRows.webFetch.collapseLabel": "Collapse fetched content",
@@ -156,19 +162,20 @@ export const rowsEn = {
     "chatRows.mcp.expandCall": "Expand MCP call",
     "chatRows.mcp.collapseCall": "Collapse MCP call",
     "chatRows.codeExecution.title.bash": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to run a command in the sandbox:" : "Dline ran a command in the sandbox:",
+        ask ? "Dline wants to run a command in the sandbox:" : "Sandbox command",
     "chatRows.codeExecution.title.textEditor": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to edit a sandbox file:" : "Dline edited a sandbox file:",
+        ask ? "Dline wants to edit a sandbox file:" : "Sandbox file edit",
     "chatRows.codeExecution.title.code": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to run code in the sandbox:" : "Dline ran code in the sandbox:",
+        ask ? "Dline wants to run code in the sandbox:" : "Sandbox code execution",
     "chatRows.codeExecution.collapseOutput": "Collapse execution output",
     "chatRows.codeExecution.expandOutput": "Expand execution output",
     "chatRows.codeExecution.hideOutput": "Hide output",
     "chatRows.codeExecution.showOutput": "Show output",
     "chatRows.codeExecution.exitCode": ({ code }: { code: number }) => `Exit code: ${code}`,
     "chatRows.codeExecution.files": "Files",
-    "chatRows.uiPreview.version": ({ version }: { version: string }) => `Saved version ${version}`,
-    "chatRows.uiPreview.noThumbnail": "No preview image for this version.",
+    "chatRows.codeExecution.stdout": "Standard output: ",
+    "chatRows.codeExecution.stderr": "Standard error: ",
+    "chatRows.tool.timeout": "Timeout",
     "chatRows.uiPreview.open": "Preview",
     "chatRows.uiPreview.openFailed": "Could not open this preview version.",
     "chatRows.filesystem.title": ({ operation, entryKind }: Pick<FilesystemOperationPresentation, "operation" | "entryKind">) => {
@@ -223,6 +230,7 @@ export const rowsEn = {
         })[kind],
     "chatRows.filesystem.cleared": "The existing file was emptied.",
     "chatRows.filesystem.noChanges": "No changes made.",
+    "chatRows.filesystem.reason": ({ code }: { code: string }) => fileReasons.get(code) ?? code,
     "chatRows.filesystem.error": ({ code }: { code: string }) =>
         code === "delete_failed" ? "Deletion failed. Could not confirm the move to the trash." : `Error: ${code}`,
     "chatRows.filesystem.counts": ({
@@ -267,7 +275,12 @@ export const rowsEn = {
     "chatRows.qna.previewNotice": "Showing the first 32,768 characters. Use Copy to access the complete response.",
     "chatRows.plan.created": "Plan Created",
     "chatRows.edit.processing": "Processing...",
-    "chatRows.edit.openFile": "Open file in editor",
+    "chatRows.edit.rename": "Rename symbol",
+    "chatRows.edit.replace": "Replace text",
+    "chatRows.edit.preview": "Preview",
+    "chatRows.edit.output": "Full tool output",
+    "chatRows.edit.counts": ({ files, changes }: { files: number; changes: number }) =>
+        `${files} ${files === 1 ? "file" : "files"}, ${changes} ${changes === 1 ? "change" : "changes"}`,
     "chatRows.focusChain.autoApproved": "Auto Approved",
     "chatRows.focusChain.approved": "Approved",
     "chatRows.focusChain.rejected": "Rejected",

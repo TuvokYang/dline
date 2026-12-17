@@ -50,6 +50,8 @@ export interface WebFetchPresentationV1 {
     status: WebToolPresentationStatus
     source?: WebToolSourcePresentation
     url: string
+    /** HTTP response from the navigation, independent of whether the tool ran successfully. */
+    statusCode?: number
     prompt?: string
     content?: string
     error?: string

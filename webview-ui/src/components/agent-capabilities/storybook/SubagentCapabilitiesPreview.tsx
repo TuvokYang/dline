@@ -266,7 +266,7 @@ export function SubagentCapabilitiesPreview({
                         <label className="mb-3 flex flex-col gap-1 text-xs" htmlFor={`${id}-profile`}>
                             <span className="font-medium">Profile</span>
                             <select
-                                className="w-full rounded border p-1.5 text-xs"
+                                className="capability-field w-full rounded border p-1.5 text-xs"
                                 id={`${id}-profile`}
                                 onChange={(event) => setProfile(event.target.value)}
                                 style={nativeSelectStyle}

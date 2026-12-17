@@ -7,12 +7,15 @@ import { InstanceLayout } from "@core/storage/instance"
 import { PreviewService } from "@core/ui-preview/PreviewService"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
 import { MAX_TOOL_RESULT_TEXT_BYTES } from "@shared/content-limits"
+import { ShowMessageType } from "@shared/proto/dline/host/window"
 import { WebToolsMode } from "@shared/proto/dline/provider/common"
 import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it, vi } from "vitest"
+import { HostProvider } from "@/hosts/host-provider"
 import { replayDurableToolResult } from "../../../../DurableToolResult"
 import type { ToolInvocationEnvelope } from "../../../../stores/payload/TaskPayloadEnvelopes"
 import { FilesystemOperationToolHandler } from "../../../../tools/handlers/FilesystemOperationToolHandler"
+import { GenerateExplanationToolHandler } from "../../../../tools/handlers/GenerateExplanationToolHandler"
 import { ReadUiPreviewToolHandler } from "../../../../tools/handlers/ReadUiPreviewToolHandler"
 import { RenderUiToolHandler } from "../../../../tools/handlers/RenderUiToolHandler"
 import { ToolExecutorCoordinator } from "../../../../tools/ToolExecutorCoordinator"
@@ -430,6 +433,118 @@ describe("DefaultProductionToolExecutionService", () => {
         }
     })
 
+    it("notifies once for an invalid explanation without creating a chat row or notifying on cancellation", async () => {
+        const showMessage = vi.fn(async () => undefined)
+        const host = vi
+            .spyOn(HostProvider, "window", "get")
+            .mockReturnValue({ showMessage } as unknown as typeof HostProvider.window)
+        const say = vi.fn()
+        const controller = new AbortController()
+        const runtime = refusingRuntime()
+        runtime.coordinator.register(new GenerateExplanationToolHandler())
+        const config = configFactory({
+            taskState: { ...toolConfig().taskState, operationSignal: controller.signal },
+            services: { stateManager: { getUiLanguagePreference: () => "en" } },
+            callbacks: { say },
+        } as unknown as Partial<TaskConfig>)
+        const service = new DefaultProductionToolExecutionService({ taskId: "task-1", config, runtime })
+        const run = (dlineTid: string) =>
+            service.execute({
+                command: { commandId: dlineTid, turnId: "turn-1", dlineTid, invocationRef: dlineTid },
+                invocation: { ...INVOCATION, toolName: DlineDefaultTool.GENERATE_EXPLANATION, dlineTid, input: {} },
+                surface: createDeniedSurface("detached_domain"),
+            })
+        try {
+            const result = await run("missing-title")
+            expect(result.failure).toMatchObject({ stage: "validation", code: "invalid_parameters" })
+            expect(result.content).toContain("title")
+            expect(showMessage).toHaveBeenCalledExactlyOnceWith({
+                type: ShowMessageType.ERROR,
+                message: expect.stringContaining("title"),
+            })
+            controller.abort()
+            await run("cancelled")
+            expect(showMessage).toHaveBeenCalledOnce()
+            expect(say).not.toHaveBeenCalled()
+        } finally {
+            host.mockRestore()
+        }
+    })
+
+    it("renders direct SVG and an approved workspace file but not an ignored file", async () => {
+        const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "preview-input-"))
+        const previews = new PreviewService(new InstanceLayout(path.join(cwd, "task")), "task", { canWrite: () => true })
+        const render = new RenderUiToolHandler()
+        const coordinator = admittedCoordinator()
+        coordinator.register(render)
+        const say = vi.fn(async (_kind: string, _text: string) => 99)
+        const config = configFactory(
+            {
+                cwd,
+                previews,
+                services: {
+                    ignoreController: { validateAccess: (name: string) => !name.endsWith("hidden.html") },
+                    stateManager: { getGlobalSettingsKey: () => false },
+                },
+                taskState: { ...toolConfig().taskState, operationSignal: new AbortController().signal },
+                callbacks: { say },
+                messageState: { clineMessages: [] },
+            } as unknown as Partial<TaskConfig>,
+            cwd,
+        )
+        const runtime = {
+            coordinator,
+            execute: (task: TaskConfig, block: Parameters<typeof render.execute>[1]) => render.execute(task, block),
+        } as unknown as ProductionToolHandlerRuntime
+        const service = new DefaultProductionToolExecutionService({ taskId: "task", config, runtime })
+        const run = (dlineTid: string, input: ToolInvocationEnvelope["input"]) =>
+            service.execute({
+                command: { commandId: dlineTid, turnId: "turn-1", dlineTid, invocationRef: dlineTid },
+                invocation: { ...INVOCATION, dlineTid, toolName: render.name, input },
+                surface: createDeniedSurface("detached_domain"),
+            })
+        try {
+            const html = "<h1>Workspace file</h1>"
+            await fs.writeFile(path.join(cwd, "page.html"), html)
+            await fs.writeFile(path.join(cwd, "hidden.html"), "<p>private</p>")
+            await run("direct", { content: '<svg viewBox="0 0 10 10"><circle r="4"/></svg>' })
+            const svg = JSON.parse(say.mock.calls[0][1]).uiPreview
+            expect(svg.mediaFormat).toBe("svg")
+            expect(decodeURIComponent(svg.inline.src.split(",")[1])).toContain('<circle r="4"/>')
+            const result = await run("file", { path: "page.html" })
+            expect(result.failed).toBeUndefined()
+            expect(JSON.parse(say.mock.calls[1][1]).uiPreview.inline).toMatchObject({ kind: "html", html })
+            expect(JSON.stringify(result.content)).not.toContain(html)
+            const denied = await run("ignored", { path: "hidden.html" })
+            expect(denied.failed).toBe(true)
+            expect(JSON.stringify(say.mock.calls)).not.toContain("private")
+            say.mockClear()
+            const missing = await run("missing", { path: "media/lost.webm" })
+            expect(missing.failed).toBe(true)
+            expect(JSON.parse(say.mock.calls[0][1]).uiPreview).toEqual({ videoError: "path_missing", path: "media/lost.webm" })
+
+            const video = Buffer.alloc(300_000, 0x6a)
+            await fs.writeFile(path.join(cwd, "clip.mp4"), video)
+            const linked = await run("video", { path: "clip.mp4" })
+            expect(linked.failed).toBeUndefined()
+            const card = JSON.parse(say.mock.calls[1][1]).uiPreview
+            expect(card).toMatchObject({ mediaFormat: "mp4", inline: { kind: "linked_video", path: "clip.mp4" } })
+            expect(say.mock.calls[1][1].length).toBeLessThan(1024)
+            expect(linked.content.length).toBeLessThan(2048)
+            const ref = { previewId: card.previewId, versionId: card.versionId }
+            const reopened = new PreviewService(new InstanceLayout(path.join(cwd, "task")), "task")
+            await expect(reopened.read(ref)).resolves.toMatchObject({ files: [], videoPath: "clip.mp4" })
+            await expect(reopened.readFile(ref, "clip.mp4")).rejects.toMatchObject({ code: "version_missing" })
+            const saved = await fs.readFile(path.join(cwd, "task", "artifacts", "ui-previews", "versions.json"), "utf8")
+            expect(saved.length).toBeLessThan(4096)
+            expect(saved).not.toContain(JSON.stringify(cwd).slice(1, -1))
+        } finally {
+            previews.stopWriting()
+            await previews.drain()
+            await fs.rm(cwd, { recursive: true, force: true })
+        }
+    })
+
     it("publishes and reads an exact UI preview revision through approved tool execution", async () => {
         const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "dline-preview-tools-"))
         const layout = new InstanceLayout(path.join(cwd, "task-1"))
@@ -478,7 +593,12 @@ describe("DefaultProductionToolExecutionService", () => {
             expect(saved.failed).toBeUndefined()
             expect(say).toHaveBeenCalledOnce()
             const { uiPreview } = JSON.parse(say.mock.calls[0][1])
-            expect(uiPreview).toMatchObject({ title: "Fixture", framework: "html" })
+            expect(uiPreview).toMatchObject({
+                title: "Fixture",
+                framework: "html",
+                inline: { kind: "html", html: change.files[0].content, styles: [] },
+            })
+            expect(JSON.stringify(saved.content)).not.toContain("Read only this line")
             const ref = { preview_id: uiPreview.previewId, version_id: uiPreview.versionId }
             const result = await run(read.name, { ...ref, path: "index.html", start_line: 2, end_line: 2 })
             const [toolResult] = replayDurableToolResult(result.content) ?? []
@@ -498,8 +618,11 @@ describe("DefaultProductionToolExecutionService", () => {
                 failed: true,
                 failure: { stage: "validation" },
             })
+            say.mockClear()
             const replay = await run(DlineDefaultTool.LEGACY_RENDER_UI, renderInput)
             expect(replay.failed).toBeUndefined()
+            expect(say).toHaveBeenCalledOnce()
+            expect(JSON.parse(say.mock.calls[0][1]).uiPreview).toEqual(uiPreview)
             const [replayed] = replayDurableToolResult(replay.content) ?? []
             if (replayed?.type !== "tool_result" || typeof replayed.content !== "string")
                 throw new Error("Missing replayed UI preview result")

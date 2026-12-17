@@ -1,9 +1,62 @@
+/** A failed lookup has no published revision or editor action. */
+export interface VideoIssue {
+    readonly videoError: "path_missing" | "path_denied" | "file_too_large"
+    readonly path: string
+}
+
+export type UiPreviewMessage = UiPreviewCard | VideoIssue
+
+/** Ephemeral desktop transport. Never serialize a reply into chat, task or panel state. */
+export interface VideoRequest {
+    type: "dlineOpenVideo"
+    requestId: string
+    taskId: string
+    taskInstanceId: string
+    previewId: string
+    versionId: string
+}
+
+export type VideoCommand = VideoRequest | { type: "dlineReleaseVideo"; requestId: string }
+export type VideoResult = { url: string; format: "mp4" | "webm" } | { error: VideoIssue["videoError"] | "failed" | "unsupported" }
+export type VideoReply = { type: "dlineVideo"; requestId: string; result: VideoResult }
+export const VIDEO_ROUTE = "/dline-video/"
+
 export interface UiPreviewCard {
     readonly previewId: string
     readonly versionId: string
     readonly title: string
     readonly framework: "html" | "react" | "vue" | "angular"
     readonly mediaFormat?: MediaFormat
+    /** Display only. A path in chat is never authority to open a file. */
+    readonly sourcePath?: string
+    /** Published display data only. Older rows still open the exact revision in the editor. */
+    readonly inline?: InlinePreview
+}
+
+/** Optional keyframes for silent clips with a known constant frame interval. */
+export interface PreviewFrames {
+    interval: number
+    images: string[]
+}
+
+export type InlinePreview =
+    | { kind: "linked_video"; path: string }
+    | { kind: "media"; src: string; poster?: string; frames?: PreviewFrames }
+    | { kind: "html"; html: string; styles: { path: string; content: string }[] }
+
+/** Keep source-only frameworks and separate scripts out of the passive chat surface. */
+export function inlinePreview(
+    preview: Pick<UiPreviewCard, "framework" | "mediaFormat">,
+    files: readonly { path: string; content: string }[],
+): InlinePreview | undefined {
+    if (preview.framework !== "html") return undefined
+    if (preview.mediaFormat) {
+        const src = mediaSource(preview.mediaFormat, files[0].content)
+        return src ? { kind: "media", src } : undefined
+    }
+    const entry = files.find((file) => file.path === "index.html")
+    if (!entry) return undefined
+    return { kind: "html", html: entry.content, styles: files.filter((file) => file.path.endsWith(".css")) }
 }
 
 const mediaTypes = {

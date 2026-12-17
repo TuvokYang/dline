@@ -37,7 +37,7 @@ const TOOL_GROUPS = [
         tools: [
             { name: "read_file", description: "Read files and directories", isReadOnly: true },
             { name: "search_files", description: "Search files by pattern", isReadOnly: true },
-            { name: "attempt_completion", description: "Finish the subagent run", isReadOnly: true, required: true },
+            { name: "attempt_completion", description: "Finish the subagent run", isReadOnly: false, required: true },
         ],
     },
     {
@@ -57,11 +57,13 @@ const TOOL_GROUPS = [
     },
 ]
 
+const sampleTools = TOOL_GROUPS.flatMap(({ tools }) => tools)
 const SAMPLE_TOOL_GROUPS = [
-    { name: "Read-only", tools: TOOL_GROUPS.flatMap(({ tools }) => tools) },
+    { name: "Read-only", tools: sampleTools.filter((tool) => tool.isReadOnly) },
     {
         name: "Write",
         tools: [
+            ...sampleTools.filter((tool) => !tool.isReadOnly),
             { name: "replace_in_file", description: "Edit an existing file", isReadOnly: false },
             { name: "write_to_file", description: "Write a new file", isReadOnly: false },
         ],
@@ -367,7 +369,9 @@ export function SubagentRowStoryFixture({ sampleCatalog = false }: { sampleCatal
     }, [agent, sampleCatalog])
 
     return (
-        <main className="mx-auto max-w-[720px] p-4 text-foreground" data-testid="subagent-row-fixture">
+        <main
+            className="composer-menu mx-auto max-w-[720px] bg-[var(--menu-surface)] p-4 text-foreground"
+            data-testid="subagent-row-fixture">
             <div className="mb-3 rounded border border-editor-group-border bg-text-block-background p-3 text-xs">
                 <div className="font-semibold">
                     {sampleCatalog ? "子智能体能力 · 展开 reviewer 后切换页签" : "Storybook fixture · in-memory RPC mock"}

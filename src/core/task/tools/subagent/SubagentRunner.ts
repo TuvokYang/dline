@@ -36,6 +36,7 @@ import {
 } from "@core/prompts/turn-diagnosis"
 import { isRetryableProviderError } from "@core/task/auto-retry"
 import { getRetryDelay, MAX_AUTO_RETRY_ATTEMPTS } from "@core/task/auto-retry-schedule"
+import { deepSeekMarkup, isDeepSeekModel } from "@core/task/executors/provider/service/DeepSeekMarkup"
 import { resolveRequestWebSearchRoutingPlan } from "@core/task/RequestApiScope"
 import { StreamResponseHandler } from "@core/task/StreamResponseHandler"
 import { DEFAULT_API_PROVIDER } from "@shared/api"
@@ -720,9 +721,12 @@ export class SubagentRunner {
 
             // Use handler's provider ID to avoid cross-task interference from global StateManager
             const providerId = api.getProviderId?.() ?? DEFAULT_API_PROVIDER
+            const model = api.getModel()
+            const apiFormat = api.getSelectedApiFormat?.() ?? model.info.apiFormats?.[0]
             const providerInfo = {
                 providerId,
-                model: api.getModel(),
+                selectedApiFormat: apiFormat,
+                model,
                 mode,
                 customPrompt: this.baseConfig.services.stateManager.getGlobalSettingsKey("customPrompt"),
             }
@@ -737,11 +741,8 @@ export class SubagentRunner {
                 this.baseConfig.webToolsEnabled ??
                 this.baseConfig.services.stateManager.getGlobalSettingsKey("clineWebToolsEnabled") === true
             stats.contextWindow = providerInfo.model.info.capabilities?.contextWindow || 0
-            const apiFormat = providerInfo.model.info.apiFormats?.[0]
-            const nativeToolCallsRequested =
-                apiFormat === ApiFormat.OPENAI_RESPONSES ||
-                !!this.baseConfig.services.stateManager.getGlobalStateKey("nativeToolCallEnabled")
-            const useNativeToolCalls = isNativeToolCallingConfig(providerInfo, nativeToolCallsRequested)
+            const useNativeToolCalls = isNativeToolCallingConfig(providerInfo)
+            const deepSeekXml = !useNativeToolCalls && isDeepSeekModel(model.id)
             const webSearchRoutingPlan = this.resolveAllowedWebRoutingPlan(api, webToolsEnabled, useNativeToolCalls)
             const turnFailureFeedback = (failure: TurnFailure): string => {
                 const feedback = buildTurnFailureFeedback(failure, {
@@ -812,8 +813,8 @@ export class SubagentRunner {
                 focusChainSettings: { ...this.baseConfig.focusChainSettings, enabled: false },
                 browserSettings: this.baseConfig.browserSettings,
                 yoloModeToggled: false,
+                selectedApiFormat: apiFormat,
                 enableNativeToolCalls: useNativeToolCalls,
-                enableParallelToolCalling: false,
                 isSubagentRun: true,
                 disableTools: Object.values(DlineDefaultTool).filter((tool) => !allowedTools.has(tool)),
                 clineWebToolsEnabled: webToolsEnabled,
@@ -976,7 +977,7 @@ export class SubagentRunner {
 
                 let assistantText = ""
                 let assistantTextSignature: string | undefined
-                let proseStream = new SubagentProseStream()
+                let proseStream = new SubagentProseStream(deepSeekXml)
                 let requestId: string | undefined
                 // Completed provider-hosted calls (web search/fetch results) the endpoint needs back
                 // verbatim on later requests; without them the subagent loses what it just looked up.
@@ -1075,7 +1076,7 @@ export class SubagentRunner {
                         reasonsHandler.reset()
                         assistantText = ""
                         assistantTextSignature = undefined
-                        proseStream = new SubagentProseStream()
+                        proseStream = new SubagentProseStream(deepSeekXml)
                         requestId = undefined
                         hostedToolBlocks.length = 0
                         // A discarded attempt's repetition says nothing about the retry.
@@ -1308,7 +1309,8 @@ export class SubagentRunner {
 
                 // Keep the most recent narrative so a run that never converges can
                 // still hand back what it had reasoned out.
-                const assistantProse = SubagentProseStream.final(assistantText)
+                const markup = deepSeekXml ? deepSeekMarkup(assistantText) : assistantText
+                const assistantProse = markup === undefined ? assistantText : SubagentProseStream.final(markup)
                 if (assistantProse) latestAssistantNarrative = assistantProse
 
                 const nativeFinalizedToolCalls: SubagentToolCall[] = toolUseHandler.getAllFinalizedToolUses().map((toolCall) => {
@@ -1325,9 +1327,8 @@ export class SubagentRunner {
                         isNativeToolCall: true,
                     }
                 })
-                const parsedNonNativeToolCalls = useNativeToolCalls
-                    ? []
-                    : parseNonNativeToolCalls(assistantText, this.identityFactory)
+                const parsedNonNativeToolCalls =
+                    useNativeToolCalls || markup === undefined ? [] : parseNonNativeToolCalls(markup, this.identityFactory)
                 const fallbackNonNativeToolCalls = nativeFinalizedToolCalls.map((toolCall) => ({
                     ...toolCall,
                     isNativeToolCall: false,

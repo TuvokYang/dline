@@ -18,27 +18,33 @@
     }
     body {
         @apply bg-background text-foreground;
+        --chat-card-width: 95%;
         --chat-input-tint: color-mix(in srgb, #389bff 18%, var(--vscode-editor-background));
+        --sidebar-surface: var(--vscode-sideBar-background, var(--vscode-editor-background));
+        --tooltip-surface: color-mix(in srgb, var(--vscode-foreground) 17%, var(--sidebar-surface));
+        --queue-surface: color-mix(in srgb, var(--vscode-foreground) 9%, var(--sidebar-surface));
         --chat-anchor: color-mix(
             in srgb,
             var(--vscode-foreground) 10%,
             var(--vscode-sideBar-background, var(--vscode-editor-background))
         );
         --composer-selection: var(--vscode-list-activeSelectionBackground);
-        --tool-wait: #90c6ff;
-        --tool-running: #f6d365;
-        --tool-success: #78dca2;
-        --tool-error: #ff9393;
-        --tool-interrupted: #d2b0ff;
+        --queue-pause: #f4d979;
+        --tool-wait: #afd4fb;
+        --tool-running: #f4d98a;
+        --tool-success: #99e2b9;
+        --tool-error: #ffaeae;
+        --tool-interrupted: #ddc4f6;
         --mcp-server-name: var(--vscode-textPreformat-foreground, #d7ba7d);
     }
     body[data-vscode-theme-kind="vscode-light"],
     body[data-vscode-theme-kind="vscode-high-contrast-light"] {
-        --tool-wait: #13558e;
-        --tool-running: #785700;
-        --tool-success: #12633c;
-        --tool-error: #a42326;
-        --tool-interrupted: #66438b;
+        --queue-pause: #785700;
+        --tool-wait: #345c7e;
+        --tool-running: #735c25;
+        --tool-success: #2c634a;
+        --tool-error: #913c3d;
+        --tool-interrupted: #654d7a;
         --mcp-server-name: var(--vscode-textPreformat-foreground, #795300);
     }
     body[data-vscode-theme-kind="vscode-light"] {
@@ -136,8 +142,12 @@
     }
 }
 
-.chat-input-control-outline:focus-visible {
-    outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-foreground));
+.composer-toolbar .chat-input-control-outline.transition-colors {
+    transition-property: color, background-color;
+}
+
+.composer-toolbar .chat-input-control-outline:enabled:is(:hover, :focus-visible, [aria-expanded="true"], [data-state="open"]) {
+    outline: 1px dashed var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, currentColor));
     outline-offset: -1px;
 }
 
@@ -147,9 +157,27 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
 
 @layer components {
     .view-column {
+        --view-column-width: 768px;
         width: 100%;
-        max-width: 768px;
+        max-width: var(--view-column-width);
         margin-inline: auto;
+    }
+
+    /* Make only the empty side gutters part of the active list's wheel target. */
+    .view-column [data-view-scroll]::before,
+    .view-column [data-view-scroll]::after {
+        content: "";
+        position: fixed;
+        inset-block: 0;
+        width: max(0px, (100vw - var(--view-column-width)) / 2);
+    }
+
+    .view-column [data-view-scroll]::before {
+        left: 0;
+    }
+
+    .view-column [data-view-scroll]::after {
+        right: 0;
     }
 
     .terminal-text {
@@ -168,12 +196,32 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         /* Keep bubble margins inside the height measured by the virtual list. */
         display: flow-root;
         width: 100%;
-        max-width: min(100%, max(400px, var(--message-width, 80%)));
+        max-width: var(--chat-card-width);
         min-width: 0;
     }
 
-    .chat-output-card {
-        --message-width: 90%;
+    /* The messages or activity scroller supplies the block size, excluding header and composer. */
+    .chat-card-viewport {
+        max-height: 80cqh;
+        overflow-y: auto;
+        overscroll-behavior-x: contain;
+    }
+
+    /* Let variable output shrink before the heading. A very tall heading can still scroll. */
+    .chat-output-stack {
+        display: flex;
+        flex-direction: column;
+        max-height: 80cqh;
+        overflow-y: auto;
+    }
+
+    .chat-card-viewport > .chat-output-stack {
+        max-height: calc(80cqh - var(--spacing) * 2.5);
+    }
+
+    .chat-user-message {
+        max-width: min(100%, max(400px, 80%));
+        margin-left: auto;
     }
 
     .chat-surface {
@@ -202,6 +250,38 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         background: var(--composer-selection);
     }
 
+    /* Native selects also consume these two scoped tokens in their inline popup styles. */
+    .capability-field {
+        --field-tint: 8%;
+        --vscode-dropdown-background: color-mix(
+            in srgb,
+            var(--vscode-foreground) var(--field-tint),
+            var(--menu-surface, var(--sidebar-surface))
+        );
+        --vscode-dropdown-foreground: var(--vscode-foreground);
+        background-color: var(--vscode-dropdown-background);
+        color: var(--vscode-foreground);
+    }
+    .capability-field:hover {
+        --field-tint: 12%;
+    }
+    .capability-field:focus-within {
+        --field-tint: 15%;
+        outline: 1px solid var(--vscode-focusBorder, currentColor);
+        outline-offset: -1px;
+    }
+    .capability-field:disabled,
+    .capability-field:has(select:disabled) {
+        --field-tint: 4%;
+        --vscode-dropdown-foreground: color-mix(in srgb, var(--vscode-foreground) 70%, var(--vscode-dropdown-background));
+        color: var(--vscode-dropdown-foreground);
+        cursor: not-allowed;
+    }
+    .capability-field option {
+        background-color: var(--vscode-dropdown-background);
+        color: var(--vscode-dropdown-foreground);
+    }
+
     .composer-menu-pointer {
         fill: var(--menu-surface);
         stroke: var(--menu-stroke);
@@ -212,6 +292,19 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         @apply rounded-chat;
         --compact-control-gap: 2px;
         background: color-mix(in srgb, var(--vscode-input-background) 55%, var(--chat-base, var(--vscode-editor-background)));
+    }
+
+    /* Dark themes can give the sidebar and input identical colors. Keep both footer layers visible. */
+    body:is(.vscode-dark, [data-vscode-theme-kind="vscode-dark"]) {
+        --queue-surface: #353536;
+    }
+
+    body:is(.vscode-dark, [data-vscode-theme-kind="vscode-dark"]) footer > .chat-surface {
+        background: var(--queue-surface);
+    }
+
+    body:is(.vscode-dark, [data-vscode-theme-kind="vscode-dark"]) footer .chat-composer {
+        background: #2f2f30;
     }
 
     .slash-command-menu-item[aria-selected="true"] {
@@ -273,6 +366,52 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
     .code-block-scrollable {
         scrollbar-width: auto;
         scrollbar-color: auto;
+    }
+}
+
+/* Hover previews share a surface, including arrows and portals outside the chat tree. */
+[data-slot="tooltip-content"],
+[data-slot="hover-card-content"],
+[role="tooltip"][data-anchor-bucket-start-ms],
+.hover-pointer {
+    background-color: var(--tooltip-surface);
+}
+
+.hover-pointer {
+    fill: var(--tooltip-surface);
+}
+
+/* Radix observes distinct animation names to retain the overlay through its exit. */
+.queue-overlay[data-state="open"] {
+    animation: queue-reveal 160ms ease-out;
+}
+
+.queue-overlay[data-state="closed"] {
+    pointer-events: none;
+    animation: queue-conceal 160ms ease-out forwards;
+}
+
+@keyframes queue-reveal {
+    from {
+        clip-path: inset(100% 0 0);
+    }
+    to {
+        clip-path: inset(0);
+    }
+}
+
+@keyframes queue-conceal {
+    from {
+        clip-path: inset(0);
+    }
+    to {
+        clip-path: inset(100% 0 0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .queue-overlay[data-state] {
+        animation: none;
     }
 }
 

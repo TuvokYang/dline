@@ -42,8 +42,9 @@ export const zhCN = {
     "chatInput.context.currentTokens": "当前请求已使用的 token 数",
     "chatInput.context.maximumTokens": "此模型的最大上下文窗口大小",
     "chatInput.context.compactQuestion": "压缩当前任务？",
+    "chatInput.context.compactAction": "确定",
     "chatInput.context.keepTask": "否，保持任务不变",
-    "chatInput.context.confirmCompact": "是，压缩任务",
+    "chatInput.context.confirmCompact": "确定压缩任务",
     "chatInput.context.truncateQuestion": "强制截断对话历史？",
     "chatInput.context.truncateWarning":
         "这会从后续请求中永久移除较早的对话历史。仅在自动上下文压缩失败且重试无法恢复任务时使用。",

@@ -1,9 +1,9 @@
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { HostProvider } from "@/hosts/host-provider"
 import { ShowMessageType } from "@/shared/proto/dline/host/window"
 import { Logger } from "@/shared/services/Logger"
 import { getServerAuthHash } from "@/utils/mcpAuth"
+import { showMcpNotice } from "./McpNotices"
 import { isOAuthFlowCancelled, McpOAuthReregistrationRequiredError } from "./McpOAuthLoopback"
 import { McpOAuthAuthorizationNotPreparedError, type McpOAuthFlow, McpOAuthManager } from "./McpOAuthManager"
 import type { McpConnection } from "./types"
@@ -109,10 +109,7 @@ export class McpAuthentication {
     private async reportOutcome(displayName: string | undefined, complete: () => Promise<void>): Promise<void> {
         try {
             await complete()
-            HostProvider.window.showMessage({
-                type: ShowMessageType.INFORMATION,
-                message: `Successfully authenticated ${describeMcpServer(displayName)}`,
-            })
+            showMcpNotice("authenticated", displayName)
         } catch (error) {
             this.reportFailure(displayName, error)
         }
@@ -120,11 +117,7 @@ export class McpAuthentication {
 
     private reportFailure(displayName: string | undefined, error: unknown): void {
         Logger.error("Failed to complete MCP OAuth:", error)
-        const reason = error instanceof Error ? error.message : String(error)
-        HostProvider.window.showMessage({
-            type: ShowMessageType.ERROR,
-            message: `Failed to authenticate ${describeMcpServer(displayName)}: ${reason}`,
-        })
+        showMcpNotice("authFailed", displayName, ShowMessageType.ERROR)
     }
 
     private lookupConnection(serverHash: string): McpConnection | undefined {
@@ -164,9 +157,4 @@ export class McpAuthentication {
         // Restart connection to complete setup with authenticated transport
         await this.host.restartConnection(connection.server.name)
     }
-}
-
-/** Names the server in a user-facing message, or falls back to a generic label when it is no longer known. */
-function describeMcpServer(displayName: string | undefined): string {
-    return displayName ? `MCP server "${displayName}"` : "MCP server"
 }

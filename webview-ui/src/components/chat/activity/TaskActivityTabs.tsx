@@ -1,6 +1,9 @@
 import { ActivityIcon, MessagesSquareIcon } from "lucide-react"
+import { useMemo } from "react"
+import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
+import { conversationTools } from "./ConversationTools"
 
 export type TaskContentTab = "chat" | "activity"
 
@@ -14,6 +17,9 @@ export function TaskActivityTabs({
     activeCount: number
 }) {
     const { t } = useUiTranslation()
+    const { clineMessages } = useExtensionState()
+    const liveTools = useMemo(() => conversationTools(clineMessages, "active").length, [clineMessages])
+    const count = activeCount + liveTools
     return (
         <div className="mx-3.5 flex items-center gap-1 border-b border-editor-group-border" role="tablist">
             {(
@@ -36,9 +42,9 @@ export function TaskActivityTabs({
                     type="button">
                     <Icon className="size-3.5" />
                     {t(labelKey)}
-                    {id === "activity" && activeCount > 0 && (
+                    {id === "activity" && count > 0 && (
                         <span className="min-w-4 rounded-full bg-badge-background px-1 text-[10px] text-badge-foreground">
-                            {activeCount}
+                            {count}
                         </span>
                     )}
                 </button>

@@ -100,6 +100,8 @@ export class HistoryDisplaySession {
     private lockStatus?: CoreTaskLockStatus
     private loaded = false
     private disposed = false
+    private readonly lifetime = new AbortController()
+    readonly openingSignal = this.lifetime.signal
     /** Activity hydration and orphan recovery, which run after the first message window is out. */
     private maintenance: Promise<void> = Promise.resolve()
     /** The maintenance phase that may write activities.db or messages.db. */
@@ -383,6 +385,7 @@ export class HistoryDisplaySession {
     private beginDispose(): void {
         if (this.disposed) return
         this.disposed = true
+        this.lifetime.abort()
         // A gated read resolves empty once disposed, so nothing waits on a
         // window that will never be served.
         this.activityGate.open()

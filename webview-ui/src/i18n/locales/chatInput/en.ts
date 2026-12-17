@@ -42,6 +42,7 @@ export const en = {
     "chatInput.context.currentTokens": "Current tokens used in this request",
     "chatInput.context.maximumTokens": "Maximum context window size for this model",
     "chatInput.context.compactQuestion": "Compact the current task?",
+    "chatInput.context.compactAction": "Confirm",
     "chatInput.context.keepTask": "No, keep the task as is",
     "chatInput.context.confirmCompact": "Yes, compact the task",
     "chatInput.context.truncateQuestion": "Force truncate conversation history?",

@@ -435,10 +435,6 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
             // ToolExecutor.handleCompleteBlock commits it exactly once. Pushing
             // it here would be overwritten by execute()'s own empty result.
             this._lastAccessDenial = formatResponse.toolError(formatResponse.clineIgnoreError(resolvedPath))
-            if (!config.enableParallelToolCalling) {
-                config.taskState.didAlreadyUseTool = true
-            }
-
             return
         }
 
@@ -557,10 +553,6 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
                 // Do NOT pushToolResult here — let ToolExecutor.handleCompleteBlock
                 // do it once from execute()'s return value to avoid double-push overwrite.
                 this._lastDiffError = `${(error as Error)?.message}${describeFailureReminder(parsedBlocks)}`
-
-                if (!config.enableParallelToolCalling) {
-                    config.taskState.didAlreadyUseTool = true
-                }
 
                 // Revert changes and reset diff view
                 Logger.warn(

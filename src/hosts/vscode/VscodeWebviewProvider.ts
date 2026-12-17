@@ -9,6 +9,7 @@ import type { ClineExtensionContext } from "@/shared/cline"
 import type { ExtensionMessage } from "@/shared/ExtensionMessage"
 import { Logger } from "@/shared/services/Logger"
 import { WebviewMessage } from "@/shared/WebviewMessage"
+import { VideoChannel } from "./ui-preview/VideoChannel"
 import { createVscodeWebviewLiveness } from "./webview/VscodeWebviewLiveness"
 import type { WebviewLivenessMonitor } from "./webview/WebviewLivenessMonitor"
 
@@ -245,10 +246,12 @@ export class VscodeWebviewProvider extends WebviewProvider implements vscode.Web
         generation: number,
         disposables: vscode.Disposable[],
     ) {
+        const videos = new VideoChannel(this.controllerReady, (reply) => webview.postMessage(reply))
+        disposables.push(videos)
         webview.onDidReceiveMessage(
             (message) => {
                 if (!this.isActiveView(webviewView, generation)) return
-                this.handleWebviewMessage(message)
+                if (!videos.handle(message)) this.handleWebviewMessage(message)
             },
             null,
             disposables,

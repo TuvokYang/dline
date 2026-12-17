@@ -1,26 +1,44 @@
 import { isMcpRequest } from "@shared/chat/mcpResponseRows"
 import type { UiMessage } from "@shared/ExtensionMessage"
-import type { LoadCapabilityPayload } from "@shared/load-capabilities"
-import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import type { LoadCapabilityKind, LoadCapabilityPayload } from "@shared/load-capabilities"
 import type { ChatState } from "../chat-view/types/chatTypes"
 import { readLoadCapability } from "../chat-view/utils/foldContext"
-import { readTool, resolveMessageRowExpanded, toggleMessageRowExpansion } from "../chat-view/utils/messageUtils"
+import {
+    isMcpRunning,
+    mcpCallState,
+    readTool,
+    resolveMessageRowExpanded,
+    toggleMessageRowExpansion,
+} from "../chat-view/utils/messageUtils"
 import LoadCapabilityRow from "../LoadCapabilityRow"
 import McpCallRow from "../McpCallRow"
 
-type ConversationTool = { message: UiMessage; payload?: LoadCapabilityPayload }
+type ConversationTool = {
+    message: UiMessage
+    kind: LoadCapabilityKind
+    payload?: LoadCapabilityPayload
+}
 
 /** Only the loaded conversation owns these rows; they are not cancellable task activities. */
-export function conversationTools(messages: readonly UiMessage[]): ConversationTool[] {
+export function conversationTools(
+    messages: readonly UiMessage[],
+    status: "active" | "completed" | "all" = "all",
+): ConversationTool[] {
     const rows: ConversationTool[] = []
     for (const message of messages) {
         if (isMcpRequest(message)) {
-            rows.push({ message })
+            if (status === "active" && !isMcpRunning(messages, message.ts)) continue
+            if (status !== "all") {
+                const state = mcpCallState(messages, message).status
+                if (status === "active" ? state !== "running" : state !== "completed" && state !== "failed") continue
+            }
+            rows.push({ message, kind: "mcp" })
             continue
         }
         const tool = readTool(message)
         const payload = tool && readLoadCapability(tool)
-        if (payload) rows.push({ message, payload })
+        if (!payload || (status !== "all" && (payload.status === "loading") !== (status === "active"))) continue
+        rows.push({ message, kind: payload.kind, payload })
     }
     return rows
 }
@@ -31,14 +49,12 @@ export function ConversationTools({
     chatState,
 }: {
     messages: readonly UiMessage[]
-    tools: ConversationTool[]
+    tools: readonly ConversationTool[]
     chatState: Pick<ChatState, "expandedRows" | "setExpandedRows">
 }) {
-    const { t } = useUiTranslation()
     const { expandedRows, setExpandedRows } = chatState
     return (
-        <section className="space-y-2" data-testid="conversation-tools">
-            <h3 className="text-xs font-medium text-description">{t("chatRows.activity.conversation")}</h3>
+        <div className="space-y-2" data-testid="conversation-tools">
             {tools.map(({ message, payload }) => {
                 const ts = message.ts
                 const props = {
@@ -46,11 +62,11 @@ export function ConversationTools({
                     onToggleExpand: () => setExpandedRows((rows) => toggleMessageRowExpansion(message, rows, messages)),
                 }
                 return payload ? (
-                    <LoadCapabilityRow key={ts} payload={payload} {...props} />
+                    <LoadCapabilityRow activity key={ts} payload={payload} {...props} />
                 ) : (
-                    <McpCallRow key={ts} message={message} messages={messages} {...props} />
+                    <McpCallRow activity key={ts} message={message} messages={messages} {...props} />
                 )
             })}
-        </section>
+        </div>
     )
 }

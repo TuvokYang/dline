@@ -1,12 +1,13 @@
 import { StringRequest } from "@shared/proto/dline/common"
 import { ChevronRightIcon, FilePlus, FileText, FileX } from "lucide-react"
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import CodeAccordian from "@/components/common/CodeAccordian"
 import { TargetTooltip } from "@/components/common/TargetLink"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { FileServiceClient } from "@/services/grpc-client"
 import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
+import { fileToolIcon } from "./ToolPresentation"
 
 interface Patch {
     action: string
@@ -41,7 +42,7 @@ interface DiffEditRowProps {
 
 export const DiffEditRow = memo<DiffEditRowProps>(({ patch, path, isLoading, startLineNumbers, blockErrors, fileAction }) => {
     const { parsedFiles, isStreaming } = useMemo(() => {
-        const parsed = parsePatch(patch, path, fileAction)
+        const parsed = parsePatch(patch, path, fileAction, isLoading)
         return { parsedFiles: parsed.parsedFiles, isStreaming: isLoading || parsed.isStreaming }
     }, [patch, path, isLoading, fileAction])
 
@@ -149,10 +150,8 @@ const FileBlock = memo<{
             })
         }, [file.lines, startLineNumber])
 
-        const openFileTitle = t("chatRows.edit.openFile")
-
         return (
-            <div className={cn("overflow-hidden rounded-lg", isExpanded && "bg-code")}>
+            <div className={cn("overflow-hidden rounded-lg", isExpanded && "bg-foreground/5")}>
                 <div
                     className={cn(
                         "flex min-h-7 items-center gap-1.5 px-1.5 text-sm",
@@ -165,9 +164,9 @@ const FileBlock = memo<{
                         onClick={toggleExpanded}
                         type="button">
                         <ChevronRightIcon className={cn("size-3.5", isExpanded && "rotate-90")} />
-                        <ActionIcon className={cn("size-4", actionStyle.iconClass)} />
+                        <ActionIcon className={cn(fileToolIcon, actionStyle.iconClass)} />
                     </button>
-                    <TargetTooltip target={pathWithLine} title={openFileTitle}>
+                    <TargetTooltip target={pathWithLine}>
                         <button
                             className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-sm text-foreground hover:text-link hover:underline"
                             onClick={handleOpenFile}
@@ -191,10 +190,7 @@ const FileBlock = memo<{
                     (hasError ? (
                         <CodeAccordian code={file.lines.join("\n")} isExpanded={isExpanded} onToggleExpand={toggleExpanded} />
                     ) : (
-                        <div
-                            className="border-t border-code-block-background max-h-80 overflow-y-auto overflow-x-auto"
-                            onScroll={handleScroll}
-                            ref={scrollContainerRef}>
+                        <div className="max-h-80 overflow-auto" onScroll={handleScroll} ref={scrollContainerRef}>
                             <div className="font-mono text-xs w-max min-w-full">
                                 {file.lines.map((line, index) => (
                                     <DiffLine
@@ -244,79 +240,106 @@ const DiffStats = memo<{ additions: number; deletions: number }>(({ additions, d
     </span>
 ))
 
-const DiffLine = memo<{ line: string; lineNumber?: number; showLineNumberColumn?: boolean }>(
-    ({ line, lineNumber, showLineNumberColumn = true }) => {
-        const isAddition = line.startsWith("+")
-        const isDeletion = line.startsWith("-")
-        const markerWidth = line[1] === " " ? 2 : 1
-        const code = isAddition || isDeletion ? line.slice(markerWidth) : line
-        const prefix = isAddition ? "+" : isDeletion ? "-" : " "
-        return (
-            <div
-                className={cn(
-                    "flex text-xs font-mono",
-                    isAddition && "bg-green-500/10",
-                    isDeletion && "bg-red-500/10",
-                    isAddition && "border-l-4 border-l-green-500",
-                    isDeletion && "border-l-4 border-l-red-500",
-                    !isAddition && !isDeletion && "border-l-4 border-l-transparent",
-                )}>
-                {showLineNumberColumn && (
-                    <span
-                        className={cn(
-                            "min-w-10 shrink-0 px-1.5 py-0.5 text-right select-none border-r border-code-block-background/50",
-                            isAddition && "text-green-400/60",
-                            isDeletion && "text-red-400/60",
-                            !isAddition && !isDeletion && "text-description/50",
-                        )}>
-                        {lineNumber ?? ""}
-                    </span>
-                )}
-                <span
-                    className={cn(
-                        "w-4 min-w-4 text-center py-0.5 select-none",
-                        isAddition && "text-green-400",
-                        isDeletion && "text-red-400",
-                        !isAddition && !isDeletion && "text-description/50",
-                    )}>
-                    {prefix}
-                </span>
-                <span
-                    className={cn(
-                        "flex-1 pr-2 py-0.5 whitespace-nowrap",
-                        isAddition && "text-green-400",
-                        isDeletion && "text-red-400",
-                        !isAddition && !isDeletion && "text-editor-foreground",
-                    )}>
-                    {code}
-                </span>
-            </div>
-        )
-    },
-)
+interface DiffLineProps {
+    line: string
+    lineNumber?: number
+    showLineNumberColumn?: boolean
+    renderCode?: (code: string, deletion: boolean) => ReactNode
+}
 
-// ---- parsing functions (unchanged) ----
+export const DiffLine = memo<DiffLineProps>(({ line, lineNumber, showLineNumberColumn = true, renderCode }) => {
+    const addition = line.startsWith("+")
+    const deletion = line.startsWith("-")
+    const changed = addition || deletion
+    const code = changed ? line.slice(line[1] === " " ? 2 : 1) : line
+    const tone = addition ? "text-success" : deletion ? "text-error" : "text-editor-foreground"
+    return (
+        <div
+            className={cn(
+                "flex border-l-4 text-xs font-mono",
+                addition && "border-l-green-500 bg-green-500/10",
+                deletion && "border-l-red-500 bg-red-500/10",
+                !changed && "border-l-transparent",
+            )}>
+            {showLineNumberColumn && (
+                <span className={cn("min-w-10 shrink-0 px-1.5 py-0.5 text-right select-none opacity-70", tone)}>
+                    {lineNumber ?? ""}
+                </span>
+            )}
+            <span className={cn("w-4 min-w-4 text-center py-0.5 select-none", tone)}>{changed ? line[0] : " "}</span>
+            <span className={cn("flex-1 pr-2 py-0.5 whitespace-pre", tone)}>
+                {renderCode && changed ? renderCode(code, deletion) : code}
+            </span>
+        </div>
+    )
+})
+
+/** Raw streaming and historical edits can still carry the SEARCH/REPLACE protocol. */
+function searchBlocks(content: string, partial: boolean): string[][] | undefined {
+    if (!/^\s*[-<]/.test(content)) return undefined
+    const blocks: string[][] = []
+    const lines = content.split(/\r?\n/)
+    let markers: { separator: string; skip: string; end: string } | undefined
+    let replacing = false
+    for (const [index, line] of lines.entries()) {
+        const tail = partial && index === lines.length - 1
+        const text = line.trim()
+        if (!markers) {
+            if (!text) continue
+            const start = /^(-{7,}|<{7,}) SEARCH>?$/.exec(text)
+            if (!start) {
+                const prefix = tail && /^(?:-+|<+)(?: ([A-Z]*))?$/.exec(text)
+                if (prefix && "SEARCH".startsWith(prefix[1] ?? "")) return blocks.length ? blocks : [[]]
+                return undefined
+            }
+            const width = start[1].length
+            const closing = start[1][0] === "<" ? ">" : "+"
+            markers = { separator: "=".repeat(width), skip: `${".".repeat(width)} SKIP`, end: `${closing.repeat(width)} REPLACE` }
+            replacing = false
+            blocks.push([])
+            continue
+        }
+        if (!replacing && text === markers.separator) {
+            replacing = true
+        } else if (replacing && (text === markers.end || text === `${markers.end}>`)) {
+            markers = undefined
+        } else if (!replacing && text === markers.skip) {
+        } else {
+            // A delimiter split across chunks must not briefly appear as an extra changed line.
+            if (tail) {
+                const pending = replacing
+                    ? markers.end.startsWith(text)
+                    : markers.separator.startsWith(text) || markers.skip.startsWith(text)
+                if (pending) break
+            }
+            blocks[blocks.length - 1].push(`${replacing ? "+" : "-"} ${line}`)
+        }
+    }
+    return blocks
+}
+
 interface ParseResult {
     parsedFiles: Patch[]
     isStreaming: boolean
 }
 
-function parsePatch(patch: string | string[], path: string, action?: string): ParseResult {
-    // Backend now sends pre-formatted "+"/"-" prefixed lines directly.
-    // SEARCH/REPLACE parsing is handled entirely by the backend.
+function parsePatch(patch: string | string[], path: string, action?: string, partial = false): ParseResult {
     const fileAction = action || "Update"
-
-    // Array input: each element is a separate block
+    const block = (lines: string[]): Patch => ({
+        action: fileAction,
+        path,
+        lines,
+        additions: lines.filter((line) => line.startsWith("+")).length,
+        deletions: lines.filter((line) => line.startsWith("-")).length,
+    })
+    const raw = (value: string, tail: boolean) => (fileAction === "Update" ? searchBlocks(value, partial && tail) : undefined)
     if (Array.isArray(patch)) {
-        const files: Patch[] = patch.map((blockContent) => {
-            const lines = blockContent.split("\n")
-            const additions = lines.filter((l) => l.startsWith("+")).length
-            const deletions = lines.filter((l) => l.startsWith("-")).length
-            return { action: fileAction, path, lines, additions, deletions }
-        })
+        const files = patch.flatMap((value, index) => raw(value, index === patch.length - 1) ?? [value.split(/\r?\n/)]).map(block)
         return { parsedFiles: files, isStreaming: false }
     }
 
+    const edits = raw(patch, true)
+    if (edits) return { parsedFiles: edits.map(block), isStreaming: false }
     const patchStr = patch
     if (patchStr.includes(MARKERS.NEW_BEGIN)) {
         const endIndex = patchStr.indexOf(MARKERS.NEW_END)
@@ -329,25 +352,9 @@ function parsePatch(patch: string | string[], path: string, action?: string): Pa
         if (parsed.length > 0) return { parsedFiles: parsed, isStreaming: !isComplete }
     }
     if (path && patchStr) {
-        // Multi-block content: blocks separated by "\n\n" (empty line)
-        const blockContents = patchStr.split(/\n\n+/)
-        const files: Patch[] = []
-        for (const blockContent of blockContents) {
-            if (!blockContent.trim()) continue
-            const lines = blockContent.split("\n")
-            const additions = lines.filter((l) => l.startsWith("+")).length
-            const deletions = lines.filter((l) => l.startsWith("-")).length
-            files.push({ action: fileAction, path, lines, additions, deletions })
-        }
-        if (files.length > 0) {
-            return { parsedFiles: files, isStreaming: false }
-        }
-        // Fallback: single Patch for backward compatibility
-        const lines = patchStr.split("\n")
-        const additions = lines.filter((l) => l.startsWith("+")).length
-        const deletions = lines.filter((l) => l.startsWith("-")).length
+        const blocks = patchStr.split(/\n\n+/).filter((value) => value.trim())
         return {
-            parsedFiles: [{ action: fileAction, path, lines, additions, deletions }],
+            parsedFiles: (blocks.length ? blocks : [patchStr]).map((value) => block(value.split(/\r?\n/))),
             isStreaming: false,
         }
     }

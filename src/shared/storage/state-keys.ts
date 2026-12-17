@@ -108,7 +108,6 @@ const GLOBAL_STATE_FIELDS = {
     workspaceRoots: { default: undefined as WorkspaceRoot[] | undefined },
     primaryRootIndex: { default: 0 as number },
     multiRootEnabled: { default: true as boolean },
-    nativeToolCallEnabled: { default: true as boolean },
     remoteRulesToggles: { default: {} as ClineRulesToggles },
     remoteWorkflowToggles: { default: {} as ClineRulesToggles },
     remoteSkillsToggles: { default: {} as ClineRulesToggles },
@@ -136,7 +135,6 @@ const API_HANDLER_SETTINGS_FIELDS = {
     requestTimeoutMs: { default: undefined as number | undefined },
     streamIdleTimeoutSeconds: { default: 120 as number },
     autoRetryUsageLimit: { default: true as boolean },
-    enableParallelToolCalling: { default: true as boolean },
 } satisfies FieldDefinitions
 
 const USER_SETTINGS_FIELDS = {

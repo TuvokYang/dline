@@ -95,6 +95,8 @@ export const en = {
     "capabilities.new.createFile": "Create file",
     "capabilities.new.file": "New file",
     "capabilities.diagnostics": "Diagnostics",
+    "capabilities.subagent.source.readOnly": "Read-only",
+    "capabilities.subagent.source.write": "Write",
     "capabilities.subagent.source.global": "Global",
     "capabilities.subagent.source.workspace": "Workspace",
     "capabilities.subagent.source.remote": "Remote",

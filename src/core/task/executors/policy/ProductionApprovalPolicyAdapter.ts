@@ -45,6 +45,7 @@ export class ProductionApprovalPolicyAdapter implements ApprovalPolicyPort {
         const context: PermissionScopeContext = {
             ...(awayCommand === "workspace" || awayCommand === "external" ? { awayCommand } : {}),
             isExternalPath: booleanFact(input.riskFacts, "isExternalPath"),
+            readsPreviewFile: booleanFact(input.riskFacts, "readsPreviewFile"),
             isSafeCommand: booleanFact(input.riskFacts, "isSafeCommand"),
             isToolAutoApproveEnabled: booleanFact(input.riskFacts, "isToolAutoApproveEnabled"),
             filesystemAction: isFilesystemApprovalAction(filesystemAction) ? filesystemAction : undefined,

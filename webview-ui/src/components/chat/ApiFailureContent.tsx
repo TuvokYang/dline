@@ -9,6 +9,7 @@ interface ApiFailureContentProps {
     readonly error?: string
     readonly testId?: string
     readonly title?: string
+    readonly framed?: boolean
 }
 
 /**
@@ -20,9 +21,9 @@ interface ApiFailureContentProps {
  * reads the same wherever it surfaces. Retry and Start New Task belong to the
  * task footer; this content only links out.
  */
-export const ApiFailureContent = memo(({ error, testId, title }: ApiFailureContentProps) => {
+export const ApiFailureContent = memo(({ error, framed, testId, title }: ApiFailureContentProps) => {
     const clineError = error ? ClineError.parse(error) : undefined
-    const box = <ApiErrorBox error={error} testId={testId} title={title} />
+    const box = <ApiErrorBox error={error} framed={framed} testId={testId} title={title} />
     const providerId = clineError?.providerId || clineError?._error?.providerId
 
     if (clineError?.isErrorType(ClineErrorType.Balance)) {

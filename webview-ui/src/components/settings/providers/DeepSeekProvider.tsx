@@ -58,6 +58,7 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate,
     } = useProviderModelOptions({
         providerId: "deepseek",
         profileId: profile.id,
+        listingEnabled: showModelOptions,
         baseUrl: profile.baseUrl,
         apiKey: profile.apiKey,
         selectedModelId: resolveProfileModelId(profile),
@@ -159,8 +160,8 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate,
                     />
 
                     {supportsThinking ? (
-                        <>
-                            <div style={{ marginTop: 8 }}>
+                        <div className="flex min-w-0 flex-col gap-1">
+                            <div className="flex">
                                 <VSCodeCheckbox
                                     checked={enableThinking}
                                     disabled={thinking?.canDisable === false}
@@ -197,10 +198,11 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate,
                                     reasoningEffort={profileEffort}
                                 />
                             )}
-                        </>
+                        </div>
                     ) : null}
 
                     <ModelConfiguration
+                        apiFormat={selectedApiFormat}
                         capabilities={pc.capabilities}
                         capabilityControls={
                             <>
@@ -214,7 +216,7 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate,
                         }
                         defaults={modelDefaults}
                         fields={{
-                            capabilities: ["contextWindow", "maxTokens"],
+                            capabilities: ["contextWindow", "maxTokens", "supportsTools"],
                             pricing: ["inputPrice", "outputPrice", "cacheWritesPrice", "cacheReadsPrice"],
                         }}
                         fixedPricingShape="timeOfDay"
@@ -226,7 +228,13 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate,
                         pricing={pc.pricing}
                     />
 
-                    <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} peakOffPeakLabels={true} selectedModelId={modelId} />
+                    <ModelInfoView
+                        apiFormat={selectedApiFormat}
+                        isPopup={isPopup}
+                        modelInfo={modelInfo}
+                        peakOffPeakLabels={true}
+                        selectedModelId={modelId}
+                    />
                 </>
             )}
         </ProviderForm>

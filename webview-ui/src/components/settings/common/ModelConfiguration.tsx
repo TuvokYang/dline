@@ -1,5 +1,6 @@
 import type { ModelInfo } from "@shared/proto/dline/models"
-import { type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
+import { type ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
+import { nativeToolSupport } from "@shared/providers/api-format"
 import type { PricingShapeKind } from "@shared/providers/pricing-shape"
 import { declaredServerTools, isServerToolEnabled, withServerToolSwitch } from "@shared/providers/server-tool-switches"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
@@ -35,6 +36,7 @@ const fieldControlClass = "min-h-7 w-full"
  * Props for the ModelConfiguration component
  */
 interface ModelConfigurationProps {
+    apiFormat?: ApiFormat
     // Provider capability overrides edited by this component.
     capabilities?: ModelCapabilities
 
@@ -101,6 +103,7 @@ interface ModelConfigurationProps {
  * Capability and pricing edits use provider overrides; undeclared Search choices are model-scoped.
  */
 export const ModelConfiguration = ({
+    apiFormat,
     capabilities: capabilityOverrides,
     pricing: pricingOverrides,
     onCapabilitiesUpdate,
@@ -134,6 +137,10 @@ export const ModelConfiguration = ({
     const capabilities: ModelCapabilities = capabilityOverrides ?? ({} as ModelCapabilities)
     const temperature = capabilities.temperature
     const defaultBrowser = supportsBrowserUse({ capabilities: defaults?.capabilities })
+    const nativeTools = nativeToolSupport(
+        capabilities.supportsTools ?? defaults?.capabilities?.supportsTools,
+        apiFormat ?? defaults?.apiFormats?.[0],
+    )
 
     useEffect(() => {
         setPendingChecks((pending) => {
@@ -156,7 +163,7 @@ export const ModelConfiguration = ({
                         case "supportsPromptCache":
                             return capabilities.supportsPromptCache ?? defaults?.capabilities?.supportsPromptCache ?? true
                         case "supportsTools":
-                            return capabilities.supportsTools ?? defaults?.capabilities?.supportsTools ?? false
+                            return nativeTools ?? false
                         case "hostedWebSearchEnabled":
                         case "hostedWebFetchEnabled":
                             return (
@@ -181,11 +188,10 @@ export const ModelConfiguration = ({
     }, [
         capabilities.supportsImages,
         capabilities.supportsPromptCache,
-        capabilities.supportsTools,
+        nativeTools,
         capabilities.supportsBrowserAction,
         disabledServerTools,
         defaults?.capabilities?.tools,
-        defaults?.capabilities?.supportsTools,
         defaults?.capabilities?.supportsPromptCache,
         defaults?.capabilities?.supportsImages,
         defaultBrowser,
@@ -250,8 +256,7 @@ export const ModelConfiguration = ({
         draftChecks.supportsImages ?? capabilities.supportsImages ?? defaults?.capabilities?.supportsImages ?? false
     const supportsPromptCache =
         draftChecks.supportsPromptCache ?? capabilities.supportsPromptCache ?? defaults?.capabilities?.supportsPromptCache ?? true
-    const supportsTools =
-        draftChecks.supportsTools ?? capabilities.supportsTools ?? defaults?.capabilities?.supportsTools ?? false
+    const supportsTools = draftChecks.supportsTools ?? nativeTools ?? false
     const modelServerTools = declaredServerTools(defaults?.capabilities)
     const modelDeclaresHostedWebSearch = modelServerTools.includes(ServerTool.WEB_SEARCH)
     const hostedWebSearchEnabled =

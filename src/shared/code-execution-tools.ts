@@ -30,8 +30,15 @@ export type HostedCodeExecutionOperation =
     | { type: "text_editor"; command: string; path?: string }
     | { type: "unknown"; providerType?: string }
 
+export interface OutputChunk {
+    stream: "stdout" | "stderr"
+    text: string
+}
+
 /** Captured stream from one sandbox invocation. */
 export interface CodeExecutionOutputPresentation {
+    /** Only populated when the provider reports the order of the two streams. */
+    chunks?: OutputChunk[]
     stdout?: string
     stderr?: string
     returnCode?: number
@@ -121,6 +128,29 @@ export function describeCodeExecutionOperation(operation: HostedCodeExecutionOpe
     }
 }
 
+/** Prefer the reported event order. Summary-only payloads cannot reconstruct interleaving. */
+export function outputChunks(output?: CodeExecutionOutputPresentation): OutputChunk[] {
+    if (output?.chunks?.length) return output.chunks
+    const chunks: OutputChunk[] = []
+    if (output?.stdout) chunks.push({ stream: "stdout", text: output.stdout })
+    if (output?.stderr) chunks.push({ stream: "stderr", text: output.stderr })
+    return chunks
+}
+
+function readChunks(value: unknown): OutputChunk[] {
+    if (!Array.isArray(value)) return []
+    const chunks: OutputChunk[] = []
+    for (const entry of value) {
+        const row = asRecord(entry)
+        const stream = row?.stream
+        if ((stream !== "stdout" && stream !== "stderr") || typeof row?.text !== "string") return []
+        const last = chunks.at(-1)
+        if (last?.stream === stream) last.text += row.text
+        else chunks.push({ stream, text: row.text })
+    }
+    return chunks
+}
+
 /** Normalize a provider-native sandbox result before it crosses the UI message boundary. */
 export function normalizeCodeExecutionOutput(result: unknown): CodeExecutionOutputPresentation | undefined {
     const record = asRecord(result)
@@ -132,11 +162,13 @@ export function normalizeCodeExecutionOutput(result: unknown): CodeExecutionOutp
     const returnCode = finiteInteger(content.return_code) ?? finiteInteger(content.returnCode)
     const files = fileNames(content.content ?? content.files)
 
-    if (stdout === undefined && stderr === undefined && returnCode === undefined && files.length === 0) {
+    const chunks = readChunks(content.chunks)
+    if (!chunks.length && stdout === undefined && stderr === undefined && returnCode === undefined && !files.length) {
         return undefined
     }
 
     return {
+        ...(chunks.length ? { chunks } : {}),
         ...(stdout === undefined ? {} : { stdout }),
         ...(stderr === undefined ? {} : { stderr }),
         ...(returnCode === undefined ? {} : { returnCode }),

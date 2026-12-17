@@ -3,7 +3,7 @@ import { type ImageGenerationProfile, ImageGenerationSource } from "@shared/prot
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import { AntigravityExecutionMode } from "@shared/proto/dline/provider/antigravity"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
-import { PROFILE_PROVIDER_KEYS, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { PROFILE_PROVIDER_KEYS, resolveProfileCatalogKey, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
 import { clampThinkingBudget, resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import type { Mode } from "@shared/storage/types"
@@ -95,7 +95,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     const providerLabel = hasProvider ? profile.provider : t("settings.ui.selectProvider")
     const modelLabel = profile.modelId || (hasProvider ? t("settings.ui.selectModel") : "")
     const profileName = profileDisplayName(profile, t)
-    const currentCatalog = useProviderModels(profile.provider ? resolvePrimaryCatalogKey(profile.provider) : "")
+    const currentCatalog = useProviderModels(resolveProfileCatalogKey(profile))
     const selectedModelInfo = resolveProfileModelInfo(profile, currentCatalog)
 
     const isAntigravityDelegatedSubagent =
@@ -175,6 +175,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                 ) : null}
                 {dragHandle}
                 <button
+                    aria-expanded={isExpanded}
                     aria-label={
                         isExpanded
                             ? t("settings.ui.collapseProfile", { name: profileName })

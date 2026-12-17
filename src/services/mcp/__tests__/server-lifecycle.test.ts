@@ -9,6 +9,9 @@ import { createWorkspaceMcpScopeHash } from "../WorkspaceMcpRegistry"
 
 const fixture = vi.hoisted(() => ({
     enabled: true,
+    language: "zh-CN",
+    showMessage: vi.fn<(request: { message: string }) => void>(),
+    register: vi.fn<(callback: (event: { params: Record<string, unknown> }) => void) => void>(),
     defaults: {} as Record<string, boolean>,
     start: vi.fn<(name: string) => void>(),
     connect: vi.fn<(name: string) => Promise<void>>(),
@@ -21,11 +24,13 @@ const fixture = vi.hoisted(() => ({
     onShown: vi.fn<(listener: () => void) => () => void>(),
 }))
 
+vi.mock("@/hosts/host-provider", () => ({ HostProvider: { window: { showMessage: fixture.showMessage } } }))
 vi.mock("@core/controller/mcp/subscribeToMcpServers", () => ({ sendMcpServersUpdate: fixture.publish }))
 vi.mock("@core/storage/StateManager", () => ({
     StateManager: {
         get: () => ({
             getCanonicalSettingsKey: () => fixture.enabled,
+            getUiLanguagePreference: () => fixture.language,
             getWorkspaceStateKey: () => fixture.defaults,
             getRemoteConfigSettings: () => ({}),
         }),
@@ -88,7 +93,9 @@ vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({
         async request() {
             return { tools: [{ name: "echo" }], prompts: [], resources: [], resourceTemplates: [] }
         }
-        setNotificationHandler() {}
+        setNotificationHandler(_schema: unknown, callback: (event: { params: Record<string, unknown> }) => void) {
+            fixture.register(callback)
+        }
         async close() {}
     },
 }))
@@ -128,6 +135,7 @@ beforeEach(async () => {
     directory = await mkdtemp(path.join(tmpdir(), "dline-mcp-rows-"))
     updates = []
     fixture.enabled = true
+    fixture.language = "zh-CN"
     fixture.defaults = {}
     fixture.shown = true
     fixture.onShown.mockReturnValue(() => {})
@@ -142,6 +150,49 @@ afterEach(async () => {
 })
 
 describe("MCP management catalog and automatic startup", () => {
+    it("reports events without protocol names or payloads in host, queued and live notifications", async () => {
+        await open({ demo: entry("demo") })
+        await vi.waitFor(() => expect(updates).toContainEqual(["demo:connected"]))
+        const notify = hub.connections[0].client.fallbackNotificationHandler!
+        const params = { secret: "private-value", nested: { token: "private-token" } }
+        await notify({ method: "notifications/tools/list_changed" })
+        await notify({ method: "notifications/tools/list_changed", params: {} })
+        await notify({ method: "notifications/tools/list_changed", params })
+        const initial = fixture.showMessage.mock.calls.map(([request]) => request.message)
+        expect(initial).toHaveLength(3)
+        expect(new Set(initial).size).toBe(1)
+        expect(initial[0]).toMatch(/demo.*工具列表/)
+
+        fixture.language = "en"
+        for (const method of ["resources/list_changed", "prompts/list_changed", "tasks/status", "private-call"]) {
+            await notify({ method: `notifications/${method}`, params })
+        }
+        const notices = fixture.showMessage.mock.calls.map(([request]) => request.message)
+        expect(notices[3]).toMatch(/resource list/i)
+        expect(notices[4]).toMatch(/prompt list/i)
+        expect(notices[5]).toMatch(/task.*status/i)
+        expect(notices[6]).toMatch(/demo.*notification/i)
+
+        const [log] = fixture.register.mock.calls[0]
+        const event = { params: { level: "warning", logger: "private-logger", data: JSON.stringify(params) } }
+        log(event)
+        const queued = hub.getPendingNotifications()
+        expect(queued).toMatchObject([{ serverName: "demo", level: "warning", message: expect.stringMatching(/warning/i) }])
+        const live: Record<string, string> = {}
+        hub.addNotificationCallback((_server, level, message) => {
+            live[level] = message
+        })
+        const levels = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
+        for (const level of levels) log({ params: { ...event.params, level } })
+        expect(Object.keys(live)).toEqual(levels)
+        expect(live.warning).toBe(queued[0].message)
+        for (const level of levels.slice(4)) expect(live[level]).toMatch(/error/i)
+        expect(hub.getPendingNotifications()).toEqual([])
+        for (const text of [...notices, ...Object.values(live)]) {
+            expect(text).not.toMatch(/private-|notifications\/|list_changed|[{}]/)
+        }
+    })
+
     it("publishes the entire list before handshake, starts siblings, and ignores a disabled server's late success", async () => {
         fixture.connect.mockImplementation(async (name) => {
             if (name === "slow") await slow.promise

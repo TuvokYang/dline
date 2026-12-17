@@ -423,8 +423,6 @@ export const ExtensionStateContextProvider: React.FC<{
         isMultiRootWorkspace: false,
         multiRootSetting: { user: false, featureFlag: false },
         hooksEnabled: false,
-        nativeToolCallSetting: false,
-        enableParallelToolCalling: false,
         // Resolved from the shared policy rather than a literal, so the slider
         // before hydration shows the same ceiling the runtime would apply.
         maxParallelToolCalls: DEFAULT_MAX_PARALLEL_TOOL_CALLS,

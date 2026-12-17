@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
-import { createInitialTaskState, type TaskEvent, type TaskState, transition } from "../kernel"
+import { createInitialTaskState, hydrate, type TaskEvent, type TaskState, transition } from "../kernel"
+import { selectRetainedQueueEntryIds } from "../kernel/machines/intake"
 import type { EventSubmissionResult, RuntimeFacade } from "../runtime"
 import type { TaskPayloadStore } from "../stores"
 import { CanonicalInputQueueApplication, QUEUE_COMMAND_PERFORMED } from "./CanonicalInputQueueApplication"
@@ -435,6 +436,55 @@ describe("CanonicalInputQueueApplication", () => {
         await h.application.mutate({ kind: "enqueue", draft: { text: "/cmd:reportbug froze", images: [], files: [] } })
         await vi.waitFor(() => expect(h.deliverTurnEnd).toHaveBeenCalledOnce())
         await vi.waitFor(() => expect(h.application.awaitsTurnEnd("interaction-1")).toBe(false))
+    })
+
+    it("keeps a pause across edits and reopening, without blocking the next queued entry", async () => {
+        const h = harness()
+        h.durable.resolve()
+        const enqueue = (text: string) => h.application.mutate({ kind: "enqueue", draft: { text, files: [], images: [] } })
+        await enqueue("held")
+        await enqueue("next")
+        const entryId = "entry-1"
+        await h.application.mutate({ kind: "set_paused", entryId, paused: true })
+        await h.application.mutate({ kind: "begin_edit", entryId })
+        await h.application.mutate({ kind: "commit_edit", entryId, draft: { text: "revised", files: [], images: [] } })
+        await expect(h.application.project()).resolves.toMatchObject([
+            { id: entryId, text: "revised", paused: true, editing: false },
+            { id: "entry-2", text: "next" },
+        ])
+        const snapshot = h.runtime.getState()
+        const restored = hydrate({ taskId: snapshot.taskId, snapshot, journalTail: { seq: 0 }, openReason: "resume" })
+        expect(restored.state.intake.queued[0].queue?.paused).toBe(true)
+        expect(selectRetainedQueueEntryIds(restored.state.intake, "turn_end")).toEqual(["entry-2"])
+        h.application.onTurnEndAwaiting({ turnId: "turn-1", interactionId: "interaction-1", kind: "completion" })
+        await vi.waitFor(() => expect(h.deliverTurnEnd).toHaveBeenCalledOnce())
+        expect(h.deliverTurnEnd.mock.calls[0][0].presentationDraft.text).toBe("next")
+    })
+
+    it("resumes steering in place without clearing an edit or changing a reserved delivery", async () => {
+        const h = harness()
+        h.durable.resolve()
+        for (const text of ["first", "second"]) {
+            await h.application.mutate({ kind: "enqueue", mode: "steering", draft: { text, images: [], files: [] } })
+        }
+        const entryId = "entry-1"
+        const batch = () => selectRetainedQueueEntryIds(h.runtime.getState().intake, "tool_round")
+        const pause = (paused: boolean) => h.application.mutate({ kind: "set_paused", entryId, paused })
+        await pause(true)
+        await pause(true)
+        expect(batch()).toEqual(["entry-2"])
+        await h.application.mutate({ kind: "begin_edit", entryId })
+        await pause(false)
+        expect(batch()).toEqual(["entry-2"])
+        await h.application.mutate({ kind: "cancel_edit", entryId })
+        expect(batch()).toEqual([entryId, "entry-2"])
+        const gate = h.gateFor("input_queue.delivery_reserved")
+        h.application.onTurnEndAwaiting({ turnId: "turn-1", interactionId: "interaction-1", kind: "completion" })
+        await vi.waitFor(() => expect(h.runtime.getState().intake.queued[0].state).toBe("reserved"))
+        await expect(pause(true)).resolves.toMatchObject({ accepted: false })
+        gate.resolve()
+        await vi.waitFor(() => expect(h.deliverTurnEnd).toHaveBeenCalledOnce())
+        expect(h.deliverTurnEnd.mock.calls[0][0].presentationDraft.text).toBe("first\n\nsecond")
     })
 
     it("wraps a steering batch with one shared instruction and one ordered message block per entry", async () => {

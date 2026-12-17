@@ -11,7 +11,6 @@ export interface ToolAttemptState {
     lastToolName: string
     lastToolParams: string
     consecutiveIdenticalToolCount: number
-    didAlreadyUseTool: boolean
     didEditFile: boolean
     resetMistakeLimitState(): void
     /**
@@ -98,7 +97,6 @@ export class DefaultToolHandlerState implements ToolHandlerState {
     lastToolName = ""
     lastToolParams = ""
     consecutiveIdenticalToolCount = 0
-    didAlreadyUseTool = false
     didEditFile = false
     userMessageContent: ClineContent[] = []
     assistantMessageContent: unknown[] = []

@@ -46,13 +46,13 @@ export const ExplorationRunRenderer = memo(
         const bodyId = `${run._explorationRunId}-rounds`
 
         return (
-            <div data-testid="exploration-run">
+            <div className="chat-card-viewport" data-testid="exploration-run">
                 {firstRound?.checkpoint && (
                     <div className="px-4">
                         <CheckpointMarker message={firstRound.checkpoint} />
                     </div>
                 )}
-                <div className="px-4 pt-2 ml-1">
+                <div className="max-w-(--chat-card-width) px-4 pt-2">
                     <button
                         aria-controls={bodyId}
                         aria-expanded={isExpanded}
@@ -101,7 +101,7 @@ export const ExplorationRunRenderer = memo(
                                             showSummary={false}
                                         />
                                     ) : (
-                                        <div className="px-4 pt-1 ml-1" key={entry.ts}>
+                                        <div className="max-w-(--chat-card-width) px-4 pt-1" key={entry.ts}>
                                             <ThinkingRow
                                                 isExpanded={resolveMessageRowExpanded(entry, expandedRows)}
                                                 isStreaming={isRunning && entry.partial === true}
@@ -135,7 +135,7 @@ function expansionAnchor(run: ExplorationRun): UiMessage {
     return run._rounds[0]?.checkpoint ?? run.find((message) => message.say === "tool" || message.ask === "tool") ?? run[0]
 }
 
-/** "Dline read 3 files, performed 1 search · 2 thoughts · 3 rounds" */
+/** "Read 3 files, performed 1 search · 2 thoughts · 3 rounds" */
 function summarizeRun(run: ExplorationRun, t: UiTranslator): string {
     const tools = getToolGroupSummaryFromParsedTools(
         buildToolsWithReasoning(run).map((item) => item.parsedTool),

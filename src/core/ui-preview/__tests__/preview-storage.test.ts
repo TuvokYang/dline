@@ -6,6 +6,7 @@ import * as atomic from "@shared/storage/atomic-file"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { PreviewChange, PreviewSummary } from "../PreviewData"
 import { PreviewService } from "../PreviewService"
+import { withPreviewFile } from "../WorkspacePreview"
 
 const PAGE = "index.html"
 const FILE = "src/style.css"
@@ -84,6 +85,32 @@ describe("task UI preview revisions and working copies", () => {
         }
         const reopened = new PreviewService(layout, "task-1")
         await expect(reopened.editorSnapshot(ref(saved))).resolves.toMatchObject({ files, versions: [saved.versionId] })
+    })
+
+    it("revalidates a video path after reopening without capturing its bytes or permitting source edits", async () => {
+        const file = "guide.webm"
+        const source = path.join(root, file)
+        const workspace = { cwd: root, canRead: () => true }
+        const signal = new AbortController().signal
+        await writeFile(source, "first")
+        const { revision } = await withPreviewFile(workspace, file, signal, ({ targetHash }) =>
+            service.linkVideo({ path: file, targetHash }, "video", signal),
+        )
+        const reopened = new PreviewService(layout, "task-1")
+        const link = await reopened.readVideo(ref(revision))
+        const read = (canRead = true, cwd = root) =>
+            withPreviewFile({ cwd, canRead: () => canRead }, link.path, signal, ({ handle }) => handle.readFile("utf8"), link)
+        await writeFile(source, "updated")
+        await expect(read()).resolves.toBe("updated")
+        await expect(read(false)).rejects.toMatchObject({ code: "path_denied" })
+        await expect(read(true, layout.root)).rejects.toMatchObject({ code: "path_denied" })
+        await expect(service.commit(update(revision, "new"), "overwrite")).rejects.toMatchObject({ code: "invalid_input" })
+        await expect(reopened.editorSnapshot(ref(revision))).rejects.toMatchObject({ code: "invalid_input" })
+        await expect(reopened.readVideo({ ...ref(revision), versionId: revision.previewId })).rejects.toMatchObject({
+            code: "version_missing",
+        })
+        await rm(source)
+        await expect(read()).rejects.toMatchObject({ code: "path_missing" })
     })
 
     it("admits one writer with the same base and replays the winner after reopening", async () => {

@@ -227,7 +227,6 @@ export function buildApiHandlerFromProfile(configuration: ApiConfiguration, mode
         onRetryAttempt: configuration.onRetryAttempt,
         requestTimeoutMs: configuration.requestTimeoutMs,
         streamIdleTimeoutSeconds: configuration.streamIdleTimeoutSeconds,
-        enableParallelToolCalling: configuration.enableParallelToolCalling,
         onStreamEstimatedTokens: configuration.onStreamEstimatedTokens,
     })
 }

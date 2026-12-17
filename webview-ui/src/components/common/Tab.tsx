@@ -1,4 +1,5 @@
 import React, { forwardRef, HTMLAttributes, useCallback } from "react"
+import { viewScroll } from "./viewScroll"
 
 type TabProps = HTMLAttributes<HTMLDivElement>
 
@@ -17,6 +18,7 @@ export const TabHeader = ({ className, children, ...props }: TabProps) => (
 export const TabContent = ({ className, children, ...props }: TabProps) => {
     const onWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
         const target = e.target as HTMLElement
+        if (target === e.currentTarget) return viewScroll.onWheel(e)
 
         // Prevent scrolling if the target or any of its ancestors is a listbox or option
         if (target.closest('[role="listbox"], [role="combobox"], [role="option"]')) {
@@ -27,7 +29,7 @@ export const TabContent = ({ className, children, ...props }: TabProps) => {
     }, [])
 
     return (
-        <div className={`flex-1 overflow-auto ${className}`} onWheel={onWheel} {...props}>
+        <div {...viewScroll} className={`flex-1 overflow-auto ${className}`} onWheel={onWheel} {...props}>
             {children}
         </div>
     )

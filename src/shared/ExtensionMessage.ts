@@ -204,15 +204,7 @@ export interface ExtensionState {
     remoteSkillsToggles?: Record<string, boolean>
     /** Task-local capability snapshot used for prompt construction and refresh. */
     taskCapabilityToggles?: TaskCapabilityToggles
-    nativeToolCallSetting?: boolean
-    enableParallelToolCalling?: boolean
-    /**
-     * Configured tool-call concurrency ceiling, already clamped to its range.
-     *
-     * The parallel-tool-calling toggle is applied at execution time rather than
-     * here, so that switching the feature off does not overwrite the ceiling the
-     * user chose and force them to re-enter it.
-     */
+    /** Configured tool-call concurrency ceiling, already clamped to its range. */
     maxParallelToolCalls?: number
     /** Configured subagent concurrency ceiling, already clamped to its range. */
     maxParallelSubagents?: number
@@ -711,7 +703,7 @@ export interface TaskViewState {
 
 export interface UiSayTool {
     filesystemOperation?: import("./filesystem-operation").FilesystemOperationPresentation
-    uiPreview?: import("./ui-preview").UiPreviewCard
+    uiPreview?: import("./ui-preview").UiPreviewMessage
     tool:
         | "editedExistingFile"
         | "newFileCreated"

@@ -4,8 +4,8 @@ import { renderCapabilitiesForContext } from "@core/prompts/capabilities/Capabil
 import { getWorkspaceCapabilityCatalogRegistry } from "@core/prompts/capabilities/WorkspaceCapabilityCatalog"
 import type { SystemPromptComposition } from "@core/prompts/generators/system-prompt-composition"
 import { PromptProfile } from "@core/prompts/profiles/types"
-import type { SystemPromptContext } from "@core/prompts/system-prompt"
 import { getSystemPrompt } from "@core/prompts/system-prompt"
+import { allowsParallelTools, type SystemPromptContext } from "@core/prompts/system-prompt/context"
 import { getTaskContext, saveTaskContext } from "@core/storage/disk"
 import type {
     FrozenPromptBuilderInfo,
@@ -233,12 +233,15 @@ export class SystemPromptCacheService {
                 contractVersion: SYSTEM_PROMPT_CONTRACT_VERSION,
             }
             const cachedBuilder = cached.promptBuilder
+            // Rebuild older one-call instructions together with the turn policy, not just the scheduler.
+            const cachedParallel = cached.runtime?.parallelToolsEnabled ?? cached.freshnessBaseline?.parallelToolsEnabled
             const providerProjectionChanged =
                 cachedBuilder.contractVersion !== currentBuilder.contractVersion ||
                 cachedBuilder.providerId !== currentBuilder.providerId ||
                 cachedBuilder.modelId !== currentBuilder.modelId ||
                 cachedBuilder.profile !== currentBuilder.profile ||
                 cachedBuilder.nativeTools !== Boolean(input.promptContext.enableNativeToolCalls) ||
+                cachedParallel !== allowsParallelTools(input.promptContext) ||
                 cachedBuilder.apiFormat !== currentBuilder.apiFormat
             if (providerProjectionChanged) {
                 return this.refreshLocked({ promptContext: input.promptContext, reason: "capability_change" })
@@ -257,7 +260,7 @@ export class SystemPromptCacheService {
         const capabilityToggles = context.taskCapabilityToggles ?? emptyTaskCapabilityToggles()
         if (!context.webSearchRoutingPlan) throw new Error("System prompt context is missing its Web Search routing plan")
         return {
-            parallelToolsEnabled: context.enableParallelToolCalling === true,
+            parallelToolsEnabled: allowsParallelTools(context),
             webToolsEnabled: context.clineWebToolsEnabled === true,
             webToolsMode: context.webSearchRoutingPlan.mode,
             webSearchRoute: context.webSearchRoutingPlan.route,

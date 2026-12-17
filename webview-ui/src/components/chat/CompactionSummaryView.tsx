@@ -17,8 +17,6 @@ const TASK_PROGRESS_CLOSE = "</task_progress>"
 const SUMMARY_VIEWPORT_CLASSNAMES =
     "max-h-[150px] overflow-y-auto text-description leading-normal break-words pl-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [direction:ltr]"
 
-const EDGE_MASK_CLASSNAMES = "absolute left-0 right-0 h-6 pointer-events-none"
-
 export interface CompactionSummaryParts {
     /** The prose that Markdown renders. */
     body: string
@@ -70,8 +68,7 @@ function CompactionSummaryBody({ content }: { content: string }) {
  * `useThinkingScroll` owns the two behaviours the window needs: following the newest lines while
  * streaming (detaching as soon as the reader scrolls up and re-attaching at the bottom) and
  * preserving the reading position on completion, while static completed summaries start at the
- * top. Edge masks match the `bg-code` card surface and appear only when the viewport can still
- * scroll in that direction.
+ * top. Fade the text itself at scrollable edges so the underlying card surface stays visible.
  *
  * The viewport is a focusable region and never a descendant of a button: a scroll container
  * nested inside a button cannot take wheel input. The disclosure control therefore lives in the
@@ -82,8 +79,11 @@ function SummaryViewport({ children, isStreaming, testId }: { children: ReactNod
     const contentId = useId()
     const { scrollRef, contentRef, onScroll, canScrollUp, canScrollDown } = useThinkingScroll(true, isStreaming)
 
+    const top = canScrollUp ? "transparent, white 1.5rem" : "white"
+    const bottom = canScrollDown ? "white calc(100% - 1.5rem), transparent" : "white"
+
     return (
-        <div className="relative w-full min-w-0 text-left">
+        <div className="w-full min-w-0 text-left">
             <div
                 aria-label={t("chatRows.summary.content")}
                 className={SUMMARY_VIEWPORT_CLASSNAMES}
@@ -92,13 +92,12 @@ function SummaryViewport({ children, isStreaming, testId }: { children: ReactNod
                 onScroll={onScroll}
                 ref={scrollRef}
                 role="region"
+                style={{ maskImage: `linear-gradient(to bottom, ${top}, ${bottom})` }}
                 tabIndex={0}>
                 <div className="ph-no-capture pb-2" ref={contentRef}>
                     {children}
                 </div>
             </div>
-            {canScrollUp && <div className={`${EDGE_MASK_CLASSNAMES} top-0 bg-gradient-to-b from-code to-transparent`} />}
-            {canScrollDown && <div className={`${EDGE_MASK_CLASSNAMES} bottom-0 bg-gradient-to-t from-code to-transparent`} />}
         </div>
     )
 }

@@ -160,10 +160,13 @@ function TrajectoryBar({ turn, turnNumber, attemptNumber, active, onSelect, prev
             <HoverCardContent
                 align="end"
                 arrowClassName="hidden"
-                className="pointer-events-auto w-60 border-foreground/10 bg-code/50 p-0 backdrop-blur-md"
+                className="pointer-events-auto max-h-(--radix-hover-card-content-available-height) w-60 max-w-(--radix-hover-card-content-available-width) overflow-y-auto overscroll-contain border-foreground/10 bg-code/50 p-0 backdrop-blur-md"
+                collisionBoundary={previewContainer}
+                collisionPadding={8}
                 portalContainer={previewContainer}
                 side="left"
-                sideOffset={10}>
+                sideOffset={10}
+                sticky="always">
                 <TrajectoryTurnPreview attemptNumber={attemptNumber} turn={turn} turnNumber={turnNumber} />
             </HoverCardContent>
         </HoverCard>

@@ -297,7 +297,16 @@ function readCanonicalInputQueueSignature(session: ActiveTaskSession | undefined
         )
         .sort((left, right) => left.sequence - right.sequence)
     return `${session.taskId}:${entries
-        .map((entry) => `${entry.entryId}:${entry.payloadRef}:${entry.mode}:${entry.queue?.editing ? 1 : 0}:${entry.sequence}`)
+        .map((entry) =>
+            [
+                entry.entryId,
+                entry.payloadRef,
+                entry.mode,
+                entry.queue?.editing ? 1 : 0,
+                entry.queue?.paused ? 1 : 0,
+                entry.sequence,
+            ].join(":"),
+        )
         .join("|")}`
 }
 
@@ -1059,6 +1068,12 @@ export class Controller {
         return this.task ?? this.historyDisplaySession
     }
 
+    /** A read-only history display can play a link, but never inherit a previous opening's lease. */
+    previewSignal(opening: TaskOpening): AbortSignal {
+        if (this.uiDetached || this.disposed || opening !== this.currentOpening()) return AbortSignal.abort()
+        return this.task?.owners.previews?.openingSignal ?? this.historyDisplaySession?.openingSignal ?? AbortSignal.abort()
+    }
+
     /** Return the activity store owned by the exact visible task surface. */
     getCurrentTaskActivityStore(taskId: string): TaskActivityStore | undefined {
         if (this.task?.taskId === taskId) return this.task.owners.activities
@@ -1573,12 +1588,7 @@ export class Controller {
                     readCapabilityToggles: () =>
                         parseTaskCapabilityToggles(this.stateManager.getTaskCacheRef(taskId).taskCapabilityToggles) ??
                         this.getInheritedTaskCapabilityToggles(),
-                    shouldUseNativeToolCalls: (providerInfo) =>
-                        isNativeToolCallingConfig(
-                            providerInfo,
-                            this.stateManager.getGlobalStateKey("nativeToolCallEnabled") === true,
-                        ),
-                    readParallelTools: () => this.stateManager.getGlobalSettingsKey("enableParallelToolCalling") === true,
+                    shouldUseNativeToolCalls: isNativeToolCallingConfig,
                     getParentTaskId: async () => {
                         const { OrchestratorController } = await import("@/core/orchestrator/OrchestratorController")
                         return OrchestratorController.getInstance().getParentTaskId(taskId)
@@ -3661,15 +3671,7 @@ export class Controller {
             ...awaySettingsProjection(this.stateManager),
             hooksEnabled: getHooksEnabledSafe(this.stateManager.getGlobalSettingsKey("hooksEnabled")),
             remoteConfigSettings: this.stateManager.getRemoteConfigSettings(),
-            nativeToolCallSetting: this.stateManager.getGlobalStateKey("nativeToolCallEnabled"),
-            enableParallelToolCalling: this.stateManager.getGlobalSettingsKey("enableParallelToolCalling"),
-            // Clamped but not toggle-coerced: the projection carries the ceiling
-            // the user configured, and the runtime applies the toggle when it
-            // builds the pool.
-            maxParallelToolCalls: resolveMaxParallelToolCalls(
-                this.stateManager.getGlobalSettingsKey("maxParallelToolCalls"),
-                true,
-            ),
+            maxParallelToolCalls: resolveMaxParallelToolCalls(this.stateManager.getGlobalSettingsKey("maxParallelToolCalls")),
             maxParallelSubagents: resolveMaxParallelSubagents(this.stateManager.getGlobalSettingsKey("maxParallelSubagents")),
             backgroundEditEnabled: this.stateManager.getGlobalSettingsKey("backgroundEditEnabled"),
             optOutOfRemoteConfig: this.stateManager.getGlobalSettingsKey("optOutOfRemoteConfig"),

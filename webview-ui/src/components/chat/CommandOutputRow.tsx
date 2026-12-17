@@ -3,16 +3,20 @@ import { readCommandRow } from "@shared/commandRow"
 import type { CommandStatus, UiMessage } from "@shared/ExtensionMessage"
 import AnsiUp from "ansi-to-html"
 import DOMPurify from "dompurify"
-import { FolderRootIcon, TriangleAlertIcon } from "lucide-react"
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { FileTextIcon, FolderRootIcon, TriangleAlertIcon } from "lucide-react"
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react"
+import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import CodeBlock from "../common/CodeBlock"
 import { OpenFilePathLink } from "../common/OpenFilePathLink"
+import { CommandTiming, timedHeader } from "./activity/RunTiming"
+import { useTaskActivities } from "./activity/useTaskActivities"
 import { CommandToggle } from "./CommandToggle"
 import { getCommandOutputSummary, sanitizeCommandOutput, stripCommandPromptArtifacts } from "./command-output"
 import ExpandHandle from "./ExpandHandle"
 import { StatusRail, ToolAction, ToolCopy, toolDetail, toolHeader, toolRow } from "./ToolPresentation"
+import { useOutputPages } from "./useOutputPages"
 
 // ANSI color converter instance (shared across renders for performance)
 const ansiUp = new AnsiUp()
@@ -81,6 +85,21 @@ const CollapsibleCommandText = memo(({ command }: { command: string }) => {
     )
 })
 
+const pathRow = "flex flex-wrap items-center gap-x-1.5 px-2 py-0.5 text-xs text-description"
+
+export function CommandDirectory({ directory }: { directory?: string }) {
+    const { t } = useUiTranslation()
+    return (
+        <div className={pathRow} data-testid="command-workdirectory">
+            <span aria-label={t("chatRows.common.workingDirectory")} className="inline-flex items-center gap-1">
+                <FolderRootIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                {t("chatRows.command.currentDirectory")}
+            </span>
+            <span className="min-w-0 break-all font-mono">{directory || t("chatRows.command.noDirectory")}</span>
+        </div>
+    )
+}
+
 export const CommandOutputContent = memo(
     ({
         output,
@@ -101,32 +120,11 @@ export const CommandOutputContent = memo(
     }) => {
         const { t } = useUiTranslation()
         const displayOutput = sanitizeCommandOutput(stripCommandPromptArtifacts(output))
-        const outputLines = displayOutput.split("\n")
-        const lineCount = outputLines.length
-        const shouldAutoShow = lineCount <= 5
-        const outputRef = useRef<HTMLDivElement>(null)
-
-        useEffect(() => {
-            // Auto-scroll to bottom when streaming output grows
-            if (outputRef.current) {
-                outputRef.current.scrollTop = outputRef.current.scrollHeight
-                setTimeout(() => {
-                    if (outputRef.current) {
-                        outputRef.current.scrollTop = outputRef.current.scrollHeight
-                    }
-                }, 50)
-            }
-        }, [output])
-
-        if (!isContainerExpanded) {
-            return null
-        }
-
-        // The notice is the only in-output marker; `logPath` is the structured fact and wins.
         const logNotice = findCommandLogNotice(displayOutput)
-        const logFilePath = logPath ?? logNotice?.logFilePath ?? null
-        const logPathLineStart = logNotice?.start ?? -1
-        const logPathLineEnd = logNotice?.end ?? -1
+        const logFilePath = logPath || logNotice?.logFilePath
+        const text = logNotice ? displayOutput.slice(0, logNotice.start) + displayOutput.slice(logNotice.end) : displayOutput
+        const pages = useOutputPages(text, isOutputFullyExpanded, isContainerExpanded)
+        if (!isContainerExpanded) return null
 
         /**
          * Render ANSI-colored output as sanitized HTML.
@@ -146,56 +144,60 @@ export const CommandOutputContent = memo(
             )
         }
 
-        const logRowClassName = "px-3 py-1.5 text-foreground transition-colors hover:bg-toolbar-hover"
-
-        const renderOutput = () => {
-            const renderSegment = hasAnsiSequences(displayOutput)
-                ? renderAnsiOutput
-                : (text: string) => <CodeBlock forceWrap={true} source={`${"```"}shell\n${text}\n${"```"}`} />
-
-            if (!logFilePath) {
-                return renderSegment(displayOutput)
-            }
-
-            // Replace the in-output notice line, when present, with one clickable log link.
-            const beforeLogPath = logPathLineStart >= 0 ? displayOutput.substring(0, logPathLineStart) : displayOutput
-            const afterLogPath = logPathLineStart >= 0 && logPathLineEnd !== -1 ? displayOutput.substring(logPathLineEnd) : ""
-            return (
-                <div>
-                    {beforeLogPath && renderSegment(beforeLogPath)}
-                    <div className={logRowClassName} data-testid={presentation === "activity" ? "activity-log-row" : undefined}>
-                        <OpenFilePathLink filePath={logFilePath} label={t("chatRows.command.logNotice")} />
-                    </div>
-                    {afterLogPath && renderSegment(afterLogPath)}
-                </div>
-            )
-        }
-
-        // Keep every long output independently scrollable without allowing it to consume the whole view.
-        const maxH = shouldAutoShow
-            ? undefined
-            : presentation === "activity"
-              ? isOutputFullyExpanded
-                  ? "max-h-[50vh]"
-                  : "max-h-[96px]"
-              : isOutputFullyExpanded
-                ? "max-h-[80vh]"
-                : "max-h-[120px]"
+        const maxH =
+            presentation === "activity"
+                ? isOutputFullyExpanded
+                    ? "max-h-[50vh]"
+                    : "max-h-[96px]"
+                : isOutputFullyExpanded
+                  ? "max-h-[80cqh]"
+                  : "max-h-[120px]"
+        const showHandle = pages.overflow || isOutputFullyExpanded
 
         return (
             <div
-                className="relative w-full overflow-visible bg-editor-background"
+                className="relative flex min-h-0 w-full flex-col bg-editor-background"
                 data-testid={presentation === "activity" ? "activity-command-output" : undefined}>
                 <div
-                    className={cn("terminal-text text-code-foreground scroll-smooth overflow-auto", {
-                        [maxH || ""]: !!maxH,
-                        "overflow-y-visible": shouldAutoShow,
-                    })}
+                    aria-label={t("chatRows.common.output")}
+                    className={cn("terminal-text min-h-0 text-code-foreground overflow-auto overscroll-x-contain", maxH)}
                     data-testid="command-output-scroll"
-                    ref={outputRef}>
-                    {renderOutput()}
+                    onScroll={pages.measure}
+                    ref={pages.ref}
+                    role="region"
+                    tabIndex={pages.overflow ? 0 : undefined}>
+                    {text ? (
+                        hasAnsiSequences(text) ? (
+                            renderAnsiOutput(text)
+                        ) : (
+                            <CodeBlock forceWrap source={`${"```"}shell\n${text}\n${"```"}`} />
+                        )
+                    ) : !logFilePath && !isCommandActive ? (
+                        <div className="px-2 py-1 text-xs text-description">{t("chatRows.command.noOutput")}</div>
+                    ) : null}
                 </div>
-                {lineCount > 5 && !shouldAutoShow && <ExpandHandle isExpanded={isOutputFullyExpanded} onToggle={onToggle} />}
+                {(logFilePath || showHandle) && (
+                    <div className="flex min-w-0 shrink-0 items-center">
+                        {logFilePath && (
+                            <div
+                                className={cn(pathRow, "min-w-0 flex-1 hover:bg-toolbar-hover")}
+                                data-testid={presentation === "activity" ? "activity-log-row" : "command-log-row"}>
+                                <span className="inline-flex items-center gap-1">
+                                    <FileTextIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                                    {t("chatRows.command.logNotice")}
+                                </span>
+                                <OpenFilePathLink filePath={logFilePath} />
+                            </div>
+                        )}
+                        {showHandle && (
+                            <ExpandHandle
+                                className="ml-auto w-8 shrink-0"
+                                isExpanded={isOutputFullyExpanded}
+                                onToggle={onToggle}
+                            />
+                        )}
+                    </div>
+                )}
             </div>
         )
     },
@@ -229,16 +231,28 @@ export const CommandOutputRow = memo(function CommandOutputRow({
     onToggleCollapsed,
 }: CommandProps) {
     const { t } = useUiTranslation()
+    const { taskViewState } = useExtensionState()
+    const { getById } = useTaskActivities(message.activityId ? taskViewState?.taskId : undefined, taskViewState?.taskInstanceId)
+    const activity = message.activityId ? getById(message.activityId) : undefined
     const status = commandOutcome(message)
     const statusText = t(`chatRows.command.status.${status}`)
     const active = status === "running" || status === "pending"
     const { command, workingDirectory, output, requestsApproval } = readCommandRow(message)
     const summary = isCollapsed ? getCommandOutputSummary(sanitizeCommandOutput(output)) : undefined
     return (
-        <div className={cn(toolRow, "@container")} data-status={status} data-testid="command-card">
+        <div
+            className={cn(toolRow, "@container chat-output-stack overflow-y-auto")}
+            data-status={status}
+            data-testid="command-card">
             {!isCollapsed && <StatusRail status={status} testId="command-status-accent" />}
             {command && (
-                <div className={cn(toolHeader, "items-start", !isCollapsed && "bg-foreground/5")}>
+                <div
+                    className={cn(
+                        toolHeader,
+                        activity && timedHeader,
+                        "shrink-0 items-start",
+                        !isCollapsed && "bg-foreground/5",
+                    )}>
                     <CommandToggle
                         background={message.commandExecutionMode === "background"}
                         command={command}
@@ -249,6 +263,7 @@ export const CommandOutputRow = memo(function CommandOutputRow({
                         status={status}
                         summary={summary}
                     />
+                    {activity && <CommandTiming activity={activity} />}
                     <div className="ml-auto flex h-6 shrink-0 items-center gap-1">
                         {active && onCancelCommand && (
                             <ToolAction action="cancel" compact={isCollapsed} onClick={onCancelCommand}>
@@ -260,41 +275,25 @@ export const CommandOutputRow = memo(function CommandOutputRow({
                 </div>
             )}
             {!isCollapsed && (
-                <div className={toolDetail}>
-                    <div className="terminal-text bg-foreground/10 text-sm" data-testid="command-line">
+                <div className={cn(toolDetail, "flex min-h-0 flex-col overflow-y-auto")}>
+                    <div className="terminal-text shrink-0 bg-foreground/10 text-sm" data-testid="command-line">
                         <CollapsibleCommandText command={command} />
                     </div>
-                    {(output || message.logPath) && (
-                        <CommandOutputContent
-                            isCommandActive={active}
-                            isContainerExpanded
-                            isOutputFullyExpanded={isOutputFullyExpanded}
-                            logPath={message.logPath}
-                            onToggle={() => setIsOutputFullyExpanded(!isOutputFullyExpanded)}
-                            output={output}
-                        />
-                    )}
+                    <CommandOutputContent
+                        isCommandActive={active}
+                        isContainerExpanded
+                        isOutputFullyExpanded={isOutputFullyExpanded}
+                        logPath={message.logPath}
+                        onToggle={() => setIsOutputFullyExpanded(!isOutputFullyExpanded)}
+                        output={output}
+                    />
                     {requestsApproval && (
                         <div className="flex items-center gap-1.5 px-2 py-1.5 text-foreground">
                             <TriangleAlertIcon aria-hidden="true" className="size-4 shrink-0 text-editor-warning-foreground" />
                             <span>{t("chatRows.command.requestsApproval")}</span>
                         </div>
                     )}
-                    {workingDirectory && (
-                        <div
-                            className="flex items-center gap-1.5 px-2 py-1 text-sm text-foreground/80"
-                            data-testid="command-workdirectory">
-                            <span
-                                aria-label={t("chatRows.common.workingDirectory")}
-                                className="shrink-0"
-                                title={t("chatRows.common.workingDirectory")}>
-                                <FolderRootIcon aria-hidden="true" className="size-3.5" />
-                            </span>
-                            <span className="min-w-0 break-all font-mono" title={workingDirectory}>
-                                {workingDirectory}
-                            </span>
-                        </div>
-                    )}
+                    <CommandDirectory directory={workingDirectory} />
                 </div>
             )}
         </div>

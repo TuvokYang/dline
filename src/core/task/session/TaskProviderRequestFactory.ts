@@ -319,8 +319,7 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
                     modelId: api.getModel().id,
                 },
             },
-            // The frozen prompt already resolved the setting against provider
-            // capability; scheduling must agree with what the model was told.
+            // Schedule the turn according to the same policy as its frozen prompt.
             mode: runtime.parallelToolsEnabled ? "parallel" : "serial",
             profile: context.promptProfile,
             ...(systemPromptComposition ? { systemPromptComposition } : {}),

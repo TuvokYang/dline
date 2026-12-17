@@ -9,7 +9,7 @@ import { resolveOpenAIModel } from "@shared/providers/openai-model-info"
 import { thinkingModeFacts } from "@shared/providers/openai-thinking-mode"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { type ReactNode, useCallback, useEffect, useState } from "react"
+import { type ReactNode, useCallback, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelsServiceClient } from "@/services/grpc-client"
 import { ApiFormatSelector } from "../common/ApiFormatSelector"
@@ -80,13 +80,9 @@ export const OpenAiCodexProvider = ({
         providerId: "openai-codex",
         profileId: profile.id,
         listModels,
-        listingEnabled: authenticated,
+        listingEnabled: authenticated && showModelOptions,
         selectedModelId: resolveProfileModelId(profile),
     })
-    const openListing = modelRefresh.onOpen
-    useEffect(() => {
-        if (authenticated && showModelOptions) openListing()
-    }, [authenticated, openListing, showModelOptions])
     const modelId = resolveProfileModelId(profile, { defaultModelId })
     const registryModel = models[modelId]
     const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
@@ -203,6 +199,7 @@ export const OpenAiCodexProvider = ({
                         serviceTierEnabled={pc.serviceTierEnabled !== false}
                     />
                     <ModelConfiguration
+                        apiFormat={selectedApiFormat}
                         capabilities={pc.capabilities}
                         capabilityControls={
                             <>
@@ -211,12 +208,17 @@ export const OpenAiCodexProvider = ({
                             </>
                         }
                         defaults={baseModel}
-                        fields={{ capabilities: ["contextWindow", "maxTokens"] }}
+                        fields={{ capabilities: ["contextWindow", "maxTokens", "supportsTools"] }}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onPricingUpdate={handlePricingUpdate}
                         pricing={pc.pricing}
                     />
-                    <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
+                    <ModelInfoView
+                        apiFormat={selectedApiFormat}
+                        isPopup={isPopup}
+                        modelInfo={modelInfo}
+                        selectedModelId={modelId}
+                    />
                 </>
             )}
         </ProviderForm>

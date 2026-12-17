@@ -11,10 +11,6 @@ export const en = {
     "settings.ui.features.mcpOnDemand": "Load MCP Tools on Demand",
     "settings.ui.features.mcpOnDemandHelp":
         "List MCP tools by server in the prompt and load a tool's input schema only when it is needed, instead of sending every MCP tool definition with each request.",
-    "settings.ui.features.native": "Native Tool Call",
-    "settings.ui.features.nativeHelp": "Use native function calling when available",
-    "settings.ui.features.parallel": "Parallel Tool Calling",
-    "settings.ui.features.parallelHelp": "Execute multiple tool calls simultaneously",
     "settings.ui.features.active": "Active Tasks",
     "settings.ui.features.activeHelp": "Show currently active tasks in environment details.",
     "settings.ui.features.strictPlan": "Strict Plan Mode",

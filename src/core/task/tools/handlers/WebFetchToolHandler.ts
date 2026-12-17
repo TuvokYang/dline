@@ -154,6 +154,7 @@ export class WebFetchToolHandler implements IFullyManagedTool {
                     status: "completed",
                     source: result.source,
                     url: result.url,
+                    statusCode: result.statusCode,
                     content: result.content,
                 },
             }

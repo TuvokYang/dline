@@ -50,6 +50,22 @@ export const previewDraft = z
     .strict()
 export type PreviewDraft = z.infer<typeof previewDraft>
 
+export function isPreviewPath(file: string): boolean {
+    const relative = file.replace(/^@[^:/\\]+:/, "")
+    return /\.(?:html?|svg|png|mp4|webm)$/i.test(relative) && !/^[\\/]|:|\0|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(relative)
+}
+
+export function videoFormat(file: string) {
+    if (/\.webm$/i.test(file)) return "webm"
+    if (/\.mp4$/i.test(file)) return "mp4"
+    return undefined
+}
+
+// Only an approved host read may create a link. Never include this shape in previewChange.
+export const videoLink = z.object({ path: z.string().refine(isPreviewPath).refine(videoFormat), targetHash: digest }).strict()
+export type VideoLink = z.infer<typeof videoLink>
+export type Publication = PreviewChange | { kind: "link_video"; video: VideoLink }
+
 const revision = z
     .object({
         previewId: revisionId,
@@ -57,16 +73,15 @@ const revision = z
         parentId: revisionId.nullable(),
         title,
         framework,
-        files: z
-            .array(z.object({ path: virtualPath, digest, bytes: z.number().int().min(0).max(FILE_BYTES) }))
-            .min(1)
-            .max(FILE_LIMIT),
+        files: z.array(z.object({ path: virtualPath, digest, bytes: z.number().int().min(0).max(FILE_BYTES) })).max(FILE_LIMIT),
+        video: videoLink.optional(),
         requestId: z.string().min(1).max(512),
         fingerprint: digest,
     })
     .strict()
+    .refine((entry) => (entry.video ? entry.files.length === 0 && entry.parentId === null : entry.files.length > 0))
 export type PreviewRevision = z.infer<typeof revision>
-export type PreviewSummary = Omit<PreviewRevision, "requestId" | "fingerprint">
+export type PreviewSummary = Omit<PreviewRevision, "requestId" | "fingerprint" | "video"> & { videoPath?: string }
 
 export const previewDocument = z
     .object({
@@ -80,6 +95,9 @@ export type PreviewDocument = z.infer<typeof previewDocument>
 
 export type PreviewErrorCode =
     | "invalid_input"
+    | "path_missing"
+    | "path_denied"
+    | "file_too_large"
     | "read_only"
     | "version_missing"
     | "version_conflict"

@@ -1,4 +1,5 @@
 import { ReplyStream } from "@core/assistant-message/ReplyStream"
+import { DeepSeekStream } from "@core/task/executors/provider/service/DeepSeekMarkup"
 import { assistantProse } from "@core/task/executors/provider/service/XmlToolPreview"
 
 /**
@@ -11,10 +12,15 @@ import { assistantProse } from "@core/task/executors/provider/service/XmlToolPre
  */
 export class SubagentProseStream {
     private readonly reply = new ReplyStream()
+    private readonly dialect?: DeepSeekStream
+
+    constructor(deepSeekXml = false) {
+        if (deepSeekXml) this.dialect = new DeepSeekStream()
+    }
 
     /** Accept only newly received text, never the accumulated reply. */
     append(delta: string): string {
-        return this.reply.append(delta)
+        return this.reply.append(this.dialect?.append(delta) ?? delta)
     }
 
     /** The complete prose of a finished reply. */

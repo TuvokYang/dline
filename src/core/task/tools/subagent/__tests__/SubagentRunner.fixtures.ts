@@ -65,7 +65,7 @@ export type TaskConfigOptions = {
     taskRemoteSkillsToggles?: Record<string, boolean>
 }
 
-export function createTaskConfig(nativeToolCallEnabled: boolean, options: TaskConfigOptions = {}): TaskConfig {
+export function createTaskConfig(supportsTools: boolean, options: TaskConfigOptions = {}): TaskConfig {
     const globalSettings: Record<string, unknown> = {
         mode: "act",
         clineWebToolsEnabled: options.clineWebToolsEnabled,
@@ -89,7 +89,6 @@ export function createTaskConfig(nativeToolCallEnabled: boolean, options: TaskCo
         yoloModeToggled: false,
         doubleCheckCompletionEnabled: false,
         vscodeTerminalExecutionMode: "backgroundExec",
-        enableParallelToolCalling: false,
         isSubagentExecution: false,
         webToolsEnabled: options.webToolsEnabled,
         context: {},
@@ -104,6 +103,7 @@ export function createTaskConfig(nativeToolCallEnabled: boolean, options: TaskCo
                     supportsPromptCache: true,
                     capabilities: {
                         contextWindow: options.contextWindow ?? 200_000,
+                        supportsTools,
                         supportsImages: false,
                         supportsPromptCache: true,
                     },
@@ -122,12 +122,7 @@ export function createTaskConfig(nativeToolCallEnabled: boolean, options: TaskCo
             },
             stateManager: {
                 getGlobalSettingsKey: (key: string) => globalSettings[key],
-                getGlobalStateKey: (key: string) =>
-                    key === "nativeToolCallEnabled"
-                        ? nativeToolCallEnabled
-                        : key === "remoteSkillsToggles"
-                          ? options.remoteSkillsToggles
-                          : undefined,
+                getGlobalStateKey: (key: string) => (key === "remoteSkillsToggles" ? options.remoteSkillsToggles : undefined),
                 getWorkspaceStateKey: (key: string) => (key === "localSkillsToggles" ? options.localSkillsToggles : undefined),
                 getRemoteConfigSettings: () => ({
                     remoteGlobalSkills: options.remoteGlobalSkills ?? [],

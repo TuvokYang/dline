@@ -1995,7 +1995,6 @@ export class StateManager {
             ...(actModeServiceTierOverride && { actModeServiceTierOverride }),
             requestTimeoutMs: read("requestTimeoutMs"),
             streamIdleTimeoutSeconds: read("streamIdleTimeoutSeconds"),
-            enableParallelToolCalling: read("enableParallelToolCalling"),
         } satisfies ApiConfiguration
     }
 

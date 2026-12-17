@@ -60,8 +60,9 @@ interface InputSectionProps {
     onEditQueuedInput?: (id: string) => void
     /** Replaces an edited entry's content, keeping its position and mode. */
     onCommitQueuedInput?: (id: string, draft: InputQueueDraft) => QueueMutationResult
-    /** Releases an edit without changing the entry, making it deliverable again. */
+    /** Release only the edit hold, not an explicit pause. */
     onCancelQueuedInput?: (id: string) => void
+    onSetQueuedPaused?: (id: string, paused: boolean) => void
     onToggleQueuedMode?: (id: string) => void
     onRemoveQueuedInput?: (id: string) => void
     onReorderQueuedInput?: (id: string, targetIndex: number) => void
@@ -97,6 +98,7 @@ export const InputSection: React.FC<InputSectionProps> = ({
     onEditQueuedInput,
     onCommitQueuedInput,
     onCancelQueuedInput,
+    onSetQueuedPaused,
     onToggleQueuedMode,
     onRemoveQueuedInput,
     onReorderQueuedInput,
@@ -333,6 +335,7 @@ export const InputSection: React.FC<InputSectionProps> = ({
                     onEdit={handleEditQueuedInput}
                     onRemove={(id) => onRemoveQueuedInput?.(id)}
                     onReorder={(id, targetIndex) => onReorderQueuedInput?.(id, targetIndex)}
+                    onSetPaused={onSetQueuedPaused}
                     onToggleMode={(id) => onToggleQueuedMode?.(id)}
                 />
             )}

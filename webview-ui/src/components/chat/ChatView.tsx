@@ -881,10 +881,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
                     </>
                 )}
             </div>
-            <footer
-                className="bg-(--vscode-sidebar-background) flex flex-col gap-[0.375rem] mt-3"
-                ref={footerRef}
-                style={{ gridRow: "2" }}>
+            <footer className="bg-background flex flex-col gap-[0.375rem] mt-3" ref={footerRef} style={{ gridRow: "2" }}>
                 {hasTaskSurface && taskViewState ? (
                     <InteractionHost
                         dispatch={dispatchInteraction}
@@ -920,6 +917,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
                         onRemoveQueuedInput={inputQueue.remove}
                         onReorderQueuedInput={inputQueue.reorder}
                         onReportBugFallback={submitLocalReportBug}
+                        onSetQueuedPaused={inputQueue.setPaused}
                         onSubmit={
                             hasTaskSurface
                                 ? taskViewState?.activeInteraction

@@ -1,4 +1,4 @@
-import { type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
+import { ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
@@ -79,6 +79,7 @@ export const AnthropicProvider = ({
     } = useProviderModelOptions({
         providerId: "anthropic",
         profileId: profile.id,
+        listingEnabled: showModelOptions,
         baseUrl: profile.baseUrl,
         apiKey: profile.apiKey,
         selectedModelId: resolveProfileModelId(profile),
@@ -321,6 +322,7 @@ export const AnthropicProvider = ({
                     )}
 
                     <ModelConfiguration
+                        apiFormat={ApiFormat.ANTHROPIC_CHAT}
                         capabilities={pc.capabilities}
                         capabilityControls={webTools}
                         contextWindowValue={contextWindowValue}
@@ -362,7 +364,12 @@ export const AnthropicProvider = ({
                         onChange={(claudeCodeIdentity) => onUpdate({ anthropic: { ...configToUpdate(), claudeCodeIdentity } })}
                     />
 
-                    <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
+                    <ModelInfoView
+                        apiFormat={ApiFormat.ANTHROPIC_CHAT}
+                        isPopup={isPopup}
+                        modelInfo={modelInfo}
+                        selectedModelId={modelId}
+                    />
                 </>
             )}
         </ProviderForm>

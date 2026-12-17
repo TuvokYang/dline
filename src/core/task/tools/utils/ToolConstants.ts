@@ -18,7 +18,6 @@ export const TASK_CONFIG_KEYS = [
     "yoloModeToggled",
     "doubleCheckCompletionEnabled",
     "vscodeTerminalExecutionMode",
-    "enableParallelToolCalling",
     "isSubagentExecution",
     "taskState",
     "messageState",

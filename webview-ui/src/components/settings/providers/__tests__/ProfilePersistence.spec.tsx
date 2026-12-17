@@ -6,10 +6,11 @@ import ApiProfileCard from "../ProviderProfileCard"
 import ApiProfileEditor from "../ProviderProfileEditor"
 import { flushPendingApiProfileWrites, useApiProfiles } from "../useApiProfiles"
 
-const rpc = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), settings: vi.fn() }))
+const rpc = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), settings: vi.fn(), list: vi.fn(async () => ({ values: [] })) }))
+vi.mock("../ProviderUsage", () => ({ ProviderUsage: () => null }))
 vi.mock("@/services/grpc-client", () => ({
     FileServiceClient: { getApiProfiles: rpc.get, updateApiProfiles: rpc.update },
-    ModelsServiceClient: { getAvailableModels: async () => ({ providers: [] }) },
+    ModelsServiceClient: { getAvailableModels: async () => ({ providers: [] }), refreshProviderModels: rpc.list },
     StateServiceClient: { updateSettings: rpc.settings },
 }))
 
@@ -50,6 +51,27 @@ function deferred<T>() {
     })
     return { promise, resolve }
 }
+
+it("checks the correct catalog when opening a Profile, not while typing connection edits", async () => {
+    rpc.list.mockClear()
+    const editor = (mode: number, baseUrl = "") => (
+        <ApiProfileEditor
+            onUpdateProfile={vi.fn()}
+            profile={ApiProfile.create({ id: "sample", provider: "opencode", opencode: { mode }, baseUrl })}
+        />
+    )
+    const view = render(editor(2))
+    await waitFor(() =>
+        expect(rpc.list).toHaveBeenCalledWith(expect.objectContaining({ providerId: "opencode-go", forceRefresh: false })),
+    )
+    view.rerender(editor(2, "https://example.invalid"))
+    view.rerender(editor(1))
+    await waitFor(() => expect(rpc.list).toHaveBeenCalledWith(expect.objectContaining({ providerId: "opencode-console" })))
+    expect(rpc.list).toHaveBeenCalledTimes(2)
+    view.unmount()
+    render(editor(2))
+    await waitFor(() => expect(rpc.list).toHaveBeenCalledTimes(3))
+})
 
 describe("Image generation in provider capabilities", () => {
     const profile = ApiProfile.create({ id: "images", provider: "openai", modelId: "example" })

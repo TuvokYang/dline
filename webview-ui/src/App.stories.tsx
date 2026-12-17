@@ -2,7 +2,6 @@ import { HeroUIProvider } from "@heroui/react"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
 import { type ApiConfiguration, bedrockModels } from "@shared/api"
 import type { UiAsk, UiMessage, UiSayTool } from "@shared/ExtensionMessage"
-import type { FilesystemOperationPresentation } from "@shared/filesystem-operation"
 import { withChecklistTiming } from "@shared/focus-chain-utils"
 import type { HistoryItem } from "@shared/HistoryItem"
 import { ApiProfilesResponse } from "@shared/proto/dline/profile"
@@ -17,11 +16,21 @@ import { taskServiceTierOverrideFromFields } from "@shared/task-provider-overrid
 import type { Decorator, Meta, StoryObj } from "@storybook/react-vite"
 import { useEffect, useMemo, useState } from "react"
 import { expect, spyOn, userEvent, waitFor, within } from "storybook/test"
+import { ChatGrouping } from "@/components/chat/chat-view/hooks/useGroupedChatRows"
 import { type ChatStoryStateOverrides, createChatStoryState } from "@/config/storybook/chatStoryFixtures"
-import { mockActivities, toolPreview } from "@/config/storybook/toolPreview"
+import { useLayoutTrajectory } from "@/config/storybook/layoutTrajectory"
+import { groupLayoutRows, sampleImage, toolCardTranscript } from "@/config/storybook/toolCardSamples"
+import { mockActivities, previewCommand } from "@/config/storybook/toolPreview"
 import { ExtensionStateContext, type ExtensionStateContextType, useExtensionState } from "@/context/ExtensionStateContext"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
-import { FileServiceClient, SpeechServiceClient, StateServiceClient, TaskServiceClient } from "@/services/grpc-client"
+import {
+    FileServiceClient,
+    SpeechServiceClient,
+    StateServiceClient,
+    TaskServiceClient,
+    UiServiceClient,
+} from "@/services/grpc-client"
+import { useTaskActivities } from "./components/chat/activity/useTaskActivities"
 import ChatView from "./components/chat/ChatView"
 import OnboardingView from "./components/onboarding/OnboardingView"
 
@@ -1145,7 +1154,7 @@ export const GenerateExplanationInProgress: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows explanation generation in progress with spinner.",
+                story: "Legacy generation progress is invisible in the conversation.",
             },
         },
     },
@@ -1174,7 +1183,7 @@ export const GenerateExplanationComplete: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows successfully generated explanation with git refs.",
+                story: "An editor explanation does not create a completion card in chat.",
             },
         },
     },
@@ -1204,7 +1213,7 @@ export const GenerateExplanationError: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows explanation generation error with error message.",
+                story: "Restoring a failed explanation neither draws an error row nor repeats its notification.",
             },
         },
     },
@@ -1234,7 +1243,7 @@ export const GenerateExplanationCancelled: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows explanation generation cancelled state (detected via resume_task message).",
+                story: "Resuming the task does not revive the old explanation spinner.",
             },
         },
     },
@@ -1291,51 +1300,6 @@ const createNewFormatMultiFileMessages = () => [
     ),
 ]
 
-function layoutFileOperations() {
-    const empty = { created: 0, removed: 0, modified: 0, failed: 0, pending: 0 }
-    const base = {
-        entryKind: "file",
-        scope: "workspace",
-        recursive: false,
-        overwrite: false,
-        destructive: false,
-        status: "completed",
-        counts: { ...empty, created: 1 },
-    } as const
-    const move = { ...base, destructive: true, counts: { ...empty, created: 1, removed: 1 } }
-    const operations: FilesystemOperationPresentation[] = [
-        { ...base, operation: "create", entryKind: "directory", source: "tests/fixtures" },
-        {
-            ...base,
-            operation: "copy",
-            source: "reports/log.txt",
-            destination: "archive/log.txt",
-            status: "running",
-            counts: undefined,
-        },
-        { ...base, operation: "copy", source: "config/example.json", destination: "tests/fixtures/local.json" },
-        { ...move, operation: "move", source: "tests/retry.ts", destination: "tests/integration/retry.ts" },
-        { ...move, operation: "rename", source: "tests/old.test.ts", destination: "tests/session.test.ts" },
-        { ...base, operation: "delete", source: "tests/legacy.json", destructive: true, counts: { ...empty, removed: 1 } },
-        {
-            ...move,
-            operation: "move",
-            source: "config/local.json",
-            destination: "tests/fixtures/local.json",
-            status: "failed",
-            failureCode: "target_exists",
-            counts: { ...empty, failed: 1 },
-        },
-    ]
-    return operations.map((item, index) =>
-        createSayToolMessage(
-            2.45 - index / 10,
-            { tool: "filesystemOperation", path: item.source, filesystemOperation: item },
-            { partial: item.status === "running" },
-        ),
-    )
-}
-
 const layoutMetrics = {
     totalTokensIn: 17_000,
     totalTokensOut: 8_400,
@@ -1363,7 +1327,25 @@ function TaskLayoutPreview({ language = "zh-CN" }: { language?: "zh-CN" | "en" }
     const state = useExtensionState()
     const [apiConfiguration, setConfiguration] = useState(state.apiConfiguration)
     const [expandTaskHeader, setExpandTaskHeader] = useState(true)
+    const [inputQueue, setInputQueue] = useState(state.inputQueue)
+    const { activities } = useTaskActivities(state.taskViewState?.taskId, "layout-opening")
+    const messages = useLayoutTrajectory(state.taskTitleMessage, state.clineMessages)
     useEffect(() => {
+        const queue = spyOn(TaskServiceClient, "mutateInputQueue").mockImplementation(async (request) => {
+            setInputQueue((current) =>
+                current?.flatMap((entry) => {
+                    if (entry.id === request.remove?.entryId) return []
+                    if (entry.id === request.setPaused?.entryId) return [{ ...entry, paused: request.setPaused.paused }]
+                    if (entry.id === request.toggleMode?.entryId) {
+                        return [{ ...entry, mode: entry.mode === "steering" ? "queued" : "steering" }]
+                    }
+                    if (entry.id === request.beginEdit?.entryId) return [{ ...entry, editing: true }]
+                    if (entry.id === request.cancelEdit?.entryId) return [{ ...entry, editing: false }]
+                    return [entry]
+                }),
+            )
+            return MutateInputQueueResponse.create({ accepted: true, result: "accepted" })
+        })
         const update = spyOn(StateServiceClient, "updateTaskSettings").mockImplementation(async ({ settings }) => {
             const tier = taskServiceTierOverrideFromFields({
                 kind: settings?.actModeServiceTierOverrideKind,
@@ -1374,6 +1356,7 @@ function TaskLayoutPreview({ language = "zh-CN" }: { language?: "zh-CN" | "en" }
         })
         return () => {
             update.mockRestore()
+            queue.mockRestore()
         }
     }, [])
     return (
@@ -1381,12 +1364,16 @@ function TaskLayoutPreview({ language = "zh-CN" }: { language?: "zh-CN" | "en" }
             value={{
                 ...state,
                 apiConfiguration,
+                clineMessages: messages.map((message) => previewCommand(message, activities)),
                 expandTaskHeader,
+                inputQueue,
                 setExpandTaskHeader,
                 taskViewState: state.taskViewState && { ...state.taskViewState, taskInstanceId: "layout-opening" },
             }}>
             <UiLanguageProvider language={language}>
-                <MockApp />
+                <ChatGrouping.Provider value={groupLayoutRows}>
+                    <MockApp />
+                </ChatGrouping.Provider>
             </UiLanguageProvider>
         </ExtensionStateProviderMock>
     )
@@ -1426,10 +1413,17 @@ export const TaskLayout: Story = {
             SpeechProfilesResponse.create({ enabled: true, recorderAvailable: false }),
         )
         const subscription = spyOn(SpeechServiceClient, "subscribeToSpeechInput").mockReturnValue(() => {})
-        const queue = spyOn(TaskServiceClient, "mutateInputQueue").mockResolvedValue(
-            MutateInputQueueResponse.create({ accepted: true, result: "accepted" }),
-        )
         const restoreActivities = mockActivities()
+        const tools = [
+            spyOn(UiServiceClient, "openUrl").mockResolvedValue({}),
+            spyOn(UiServiceClient, "openImageArtifact").mockResolvedValue({}),
+            spyOn(UiServiceClient, "getImageArtifact").mockResolvedValue(sampleImage),
+            spyOn(UiServiceClient, "getImagePreview").mockResolvedValue(sampleImage),
+            spyOn(TaskServiceClient, "openUiPreview").mockResolvedValue({}),
+            spyOn(FileServiceClient, "openImage").mockResolvedValue({}),
+            spyOn(FileServiceClient, "copyToClipboard").mockResolvedValue({}),
+        ]
+        const log = spyOn(FileServiceClient, "openFile").mockResolvedValue({})
         const checklist = spyOn(FileServiceClient, "openFocusChainFile").mockResolvedValue({})
         const exists = spyOn(FileServiceClient, "ifFileExistsRelativePath").mockResolvedValue({ value: true })
         const file = spyOn(FileServiceClient, "openFileRelativePath").mockImplementation(async ({ value }) => {
@@ -1480,10 +1474,11 @@ export const TaskLayout: Story = {
         })
         return () => {
             restoreActivities()
+            for (const tool of tools) tool.mockRestore()
+            log.mockRestore()
             checklist.mockRestore()
             subscription.mockRestore()
             speech.mockRestore()
-            queue.mockRestore()
             file.mockRestore()
             exists.mockRestore()
             metrics.mockRestore()
@@ -1552,7 +1547,9 @@ export const TaskLayout: Story = {
                     "我会先检查[工作区配置](src/integration/tests/workspace.test.ts#L12)，再用隔离的测试数据验证连接、重试和取消。服务端返回的详细错误会保留在诊断区，避免长消息占据操作按钮的位置。",
                 ),
                 ...createNewFormatMultiFileMessages().slice(2),
-                createMessage(3.1, "say", "user_feedback", "把连接失败后手动重试的场景也加进测试，已有的工作区配置要保留。"),
+                createMessage(3.1, "say", "user_feedback", "把连接失败后手动重试的场景也加进测试，已有的工作区配置要保留。", {
+                    userInputKind: "direct",
+                }),
                 layoutRounds[1].message,
                 createSayToolMessage(3, { tool: "actModeRespond", content: "我会保留现有配置，补上失败后重试的测试。" }),
                 ...["session", "workspace", "history", "connection"].map((name, index) =>
@@ -1574,9 +1571,8 @@ export const TaskLayout: Story = {
                 ),
                 createMessage(2.48, "say", "user_feedback", "按计划验证。"),
                 layoutRounds[2].message,
-                ...layoutFileOperations(),
+                ...toolCardTranscript(),
                 createSayToolMessage(1.8, { tool: "statusUpdate", content: "连接失败、手动重试和取消场景已验证。" }),
-                ...toolPreview,
                 createMessage(
                     1.6,
                     "ask",
@@ -1594,7 +1590,7 @@ export const TaskLayout: Story = {
                 }),
                 layoutRounds[3].message,
                 createMessage(1.45, "say", "completion_result", "已保留工作区配置，并完成重试与取消验证。"),
-                createMessage(1.4, "say", "user_feedback", "原配置会被覆盖吗？"),
+                createMessage(1.4, "say", "user_feedback", "原配置会被覆盖吗？", { userInputKind: "direct" }),
                 createMessage(
                     1.2,
                     "ask",
@@ -1624,6 +1620,15 @@ export const TaskLayout: Story = {
         const canvas = within(context.canvasElement)
         const body = within(context.canvasElement.ownerDocument.body)
         const option = await canvas.findByText("只验证当前工作区")
+        const rail = within(await canvas.findByTestId("trajectory-rail"))
+        const turns = rail.getAllByTestId("trajectory-turn")
+        await expect(turns[0]).toHaveAttribute("data-turn-index", "0")
+        await expect(turns.map((turn) => turn.getAttribute("aria-label"))).toEqual([
+            expect.stringContaining("检查项目的连接配置"),
+            expect.stringContaining("把连接失败后手动重试"),
+            expect.stringContaining("保留原配置。"),
+            expect.stringContaining("原配置会被覆盖吗？"),
+        ])
         const scroller = option.closest("[data-virtuoso-scroller]")!
         await waitFor(() =>
             expect(option.getBoundingClientRect().bottom).toBeLessThanOrEqual(scroller.getBoundingClientRect().bottom),
@@ -1637,7 +1642,9 @@ export const TaskLayout: Story = {
 
         const tabs = canvas.getByRole("tablist")
         const top = tabs.getBoundingClientRect().top
-        await userEvent.click(canvas.getByRole("button", { name: "展开专注链" }))
+        const checklist = canvas.getByRole("button", { name: "展开专注链" })
+        await userEvent.click(checklist)
+        await userEvent.unhover(checklist)
         const list = await body.findByTestId("focus-chain-expanded-content")
         await expect(tabs.getBoundingClientRect().top).toBeCloseTo(top)
         await waitFor(() => expect(within(list).getByTestId("focus-chain-history")).toBeVisible())
@@ -1646,6 +1653,39 @@ export const TaskLayout: Story = {
             expect.objectContaining({ value: "storybook-task" }),
         )
         await userEvent.keyboard("{Escape}")
+    },
+}
+
+export const SteeringQueue: Story = {
+    beforeEach: TaskLayout.beforeEach,
+    decorators: [
+        createStoryDecorator({
+            taskTitle: "核对引导输入与普通排队项",
+            clineMessages: [createMessage(1, "say", "user_feedback", "检查输入区布局。")],
+            inputQueue: [
+                { id: "short", sequence: 1, mode: "steering", text: "a", images: [], files: [] },
+                { id: "queued", sequence: 2, mode: "queued", text: "完成后核对差异。", images: [], files: [] },
+                {
+                    id: "long",
+                    sequence: 3,
+                    mode: "steering",
+                    text: "检查窄窗口中较长内容的换行。".repeat(5),
+                    images: [],
+                    files: [],
+                },
+            ],
+        }),
+    ],
+    render: () => <TaskLayoutPreview />,
+    play: async ({ canvasElement }) => {
+        await userEvent.click(await within(canvasElement).findByTestId("input-queue-toggle"))
+        const overlay = await within(canvasElement.ownerDocument.body).findByTestId("input-queue-overlay")
+        const rows = within(overlay).getAllByRole("option")
+        await waitFor(() => {
+            expect(rows).toHaveLength(3)
+            for (const row of rows) expect(row.offsetWidth).toBe(rows[1].offsetWidth)
+            expect(overlay.scrollWidth).toBeLessThanOrEqual(overlay.clientWidth)
+        })
     },
 }
 

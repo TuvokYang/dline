@@ -53,6 +53,7 @@ function toMutation(request: MutateInputQueueRequest): CanonicalInputQueueMutati
             mode: request.enqueue.steering ? "steering" : "queued",
         }
     if (request.toggleMode) return { kind: "toggle_mode", entryId: request.toggleMode.entryId }
+    if (request.setPaused) return { kind: "set_paused", entryId: request.setPaused.entryId, paused: request.setPaused.paused }
     if (request.reorder) return { kind: "reorder", entryId: request.reorder.entryId, targetIndex: request.reorder.targetIndex }
     if (request.beginEdit) return { kind: "begin_edit", entryId: request.beginEdit.entryId }
     if (request.commitEdit)
@@ -106,6 +107,7 @@ const IMMEDIATE_OPERATIONS = new Set<CanonicalInputQueueMutation["kind"]>([
     "enqueue",
     "remove",
     "toggle_mode",
+    "set_paused",
     "begin_edit",
     "commit_edit",
     "cancel_edit",

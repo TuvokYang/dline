@@ -55,8 +55,10 @@ const ChatLayoutContainer = styled.div.withConfig({
 	grid-template-rows: minmax(0, 1fr) auto;
 	overflow: hidden;
 	padding: 0;
-	height: 100%;
-	min-height: 100vh;
+	/* An auto-sized provider wrapper cannot resolve percentage heights. Bound
+	   the chat itself so the activity list scrolls instead of moving the footer. */
+	height: 100vh;
+	min-height: 0;
 	position: relative;
 `
 

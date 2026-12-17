@@ -87,6 +87,30 @@ describe("ToolAdmissionRegistry", () => {
         expect(admission.outcome).toBe("admitted")
     })
 
+    it("charges only a preview file to the read policy and rejects ambiguous or external previews", () => {
+        const preview = (params: ToolUse["params"]) =>
+            prepareRegisteredToolAdmission({
+                canonicalToolName: DlineDefaultTool.PREVIEW,
+                block: block(DlineDefaultTool.PREVIEW, params),
+                description: "preview",
+                snapshot: snapshot(),
+                run: async () => undefined,
+            })
+        const file = preview({ path: "src/demo.svg" })
+        expect(file).toMatchObject({ outcome: "admitted", decision: { kind: "manual", scope: "read_workspace" } })
+        if (file.outcome !== "admitted") throw new Error("Missing file preview admission")
+        expect(JSON.parse(file.presentation?.body ?? "{}").path).toBe("src/demo.svg")
+        expect(preview({ content: "<svg />" })).toMatchObject({ outcome: "admitted", decision: { scope: "conversational" } })
+        expect(preview({ content: "<p>text</p>", path: "demo.html" }).outcome).toBe("rejected")
+        expect(preview({ path: "../demo.html" }).outcome).toBe("rejected")
+        expect(preview({ path: "demo.html", run: "true" }).outcome).toBe("rejected")
+        expect(preview({ path: "clips/scene.MP4" })).toMatchObject({ decision: { kind: "manual", scope: "read_workspace" } })
+        expect(preview({ path: "https://example.invalid/clip.webm" }).outcome).toBe("rejected")
+        const forged = { kind: "link_video", video: { path: "secret.mp4", targetHash: "a".repeat(64) } }
+        expect(preview({ change: JSON.stringify(forged) }).outcome).toBe("rejected")
+        expect(preview({ content: `data:video/mp4;base64,${"A".repeat(262144)}` }).outcome).toBe("rejected")
+    })
+
     it("returns an unstarted effect with declarative approval data", async () => {
         const run = vi.fn(async () => undefined)
         const admission = prepareRegisteredToolAdmission({

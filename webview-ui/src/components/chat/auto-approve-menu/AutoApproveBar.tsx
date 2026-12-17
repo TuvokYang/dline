@@ -1,6 +1,9 @@
+import { AnimatePresence } from "framer-motion"
 import { ChevronDownIcon, ShieldCheckIcon } from "lucide-react"
 import { forwardRef, useRef, useState } from "react"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
+import { useAutoApproveActions } from "@/hooks/useAutoApproveActions"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ChatUiText } from "../chat-view/components/ChatUiText"
 import AutoApproveModal from "./AutoApproveModal"
@@ -15,7 +18,8 @@ interface AutoApproveBarProps {
 /** The ref reaches the bar's outer box. */
 const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style, saveSettings }, ref) => {
     const { t } = useUiTranslation()
-    const { autoApprovalSettings, yoloModeToggled, navigateToSettings } = useExtensionState()
+    const { yoloModeToggled, navigateToSettings } = useExtensionState()
+    const { isChecked } = useAutoApproveActions(saveSettings)
 
     const [isModalVisible, setIsModalVisible] = useState(false)
     const buttonRef = useRef<HTMLButtonElement>(null)
@@ -24,45 +28,6 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
         e.preventDefault()
         e.stopPropagation()
         navigateToSettings("features")
-    }
-
-    const getEnabledActionsText = () => {
-        const baseClasses = "truncate text-description group-hover:text-foreground"
-        const enabledActionsNames = Object.keys(autoApprovalSettings.actions).filter(
-            (key) => autoApprovalSettings.actions[key as keyof typeof autoApprovalSettings.actions],
-        )
-        const enabledActions = enabledActionsNames.map((action) => {
-            return ACTION_METADATA.flatMap((a) => [a, a.subAction]).find((a) => a?.id === action)
-        })
-
-        // Filter out parent actions if their subaction is also enabled (show only subaction)
-        const actionsToShow = enabledActions.filter((action) => {
-            if (!action?.shortName) {
-                return false
-            }
-
-            // If this is a parent action and its subaction is enabled, skip it
-            if (action.subAction?.id && enabledActionsNames.includes(action.subAction.id)) {
-                return false
-            }
-
-            return true
-        })
-
-        if (actionsToShow.length === 0) {
-            return <span className={baseClasses}>{t("chatInput.auto.none")}</span>
-        }
-
-        return (
-            <span className={baseClasses}>
-                {actionsToShow.map((action, index) => (
-                    <span key={action?.id}>
-                        {action ? autoApproveText(action, "short", t) : undefined}
-                        {index < actionsToShow.length - 1 && ", "}
-                    </span>
-                ))}
-            </span>
-        )
     }
 
     if (yoloModeToggled) {
@@ -88,27 +53,49 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
         )
     }
 
-    return (
-        <div className="relative select-none" ref={ref} style={style}>
-            <button
-                aria-expanded={isModalVisible}
-                aria-label={t(isModalVisible ? "chatInput.auto.close" : "chatInput.auto.open")}
-                className="group flex w-full min-h-11 cursor-pointer items-center gap-1.5 rounded-chat border-0 bg-transparent px-4 py-2 text-left text-sm text-description hover:text-foreground aria-expanded:text-foreground focus-visible:outline-1 focus-visible:outline-border"
-                onClick={() => setIsModalVisible((visible) => !visible)}
-                ref={buttonRef}
-                type="button">
-                <ShieldCheckIcon aria-hidden="true" className="mr-0.5 size-4 shrink-0" />
-                <span className="whitespace-nowrap text-foreground">{t("chatInput.auto.title")}</span>
-                {getEnabledActionsText()}
-                <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0 group-aria-expanded:rotate-180" />
-            </button>
+    const actions = ACTION_METADATA.map((action) =>
+        action.subAction && isChecked(action.subAction) ? action.subAction : action,
+    ).filter(isChecked)
+    const summary = actions.map((action) => autoApproveText(action, "short", t)).join(", ") || t("chatInput.auto.none")
 
-            <AutoApproveModal
-                buttonRef={buttonRef}
-                isVisible={isModalVisible}
-                saveSettings={saveSettings}
-                setIsVisible={setIsModalVisible}
-            />
+    return (
+        <div className="@container relative flex min-w-0 select-none" ref={ref} style={style}>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <button
+                        aria-expanded={isModalVisible}
+                        aria-label={t(isModalVisible ? "chatInput.auto.close" : "chatInput.auto.open")}
+                        className="group flex min-h-11 w-[30%] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-chat border-0 bg-transparent px-2 py-2 text-left text-sm text-description hover:text-foreground aria-expanded:text-foreground focus-visible:outline-1 focus-visible:outline-border @min-[400px]:px-4"
+                        onClick={() => setIsModalVisible((visible) => !visible)}
+                        ref={buttonRef}
+                        type="button">
+                        <ShieldCheckIcon aria-hidden="true" className="mr-0.5 size-4 shrink-0" />
+                        <span className="hidden min-w-0 truncate text-foreground @min-[360px]:block @min-[520px]:shrink-0">
+                            {t("chatInput.auto.title")}
+                        </span>
+                        <span className="hidden min-w-0 truncate text-description group-hover:text-foreground @min-[520px]:block">
+                            {summary}
+                        </span>
+                        <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0 group-aria-expanded:rotate-180" />
+                    </button>
+                </TooltipTrigger>
+                {!isModalVisible && (
+                    <TooltipContent align="start" contentClassName="flex flex-col gap-1" side="top">
+                        <strong>{t("chatInput.auto.title")}</strong>
+                        {actions.length === 0 ? (
+                            <span>{summary}</span>
+                        ) : (
+                            actions.map((action) => <span key={action.id}>{autoApproveText(action, "label", t)}</span>)
+                        )}
+                    </TooltipContent>
+                )}
+            </Tooltip>
+
+            <AnimatePresence>
+                {isModalVisible && (
+                    <AutoApproveModal buttonRef={buttonRef} saveSettings={saveSettings} setIsVisible={setIsModalVisible} />
+                )}
+            </AnimatePresence>
         </div>
     )
 })

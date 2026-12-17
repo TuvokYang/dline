@@ -29,6 +29,7 @@ import type {
 } from "../../../stores/payload/TaskPayloadEnvelopes"
 import { describeExecutorFailure } from "../../contracts"
 import type { ProductionProviderChunk, ProductionProviderService } from "../ProductionProviderAdapter"
+import { DeepSeekStream, deepSeekMarkup, isDeepSeekModel } from "./DeepSeekMarkup"
 import { closeQuietly, detachOnAbort } from "./detachOnAbort"
 import { projectForEndpoint } from "./endpointMessages"
 import { materializeNativeToolCall, materializePartialNativeToolCall } from "./NativeToolCallMaterialization"
@@ -135,15 +136,17 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         if (!prepared) return
         const turn = new TurnRequest(prepared, { ...input.draft, turnId: prepared.turnId })
         const transientId = `provider:${prepared.turnId}`
-        // A GLM model served by an OpenAI-compatible gateway can write its call as
-        // text instead of returning a native tool call. The reply is parsed from
-        // that dialect restated in Dline's markup; history keeps what it sent.
+        let deepSeek = new DeepSeekStream()
         let replyModelId = turn.request.api.getModel().id
         let translateReply = createZaiToolMarkup(replyModelId)
         // The task can replace its handler mid-turn, and the replacement may
         // serve another model, so the dialect follows the model that answered.
-        const replyMarkup = (value: string, options?: ZaiToolMarkupOptions): string => {
+        const replyMarkup = (value: string, options?: ZaiToolMarkupOptions): string | undefined => {
             const modelId = turn.request.api.getModel().id
+            if (isDeepSeekModel(modelId)) {
+                const { nativeTools } = turn.request
+                return options?.holdOpenCall ? deepSeek.preview(value, nativeTools) : deepSeekMarkup(value, nativeTools)
+            }
             if (modelId !== replyModelId) {
                 replyModelId = modelId
                 translateReply = createZaiToolMarkup(modelId)
@@ -220,7 +223,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                             case "text": {
                                 text += chunk.text
                                 const frame = partialParse.time("xml", () => {
-                                    const markup = replyMarkup(text, { holdOpenCall: true })
+                                    const markup = replyMarkup(text, { holdOpenCall: true }) ?? ""
                                     return xmlPreview.read(markup, markup === text ? chunk.text : undefined)
                                 })
                                 prose = frame.prose
@@ -374,6 +377,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                     // The resent stream starts the reply over, so it is judged from scratch.
                     loopDetector.reset()
                     xmlPreview.resetProse()
+                    deepSeek = new DeepSeekStream()
                     loopVerdict = undefined
                     // Hosted calls the dropped stream left open get no result from it;
                     // the resent stream opens its own rows.
@@ -420,7 +424,12 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             const reasoningContent: ClineAssistantContent[] = [...reasoning.getRedactedThinking()]
             const thinking = reasoning.getCurrentReasoning()
             if (thinking) reasoningContent.push(thinking)
-            const interrupted = interruptedTurn(reasoningContent, reasoningText, assistantProse(replyMarkup(text)))
+            const markup = replyMarkup(text)
+            const interrupted = interruptedTurn(
+                reasoningContent,
+                reasoningText,
+                markup === undefined ? prose : assistantProse(markup),
+            )
             if (interrupted) yield { kind: "interrupted", transientId, ...interrupted }
             return
         }
@@ -436,10 +445,9 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         const request = turn.request
         // The reply is parsed from the model's dialect, while history keeps what it sent.
         const replyText = replyMarkup(text)
+        const written = replyText === undefined ? { text, tools: [] } : this.materializeXmlTools(replyText, xmlPreview)
         const materialized =
-            request.nativeTools || nativeTools.size > 0
-                ? this.materializeNativeTools(nativeTools, replyText, xmlPreview)
-                : this.materializeXmlTools(replyText, xmlPreview)
+            request.nativeTools || nativeTools.size > 0 ? this.materializeNativeTools(nativeTools, written) : written
         // The provider opens its reply with the results of calls an earlier reply
         // deferred, and only accepts the next request when the turn keeps them first.
         const hostedTurn = splitResumedHostedResults(hostedToolBlocks)
@@ -787,10 +795,8 @@ export class DefaultProductionProviderService implements ProductionProviderServi
      */
     private materializeNativeTools(
         tools: Map<string, PendingNativeTool>,
-        text: string,
-        preview: XmlToolPreview,
+        written: { text: string; tools: ToolUse[] },
     ): { text: string; tools: ToolUse[] } {
-        const written = this.materializeXmlTools(text, preview)
         // A gateway can return a call natively and leave the same call in the
         // text. Running both would execute it twice, so a text copy gives way to
         // the native call in the place the reply wrote it: dropping it and

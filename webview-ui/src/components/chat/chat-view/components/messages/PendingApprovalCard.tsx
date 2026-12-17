@@ -3,8 +3,9 @@ import { useCallback } from "react"
 import BrowserSessionRow from "@/components/chat/BrowserSessionRow"
 import ChatRow from "@/components/chat/ChatRow"
 import { useExtensionState } from "@/context/ExtensionStateContext"
+import { ApprovalRenderer } from "@/task-interaction/renderers/PresentationRenderers"
 import type { ChatState } from "../../types/chatTypes"
-import { isBrowserSessionMessage, resolveMessageRowExpanded, toggleMessageRowExpansion } from "../../utils/messageUtils"
+import { isBrowserSessionMessage, readTool, resolveMessageRowExpanded, toggleMessageRowExpansion } from "../../utils/messageUtils"
 
 interface PendingApprovalCardProps {
     message: UiMessage
@@ -33,7 +34,9 @@ export function PendingApprovalCard({ message, lastModifiedMessage, chatState }:
     // The bottom gap separates the card from the Approve and Reject row beneath it.
     return (
         <div className="pb-2" data-testid="pending-approval-card">
-            {isBrowserSessionMessage(message) ? (
+            {readTool(message)?.tool === "genericTool" ? (
+                <ApprovalRenderer message={message} onSelectionChange={() => {}} selection={[]} />
+            ) : isBrowserSessionMessage(message) ? (
                 <BrowserSessionRow
                     expandedRows={expandedRows}
                     isLast
@@ -52,6 +55,7 @@ export function PendingApprovalCard({ message, lastModifiedMessage, chatState }:
                     mode={mode}
                     onSetQuote={setActiveQuote}
                     onToggleExpand={toggleExpand}
+                    pendingApproval
                 />
             )}
         </div>

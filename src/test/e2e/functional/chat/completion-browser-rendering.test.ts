@@ -167,18 +167,16 @@ async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiS
             .toBeGreaterThanOrEqual(index + 1)
     }
 
-    // Ordinary assistant text ends a browser group; the later scroll opens a second group.
+    // Narration between scrolls is retained once, without splitting an active browser into separate frames.
     const frames = sidebar.getByTestId("browser-session-frame")
-    await expect(frames).toHaveCount(2)
-    const navigableSession = sidebar
-        .getByTestId("browser-session")
-        .filter({ has: sidebar.getByTestId("browser-session-toolbar") })
+    await expect(frames).toHaveCount(1)
+    const navigableSession = sidebar.getByTestId("browser-session")
     await expect(navigableSession).toHaveCount(1)
     const frame = navigableSession.getByTestId("browser-session-frame")
     const toolbar = frame.getByTestId("browser-session-toolbar")
     const previous = toolbar.getByRole("button", { name: "Previous browser step" })
     const screenshot = frame.getByRole("img", { name: "Browser screenshot" })
-    const stepsToggle = navigableSession.getByTestId("browser-session-steps-toggle")
+    const header = navigableSession.getByTestId("browser-session-header")
     const steps = navigableSession.getByTestId("browser-session-steps")
     const response = sidebar.getByText(responseMarker, { exact: false })
     await expect(frame).toBeVisible()
@@ -188,10 +186,14 @@ async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiS
     await expect(response).toHaveCount(1)
     await expect(frame.getByRole("button", { name: "Thinking", exact: true })).toHaveCount(0)
     await expect(frames.getByText(responseMarker, { exact: false })).toHaveCount(0)
-    // Each round's thinking sits in the steps card under the frame, folded until the reader opens it.
-    await expect(stepsToggle).toHaveAttribute("aria-expanded", "false")
-    await stepsToggle.press("Enter")
-    await expect(stepsToggle).toHaveAttribute("aria-expanded", "true")
+    // One disclosure owns both the action list and the selected result.
+    await expect(header).toHaveAttribute("aria-expanded", "true")
+    await header.press("Enter")
+    await expect(header).toHaveAttribute("aria-expanded", "false")
+    await expect(steps).toHaveCount(0)
+    await expect(frame).toHaveCount(0)
+    await header.press("Enter")
+    await expect(header).toHaveAttribute("aria-expanded", "true")
     const thinking = steps.getByRole("button", { name: "Thinking", exact: true })
     await expect(thinking).toHaveCount(1)
     await thinking.press("Enter")
@@ -210,6 +212,9 @@ async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiS
         await toolbar.elementHandle(),
     )
     expect(screenshotPrecedesToolbar).toBe(true)
+    const actions = steps.getByTestId("browser-session-step-action")
+    await expect(actions).toHaveCount(3)
+    await expect(actions.last()).toHaveAttribute("aria-pressed", "true")
     const framePrecedesReasoning = await frame.evaluate(
         (frameElement, reasoningElement) => {
             if (!(reasoningElement instanceof Node)) return false
@@ -218,10 +223,13 @@ async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiS
         await reasoning.elementHandle(),
     )
     expect(framePrecedesReasoning).toBe(true)
+    await previous.press("Enter")
+    await expect(actions.nth(1)).toHaveAttribute("aria-pressed", "true")
+    await expect(steps.getByText(reasoningMarker, { exact: false })).toHaveCount(1)
+    await expect(steps.getByText(responseMarker, { exact: false })).toHaveCount(1)
+    await expect(steps.getByTestId("browser-session-frame")).toHaveCount(0)
 
     // Finish reading the earlier steps before returning to the tail for the live completion.
-    await stepsToggle.press("Enter")
-    await expect(stepsToggle).toHaveAttribute("aria-expanded", "false")
     const scrollToBottom = sidebar.getByRole("button", { name: "Scroll to bottom", exact: true })
     if (await scrollToBottom.isVisible()) await scrollToBottom.click()
     server.releaseResponseGate("browser-rendering-completion")
@@ -241,7 +249,8 @@ async function checkBrowserSession(page: Page, sidebar: Frame, server: ClineApiS
 
     await closeAndReopenTask(page, sidebar, taskText)
     const restoredFrames = sidebar.getByTestId("browser-session-frame")
-    await expect(restoredFrames).toHaveCount(2)
+    await expect(restoredFrames).toHaveCount(1)
+    await expect(sidebar.getByTestId("browser-session-step-action")).toHaveCount(3)
     const restoredFrame = restoredFrames.filter({ has: sidebar.getByTestId("browser-session-toolbar") })
     const restoredToolbar = restoredFrame.getByTestId("browser-session-toolbar")
     await expect(restoredFrame).toBeVisible()

@@ -1,7 +1,7 @@
 import { ChevronRightIcon, TerminalIcon } from "lucide-react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
-import { ExecutionMode, StatusLabel, statusTone, ToolStatusIcon, toolToggle } from "./ToolPresentation"
+import { ExecutionMode, StatusLabel, statusTone, ToolStatusIcon, toolIcon, toolToggle } from "./ToolPresentation"
 
 interface CommandToggleProps {
     command: string
@@ -42,7 +42,7 @@ export function CommandToggle({
                 data-testid={activity ? "activity-metadata" : undefined}>
                 <TerminalIcon
                     aria-hidden="true"
-                    className={cn("size-4 shrink-0", statusTone(status))}
+                    className={cn(toolIcon, statusTone(status))}
                     data-testid={activity ? "activity-kind-icon" : undefined}
                 />
                 <ToolStatusIcon status={status} testId={activity ? undefined : "command-status-icon"} />

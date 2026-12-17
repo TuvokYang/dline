@@ -13,10 +13,6 @@ export const zhCN = {
     "settings.ui.features.mcpOnDemand": "按需加载 MCP 工具",
     "settings.ui.features.mcpOnDemandHelp":
         "在提示中按服务器列出 MCP 工具，仅在需要时加载工具的输入结构，而不是在每次请求中发送所有 MCP 工具定义。",
-    "settings.ui.features.native": "原生工具调用",
-    "settings.ui.features.nativeHelp": "可用时使用原生函数调用",
-    "settings.ui.features.parallel": "并行工具调用",
-    "settings.ui.features.parallelHelp": "同时执行多个工具调用",
     "settings.ui.features.active": "活动任务",
     "settings.ui.features.activeHelp": "在环境详情中显示当前活动任务。",
     "settings.ui.features.strictPlan": "严格规划模式",

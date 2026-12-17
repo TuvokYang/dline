@@ -88,8 +88,6 @@ export interface ApiConfiguration {
     requestTimeoutMs?: number
     /** How long a provider stream may stay silent before it is treated as stalled (seconds). */
     streamIdleTimeoutSeconds?: number
-    /** Whether parallel tool calling is enabled */
-    enableParallelToolCalling?: boolean
     /** Report estimated streaming token activity for Task-local rate metrics. */
     onStreamEstimatedTokens?: (tokens: number) => void
 }

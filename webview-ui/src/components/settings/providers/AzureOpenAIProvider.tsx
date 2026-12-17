@@ -18,6 +18,10 @@ import { usePendingProviderConfig } from "./usePendingProviderConfig"
 
 const defaultConfig = AzureOpenAiProviderConfig.create({ streamIncludeUsage: true })
 const formats = [ApiFormat.OPENAI_RESPONSES, ApiFormat.OPENAI_CHAT]
+// An Azure deployment without a declaration inherits native tools from its endpoint.
+const deploymentDefaults = {
+    capabilities: { ...openAiModelInfoSaneDefaults.capabilities, supportsTools: undefined },
+}
 
 interface AzureOpenAIProviderProps {
     profile: ApiProfile
@@ -30,6 +34,7 @@ export function AzureOpenAIProvider({ profile, onUpdate, webTools }: AzureOpenAI
     const id = useId()
     const { config, latest, publish } = usePendingProviderConfig(profile.id, profile.azureOpenai ?? defaultConfig)
     const format = config.legacyApiVersion ? ApiFormat.OPENAI_CHAT : ApiFormat.OPENAI_RESPONSES
+    const model = profile.modelInfo?.id === profile.modelId ? profile.modelInfo : undefined
     const updateConfig = (updates: Partial<AzureOpenAiProviderConfig>) => {
         const next = { ...latest(), ...updates }
         publish(next)
@@ -99,9 +104,10 @@ export function AzureOpenAIProvider({ profile, onUpdate, webTools }: AzureOpenAI
                 />
             </ProfileSection>
             <ModelConfiguration
+                apiFormat={config.apiFormat ?? format}
                 capabilities={config.capabilities}
                 capabilityControls={webTools}
-                defaults={profile.modelInfo ?? openAiModelInfoSaneDefaults}
+                defaults={model ?? deploymentDefaults}
                 fields={{
                     capabilities: [
                         "maxTokens",

@@ -12,6 +12,7 @@ import { useFooterInset } from "@/components/chat/chat-view/components/layout/Ch
 import ChecklistRenderer from "@/components/common/ChecklistRenderer"
 import LightMarkdown from "@/components/common/LightMarkdown"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient } from "@/services/grpc-client"
@@ -56,19 +57,13 @@ const COUNT_CLASS = "shrink-0 rounded-full bg-foreground/10 px-2 text-sm text-fo
 const ToDoListHeader = memo<{
     todoInfo: TodoInfo
     isExpanded: boolean
-    mainTitle: string | null
-}>(({ todoInfo, isExpanded, mainTitle }) => {
-    const { t } = useUiTranslation()
-    const { currentTodo, totalCount, completedCount, progressPercentage } = todoInfo
+    displayText: string
+}>(({ todoInfo, isExpanded, displayText }) => {
+    const { totalCount, completedCount, progressPercentage } = todoInfo
     const isCompleted = completedCount === totalCount
 
-    // Pre-compute display text
-    const displayText = isCompleted ? t("chatInput.focus.completed") : currentTodo?.text || t("chatInput.focus.todoList")
-
     return (
-        <div
-            className={cn("relative flex min-h-7 items-center gap-2 text-sm", isCompleted && "text-success")}
-            title={mainTitle || undefined}>
+        <div className={cn("relative flex min-h-7 items-center gap-2 text-sm", isCompleted && "text-success")}>
             <ListTodoIcon className="size-4 shrink-0" />
             <span className={cn(COUNT_CLASS, isCompleted && "bg-success/20 text-success")}>
                 {completedCount}/{totalCount}
@@ -266,6 +261,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
         const [isExpanded, setIsExpanded] = useState(false)
         const footerInset = useFooterInset(isExpanded)
         const scrollRef = React.useRef<HTMLDivElement>(null)
+        const restoringFocus = React.useRef(false)
         const { focusChainHistory, focusChainTiming } = useExtensionState()
 
         // Parse todo info with caching
@@ -300,7 +296,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
             [openFocusChainFile],
         )
 
-        // Extract # Title for tooltip display
+        // The checklist title belongs to the expanded list, not the current item.
         const mainTitle = useMemo(
             () => (lastProgressMessageText ? extractMainTitle(lastProgressMessageText) : null),
             [lastProgressMessageText],
@@ -351,29 +347,52 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
 
         const isCompleted = todoInfo.completedCount === todoInfo.totalCount
         const hasHistory = historyEntries.length > 0
+        const displayText = isCompleted
+            ? t("chatInput.focus.completed")
+            : todoInfo.currentTodo?.text || t("chatInput.focus.todoList")
 
         return (
             <Popover onOpenChange={setIsExpanded} open={isExpanded}>
-                <PopoverTrigger asChild>
-                    <div
-                        aria-label={t(isExpanded ? "chatInput.focus.collapse" : "chatInput.focus.expand")}
-                        className="cursor-pointer select-none text-description hover:text-foreground focus-visible:outline-1 focus-visible:outline-border"
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault()
-                                e.stopPropagation()
-                                handleToggle()
-                            }
-                        }}
-                        role="button"
-                        tabIndex={0}>
-                        <ToDoListHeader isExpanded={isExpanded} mainTitle={mainTitle} todoInfo={todoInfo} />
-                    </div>
-                </PopoverTrigger>
+                <Tooltip disableHoverableContent>
+                    <TooltipTrigger
+                        asChild
+                        onFocus={(event) => {
+                            if (restoringFocus.current) event.preventDefault()
+                        }}>
+                        <PopoverTrigger asChild>
+                            <div
+                                aria-label={t(isExpanded ? "chatInput.focus.collapse" : "chatInput.focus.expand")}
+                                className="cursor-pointer select-none text-description hover:text-foreground focus-visible:outline-1 focus-visible:outline-border"
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault()
+                                        e.stopPropagation()
+                                        handleToggle()
+                                    }
+                                }}
+                                role="button"
+                                tabIndex={0}>
+                                <ToDoListHeader displayText={displayText} isExpanded={isExpanded} todoInfo={todoInfo} />
+                            </div>
+                        </PopoverTrigger>
+                    </TooltipTrigger>
+                    {!isExpanded && (
+                        <TooltipContent contentClassName="min-w-0 wrap-anywhere" side="top" sideOffset={6}>
+                            <LightMarkdown compact text={displayText} />
+                        </TooltipContent>
+                    )}
+                </Tooltip>
                 <PopoverContent
                     aria-label={mainTitle || t("chatInput.focus.todoList")}
                     avoidCollisions={false}
                     className="focus-chain-popover w-(--radix-popover-trigger-width) overflow-hidden rounded-chat bg-[var(--vscode-sideBar-background,var(--vscode-editor-background))] p-0 text-foreground"
+                    onCloseAutoFocus={() => {
+                        // Keep Radix focus restoration without reopening a hint over the adjacent controls.
+                        restoringFocus.current = true
+                        queueMicrotask(() => {
+                            restoringFocus.current = false
+                        })
+                    }}
                     showArrow={false}
                     side="bottom"
                     sideOffset={8}>

@@ -48,7 +48,6 @@ export interface ApiHandlerContext {
     requestTimeoutMs?: number
     /** How long a provider stream may stay silent before it is treated as stalled. */
     streamIdleTimeoutSeconds?: number
-    enableParallelToolCalling?: boolean
     onStreamEstimatedTokens?: (tokens: number) => void
 }
 
@@ -128,6 +127,7 @@ export interface ApiHandlerModel {
 
 export interface ApiProviderInfo {
     providerId: string
+    selectedApiFormat?: ApiFormat
     model: ApiHandlerModel
     mode: Mode
     customPrompt?: string

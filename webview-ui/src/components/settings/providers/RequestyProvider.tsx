@@ -15,7 +15,9 @@ interface RequestyProviderProps {
 }
 
 export const RequestyProvider = ({ showModelOptions, isPopup, profile, onUpdate }: RequestyProviderProps) => {
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("requesty")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("requesty", {
+        openKey: showModelOptions ? profile.id : undefined,
+    })
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (

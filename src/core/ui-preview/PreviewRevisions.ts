@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import path from "node:path"
 import { mediaSource, standaloneFormat } from "@shared/ui-preview"
 import {
     hashText,
@@ -8,6 +9,7 @@ import {
     type PreviewFile,
     type PreviewRevision,
     type PreviewSummary,
+    type Publication,
     REVISION_LIMIT,
     validateFiles,
 } from "./PreviewData"
@@ -20,13 +22,14 @@ export interface RevisionRef {
 
 export interface PreviewCommit {
     readonly revision: PreviewSummary
+    readonly files: readonly PreviewFile[]
     readonly created: boolean
 }
 
 export class PreviewRevisions {
     constructor(private readonly store: PreviewStore) {}
 
-    async commit(change: PreviewChange, requestId: string, authorize: () => void, signal?: AbortSignal): Promise<PreviewCommit> {
+    async commit(change: Publication, requestId: string, authorize: () => void, signal?: AbortSignal): Promise<PreviewCommit> {
         const document = await this.store.load()
         const fingerprint = hashText(JSON.stringify(change))
         const replay = document.revisions.find((revision) => revision.requestId === requestId)
@@ -34,13 +37,17 @@ export class PreviewRevisions {
             if (replay.fingerprint !== fingerprint) {
                 throw new PreviewError("call_conflict", "This call already published a different preview revision.")
             }
-            return { revision: summary(replay), created: false }
+            return {
+                revision: summary(replay),
+                files: replay.files.map((file) => resolveFile(document, file)),
+                created: false,
+            }
         }
         if (document.revisions.length >= REVISION_LIMIT) {
             throw new PreviewError("capacity_exceeded", "Task preview storage has reached its revision limit.")
         }
         const { identity, parentId, files } = prepareRevision(document, change)
-        validateFiles(files)
+        if (change.kind !== "link_video") validateFiles(files)
         const format = standaloneFormat({ ...identity, files })
         if (format && !mediaSource(format, files[0].content)) {
             throw new PreviewError("invalid_input", "The media source must match the saved file type.")
@@ -51,6 +58,7 @@ export class PreviewRevisions {
             parentId,
             requestId,
             fingerprint,
+            ...(change.kind === "link_video" ? { video: change.video } : {}),
             files: files.map((entry) => {
                 const digest = hashText(entry.content)
                 document.blobs[digest] = entry.content
@@ -59,16 +67,23 @@ export class PreviewRevisions {
         }
         document.revisions.push(revision)
         await this.store.publish(document, authorize, signal)
-        return { revision: summary(revision), created: true }
+        return { revision: summary(revision), files, created: true }
     }
 
     async read(ref: RevisionRef): Promise<PreviewSummary> {
         return summary(findRevision(await this.store.load(), ref))
     }
 
+    async videoLink(ref: RevisionRef) {
+        const { video } = findRevision(await this.store.load(), ref)
+        if (!video) throw new PreviewError("version_missing", "This revision is not a linked video.")
+        return video
+    }
+
     async editorSnapshot(ref: RevisionRef) {
         const document = await this.store.load()
         const selected = findRevision(document, ref)
+        if (selected.video) throw new PreviewError("invalid_input", "Linked videos have no editable source.")
         const versions = document.revisions.filter((item) => item.previewId === ref.previewId)
         return {
             revision: summary(selected),
@@ -85,7 +100,11 @@ export class PreviewRevisions {
     }
 }
 
-function prepareRevision(document: PreviewDocument, change: PreviewChange) {
+function prepareRevision(document: PreviewDocument, change: Publication) {
+    if (change.kind === "link_video") {
+        const title = path.basename(change.video.path).trim().slice(0, 120)
+        return { identity: { previewId: randomUUID(), title, framework: "html" as const }, parentId: null, files: [] }
+    }
     if (change.kind === "create") {
         return {
             identity: { previewId: randomUUID(), title: change.title, framework: change.framework },
@@ -102,8 +121,8 @@ function prepareRevision(document: PreviewDocument, change: PreviewChange) {
 }
 
 function summary(revision: PreviewRevision): PreviewSummary {
-    const { requestId: _requestId, fingerprint: _fingerprint, ...current } = revision
-    return current
+    const { requestId: _requestId, fingerprint: _fingerprint, video, ...current } = revision
+    return video ? { ...current, videoPath: video.path } : current
 }
 
 function findRevision(document: PreviewDocument, ref: RevisionRef): PreviewRevision {
@@ -114,6 +133,7 @@ function findRevision(document: PreviewDocument, ref: RevisionRef): PreviewRevis
 
 function resolveParent(document: PreviewDocument, change: Extract<PreviewChange, { kind: "update" }>): PreviewRevision {
     const parent = findRevision(document, { previewId: change.previewId, versionId: change.baseId })
+    if (parent.video) throw new PreviewError("invalid_input", "Linked videos cannot be edited as source revisions.")
     const latest = document.revisions
         .slice()
         .reverse()

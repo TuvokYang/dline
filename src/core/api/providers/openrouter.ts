@@ -1,6 +1,7 @@
 import { setTimeout as setTimeoutPromise } from "node:timers/promises"
 import { findCatalogModel } from "@core/model-registry/provider-model-lookup"
 import { ModelInfo, openRouterDefaultModelId, openRouterDefaultModelInfo } from "@shared/api"
+import { ApiFormat } from "@shared/proto/dline/models/metadata"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { shouldSkipReasoningForModel } from "@utils/model-utils"
 import axios from "axios"
@@ -84,7 +85,6 @@ export class OpenRouterHandler extends ApiHandler {
             this.thinkingBudgetTokens,
             this.config?.openRouterProviderSorting,
             tools,
-            this.ctx.enableParallelToolCalling,
             this.config?.reasoning,
         )
 
@@ -271,6 +271,10 @@ export class OpenRouterHandler extends ApiHandler {
             Logger.error("Error fetching OpenRouter generation details:", error)
             throw error
         }
+    }
+
+    override getSelectedApiFormat(): ApiFormat {
+        return ApiFormat.OPENAI_CHAT
     }
 
     getModel(): { id: string; info: ModelInfo } {

@@ -24,7 +24,8 @@ export function requestMetadata(
         api_message_count: messageCount,
         api_tool_count: toolCount,
         api_server_tool_count: options?.serverTools?.length ?? 0,
-        api_parallel_tools: context.enableParallelToolCalling === true,
+        // Permission to return independent calls, not the number executed concurrently.
+        api_parallel_tools: true,
         ...(finiteNonnegative(context.requestTimeoutMs) ? { api_timeout_ms: context.requestTimeoutMs } : {}),
         ...(finiteNonnegative(options?.generation?.maxOutputTokens)
             ? { api_max_output_tokens: options.generation.maxOutputTokens }

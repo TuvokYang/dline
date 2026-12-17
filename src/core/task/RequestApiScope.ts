@@ -108,6 +108,7 @@ export function createRequestApiScope(
     const frozenWebToolsEnabled = webToolsEnabled === true
     const providerInfo: Readonly<ApiProviderInfo> = Object.freeze({
         providerId,
+        selectedApiFormat,
         model,
         mode,
         ...(customPrompt === undefined ? {} : { customPrompt }),

@@ -3,7 +3,6 @@ import type React from "react"
 import { useMemo } from "react"
 import BrowserSessionRow from "@/components/chat/BrowserSessionRow"
 import ChatRow from "@/components/chat/ChatRow"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "@/components/chat/constants"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { cn } from "@/lib/utils"
 import type { RowExpansionOrigin } from "../../types/chatTypes"
@@ -97,7 +96,7 @@ export const RowContent: React.FC<RowContentProps> = ({
     if (isToolGroup(row)) {
         return (
             <div>
-                <div className={TOOL_RESPONSE_SCROLL_CLASS} data-testid="tool-group-scroll">
+                <div className="chat-card-viewport max-h-[min(60vh,80cqh)]" data-testid="tool-group-scroll">
                     <ToolGroupRenderer allMessages={modifiedMessages} isLastGroup={isLastToolActivity} messages={row} />
                 </div>
                 {attachedCheckpoints.map((checkpoint) => (

@@ -2,7 +2,8 @@ import { readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import * as path from "node:path"
 import { mockFetchForTesting } from "@shared/net"
-import { describe, expect, it } from "vitest"
+import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
+import { describe, expect, it, vi } from "vitest"
 import { listingCacheKey, readCachedListing, writeCachedListing } from "../listing-cache"
 import { discoverProviderModels } from "../model-refresh"
 
@@ -64,6 +65,39 @@ describe("listing cache", () => {
                 discoverProviderModels("openai", { apiKey: "key" }, { persist: false, forceRefresh: true }),
             )
             expect(requests).toHaveLength(2)
+        })
+    })
+
+    it("shares the public OpenCode listing per plan, rechecks expiry and retries an empty refresh", async () => {
+        await withHomeDir(async () => {
+            const clock = vi.spyOn(Date, "now").mockReturnValue(1_000)
+            const requests: string[] = []
+            const transport: typeof fetch = async (url, init) => {
+                expect(new Headers(init?.headers).has("authorization")).toBe(false)
+                requests.push(String(url))
+                const api = { chat: { base_url: "https://opencode.ai/inference/go/openai/v1" } }
+                const data = requests.length === 3 ? [] : [{ id: "deepseek-example", api }]
+                return Response.json({ data })
+            }
+            const open = (profileId: string, plan = "opencode-go", forceRefresh = false) =>
+                discoverProviderModels(plan, { profileId, apiKey: "unused" }, { forceRefresh, throwOnError: true })
+            try {
+                await mockFetchForTesting(transport, async () => {
+                    await open("first")
+                    clock.mockReturnValue(1_000 + MODEL_LIST_TTL_MS - 1)
+                    await open("second")
+                    expect(requests).toHaveLength(1)
+                    await open("second", "opencode-console")
+                    expect(requests[1]).not.toBe(requests[0])
+                    clock.mockReturnValue(1_000 + MODEL_LIST_TTL_MS)
+                    expect(await open("second")).toHaveProperty("deepseek-example")
+                    await open("first")
+                    await open("first", "opencode-go", true)
+                    expect(requests.slice(2)).toEqual([requests[0], requests[0], requests[0]])
+                })
+            } finally {
+                clock.mockRestore()
+            }
         })
     })
 

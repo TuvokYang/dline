@@ -168,7 +168,7 @@ async function urlContent(url: string, fetcher: UrlContentFetcher): Promise<stri
     try {
         await fetcher.launchBrowser()
         try {
-            const markdown = await fetcher.urlToMarkdown(url)
+            const { content: markdown } = await fetcher.urlToMarkdown(url)
             telemetryService.captureMentionUsed("url", markdown.length)
             result = markdown
         } finally {

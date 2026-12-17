@@ -34,9 +34,9 @@ function Gallery() {
     return (
         <div className="flex flex-col gap-8">
             <Section title="Reply (working_respond)">
-                <ToolRowStub label="Dline read 2 files" />
+                <ToolRowStub label="Read 2 files" />
                 <AgentUpdateRow kind="reply" text={REPLY_TEXT} />
-                <ToolRowStub label="Dline performed 1 search" />
+                <ToolRowStub label="Performed 1 search" />
             </Section>
             <Section title="Phase report (phase_report)">
                 <ToolRowStub label="Dline ran a command" />

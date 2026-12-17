@@ -1,6 +1,5 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
 import { Int64Request } from "@shared/proto/dline/common"
-import { CheckIcon } from "lucide-react"
 import { memo } from "react"
 import { PLATFORM_CONFIG, PlatformType } from "@/config/platform.config"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -12,6 +11,25 @@ import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import { MarkdownRow } from "./MarkdownRow"
 import QuoteButton from "./QuoteButton"
 import { ResultHeader } from "./ResultHeader"
+import { toolIcon } from "./ToolPresentation"
+
+/** The plan notepad with the lower lines replaced by the completion check. */
+export function CompletedPlanIcon() {
+    return (
+        <svg
+            aria-hidden="true"
+            className={cn(toolIcon, "text-success")}
+            fill="none"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="2"
+            viewBox="0 0 24 24">
+            <rect height="18" rx="2" width="18" x="3" y="4" />
+            <path d="M8 2v4m4-4v4m4-4v4M7 10h10m-10 6 3.5 3 6.5-6" />
+        </svg>
+    )
+}
 
 interface CompletionOutputRowProps {
     text: string
@@ -46,7 +64,7 @@ export const CompletionOutputRow = memo(
                     <ResultHeader
                         content={text}
                         elapsedLabel={elapsedLabel}
-                        icon={<CheckIcon className="size-4 shrink-0 text-success" />}
+                        icon={<CompletedPlanIcon />}
                         message={message}
                         title={t("chatRows.header.taskCompleted")}
                     />

@@ -12,11 +12,12 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import MarkdownBlock from "../common/MarkdownBlock"
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import { ActivityActions } from "./activity/ActivityActions"
+import { RunTiming, timedHeader } from "./activity/RunTiming"
 import { SubagentMetrics } from "./activity/SubagentMetrics"
 import { SubagentRetryTimeline } from "./activity/SubagentRetryTimeline"
 import { SubagentRuntimeConfig } from "./activity/SubagentRuntimeConfig"
+import { SubagentTask } from "./activity/SubagentTask"
 import { SubagentToolTimeline } from "./activity/SubagentToolTimeline"
 import { SubagentWorkSection } from "./activity/SubagentWorkSection"
 import { buildSubagentActivityPresentation, normalizeSubagentDisplayText } from "./activity/subagent-activity-model"
@@ -88,38 +89,6 @@ function BatchCounts({ items }: { items: SubagentDisplayItem[] }) {
                 ) : null
             })}
         </span>
-    )
-}
-
-function SubagentContext({ context }: { context: string }) {
-    const { t } = useUiTranslation()
-    const displayContext = normalizeSubagentDisplayText(context)
-    return (
-        <Popover>
-            <PopoverTrigger asChild>
-                <button
-                    aria-label={t("chatRows.subagent.showFullContext")}
-                    className="flex w-full min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-sm border-0 bg-foreground/5 px-2 py-1 text-left text-xs text-foreground hover:bg-toolbar-hover"
-                    data-testid="subagent-context"
-                    type="button">
-                    <span className="shrink-0 font-semibold">{t("chatRows.common.context")}</span>
-                    <span className="min-w-0 flex-1 truncate whitespace-nowrap" data-testid="subagent-context-content">
-                        {displayContext}
-                    </span>
-                </button>
-            </PopoverTrigger>
-            <PopoverContent
-                align="start"
-                className="max-h-[60vh] w-(--radix-popover-trigger-width) overflow-y-auto p-3"
-                data-testid="subagent-context-popover"
-                sideOffset={6}>
-                <div
-                    className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-left text-xs text-foreground"
-                    data-testid="subagent-context-popover-content">
-                    {displayContext}
-                </div>
-            </PopoverContent>
-        </Popover>
     )
 }
 
@@ -444,7 +413,8 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
         }))
     }
     return (
-        <div className="min-w-0">
+        <div className={toolRow} data-testid="subagent-group">
+            {!collapsed && <StatusRail status={data.status} testId="subagent-group-accent" />}
             <div className={toolHeader}>
                 <button
                     aria-expanded={!collapsed}
@@ -475,7 +445,7 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                 )}
             </div>
             {!collapsed && (
-                <div className={`space-y-2 pr-0.5 ${TOOL_RESPONSE_SCROLL_CLASS}`} data-testid="subagent-list-scroll">
+                <div className={`space-y-2 pl-4 ${TOOL_RESPONSE_SCROLL_CLASS}`} data-testid="subagent-list-scroll">
                     {data.items.map((entry, index) => {
                         const displayStatus: DisplayStatus = entry.status
                         const itemKey = entry.jobId ?? String(entry.index)
@@ -492,7 +462,6 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                         const taskExpanded = expandedSections[itemKey]?.task ?? true
                         const toolsExpanded = expandedSections[itemKey]?.tools ?? true
                         const outputExpanded = expandedSections[itemKey]?.output ?? false
-                        const hasStructuredPrompt = Boolean(entry.task || entry.context)
                         const displaySubagentName = entry.subagentName?.trim() || defaultName
                         const isStreamingPromptUnderConstruction =
                             isPromptConstructionRow && message.partial === true && index === data.items.length - 1
@@ -502,14 +471,14 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                             <div
                                 className={cn(
                                     toolRow,
-                                    "flex max-h-[max(30vh,240px)] flex-col",
+                                    "@container flex max-h-[max(30vh,240px)] flex-col",
                                     !isItemCollapsed && "bg-foreground/5",
                                 )}
                                 data-testid="subagent-item"
                                 key={itemKey}>
                                 {!isItemCollapsed && <StatusRail status={displayStatus} testId="subagent-accent" />}
                                 <div
-                                    className={cn(toolHeader, "shrink-0 flex-wrap items-start gap-y-0")}
+                                    className={cn(toolHeader, timedHeader, "shrink-0 items-start gap-y-0")}
                                     data-testid="subagent-item-header">
                                     <button
                                         aria-expanded={!isItemCollapsed}
@@ -547,6 +516,13 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                                             </span>
                                         )}
                                     </button>
+                                    <RunTiming
+                                        active={entry.status === "running"}
+                                        finishedAt={entry.finishedAt}
+                                        kind="subagent"
+                                        startedAt={entry.startedAt}
+                                        timeoutSeconds={entry.timeoutSeconds}
+                                    />
                                     <div className="ml-auto flex h-6 shrink-0 items-center gap-1">
                                         {taskId && entry.jobId && (
                                             <ActivityActions
@@ -570,25 +546,22 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                                         cacheHitRate={entry.cacheHitRate}
                                         cacheReadTokens={entry.cacheReadTokens}
                                         cacheWriteTokens={entry.cacheWriteTokens}
-                                        className="basis-full pl-8"
+                                        className="col-span-full"
                                         contextTokens={entry.contextTokens}
                                         contextWindow={entry.contextWindow}
                                         currency={entry.currency}
-                                        finishedAt={entry.finishedAt}
                                         inputTokens={entry.inputTokens}
                                         outputTokens={entry.outputTokens}
-                                        startedAt={entry.startedAt}
-                                        toolCalls={toolCount}
+                                        profileName={entry.runtime?.profileName}
+                                        toolCalls={toolCount || entry.toolCalls}
                                         totalCost={entry.totalCost}
                                     />
-                                    <SubagentRuntimeConfig
-                                        className="basis-full pl-8"
-                                        runtime={entry.runtime}
-                                        timeoutSeconds={entry.timeoutSeconds}
-                                    />
+                                    {!isItemCollapsed && (
+                                        <SubagentRuntimeConfig className="col-span-full" runtime={entry.runtime} />
+                                    )}
                                     {entry.retryUnavailableReason && (
                                         <div
-                                            className="basis-full pl-8 text-[11px] text-warning whitespace-pre-wrap break-words"
+                                            className="col-span-full text-[11px] text-warning whitespace-pre-wrap break-words"
                                             data-testid="subagent-retry-unavailable-reason">
                                             {entry.retryUnavailableReason}
                                         </div>
@@ -598,57 +571,24 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                                     <div
                                         className="flex min-h-0 flex-[0_1_auto] flex-col overflow-y-auto px-2 pb-1.5"
                                         data-testid="subagent-item-body">
-                                        <SubagentWorkSection
-                                            ariaLabel={
-                                                taskExpanded
-                                                    ? t("chatRows.subagent.collapseTask")
-                                                    : t("chatRows.subagent.expandTask")
-                                            }
+                                        <SubagentTask
+                                            context={entry.context}
                                             expanded={taskExpanded}
                                             onToggle={() => toggleSection(itemKey, "task")}
-                                            scrollTestId="subagent-task-scroll"
-                                            title={t("chatRows.subagent.section.task")}>
-                                            <div className="min-w-0 max-w-full space-y-1.5">
-                                                {hasStructuredPrompt ? (
-                                                    <>
-                                                        {entry.task && (
-                                                            <h4 className="m-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs font-semibold text-foreground">
-                                                                {normalizeSubagentDisplayText(entry.task)}
-                                                            </h4>
-                                                        )}
-                                                    </>
-                                                ) : (
-                                                    <SubagentPromptText
-                                                        isExpanded={expandedPrompts[entry.index] === true}
-                                                        onShowMore={() => expandPrompt(entry.index)}
-                                                        prompt={entry.prompt}
-                                                    />
-                                                )}
-                                            </div>
-                                        </SubagentWorkSection>
-                                        {entry.context && (
-                                            <div className="shrink-0 py-1">
-                                                <SubagentContext context={entry.context} />
-                                            </div>
-                                        )}
+                                            task={entry.task}>
+                                            <SubagentPromptText
+                                                isExpanded={expandedPrompts[entry.index] === true}
+                                                onShowMore={() => expandPrompt(entry.index)}
+                                                prompt={entry.prompt}
+                                            />
+                                        </SubagentTask>
                                         {showToolsSection && (
-                                            <SubagentWorkSection
-                                                ariaLabel={
-                                                    toolsExpanded
-                                                        ? t("chatRows.subagent.collapseTools")
-                                                        : t("chatRows.subagent.expandTools")
-                                                }
+                                            <SubagentToolTimeline
+                                                compact
                                                 expanded={toolsExpanded}
                                                 onToggle={() => toggleSection(itemKey, "tools")}
-                                                scrollTestId="subagent-tools-scroll"
-                                                title={t("chatRows.subagent.section.tools", { count: toolSteps.length })}>
-                                                <SubagentToolTimeline
-                                                    compact
-                                                    detailsMode="none"
-                                                    showHeader={false}
-                                                    steps={toolSteps}
-                                                />
-                                            </SubagentWorkSection>
+                                                steps={toolSteps}
+                                            />
                                         )}
                                         {showOutputSection && (
                                             <SubagentWorkSection

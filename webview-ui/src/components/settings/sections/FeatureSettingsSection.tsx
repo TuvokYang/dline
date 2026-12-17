@@ -77,20 +77,6 @@ const agentFeatures = (t: UiTranslator): FeatureToggle[] => [
         settingKey: "mcpToolsOnDemandEnabled",
     },
     {
-        id: "native-tool-call",
-        label: t("settings.ui.features.native"),
-        description: t("settings.ui.features.nativeHelp"),
-        stateKey: "nativeToolCallSetting",
-        settingKey: "nativeToolCallEnabled",
-    },
-    {
-        id: "parallel-tool-calling",
-        label: t("settings.ui.features.parallel"),
-        description: t("settings.ui.features.parallelHelp"),
-        stateKey: "enableParallelToolCalling",
-        settingKey: "enableParallelToolCalling",
-    },
-    {
         id: "active-tasks-env-details",
         label: t("settings.ui.features.active"),
         description: t("settings.ui.features.activeHelp"),
@@ -295,8 +281,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         externalFileCheckpoints,
         focusChainSettings,
         remoteConfigSettings,
-        nativeToolCallSetting,
-        enableParallelToolCalling,
         maxParallelToolCalls,
         maxParallelSubagents,
         backgroundEditEnabled,
@@ -367,7 +351,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         enableCheckpointsSetting,
         strictPlanModeEnabled,
         hooksEnabled,
-        nativeToolCallSetting,
         focusChainEnabled: focusChainSettings?.enabled,
         useAutoCondense,
         subagentsEnabled,
@@ -378,7 +361,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         worktreesEnabled: worktreesEnabled?.user,
         accountEnabled: accountEnabled?.user,
         externalFileCheckpoints: externalFileCheckpoints?.user,
-        enableParallelToolCalling,
         backgroundEditEnabled,
         doubleCheckCompletionEnabled,
         lazyTeammateModeEnabled,
@@ -450,17 +432,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
                                             valueWidth="w-6"
                                         />
                                     )}
-                                    {feature.id === "parallel-tool-calling" && featureState[feature.stateKey] && (
-                                        <SettingsSlider
-                                            label={t("settings.ui.features.parallelTools", { max: MAX_PARALLEL_TOOL_CALLS })}
-                                            max={MAX_PARALLEL_TOOL_CALLS}
-                                            min={MIN_PARALLEL_EXECUTIONS}
-                                            onChange={handleMaxParallelToolCallsChange}
-                                            step={1}
-                                            value={resolveMaxParallelToolCalls(maxParallelToolCalls, true)}
-                                            valueWidth="w-6"
-                                        />
-                                    )}
                                     {feature.id === "focus-chain" && featureState[feature.stateKey] && (
                                         <SettingsSlider
                                             label={t("settings.ui.features.reminder")}
@@ -481,6 +452,15 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
                                     )}
                                 </div>
                             ))}
+                            <SettingsSlider
+                                label={t("settings.ui.features.parallelTools", { max: MAX_PARALLEL_TOOL_CALLS })}
+                                max={MAX_PARALLEL_TOOL_CALLS}
+                                min={MIN_PARALLEL_EXECUTIONS}
+                                onChange={handleMaxParallelToolCallsChange}
+                                step={1}
+                                value={resolveMaxParallelToolCalls(maxParallelToolCalls)}
+                                valueWidth="w-6"
+                            />
                             <SpeechInputSettings
                                 enabled={speechInputEnabled === true}
                                 onEnabledChange={(enabled) => updateSetting("speechInputEnabled", enabled)}

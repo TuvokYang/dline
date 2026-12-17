@@ -31,7 +31,7 @@ export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdat
         models: claudeCodeModels,
         defaultModelId: claudeCodeDefaultModelId,
         catalogRefresh,
-    } = useProviderModels("claude-code")
+    } = useProviderModels("claude-code", { openKey: showModelOptions ? profile.id : undefined })
 
     const pc = profile.claudeCode ?? ClaudeCodeProviderConfig.create()
     const modelId = resolveProfileModelId(profile, { defaultModelId: claudeCodeDefaultModelId })

@@ -24,6 +24,7 @@ function riskFacts(
     const facts: Record<string, string | number | boolean> = { toolName: block.name }
     const scope = admission.scope
     if (scope?.isExternalPath !== undefined) facts.isExternalPath = scope.isExternalPath
+    if (scope?.readsPreviewFile) facts.readsPreviewFile = true
     if (scope?.awayCommand !== undefined) facts.awayCommand = scope.awayCommand
     if (scope?.isSafeCommand !== undefined) facts.isSafeCommand = scope.isSafeCommand
     if (scope?.isToolAutoApproveEnabled !== undefined) facts.isToolAutoApproveEnabled = scope.isToolAutoApproveEnabled

@@ -76,6 +76,28 @@ describe("file operation links in chat", () => {
         expect(details.queryAllByRole("link").map((node) => node.getAttribute("href"))).toEqual(targets)
     })
 
+    it("explains a folded move failure and preserves the full code and source link in details", () => {
+        const move = { ...copy, operation: "move", status: "failed", failureCode: "target_exists" } as const
+        const view = (isExpanded: boolean, failureCode: string = move.failureCode) => (
+            <UiLanguageProvider language="en">
+                <FilesystemOperationRow
+                    isExpanded={isExpanded}
+                    onToggleExpand={vi.fn()}
+                    presentation={{ ...move, failureCode }}
+                />
+            </UiLanguageProvider>
+        )
+        const { rerender } = render(view(false))
+        const toggle = screen.getByRole("button", { expanded: false })
+        expect(toggle).toHaveAccessibleDescription(/target.*exist/i)
+        expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([source])
+        rerender(view(true))
+        expect(toggle).not.toHaveAttribute("aria-describedby")
+        expect(screen.getByTestId("filesystem-operation")).toHaveTextContent(move.failureCode)
+        rerender(view(false, "EBUSY"))
+        expect(toggle).toHaveAccessibleDescription("EBUSY")
+    })
+
     it("reports a missing historical source without opening the failed destination", async () => {
         mocks.ifFileExistsRelativePath.mockResolvedValue({ value: false })
         mocks.openFileRelativePath.mockClear()

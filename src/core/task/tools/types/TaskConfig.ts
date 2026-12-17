@@ -90,7 +90,6 @@ export interface TaskConfig {
     yoloModeToggled: boolean
     doubleCheckCompletionEnabled: boolean
     vscodeTerminalExecutionMode: "vscodeTerminal" | "backgroundExec"
-    enableParallelToolCalling: boolean
     isSubagentExecution: boolean
     /** Request-frozen global Web Tools switch. */
     webToolsEnabled?: boolean
@@ -136,7 +135,7 @@ export interface TaskConfig {
     admissionOutcome?: ToolAdmissionOutcome
     /** Scope and path facts for this approved filesystem invocation, resolved outside the handler. */
     approvedFilesystemCall?: ApprovedFilesystemCall
-    previews?: Pick<PreviewService, "commitWithOutcome" | "read" | "readFile">
+    previews?: Pick<PreviewService, "commitWithOutcome" | "linkVideo" | "read" | "readFile">
 
     // Callbacks (strongly typed)
     callbacks: TaskCallbacks

@@ -8,8 +8,62 @@ import { withSearchChoice } from "@shared/providers/model-web-search"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { isNativeToolCallingConfig } from "@/utils/model-utils"
 import { OpenAiHandler } from "../openai"
+import { OpenRouterHandler } from "../openrouter"
 
 afterEach(() => vi.restoreAllMocks())
+
+describe("provider tool protocols", () => {
+    it.each(["openai", "openrouter"])("%s enables parallel Chat calls only when sending client tools", async (provider) => {
+        const create = vi.fn().mockResolvedValue({ [Symbol.asyncIterator]: async function* () {} })
+        const prototype = provider === "openai" ? OpenAiHandler.prototype : OpenRouterHandler.prototype
+        vi.spyOn(prototype as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({
+            chat: { completions: { create } },
+        })
+        const modelId = "fixture/chat"
+        const profile = ApiProfile.create({ provider, modelId, modelInfo: { id: modelId, apiFormats: [ApiFormat.OPENAI_CHAT] } })
+        const handler = buildApiHandlerFromProfile({}, "act", profile)
+        const tool = { type: "function" as const, function: { name: "read_file", parameters: { type: "object" } } }
+        for (const tools of [[tool], []]) {
+            for await (const _chunk of handler.createMessage("sys", [{ role: "user", content: "test" }], tools)) {
+                // Only capture the outgoing SDK payload.
+            }
+        }
+        expect(create.mock.calls[0][0]).toMatchObject({ tools: [tool], parallel_tool_calls: true })
+        expect(create.mock.calls[1][0]).not.toHaveProperty("parallel_tool_calls")
+    })
+
+    it.each([
+        ["anthropic", undefined, ApiFormat.ANTHROPIC_CHAT, true],
+        ["anthropic", false, ApiFormat.ANTHROPIC_CHAT, false],
+        ["openai", undefined, ApiFormat.OPENAI_RESPONSES, true],
+        ["openai", false, ApiFormat.OPENAI_RESPONSES, false],
+        ["openai", undefined, ApiFormat.OPENAI_CHAT, false],
+        ["azure-openai", undefined, ApiFormat.OPENAI_RESPONSES, true],
+        ["azure-openai", undefined, ApiFormat.OPENAI_CHAT, false],
+        ["opencode", undefined, ApiFormat.ANTHROPIC_CHAT, true],
+        ["opencode", false, ApiFormat.OPENAI_RESPONSES, false],
+        ["openrouter", undefined, ApiFormat.OPENAI_CHAT, false],
+        ["openrouter", true, ApiFormat.OPENAI_CHAT, true],
+    ] as const)("%s declared=%s format=%s native=%s", (provider, supportsTools, format, expected) => {
+        const modelId = "vendor/deepseek-example"
+        const profile = ApiProfile.create({
+            provider,
+            modelId,
+            modelInfo: {
+                id: modelId,
+                apiFormats: provider === "openrouter" ? [ApiFormat.OPENAI_RESPONSES] : undefined,
+                capabilities: { supportsTools },
+            },
+            ...(provider === "openai" ? { openai: { apiFormat: format } } : {}),
+            ...(provider === "azure-openai" ? { azureOpenai: { apiFormat: format } } : {}),
+            ...(provider === "opencode" ? { opencode: { apiFormat: format, mode: 2 } } : {}),
+        })
+        const handler = buildApiHandlerFromProfile({}, "act", profile)
+        const scope = createRequestApiScope(handler, "act", undefined, false, undefined, false, isNativeToolCallingConfig)
+        expect(scope.selectedApiFormat).toBe(format)
+        expect(isNativeToolCallingConfig(scope.providerInfo)).toBe(expected)
+    })
+})
 
 describe("model-scoped hosted Search requests", () => {
     it.each([
@@ -28,7 +82,7 @@ describe("model-scoped hosted Search requests", () => {
                 modelInfo: choose ? withSearchChoice("opaque-search-endpoint", undefined) : undefined,
                 openai: {
                     apiFormat: format,
-                    capabilities: { supportsTools: true },
+                    capabilities: { supportsTools: native },
                 },
             }),
         )
@@ -43,9 +97,7 @@ describe("model-scoped hosted Search requests", () => {
             chat: { completions: { create } },
         })
         const handler = buildApiHandlerFromProfile({}, "act", restored)
-        const scope = createRequestApiScope(handler, "act", undefined, enabled, undefined, false, (info) =>
-            isNativeToolCallingConfig(info, native),
-        )
+        const scope = createRequestApiScope(handler, "act", undefined, enabled, undefined, false, isNativeToolCallingConfig)
         expect(scope.webSearchRoutingPlan.serverTools).toEqual(hosted ? [ServerTool.WEB_SEARCH] : [])
         for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hello" }], undefined, {
             serverTools: [...scope.webSearchRoutingPlan.serverTools],

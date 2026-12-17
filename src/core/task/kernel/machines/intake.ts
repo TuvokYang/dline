@@ -75,7 +75,7 @@ function isMutableRetainedEntry(entry: IntakeEntry): boolean {
 }
 
 function isDeliverableRetainedEntry(entry: IntakeEntry): boolean {
-    return isMutableRetainedEntry(entry) && entry.queue?.editing !== true
+    return isMutableRetainedEntry(entry) && !entry.queue?.editing && !entry.queue?.paused
 }
 
 /** Select the canonical retained batch owed to one delivery point. */
@@ -192,10 +192,18 @@ export function reduceIntake(state: IntakeSlice, event: TaskEvent, context: Inta
             commands: [],
         }
     }
-    if (event.type === "input_queue.edit_started") {
+    if (
+        event.type === "input_queue.pause_set" ||
+        event.type === "input_queue.edit_started" ||
+        event.type === "input_queue.edit_cancelled"
+    ) {
+        const change =
+            event.type === "input_queue.pause_set"
+                ? { paused: event.paused }
+                : { editing: event.type === "input_queue.edit_started" }
         return {
             state: updateAllBoxes(state, [event.entryId], (entry) =>
-                isMutableRetainedEntry(entry) ? { ...entry, queue: { editing: true } } : entry,
+                isMutableRetainedEntry(entry) && entry.queue ? { ...entry, queue: { ...entry.queue, ...change } } : entry,
             ),
             commands: [],
         }
@@ -209,17 +217,9 @@ export function reduceIntake(state: IntakeSlice, event: TaskEvent, context: Inta
                           payloadRef: event.payloadRef,
                           userControl: event.userControl,
                           acceptedRevision: undefined,
-                          queue: { editing: false },
+                          queue: { ...entry.queue, editing: false },
                       }
                     : entry,
-            ),
-            commands: [],
-        }
-    }
-    if (event.type === "input_queue.edit_cancelled") {
-        return {
-            state: updateAllBoxes(state, [event.entryId], (entry) =>
-                isMutableRetainedEntry(entry) ? { ...entry, queue: { editing: false } } : entry,
             ),
             commands: [],
         }

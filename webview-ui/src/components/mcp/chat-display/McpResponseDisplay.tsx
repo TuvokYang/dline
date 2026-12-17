@@ -19,7 +19,7 @@ import { buildDisplaySegments, DisplaySegment, processResponseUrls, truncateData
 // Maximum number of URLs to process in total, per response
 export const MAX_URLS = 50
 
-const ResponseHeader = styled.div`
+const ResponseHeader = styled.div<{ $embedded: boolean }>`
 	display: flex;
 	flex-shrink: 0;
 	justify-content: space-between;
@@ -31,6 +31,19 @@ const ResponseHeader = styled.div`
 	margin-bottom: 8px;
 	font-family: var(--vscode-font-family);
 	font-size: var(--vscode-font-size);
+
+	&:hover {
+		background-color: var(--vscode-toolbar-hoverBackground);
+	}
+
+	${({ $embedded }) =>
+        $embedded &&
+        css`
+            margin-inline: 0.625rem;
+            padding: 0.25rem;
+            border-radius: var(--radius-sm);
+            color: var(--vscode-foreground);
+        `}
 
 	.header-title {
 		display: flex;
@@ -104,7 +117,6 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
     const { t } = useUiTranslation()
     const { mcpResponsesCollapsed, mcpDisplayMode } = useExtensionState() // Get setting from context
     const containerStyle = embedded ? undefined : { maxHeight: TOOL_RESPONSE_MAX_HEIGHT }
-    const headerInset = embedded ? "10px" : undefined
     const [isExpanded, setIsExpanded] = useState(!mcpResponsesCollapsed) // Initialize with context setting
     const [isLoading, setIsLoading] = useState(false) // Initial loading state for rich content
 
@@ -251,21 +263,23 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
         return (
             <ResponseContainer $embedded={embedded} data-testid="mcp-response-card" style={containerStyle}>
                 <ResponseHeader
-                    onClick={toggleExpand}
-                    style={{
-                        marginBottom: isExpanded ? "8px" : "0px",
-                        paddingLeft: headerInset,
-                    }}>
-                    <div className="header-title">
+                    $embedded={embedded}
+                    data-testid="mcp-response-header"
+                    style={{ marginBottom: isExpanded ? "4px" : "0px" }}>
+                    <button
+                        aria-expanded={isExpanded}
+                        className="header-title min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-inherit"
+                        data-testid="mcp-response-toggle"
+                        onClick={toggleExpand}
+                        type="button">
                         {isExpanded ? (
                             <ChevronDownIcon className="header-icon" size={16} />
                         ) : (
                             <ChevronRightIcon className="header-icon" size={16} />
                         )}
                         {t("capabilities.mcp.response")}
-                    </div>
-                    <DropdownContainer
-                        style={{ minWidth: isExpanded ? "auto" : "0", visibility: isExpanded ? "visible" : "hidden" }}>
+                    </button>
+                    <DropdownContainer style={{ display: isExpanded ? undefined : "none" }}>
                         <McpDisplayModeDropdown
                             onChange={handleDisplayModeChange}
                             onClick={(e) => e.stopPropagation()}
@@ -290,15 +304,19 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
         // Fallback for critical rendering errors
         return (
             <ResponseContainer $embedded={embedded} data-testid="mcp-response-card" style={containerStyle}>
-                <ResponseHeader onClick={toggleExpand} style={{ paddingLeft: headerInset }}>
-                    <div className="header-title">
+                <ResponseHeader $embedded={embedded}>
+                    <button
+                        aria-expanded={isExpanded}
+                        className="header-title flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-inherit"
+                        onClick={toggleExpand}
+                        type="button">
                         {isExpanded ? (
                             <ChevronDownIcon className="header-icon" size={16} />
                         ) : (
                             <ChevronRightIcon className="header-icon" size={16} />
                         )}
                         {t("capabilities.mcp.responseError")}
-                    </div>
+                    </button>
                 </ResponseHeader>
                 {isExpanded && (
                     <div

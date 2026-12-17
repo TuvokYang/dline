@@ -24,8 +24,6 @@ vi.mock("@/context/ExtensionStateContext", () => ({
         worktreesEnabled: { user: true, featureFlag: true },
         focusChainSettings: { enabled: false, remindClineInterval: 6 },
         remoteConfigSettings: {},
-        nativeToolCallSetting: false,
-        enableParallelToolCalling: false,
         backgroundEditEnabled: false,
         doubleCheckCompletionEnabled: false,
     })),
@@ -86,6 +84,16 @@ describe("FeatureSettingsSection", () => {
         fireEvent.blur(token)
         expect(mockUpdateSetting).toHaveBeenLastCalledWith("searxngSearchToken", "uncommitted-token")
         expect(token).toHaveValue("")
+    })
+
+    it("keeps the concurrency ceiling adjustable without a parallel-tool switch", () => {
+        mockUpdateSetting.mockClear()
+        render(<FeatureSettingsSection renderSectionHeader={() => null} />)
+        expect(screen.queryByRole("switch", { name: "Parallel Tool Calling" })).toBeNull()
+        const limit = screen.getByRole("slider", { name: /Max Parallel Tool Calls/ })
+        expect(limit).toHaveAttribute("aria-valuenow", "32")
+        fireEvent.keyDown(limit, { key: "ArrowLeft" })
+        expect(mockUpdateSetting).toHaveBeenCalledWith("maxParallelToolCalls", 31)
     })
 
     it("renders Hooks feature toggle", () => {

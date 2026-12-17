@@ -18,33 +18,23 @@ export interface BrowserSessionAction {
 }
 
 export interface BrowserSessionPage {
+    resultTs: number
     state: BrowserSessionState
-    actions: BrowserSessionAction[]
 }
 
-/**
- * One request round of a browser session: what the round wrote before its
- * browser call, the call itself, and the frame page that shows its outcome.
- */
+/** The order here is the transcript order, not the display timestamp order. */
 export interface BrowserSessionStep {
-    /** Stable identity: the first row of the step. */
     key: number
-    /** The restore point written before this step's request. */
-    checkpoint?: UiMessage
-    thoughts: UiMessage[]
-    actions: BrowserSessionAction[]
-    /** Rows that must stay readable while the session is folded: request failures, retries, attachments. */
-    notices: UiMessage[]
-    /** The frame page that shows this step's outcome. */
-    pageIndex: number
+    lead: UiMessage[]
+    action?: BrowserSessionAction
+    page?: BrowserSessionPage
+    pageIndex?: number
 }
 
 export interface BrowserSessionProjection {
     pages: BrowserSessionPage[]
     steps: BrowserSessionStep[]
     initialUrl: string
-    isAutoApproved: boolean
-    hasBrowserResult: boolean
     hasPendingApproval: boolean
 }
 
@@ -143,7 +133,7 @@ export function describeBrowserAction(
  * reader needs are taken from it; the payload itself is never shown.
  */
 export function describeBrowserMessage(message: UiMessage, t: UiTranslator = englishUiTranslator): string {
-    if (isLaunch(message)) return describeBrowserAction({ action: "launch", text: message.text }, t)
+    if (isLaunch(message)) return describeBrowserAction({ action: "launch", text: launchUrl(message) }, t)
     if (message.say === "browser_action") {
         const action = parseAction(message)
         return action ? describeBrowserAction(action, t) : t("chatRows.browser.message.action")
@@ -156,116 +146,50 @@ export function describeBrowserMessage(message: UiMessage, t: UiTranslator = eng
     return t("chatRows.browser.message.activity")
 }
 
-interface StepDraft extends Omit<BrowserSessionStep, "pageIndex"> {
-    pageIndex?: number
-    hasResult: boolean
+function launchUrl(message: UiMessage): string {
+    return optionalString(parseRecord(message.text)?.url) ?? message.text ?? ""
 }
 
-/**
- * Project a browser session into frame pages and request-round steps.
- *
- * Each round writes its restore point and thinking before its browser call and
- * the page it produced after it, so a step is everything from one round's
- * first row through its browser result.
- */
-export function projectBrowserSession(messages: UiMessage[]): BrowserSessionProjection {
+/** Rebuild only from the retained rows. A result belongs to the immediately preceding action in this round. */
+export function projectBrowserSession(messages: readonly UiMessage[]): BrowserSessionProjection {
     const pages: BrowserSessionPage[] = []
-    const drafts: StepDraft[] = []
-    let pendingActions: BrowserSessionAction[] = []
-    let awaitingPage: StepDraft[] = []
-    let step: StepDraft | undefined
+    const steps: BrowserSessionStep[] = []
     let initialUrl = ""
-    let isAutoApproved = false
-    let hasLaunch = false
-    let hasBrowserResult = false
-
-    const begin = (message: UiMessage): StepDraft => {
-        step = { key: message.ts, thoughts: [], actions: [], notices: [], hasResult: false }
-        drafts.push(step)
-        return step
-    }
-    /** A row written before a browser call opens the next step once the current one has acted. */
-    const stepForLead = (message: UiMessage, startsRound = false): StepDraft => {
-        if (!step || step.actions.length > 0 || step.hasResult || (startsRound && step.checkpoint)) return begin(message)
-        return step
-    }
-    const stepForAction = (message: UiMessage): StepDraft => {
-        const current = !step || step.hasResult ? begin(message) : step
-        if (!awaitingPage.includes(current)) awaitingPage.push(current)
-        return current
-    }
-    const settlePage = () => {
-        for (const draft of awaitingPage) draft.pageIndex = pages.length - 1
-        awaitingPage = []
-    }
-
+    let hasPendingApproval = false
+    let step: BrowserSessionStep | undefined
     for (const message of messages) {
+        const result = message.say === "browser_action_result"
+        if (result) {
+            // Launch emits an empty loading signal before the first actual capture.
+            hasPendingApproval = false
+            if (!message.text) continue
+        }
+        if (!step || step.page || (step.action && !result) || isRoundStartCheckpoint(message)) {
+            step = { key: message.ts, lead: [] }
+            steps.push(step)
+        }
         if (isLaunch(message)) {
-            hasLaunch = true
-            initialUrl = message.text ?? ""
-            isAutoApproved = message.say === "browser_action_launch"
-            stepForAction(message).actions.push({ messageTs: message.ts, action: "launch", text: initialUrl })
-            continue
+            initialUrl = launchUrl(message)
+            hasPendingApproval = message.ask === "browser_action_launch"
+            step.action = { messageTs: message.ts, action: "launch", text: initialUrl }
+        } else if (message.say === "browser_action") {
+            step.action = parseAction(message)
+        } else if (result) {
+            const page = { resultTs: message.ts, state: parseResult(message) }
+            step.page = page
+            step.pageIndex = pages.length
+            pages.push(page)
+        } else {
+            step.lead.push(message)
         }
-
-        if (message.say === "browser_action") {
-            const action = parseAction(message)
-            const current = stepForAction(message)
-            if (action) {
-                current.actions.push(action)
-                pendingActions.push(action)
-            }
-            continue
-        }
-
-        if (message.say === "browser_action_result") {
-            hasBrowserResult = true
-            // The empty result only starts the launch spinner; the page arrives with the next result.
-            if (message.text === "") continue
-            const current = step && !step.hasResult ? step : begin(message)
-            if (!awaitingPage.includes(current)) awaitingPage.push(current)
-            pages.push({ state: parseResult(message), actions: pendingActions })
-            pendingActions = []
-            current.hasResult = true
-            settlePage()
-            continue
-        }
-
-        if (message.say === "checkpoint_created" && isRoundStartCheckpoint(message)) {
-            stepForLead(message, true).checkpoint = message
-            continue
-        }
-
-        if (message.say === "reasoning") {
-            stepForLead(message).thoughts.push(message)
-            continue
-        }
-
-        stepForLead(message).notices.push(message)
     }
-
-    if (pages.length === 0 || pendingActions.length > 0) {
-        pages.push({ state: {}, actions: pendingActions })
-    }
-    settlePage()
-    const lastPage = pages.length - 1
-
-    return {
-        pages: hasLaunch || hasBrowserResult ? pages : [],
-        steps: drafts.map(({ hasResult: _hasResult, pageIndex, ...draft }) => ({
-            ...draft,
-            pageIndex: Math.min(pageIndex ?? lastPage, lastPage),
-        })),
-        initialUrl,
-        isAutoApproved,
-        hasBrowserResult,
-        hasPendingApproval: messages.some((message) => message.ask === "browser_action_launch") && !hasBrowserResult,
-    }
+    return { pages, steps, initialUrl, hasPendingApproval }
 }
 
-/** The restore point that heads the session card: the first one the session holds. */
+/** A later round's restore point must not appear before the launch. */
 export function headCheckpoint(steps: readonly BrowserSessionStep[]): UiMessage | undefined {
-    return steps.find((step) => step.checkpoint)?.checkpoint
+    const first = steps[0]?.lead[0]
+    return first && isRoundStartCheckpoint(first) ? first : undefined
 }
 
 /**
@@ -281,7 +205,7 @@ const ACTION_TALLIES: readonly { readonly actions: readonly BrowserAction[] }[] 
 
 /** "1 launch, 3 clicks, 2 scrolls · 2 thoughts · 6 rounds", counted the way an exploration run counts its calls. */
 export function summarizeBrowserSession(steps: readonly BrowserSessionStep[], t: UiTranslator = englishUiTranslator): string {
-    const actions = steps.flatMap((step) => step.actions)
+    const actions = steps.flatMap((step) => (step.action ? [step.action] : []))
     const calls = ACTION_TALLIES.flatMap(({ actions: kinds }) => {
         const count = actions.filter((entry) => kinds.includes(entry.action)).length
         if (count === 0) return []
@@ -296,8 +220,8 @@ export function summarizeBrowserSession(steps: readonly BrowserSessionStep[], t:
                 return [t("chatRows.browser.summary.scroll", { count })]
         }
     })
-    const thoughts = steps.reduce((count, step) => count + step.thoughts.length, 0)
-    const rounds = steps.filter((step) => step.actions.length > 0).length
+    const thoughts = steps.flatMap((step) => step.lead).filter((message) => message.say === "reasoning").length
+    const rounds = actions.length
     const parts: string[] = []
     if (calls.length > 0) parts.push(calls.join(", "))
     if (thoughts > 0) parts.push(t("chatRows.browser.summary.thought", { count: thoughts }))
@@ -330,7 +254,7 @@ export function resolveBrowserSessionPhase(input: BrowserSessionPhaseInput): Bro
         case "interrupted":
             return "interrupted"
     }
-    if (!input.isLast) return "completed"
+    if (!input.isLast) return input.projection.hasPendingApproval ? "declined" : "completed"
     const latestAsk = input.lastModifiedMessage?.ask
     if (latestAsk === "resume_task" || latestAsk === "resume_completed_task" || latestAsk === "api_req_failed") {
         return "interrupted"

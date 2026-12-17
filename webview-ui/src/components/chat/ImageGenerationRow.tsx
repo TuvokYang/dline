@@ -1,23 +1,44 @@
 import type { ImageGenerationPresentationV1 } from "@shared/image-generation"
 import { StringRequest } from "@shared/proto/dline/common"
 import { ImageArtifactRequest, ImagePreviewRequest } from "@shared/proto/dline/ui"
-import {
-    CheckIcon,
-    ChevronDownIcon,
-    ChevronRightIcon,
-    CopyIcon,
-    ImageIcon,
-    LoaderCircleIcon,
-    Maximize2Icon,
-    Minimize2Icon,
-    PaperclipIcon,
-    TriangleAlertIcon,
-} from "lucide-react"
+import { ChevronRightIcon, CopyIcon, LoaderCircleIcon, Maximize2Icon, Minimize2Icon, PaperclipIcon } from "lucide-react"
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
 import { type UiMessageKey } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { cn } from "@/lib/utils"
 import { FileServiceClient, UiServiceClient } from "@/services/grpc-client"
 import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
+import {
+    StatusLabel,
+    StatusRail,
+    statusTone,
+    ToolStatusIcon,
+    toolDetail,
+    toolHeader,
+    toolIcon,
+    toolRow,
+    toolToggle,
+} from "./ToolPresentation"
+
+function ImageBrushIcon({ status }: { status: string }) {
+    return (
+        <svg
+            aria-hidden="true"
+            className={cn(toolIcon, statusTone(status))}
+            data-testid="image-generation-icon"
+            fill="none"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="1.8"
+            viewBox="0 0 24 24">
+            <path d="M10 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v2" />
+            <circle cx="7" cy="8" r="1.5" />
+            <path d="m2 17 5-5 3 3 4-5 1 1M15 16l5.5-7a1.4 1.4 0 0 1 2 2L17 18" />
+            <path d="M17 18c0 3-2.5 4-6 3 2-1 1-4 3-5 1.4-.6 3 .5 3 2Z" />
+        </svg>
+    )
+}
 
 interface ImageGenerationRowProps {
     presentation: ImageGenerationPresentationV1
@@ -162,37 +183,39 @@ export default function ImageGenerationRow({ presentation, isExpanded, onAddToIn
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [artifactIds, latestTransientPreviewId])
 
-    const isRunning = presentation.status === "queued" || presentation.status === "started" || presentation.status === "preview"
-    const isFailed = presentation.status === "failed" || presentation.status === "rejected"
+    const status = {
+        queued: "pending",
+        awaiting_approval: "awaiting_approval",
+        started: "running",
+        preview: "running",
+        completed: "completed",
+        failed: "failed",
+        rejected: "cancelled",
+        cancelled: "cancelled",
+    }[presentation.status]
     const fitActionLabel = displayMode === "fit" ? t("chatRows.image.fill") : t("chatRows.image.keepRatio")
 
     return (
-        <div className="overflow-hidden rounded-md border border-editor-group-border bg-code">
-            <div className={`flex items-center gap-2 px-3 py-2 ${isExpanded ? "border-b border-editor-group-border" : ""}`}>
+        <div className={toolRow} data-testid="image-generation">
+            {isExpanded && <StatusRail status={status} testId="image-generation-accent" />}
+            <div className={cn(toolHeader, isExpanded && "bg-foreground/5")}>
                 <button
+                    aria-expanded={isExpanded}
                     aria-label={isExpanded ? t("chatRows.image.collapse") : t("chatRows.image.expand")}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-foreground"
+                    className={cn(toolToggle, "gap-1 leading-5")}
                     onClick={onToggleExpand}
                     type="button">
-                    {isRunning ? (
-                        <LoaderCircleIcon className="size-4 shrink-0 animate-spin" />
-                    ) : isFailed ? (
-                        <TriangleAlertIcon className="size-4 shrink-0 text-error" />
-                    ) : presentation.status === "completed" ? (
-                        <CheckIcon className="size-4 shrink-0 text-success" />
-                    ) : (
-                        <ImageIcon className="size-4 shrink-0" />
-                    )}
-                    <span className="min-w-0 flex-1 truncate font-semibold">{t(STATUS_LABEL_KEYS[presentation.status])}</span>
-                    {isExpanded ? (
-                        <ChevronDownIcon className="size-4 shrink-0" />
-                    ) : (
-                        <ChevronRightIcon className="size-4 shrink-0" />
-                    )}
+                    <ImageBrushIcon status={status} />
+                    <ToolStatusIcon status={status} testId="image-generation-status" />
+                    <StatusLabel label={t(STATUS_LABEL_KEYS[presentation.status])} status={status} />
+                    <ChevronRightIcon className={cn("size-3.5 shrink-0 text-description", isExpanded && "rotate-90")} />
+                    {!isExpanded && <span className="min-w-0 truncate text-description">{presentation.prompt}</span>}
                 </button>
             </div>
             {isExpanded && (
-                <div className={`space-y-3 p-3 ${TOOL_RESPONSE_SCROLL_CLASS}`} data-testid="image-generation-scroll">
+                <div
+                    className={cn(toolDetail, "space-y-3 p-2", TOOL_RESPONSE_SCROLL_CLASS)}
+                    data-testid="image-generation-scroll">
                     <div className="whitespace-pre-wrap break-words text-sm">{presentation.prompt}</div>
                     {presentation.count > 1 && (
                         <div className="text-xs text-description">{t("chatRows.image.count", { count: presentation.count })}</div>
@@ -206,7 +229,7 @@ export default function ImageGenerationRow({ presentation, isExpanded, onAddToIn
                     {presentation.error && <div className="text-sm text-error">{presentation.error.message}</div>}
                     {latestTransientPreview && (
                         <div
-                            className="overflow-hidden rounded border border-input-border"
+                            className="overflow-hidden rounded"
                             data-preview-sequence={latestTransientPreview.sequence}
                             data-testid="image-generation-partial-preview">
                             <div className="flex items-center justify-between gap-2 border-b border-input-border px-2 py-1.5 text-xs text-description">
@@ -244,7 +267,7 @@ export default function ImageGenerationRow({ presentation, isExpanded, onAddToIn
                             {artifacts.map((artifact, index) => {
                                 const preview = previews[artifact.id]
                                 return (
-                                    <div className="overflow-hidden rounded border border-input-border" key={artifact.id}>
+                                    <div className="overflow-hidden rounded" key={artifact.id}>
                                         <div className="flex items-center gap-1 border-b border-input-border px-2 py-1.5 text-xs text-description">
                                             <div className="min-w-0 flex-1">
                                                 {t("chatRows.image.artifactMeta", {

@@ -1,0 +1,209 @@
+import { normalizeCodeExecutionOutput } from "@shared/code-execution-tools"
+import { inlinePreview } from "@shared/ui-preview"
+import { act, fireEvent, render, screen } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+import { UiPreviewCard } from "@/components/ui-preview/UiPreviewCard"
+import CodeExecutionRow from "../CodeExecutionRow"
+import { DiffEditRow } from "../DiffEditRow"
+import WebFetchRow from "../WebFetchRow"
+import WebSearchRow from "../WebSearchRow"
+
+const videoBridge = vi.hoisted(() => ({ postMessage: vi.fn(), opening: { taskId: "task", taskInstanceId: "opening" } }))
+vi.mock("@/config/platform.config", () => ({
+    PLATFORM_CONFIG: { type: 0, postMessage: videoBridge.postMessage },
+    PlatformType: { VSCODE: 0 },
+}))
+vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => ({ taskViewState: videoBridge.opening }) }))
+vi.mock("@/services/grpc-client", () => ({ FileServiceClient: {}, TaskServiceClient: {}, UiServiceClient: {} }))
+
+describe("tool card content across disclosure and history", () => {
+    it("shows only a reported HTTP status and retains the page when reopened", () => {
+        const page = { schemaVersion: 1, url: "https://example.invalid", status: "completed", content: "Page" } as const
+        const { rerender } = render(<WebFetchRow pendingApproval={false} webFetch={{ ...page, statusCode: 206 }} />)
+        const header = screen.getByTestId("web-fetch-header")
+        const results = screen.getByTestId("web-fetch-details-toggle")
+        expect(results).toBeVisible()
+        expect(results).toHaveAttribute("aria-expanded", "false")
+        expect(screen.queryByTestId("web-fetch-results")).toBeNull()
+        fireEvent.click(results)
+        expect(screen.getByTestId("web-fetch-results")).toHaveTextContent(page.content)
+        fireEvent.click(header)
+        expect(header).toHaveTextContent(page.url)
+        expect(header).toHaveTextContent("HTTP 206")
+        fireEvent.click(header)
+        expect(screen.getByTestId("web-fetch-results")).toHaveTextContent(page.content)
+        expect(screen.getByTestId("web-fetch-card")).toHaveTextContent("HTTP 206")
+        fireEvent.click(header)
+        rerender(<WebFetchRow pendingApproval={false} webFetch={page} />)
+        expect(header).not.toHaveTextContent(/HTTP \d{3}/)
+    })
+
+    it("keeps the search source, query and result count visible before opening the result list", () => {
+        const items = [
+            { title: "Guide", url: "https://example.invalid/a", snippet: "first excerpt" },
+            { title: "Notes", url: "https://example.invalid/b", snippet: "second excerpt" },
+        ]
+        const source = { id: "search", label: "Fixture engine", execution: "dline" } as const
+        const query = "retry rules"
+        render(
+            <WebSearchRow pendingApproval={false} webSearch={{ schemaVersion: 1, status: "completed", source, query, items }} />,
+        )
+        const details = screen.getByTestId("web-search-details-toggle")
+        expect(details).toBeVisible()
+        expect(details).toHaveTextContent(String(items.length))
+        expect(screen.getByText(query)).toBeVisible()
+        expect(screen.getByTestId("web-search-card")).toHaveTextContent(source.label)
+        expect(screen.queryByTestId("web-search-results")).toBeNull()
+        fireEvent.click(details)
+        for (const { title, url, snippet } of items) {
+            expect(screen.getByText(title)).toBeVisible()
+            expect(screen.getByText(url)).toBeVisible()
+            expect(screen.getByText(snippet)).toBeVisible()
+        }
+        fireEvent.click(details)
+        expect(screen.queryByTestId("web-search-results")).toBeNull()
+        expect(screen.getByText(query)).toBeVisible()
+    })
+
+    it("preserves stream order and falls back to legacy output without visible stream labels", () => {
+        const card = (content: unknown) => (
+            <CodeExecutionRow
+                codeExecution={{ schemaVersion: 1, status: "completed", output: normalizeCodeExecutionOutput({ content }) }}
+                pendingApproval={false}
+            />
+        )
+        const legacy = { stdout: "AB", stderr: "E", return_code: 0, files: ["out.txt"] }
+        const { rerender } = render(
+            card({
+                ...legacy,
+                chunks: [
+                    { stream: "stdout", text: "A" },
+                    { stream: "stderr", text: "E" },
+                    { stream: "stdout", text: "B" },
+                ],
+            }),
+        )
+        const streams = () => screen.getAllByRole("group").map((node) => [node.dataset.stream, node.textContent])
+        expect(streams()).toEqual([
+            ["stdout", "A"],
+            ["stderr", "E"],
+            ["stdout", "B"],
+        ])
+        const header = screen.getByTestId("code-execution-header")
+        fireEvent.click(header)
+        expect(header).toHaveTextContent("0")
+        fireEvent.click(header)
+        rerender(card({ ...legacy, chunks: [{ stream: "unknown", text: "discard" }] }))
+        expect(streams()).toEqual([
+            ["stdout", "AB"],
+            ["stderr", "E"],
+        ])
+        expect(screen.getByTestId("code-execution-output")).toHaveTextContent("out.txt")
+    })
+
+    it("plays only the current host grant, releases it and keeps a missing path visible when folded", () => {
+        const path = "media/sunset.mp4"
+        const preview = {
+            previewId: "preview",
+            versionId: "version",
+            framework: "html",
+            title: "Sunset",
+            mediaFormat: "mp4",
+            inline: { kind: "linked_video", path },
+        } as const
+        const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
+        videoBridge.postMessage.mockClear()
+        try {
+            const { container, unmount } = render(<UiPreviewCard preview={preview} />)
+            const [request] = videoBridge.postMessage.mock.calls[0]
+            expect(request).toEqual({
+                ...videoBridge.opening,
+                type: "dlineOpenVideo",
+                requestId: expect.any(String),
+                previewId: preview.previewId,
+                versionId: preview.versionId,
+            })
+            const reply = (requestId: string, result: unknown) => {
+                const data = { type: "dlineVideo", requestId, result }
+                act(() => {
+                    window.dispatchEvent(new MessageEvent("message", { data }))
+                })
+            }
+            const url = `http://127.0.0.1:43210/dline-video/${"a".repeat(64)}`
+            reply("stale", { url, format: "mp4" })
+            expect(container.querySelector("video")).toBeNull()
+            reply(request.requestId, { url, format: "mp4" })
+            expect(container.querySelector("video")).toHaveAttribute("src", url)
+            reply(request.requestId, { error: "path_missing" })
+            expect(container.querySelector("video")).toBeNull()
+            const notice = screen.getByTestId("preview-video-notice")
+            const header = screen.getByTestId("preview-header")
+            expect(notice).toHaveTextContent(path)
+            const message = notice.textContent
+            expect(header).not.toContainElement(notice)
+            fireEvent.click(header)
+            expect(header).toHaveTextContent(message!)
+            expect(header.textContent?.split(path)).toHaveLength(2)
+            expect(screen.getByTestId("preview-video-notice")).toBeVisible()
+            unmount()
+            expect(videoBridge.postMessage.mock.calls.slice(1)).toEqual([
+                [{ type: "dlineReleaseVideo", requestId: request.requestId }],
+            ])
+        } finally {
+            load.mockRestore()
+        }
+    })
+
+    it("isolates a passive HTML card from scripts, navigation and external resources", () => {
+        const preview = { framework: "html", title: "Chart", previewId: "chart", versionId: "v1" } as const
+        const html = [
+            '<link rel="stylesheet" href="./style.css"><h2 onclick="x()">Chart</h2>',
+            '<script src="run.js"></script><iframe src="https://example.invalid"></iframe>',
+            '<a href="https://example.invalid">Link</a><form action="/post"><input autofocus></form>',
+        ].join("")
+        const inline = inlinePreview(preview, [
+            { path: "index.html", content: html },
+            { path: "style.css", content: "h2{color:green}" },
+            { path: "run.js", content: "x()" },
+        ])
+        render(<UiPreviewCard preview={{ ...preview, inline }} />)
+        const frame = screen.getByTitle(preview.title)
+        expect(frame).toHaveAttribute("sandbox", "")
+        const doc = new DOMParser().parseFromString(frame.getAttribute("srcdoc")!, "text/html")
+        expect(doc.querySelector("h2")?.textContent).toBe(preview.title)
+        expect(doc.querySelector("script, iframe, link, [href], [onclick], [action], [autofocus]")).toBeNull()
+        expect([...doc.querySelectorAll("style")].some((style) => style.textContent === "h2{color:green}")).toBe(true)
+        const policy = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content")
+        expect(policy).toContain("default-src 'none'")
+        expect(policy).not.toMatch(/https?:|script-src/)
+    })
+
+    it("never counts an unfinished separator as an edit while streaming a replacement", () => {
+        const view = (patch: string, isLoading = true) => (
+            <DiffEditRow isLoading={isLoading} patch={patch} path="sample.ts" startLineNumbers={[8]} />
+        )
+        const start = "------- SEARCH\r\nold\r\n"
+        const { rerender } = render(view(`${start}====`))
+        const diff = screen.getByTestId("diff-edit-scroll")
+        expect(screen.getByText("-1")).toBeVisible()
+        expect(screen.getByText("old").parentElement).toHaveTextContent("8-old")
+        expect(diff).not.toHaveTextContent("====")
+        const replacement = `${start}=======\r\nnew\r\n`
+        for (const end of ["+++++++ REP", "+++++++ REPLACE"]) {
+            rerender(view(`${replacement}${end}`, end.endsWith("REP")))
+            expect(screen.getByText("+1")).toBeVisible()
+            expect(screen.getByText("-1")).toBeVisible()
+            expect(screen.getByText("new").parentElement).toHaveTextContent("8+new")
+            expect(diff).not.toHaveTextContent(/SEARCH|REP|===/)
+        }
+    })
+
+    it("retains real short divider lines in a historical block with longer markers", () => {
+        const patch = ["<<<<<<<< SEARCH\n=======\n========\nready\n>>>>>>>> REPLACE"]
+        render(<DiffEditRow patch={patch} path="sample.ts" startLineNumbers={[14]} />)
+        fireEvent.click(screen.getByText("+1"))
+        expect(screen.getByText("=======").parentElement).toHaveTextContent("14-=======")
+        expect(screen.getByText("ready").parentElement).toHaveTextContent("14+ready")
+        expect(screen.getByTestId("diff-edit-scroll")).not.toHaveTextContent(/SEARCH|REPLACE/)
+    })
+})

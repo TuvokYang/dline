@@ -36,6 +36,7 @@ export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ZA
         modelRefresh,
     } = useProviderModelOptions({
         providerId: resolveProfileCatalogKey(profile),
+        listingEnabled: showModelOptions,
         profileId: profile.id,
         baseUrl: profile.baseUrl,
         apiKey: profile.apiKey,

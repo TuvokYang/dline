@@ -350,6 +350,12 @@ message ToggleInputMode {
   string entry_id = 1;
 }
 
+// Set delivery eligibility without changing the entry's mode or position.
+message SetInputPaused {
+  string entry_id = 1;
+  bool paused = 2;
+}
+
 // Moves one entry to an explicit position, which is also its delivery order
 message ReorderInput {
   string entry_id = 1;
@@ -388,6 +394,7 @@ message MutateInputQueueRequest {
     CommitInputEdit commit_edit = 6;
     CancelInputEdit cancel_edit = 7;
     RemoveInput remove = 8;
+    SetInputPaused set_paused = 9;
   }
 }
 

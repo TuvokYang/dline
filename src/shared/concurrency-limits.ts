@@ -54,14 +54,11 @@ function clampLimit(value: number | undefined, maximum: number, fallback: number
  * Resolve the effective tool-call concurrency limit.
  *
  * @param configured Persisted `maxParallelToolCalls`.
- * @param parallelToolCallingEnabled Whether parallel tool calling is on.
- * @returns 1 when parallel tool calling is disabled, otherwise the clamped limit.
+ * @param parallel Whether this turn may run independent blocks concurrently.
+ * @returns 1 for serial turns, otherwise the clamped limit.
  */
-export function resolveMaxParallelToolCalls(configured: number | undefined, parallelToolCallingEnabled: boolean): number {
-    if (!parallelToolCallingEnabled) {
-        // The toggle is the stronger statement: turning parallel tool calling
-        // off must produce serial execution regardless of the stored ceiling,
-        // so the ceiling is not silently restored when the toggle comes back.
+export function resolveMaxParallelToolCalls(configured: number | undefined, parallel = true): number {
+    if (!parallel) {
         return MIN_PARALLEL_EXECUTIONS
     }
     return clampLimit(configured, MAX_PARALLEL_TOOL_CALLS, DEFAULT_MAX_PARALLEL_TOOL_CALLS)
@@ -70,7 +67,7 @@ export function resolveMaxParallelToolCalls(configured: number | undefined, para
 /**
  * Resolve the effective subagent concurrency limit.
  *
- * Deliberately independent of the tool-call toggle and limit: subagents are
+ * Deliberately independent of the tool-call limit: subagents are
  * throttled to protect provider capacity, which is a different resource from
  * the local ones tool calls contend for.
  *

@@ -1,7 +1,8 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
 import { describe, expect, it } from "vitest"
+import { headCheckpoint, projectBrowserSession } from "../browser-session/browser-session-model"
 import { summarizeActivityFold } from "./utils/activityFoldSummary"
-import { isActivityFold } from "./utils/chatRowKinds"
+import { isActivityFold, isBrowserSession } from "./utils/chatRowKinds"
 import { groupChatRows } from "./utils/messageUtils"
 
 function checkpoint(ts: number, extra: Partial<UiMessage> = {}): UiMessage {
@@ -26,6 +27,51 @@ function turnRows(messages: UiMessage[]) {
 }
 
 describe("turn checkpoint grouping", () => {
+    it("keeps only each retained browser action's own capture across a rewind and a new branch", () => {
+        const launch: UiMessage = { ts: 81, type: "say", say: "browser_action_launch", text: "https://example.invalid/" }
+        const capture = (ts: number, screenshot: string): UiMessage => ({
+            ts,
+            type: "say",
+            say: "browser_action_result",
+            text: JSON.stringify({ screenshot }),
+        })
+        const click: UiMessage = { ts: 6, type: "say", say: "browser_action", text: '{"action":"click","coordinate":"4,2"}' }
+        const retained = [user, request(90), launch, capture(82, "first")]
+        const marker = checkpoint(4)
+        const thought: UiMessage = { ts: 3, type: "say", say: "reasoning", text: "inspect" }
+        const update: UiMessage = { ts: 89, type: "say", say: "text", text: "Checking the next page." }
+        const pending = [...retained, update, marker, request(5), thought, click]
+        const project = (messages: UiMessage[]) => {
+            const session = groupChatRows(messages).find(isBrowserSession)
+            if (!session) throw new Error("Browser session missing")
+            return projectBrowserSession(session)
+        }
+        const original = project([...pending, capture(2, "discarded")])
+        expect(headCheckpoint(original.steps)).toBeUndefined()
+        expect(original.steps.flatMap((step) => step.lead)).toEqual([update, marker, thought])
+        expect(original.steps.at(-1)?.page?.state.screenshot).toBe("discarded")
+        expect(project(pending).steps.at(-1)?.page).toBeUndefined()
+        expect(groupChatRows([...retained, update, command]).slice(-2)).toEqual([update, command])
+        expect(project(retained).steps).toHaveLength(1)
+        const branch = project([...retained, checkpoint(42), request(43), { ...click, ts: 44 }, capture(45, "new")])
+        expect(branch.pages.map((page) => page.state.screenshot)).toEqual(["first", "new"])
+        expect(branch.steps[1].lead).toEqual([checkpoint(42)])
+        expect(branch.steps[1].page).toBe(branch.pages[1])
+    })
+
+    it("never draws an explanation progress, failure or completion row when restoring old messages", () => {
+        const history = ["generating", "error", "complete"].map(
+            (status, ts): UiMessage => ({
+                ts: ts + 12,
+                type: "say",
+                say: "generate_explanation",
+                text: JSON.stringify({ status }),
+            }),
+        )
+        const marker = checkpoint(15)
+        expect(groupChatRows([user, ...history, marker, command]).flat()).toEqual([user, marker, command])
+    })
+
     it("folds a ready marker without hiding the current read group or command or claiming their usage", () => {
         const rows = turnRows([...prefix, checkpoint(5), request(6), read(7), command])
         const folds = rows.filter(isActivityFold)

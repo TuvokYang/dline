@@ -18,6 +18,7 @@ export type CanonicalInputQueueMutation =
     /** `mode` is the entry's mode from the moment it is admitted, `queued` when omitted; a steering entry never waits as queued. */
     | { readonly kind: "enqueue"; readonly draft: CanonicalInputQueueDraft; readonly mode?: "queued" | "steering" }
     | { readonly kind: "toggle_mode"; readonly entryId: string }
+    | { readonly kind: "set_paused"; readonly entryId: string; readonly paused: boolean }
     | { readonly kind: "reorder"; readonly entryId: string; readonly targetIndex: number }
     | { readonly kind: "begin_edit"; readonly entryId: string }
     | { readonly kind: "commit_edit"; readonly entryId: string; readonly draft: CanonicalInputQueueDraft }

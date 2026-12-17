@@ -35,6 +35,11 @@ function waitForAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
     })
 }
 
+export interface PageMarkdown {
+    readonly content: string
+    readonly statusCode?: number
+}
+
 export class UrlContentFetcher {
     private browser?: Browser
     private page?: Page
@@ -108,7 +113,7 @@ export class UrlContentFetcher {
     }
 
     // must make sure to call launchBrowser before and closeBrowser after using this
-    async urlToMarkdown(url: string, signal?: AbortSignal): Promise<string> {
+    async urlToMarkdown(url: string, signal?: AbortSignal): Promise<PageMarkdown> {
         throwIfAborted(signal)
         this.bindAbortSignal(signal)
         const page = this.page
@@ -120,7 +125,7 @@ export class UrlContentFetcher {
 		- domcontentloaded is when the basic DOM is loaded
 		this should be sufficient for most doc sites
 		*/
-        await waitForAbort(
+        const response = await waitForAbort(
             page.goto(url, {
                 timeout: WEB_FETCH_NAVIGATION_TIMEOUT_MS,
                 waitUntil: ["domcontentloaded", "networkidle2"],
@@ -136,9 +141,11 @@ export class UrlContentFetcher {
 
         // convert cleaned HTML to markdown
         const turndownService = new TurndownService()
-        const markdown = turndownService.turndown($.html())
-
-        return markdown
+        const statusCode = response?.status()
+        return {
+            content: turndownService.turndown($.html()),
+            ...(statusCode !== undefined && statusCode >= 100 && statusCode <= 599 ? { statusCode } : {}),
+        }
     }
 
     private bindAbortSignal(signal?: AbortSignal): void {

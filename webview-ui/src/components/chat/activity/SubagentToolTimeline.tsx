@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { statusTone, ToolStatusIcon } from "../ToolPresentation"
+import { SubagentWorkSection } from "./SubagentWorkSection"
 import { buildSubagentToolSteps, type SubagentToolStep } from "./subagent-activity-model"
 
 type SubagentToolDetailsMode = "none" | "inline"
@@ -91,7 +92,8 @@ export function SubagentToolTimeline({
     compact = false,
     className,
     detailsMode = "inline",
-    showHeader = true,
+    expanded,
+    onToggle,
 }: {
     events?: TaskActivityEvent[]
     steps?: readonly SubagentToolStep[]
@@ -99,24 +101,28 @@ export function SubagentToolTimeline({
     compact?: boolean
     className?: string
     detailsMode?: SubagentToolDetailsMode
-    showHeader?: boolean
+    expanded?: boolean
+    onToggle?: () => void
 }) {
     const { t } = useUiTranslation()
+    const [localExpanded, setLocalExpanded] = useState(true)
+    const open = expanded ?? localExpanded
     const projectedSteps = useMemo(() => steps ?? buildSubagentToolSteps(events, currentAttempt), [steps, events, currentAttempt])
     if (projectedSteps.length === 0) return null
 
     return (
-        <div className={cn("min-w-0", className)} data-testid="subagent-tool-timeline">
-            {showHeader && (
-                <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-description">
-                    <span>{t("chatRows.common.tools", { count: projectedSteps.length })}</span>
-                </div>
-            )}
-            <ol className={cn("m-0 list-none p-0", !compact && "space-y-0.5")}>
+        <SubagentWorkSection
+            ariaLabel={t(open ? "chatRows.subagent.collapseTools" : "chatRows.subagent.expandTools")}
+            contentClassName={className}
+            expanded={open}
+            onToggle={onToggle ?? (() => setLocalExpanded((value) => !value))}
+            scrollTestId="subagent-tools-scroll"
+            title={t("chatRows.subagent.section.tools", { count: projectedSteps.length })}>
+            <ol className={cn("m-0 min-w-0 list-none p-0", !compact && "space-y-0.5")} data-testid="subagent-tool-timeline">
                 {projectedSteps.map((step, index) => (
                     <ToolStep compact={compact} detailsMode={detailsMode} index={index} key={step.toolCallId} step={step} />
                 ))}
             </ol>
-        </div>
+        </SubagentWorkSection>
     )
 }

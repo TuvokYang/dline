@@ -21,7 +21,11 @@ export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate }
     const { t } = useUiTranslation()
     const { remoteConfigSettings, liteLlmModels, refreshLiteLlmModels } = useExtensionState()
     const remote = remoteConfigSettings as any
-    const { modelRefresh } = useModelRefresh({ load: refreshLiteLlmModels, ttlMs: 0 })
+    const { modelRefresh } = useModelRefresh({
+        openKey: showModelOptions ? profile.id : undefined,
+        load: refreshLiteLlmModels,
+        ttlMs: 0,
+    })
     const modelInfo = resolveProfileModelInfo(profile, { models: liteLlmModels ?? {}, defaultModelId: "" })
     const modelId = modelInfo.id
 

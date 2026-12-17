@@ -19,7 +19,7 @@ import { EditorFileLink } from "@/components/common/EditorFileLink"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
-import { statusTone, ToolStatusIcon } from "./ToolPresentation"
+import { fileToolIcon, statusTone, ToolStatusIcon } from "./ToolPresentation"
 
 type Operation = FilesystemOperationPresentation
 
@@ -100,6 +100,8 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
     const label = cleared ? t("chatRows.filesystem.truncated") : t("chatRows.filesystem.title", { operation, entryKind })
     const paths = destination ? `${source} → ${destination}` : source
     const statusLabel = t(`chatRows.filesystem.${status}`)
+    const reason = !isExpanded && failed && failureCode ? t("chatRows.filesystem.reason", { code: failureCode }) : undefined
+    const reasonId = useId()
     return (
         <section
             className="file-edit-list min-w-0 overflow-hidden rounded-sm"
@@ -112,6 +114,7 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
                 )}>
                 <button
                     aria-controls={isExpanded ? detailsId : undefined}
+                    aria-describedby={reason ? reasonId : undefined}
                     aria-expanded={isExpanded}
                     aria-label={`${label} ${paths} ${statusLabel}`}
                     className="flex shrink-0 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-medium text-foreground after:absolute after:inset-0 focus-visible:-outline-offset-2"
@@ -120,7 +123,7 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
                     type="button">
                     <span className="flex shrink-0 items-center gap-1 p-0.5 text-description">
                         <Chevron aria-hidden="true" className="size-3.5" />
-                        <Icon aria-hidden="true" className={cn("size-4", failed && "text-error")} />
+                        <Icon aria-hidden="true" className={cn(fileToolIcon, failed && "text-error")} />
                     </span>
                     {label}
                 </button>
@@ -133,9 +136,20 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
                         </>
                     )}
                 </div>
-                <span className={cn("inline-flex shrink-0 items-center gap-1 text-xs", statusTone(failed ? "failed" : status))}>
+                <span
+                    className={cn(
+                        "inline-flex min-w-0 shrink-0 items-center gap-1 text-xs",
+                        reason && "max-w-[48%]",
+                        statusTone(failed ? "failed" : status),
+                    )}>
                     {status === "running" && <ToolStatusIcon status={status} />}
-                    {statusLabel}
+                    {reason && (
+                        <span className="inline-flex min-w-0 items-center gap-1" id={reasonId}>
+                            <TriangleAlert aria-hidden="true" className="size-[1em] shrink-0" />
+                            <span className="truncate">{reason}</span>
+                        </span>
+                    )}
+                    <span className="shrink-0">{statusLabel}</span>
                 </span>
             </div>
             {isExpanded && (

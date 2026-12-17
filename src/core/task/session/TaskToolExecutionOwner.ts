@@ -219,7 +219,6 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             yoloModeToggled: this.options.stateManager.getGlobalSettingsKey("yoloModeToggled"),
             doubleCheckCompletionEnabled: this.options.stateManager.getGlobalSettingsKey("doubleCheckCompletionEnabled"),
             vscodeTerminalExecutionMode: this.options.terminalExecutionMode,
-            enableParallelToolCalling: this.options.stateManager.getGlobalSettingsKey("enableParallelToolCalling") === true,
             isSubagentExecution: false,
             webToolsEnabled: requestScope.webToolsEnabled,
             subagentsEnabled: this.options.stateManager.getGlobalSettingsKey("subagentsEnabled") === true,

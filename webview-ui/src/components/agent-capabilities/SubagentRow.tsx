@@ -83,6 +83,16 @@ const ruleKey = (rule: { scope: string; path: string }) => JSON.stringify([rule.
 const mcpKey = (server: string, kind: string, value: string) => JSON.stringify([server, kind, value])
 const mcpSource = (name: string, displayName?: string) =>
     displayName && displayName !== name ? `${displayName} (${name})` : name
+const toolGroupLabel = (name: string, t: UiTranslator) => {
+    switch (name) {
+        case "Read-only":
+            return t("capabilities.subagent.source.readOnly")
+        case "Write":
+            return t("capabilities.subagent.source.write")
+        default:
+            return name
+    }
+}
 const sourceName = (scope: string, t: UiTranslator) => {
     switch (scope) {
         case "global":
@@ -226,7 +236,7 @@ function SelectionRow({
     const invalid = (item.required || item.selected) && (!item.available || missing.length > 0)
     return (
         <div className={`rounded px-2 py-2 ${tab === "mcp" ? "hover:bg-foreground/5" : capabilityStyles.item}`}>
-            <label className={`flex gap-2.5 ${invalid ? "text-error" : locked ? "opacity-70" : "cursor-pointer"}`}>
+            <label className={`flex gap-2.5 ${invalid ? "text-error" : locked ? "cursor-default" : "cursor-pointer"}`}>
                 <input
                     aria-describedby={`${id}-description`}
                     aria-invalid={invalid || undefined}
@@ -248,9 +258,9 @@ function SelectionRow({
                                 {t(item.kind === "tools" ? "capabilities.subagent.tool" : "capabilities.subagent.resource")}
                             </span>
                         )}
-                        <span className="ml-auto text-[10px] text-description">{item.sourceLabel ?? item.source}</span>
+                        <span className="ml-auto text-[10px] text-foreground/95">{item.sourceLabel ?? item.source}</span>
                     </span>
-                    <span className="mt-1 block text-xs text-description" id={`${id}-description`}>
+                    <span className="mt-1 block text-xs text-foreground/95" id={`${id}-description`}>
                         {item.description}
                         {tab === "rules" && item.path && item.path !== item.name && (
                             <span className="block break-all">{item.path}</span>
@@ -400,6 +410,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
             value: tool.name,
             description: t("capabilities.subagent.toolPurpose", tool),
             source: group.name,
+            sourceLabel: toolGroupLabel(group.name, t),
             required: tool.required,
             available: true,
             selected: config.tools.includes(tool.name),
@@ -513,7 +524,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         setQuery("")
     }
     const matches = (item: Choice) =>
-        [item.name, item.value, item.description, item.source, item.path, item.server]
+        [item.name, item.value, item.description, item.source, item.sourceLabel, item.path, item.server]
             .join(" ")
             .toLowerCase()
             .includes(query.trim().toLowerCase())
@@ -577,7 +588,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                     aria-controls={`${id}-configuration`}
                     aria-expanded={expanded}
                     aria-label={t("capabilities.subagent.configure", { name: agent.name })}
-                    className="mr-1 rounded p-0.5 hover:bg-input-background"
+                    className="mr-1 rounded p-0.5 hover:bg-toolbar-hover"
                     onClick={() => setExpanded(!expanded)}
                     type="button">
                     {expanded ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
@@ -644,7 +655,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                     <label className="mb-3 flex flex-col gap-1 text-xs" htmlFor={`${id}-profile`}>
                         <span className="font-medium">{t("capabilities.subagent.profile")}</span>
                         <select
-                            className="w-full rounded border p-1.5 text-xs"
+                            className="capability-field w-full rounded border p-1.5 text-xs"
                             disabled={loading.profiles || !!errors.profiles}
                             id={`${id}-profile`}
                             onChange={(event) => {
@@ -734,7 +745,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                         })}
                     </div>
                     <div aria-labelledby={`${id}-tab-${tab}`} id={`${id}-panel-${tab}`} role="tabpanel" tabIndex={0}>
-                        <div className="my-3 flex items-center gap-2 rounded border border-editor-group-border px-2">
+                        <div className="capability-field my-3 flex items-center gap-2 rounded border border-editor-group-border px-2">
                             <Search className="shrink-0 text-description" size={13} />
                             <input
                                 aria-label={t("capabilities.subagent.search", { name: t(LABELS[tab]) })}

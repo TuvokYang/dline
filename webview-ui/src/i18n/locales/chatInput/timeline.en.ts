@@ -137,7 +137,9 @@ export const timelineEn = {
             search ? `performed ${plural(search, "search", "searches")}` : "",
             refs ? `found ${plural(refs, "reference")}` : "",
         ].filter(Boolean)
-        return parts.length ? `Dline${read || list ? " read " : " "}${parts.join(", ")}` : "Context"
+        if (!parts.length) return "Context"
+        const summary = parts.join(", ")
+        return read || list ? `Read ${summary}` : summary[0].toUpperCase() + summary.slice(1)
     },
     "chatInput.tool.exploration": ({ tools, thoughts, rounds }: { tools: string; thoughts: number; rounds: number }) =>
         [tools, thoughts > 0 ? plural(thoughts, "thought") : "", rounds > 1 ? `${rounds} rounds` : ""]

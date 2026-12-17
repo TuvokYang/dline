@@ -90,7 +90,7 @@ function editorDraftKey(editor: EditorState): string {
 }
 
 const fieldClassName =
-    "h-7 min-w-0 w-full rounded-xs border border-input-border bg-input-background px-2 text-xs text-input-foreground outline-none focus:border-focus-border"
+    "capability-field h-7 min-w-0 w-full rounded-xs border border-input-border px-2 text-xs focus:border-focus-border"
 
 function findCondaActivation(preCommands: readonly string[]): { index: number; environment: string } | undefined {
     for (const [index, command] of preCommands.entries()) {
@@ -437,7 +437,7 @@ const ShellEnvironmentModal: React.FC<{ isActive: boolean }> = ({ isActive }) =>
                         value={selectedProfile}>
                         {availableTerminalProfiles.map((profile) => (
                             <option key={profile.id} value={profile.id}>
-                                {profile.name}
+                                {profile.id === "default" ? t("settings.ui.default") : profile.name}
                             </option>
                         ))}
                     </select>

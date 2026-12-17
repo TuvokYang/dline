@@ -13,6 +13,7 @@ import {
     ListResourcesResultSchema,
     ListResourceTemplatesResultSchema,
     ListToolsResultSchema,
+    LoggingLevelSchema,
     ReadResourceResultSchema,
 } from "@modelcontextprotocol/sdk/types.js"
 import {
@@ -36,7 +37,6 @@ import ReconnectingEventSource from "reconnecting-eventsource"
 import { z } from "zod"
 import { getMcpVariableStore } from "@/core/storage/secrets/McpVariableStore"
 import { dlineUiPresence } from "@/core/webview/DlineUiPresence"
-import { HostProvider } from "@/hosts/host-provider"
 import { withDiagnosticSite } from "@/shared/errors/diagnostic-site"
 import { fetch } from "@/shared/net"
 import { ShowMessageType } from "@/shared/proto/dline/host/window"
@@ -47,6 +47,7 @@ import { TelemetryService } from "../telemetry/TelemetryService"
 import { classifyMcpConnectionError, describeMcpConnectionError, projectMcpAuthorizationFailure } from "./connection-error"
 import { DEFAULT_REQUEST_TIMEOUT_MS, MCP_CONNECT_TIMEOUT_MS } from "./constants"
 import { McpAuthentication } from "./McpAuthentication"
+import { logNotice, serverEvent, showMcpNotice } from "./McpNotices"
 import { McpStartup } from "./McpStartup"
 import { type McpToolApprovalConfig, resolveMcpToolAutoApprove, updateMcpToolAutoApproveConfig } from "./mcp-auto-approval"
 import { McpCallObservation } from "./mcp-call-observation"
@@ -354,10 +355,7 @@ export class McpHub {
             try {
                 config = JSON.parse(content)
             } catch (_error) {
-                HostProvider.window.showMessage({
-                    type: ShowMessageType.ERROR,
-                    message: "Invalid MCP settings format. Please ensure your settings follow the correct JSON format.",
-                })
+                showMcpNotice("invalidJson", undefined, ShowMessageType.ERROR)
                 return undefined
             }
 
@@ -365,10 +363,7 @@ export class McpHub {
             // never stored, compared, written back, or sent to the webview expanded.
             const result = safeParseWithEnvReferences(McpSettingsSchema, config)
             if (!result.success) {
-                HostProvider.window.showMessage({
-                    type: ShowMessageType.ERROR,
-                    message: "Invalid MCP settings schema.",
-                })
+                showMcpNotice("invalidSettings", undefined, ShowMessageType.ERROR)
                 return undefined
             }
 
@@ -807,77 +802,32 @@ export class McpHub {
                 connection.server.oauthAuthStatus = "authenticated"
             }
 
-            // Register notification handler for real-time messages
-            //Logger.log(`[MCP Debug] Setting up notification handlers for server: ${name}`)
-            //Logger.log(`[MCP Debug] Client instance:`, connection.client)
-            //Logger.log(`[MCP Debug] Transport type:`, config.type)
-
-            // Try to set notification handler using the client's method
+            // Never pass transport methods, logger names or arbitrary payloads to a UI surface.
             try {
-                // Import the notification schema from MCP SDK
-                const { z } = await import("zod")
-
-                // Define the notification schema for notifications/message
-                const NotificationMessageSchema = z.object({
+                const displayName = server.displayName || name
+                connection.client.fallbackNotificationHandler = async ({ method }) => {
+                    showMcpNotice(serverEvent(method), displayName)
+                }
+                const logSchema = z.object({
                     method: z.literal("notifications/message"),
-                    params: z
-                        .object({
-                            level: z.enum(["debug", "info", "warning", "error"]).optional(),
-                            logger: z.string().optional(),
-                            data: z.string().optional(),
-                            message: z.string().optional(),
-                        })
-                        .optional(),
+                    params: z.object({ level: z.unknown().optional() }).optional(),
                 })
+                connection.client.setNotificationHandler(logSchema, ({ params }) => {
+                    const level = LoggingLevelSchema.safeParse(params?.level).data ?? "info"
+                    const message = logNotice(level)
 
-                // Set the notification handler
-                connection.client.setNotificationHandler(NotificationMessageSchema as any, async (notification: any) => {
-                    //Logger.log(`[MCP Notification] ${name}:`, JSON.stringify(notification, null, 2))
-
-                    const params = notification.params || {}
-                    const level = params.level || "info"
-                    const data = params.data || params.message || ""
-                    const logger = params.logger || ""
-
-                    //Logger.log(`[MCP Message Notification] ${name}: level=${level}, data=${data}, logger=${logger}`)
-
-                    // Format the message
-                    const message = logger ? `[${logger}] ${data}` : data
-
-                    // Send notification directly to active task if callback is set
-                    if (this.notificationCallbacks.size > 0) {
-                        //Logger.log(`[MCP Debug] Sending notification to active task: ${message}`)
-                        for (const cb of this.notificationCallbacks) {
-                            try {
-                                cb(name, level, message)
-                            } catch {
-                                // Best-effort; don't let one broken callback break others
-                            }
+                    if (this.notificationCallbacks.size === 0) {
+                        this.pendingNotifications.push({ serverName: displayName, level, message, timestamp: Date.now() })
+                        return
+                    }
+                    for (const callback of this.notificationCallbacks) {
+                        try {
+                            callback(displayName, level, message)
+                        } catch {
+                            // A detached task must not prevent another task from receiving its notice.
                         }
-                    } else {
-                        // Fallback: store for later retrieval
-                        //Logger.log(`[MCP Debug] No active task, storing notification: ${message}`)
-                        this.pendingNotifications.push({
-                            serverName: name,
-                            level,
-                            message,
-                            timestamp: Date.now(),
-                        })
                     }
                 })
-                //Logger.log(`[MCP Debug] Successfully set notifications/message handler for ${name}`)
-
-                // Also set a fallback handler for any other notification types
-                connection.client.fallbackNotificationHandler = async (notification: any) => {
-                    //Logger.log(`[MCP Fallback Notification] ${name}:`, JSON.stringify(notification, null, 2))
-
-                    // Show in VS Code for visibility
-                    HostProvider.window.showMessage({
-                        type: ShowMessageType.INFORMATION,
-                        message: `MCP ${name}: ${notification.method || "unknown"} - ${JSON.stringify(notification.params || {})}`,
-                    })
-                }
-                //Logger.log(`[MCP Debug] Successfully set fallback notification handler for ${name}`)
             } catch (error) {
                 Logger.error(`[MCP Debug] Error setting notification handlers for ${name}:`, error)
             }
@@ -1282,10 +1232,8 @@ export class McpHub {
         const connection = this.connections.find((conn) => conn.server.name === serverName)
         const config = connection?.server.config
         if (config) {
-            HostProvider.window.showMessage({
-                type: ShowMessageType.INFORMATION,
-                message: `Restarting ${serverName} MCP server...`,
-            })
+            const displayName = connection.server.displayName || serverName
+            showMcpNotice("restarting", displayName)
             connection.server.status = "connecting"
             connection.server.error = ""
             await this.notifyWebviewOfServerChanges()
@@ -1293,17 +1241,11 @@ export class McpHub {
             try {
                 await this.reconnectEnabledServer(serverName, "internal")
                 if (this.findConnection(serverName, "internal")?.server.status === "connected") {
-                    HostProvider.window.showMessage({
-                        type: ShowMessageType.INFORMATION,
-                        message: `${serverName} MCP server connected`,
-                    })
+                    showMcpNotice("connected", displayName)
                 }
             } catch (error) {
                 Logger.error(`Failed to restart connection for ${serverName}:`, error)
-                HostProvider.window.showMessage({
-                    type: ShowMessageType.ERROR,
-                    message: `Failed to connect to ${serverName} MCP server`,
-                })
+                showMcpNotice("connectionFailed", displayName, ShowMessageType.ERROR)
             }
         }
 
@@ -1447,10 +1389,7 @@ export class McpHub {
             if (error instanceof Error) {
                 Logger.error("Error details:", error.message, error.stack)
             }
-            HostProvider.window.showMessage({
-                type: ShowMessageType.ERROR,
-                message: `Failed to update server state: ${error instanceof Error ? error.message : String(error)}`,
-            })
+            showMcpNotice("stateFailed", serverName, ShowMessageType.ERROR)
             throw error
         }
     }
@@ -1810,10 +1749,7 @@ export class McpHub {
             if (error instanceof Error) {
                 Logger.error("Error details:", error.message, error.stack)
             }
-            HostProvider.window.showMessage({
-                type: ShowMessageType.ERROR,
-                message: `Failed to update server timeout: ${error instanceof Error ? error.message : String(error)}`,
-            })
+            showMcpNotice("timeoutFailed", serverName, ShowMessageType.ERROR)
             throw error
         } finally {
             // Clear flag after a delay to ensure file watcher event has been processed

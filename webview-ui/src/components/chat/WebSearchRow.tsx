@@ -7,7 +7,7 @@ import HostedCallDeferredNotice from "./HostedCallDeferredNotice"
 import ToolCardHeader from "./ToolCardHeader"
 
 interface WebSearchRowProps {
-    messageType: "ask" | "say"
+    pendingApproval: boolean
     query?: string
     webSearch?: UiSayTool["webSearch"]
 }
@@ -35,7 +35,7 @@ function resultTitle(title: string | undefined, url: string): string {
     }
 }
 
-const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
+const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) => {
     const { t } = useUiTranslation()
     const source = webSearch?.source
     const sourceSuffix =
@@ -48,24 +48,25 @@ const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
     const operation = webSearch?.operation
     const operationTitle =
         operation?.type === "open_page"
-            ? t("chatRows.webSearch.title.openPage", { ask: messageType === "ask" })
+            ? t("chatRows.webSearch.title.openPage", { ask: pendingApproval })
             : operation?.type === "find_in_page"
-              ? t("chatRows.webSearch.title.findInPage", { ask: messageType === "ask" })
-              : t("chatRows.webSearch.title.search", { ask: messageType === "ask" })
+              ? t("chatRows.webSearch.title.findInPage", { ask: pendingApproval })
+              : t("chatRows.webSearch.title.search", { ask: pendingApproval })
     const operationDetails = operationLines(operation, webSearch?.query || query)
     const items = webSearch?.items ?? []
     const [detailsExpanded, setDetailsExpanded] = useState(false)
     const toggleDetails = () => setDetailsExpanded((expanded) => !expanded)
 
     return (
-        <div className="flex max-h-[40vh] flex-col overflow-hidden pr-1" data-testid="web-search-card">
-            <ToolCardHeader
-                expansion={items.length > 0 ? { expanded: detailsExpanded, onToggle: toggleDetails } : undefined}
-                icon={<SearchIcon className="size-2 rotate-90" />}
-                testId="web-search-header"
-                title={operationTitle}
-            />
-            <div className="flex min-h-0 flex-1 flex-col space-y-2 overflow-hidden rounded-xs border border-editor-group-border bg-code px-2.5 py-[9px] select-text">
+        <ToolCardHeader
+            error={webSearch?.error}
+            icon={<SearchIcon className="size-4" />}
+            kind="web-search"
+            pendingApproval={pendingApproval}
+            status={webSearch?.status}
+            target={operationDetails.join(" · ")}
+            title={operationTitle}>
+            <div className="space-y-2">
                 {sourceLabel && <div className="text-xs font-semibold text-description">{sourceLabel}</div>}
                 {operationDetails.map((detail, index) => (
                     <div className="ph-no-capture break-words" key={`${index}:${detail}`}>
@@ -79,12 +80,6 @@ const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
                         data-testid="web-search-notice">
                         <TriangleAlertIcon className="mt-0.5 size-3 shrink-0" />
                         <span className="break-words text-xs">{webSearch.notice}</span>
-                    </div>
-                )}
-                {webSearch?.error && (
-                    <div className="flex items-start gap-2 rounded border border-error/40 bg-error/10 p-2 text-error">
-                        <TriangleAlertIcon className="mt-0.5 size-3 shrink-0" />
-                        <span className="ph-no-capture break-words text-xs">{webSearch.error}</span>
                     </div>
                 )}
                 {items.length > 0 && (
@@ -111,7 +106,7 @@ const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
                         </button>
                         {detailsExpanded && (
                             <div
-                                className="min-h-0 flex-1 space-y-2 overflow-y-auto border-t border-editor-widget-border/50 pt-2"
+                                className="space-y-2 border-t border-editor-widget-border/50 pt-2"
                                 data-testid="web-search-results">
                                 {items.map((item) => (
                                     <div className="space-y-0.5" key={item.url}>
@@ -131,7 +126,7 @@ const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
                     </>
                 )}
             </div>
-        </div>
+        </ToolCardHeader>
     )
 }
 

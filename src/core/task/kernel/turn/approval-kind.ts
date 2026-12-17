@@ -88,6 +88,8 @@ export interface ApprovalDecision {
 export interface PermissionScopeContext {
     /** Canonical command workspace fact, present only under an effective task Away grant. */
     awayCommand?: "workspace" | "external"
+    /** Only a preview sourced from a file needs the file-read policy. */
+    readsPreviewFile?: boolean
     /** True when the call's target lies outside every workspace root. */
     isExternalPath?: boolean
     /** True when the command matched the safe-command classifier. */
@@ -253,7 +255,7 @@ const DIRECT_SCOPES: Partial<Record<KernelToolId, PermissionScope>> = {
 export function resolvePermissionScope(toolName: string, context: PermissionScopeContext = {}): PermissionScope {
     const tool = toolName as KernelToolId
 
-    if (READ_TOOLS.has(tool)) {
+    if (READ_TOOLS.has(tool) || (tool === KernelToolId.PREVIEW && context.readsPreviewFile)) {
         return context.isExternalPath ? "read_external" : "read_workspace"
     }
     if (EDIT_TOOLS.has(tool)) {

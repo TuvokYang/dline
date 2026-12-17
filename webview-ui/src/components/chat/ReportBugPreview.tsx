@@ -50,7 +50,7 @@ const ReportBugPreview: React.FC<ReportBugPreviewProps> = ({ data, editable = fa
 
     if (!prepared || !draft) {
         return (
-            <div className="bg-badge-background/50 text-badge-foreground rounded-xs p-3" role="alert">
+            <div className="p-2 text-error" role="alert">
                 {t("chatRows.reportBug.unreadable")}
             </div>
         )
@@ -63,7 +63,7 @@ const ReportBugPreview: React.FC<ReportBugPreviewProps> = ({ data, editable = fa
     }
 
     return (
-        <div className="bg-badge-background/50 text-badge-foreground rounded-xs p-3" data-testid="report-bug-preview">
+        <div className="min-w-0 p-2 text-foreground wrap-anywhere" data-testid="report-bug-preview">
             <div className="space-y-3 text-sm">
                 {CONTENT_FIELDS.map(({ key, labelKey }) => (
                     <div key={key}>

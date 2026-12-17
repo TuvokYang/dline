@@ -20,6 +20,7 @@ export interface ModelProbeOptions {
      * same render as a credential edit from being discarded as stale.
      */
     credentialsKey?: string
+    openKey?: string
     /** Skips probing while the endpoint credentials are incomplete. */
     enabled: boolean
     /** Kept in the list so the current selection stays visible before a probe returns. */
@@ -37,8 +38,12 @@ export interface ModelProbeResult {
  * Discovers models from a user-configured endpoint. A listing that returns only
  * IDs stays identity-only; an account listing may provide its own metadata.
  */
-export function useModelProbe({ probe, credentialsKey, enabled, selectedModelId }: ModelProbeOptions): ModelProbeResult {
-    const { modelRefresh, error, value: discovered } = useModelRefresh({ key: credentialsKey, enabled, load: probe, ttlMs: 0 })
+export function useModelProbe({ probe, credentialsKey, openKey, enabled, selectedModelId }: ModelProbeOptions): ModelProbeResult {
+    const {
+        modelRefresh,
+        error,
+        value: discovered,
+    } = useModelRefresh({ key: credentialsKey, openKey, enabled, load: probe, ttlMs: 0 })
     const models = useMemo<Record<string, ModelInfo>>(() => {
         const result: Record<string, ModelInfo> = Object.fromEntries(
             (discovered ?? [])

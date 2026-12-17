@@ -45,8 +45,8 @@ const ThemeHandler: React.FC<{ children: React.ReactNode; theme?: string }> = ({
         }
 
         document.body.dataset.vscodeThemeKind = styles === StorybookThemes.light ? "vscode-light" : "vscode-dark"
-        document.body.style.backgroundColor = styles["--vscode-editor-background"]
-        document.body.style.color = styles["--vscode-editor-foreground"]
+        document.body.style.backgroundColor = styles["--vscode-sideBar-background"]
+        document.body.style.color = styles["--vscode-foreground"]
         document.body.style.fontFamily = styles["--vscode-font-family"]
         document.body.style.fontSize = styles["--vscode-font-size"]
 

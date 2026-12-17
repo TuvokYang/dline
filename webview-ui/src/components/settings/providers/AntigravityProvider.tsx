@@ -120,6 +120,7 @@ export const AntigravityProvider = ({
     } = useProviderModelOptions({
         providerId: "antigravity",
         profileId: profile.id,
+        checkOnOpen: showModelOptions && authState?.status === AntigravityAuthStatus.ANTIGRAVITY_AUTH_STATUS_SIGNED_IN,
         selectedModelId: resolveProfileModelId(profile),
     })
 

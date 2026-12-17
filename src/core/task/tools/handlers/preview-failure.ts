@@ -9,6 +9,10 @@ export function previewErrorCode(error: unknown, signal: AbortSignal): string {
 
 export function failPreview(code: string): ToolHandlerResult {
     const stage =
-        code === "invalid_input" ? "validation" : code === "read_only" || code === "unavailable" ? "authorization" : "execution"
+        code === "invalid_input" || code === "file_too_large"
+            ? "validation"
+            : code === "read_only" || code === "unavailable" || code === "path_denied"
+              ? "authorization"
+              : "execution"
     return { response: formatResponse.toolError(formatResponse.previewError(code)), failure: { stage, code } }
 }

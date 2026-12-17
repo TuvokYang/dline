@@ -24,6 +24,7 @@ export interface ProviderModelsResult {
 
 interface CatalogRefreshSource {
     key?: string
+    openKey?: string
     refresh?: (forceRefresh: boolean) => Promise<unknown>
 }
 
@@ -84,6 +85,8 @@ export function useProviderModels(
     const providersVersion = extensionState?.providersVersion ?? 0
     const { modelRefresh: catalogRefresh } = useModelRefresh({
         key: source?.key ?? providerId,
+        openKey: source?.openKey,
+        ttlMs: source?.openKey !== undefined ? 0 : undefined,
         load: async (forceRefresh) => {
             if (source?.refresh) {
                 await source.refresh(forceRefresh)

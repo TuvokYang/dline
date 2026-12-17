@@ -295,6 +295,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
                         <div
                             aria-label={getOptionLabel(option)}
                             aria-selected={index === selectedIndex && isOptionSelectable(option)}
+                            className="first:rounded-t-chat last:rounded-b-chat"
                             id={`context-menu-item-${index}`}
                             key={generatedKey}
                             onClick={() => handleSelect(option)}

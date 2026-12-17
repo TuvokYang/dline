@@ -7,7 +7,7 @@ const BODY_CLASS: Record<UserInputMarkdownVariant, string> = {
     direct: "max-h-[min(30vh,320px)]",
     "queued-history": "max-h-[min(30vh,320px)]",
     "queued-pending": "max-h-[min(20vh,180px)] [scrollbar-gutter:stable]",
-    "steering-pending": "ml-auto w-fit max-w-full max-h-[min(20vh,180px)] text-left",
+    "steering-pending": "w-full max-h-[min(20vh,180px)] text-left",
 }
 
 interface UserInputMarkdownBodyProps {

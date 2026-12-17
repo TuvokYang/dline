@@ -1,9 +1,9 @@
-import { UrlContentFetcher } from "@/services/browser/UrlContentFetcher"
+import { type PageMarkdown, UrlContentFetcher } from "@/services/browser/UrlContentFetcher"
 import { browserFetchDescriptor } from "./browser-fetch-descriptor"
 
 export interface UrlContentFetcherPort {
     launchBrowser(signal?: AbortSignal): Promise<void>
-    urlToMarkdown(url: string, signal?: AbortSignal): Promise<string>
+    urlToMarkdown(url: string, signal?: AbortSignal): Promise<PageMarkdown>
     closeBrowser(): Promise<void>
 }
 
@@ -14,9 +14,8 @@ export interface LocalWebFetchRequest {
     readonly timeoutMs?: number
 }
 
-export interface LocalWebFetchResponse {
+export interface LocalWebFetchResponse extends PageMarkdown {
     readonly url: string
-    readonly content: string
     readonly source: typeof browserFetchDescriptor.source
 }
 
@@ -96,10 +95,10 @@ export class BrowserWebFetchProvider implements LocalWebFetchProvider {
             response = await waitForAbort(
                 (async () => {
                     await fetcher.launchBrowser(cancellation.signal)
-                    const content = await fetcher.urlToMarkdown(request.url, cancellation.signal)
+                    const page = await fetcher.urlToMarkdown(request.url, cancellation.signal)
                     return {
+                        ...page,
                         url: request.url,
-                        content,
                         source: { ...browserFetchDescriptor.source },
                     }
                 })(),

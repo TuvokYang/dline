@@ -25,6 +25,7 @@ import { StateServiceClient } from "@/services/grpc-client"
 import { isAdminOrOwner } from "../account/helpers"
 import { Tab, TabContent, TabList, TabTrigger } from "../common/Tab"
 import ViewHeader from "../common/ViewHeader"
+import { collapseApiProfile } from "./providers/useApiProfiles"
 import SectionHeader from "./SectionHeader"
 import AboutSection from "./sections/AboutSection"
 import ApiConfigurationSection from "./sections/ApiConfigurationSection"
@@ -139,6 +140,10 @@ const SettingsView = ({ onDone, targetSection }: SettingsViewProps) => {
     const renderSectionHeader = useCallback((tabId: string) => renderSectionHeaderWithTranslation(tabId, t), [t])
 
     const [activeTab, setActiveTab] = useState<string>(targetSection || SETTINGS_TABS[0].id)
+    const finishSettings = () => {
+        collapseApiProfile()
+        return onDone()
+    }
 
     // Optimized message handler with early returns
     const handleMessage = useCallback((event: MessageEvent) => {
@@ -263,7 +268,12 @@ const SettingsView = ({ onDone, targetSection }: SettingsViewProps) => {
 
     return (
         <Tab>
-            <ViewHeader doneLabel={t("settings.done")} environment={environment} onDone={onDone} title={t("settings.title")} />
+            <ViewHeader
+                doneLabel={t("settings.done")}
+                environment={environment}
+                onDone={finishSettings}
+                title={t("settings.title")}
+            />
 
             <div className="flex flex-1 overflow-hidden">
                 <TabList

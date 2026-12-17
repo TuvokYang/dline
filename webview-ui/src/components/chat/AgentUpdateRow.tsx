@@ -1,9 +1,10 @@
-import { ReplyIcon } from "lucide-react"
+import { MilestoneIcon, ReplyIcon } from "lucide-react"
 import { memo } from "react"
 import { CopyButton } from "@/components/common/CopyButton"
 import MarkdownBlock from "@/components/common/MarkdownBlock"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
+import { toolIcon } from "./ToolPresentation"
 
 /** The two non-turn-ending updates the model posts while it keeps working. */
 export type AgentUpdateKind = "reply" | "phase_report"
@@ -38,6 +39,7 @@ interface AgentUpdateRowProps {
 const AgentUpdateRow = memo(({ kind, text }: AgentUpdateRowProps) => {
     const { t } = useUiTranslation()
     const presentation = UPDATE_PRESENTATION[kind]
+    const Icon = kind === "reply" ? ReplyIcon : MilestoneIcon
     return (
         <div
             className="group relative rounded-sm border border-editor-widget-border/70 bg-toolbar-hover/30 px-2.5 py-2"
@@ -45,13 +47,9 @@ const AgentUpdateRow = memo(({ kind, text }: AgentUpdateRowProps) => {
             <div className="absolute top-1 right-1 z-10 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                 <CopyButton textToCopy={text} />
             </div>
-            <div className="flex h-4 items-center gap-1.5 text-[12px] leading-4 text-description">
-                {kind === "reply" ? (
-                    <ReplyIcon aria-hidden="true" size={14} />
-                ) : (
-                    <span aria-hidden="true" className="codicon codicon-milestone text-[14px]! leading-none!" />
-                )}
-                <span className="font-medium">{t(presentation.labelKey)}</span>
+            <div className="flex min-h-6 items-center gap-1.5 text-description">
+                <Icon aria-hidden="true" className={toolIcon} />
+                <span className="text-base font-medium leading-5">{t(presentation.labelKey)}</span>
             </div>
             <div
                 className={cn(

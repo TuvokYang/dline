@@ -500,22 +500,6 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             controller.stateManager.setGlobalState("multiRootEnabled", !!request.multiRootEnabled)
         }
 
-        if (request.nativeToolCallEnabled !== undefined) {
-            controller.stateManager.setGlobalState("nativeToolCallEnabled", !!request.nativeToolCallEnabled)
-            if (controller.task) {
-                telemetryService.captureFeatureToggle(
-                    controller.task.owners.identity.taskIncarnationId,
-                    "native-tool-call",
-                    request.nativeToolCallEnabled,
-                    controller.task.owners.api.current().getModel().id,
-                )
-            }
-        }
-
-        if (request.enableParallelToolCalling !== undefined) {
-            controller.stateManager.setGlobalState("enableParallelToolCalling", !!request.enableParallelToolCalling)
-        }
-
         // Clamp on the way in as well as on the way out. Storing an out-of-range
         // value would leave the persisted document disagreeing with every reader
         // of it, and a later build that widened the range would silently adopt a
@@ -523,7 +507,7 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         if (request.maxParallelToolCalls !== undefined) {
             controller.stateManager.setGlobalState(
                 "maxParallelToolCalls",
-                resolveMaxParallelToolCalls(request.maxParallelToolCalls, true),
+                resolveMaxParallelToolCalls(request.maxParallelToolCalls),
             )
             controller.task?.owners.toolExecution.notifyToolConcurrencyLimitChanged()
         }

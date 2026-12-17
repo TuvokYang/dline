@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import type { ToolUse } from "@core/assistant-message"
 import { showSystemNotification } from "@integrations/notifications"
+import { ShowMessageType } from "@shared/proto/dline/host/window"
 import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it, vi } from "vitest"
 import { taskApiResolver } from "@/test/task-api-resolver"
@@ -10,12 +11,17 @@ import { resolveToolInteractionPolicy } from "../../executors/tool/production/To
 import { AskFollowupQuestionToolHandler } from "../../tools/handlers/AskFollowupQuestionToolHandler"
 import { ExecuteCommandToolHandler } from "../../tools/handlers/ExecuteCommandToolHandler"
 import { FocusChainHandler } from "../../tools/handlers/FocusChainHandler"
+import { GenerateExplanationToolHandler } from "../../tools/handlers/GenerateExplanationToolHandler"
 import { PhaseReportHandler } from "../../tools/handlers/PhaseReportHandler"
 import { QnaRespondHandler } from "../../tools/handlers/QnaRespondHandler"
 import { SpawnTaskHandler } from "../../tools/handlers/SpawnTaskHandler"
 import { WorkingRespondHandler } from "../../tools/handlers/WorkingRespondHandler"
 import { DefaultToolHandlerState } from "../../tools/state/ToolHandlerState"
 import type { TaskConfig } from "../../tools/types/TaskConfig"
+
+const notices = vi.hoisted(() => vi.fn(async () => undefined))
+vi.mock("@/hosts/host-provider", () => ({ HostProvider: { window: { showMessage: notices } } }))
+vi.mock("@core/controller/task/explainChangesShared", () => ({}))
 
 vi.mock("@core/prompts/i18n", () => ({
     getPrompt: vi.fn(() => "prompt"),
@@ -91,6 +97,27 @@ function config(
 }
 
 describe("handler interaction matrix", () => {
+    it("reports an explanation failure once outside chat and preserves its model response", async () => {
+        const task = config()
+        const detail = "Explanation configuration unavailable"
+        Object.assign(task, {
+            services: {
+                stateManager: {
+                    getUiLanguagePreference: () => "zh-CN",
+                    resolveApiConfiguration: () => {
+                        throw new Error(detail)
+                    },
+                },
+            },
+        })
+        const call = block(DlineDefaultTool.GENERATE_EXPLANATION, { title: "Example", from_ref: "HEAD" })
+        const response = await new GenerateExplanationToolHandler().execute(task, call)
+        expect(response).toContain(detail)
+        expect(notices).toHaveBeenCalledExactlyOnceWith({ type: ShowMessageType.ERROR, message: expect.stringContaining(detail) })
+        expect(task.callbacks.say).not.toHaveBeenCalled()
+        expect(task.interactions.open).not.toHaveBeenCalled()
+    })
+
     it("rejects an unfinished options list before automatic presentation, notification or a live dialog", async () => {
         const task = config()
         const present = vi.fn()

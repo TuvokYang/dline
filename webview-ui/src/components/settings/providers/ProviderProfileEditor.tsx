@@ -6,7 +6,7 @@ import {
     pickModelInfoOverride,
 } from "@shared/providers/model-info-overrides"
 import { pickSearchOverride, supportsSearchOverride } from "@shared/providers/model-web-search"
-import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
+import { resolveProfileCatalogKey } from "@shared/providers/profile-model-info"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ProfileDisclosure } from "../profile-ui"
 import { AIhubmixProvider } from "./AihubmixProvider"
@@ -73,7 +73,7 @@ interface ApiProfileEditorProps {
 const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, imageProfiles, onUpdateProfile }) => {
     const { t } = useUiTranslation()
     const showModelOptions = true
-    const { models } = useProviderModels(profile.provider ? resolvePrimaryCatalogKey(profile.provider) : "")
+    const { models } = useProviderModels(resolveProfileCatalogKey(profile))
 
     const onUpdate = (updates: Partial<ApiProfile>) => {
         const normalized = { ...updates }

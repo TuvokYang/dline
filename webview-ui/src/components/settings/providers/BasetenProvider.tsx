@@ -15,7 +15,9 @@ interface BasetenProviderProps {
 }
 
 export const BasetenProvider = ({ showModelOptions, isPopup, profile, onUpdate }: BasetenProviderProps) => {
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("baseten")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("baseten", {
+        openKey: showModelOptions ? profile.id : undefined,
+    })
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (

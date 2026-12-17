@@ -42,6 +42,7 @@ export const QwenProvider = ({ showModelOptions, isPopup: _isPopup, profile, onU
         modelRefresh,
     } = useProviderModelOptions({
         providerId: resolveProfileCatalogKey(profile),
+        listingEnabled: showModelOptions,
         profileId: profile.id,
         baseUrl: profile.baseUrl,
         apiKey: profile.apiKey,

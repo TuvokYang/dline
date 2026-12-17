@@ -1,9 +1,11 @@
 import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ModelRefresh } from "../common/ModelRefreshButton"
 
 interface RefreshInput<T> {
     key?: string
+    /** Stable editor identity, deliberately independent of in-progress connection edits. */
+    openKey?: string
     enabled?: boolean
     load: (force: boolean) => Promise<T>
     /** Use zero when the source decides freshness for every request. */
@@ -23,7 +25,7 @@ interface RefreshState<T> {
     error?: Error
 }
 
-export function useModelRefresh<T>({ key, enabled = true, load, ttlMs = MODEL_LIST_TTL_MS }: RefreshInput<T>) {
+export function useModelRefresh<T>({ key, openKey, enabled = true, load, ttlMs = MODEL_LIST_TTL_MS }: RefreshInput<T>) {
     const scope = useMemo<RefreshScope>(() => ({ key, pending: false }), [key])
     const current = useRef({ scope, load })
     current.current = { scope, load }
@@ -57,6 +59,16 @@ export function useModelRefresh<T>({ key, enabled = true, load, ttlMs = MODEL_LI
         },
         [enabled, scope, ttlMs],
     )
+
+    const opened = useRef<string | undefined>(undefined)
+    useEffect(() => {
+        if (!enabled || openKey === undefined) {
+            opened.current = undefined
+        } else if (opened.current !== openKey) {
+            opened.current = openKey
+            request(false)
+        }
+    }, [enabled, openKey, request])
 
     const active = state?.scope === scope ? state : undefined
     const modelRefresh: ModelRefresh = {

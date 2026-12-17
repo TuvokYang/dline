@@ -3,7 +3,9 @@ import { NotepadTextIcon } from "lucide-react"
 import { memo } from "react"
 import MarkdownBlock from "@/components/common/MarkdownBlock"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { cn } from "@/lib/utils"
 import { ResultHeader } from "./ResultHeader"
+import { toolIcon } from "./ToolPresentation"
 
 interface PlanCompletionOutputProps {
     text: string
@@ -18,7 +20,7 @@ const PlanCompletionOutputRow = memo(({ text, message }: PlanCompletionOutputPro
             data-testid="plan-completion-card">
             <ResultHeader
                 content={text}
-                icon={<NotepadTextIcon className="size-4 shrink-0 text-link" />}
+                icon={<NotepadTextIcon className={cn(toolIcon, "text-link")} />}
                 message={message}
                 title={t("chatRows.plan.created")}
             />

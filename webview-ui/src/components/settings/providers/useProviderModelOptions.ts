@@ -51,6 +51,8 @@ export interface ProviderModelOptionsInput {
     /** An account-scoped listing can return declared metadata instead of IDs alone. */
     listModels?: (forceRefresh: boolean) => Promise<readonly ModelInfo[]>
     listingEnabled?: boolean
+    /** Some sources require a confirmed login before automatic discovery can start. */
+    checkOnOpen?: boolean
 }
 
 /**
@@ -69,6 +71,7 @@ export function useProviderModelOptions({
     selectedModelId,
     listModels,
     listingEnabled = true,
+    checkOnOpen = true,
 }: ProviderModelOptionsInput): ProviderModelOptions {
     const catalog = useProviderModels(providerId)
 
@@ -86,6 +89,7 @@ export function useProviderModelOptions({
     const { models: discovered, modelRefresh } = useModelProbe({
         probe,
         credentialsKey: `${providerId}|${profileId ?? ""}|${baseUrl ?? ""}|${apiKey ?? ""}|${listingEnabled}`,
+        openKey: checkOnOpen ? JSON.stringify([providerId, profileId]) : undefined,
         enabled: listingEnabled,
     })
 

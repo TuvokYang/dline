@@ -18,11 +18,14 @@ import { CopyButton } from "@/components/common/CopyButton"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 
-export const toolRow = "relative min-w-0 overflow-hidden rounded-sm pl-[3px] text-foreground"
-export const toolHeader = "flex min-h-8 min-w-0 items-center gap-1 rounded-sm px-1.5 py-1 hover:bg-toolbar-hover"
+export const toolIcon = "size-4 shrink-0"
+export const fileToolIcon = "size-[12px] shrink-0"
+// Clip the rail and the content together. An inner radius cuts gaps next to the rail.
+export const toolRow = "relative min-w-0 overflow-hidden rounded-sm pl-[3px] text-foreground [&>.preview-disclosure]:rounded-none"
+export const toolHeader = "flex min-h-8 min-w-0 items-center gap-1 px-1.5 py-1 hover:bg-toolbar-hover"
 export const toolToggle =
     "flex min-h-6 min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-base leading-6 text-foreground focus-visible:-outline-offset-1"
-export const toolDetail = "min-w-0 rounded-b-sm bg-foreground/5 text-xs wrap-anywhere"
+export const toolDetail = "min-w-0 bg-foreground/5 text-xs wrap-anywhere"
 
 function SkippedIcon(props: ComponentProps<"svg">) {
     return (
@@ -73,9 +76,11 @@ export function StatusRail({ status, testId }: { status: string; testId: string 
 }
 
 /** Reserve the widest translated label without adding other statuses to the accessible or searchable text. */
-export function StatusLabel({ status, label, labels }: { status: string; label: string; labels: string[] }) {
+export function StatusLabel({ status, label, labels = [] }: { status: string; label: string; labels?: string[] }) {
     return (
-        <span className={cn("inline-grid whitespace-nowrap font-medium", statusTone(status))} data-testid="tool-status-label">
+        <span
+            className={cn("inline-grid whitespace-nowrap text-base font-medium leading-5", statusTone(status))}
+            data-testid="tool-status-label">
             {labels.map((value) => (
                 <span
                     aria-hidden="true"
@@ -96,7 +101,7 @@ export function ToolStatusIcon({ status, testId }: { status: string; testId?: st
         <span className="inline-flex size-[1.25rem] shrink-0 items-center justify-center rounded-sm hover:bg-foreground/10">
             <Icon
                 aria-hidden="true"
-                className={cn("size-2", statusTone(status), Icon === LoaderCircleIcon && "motion-safe:animate-spin")}
+                className={cn("size-[1em]", statusTone(status), Icon === LoaderCircleIcon && "motion-safe:animate-spin")}
                 data-testid={testId}
             />
         </span>

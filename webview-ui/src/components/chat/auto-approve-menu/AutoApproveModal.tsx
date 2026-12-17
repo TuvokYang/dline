@@ -1,4 +1,5 @@
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
+import { motion, useIsPresent, useReducedMotion } from "framer-motion"
 import React, { useRef } from "react"
 import { useClickAway } from "react-use"
 import { TargetLink } from "@/components/common/TargetLink"
@@ -11,13 +12,14 @@ import type { updateAutoApproveSettings } from "./AutoApproveSettingsAPI"
 import { ACTION_GROUPS, NOTIFICATIONS_SETTING } from "./constants"
 
 interface AutoApproveModalProps {
-    isVisible: boolean
     saveSettings?: typeof updateAutoApproveSettings
     setIsVisible: (visible: boolean) => void
     buttonRef: React.RefObject<HTMLButtonElement>
 }
 
-const AutoApproveModal: React.FC<AutoApproveModalProps> = ({ isVisible, saveSettings, setIsVisible, buttonRef }) => {
+const AutoApproveModal: React.FC<AutoApproveModalProps> = ({ saveSettings, setIsVisible, buttonRef }) => {
+    const visible = useIsPresent()
+    const reduceMotion = useReducedMotion()
     const { t } = useUiTranslation()
     const { autoApprovalSettings } = useExtensionState()
     const { isChecked, updateAction, updateNotifications } = useAutoApproveActions(saveSettings)
@@ -25,20 +27,21 @@ const AutoApproveModal: React.FC<AutoApproveModalProps> = ({ isVisible, saveSett
 
     useClickAway(modalRef, (e) => {
         // Skip if click was on the button that toggles the modal
-        if (buttonRef.current?.contains(e.target as Node)) {
+        if (!visible || buttonRef.current?.contains(e.target as Node)) {
             return
         }
         setIsVisible(false)
     })
 
-    if (!isVisible) {
-        return null
-    }
-
     return (
-        <div
-            className="absolute inset-x-0 bottom-full z-50 mb-1.5 flex max-h-[60vh] flex-col overflow-hidden rounded-chat border border-(--vscode-panel-border) bg-(--vscode-editor-background) shadow-lg"
-            ref={modalRef}>
+        <motion.div
+            animate={{ clipPath: "inset(0% 0 0)" }}
+            aria-hidden={!visible}
+            className="absolute inset-x-0 bottom-full z-50 flex max-h-[60vh] flex-col overflow-hidden rounded-t-chat border border-(--vscode-panel-border) bg-(--queue-surface) shadow-lg aria-hidden:pointer-events-none"
+            exit={{ clipPath: "inset(100% 0 0)" }}
+            initial={{ clipPath: "inset(100% 0 0)" }}
+            ref={modalRef}
+            transition={{ duration: reduceMotion ? 0 : 0.16, ease: "easeOut" }}>
             <div className="shrink-0 px-3.5 py-3 text-description text-xs cursor-pointer" onClick={() => setIsVisible(false)}>
                 {t("chatInput.auto.description")}{" "}
                 <TargetLink
@@ -94,7 +97,7 @@ const AutoApproveModal: React.FC<AutoApproveModalProps> = ({ isVisible, saveSett
                 </div>
                 <div className="mt-1 text-xs text-description">{t("chatInput.auto.notificationLocation")}</div>
             </div>
-        </div>
+        </motion.div>
     )
 }
 

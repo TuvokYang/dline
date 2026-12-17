@@ -12,6 +12,7 @@ import { LOOP_DETECTION_SOFT_THRESHOLD, recordToolCall, toolCallSignature } from
 import { ToolExecutionObservation, type ToolFailureObservation } from "../../../observability/tool-execution-observation"
 import type { ToolInvocationEnvelope } from "../../../stores/payload/TaskPayloadEnvelopes"
 import { approvalInteractionId } from "../../../tools/approval-interaction"
+import { notifyExplanationFailure } from "../../../tools/handlers/explanation-notice"
 import { normalizeToolExecutionResult, type ToolPostCommitDirective } from "../../../tools/ToolExecutionResult"
 import { type ToolExecutorCoordinator, withdrawUnsettledCard } from "../../../tools/ToolExecutorCoordinator"
 import type { TaskConfig } from "../../../tools/types/TaskConfig"
@@ -133,12 +134,10 @@ async function presentRejectedHostedWebSearch(config: TaskConfig, block: ToolUse
 }
 
 /**
- * Show a refusal on the call's own row.
- *
- * The handler never runs, so nothing else would move the row its preview or
- * approval drew to a terminal state; a call that drew no row gets one appended.
+ * Settle a refused call on its own surface because its handler never runs.
  */
 async function presentToolRefusal(config: TaskConfig, block: ToolUse, message: string): Promise<void> {
+    if (block.name === DlineDefaultTool.GENERATE_EXPLANATION) return notifyExplanationFailure(config, message)
     await config.callbacks.say("error", message, undefined, undefined, false, block.ts)
 }
 

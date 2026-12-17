@@ -4,6 +4,7 @@ import type { ReactNode } from "react"
 import { CopyButton } from "@/components/common/CopyButton"
 import { englishUiTranslator, type UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { cn } from "@/lib/utils"
 import { FileServiceClient } from "@/services/grpc-client"
 import { formatLocalTimestamp } from "@/utils/format"
 import { ClineError } from "../../../../src/services/error/ClineError"
@@ -177,6 +178,7 @@ export function ApiErrorBox({
     testId = "api-error-box",
     title,
     copyable = title === undefined,
+    framed = true,
 }: {
     error?: string
     children?: ReactNode
@@ -184,6 +186,7 @@ export function ApiErrorBox({
     title?: string
     /** Show the copy action; defaults to the request-failed surface when no title is supplied. */
     copyable?: boolean
+    framed?: boolean
 }) {
     const { t } = useUiTranslation()
     const details = parseApiErrorDetails(error, t)
@@ -205,7 +208,9 @@ export function ApiErrorBox({
             : []),
     ].join("\n")
     return (
-        <div className="overflow-hidden rounded-sm border border-error/50 bg-error/10" data-testid={testId}>
+        <div
+            className={cn("overflow-hidden rounded-sm", framed ? "border border-error/50 bg-error/10" : "bg-foreground/5")}
+            data-testid={testId}>
             <div className="p-3">
                 <div className="flex items-center justify-between gap-2 text-error">
                     <div className="flex min-w-0 items-center gap-2">

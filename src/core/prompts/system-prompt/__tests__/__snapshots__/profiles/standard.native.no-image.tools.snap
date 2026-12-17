@@ -849,11 +849,19 @@
     "type": "function",
     "function": {
       "name": "preview",
-      "description": "Save a versioned PNG, SVG, video, HTML page or UI source in this task. Returns preview and version IDs and adds a chat card. No workspace access, host commands or external URLs. Saving does not open the editor unless requested.",
+      "description": "Show a preview in chat. Supply exactly one of content, path, or change. Images, video, SVG and passive HTML display inline. Returns preview and version IDs for a saved revision or a linked workspace video. No external URLs or host commands. Markdown may also show an image data URL or a fenced SVG directly.",
       "strict": false,
       "parameters": {
         "type": "object",
         "properties": {
+          "content": {
+            "type": "string",
+            "description": "A complete HTML document or SVG source, or a PNG, SVG, MP4 or WebM data URL (base64). Maximum 256 KiB. Use change for multiple virtual files or revisions."
+          },
+          "path": {
+            "type": "string",
+            "description": "One workspace-relative file, subject to read approval. For .mp4 or .webm, link the current file at that path without copying it (maximum 1 GB = 1,000,000,000 raw bytes). Playback requires the path to remain accessible; reopening shows its current contents, not a snapshot. For .html, .htm, .svg or .png, capture just that file, up to 256 KiB after encoding. No linked resources. Do not combine with run=true."
+          },
           "change": {
             "type": "string",
             "description": "JSON string. For standalone media use {\"kind\":\"create\",\"title\":\"…\",\"framework\":\"html\",\"files\":[{\"path\":\"plot.svg\",\"content\":\"<svg …>…</svg>\"}]}. Supply exactly one .svg (SVG source or data URL), .png, .mp4 or .webm (matching base64 data URL); 256 KiB per encoded file. For a page use index.html and local JS/CSS files. React, Vue and Angular source may be saved using \"react\", \"vue\" or \"angular\" instead of \"html\" but not run. To update: {\"kind\":\"update\",\"previewId\":\"…\",\"baseId\":\"…\",\"edits\":[{\"kind\":\"add|replace|delete\",\"path\":\"…\",\"content\":\"…\"}]}. Choose one edit kind; omit content for delete. Use relative virtual paths with / separators. Omitted files are inherited. Use the latest base, or set \"derive\":true only to branch from an older version."
@@ -867,9 +875,7 @@
             "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
-        "required": [
-          "change"
-        ],
+        "required": [],
         "additionalProperties": false
       }
     }
@@ -878,7 +884,7 @@
     "type": "function",
     "function": {
       "name": "read_ui_preview",
-      "description": "Read the file list or text from an exact published UI preview version in this task. Use the IDs from a saved result. Drafts, host paths, and other tasks cannot be read with this tool.",
+      "description": "Read the file list or text from an exact published UI preview version in this task. Use the IDs returned by preview. Linked videos expose metadata only, never video bytes. Drafts, host files and other tasks cannot be read with this tool.",
       "strict": false,
       "parameters": {
         "type": "object",

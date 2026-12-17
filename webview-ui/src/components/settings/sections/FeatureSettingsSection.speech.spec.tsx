@@ -44,8 +44,6 @@ const baseState = {
     worktreesEnabled: { user: false, featureFlag: false },
     focusChainSettings: { enabled: false, remindClineInterval: 6 },
     remoteConfigSettings: {},
-    nativeToolCallSetting: false,
-    enableParallelToolCalling: false,
     backgroundEditEnabled: false,
     doubleCheckCompletionEnabled: false,
     speechInputEnabled: true,

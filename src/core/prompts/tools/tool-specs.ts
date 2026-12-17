@@ -409,7 +409,9 @@ export const STANDARD_TOOL_SPECS: readonly Omit<ProfileToolSpec, "profile">[] = 
         DlineDefaultTool.PREVIEW,
         getPrompt("uiPreview", "renderDescription"),
         [
-            param("change", true, getPrompt("uiPreview", "changeInstruction")),
+            param("content", false, getPrompt("uiPreview", "contentInstruction")),
+            param("path", false, getPrompt("uiPreview", "fileInstruction")),
+            param("change", false, getPrompt("uiPreview", "changeInstruction")),
             param("run", false, getPrompt("uiPreview", "runInstruction"), "boolean"),
             taskProgress,
         ],

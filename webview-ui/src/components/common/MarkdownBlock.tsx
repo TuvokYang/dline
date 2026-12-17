@@ -534,7 +534,6 @@ const remarkMarkPotentialFilePaths = () => {
  * Show code immediately; only a confirmed file becomes a text link.
  */
 const InlineCodeWithFileCheck: React.FC<ComponentProps<"code"> & { [key: string]: any }> = (props) => {
-    const { t } = useUiTranslation()
     const [confirmedPath, setConfirmedPath] = useState<string>()
     const filePath = normalizeLocalPath(typeof props.children === "string" ? props.children : String(props.children || ""))
     const isPotentialFilePath = props["data-potential-file-path"] === "true"
@@ -570,8 +569,7 @@ const InlineCodeWithFileCheck: React.FC<ComponentProps<"code"> & { [key: string]
             <EditorFileLink
                 checkExists={false}
                 className="font-mono text-editor-size wrap-anywhere hover:underline"
-                path={filePath}
-                title={t("shell.markdown.openInEditor", { path: filePath })}>
+                path={filePath}>
                 {props.children}
             </EditorFileLink>
         )

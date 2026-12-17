@@ -69,9 +69,14 @@ export interface SystemPromptContext {
      * instead of travelling as native tool definitions. Only `true` withholds them.
      */
     readonly mcpToolsOnDemand?: boolean
+    /** A prompt variant may require serial guidance. Ordinary requests allow independent calls. */
     readonly enableParallelToolCalling?: boolean
     readonly terminalExecutionMode?: "vscodeTerminal" | "backgroundExec"
     readonly defaultTerminalProfile?: string
     readonly terminalCommandTimeoutSeconds?: number
     readonly disableTools?: readonly DlineDefaultTool[]
+}
+
+export function allowsParallelTools(context: SystemPromptContext): boolean {
+    return context.enableParallelToolCalling !== false
 }

@@ -40,6 +40,13 @@ export function resolveApiFormat(
     return supported?.[0] ?? fallback
 }
 
+/** Only an undeclared capability inherits the active protocol's default. Never persist that default as a Profile edit. */
+export function nativeToolSupport(declared: boolean | undefined, format: ApiFormat | undefined): boolean | undefined {
+    if (declared !== undefined) return declared
+    if (format === ApiFormat.OPENAI_RESPONSES || format === ApiFormat.ANTHROPIC_CHAT) return true
+    return undefined
+}
+
 /** Project the selected protocol first for runtime consumers that read the active format from model info. */
 export function prioritizeApiFormat(modelInfo: ModelInfo, selected: ApiFormat): ModelInfo {
     return {

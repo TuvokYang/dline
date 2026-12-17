@@ -331,6 +331,8 @@ export interface IntakeEntry {
     /** Present only for user-retained queue entries; direct submissions omit it. */
     readonly queue?: {
         readonly editing: boolean
+        /** User hold survives reopening; snapshots predating this field are eligible. */
+        readonly paused?: boolean
         /** Durable owner of a delivery that has not yet settled. */
         readonly delivery?: InputQueueDeliveryReservation
     }
@@ -513,6 +515,7 @@ export type InputQueueEvent =
           readonly mode?: "queued" | "steering"
       })
     | (EventBase & { readonly type: "input_queue.mode_toggled"; readonly entryId: EntryId })
+    | (EventBase & { readonly type: "input_queue.pause_set"; readonly entryId: EntryId; readonly paused: boolean })
     | (EventBase & { readonly type: "input_queue.reordered"; readonly entryId: EntryId; readonly targetIndex: number })
     | (EventBase & { readonly type: "input_queue.edit_started"; readonly entryId: EntryId })
     | (EventBase & {

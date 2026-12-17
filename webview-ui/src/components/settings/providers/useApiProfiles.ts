@@ -76,6 +76,11 @@ function setSharedExpandedId(update: string | null | ((current: string | null) =
     notifyProfileListeners()
 }
 
+/** Creation can open an editor from chat, but expansion should not survive Done. */
+export function collapseApiProfile(): void {
+    if (sharedExpandedId !== null) setSharedExpandedId(null)
+}
+
 function loadSharedProfiles(catalogRevision?: number, force = false): Promise<ApiProfile[]> {
     if (sharedLoadPromise) {
         return sharedLoadPromise.then(

@@ -75,6 +75,7 @@ export function filterDrawnMessages(messages: readonly UiMessage[]): UiMessage[]
             case "deleted_api_reqs": // aggregated api_req metrics from deleted messages
             case "subagent_usage": // aggregated subagent usage metrics for task-level accounting
             case "task_progress": // task progress messages are displayed in TaskHeader, not in main chat
+            case "generate_explanation": // Historical editor progress is not a chat row or a notification trigger.
             case "partial_tool_result": // invisible tool-result snapshot for resume replay — not rendered
             case "state_snapshot": // phase lifecycle snapshot — backend-internal, not user-visible
                 return false

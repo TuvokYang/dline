@@ -269,6 +269,7 @@ export class OpenCodeModelSource extends ModelListingSource {
     readonly providerName = "OpenCode"
     /** The listing answers without a key, so discovery works before a Profile is saved. */
     override readonly requiresApiKey = false
+    readonly publicCatalog = true
     /**
      * The catalog is merged, not replaced.
      *

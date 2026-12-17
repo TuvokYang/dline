@@ -63,8 +63,9 @@ export function resolveMessageRowExpanded(
     const choice = expandedRows[message.ts]
     if (choice !== undefined) return choice
     if (isMcpRequest(message)) return message.partial === true || collectMcpResponses(messages, message.ts).length === 0
-    const status = readTool(message)?.filesystemOperation?.status
-    return isImageGenerationMessage(message) || status === "pending" || status === "running"
+    const tool = readTool(message)
+    const status = tool?.filesystemOperation?.status
+    return tool?.tool === "uiPreview" || isImageGenerationMessage(message) || status === "pending" || status === "running"
 }
 
 export function toggleMessageRowExpansion(
@@ -147,6 +148,20 @@ export function isMcpRunning(messages: readonly UiMessage[], requestTs: number):
     return messages[nearestPriorMcpRequestIndex(messages, index)]?.ts === requestTs
 }
 
+/** Use the same final-response and start-marker rules in chat and activity filters. */
+export function mcpCallState(messages: readonly UiMessage[], message: UiMessage) {
+    const responses = collectMcpResponses(messages, message.ts)
+    const status =
+        responses.length && !message.partial
+            ? responses.some((response) => response.isError)
+                ? "failed"
+                : "completed"
+            : isMcpRunning(messages, message.ts)
+              ? "running"
+              : "pending"
+    return { responses, status } as const
+}
+
 export function collectMcpResponses(messages: readonly UiMessage[], requestTs: number) {
     const structured = messages.flatMap((message) => {
         if (message.say !== "mcp_server_response") return []
@@ -213,6 +228,15 @@ function isCloseAction(message: UiMessage): boolean {
     } catch {
         return false
     }
+}
+
+/** A narration between browser rounds belongs to this session only if the next call continues it. */
+function continuesBrowser(messages: readonly UiMessage[], start: number): boolean {
+    for (let i = start; i < messages.length; i++) {
+        const row = messages[i]
+        if (!isRoundLead(row)) return row.say === "browser_action" || row.say === "browser_action_result"
+    }
+    return false
 }
 
 function isLastRequestCancelled(session: readonly UiMessage[]): boolean {
@@ -301,7 +325,7 @@ export function groupMessages(
         session = [...takeRoundLeads(result, message, rounds, options), message]
     }
 
-    for (const message of visibleMessages) {
+    for (const [index, message] of visibleMessages.entries()) {
         if (isBrowserLaunch(message)) {
             endSession("ended", message)
             startSession(message)
@@ -311,7 +335,10 @@ export function groupMessages(
         } else if (message.say === "api_req_started" && isLastRequestCancelled(session)) {
             endSession("interrupted", message)
             result.push(message)
-        } else if (isBrowserSessionMessage(message) && !(options.keepAssistantMessages && message.say === "text")) {
+        } else if (
+            isBrowserSessionMessage(message) &&
+            (!options.keepAssistantMessages || message.say !== "text" || continuesBrowser(visibleMessages, index + 1))
+        ) {
             session.push(message)
             if (isCloseAction(message)) endSession("closed")
         } else {

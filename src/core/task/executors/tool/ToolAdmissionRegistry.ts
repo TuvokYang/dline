@@ -200,7 +200,8 @@ function validateParameters(block: ToolUse, toolName: DlineDefaultTool, snapshot
 }
 
 function declaredPaths(block: ToolUse, toolName?: DlineDefaultTool): string[] {
-    if (toolName === DlineDefaultTool.READ_UI_PREVIEW || toolName === DlineDefaultTool.PREVIEW) return []
+    if (toolName === DlineDefaultTool.READ_UI_PREVIEW) return []
+    if (toolName === DlineDefaultTool.PREVIEW) return block.params.path ? [block.params.path] : []
     const params = block.params as Record<string, unknown> | undefined
     if (toolName === DlineDefaultTool.FILESYSTEM_OPERATION) {
         const call = parseFilesystemCall(block.params)
@@ -372,6 +373,7 @@ function resolveScopeContext(
                           !isTrustedTaskRead(toolName, absolutePath, snapshot) &&
                           !roots.some((root) => isPathInsideRoot(absolutePath, root)),
                   ),
+        ...(toolName === DlineDefaultTool.PREVIEW && block.params.path ? { readsPreviewFile: true } : {}),
         ...(awayCommand === undefined ? {} : { awayCommand }),
         isSafeCommand: toolName === DlineDefaultTool.BASH ? !requiresApproval : false,
         isToolAutoApproveEnabled: resolveToolAutoApprove(toolName, snapshot),

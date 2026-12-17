@@ -129,6 +129,7 @@ function validateEvent(state: TaskState, event: TaskEvent): ValidationFailure | 
     }
     if (
         event.type === "input_queue.mode_toggled" ||
+        event.type === "input_queue.pause_set" ||
         event.type === "input_queue.reordered" ||
         event.type === "input_queue.edit_started" ||
         event.type === "input_queue.edit_committed" ||

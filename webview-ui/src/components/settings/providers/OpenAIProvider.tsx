@@ -85,13 +85,13 @@ export const OpenAIProvider = ({
     const {
         models,
         defaultModelId,
-        modelInfoSaneDefaults,
         options: modelOptions,
         optionOrigins,
         modelRefresh,
     } = useProviderModelOptions({
         providerId: "openai",
         profileId: profile.id,
+        listingEnabled: showModelOptions,
         baseUrl: profile.baseUrl,
         apiKey: profile.apiKey,
         selectedModelId: resolveProfileModelId(profile),
@@ -124,11 +124,8 @@ export const OpenAIProvider = ({
         },
         t,
     )
-    const apiFormats =
-        registryModel?.apiFormats ??
-        (customModelEnabled ? profile.modelInfo?.apiFormats : undefined) ??
-        (customModelEnabled ? openAiModelInfoSaneDefaults.apiFormats : modelInfoSaneDefaults.apiFormats) ??
-        CUSTOM_OPENAI_API_FORMATS
+    // A free-form ID without a protocol follows the handler's Chat default, not a different catalog entry.
+    const apiFormats = declaredModel?.apiFormats?.length ? declaredModel.apiFormats : CUSTOM_OPENAI_API_FORMATS
     const selectedApiFormat = resolveApiFormat(
         pc.apiFormat ?? openAiEndpointToApiFormat(pc.apiEndpoint),
         { apiFormats },
@@ -333,6 +330,7 @@ export const OpenAIProvider = ({
                     </ProfileSection>
 
                     <ModelConfiguration
+                        apiFormat={selectedApiFormat}
                         capabilities={pc.capabilities}
                         capabilityControls={
                             <>
@@ -394,7 +392,9 @@ export const OpenAIProvider = ({
                 </ProfileNotice>
             ) : null}
 
-            {showModelOptions && <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />}
+            {showModelOptions && (
+                <ModelInfoView apiFormat={selectedApiFormat} isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
+            )}
         </ProviderForm>
     )
 }

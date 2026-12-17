@@ -88,6 +88,14 @@ export class CanonicalInputQueueApplication implements InputQueueApplicationPort
                     entryId: mutation.entryId,
                 }
                 break
+            case "set_paused":
+                event = {
+                    type: "input_queue.pause_set" as const,
+                    generation: this.runtime.getState().generation,
+                    entryId: mutation.entryId,
+                    paused: mutation.paused,
+                }
+                break
             case "reorder":
                 event = {
                     type: "input_queue.reordered" as const,

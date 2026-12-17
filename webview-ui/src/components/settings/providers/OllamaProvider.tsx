@@ -54,6 +54,7 @@ export const OllamaProvider = ({ showModelOptions, isPopup: _isPopup, profile, o
 
     const { models: probedModels, modelRefresh } = useModelProbe({
         credentialsKey: baseUrl,
+        openKey: showModelOptions ? profile.id : undefined,
         enabled: true,
         probe: probeOllamaModels,
         selectedModelId: profile.modelId || undefined,

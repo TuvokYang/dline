@@ -38,6 +38,7 @@ export const LMStudioProvider = ({ showModelOptions, isPopup: _isPopup, profile,
 
     const { models: probedModels, modelRefresh } = useModelProbe({
         credentialsKey: profile.baseUrl ?? "",
+        openKey: showModelOptions ? profile.id : undefined,
         enabled: true,
         probe: probeLmStudioModels,
         selectedModelId: profile.modelId || undefined,

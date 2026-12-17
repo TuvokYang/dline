@@ -125,6 +125,8 @@ export const zhCN = {
     "capabilities.new.createFile": "创建文件",
     "capabilities.new.file": "新建文件",
     "capabilities.diagnostics": "诊断信息",
+    "capabilities.subagent.source.readOnly": "只读",
+    "capabilities.subagent.source.write": "写入",
     "capabilities.subagent.source.global": "全局",
     "capabilities.subagent.source.workspace": "工作区",
     "capabilities.subagent.source.remote": "远程",

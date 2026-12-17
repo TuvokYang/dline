@@ -107,8 +107,8 @@ const McpToolRequest = ({ toolName, description, argumentsJson, hasResponse }: M
             {showDetails && (
                 <div
                     className={cn(
-                        "themed-scrollbar min-h-0 overflow-y-auto overscroll-x-contain px-2.5 pb-2",
-                        hasResponse && "max-h-[30vh] shrink-0",
+                        "themed-scrollbar min-h-0 overflow-y-auto overscroll-x-contain px-2.5",
+                        hasResponse ? "max-h-[min(30vh,25cqh)] shrink-0 pb-0.5" : "pb-2",
                     )}
                     data-testid="mcp-request-body">
                     {description && (
@@ -125,7 +125,10 @@ const McpToolRequest = ({ toolName, description, argumentsJson, hasResponse }: M
                         <div className={cn(description && "mt-2")}>
                             <button
                                 aria-expanded={showArguments}
-                                className="mb-1 flex w-full cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1 py-1 text-left text-foreground hover:bg-toolbar-hover"
+                                className={cn(
+                                    "flex w-full cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1 py-1 text-left text-foreground hover:bg-toolbar-hover",
+                                    showArguments && "mb-1",
+                                )}
                                 data-testid="mcp-arguments-toggle"
                                 onClick={() => setShowArguments((value) => !value)}
                                 type="button">

@@ -35,6 +35,34 @@ class MemoryPayloads implements TaskPayloadStore {
 }
 
 describe("createProductionToolAdapter", () => {
+    it("runs independent tools together without crossing a shared lane or the ending barrier", async () => {
+        const scheduler = new TurnToolScheduler({ readConfiguredLimit: () => 3 })
+        const started: number[] = []
+        let release!: () => void
+        const first = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        const schedule = (index: number, lanes: string[], turnEnding = false) =>
+            scheduler.schedule({
+                turnId: "turn",
+                mode: "parallel",
+                block: { blockId: `block-${index}`, attempt: "1", index, lanes, turnEnding, invocationRef: `ref-${index}` },
+                run: async () => {
+                    started.push(index)
+                    if (index === 0) await first
+                },
+            })
+        const a = schedule(0, ["a"])
+        const same = schedule(1, ["a"])
+        const other = schedule(2, ["b"])
+        const end = schedule(3, [], true)
+        await other
+        expect(started).toEqual([0, 2])
+        release()
+        await Promise.all([a, same, end])
+        expect(started).toEqual([0, 2, 1, 3])
+    })
+
     it("decodes invocations, persists results, and releases owned resources", async () => {
         const payloads = new MemoryPayloads()
         const journal = new InMemoryConversationJournal()

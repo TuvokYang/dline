@@ -9,10 +9,21 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { findMatchingResourceOrTemplate, getMcpServerDisplayName } from "@/utils/mcp"
 import { ChatUiText } from "./chat-view/components/ChatUiText"
-import { collectMcpResponses, isMcpRunning } from "./chat-view/utils/messageUtils"
-import { StatusRail, statusTone, ToolStatusIcon, toolDetail, toolHeader, toolRow, toolToggle } from "./ToolPresentation"
+import { mcpCallState } from "./chat-view/utils/messageUtils"
+import {
+    StatusLabel,
+    StatusRail,
+    statusTone,
+    ToolStatusIcon,
+    toolDetail,
+    toolHeader,
+    toolIcon,
+    toolRow,
+    toolToggle,
+} from "./ToolPresentation"
 
 interface McpCallRowProps {
+    activity?: boolean
     message: UiMessage
     messages: readonly UiMessage[]
     isExpanded: boolean
@@ -38,7 +49,7 @@ function McpResourceRequest({
         <div
             className={cn(
                 "themed-scrollbar min-h-0 overflow-y-auto overscroll-x-contain px-2.5 py-2",
-                hasResponse && "max-h-[30vh] shrink-0",
+                hasResponse && "max-h-[min(30vh,25cqh)] shrink-0",
             )}
             data-testid="mcp-request-body">
             <McpResourceRow item={{ ...resource, uri }} />
@@ -53,7 +64,7 @@ function McpResourceRequest({
  * The card is capped at 60vh. With a response the request keeps at most 30vh so the
  * response always has room, and each part scrolls inside its own area.
  */
-const McpCallRow = ({ message, messages, isExpanded, onToggleExpand }: McpCallRowProps) => {
+const McpCallRow = ({ activity, message, messages, isExpanded, onToggleExpand }: McpCallRowProps) => {
     const { t } = useUiTranslation()
     const { mcpMarketplaceCatalog, mcpServers } = useExtensionState()
     let request: UiAskUseMcpServer
@@ -65,17 +76,9 @@ const McpCallRow = ({ message, messages, isExpanded, onToggleExpand }: McpCallRo
     if (!request?.serverName) return null
     const server = mcpServers.find((item) => item.name === request.serverName)
     const name = getMcpServerDisplayName(request.serverName, mcpMarketplaceCatalog)
-    const responses = collectMcpResponses(messages, message.ts)
+    const { responses, status } = mcpCallState(messages, message)
     const responseTexts = responses.flatMap((response) => response.responses)
     const hasResponse = responses.length > 0
-    const isFinal = hasResponse && !message.partial
-    const status = isFinal
-        ? responses.some((response) => response.isError)
-            ? "failed"
-            : "completed"
-        : isMcpRunning(messages, message.ts)
-          ? "running"
-          : "pending"
     const heading = t(`chatRows.mcp.heading.${status}`, { server: "{server}" })
     const canToggle = status !== "pending" || message.type === "say"
     const showCard = !canToggle || isExpanded
@@ -83,9 +86,9 @@ const McpCallRow = ({ message, messages, isExpanded, onToggleExpand }: McpCallRo
         request.type === "use_mcp_tool" ? server?.tools?.find((tool) => tool.name === request.toolName)?.description || "" : ""
 
     return (
-        <div className={toolRow} data-status={status} data-testid="mcp-call">
-            {showCard && <StatusRail status={status} testId="mcp-accent" />}
-            <div className={cn(toolHeader, showCard && "bg-foreground/5")}>
+        <div className={cn(toolRow, "chat-output-stack overflow-y-auto")} data-status={status} data-testid="mcp-call">
+            {(activity || showCard) && <StatusRail status={status} testId="mcp-accent" />}
+            <div className={cn(toolHeader, "shrink-0", showCard && "bg-foreground/5")}>
                 <button
                     aria-expanded={canToggle ? isExpanded : undefined}
                     aria-label={canToggle ? t(isExpanded ? "chatRows.mcp.collapseCall" : "chatRows.mcp.expandCall") : undefined}
@@ -95,9 +98,9 @@ const McpCallRow = ({ message, messages, isExpanded, onToggleExpand }: McpCallRo
                     onClick={onToggleExpand}
                     type="button">
                     <span className={cn("inline-flex shrink-0 items-center gap-1 leading-6", statusTone(status))}>
-                        <ServerIcon aria-hidden="true" className="size-4" />
+                        <ServerIcon aria-hidden="true" className={toolIcon} />
                         <ToolStatusIcon status={status} />
-                        {t(`chatRows.common.status.${status}`)}
+                        <StatusLabel label={t(`chatRows.common.status.${status}`)} status={status} />
                     </span>
                     <span className="ph-no-capture min-w-0 leading-6">
                         <span className="font-medium leading-6" data-testid="mcp-call-heading">
@@ -120,7 +123,9 @@ const McpCallRow = ({ message, messages, isExpanded, onToggleExpand }: McpCallRo
                 </button>
             </div>
             {showCard && (
-                <div className={cn(toolDetail, "flex max-h-[60vh] flex-col overflow-hidden")} data-testid="mcp-request-card">
+                <div
+                    className={cn(toolDetail, "flex min-h-0 max-h-[60vh] flex-col overflow-y-auto")}
+                    data-testid="mcp-request-card">
                     {request.type === "use_mcp_tool" && (
                         <McpToolRequest
                             argumentsJson={request.arguments}
@@ -133,7 +138,7 @@ const McpCallRow = ({ message, messages, isExpanded, onToggleExpand }: McpCallRo
                         <McpResourceRequest hasResponse={hasResponse} request={request} server={server} />
                     )}
                     {hasResponse && (
-                        <div className="flex min-h-0 flex-col" data-testid="mcp-response-group">
+                        <div className="flex min-h-12 flex-col" data-testid="mcp-response-group">
                             <McpResponseDisplay embedded responseText={responseTexts.join("\n\n")} />
                         </div>
                     )}

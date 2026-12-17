@@ -13,6 +13,7 @@ import { ScrollReveal } from "@/components/chat/ScrollReveal"
 import { StickyUserMessage } from "@/components/chat/task-header/StickyUserMessage"
 import { TrajectoryRailOverlay } from "@/components/chat/trajectory/TrajectoryRailOverlay"
 import type { TrajectoryTurn } from "@/components/chat/trajectory/trajectory-model"
+import { viewScroll } from "@/components/common/viewScroll"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { preferHeldCopies } from "@/context/messageWindowSync"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -1146,6 +1147,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
 
             <div className="grow flex relative [container-type:size] [container-name:chat-messages]" ref={scrollContainerRef}>
                 <Virtuoso
+                    {...viewScroll}
                     atBottomStateChange={(atBottom) => {
                         setIsAtBottom(atBottom)
                         isAtBottomRef.current = atBottom

@@ -1,9 +1,10 @@
 import { isFocusChainItem } from "@shared/focus-chain-utils"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { ChevronRight } from "lucide-react"
+import { ChevronRight, ListChecksIcon } from "lucide-react"
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
+import { toolIcon } from "./ToolPresentation"
 
 interface ParsedItem {
     text: string
@@ -188,7 +189,7 @@ export const FocusChainChangeRow: React.FC<FocusChainChangeRowProps> = ({
                             isExpanded && "rotate-90",
                         )}
                     />
-                    <span aria-hidden="true" className="codicon codicon-checklist shrink-0 text-description" />
+                    <ListChecksIcon aria-hidden="true" className={cn(toolIcon, "text-description")} />
                     <span className={cn("min-w-0 flex-1 font-medium", isExpanded ? "wrap-anywhere" : "truncate")}>{reason}</span>
                     <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
                         {autoApproved && (

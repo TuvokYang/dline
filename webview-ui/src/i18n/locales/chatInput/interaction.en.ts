@@ -65,7 +65,7 @@ export const interactionEn = {
     "chatInput.approval.browser": "Dline wants to use the browser:",
     "chatInput.approval.command": "Dline wants to execute this command:",
     "chatInput.approval.commandDirectory": ({ command, directory }: { command: string; directory: string }) =>
-        `${command}\n\nIn ${directory}`,
+        `${command}\n\nCurrent working directory: ${directory}`,
     "chatInput.approval.searchIn": ({ regex, path }: { regex: string; path: string }) => `"${regex}" in ${path}`,
     "chatInput.approval.copyCommand": "Copy command",
     "chatInput.common.copy": "Copy",

@@ -5,9 +5,20 @@ import { type UiMessageKey, type UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
-import { StatusRail, statusTone, ToolStatusIcon, toolDetail, toolHeader, toolRow, toolToggle } from "./ToolPresentation"
+import {
+    StatusLabel,
+    StatusRail,
+    statusTone,
+    ToolStatusIcon,
+    toolDetail,
+    toolHeader,
+    toolIcon,
+    toolRow,
+    toolToggle,
+} from "./ToolPresentation"
 
 interface LoadCapabilityRowProps {
+    activity?: boolean
     payload: LoadCapabilityPayload
     isExpanded: boolean
     onToggleExpand: () => void
@@ -26,7 +37,7 @@ const KIND_LABEL_KEYS = {
  * @param props Component props containing payload and expansion state.
  * @returns React element for loading, completed, or failed capability load states.
  */
-export default function LoadCapabilityRow({ payload, isExpanded, onToggleExpand }: LoadCapabilityRowProps) {
+export default function LoadCapabilityRow({ activity, payload, isExpanded, onToggleExpand }: LoadCapabilityRowProps) {
     const { t } = useUiTranslation()
     const title = useMemo(() => buildTitle(payload, t), [payload, t])
     const details = payload.details ?? []
@@ -34,9 +45,13 @@ export default function LoadCapabilityRow({ payload, isExpanded, onToggleExpand 
     const open = canExpand && isExpanded
     const Icon = { skill: BookOpenIcon, workflow: WorkflowIcon, mcp: ServerIcon }[payload.kind]
     return (
-        <div className={toolRow} data-kind={payload.kind} data-status={payload.status} data-testid="capability-row">
-            {open && <StatusRail status={payload.status} testId="capability-accent" />}
-            <div className={cn(toolHeader, open && "bg-foreground/5")}>
+        <div
+            className={cn(toolRow, "chat-output-stack overflow-y-auto")}
+            data-kind={payload.kind}
+            data-status={payload.status}
+            data-testid="capability-row">
+            {(activity || open) && <StatusRail status={payload.status} testId="capability-accent" />}
+            <div className={cn(toolHeader, "shrink-0", open && "bg-foreground/5")}>
                 <button
                     aria-expanded={canExpand ? open : undefined}
                     className={cn(toolToggle, "flex-wrap gap-y-0 wrap-anywhere", !canExpand && "cursor-default")}
@@ -44,9 +59,9 @@ export default function LoadCapabilityRow({ payload, isExpanded, onToggleExpand 
                     onClick={canExpand ? onToggleExpand : undefined}
                     type="button">
                     <span className={cn("inline-flex items-center gap-1", statusTone(payload.status))}>
-                        <Icon aria-hidden="true" className="size-4 shrink-0" />
+                        <Icon aria-hidden="true" className={toolIcon} />
                         <ToolStatusIcon status={payload.status} />
-                        {title}
+                        <StatusLabel label={title} status={payload.status} />
                     </span>
                     <span className="ph-no-capture min-w-0 font-medium">{payload.name || t("chatRows.capability.unnamed")}</span>
                     {payload.source && <span className="text-sm text-description">{payload.source}</span>}

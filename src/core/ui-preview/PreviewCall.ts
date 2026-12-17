@@ -1,5 +1,6 @@
 import type { ToolUse } from "@core/assistant-message"
-import { previewChange, revisionId, virtualPath } from "./PreviewData"
+import { inlineMedia, mediaSource } from "@shared/ui-preview"
+import { FILE_BYTES, isPreviewPath, type PreviewChange, previewChange, revisionId, virtualPath } from "./PreviewData"
 
 const MAX_EDIT_JSON = 3 * 1024 * 1024
 export const PREVIEW_LINE_LIMIT = 200
@@ -22,10 +23,28 @@ export function parsePreviewRun(value: unknown): boolean | undefined {
     return undefined
 }
 
+export function previewDocument(content: string, title?: string): PreviewChange | undefined {
+    if (!content.trim() || Buffer.byteLength(content) > FILE_BYTES) return undefined
+    const source = content.trim()
+    const format = inlineMedia(source) ?? (mediaSource("svg", source) ? "svg" : undefined)
+    if (!format && !source.startsWith("<")) return undefined
+    const path = format ? `preview.${format}` : "index.html"
+    return { kind: "create", title: title?.trim() || path, framework: "html", files: [{ path, content }] }
+}
+
+/** Admission is lexical only. A file is resolved and opened only by an approved execution. */
 export function parsePreviewRender(params: ToolUse["params"]) {
-    const change = parsePreviewChange(params.change)
     const run = parsePreviewRun(params.run)
-    return change && run !== undefined ? { change, run } : undefined
+    if (run === undefined || [params.change, params.content, params.path].filter((v) => v !== undefined).length !== 1) {
+        return undefined
+    }
+    if (params.path !== undefined) {
+        const file = params.path
+        if (run || typeof file !== "string" || !isPreviewPath(file)) return undefined
+        return { file, run: false } as const
+    }
+    const change = typeof params.content === "string" ? previewDocument(params.content) : parsePreviewChange(params.change)
+    return change ? { change, run } : undefined
 }
 
 function lineOf(value: unknown): number | undefined {

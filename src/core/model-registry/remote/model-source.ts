@@ -44,6 +44,8 @@ export interface ProviderRemoteSource {
     readonly providerName: string
     /** When true, a missing key short-circuits discovery instead of sending a request. */
     readonly requiresApiKey: boolean
+    /** Fixed public listings have no account, credential or custom endpoint identity. */
+    readonly publicCatalog?: boolean
     /**
      * How a discovered catalog combines with the stored one. Vendors whose
      * catalog is fully derived from the listing use `replace`; vendors whose

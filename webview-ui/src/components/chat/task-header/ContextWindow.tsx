@@ -264,7 +264,7 @@ const ContextWindow: React.FC<ContextWindowProgressProps> = ({
                             onClick={handleConfirm}
                             title={t("chatInput.context.confirmCompact")}
                             type="button">
-                            {t("chatInput.common.yes")}
+                            {t("chatInput.context.compactAction")}
                         </Button>
                     </div>
                 </DialogContent>

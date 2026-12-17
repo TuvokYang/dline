@@ -1,11 +1,13 @@
+import { readCommandRow } from "@shared/commandRow"
 import type { UiMessage } from "@shared/ExtensionMessage"
 import type { TaskActivity } from "@shared/proto/dline/task"
-import { AlarmClockIcon, BotIcon, ChevronRightIcon } from "lucide-react"
+import { BotIcon, ChevronRightIcon } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
+import { viewScroll } from "@/components/common/viewScroll"
 import { type UiMessageKey } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
-import { CommandOutputContent } from "../CommandOutputRow"
+import { CommandDirectory, CommandOutputContent } from "../CommandOutputRow"
 import { CommandToggle } from "../CommandToggle"
 import type { ChatState } from "../chat-view/types/chatTypes"
 import { getCommandEnvironmentLabel, getCommandOutputSummary } from "../command-output"
@@ -23,15 +25,28 @@ import {
 } from "../ToolPresentation"
 import { ActivityActions } from "./ActivityActions"
 import { ConversationTools, conversationTools } from "./ConversationTools"
+import { CommandTiming, RunTiming, timedHeader } from "./RunTiming"
 import { SubagentMetrics } from "./SubagentMetrics"
 import { SubagentRetryTimeline } from "./SubagentRetryTimeline"
 import { SubagentRuntimeConfig } from "./SubagentRuntimeConfig"
+import { SubagentTask } from "./SubagentTask"
 import { SubagentToolTimeline } from "./SubagentToolTimeline"
 import { buildSubagentActivityPresentation, parseSubagentActivityDetail } from "./subagent-activity-model"
 import { useTaskActivities } from "./useTaskActivities"
 
-export type StatusFilter = "active" | "all"
-export type KindFilter = "all" | "subagent" | "command"
+const statusFilters = ["active", "completed", "all"] as const
+export type StatusFilter = (typeof statusFilters)[number]
+const kindFilters = ["all", "subagent", "command", "mcp", "skill", "workflow"] as const
+export type KindFilter = (typeof kindFilters)[number]
+
+const kindLabels = {
+    all: "chatRows.activity.filters.all",
+    subagent: "chatRows.activity.filters.subagents",
+    command: "chatRows.activity.filters.commands",
+    mcp: "chatRows.activity.filters.mcp",
+    skill: "chatRows.activity.filters.skills",
+    workflow: "chatRows.activity.filters.workflows",
+} as const satisfies Record<KindFilter, UiMessageKey>
 
 export interface TaskActivityFilters {
     status: StatusFilter
@@ -44,6 +59,12 @@ export const DEFAULT_TASK_ACTIVITY_FILTERS: TaskActivityFilters = {
 }
 
 const ACTIVE_STATUSES = new Set(["awaiting_approval", "running", "cancelling"])
+
+function matchesActivity(activity: TaskActivity, { kind, status }: TaskActivityFilters) {
+    if (kind !== "all" && activity.kind !== kind) return false
+    if (status === "active") return ACTIVE_STATUSES.has(activity.status)
+    return status === "all" || activity.status === "completed" || activity.status === "failed"
+}
 
 /**
  * Product-owned statuses; anything else stays as the protocol named it.
@@ -69,17 +90,6 @@ function statusLabelKey(status: string): ActivityStatusKey | undefined {
     return status in STATUS_LABEL_KEYS ? STATUS_LABEL_KEYS[status as keyof typeof STATUS_LABEL_KEYS] : undefined
 }
 
-export function formatCommandTimeout(timeoutSeconds: number): string {
-    return timeoutSeconds >= 3600 ? `${(timeoutSeconds / 3600).toFixed(1)} h` : `${timeoutSeconds} s`
-}
-
-function formatDuration(activity: TaskActivity): string {
-    const end = activity.finishedAt ?? Date.now()
-    const seconds = Math.max(0, Math.floor((end - activity.createdAt) / 1000))
-    const minutes = Math.floor(seconds / 60)
-    return minutes > 0 ? `${minutes}:${String(seconds % 60).padStart(2, "0")}` : `${seconds}s`
-}
-
 /** Resolve a status label without treating the English spelling as identity. */
 function useActivityStatusLabel(): (status: string) => string {
     const { t } = useUiTranslation()
@@ -87,28 +97,6 @@ function useActivityStatusLabel(): (status: string) => string {
         const key = statusLabelKey(status)
         return key ? t(key) : status.replaceAll("_", " ")
     }
-}
-
-function CommandTiming({ activity }: { activity: TaskActivity }) {
-    const { t } = useUiTranslation()
-    const timeout = activity.timeoutSeconds
-    return (
-        <div
-            className="flex h-6 shrink-0 items-center gap-1 text-left text-[11px] text-description tabular-nums"
-            data-testid="command-timing">
-            <span className="min-w-[5ch]">{formatDuration(activity)}</span>
-            {timeout !== undefined && timeout > 0 && (
-                <span
-                    aria-label={t("chatRows.activity.commandTimeoutAria", { timeout: formatCommandTimeout(timeout) })}
-                    className="inline-flex shrink-0 items-center gap-0.5 leading-none"
-                    role="img"
-                    title={t("chatRows.activity.commandTimeoutTitle")}>
-                    <AlarmClockIcon aria-hidden="true" className="size-[11px] shrink-0" />
-                    <span className="leading-none">{formatCommandTimeout(timeout)}</span>
-                </span>
-            )}
-        </div>
-    )
 }
 
 function ActivityToggle({ activity, expanded, onToggle }: { activity: TaskActivity; expanded: boolean; onToggle: () => void }) {
@@ -155,19 +143,41 @@ function ActivityToggle({ activity, expanded, onToggle }: { activity: TaskActivi
     )
 }
 
-function CommandActivityOutput({ activity }: { activity: TaskActivity }) {
+function CommandActivityOutput({ activity, message }: { activity: TaskActivity; message?: UiMessage }) {
     const [isOutputFullyExpanded, setIsOutputFullyExpanded] = useState(false)
-    if (!activity.output && !activity.logPath) return null
+    const row = message && readCommandRow(message)
     return (
-        <CommandOutputContent
-            isCommandActive={ACTIVE_STATUSES.has(activity.status)}
-            isContainerExpanded={true}
-            isOutputFullyExpanded={isOutputFullyExpanded}
-            logPath={activity.logPath}
-            onToggle={() => setIsOutputFullyExpanded((value) => !value)}
-            output={activity.output ?? ""}
-            presentation="activity"
-        />
+        <>
+            <CommandOutputContent
+                isCommandActive={ACTIVE_STATUSES.has(activity.status)}
+                isContainerExpanded
+                isOutputFullyExpanded={isOutputFullyExpanded}
+                logPath={activity.logPath ?? message?.logPath}
+                onToggle={() => setIsOutputFullyExpanded((value) => !value)}
+                output={activity.output ?? row?.output ?? ""}
+                presentation="activity"
+            />
+            {activity.result && (
+                <div className="max-h-[120px] overflow-y-auto border-t border-editor-widget-border/25 px-3 py-2.5 whitespace-pre-wrap break-words">
+                    {activity.result}
+                </div>
+            )}
+            {activity.error && (
+                <div className="max-h-[120px] overflow-y-auto border-t border-editor-widget-border/25 px-3 py-2.5 whitespace-pre-wrap break-words text-error">
+                    {activity.error}
+                </div>
+            )}
+            <CommandDirectory directory={row?.workingDirectory} />
+        </>
+    )
+}
+
+function ActivityTask({ task, context }: { task?: string; context?: string }) {
+    const [expanded, setExpanded] = useState(true)
+    return (
+        <div data-testid="subagent-activity-detail">
+            <SubagentTask context={context} expanded={expanded} onToggle={() => setExpanded(!expanded)} task={task} />
+        </div>
     )
 }
 
@@ -192,13 +202,20 @@ export function TaskActivityPanel({
     const { activities } = useTaskActivities(taskId, taskInstanceId)
     const [internalFilters, setInternalFilters] = useState<TaskActivityFilters>(DEFAULT_TASK_ACTIVITY_FILTERS)
     const selectedFilters = filters ?? internalFilters
-    const tools = useMemo(
-        () =>
-            !focusActivityId && selectedFilters.kind === "all" && selectedFilters.status === "all"
-                ? conversationTools(messages)
-                : [],
-        [focusActivityId, messages, selectedFilters],
-    )
+    const commands = useMemo(() => {
+        const rows = new Map<string, UiMessage>()
+        for (const message of messages) {
+            if (message.activityId && (message.say === "command" || message.ask === "command")) {
+                rows.set(message.activityId, message)
+            }
+        }
+        return rows
+    }, [messages])
+    const tools = useMemo(() => {
+        const { kind, status } = selectedFilters
+        if (focusActivityId || kind === "subagent" || kind === "command") return []
+        return conversationTools(messages, status).filter((tool) => kind === "all" || kind === tool.kind)
+    }, [focusActivityId, messages, selectedFilters])
     const [expanded, setExpanded] = useState<Record<string, boolean>>({})
     const itemRefs = useRef(new Map<string, HTMLDivElement>())
     const handledFocusId = useRef<string>()
@@ -215,11 +232,7 @@ export function TaskActivityPanel({
         () =>
             focusActivityId
                 ? activities.filter((activity) => activity.activityId === focusActivityId)
-                : activities.filter(
-                      (activity) =>
-                          (selectedFilters.status === "all" || ACTIVE_STATUSES.has(activity.status)) &&
-                          (selectedFilters.kind === "all" || activity.kind === selectedFilters.kind),
-                  ),
+                : activities.filter((activity) => matchesActivity(activity, selectedFilters)),
         [selectedFilters, activities, focusActivityId],
     )
     useEffect(() => {
@@ -234,10 +247,11 @@ export function TaskActivityPanel({
 
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mx-3.5 space-y-2 border-b border-editor-group-border px-0.5 py-2">
+            <div className="mx-4 space-y-2 border-b border-editor-group-border py-2">
                 <div className="flex flex-wrap gap-1" data-testid="activity-status-filters">
-                    {(["active", "all"] as const).map((filter) => (
+                    {statusFilters.map((filter) => (
                         <button
+                            aria-pressed={selectedFilters.status === filter}
                             className={cn("rounded-xs border px-2 py-1 text-xs cursor-pointer", {
                                 "border-link bg-link/10 text-foreground": selectedFilters.status === filter,
                                 "border-editor-group-border bg-transparent text-description": selectedFilters.status !== filter,
@@ -246,14 +260,15 @@ export function TaskActivityPanel({
                             key={filter}
                             onClick={() => updateFilters({ ...selectedFilters, status: filter })}
                             type="button">
-                            {filter === "active" ? t("chatRows.activity.filters.active") : t("chatRows.activity.filters.all")}
+                            {t(`chatRows.activity.filters.${filter}`)}
                         </button>
                     ))}
                 </div>
                 <div className="flex flex-wrap gap-1" data-testid="activity-kind-filters">
-                    {(["all", "subagent", "command"] as const).map((filter) => (
+                    {kindFilters.map((filter) => (
                         <button
-                            className={cn("rounded-xs border px-2 py-1 text-[11px] cursor-pointer", {
+                            aria-pressed={selectedFilters.kind === filter}
+                            className={cn("rounded-xs border px-2 py-1 text-xs cursor-pointer", {
                                 "border-link bg-link/10 text-foreground": selectedFilters.kind === filter,
                                 "border-editor-group-border bg-transparent text-description": selectedFilters.kind !== filter,
                             })}
@@ -261,17 +276,16 @@ export function TaskActivityPanel({
                             key={filter}
                             onClick={() => updateFilters({ ...selectedFilters, kind: filter })}
                             type="button">
-                            {filter === "all"
-                                ? t("chatRows.activity.filters.all")
-                                : filter === "subagent"
-                                  ? t("chatRows.activity.filters.subagents")
-                                  : t("chatRows.activity.filters.commands")}
+                            {t(kindLabels[filter])}
                         </button>
                     ))}
                 </div>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3" data-testid="activity-list">
+            <div
+                {...viewScroll}
+                className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3 [container-type:size]"
+                data-testid="activity-list">
                 {filtered.length === 0 && tools.length === 0 && (
                     <div className="py-8 text-center text-xs text-description">{t("chatRows.activity.empty")}</div>
                 )}
@@ -285,7 +299,7 @@ export function TaskActivityPanel({
                     const subagentDetail = isSubagent ? parseSubagentActivityDetail(activity.detail) : undefined
                     return (
                         <div
-                            className={cn(toolRow, "@container")}
+                            className={cn(toolRow, "@container chat-output-stack overflow-y-auto")}
                             data-activity-id={activity.activityId}
                             data-activity-status={activity.status}
                             data-testid="activity-item"
@@ -296,20 +310,24 @@ export function TaskActivityPanel({
                             }}>
                             <StatusRail status={activity.status} testId="activity-status-accent" />
                             <div
-                                className={cn(
-                                    toolHeader,
-                                    "items-start",
-                                    !isSubagent &&
-                                        "grid grid-cols-[minmax(0,1fr)_7rem_7.5rem] @max-[32rem]:grid-cols-[1fr_auto] @max-[32rem]:gap-y-0 @max-[32rem]:[&>button]:col-span-2",
-                                    isExpanded && "bg-foreground/5",
-                                )}
+                                className={cn(toolHeader, "shrink-0 items-start", timedHeader, isExpanded && "bg-foreground/5")}
                                 data-testid="activity-header">
                                 <ActivityToggle
                                     activity={activity}
                                     expanded={isExpanded}
                                     onToggle={() => setExpanded((value) => ({ ...value, [activity.activityId]: !isExpanded }))}
                                 />
-                                {!isSubagent && <CommandTiming activity={activity} />}
+                                {isSubagent ? (
+                                    <RunTiming
+                                        active={isActive}
+                                        finishedAt={activity.finishedAt}
+                                        kind="subagent"
+                                        startedAt={activity.createdAt}
+                                        timeoutSeconds={activity.timeoutSeconds}
+                                    />
+                                ) : (
+                                    <CommandTiming activity={activity} />
+                                )}
                                 <div className="ml-auto flex h-6 shrink-0 items-center gap-1">
                                     <ActivityActions
                                         activityId={activity.activityId}
@@ -341,7 +359,7 @@ export function TaskActivityPanel({
                                 </div>
                             </div>
                             {isSubagent && (
-                                <div className="px-2 text-xs text-description">
+                                <div className="flex min-w-0 flex-col px-2 text-xs text-description">
                                     <SubagentMetrics
                                         cacheHitRate={activity.metrics?.cacheHitRate}
                                         cacheReadTokens={activity.metrics?.cacheReadTokens}
@@ -349,18 +367,17 @@ export function TaskActivityPanel({
                                         contextTokens={activity.metrics?.contextTokens}
                                         contextWindow={activity.metrics?.contextWindow}
                                         currency={activity.metrics?.currency}
-                                        finishedAt={activity.finishedAt}
                                         inputTokens={activity.metrics?.inputTokens}
                                         outputTokens={activity.metrics?.outputTokens}
-                                        startedAt={activity.createdAt}
-                                        toolCalls={subagentPresentation?.toolCount ?? 0}
+                                        profileName={activity.runtime?.profileName}
+                                        toolCalls={subagentPresentation?.toolCount || activity.metrics?.toolCalls}
                                         totalCost={activity.metrics?.totalCost}
                                     />
-                                    <SubagentRuntimeConfig runtime={activity.runtime} timeoutSeconds={activity.timeoutSeconds} />
+                                    {isExpanded && <SubagentRuntimeConfig runtime={activity.runtime} />}
                                 </div>
                             )}
                             {isExpanded && (
-                                <div className={toolDetail} data-testid="activity-body">
+                                <div className={cn(toolDetail, "min-h-0 overflow-y-auto")} data-testid="activity-body">
                                     {activity.kind === "command" ? (
                                         <>
                                             {(activity.detail || activity.title) && (
@@ -372,43 +389,15 @@ export function TaskActivityPanel({
                                                     </code>
                                                 </div>
                                             )}
-                                            <CommandActivityOutput activity={activity} />
-                                            {activity.result && (
-                                                <div className="max-h-[120px] overflow-y-auto border-t border-editor-widget-border/25 px-3 py-2.5 whitespace-pre-wrap break-words">
-                                                    {activity.result}
-                                                </div>
-                                            )}
-                                            {activity.error && (
-                                                <div className="max-h-[120px] overflow-y-auto border-t border-editor-widget-border/25 px-3 py-2.5 whitespace-pre-wrap break-words text-error">
-                                                    {activity.error}
-                                                </div>
-                                            )}
+                                            <CommandActivityOutput
+                                                activity={activity}
+                                                message={commands.get(activity.activityId)}
+                                            />
                                         </>
                                     ) : (
                                         <div className="space-y-2 px-3 py-2" data-testid="subagent-activity-body">
                                             {(subagentDetail?.task || subagentDetail?.context) && (
-                                                <div className="space-y-2" data-testid="subagent-activity-detail">
-                                                    {subagentDetail.task && (
-                                                        <div data-testid="subagent-activity-task">
-                                                            <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-description">
-                                                                {t("chatRows.common.task")}
-                                                            </div>
-                                                            <div className="whitespace-pre-wrap break-words text-foreground">
-                                                                {subagentDetail.task}
-                                                            </div>
-                                                        </div>
-                                                    )}
-                                                    {subagentDetail.context && (
-                                                        <div data-testid="subagent-activity-context">
-                                                            <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-description">
-                                                                {t("chatRows.common.context")}
-                                                            </div>
-                                                            <div className="whitespace-pre-wrap break-words text-foreground/80">
-                                                                {subagentDetail.context}
-                                                            </div>
-                                                        </div>
-                                                    )}
-                                                </div>
+                                                <ActivityTask context={subagentDetail.context} task={subagentDetail.task} />
                                             )}
                                             {activity.retryUnavailableReason && (
                                                 <div

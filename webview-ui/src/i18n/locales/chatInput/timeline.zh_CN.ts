@@ -87,7 +87,7 @@ export const timelineZhCN = {
             search ? `执行 ${search} 次搜索` : "",
             refs ? `找到 ${refs} 处引用` : "",
         ].filter(Boolean)
-        return parts.length ? `Dline ${parts.join("，")}` : "上下文"
+        return parts.length ? parts.join("，") : "上下文"
     },
     "chatInput.tool.exploration": ({ tools, thoughts, rounds }) =>
         [tools, thoughts > 0 ? `${thoughts} 段思考` : "", rounds > 1 ? `${rounds} 轮请求` : ""].filter(Boolean).join(" · "),

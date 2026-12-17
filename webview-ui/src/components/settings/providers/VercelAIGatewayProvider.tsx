@@ -19,6 +19,7 @@ interface VercelAIGatewayProviderProps {
 export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, onUpdate }: VercelAIGatewayProviderProps) => {
     const { refreshVercelAiGatewayModels } = useExtensionState()
     const { models, defaultModelId, catalogRefresh } = useProviderModels("vercel-ai-gateway", {
+        openKey: showModelOptions ? profile.id : undefined,
         refresh: refreshVercelAiGatewayModels,
     })
     const pc = profile.vercelAiGateway ?? BaseProviderConfig.create()

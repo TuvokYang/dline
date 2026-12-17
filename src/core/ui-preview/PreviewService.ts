@@ -5,10 +5,13 @@ import {
     PreviewError,
     type PreviewFile,
     type PreviewSummary,
+    type Publication,
     previewChange,
     previewDraft,
     revisionId,
+    type VideoLink,
     validateFiles,
+    videoLink,
     virtualPath,
 } from "./PreviewData"
 import { PreviewRevisions, type RevisionRef } from "./PreviewRevisions"
@@ -43,7 +46,18 @@ export class PreviewService {
     }
 
     async commitWithOutcome(value: unknown, callId: string, signal?: AbortSignal) {
-        const change = parse(previewChange, value)
+        return this.publish(parse(previewChange, value), callId, signal)
+    }
+
+    async linkVideo(video: VideoLink, callId: string, signal?: AbortSignal) {
+        return this.publish({ kind: "link_video", video: parse(videoLink, video) }, callId, signal)
+    }
+
+    async readVideo(ref: RevisionRef) {
+        return this.revisions.videoLink(parse(revisionRef, ref))
+    }
+
+    private publish(change: Publication, callId: string, signal?: AbortSignal) {
         const requestId = parse(callIdentity, callId)
         const operation = this.writeSignal(signal)
         return this.enqueue(() => {
@@ -75,7 +89,8 @@ export class PreviewService {
         return this.enqueue(async () => {
             this.checkWrite()
             operation.throwIfAborted()
-            await this.revisions.read({ previewId: draft.previewId, versionId: draft.baseId })
+            const base = await this.revisions.read({ previewId: draft.previewId, versionId: draft.baseId })
+            if (base.videoPath) throw new PreviewError("invalid_input", "Linked videos have no editable source.")
             this.checkWrite()
             await this.store.saveDraft(draft, operation)
         })
@@ -86,6 +101,11 @@ export class PreviewService {
         const draft = await this.store.loadDraft(parse(revisionId, previewId))
         this.checkWrite()
         return draft
+    }
+
+    /** Linked playback ends with this opening, even if the editor can still show saved snapshots. */
+    get openingSignal(): AbortSignal {
+        return this.opening.signal
     }
 
     stopWriting(): void {

@@ -13,46 +13,24 @@ import { formatResponse } from "@core/prompts/responses"
 import fs from "fs/promises"
 import path from "path"
 import simpleGit from "simple-git"
-import type { UiSayGenerateExplanation } from "@/shared/ExtensionMessage"
 import { Logger } from "@/shared/services/Logger"
 import { DlineDefaultTool } from "@/shared/tools"
-import type { IPartialBlockHandler, IToolHandler } from "../ToolExecutorCoordinator"
+import type { IToolHandler } from "../ToolExecutorCoordinator"
 import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
-import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
+import { notifyExplanationFailure } from "./explanation-notice"
 
-/**
- * Helper to create a stringified UiSayGenerateExplanation message
- */
-function createExplanationMessage(
-    title: string,
-    fromRef: string,
-    toRef: string,
-    status: UiSayGenerateExplanation["status"],
-    error?: string,
-): string {
-    const message: UiSayGenerateExplanation = { title, fromRef, toRef, status }
-    if (error) {
-        message.error = error
-    }
-    return JSON.stringify(message)
+function failure(config: TaskConfig, detail: string, response = detail): ToolResponse {
+    notifyExplanationFailure(config, detail)
+    return formatResponse.toolError(response)
 }
 
-export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlockHandler {
+export class GenerateExplanationToolHandler implements IToolHandler {
     readonly name = DlineDefaultTool.GENERATE_EXPLANATION
 
     getDescription(block: ToolUse): string {
         const title = block.params.title || "code changes"
         return `[${block.name} for '${title}']`
-    }
-
-    async handlePartialBlock(block: ToolUse, uiHelpers: StronglyTypedUIHelpers): Promise<void> {
-        // Show loading message for partial blocks with available params
-        const title = block.params.title || "code changes"
-        const fromRef = block.params.from_ref || ""
-        const toRef = block.params.to_ref || "working directory"
-        const messageText = createExplanationMessage(title, fromRef, toRef, "generating")
-        await uiHelpers.say("generate_explanation", messageText, undefined, undefined, true, block.ts)
     }
 
     async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
@@ -63,42 +41,20 @@ export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlo
         // Validate required parameters
         if (!title) {
             config.taskState.consecutiveMistakeCount++
-            return await config.callbacks.sayAndCreateMissingParamError(this.name, "title", undefined, block.ts)
+            return failure(config, formatResponse.missingToolParameterError("title"))
         }
 
         if (!fromRef) {
             config.taskState.consecutiveMistakeCount++
-            return await config.callbacks.sayAndCreateMissingParamError(this.name, "from_ref", undefined, block.ts)
+            return failure(config, formatResponse.missingToolParameterError("from_ref"))
         }
 
         config.taskState.consecutiveMistakeCount = 0
 
-        // Show loading message with title and refs (auto-approved, no user prompt needed)
-        const toRefDisplay = toRef || "working directory"
-        await config.callbacks.say(
-            "generate_explanation",
-            createExplanationMessage(title, fromRef, toRefDisplay, "generating"),
-            undefined,
-            undefined,
-            true, // partial=true so it can be updated later
-            block.ts,
-        )
-
-        // Get API configuration
-        const apiConfiguration = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
-        if (!apiConfiguration) {
-            await config.callbacks.say(
-                "generate_explanation",
-                createExplanationMessage(title, fromRef, toRefDisplay, "error", "API configuration not available"),
-                undefined,
-                undefined,
-                false,
-                block.ts,
-            )
-            return formatResponse.toolError(getPrompt("toolHandlers", "generateExplanationApiNotAvailable"))
-        }
-
         try {
+            const apiConfiguration = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
+            if (!apiConfiguration) return failure(config, getPrompt("toolHandlers", "generateExplanationApiNotAvailable"))
+
             // Use simple-git to get the diff between the two refs
             const cwd = config.cwd
             const git = simpleGit(cwd)
@@ -107,31 +63,14 @@ export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlo
             const isRepo = await git.checkIsRepo()
             if (!isRepo) {
                 const errorMsg = `The current directory (${cwd}) is not a git repository. This tool requires git to compare changes.`
-                await config.callbacks.say(
-                    "generate_explanation",
-                    createExplanationMessage(title, fromRef, toRefDisplay, "error", errorMsg),
-                    undefined,
-                    undefined,
-                    false,
-                    block.ts,
-                )
-                return formatResponse.toolError(errorMsg)
+                return failure(config, errorMsg)
             }
 
-            // Validate the refs exist
             try {
                 await git.revparse([fromRef])
             } catch {
                 const errorMsg = `Invalid git reference '${fromRef}'. Please provide a valid commit hash, branch name, tag, or relative reference (e.g., HEAD~1).`
-                await config.callbacks.say(
-                    "generate_explanation",
-                    createExplanationMessage(title, fromRef, toRefDisplay, "error", errorMsg),
-                    undefined,
-                    undefined,
-                    false,
-                    block.ts,
-                )
-                return formatResponse.toolError(errorMsg)
+                return failure(config, errorMsg)
             }
 
             if (toRef) {
@@ -139,15 +78,7 @@ export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlo
                     await git.revparse([toRef])
                 } catch {
                     const errorMsg = `Invalid git reference '${toRef}'. Please provide a valid commit hash, branch name, tag, or relative reference.`
-                    await config.callbacks.say(
-                        "generate_explanation",
-                        createExplanationMessage(title, fromRef, toRefDisplay, "error", errorMsg),
-                        undefined,
-                        undefined,
-                        false,
-                        block.ts,
-                    )
-                    return formatResponse.toolError(errorMsg)
+                    return failure(config, errorMsg)
                 }
             }
 
@@ -156,15 +87,6 @@ export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlo
             const diffSummary = await git.diffSummary([diffRange])
 
             if (diffSummary.files.length === 0) {
-                // Finalize the loading partial before returning
-                await config.callbacks.say(
-                    "generate_explanation",
-                    createExplanationMessage(title, fromRef, toRefDisplay, "complete"),
-                    undefined,
-                    undefined,
-                    false,
-                    block.ts,
-                )
                 return formatResponse.toolResult(
                     renderPrompt("toolHandlers", "generateExplanationNoChanges", {
                         FROM_REF: fromRef,
@@ -217,15 +139,6 @@ export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlo
             }
 
             if (changedFiles.length === 0) {
-                // Finalize the loading partial before returning
-                await config.callbacks.say(
-                    "generate_explanation",
-                    createExplanationMessage(title, fromRef, toRefDisplay, "complete"),
-                    undefined,
-                    undefined,
-                    false,
-                    block.ts,
-                )
                 return formatResponse.toolResult(
                     `All changed files between '${fromRef}' and '${toRef || "working directory"}' are binary files that cannot be displayed.`,
                 )
@@ -282,15 +195,6 @@ export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlo
 
             // Check if we were aborted during streaming
             if (config.taskState.operationSignal.aborted) {
-                // Finalize the loading partial before returning
-                await config.callbacks.say(
-                    "generate_explanation",
-                    createExplanationMessage(title, fromRef, toRefDisplay, "complete"),
-                    undefined,
-                    undefined,
-                    false,
-                    block.ts,
-                )
                 // Close diff views and clear comments when cancelled
                 commentController.clearAllComments()
                 await commentController.closeDiffViews()
@@ -302,16 +206,6 @@ export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlo
                 await openDiffView(title, changedFiles)
             }
 
-            // Mark the UI as complete
-            await config.callbacks.say(
-                "generate_explanation",
-                createExplanationMessage(title, fromRef, toRefDisplay, "complete"),
-                undefined,
-                undefined,
-                false,
-                block.ts,
-            )
-
             const refDescription = toRef ? `'${fromRef}' and '${toRef}'` : `'${fromRef}' and working directory`
             return formatResponse.toolResult(
                 `Successfully generated ${commentCount} explanation comment${commentCount === 1 ? "" : "s"} for ${changedFiles.length} changed file${changedFiles.length === 1 ? "" : "s"} between ${refDescription}. The diff view is now open with inline explanations.`,
@@ -319,21 +213,7 @@ export class GenerateExplanationToolHandler implements IToolHandler, IPartialBlo
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : "Unknown error"
             Logger.error("Error in generate_explanation:", errorMessage)
-            await config.callbacks.say(
-                "generate_explanation",
-                createExplanationMessage(
-                    title,
-                    fromRef,
-                    toRefDisplay,
-                    "error",
-                    `Failed to generate explanations: ${errorMessage}`,
-                ),
-                undefined,
-                undefined,
-                false,
-                block.ts,
-            )
-            return formatResponse.toolError(`Failed to generate explanations: ${errorMessage}`)
+            return failure(config, errorMessage, `Failed to generate explanations: ${errorMessage}`)
         }
     }
 }

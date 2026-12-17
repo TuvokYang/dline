@@ -1,5 +1,6 @@
 import { CLAUDE_SONNET_1M_SUFFIX, openRouterDefaultModelId } from "@shared/api"
 import { StringRequest } from "@shared/proto/dline/common"
+import { ApiFormat } from "@shared/proto/dline/models/metadata"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { ClineProviderConfig } from "@shared/proto/dline/provider/cline_provider"
 import { OpenRouterProviderConfig } from "@shared/proto/dline/provider/openrouter"
@@ -57,6 +58,7 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
     const pickerModels = isCline ? (state.clineModels ?? {}) : state.openRouterModels
     const { modelRefresh } = useModelRefresh({
         key: profile.provider,
+        openKey: JSON.stringify([profile.provider, profile.id]),
         load: isCline ? state.refreshClineModels : state.refreshOpenRouterModels,
         ttlMs: 0,
     })
@@ -374,6 +376,7 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
                     )}
 
                     <ModelInfoView
+                        apiFormat={isCline ? undefined : ApiFormat.OPENAI_CHAT}
                         isPopup={isPopup}
                         modelInfo={selectedModelInfo}
                         onProviderSortingChange={

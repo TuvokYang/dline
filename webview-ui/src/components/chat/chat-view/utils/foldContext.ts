@@ -3,14 +3,7 @@ import { apiFailureOf, supersededFailureIndexes } from "@shared/chat/failurePres
 import { parseMcpServerResponse, parseMcpToolRequest } from "@shared/chat/mcpResponseRows"
 import type { CodeExecutionPresentationV1 } from "@shared/code-execution-tools"
 import { isTerminalRetryFailure } from "@shared/combineErrorRetryMessages"
-import type {
-    CommandStatus,
-    UiMessage,
-    UiSayGenerateExplanation,
-    UiSayHook,
-    UiSaySubagentStatus,
-    UiSayTool,
-} from "@shared/ExtensionMessage"
+import type { CommandStatus, UiMessage, UiSayHook, UiSaySubagentStatus, UiSayTool } from "@shared/ExtensionMessage"
 import { type ImageGenerationPresentationV1, parseImageGenerationPresentation } from "@shared/image-generation"
 import type { LoadCapabilityPayload } from "@shared/load-capabilities"
 import type { WebFetchPresentationV1, WebSearchPresentationV1 } from "@shared/web-tools"
@@ -270,8 +263,6 @@ export function rowState(message: UiMessage, context: FoldContext): RowState {
             return commandState(message)
         case "hook_status":
             return hookState(message)
-        case "generate_explanation":
-            return explanationState(message)
         // A finished batch states its own status, so it proves it ended.
         case "subagent":
             return subagentState(message)
@@ -345,22 +336,6 @@ function hookState(message: UiMessage): RowState {
         case "cancelled":
             return "failed"
         case "completed":
-            return "settled"
-        default:
-            return unknownStatus(status)
-    }
-}
-
-function explanationState(message: UiMessage): RowState {
-    // ChatRow draws a row without a readable payload as still generating.
-    const status: UiSayGenerateExplanation["status"] =
-        parseJsonObject<UiSayGenerateExplanation>(message.text)?.status ?? "generating"
-    switch (status) {
-        case "generating":
-            return "live"
-        case "error":
-            return "failed"
-        case "complete":
             return "settled"
         default:
             return unknownStatus(status)

@@ -1,5 +1,5 @@
 import type { WebSearchRoute, WebSearchRoutingPlan, WebToolRoute } from "@core/api/server-tools"
-import type { SystemPromptContext } from "@core/prompts/system-prompt"
+import { allowsParallelTools, type SystemPromptContext } from "@core/prompts/system-prompt/context"
 import type { FrozenPromptRuntime, FrozenSystemPromptCache } from "@core/storage/task-context-types"
 import { ServerTool } from "@shared/proto/dline/models/metadata"
 import { WebToolsMode } from "@shared/proto/dline/provider/common"
@@ -96,9 +96,7 @@ export function resolveFrozenPromptRuntime(frozen: FrozenSystemPromptCache, cont
 
     return {
         parallelToolsEnabled:
-            runtime?.parallelToolsEnabled ??
-            frozen.freshnessBaseline?.parallelToolsEnabled ??
-            context.enableParallelToolCalling === true,
+            runtime?.parallelToolsEnabled ?? frozen.freshnessBaseline?.parallelToolsEnabled ?? allowsParallelTools(context),
         webToolsEnabled,
         webSearchLocalFallbackAvailable: localFallbackAvailable,
         webSearchRoutingPlan: Object.freeze({
