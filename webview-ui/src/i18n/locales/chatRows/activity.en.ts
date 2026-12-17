@@ -14,6 +14,7 @@ export const activityEn = {
     "chatRows.activity.filters.all": "All",
     "chatRows.activity.filters.subagents": "Subagents",
     "chatRows.activity.filters.commands": "Commands",
+    "chatRows.activity.conversation": "Tools in loaded messages",
     "chatRows.activity.empty": "No matching activities.",
     "chatRows.activity.environmentTitle": ({ environment }: { environment: string }) => `Environment: ${environment}`,
     "chatRows.activity.commandTimeoutTitle": "Command timeout",
@@ -23,18 +24,21 @@ export const activityEn = {
     "chatRows.subagent.title": ({
         phase,
         count,
+        name,
     }: {
-        phase: "approval" | "pending" | "running" | "completed" | "failed" | "timeout" | "cancelled"
+        phase: "approval" | "pending" | "running" | "completed" | "finished" | "failed" | "timeout" | "cancelled"
         count: number
+        name?: string
     }) => {
         const singular = count === 1
         switch (phase) {
             case "approval":
                 return singular ? "Dline wants to use a subagent:" : "Dline wants to use subagents:"
             case "running":
-                return singular ? "Dline is using a subagent:" : "Dline is using subagents:"
+                return singular ? "Using a subagent" : "Using subagents"
+            case "finished":
             case "completed":
-                return singular ? "Subagent completed:" : "Subagents completed:"
+                return name ? `Used subagent: ${name}` : "Used subagents:"
             case "failed":
                 return singular ? "Subagent failed:" : "Subagents failed:"
             case "timeout":
@@ -45,6 +49,14 @@ export const activityEn = {
                 return singular ? "Subagent task:" : "Subagent tasks:"
         }
     },
+    "chatRows.subagent.count": ({
+        count,
+        status,
+    }: {
+        count: number
+        status: "completed" | "failed" | "running" | "pending" | "timeout" | "cancelled" | "interrupted"
+    }) => `${count} ${status === "timeout" ? "timed out" : status}`,
+    "chatRows.subagent.copy": "Copy subagent task and output",
     "chatRows.subagent.cancelAll": "Cancel all",
     "chatRows.subagent.expandStatus": "Expand subagent status",
     "chatRows.subagent.collapseStatus": "Collapse subagent status",

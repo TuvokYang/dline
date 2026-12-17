@@ -42,9 +42,13 @@ describe("approved filesystem operations", () => {
         return path.join(root, ...parts)
     }
 
+    function recycle(target: string) {
+        return rename(target, path.join(sandbox, "recycled"))
+    }
+
     async function perform(
         request: FilesystemOperationRequest,
-        service = new FilesystemOperationService(),
+        service = new FilesystemOperationService({ moveToTrash: recycle }),
         signal?: AbortSignal,
         allow?: FilesystemPermission,
     ) {
@@ -89,8 +93,16 @@ describe("approved filesystem operations", () => {
         await expect(lstat(copy)).rejects.toMatchObject({ code: "ENOENT" })
         expect(await perform({ operation: "delete", path: moved })).toMatchObject({ status: "error", code: "not_empty" })
         expect(await readFile(path.join(moved, "entry.txt"), "utf8")).toBe("original")
-        expect(await perform({ operation: "delete", path: moved, recursive: true })).toMatchObject({ status: "completed" })
+        expect(await perform({ operation: "delete", path: moved, recursive: true })).toEqual({
+            status: "completed",
+            changes: [
+                { path: path.join(moved, "entry.txt"), kind: "file", effect: "removed" },
+                { path: moved, kind: "directory", effect: "removed" },
+            ],
+        })
         expect(await readdir(root)).toEqual(["source"])
+        await rename(path.join(sandbox, "recycled"), moved)
+        expect(await readFile(path.join(moved, "entry.txt"), "utf8")).toBe("original")
     })
 
     it.each([
@@ -253,7 +265,28 @@ describe("approved filesystem operations", () => {
         expect(await readFile(denied, "utf8")).toBe("keep protected")
     })
 
-    it("reports completed, failed and pending entries after a recursive deletion stops", async () => {
+    it.each(["unavailable", "rejected", "no effect"])("keeps a tree intact if recycling is %s", async (mode) => {
+        const target = entry("bundle")
+        const child = path.join(target, "keep.txt")
+        await mkdir(target)
+        await writeFile(child, "recoverable")
+        const service = new FilesystemOperationService({
+            moveToTrash:
+                mode === "unavailable"
+                    ? undefined
+                    : async () => {
+                          if (mode === "rejected") throw errno("EPERM")
+                      },
+        })
+        expect(await perform({ operation: "delete", path: target, recursive: true }, service)).toEqual({
+            status: "error",
+            path: target,
+            code: "delete_failed",
+        })
+        expect(await readFile(child, "utf8")).toBe("recoverable")
+    })
+
+    it("reports completed, failed and pending entries when recursive destination replacement stops", async () => {
         const source = entry("source")
         const removed = path.join(source, "a.txt")
         const blocked = path.join(source, "b.txt")
@@ -266,7 +299,16 @@ describe("approved filesystem operations", () => {
                 await unlink(target)
             },
         })
-        expect(await perform({ operation: "delete", path: source, recursive: true }, service)).toEqual({
+        const replacement = entry("replacement")
+        await mkdir(replacement)
+        const request = {
+            operation: "copy",
+            path: replacement,
+            destinationPath: source,
+            recursive: true,
+            overwrite: true,
+        } as const
+        expect(await perform(request, service)).toEqual({
             status: "partial",
             changes: [{ path: removed, kind: "file", effect: "removed" }],
             failed: [{ path: blocked, phase: "delete", code: "EPERM" }],
@@ -330,7 +372,7 @@ describe("approved filesystem operations", () => {
     it("preserves filesystem content when cancellation is already requested", async () => {
         const source = entry("source")
         await writeFile(source, "preserve")
-        const result = await perform({ operation: "delete", path: source }, new FilesystemOperationService(), AbortSignal.abort())
+        const result = await perform({ operation: "delete", path: source }, undefined, AbortSignal.abort())
 
         expect(result).toMatchObject({ status: "cancelled" })
         expect(await readFile(source, "utf8")).toBe("preserve")

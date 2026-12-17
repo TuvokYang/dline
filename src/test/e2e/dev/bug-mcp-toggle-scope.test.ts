@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { closeElectronHost } from "@e2e/utils/host-lifecycle"
+import { sendTask } from "@e2e/utils/task-tool-fixture"
 import { expect } from "@playwright/test"
 
 const serverName = "e2e-shared-mcp"
@@ -52,6 +53,73 @@ e2e("MCP workspace controls in both views", async ({ helper, openVSCode, workspa
         expect(await readFile(descriptor, "utf8")).toBe(original)
     } finally {
         await closeElectronHost(app)
+    }
+})
+
+e2e("Disabled project MCP stays silent on refresh and restart", async ({ helper, openVSCode, server, workspaceDir }) => {
+    const name = "project-env"
+    const descriptor = path.join(workspaceDir, ".agents", "mcp", `${name}.json`)
+    const starts = path.join(workspaceDir, "mcp-starts.log")
+    const config = {
+        name,
+        type: "stdio",
+        command: process.execPath,
+        args: [path.join(E2ETestHelper.E2E_TESTS_DIR, "fixtures", "workspace-mcp-server.mjs"), "--record-start"],
+    }
+    await mkdir(path.dirname(descriptor), { recursive: true })
+    await writeFile(descriptor, JSON.stringify(config))
+    const first = await openVSCode(workspaceDir)
+    try {
+        const page = await first.firstWindow()
+        await E2ETestHelper.openClineSidebar(page)
+        const sidebar = await helper.getSidebar(page)
+        await E2ETestHelper.dismissWhatsNewModal(sidebar)
+        await helper.signin(sidebar)
+        const show = sidebar.getByRole("button", { name: "Show MCP Servers", exact: true })
+        await show.click()
+        await expect(sidebar.getByRole("img", { name: "Connected", exact: true })).toBeVisible()
+        await sidebar.getByRole("button", { name: "Hide MCP Servers", exact: true }).click()
+        server.resetOpenAiMock()
+        server.enqueueOpenAiResponses({ type: "tool", name: "attempt_completion", arguments: { result: "MCP_ENV_READY" } })
+        await sendTask(sidebar, "Check the project server selection.")
+        await expect(sidebar.getByText("MCP_ENV_READY").last()).toBeVisible()
+        await show.click()
+        const toggle = sidebar.getByRole("switch", { name: `Enable ${name}`, exact: true })
+        await expect(toggle).toBeChecked()
+        await sidebar.getByRole("button", { name: "Go to MCP server settings" }).click()
+        await toggle.click()
+        await expect(toggle).not.toBeChecked()
+        await writeFile(descriptor, JSON.stringify({ ...config, env: { VALUE: "${env:DLINE_E2E_MISSING_PROJECT_VALUE}" } }))
+        await expect(sidebar.getByRole("button", { name: "Clear Saved Variables", exact: true })).toBeVisible()
+        await expect(sidebar.getByRole("img", { name: /^Not started/ })).toBeVisible()
+        await expect(page.locator('input[type="password"]:visible')).toHaveCount(0)
+        expect(await readFile(starts, "utf8")).toBe("started\n")
+    } finally {
+        await closeElectronHost(first)
+    }
+
+    const reopened = await openVSCode(workspaceDir)
+    try {
+        const page = await reopened.firstWindow()
+        await E2ETestHelper.openClineSidebar(page)
+        const sidebar = await helper.getSidebar(page)
+        await E2ETestHelper.dismissWhatsNewModal(sidebar)
+        await sidebar.getByRole("button", { name: "Show MCP Servers", exact: true }).click()
+        await sidebar.getByRole("button", { name: "Go to MCP server settings" }).click()
+        const toggle = sidebar.getByRole("switch", { name: `Enable ${name}`, exact: true })
+        await expect(toggle).not.toBeChecked()
+        await expect(sidebar.getByRole("img", { name: /^Not started/ })).toBeVisible()
+        const prompt = page.locator('input[type="password"]:visible')
+        await expect(prompt).toHaveCount(0)
+        expect(await readFile(starts, "utf8")).toBe("started\n")
+        await toggle.click()
+        await expect(prompt).toBeVisible()
+        await prompt.fill("isolated-fixture")
+        await prompt.press("Enter")
+        await expect(sidebar.getByRole("img", { name: "Connected", exact: true })).toBeVisible()
+        expect(await readFile(starts, "utf8")).toBe("started\nstarted\n")
+    } finally {
+        await closeElectronHost(reopened)
     }
 })
 

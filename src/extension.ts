@@ -871,6 +871,16 @@ function setupHostProvider(context: ExtensionContext) {
         windowsProcessTreeProvider,
         new VscodeWorkspaceTreeWatch(),
     )
+    if (vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName) {
+        // A remote or virtual filesystem need not implement the desktop trash operation.
+        HostProvider.get().moveToTrash = async (target, recursive) => {
+            const uri = vscode.Uri.file(target)
+            if (uri.authority || vscode.workspace.getConfiguration("files").get<boolean>("enableTrash") !== true) {
+                throw new Error("Trash is unavailable for this resource")
+            }
+            await vscode.workspace.fs.delete(uri, { recursive, useTrash: true })
+        }
+    }
     if (vscode.env.uiKind === vscode.UIKind.Desktop) {
         const previews = new UiPreviewPanels()
         HostProvider.get().openPreviewPanel = (input) => previews.open(input)

@@ -9,9 +9,9 @@ interface ChatInputRuntimeControlsProps {
 export function ChatInputRuntimeControls({ profileControl }: ChatInputRuntimeControlsProps) {
     return (
         <div
-            className="flex h-[18.5px] min-w-0 flex-[0_1_auto] items-center gap-[4px] overflow-hidden"
+            className="flex min-h-[18.5px] min-w-min flex-[0_1_auto] items-center gap-[4px] @max-[310px]/composer:gap-(--compact-control-gap)"
             data-chat-input-runtime-controls>
-            <div className="min-w-0 max-w-full flex-[0_1_auto] overflow-hidden" data-chat-input-slot="profile">
+            <div className="min-w-[18.5px] max-w-full flex-[0_1_auto]" data-chat-input-slot="profile">
                 {profileControl}
             </div>
             <TaskRuntimeControls />

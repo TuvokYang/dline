@@ -18,9 +18,22 @@ import { Aside } from "@astrojs/starlight/components"
 | `list_files` | 列出目录内容，可递归 | Standard、Lite |
 | `list_code_definition_names` | 列出源代码的顶层定义 | Standard、Lite |
 | `apply_patch` | 按补丁格式新增、删除、移动或编辑代码 | 仅 Standard |
+| `filesystem_operation` | 创建空文件或目录、复制、移动、更名或删除条目 | 仅 Standard；文件操作和删除分别审批 |
 | `find_references` | 通过 IDE 语言服务查找符号引用 | 仅 Standard；需要 VS Code |
 | `rename` | 通过 IDE 语言服务重命名符号，支持预览 | 仅 Standard；需要 VS Code |
 | `replace_text` | 在匹配 glob 的文件中批量替换文本，支持预览 | 仅 Standard |
+
+### 从文件操作结果打开文件
+
+`filesystem_operation` 在等待审批和获批执行时默认展开，开始执行后显示「工作中」。拒绝时跳过操作，收到结果后默认收起。中断并不表示操作已经回滚，请检查实际路径后再重试。
+
+收起或展开结果行时，点击路径链接都不会切换展开状态。复制成功后可打开源文件和目标文件；移动或更名成功后只能打开目标文件。操作失败或部分完成时只提供源路径链接。目录、待审批、工作中、已跳过、已中断和已取消的操作不提供跳转。历史路径已失效时，悬停在链接上可查看打开失败的提示。
+
+### 删除文件或目录
+
+`filesystem_operation` 的 `delete` 操作通过本地桌面版 VS Code 请求移入系统回收站。非空目录需要 `recursive=true`，通过检查后整个目录一起移入。删除链接不影响链接目标。
+
+远程窗口、带主机名的网络路径、关闭 `files.enableTrash` 或宿主无法回收时，删除失败，Dline 不改用永久删除。此规则不适用于覆盖目标、移动后的源文件清理、补丁或终端命令。展开文件操作行可检查路径、变更数量和失败信息。
 
 ### `replace_in_file` 的匹配方式
 
@@ -47,7 +60,7 @@ import { Aside } from "@astrojs/starlight/components"
 
 | 工具 | 作用 | 条件 |
 |---|---|---|
-| `ask_followup_question` | 向用户提出一个必须回答的问题 | Standard、Lite |
+| `ask_followup_question` | 一次提出一个问题，附带 2–5 个非空回答选项；可以选择一项或自行输入，复制问题会带上全部选项 | Standard、Lite |
 | `qna_respond` | 回答用户的提问 | Standard、Lite |
 | `make_plan` | 提交完整的实施或设计计划 | Standard、Lite |
 | `working_respond` | 说明下一步要做什么、为什么，回复排队或执行中收到的用户消息，或确认用户的纠正。说明后 Dline 会继续工作。Plan 和 Act 模式使用同一个工具；以旧名 `act_mode_respond` 发起的调用仍会执行它 | Standard、Lite |
@@ -55,6 +68,16 @@ import { Aside } from "@astrojs/starlight/components"
 | `generate_report` | 提交结构化报告供用户审阅 | Standard、Lite |
 | `attempt_completion` | 提交任务的最终结果 | Standard、Lite |
 | `change_todo_list` | 请求用户批准替换当前的待办清单 | 仅 Standard；开启 **Focus Chain** |
+| `preview` | 将媒体或界面源码作为当前任务的新版本保存，并在聊天中显示预览卡片 | 仅 Standard 主任务 |
+| `read_ui_preview` | 按预览 ID 和版本 ID 列出文件或读取指定文件的文本，不读取草稿或工作区 | 仅 Standard 主任务 |
+
+### 预览与卡片媒体
+
+点击卡片上的「预览」可在 VS Code 中查看已保存的版本。`preview` 的 `change` 是 JSON 字符串：创建时指定 `kind: "create"`、`title`、`framework: "html"` 和 `files`。每个虚拟文件包含相对路径 `path` 和文本 `content`，编码后每个文件最多 256 KiB。
+
+- 单个 `.svg` 文件可用 SVG 源码或数据 URL；单个 `.png`、`.webm` 或 `.mp4` 文件使用匹配格式的 Base64 数据 URL。视频由你手动播放，解码能力取决于宿主。
+- HTML 以 `index.html` 为入口，脚本和样式保存在同一版本。默认只保存；点击「运行」或批准 `run: true` 的运行请求后，HTML 在隔离框中运行。
+- 回复、计划、报告和完成卡片支持 `![说明](data:image/png;base64,…)`。将媒体类型替换为 `image/svg+xml`、`video/webm` 或 `video/mp4`，并填写真实数据即可嵌入相应媒体。完整的 `svg` 代码块也会显示为图片。卡片不执行原始 HTML，外部图片仍须确认后加载。
 
 ## 能力与委派
 

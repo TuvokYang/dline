@@ -378,11 +378,14 @@ function toolRowState(message: UiMessage, context: FoldContext): RowState {
             switch (status) {
                 case undefined:
                 case "pending":
+                case "running":
                     return "live"
                 case "failed":
                 case "partial":
+                case "interrupted":
                     return "failed"
                 case "completed":
+                case "skipped":
                 case "cancelled":
                     return "settled"
                 default:

@@ -1,4 +1,5 @@
 import type { ApiCostSegment } from "@shared/getApiMetrics"
+import { ChartNoAxesCombinedIcon } from "lucide-react"
 import { useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { formatCurrencyAmount } from "@/utils/currency"
@@ -64,14 +65,8 @@ export function TaskRateMetrics({
 }: TaskRateMetricsProps) {
     const { t } = useUiTranslation()
     const [open, setOpen] = useState(false)
-    const hasTokenUsage = totalInputTokens > 0 || tokensOut > 0
     const hasRateUsage = requestsPerMinute > 0 || tokensPerMinute > 0
-    const usageTitle = t("chatInput.metrics.usage", {
-        input: totalInputTokens,
-        output: tokensOut,
-        read: cacheReads ?? 0,
-        write: cacheWrites ?? 0,
-    })
+    const hasPrimary = totalInputTokens > 0 || tokensOut > 0 || cacheHitRate != null
     const displayedCost = resolveDisplayedCost(costSegments, totalCost, currency)
     const showCost = isCostAvailable && Number.isFinite(displayedCost.totalCost) && displayedCost.totalCost > 0
     const costLabel = showCost ? formatCurrencyAmount(displayedCost.totalCost, displayedCost.currency, 3) : undefined
@@ -88,13 +83,12 @@ export function TaskRateMetrics({
     ]
         .filter((value): value is string => value !== undefined)
         .join("; ")
-    const secondaryClassName = `inline-flex items-center gap-1.5 task-metrics-secondary${hasTokenUsage ? " @max-sm:hidden" : ""}`
 
     return (
         <>
             <button
                 aria-label={accessibleLabel}
-                className="ml-auto mr-1 inline-flex max-w-full min-w-0 items-center justify-end gap-1.5 whitespace-nowrap rounded-full border-0 bg-success/80 px-1.5 py-0.25 text-xs font-medium text-background hover:bg-success focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="inline-flex max-w-full min-w-0 cursor-pointer items-center gap-x-2 whitespace-nowrap rounded-full border-0 bg-transparent px-2.5 py-0.5 text-xs font-medium tabular-nums text-foreground hover:bg-success hover:text-black focus-visible:outline-1 focus-visible:outline-border -outline-offset-1 @max-[27rem]:order-last @max-[27rem]:mx-auto @max-[220px]:px-1 @max-[220px]:text-[10px] [&_span]:leading-[1.4]"
                 data-testid="task-rate-metrics"
                 id="price-tag"
                 onClick={(event) => {
@@ -102,9 +96,10 @@ export function TaskRateMetrics({
                     setOpen(true)
                 }}
                 onKeyDown={(event) => event.stopPropagation()}
-                title={usageTitle}
+                title={accessibleLabel}
                 type="button">
-                <span className="inline-flex items-center gap-1.5 task-metrics-primary">
+                <span className="inline-flex items-center justify-center gap-x-1.5 task-metrics-primary @max-[220px]:gap-x-1">
+                    <ChartNoAxesCombinedIcon aria-hidden="true" className="block size-[1.1em] shrink-0" />
                     {totalInputTokens > 0 && (
                         <span data-testid="task-metrics-in">
                             {t("chatInput.metrics.compactInput", { value: formatTokenMetric(totalInputTokens) })}
@@ -115,17 +110,25 @@ export function TaskRateMetrics({
                             {t("chatInput.metrics.compactOutput", { value: formatTokenMetric(tokensOut) })}
                         </span>
                     )}
-                </span>
-                <span className={secondaryClassName} data-testid="task-metrics-secondary">
-                    {hasRateUsage && (
-                        <>
-                            <span>RPM:{formatTokenMetric(requestsPerMinute)}</span>
-                            <span>TPM:{formatTokenMetric(tokensPerMinute)}</span>
-                        </>
+                    {cacheHitRate != null && (
+                        <span data-testid="task-metrics-cache">
+                            {t("chatInput.metrics.compactHit", { value: cacheHitRate.toFixed(1) })}
+                        </span>
                     )}
-                    {cacheHitRate != null && <span>{t("chatInput.metrics.compactHit", { value: cacheHitRate.toFixed(1) })}</span>}
-                    {showCost && costLabel && <span>{costLabel}</span>}
                 </span>
+                {(hasRateUsage || costLabel) && (
+                    <span
+                        className={`inline-flex flex-wrap items-center gap-x-2 task-metrics-secondary${hasPrimary ? " @max-[36rem]:hidden" : ""}`}
+                        data-testid="task-metrics-secondary">
+                        {hasRateUsage && (
+                            <>
+                                <span>RPM:{formatTokenMetric(requestsPerMinute)}</span>
+                                <span>TPM:{formatTokenMetric(tokensPerMinute)}</span>
+                            </>
+                        )}
+                        {costLabel && <span>{costLabel}</span>}
+                    </span>
+                )}
             </button>
             <TaskRateMetricsDialog onOpenChange={setOpen} open={open} taskId={taskId} taskInstanceId={taskInstanceId} />
         </>

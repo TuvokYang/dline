@@ -54,6 +54,39 @@ function block(name: DlineDefaultTool, params: ToolUse["params"]): ToolUse {
 }
 
 describe("ToolAdmissionRegistry", () => {
+    it.each([
+        { question: " ", options: '["A","B"]' },
+        { question: "Which?", options: undefined },
+        ...["[]", '["A"]', '["A","B","C","D","E","F"]', '["A"," "]', '["A",2]', '["A","B"', "null"].map((options) => ({
+            question: "Which?",
+            options,
+        })),
+    ])("returns a model-only correction for invalid follow-up %j", (params) => {
+        const admission = prepareRegisteredToolAdmission({
+            canonicalToolName: DlineDefaultTool.ASK,
+            block: block(DlineDefaultTool.ASK, params),
+            description: "ask",
+            snapshot: snapshot(),
+            run: async () => undefined,
+        })
+        expect(admission).toMatchObject({
+            outcome: "rejected",
+            rejection: { reason: "invalid_parameters", presentation: "model_only", message: expect.stringMatching(/options/) },
+        })
+    })
+
+    it.each([2, 5])("admits a question with %i choices", (count) => {
+        const options = JSON.stringify(Array.from({ length: count }, (_, index) => `Choice ${index}`))
+        const admission = prepareRegisteredToolAdmission({
+            canonicalToolName: DlineDefaultTool.ASK,
+            block: block(DlineDefaultTool.ASK, { question: "Which?", options }),
+            description: "ask",
+            snapshot: snapshot(),
+            run: async () => undefined,
+        })
+        expect(admission.outcome).toBe("admitted")
+    })
+
     it("returns an unstarted effect with declarative approval data", async () => {
         const run = vi.fn(async () => undefined)
         const admission = prepareRegisteredToolAdmission({

@@ -79,7 +79,7 @@ export class McpHub {
     private settingsServerConfigs: Record<string, McpServerConfig> = {}
     private readonly workspaceMcpRegistry: WorkspaceMcpRegistry
     private readonly workspaceToolApprovals = new WorkspaceMcpToolApprovals()
-    private readonly startup = new McpStartup()
+    private readonly startup = new McpStartup((name) => this.findWorkspaceDescriptor(name) !== undefined)
     private readonly initialConfig: Promise<void>
     private disposed = false
     private workspaceConnectionRefresh: Promise<void> = Promise.resolve()

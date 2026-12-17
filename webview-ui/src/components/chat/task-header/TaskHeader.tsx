@@ -146,10 +146,11 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
         navigateToSettings("features")
     }, [navigateToSettings])
 
-    const environmentBorderColor = getEnvironmentColor(environment, "border")
+    const environmentBorderColor =
+        environment === "local" || environment === "staging" ? getEnvironmentColor(environment, "border") : undefined
 
     return (
-        <div className="py-2 px-4 flex flex-col gap-2">
+        <div className="chat-surface mt-2 gap-1 px-3.5 py-2" style={{ outlineColor: environmentBorderColor }}>
             <PromptCacheHealthBanner health={promptCacheHealth} />
             {/* Display Checkpoint Error */}
             <CheckpointError
@@ -159,21 +160,11 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
             {/* Display Task Lock Warning */}
             <TaskLockBanner currentTaskId={taskId} taskLockStatus={taskLockStatus} />
             {/* Task Header */}
-            <div
-                className={cn(
-                    "@container relative overflow-hidden cursor-pointer rounded-sm flex flex-col gap-1.5 z-10 pt-2 pb-2 px-2 hover:opacity-100 bg-(--vscode-toolbar-hoverBackground)/65",
-                    {
-                        "opacity-100 border-1": isTaskExpanded, // No hover effects when expanded, add border
-                        "hover:bg-toolbar-hover border-1": !isTaskExpanded, // Hover effects only when collapsed
-                    },
-                )}
-                style={{
-                    borderColor: environmentBorderColor,
-                }}>
+            <div className="@container relative flex flex-col gap-1 overflow-hidden z-10">
                 {/* Task Title */}
                 <div
                     aria-label={t(isTaskExpanded ? "chatInput.header.collapse" : "chatInput.header.expand")}
-                    className="flex justify-between items-center cursor-pointer"
+                    className="flex min-h-6 flex-wrap items-center justify-between gap-1.5 cursor-pointer text-description hover:text-foreground"
                     onClick={(event) => {
                         if (!event.currentTarget.contains(event.target as Node)) return
                         toggleTaskExpanded()
@@ -210,16 +201,16 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
                             </div>
                         )}
                     </div>
-                    <div className="flex items-center select-none grow min-w-0 gap-1 justify-between">
+                    <div className="flex items-center select-none flex-1 min-w-0 gap-1 justify-between">
                         {!isTaskExpanded && (
                             <TaskHover taskId={taskId} text={task.text}>
                                 <div className="whitespace-nowrap overflow-hidden text-ellipsis grow min-w-0">
-                                    <span className="ph-no-capture text-base">{highlightedText}</span>
+                                    <span className="ph-no-capture text-base text-foreground">{highlightedText}</span>
                                 </div>
                             </TaskHover>
                         )}
                     </div>
-                    <div className="inline-flex items-center justify-end select-none shrink-0 min-w-0">
+                    <div className="contents select-none">
                         {hasUnifiedMetrics && (
                             <TaskRateMetrics
                                 cacheHitRate={cacheHitRate}
@@ -249,7 +240,7 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
                         <TaskHover taskId={taskId} text={task.text}>
                             <div
                                 className={cn(
-                                    "ph-no-capture whitespace-pre-wrap break-words px-0.5 text-sm mt-1 relative",
+                                    "ph-no-capture whitespace-pre-wrap break-words text-base relative",
                                     "max-h-[4.5rem] overflow-hidden",
                                     {
                                         "max-h-[25vh] overflow-y-auto scroll-smooth": isHighlightedTextExpanded,

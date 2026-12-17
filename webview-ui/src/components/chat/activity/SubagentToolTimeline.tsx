@@ -1,15 +1,10 @@
 import type { TaskActivityEvent } from "@shared/proto/dline/task"
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleXIcon, LoaderCircleIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
+import { statusTone, ToolStatusIcon } from "../ToolPresentation"
 import { buildSubagentToolSteps, type SubagentToolStep } from "./subagent-activity-model"
-
-function ToolStatusIcon({ status }: { status: SubagentToolStep["status"] }) {
-    if (status === "started") return <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-link" />
-    if (status === "failed") return <CircleXIcon className="size-3 shrink-0 text-error" />
-    return <CheckIcon className="size-3 shrink-0 text-success" />
-}
 
 type SubagentToolDetailsMode = "none" | "inline"
 
@@ -26,6 +21,7 @@ function ToolStep({
 }) {
     const { t } = useUiTranslation()
     const [expanded, setExpanded] = useState(false)
+    const status = step.status === "started" ? "running" : step.status
     const statusLabel =
         step.status === "started"
             ? t("chatRows.common.status.running")
@@ -48,8 +44,11 @@ function ToolStep({
                 onClick={() => canExpandDetails && setExpanded((value) => !value)}
                 type="button">
                 <span className="w-4 shrink-0 text-right font-mono text-[10px] text-description tabular-nums">{index + 1}</span>
-                <ToolStatusIcon status={step.status} />
-                <span className="min-w-0 shrink-0 font-mono font-medium" data-testid="subagent-tool-step-name">
+                <ToolStatusIcon status={status} />
+                <span
+                    className="min-w-0 truncate font-mono font-medium"
+                    data-testid="subagent-tool-step-name"
+                    title={step.toolName}>
                     {step.toolName}
                 </span>
                 {summary && (
@@ -64,7 +63,7 @@ function ToolStep({
                     className="ml-auto flex shrink-0 items-center gap-1 text-[10px] text-description"
                     data-testid="subagent-tool-step-status">
                     {step.durationMs !== undefined && <span>{step.durationMs}ms</span>}
-                    <span>{statusLabel}</span>
+                    <span className={statusTone(status)}>{statusLabel}</span>
                     {canExpandDetails &&
                         (expanded ? <ChevronDownIcon className="size-3" /> : <ChevronRightIcon className="size-3" />)}
                 </span>

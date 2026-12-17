@@ -214,6 +214,7 @@ export class ControllerTaskSessionHostFactory implements TaskSessionHostFactory 
             services,
             callbacks: {
                 ...callbackOwner.callbacks,
+                moveToTrash: HostProvider.get().moveToTrash,
                 runPreview: (ref, signal) => runUiPreview(this.options.controller, opening, ref, signal),
             },
             focusChain: callbackOwner.focusChainInstructions,

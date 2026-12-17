@@ -48,26 +48,14 @@ export const StickyUserMessage: React.FC<StickyUserMessageProps> = memo(
                 aria-label={t("chatInput.header.scrollMessage", { message: messageText })}
                 className={cn(
                     "pointer-events-auto relative flex w-full items-center px-2.5 pt-2 pb-2 cursor-pointer select-none",
-                    "backdrop-blur-sm border-0 text-left",
-                    "hover:brightness-110",
+                    "rounded-[3px] border-0 bg-[var(--chat-anchor)] text-left text-foreground hover:brightness-105",
                 )}
                 onClick={handleClick}
                 onKeyDown={handleKeyDown}
-                style={{
-                    backgroundColor: "var(--vscode-badge-background)",
-                    borderRadius: "3px",
-                }}
                 title={t("chatInput.header.scrollMessageHint")}
                 type="button">
                 {/* Message text (truncated via CSS text-ellipsis) */}
-                <div
-                    className={cn(
-                        "flex-1 min-w-0 text-sm text-badge-foreground",
-                        "overflow-hidden text-ellipsis whitespace-nowrap",
-                        "ph-no-capture",
-                    )}>
-                    {highlightedText}
-                </div>
+                <div className="ph-no-capture min-w-0 flex-1 truncate text-sm">{highlightedText}</div>
             </button>
         )
     },

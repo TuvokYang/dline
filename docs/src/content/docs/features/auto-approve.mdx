@@ -21,6 +21,10 @@ The **Auto-approve:** bar sits directly above the chat input. Clicking it opens 
 | └ **Read all files** | Reading files outside the workspace | Off |
 | **Edit project files** | Creating and editing files in the workspace | Off |
 | └ **Edit all files** | Creating and editing files outside the workspace | Off |
+| **Create, copy, move or rename project files** | Filesystem tool operations to create, copy, move, or rename entries in the project | Off |
+| └ **Create, copy, move or rename all files** | Allow these operations to involve paths outside the project | Off |
+| **Delete project files** | Filesystem tool deletion within the project; overwriting an existing destination also requires the matching file operation permission | Off |
+| └ **Delete all files** | Allow deletion outside the project | Off |
 | **Execute safe commands** | Commands the model marks as safe | On |
 | └ **Execute all commands** | Every command | Off |
 | **Use the browser** | Browser automation | Off |
@@ -56,14 +60,13 @@ The `DLINE_COMMAND_PERMISSIONS` environment variable configures allow and deny r
 
 ## Notifications
 
-**Enable notifications** at the bottom of the menu is off by default and notes "Notifications may show abbreviated tool details for safety and privacy." When it is on, Dline sends system notifications when:
+**Enable notifications** is off by default. The menu heading and documentation link stay in place as you scroll down to “Notification location: Desktop”. When enabled, Dline attempts to send desktop notifications when:
 
-- an action needs your approval;
 - a task completes;
 - Dline asks you a question;
 - an auto-approved command has been running for more than 30 seconds.
 
-Whether notifications appear depends on your operating system settings.
+Delivery depends on your operating system settings. Check the chat for pending approvals rather than relying on desktop notifications.
 
 ## YOLO mode
 

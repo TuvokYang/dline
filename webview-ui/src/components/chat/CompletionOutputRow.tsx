@@ -1,3 +1,4 @@
+import type { UiMessage } from "@shared/ExtensionMessage"
 import { Int64Request } from "@shared/proto/dline/common"
 import { CheckIcon } from "lucide-react"
 import { memo } from "react"
@@ -5,35 +6,29 @@ import { PLATFORM_CONFIG, PlatformType } from "@/config/platform.config"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { TaskServiceClient } from "@/services/grpc-client"
-import { CopyButton } from "../common/CopyButton"
 import SuccessButton from "../common/SuccessButton"
 import type { QuoteButtonState } from "./ChatRow"
 import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import { MarkdownRow } from "./MarkdownRow"
 import QuoteButton from "./QuoteButton"
+import { ResultHeader } from "./ResultHeader"
 
 interface CompletionOutputRowProps {
     text: string
     quoteButtonState: QuoteButtonState
     handleQuoteClick: () => void
-    headClassNames?: string
+    message: UiMessage
     showActionRow?: boolean
     seeNewChangesDisabled: boolean
     setSeeNewChangesDisabled: (value: boolean) => void
     explainChangesDisabled: boolean
     setExplainChangesDisabled: (value: boolean) => void
-    messageTs: number
-    /**
-     * How long this attempt waited, counted from the user input that started
-     * it. Absent when no input precedes the attempt, so the title stays bare
-     * instead of claiming a figure it cannot know.
-     */
     elapsedLabel?: string
 }
 
 export const CompletionOutputRow = memo(
     ({
-        headClassNames,
+        message,
         text,
         quoteButtonState,
         showActionRow,
@@ -41,7 +36,6 @@ export const CompletionOutputRow = memo(
         setSeeNewChangesDisabled,
         explainChangesDisabled,
         setExplainChangesDisabled,
-        messageTs,
         elapsedLabel,
         handleQuoteClick,
     }: CompletionOutputRowProps) => {
@@ -49,23 +43,13 @@ export const CompletionOutputRow = memo(
         return (
             <div>
                 <div className="rounded-sm border border-success/20 overflow-visible bg-success/10 p-2 pt-3">
-                    {/* Title */}
-                    <div className={cn(headClassNames, "justify-between px-1")}>
-                        <div className="flex gap-2 items-center">
-                            <CheckIcon className="size-3 text-success" />
-                            <span className="text-success font-bold">{t("chatRows.header.taskCompleted")}</span>
-                            {elapsedLabel && (
-                                <span
-                                    className="text-success/70 text-xs tabular-nums"
-                                    data-testid="completion-output-elapsed"
-                                    title={t("chatRows.completion.elapsedTitle")}>
-                                    {elapsedLabel}
-                                </span>
-                            )}
-                        </div>
-                        <CopyButton className="text-success" textToCopy={text} />
-                    </div>
-                    {/* Content */}
+                    <ResultHeader
+                        content={text}
+                        elapsedLabel={elapsedLabel}
+                        icon={<CheckIcon className="size-4 shrink-0 text-success" />}
+                        message={message}
+                        title={t("chatRows.header.taskCompleted")}
+                    />
                     <div className="w-full relative border-t-1 border-description/20 rounded-b-sm">
                         <div
                             className={cn(
@@ -84,7 +68,7 @@ export const CompletionOutputRow = memo(
                 {showActionRow && (
                     <CompletionOutputActionRow
                         explainChangesDisabled={explainChangesDisabled}
-                        messageTs={messageTs}
+                        messageTs={message.ts}
                         seeNewChangesDisabled={seeNewChangesDisabled}
                         setExplainChangesDisabled={setExplainChangesDisabled}
                         setSeeNewChangesDisabled={setSeeNewChangesDisabled}

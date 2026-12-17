@@ -1,7 +1,8 @@
 import type { ContextWindowIndicatorSnapshot } from "@shared/context-window-indicator"
-import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
 import { AlertTriangle } from "lucide-react"
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { Progress } from "@/components/ui/progress"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -46,39 +47,6 @@ interface ContextWindowProgressProps extends ContextWindowInfoProps {
     onForceTruncateTask?: () => Promise<boolean>
 }
 
-type ConfirmationAction = "compact"
-
-const ConfirmationDialog = memo<{
-    onConfirm: (event: React.MouseEvent) => void
-    onCancel: (event: React.MouseEvent) => void
-}>(({ onConfirm, onCancel }) => {
-    const { t } = useUiTranslation()
-    return (
-        <div className="text-sm my-2 flex items-center justify-between gap-0">
-            <span className="font-semibold text-sm">{t("chatInput.context.compactQuestion")}</span>
-            <span className="flex gap-1">
-                <VSCodeButton
-                    appearance="secondary"
-                    className="text-sm"
-                    onClick={onCancel}
-                    title={t("chatInput.context.keepTask")}
-                    type="button">
-                    {t("chatInput.common.cancel")}
-                </VSCodeButton>
-                <VSCodeButton
-                    appearance="primary"
-                    className="text-sm"
-                    onClick={onConfirm}
-                    title={t("chatInput.context.confirmCompact")}
-                    type="button">
-                    {t("chatInput.common.yes")}
-                </VSCodeButton>
-            </span>
-        </div>
-    )
-})
-ConfirmationDialog.displayName = "ConfirmationDialog"
-
 const ContextWindow: React.FC<ContextWindowProgressProps> = ({
     contextWindow = 0,
     lastApiReqTotalTokens = 0,
@@ -97,7 +65,8 @@ const ContextWindow: React.FC<ContextWindowProgressProps> = ({
     const { t } = useUiTranslation()
     const [isOpened, setIsOpened] = useState(false)
     const [durableExpanded, setDurableExpanded] = useState(false)
-    const [confirmationAction, setConfirmationAction] = useState<ConfirmationAction>()
+    const [compactOpen, setCompactOpen] = useState(false)
+    const compactTrigger = useRef<HTMLButtonElement | null>(null)
     const [forceTruncateDialogOpen, setForceTruncateDialogOpen] = useState(false)
     const [forceTruncateConfirmation, setForceTruncateConfirmation] = useState("")
     const progressBarRef = useRef<HTMLDivElement>(null)
@@ -134,11 +103,11 @@ const ContextWindow: React.FC<ContextWindowProgressProps> = ({
     }, [isOpened])
 
     const handleCompactClick = useCallback(
-        (event: React.MouseEvent) => {
-            event.preventDefault()
-            event.stopPropagation()
+        (event: React.MouseEvent<HTMLButtonElement>) => {
             if (compactTaskDisabled) return
-            setConfirmationAction((action) => (action === "compact" ? undefined : "compact"))
+            compactTrigger.current = event.currentTarget
+            setIsOpened(false)
+            setCompactOpen(true)
         },
         [compactTaskDisabled],
     )
@@ -149,21 +118,9 @@ const ContextWindow: React.FC<ContextWindowProgressProps> = ({
         setForceTruncateDialogOpen(true)
     }, [forceTruncateAvailable, forceTruncateTaskDisabled, onForceTruncateTask])
 
-    const handleConfirm = useCallback(
-        async (event: React.MouseEvent) => {
-            event.preventDefault()
-            event.stopPropagation()
-            const accepted = await onCompactTask?.()
-            if (accepted) setConfirmationAction(undefined)
-        },
-        [onCompactTask],
-    )
-
-    const handleCancel = useCallback((event: React.MouseEvent) => {
-        event.preventDefault()
-        event.stopPropagation()
-        setConfirmationAction(undefined)
-    }, [])
+    const handleConfirm = async () => {
+        if (!compactTaskDisabled && (await onCompactTask?.())) setCompactOpen(false)
+    }
 
     const handleForceTruncateDialogChange = useCallback((open: boolean) => {
         setForceTruncateDialogOpen(open)
@@ -182,7 +139,7 @@ const ContextWindow: React.FC<ContextWindowProgressProps> = ({
     )
 
     useEffect(() => {
-        if (!onCompactTask) setConfirmationAction(undefined)
+        if (!onCompactTask) setCompactOpen(false)
     }, [onCompactTask])
 
     useEffect(() => {
@@ -218,11 +175,17 @@ const ContextWindow: React.FC<ContextWindowProgressProps> = ({
             className="flex min-w-0 w-full flex-col my-1.5"
             data-testid="context-window-indicator"
             onMouseLeave={handleMouseLeave}>
-            <div className="flex min-w-0 w-full gap-1 flex-row @max-xs:flex-col @max-xs:items-start items-center text-sm">
-                <div className="grid min-w-0 w-full flex-1 grid-cols-[auto_minmax(2rem,1fr)_auto] items-center gap-1.5 whitespace-nowrap">
-                    <span className="cursor-pointer text-sm" title={t("chatInput.context.currentTokens")}>
-                        {formatTokenNumber(tokenData.used)}
-                    </span>
+            <div className="flex min-w-0 w-full flex-wrap gap-1.5 items-center text-sm">
+                <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(2rem,1fr)] items-center gap-2 whitespace-nowrap">
+                    <div className="flex items-center gap-1.5 text-sm tabular-nums" onMouseEnter={handleFocus}>
+                        <span className="text-description" title={t("chatInput.context.currentTokens")}>
+                            {formatTokenNumber(tokenData.used)}
+                        </span>
+                        <span className="text-description">/</span>
+                        <span className="text-description" title={t("chatInput.context.maximumTokens")}>
+                            {formatTokenNumber(tokenData.max)}
+                        </span>
+                    </div>
                     {/* Centered in the row so the bar sits on the same line as the token counts and the compact control. */}
                     <div
                         className="relative flex min-w-0 w-full items-center self-stretch"
@@ -230,8 +193,8 @@ const ContextWindow: React.FC<ContextWindowProgressProps> = ({
                         onMouseEnter={() => setIsOpened(true)}>
                         <HoverCard closeDelay={0} open={isOpened} openDelay={0}>
                             <HoverCardContent
-                                arrowClassName="border-menu-foreground/10 bg-menu fill-menu"
-                                className="w-72 bg-menu"
+                                arrowClassName="border-[color:var(--menu-stroke)] bg-[var(--menu-surface)] fill-[var(--menu-surface)]"
+                                className="context-window-surface w-72 border-[color:var(--menu-stroke)] bg-[var(--menu-surface)] text-foreground"
                                 data-context-window-surface="summary">
                                 <ContextWindowSummary
                                     cacheReads={cacheReads}
@@ -271,16 +234,41 @@ const ContextWindow: React.FC<ContextWindowProgressProps> = ({
                             </HoverCardTrigger>
                         </HoverCard>
                     </div>
-                    <span className="cursor-pointer text-sm" title={t("chatInput.context.maximumTokens")}>
-                        {formatTokenNumber(tokenData.max)}
-                    </span>
                 </div>
                 {onCompactTask && <CompactTaskButton disabled={compactTaskDisabled} onClick={handleCompactClick} />}
                 {forceTruncateAvailable && onForceTruncateTask && (
                     <ForceTruncateTaskButton disabled={forceTruncateTaskDisabled} onSelect={handleOpenForceTruncateDialog} />
                 )}
             </div>
-            {confirmationAction === "compact" && <ConfirmationDialog onCancel={handleCancel} onConfirm={handleConfirm} />}
+            <Dialog onOpenChange={setCompactOpen} open={compactOpen}>
+                <DialogContent
+                    className="top-1/2 max-w-sm -translate-y-1/2 rounded-chat p-5"
+                    hideClose
+                    onCloseAutoFocus={(event) => {
+                        event.preventDefault()
+                        compactTrigger.current?.focus()
+                    }}>
+                    <DialogTitle>{t("chatInput.context.compactQuestion")}</DialogTitle>
+                    <DialogDescription className="m-0">
+                        {t("chatInput.context.title")} · {formatTokenNumber(tokenData.used)} / {formatTokenNumber(tokenData.max)}
+                        {` (${tokenData.percentage.toFixed(1)}%)`}
+                    </DialogDescription>
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <DialogClose asChild>
+                            <Button title={t("chatInput.context.keepTask")} type="button" variant="secondary">
+                                {t("chatInput.common.cancel")}
+                            </Button>
+                        </DialogClose>
+                        <Button
+                            disabled={compactTaskDisabled}
+                            onClick={handleConfirm}
+                            title={t("chatInput.context.confirmCompact")}
+                            type="button">
+                            {t("chatInput.common.yes")}
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
             <AlertDialog onOpenChange={handleForceTruncateDialogChange} open={forceTruncateDialogOpen}>
                 <AlertDialogContent>
                     <AlertDialogHeader>

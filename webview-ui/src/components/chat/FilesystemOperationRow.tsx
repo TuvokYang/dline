@@ -15,9 +15,11 @@ import {
     Unlink,
 } from "lucide-react"
 import { useId } from "react"
+import { EditorFileLink } from "@/components/common/EditorFileLink"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
+import { statusTone, ToolStatusIcon } from "./ToolPresentation"
 
 type Operation = FilesystemOperationPresentation
 
@@ -51,11 +53,29 @@ function approvalNotice({ operation, entryKind, recursive, overwrite }: Operatio
     return notices.join(" ")
 }
 
-function PathLabel({ path }: { path: string }) {
-    // Keep the filename visible when the sidebar cannot fit the full path.
+function fileTargets({ operation, entryKind, status }: Operation) {
+    const transfer = operation === "copy" || operation === "move" || operation === "rename"
+    const file = entryKind !== "directory"
+    const failed = status === "failed" || status === "partial"
+    return {
+        source: file && (failed || (operation === "copy" && status === "completed")),
+        destination: file && transfer && status === "completed",
+    }
+}
+
+function PathLabel({ path, linked, compact = false }: { path: string; linked: boolean; compact?: boolean }) {
+    const content = linked ? (
+        <EditorFileLink className="relative cursor-pointer text-link hover:underline" path={path}>
+            {path}
+        </EditorFileLink>
+    ) : (
+        path
+    )
+    if (!compact) return content
+    // Truncate each end independently, keeping both filenames reachable in a narrow sidebar.
     return (
-        <span className="ph-no-capture min-w-0 flex-1 truncate text-left" dir="rtl" title={path}>
-            <bdi dir="ltr">{path}</bdi>
+        <span className="ph-no-capture min-w-0 truncate text-left" dir="rtl">
+            <bdi dir="ltr">{content}</bdi>
         </span>
     )
 }
@@ -76,38 +96,63 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
     const Icon = cleared ? FileMinus : operationIcon(presentation)
     const Chevron = isExpanded ? ChevronDown : ChevronRight
     const notice = pending && approvalNotice(presentation, t)
+    const targets = fileTargets(presentation)
+    const label = cleared ? t("chatRows.filesystem.truncated") : t("chatRows.filesystem.title", { operation, entryKind })
+    const paths = destination ? `${source} → ${destination}` : source
+    const statusLabel = t(`chatRows.filesystem.${status}`)
     return (
         <section
-            className="min-w-0 overflow-hidden rounded-sm border border-editor-group-border bg-code"
+            className="file-edit-list min-w-0 overflow-hidden rounded-sm"
             data-status={status}
             data-testid="filesystem-operation">
-            <button
-                aria-controls={isExpanded ? detailsId : undefined}
-                aria-expanded={isExpanded}
-                className="flex w-full cursor-pointer items-center gap-2 border-0 bg-code p-2 text-left text-foreground transition-colors hover:bg-toolbar-hover focus-visible:-outline-offset-2"
-                onClick={onToggleExpand}
-                type="button">
-                <Icon aria-hidden="true" className={cn("shrink-0", failed ? "text-error" : "text-description")} size={16} />
-                <span className="shrink-0 font-medium">
-                    {cleared ? t("chatRows.filesystem.truncated") : t("chatRows.filesystem.title", { operation, entryKind })}
+            <div
+                className={cn(
+                    "relative flex min-h-7 items-center gap-1.5 px-1.5 text-sm text-foreground",
+                    isExpanded ? "bg-foreground/15" : "hover:bg-toolbar-hover",
+                )}>
+                <button
+                    aria-controls={isExpanded ? detailsId : undefined}
+                    aria-expanded={isExpanded}
+                    aria-label={`${label} ${paths} ${statusLabel}`}
+                    className="flex shrink-0 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-medium text-foreground after:absolute after:inset-0 focus-visible:-outline-offset-2"
+                    onClick={onToggleExpand}
+                    title={paths}
+                    type="button">
+                    <span className="flex shrink-0 items-center gap-1 p-0.5 text-description">
+                        <Chevron aria-hidden="true" className="size-3.5" />
+                        <Icon aria-hidden="true" className={cn("size-4", failed && "text-error")} />
+                    </span>
+                    {label}
+                </button>
+                <div className="flex min-w-0 flex-1 items-center gap-1">
+                    <PathLabel compact linked={targets.source} path={source} />
+                    {destination && (
+                        <>
+                            <span className="shrink-0">→</span>
+                            <PathLabel compact linked={targets.destination} path={destination} />
+                        </>
+                    )}
+                </div>
+                <span className={cn("inline-flex shrink-0 items-center gap-1 text-xs", statusTone(failed ? "failed" : status))}>
+                    {status === "running" && <ToolStatusIcon status={status} />}
+                    {statusLabel}
                 </span>
-                <PathLabel path={destination ? `${source} → ${destination}` : source} />
-                <span className={cn("shrink-0 text-xs", failed ? "text-error" : "text-description")}>
-                    {t(`chatRows.filesystem.${status}`)}
-                </span>
-                <Chevron aria-hidden="true" className="shrink-0 text-description" size={16} />
-            </button>
+            </div>
             {isExpanded && (
-                <div className="space-y-1 border-t border-editor-group-border p-2 [overflow-wrap:anywhere]" id={detailsId}>
+                <div className="space-y-1 bg-foreground/5 p-2 [overflow-wrap:anywhere]" id={detailsId}>
                     <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
                         <dt className="text-description">
                             {t(destination ? "chatRows.filesystem.source" : "chatRows.filesystem.target")}
                         </dt>
-                        <dd className="ph-no-capture m-0 select-text font-mono">{source}</dd>
+                        <dd className="ph-no-capture m-0 select-text font-mono">
+                            <PathLabel linked={targets.source} path={source} />
+                        </dd>
                         {destination && (
                             <>
                                 <dt className="text-description">{t("chatRows.filesystem.destination")}</dt>
-                                <dd className="ph-no-capture m-0 select-text font-mono">{destination}</dd>
+                                <dd className="ph-no-capture m-0 select-text font-mono">
+                                    <PathLabel linked={targets.destination} path={destination} />
+                                </dd>
                             </>
                         )}
                         <dt className="text-description">{t("chatRows.filesystem.scope")}</dt>

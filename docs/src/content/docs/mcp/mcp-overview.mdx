@@ -85,7 +85,7 @@ On the **Configure** tab, select **Configure MCP Servers**. Dline opens `<docume
 | `disabled` | Disables the server when `true` |
 | `autoApprove` | Names of tools allowed to be auto-approved |
 
-`${env:VAR}` is resolved each time the server connects. Dline uses the value saved for this server first, then the environment variable of the VS Code process. If neither exists, Dline asks for the value in a masked input box and saves it for this server only, in the owner-only secret store under the Dline data directory rather than in the configuration file. Dline only asks after the Dline sidebar or a Dline panel has been opened in the window; until then the server waits, and the other servers connect as usual. If you cancel or submit an empty value, the server is not connected and shows an error; restart it to be asked again. The key icon (**Clear Saved Variables**) on the server row in MCP settings forgets the values saved for that server. Dline reconnects it if the server is enabled and currently allowed to connect.
+`${env:VAR}` is resolved each time the server connects. Dline uses the value saved for this server first, then the environment variable of the VS Code process. If neither exists, Dline asks for the value in a masked input box and saves it for this server only, in the owner-only secret store under the Dline data directory rather than in the configuration file. Dline only asks after the Dline sidebar or a Dline panel has been opened in the window; until then the server waits, and the other servers connect as usual. If you cancel or submit an empty value, the server is not connected and shows an error; restart it to be asked again. The key icon (**Clear Saved Variables**) on the server row in MCP settings forgets only the values Dline saved for that server, without changing system environment variables. Dline reconnects it if the server is enabled and currently allowed to connect.
 
 ## Workspace servers
 
@@ -144,7 +144,7 @@ timeout: 120
 Both the MCP settings page and the quick menu in the chat input show servers while they connect. You can inspect other servers or stop a pending connection without waiting for all connections to finish.
 
 - Turning off **Enable MCP** in Feature Settings hides the chat control and prevents automatic startup. Established shared connections stay open.
-- A server turned off by default in the workspace does not start or ask for environment variables when you open the window. You can enable it for an individual task. Turning it off for a workspace or task leaves established shared connections open.
+- A server turned off by default in the workspace does not start or ask for environment variables when you open the window. For project servers, restoring a task that previously had the server enabled does not start a connection automatically. You can turn it back on in the current task. Turning it off for a workspace or task leaves established shared connections open.
 - Turning off a global server in **Configure** disconnects it and prevents reconnection. Neither a workspace nor a task can override `disabled: true`. Enabling a server does not grant auto-approval for its tools.
 
 The input toolbar switch controls the current task, or the workspace default for new tasks when no task is open. With neither a workspace nor a task, it controls the global connection. Hover over the dot to check the connection status. An enabled server can also be restarted or authorized from this menu. See [Capability toggle scopes](/customization/capability-scopes/).

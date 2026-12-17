@@ -44,7 +44,8 @@ export const KernelToolId = {
     LEGACY_STATUS_UPDATE: "status_update",
     GENERATE_IMAGE: "generate_image",
     FILESYSTEM_OPERATION: "filesystem_operation",
-    RENDER_UI: "render_ui",
+    PREVIEW: "preview",
+    LEGACY_RENDER_UI: "render_ui",
     READ_UI_PREVIEW: "read_ui_preview",
 } as const
 

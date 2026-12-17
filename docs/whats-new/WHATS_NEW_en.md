@@ -21,8 +21,8 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
 - **Dictate a draft** and review the transcript before sending it.
 - **Enable image generation** in Capability Configuration and choose a source for each Profile.
 - **Manage MCP**: hover for status, reconnect or authorize in the quick menu, and toggle workspace servers in settings.
-- **Preview interfaces** in VS Code with saved HTML prototypes and earlier revisions.
-- **Keep Profile edits** when an older save finishes after you change a field.
+- **Preview media and HTML** in VS Code, or view PNGs, SVGs, and videos directly in chat cards.
+- **Follow live updates** without the chat bouncing as replies and compaction summaries stream, or scroll up to keep your place.
 
 ## 0.14.5
 

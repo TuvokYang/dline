@@ -1,5 +1,6 @@
 import { EmptyRequest } from "@shared/proto/dline/common"
 import { useMemo, useState } from "react"
+import { TargetLink } from "@/components/common/TargetLink"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -59,9 +60,9 @@ export const CheckpointError: React.FC<CheckpointErrorProps> = ({
                         </Button>
                     )}
                     {messages.showGitInstructions && (
-                        <a className="text-link underline" href="https://docs.dline.cc/core-workflows/checkpoints/">
+                        <TargetLink className="text-link underline" href="https://docs.dline.cc/core-workflows/checkpoints/">
                             {t("chatInput.checkpoint.instructions")}
-                        </a>
+                        </TargetLink>
                     )}
                 </AlertDescription>
             </Alert>

@@ -66,7 +66,6 @@ export interface SemanticComposerEditorProps {
     readonly onChipAction?: (atom: ComposerAtom, action: ChipAction) => void
     readonly onFocus?: () => void
     readonly onBlur?: (event: React.FocusEvent<HTMLDivElement>) => void
-    readonly onHeightChange?: (height: number) => void
 }
 
 const DELETE_UNIT_BY_INPUT_TYPE: Readonly<Record<string, { direction: DeleteDirection; unit: DeleteUnit }>> = {
@@ -118,7 +117,7 @@ function revealSelection(root: HTMLElement): void {
  */
 export const SemanticComposerEditor = forwardRef<SemanticComposerEditorHandle, SemanticComposerEditorProps>(
     function SemanticComposerEditor(props, ref) {
-        const { engine, composerId, decorate, onHeightChange } = props
+        const { engine, composerId, decorate } = props
         const { t } = useUiTranslation()
         const translatorRef = useRef(t)
         translatorRef.current = t
@@ -265,14 +264,6 @@ export const SemanticComposerEditor = forwardRef<SemanticComposerEditorHandle, S
                 root.removeEventListener("compositionend", onCompositionEnd)
             }
         }, [engine, render, syncSelection])
-
-        useEffect(() => {
-            const root = rootRef.current
-            if (!root || !onHeightChange || typeof ResizeObserver === "undefined") return
-            const observer = new ResizeObserver(() => onHeightChange(root.getBoundingClientRect().height))
-            observer.observe(root)
-            return () => observer.disconnect()
-        }, [onHeightChange])
 
         useImperativeHandle(
             ref,

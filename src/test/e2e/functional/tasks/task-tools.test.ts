@@ -800,7 +800,10 @@ e2e(
                         const firstBody = first.querySelector<HTMLElement>('[data-testid="activity-body"]')
                         const firstCommand = first.querySelector<HTMLElement>('[data-testid="activity-command-line"]')
                         const firstHeader = first.querySelector<HTMLElement>('[data-testid="activity-header"]')
-                        if (!firstBody || !firstCommand || !firstHeader) {
+                        const rail = first.querySelector<HTMLElement>('[data-testid="activity-status-accent"]')
+                        const status = first.querySelector<HTMLElement>('[data-testid="tool-status-label"]')
+                        const output = first.querySelector<HTMLElement>('[data-testid="activity-command-output"]')
+                        if (!firstBody || !firstCommand || !firstHeader || !rail || !status || !output) {
                             throw new Error("Expanded Activity hierarchy is incomplete")
                         }
                         const firstRect = first.getBoundingClientRect()
@@ -814,17 +817,25 @@ e2e(
                             expectedCardGap: Number.parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.5,
                             outerBorder,
                             innerBorder,
-                            outerBorderColor: getComputedStyle(first).borderTopColor,
-                            innerBorderColor: getComputedStyle(firstBody).borderTopColor,
+                            railColor: getComputedStyle(rail).backgroundColor,
+                            statusColor: getComputedStyle(status).color,
+                            railHeight: rail.getBoundingClientRect().height,
+                            railLeft: rail.getBoundingClientRect().left,
+                            itemHeight: firstRect.height,
+                            itemLeft: firstRect.left,
+                            outputBackground: getComputedStyle(output).backgroundColor,
                             overflows: items.some((item) => item.scrollWidth > item.clientWidth + 1),
                             commandBackground: getComputedStyle(firstCommand).backgroundColor,
                             headerBackground: getComputedStyle(firstHeader).backgroundColor,
                         }
                     })
                     expect(activityHierarchy.cardGap).toBeCloseTo(activityHierarchy.expectedCardGap, 1)
-                    expect(activityHierarchy.outerBorder).toBeGreaterThan(0)
-                    expect(activityHierarchy.innerBorder).toBeGreaterThan(0)
-                    expect(activityHierarchy.outerBorderColor).not.toBe(activityHierarchy.innerBorderColor)
+                    expect(activityHierarchy.outerBorder).toBe(0)
+                    expect(activityHierarchy.innerBorder).toBe(0)
+                    expect(activityHierarchy.railColor).toBe(activityHierarchy.statusColor)
+                    expect(activityHierarchy.railHeight).toBeCloseTo(activityHierarchy.itemHeight, 1)
+                    expect(activityHierarchy.railLeft).toBeCloseTo(activityHierarchy.itemLeft, 1)
+                    expect(activityHierarchy.commandBackground).not.toBe(activityHierarchy.outputBackground)
                     expect(activityHierarchy.overflows).toBe(false)
                     expect(activityHierarchy.commandBackground).not.toBe(activityHierarchy.headerBackground)
                     const activityList = sidebar.getByTestId("activity-list")

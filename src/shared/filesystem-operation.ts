@@ -15,7 +15,7 @@ export interface FilesystemOperationPresentation {
     readonly recursive: boolean
     readonly overwrite: boolean
     readonly destructive: boolean
-    readonly status: "pending" | "completed" | "failed" | "partial" | "cancelled"
+    readonly status: "pending" | "running" | "completed" | "failed" | "partial" | "cancelled" | "skipped" | "interrupted"
     readonly counts?: {
         readonly created: number
         readonly removed: number

@@ -60,9 +60,9 @@ While a task is open, the task header sits at the top of the conversation. Selec
 
 | # | Control | Purpose |
 |---|---|---|
-| 1 | Metrics capsule (`In`, `Out`, `RPM`, `TPM`, `Hit`, cost) | Token usage, request rate, prompt-cache hit rate, and cost (when the model has pricing); select it to open **API Rate History** |
-| 2 | Context bar | Context-window usage for the task; hover to see a summary |
-| 3 | **Compact Task** | Summarize the conversation to free context; asks for confirmation first |
+| 1 | Metrics capsule (`In`, `Out`, `RPM`, `TPM`, `Hit`, cost) | Narrow views prioritize input, output, and cache hits. Hover for a green highlight and full metrics, or select to open **API Rate History** |
+| 2 | Context bar | Shows tokens used, window size, and colored segments. Hover for the percentage and remaining tokens. When segments are available, select **Cache prefix** for a breakdown |
+| 3 | **Compact Task** | Confirm in the dialog to compact the conversation. Cancelling sends no compaction request |
 | 4 | **Copy Text** | Copy the task prompt |
 | 5 | **Refresh Prompt Cache** | Rebuild the task's system prompt; a warning icon means rules, skills, MCP servers, or other prompt inputs changed since the task started. Refreshing causes one prompt-cache miss |
 | 6 | **Delete Task** | Permanently delete the task after confirmation |
@@ -72,9 +72,31 @@ When automatic compaction has failed and **Retry** cannot recover the task, a **
 
 Banners may appear under the header, for example when prompt-cache hit rates stay low, when checkpoints fail (**Retry Checkpoints** / **Disable Checkpoints**), or when another window holds the task lock (**Unlock**).
 
+### Conversation messages
+
+Assistant replies and folded activity summaries appear on the left. User messages, queued inputs, and steering messages have a pale blue background and appear on the right in the conversation. Short messages align right and wrapped text aligns left. Select the gray summary at the top to jump back to the original message. Click a past message to edit it; the editor resizes as you type.
+
+**Plan, report, and task completion** cards show the interval's start and end beside the title, with other statistics below. The first interval starts when the task begins. Each subsequent interval starts where the previous card of any of these three kinds ended. Q&A does not start a new interval. Copying a card copies only its body.
+
+- Both timestamps show the local date and time down to seconds. Work time runs from the first request of each turn to the end of that turn, excluding waits between turns.
+- Rounds count model requests. The tool count includes the call that produced the current card. Hover over the tool count or focus it with the keyboard to see the tools used in that interval, most frequent first.
+- Input tokens include cache reads and writes. The cache hit rate is the share of total input read from cache. Hover over input and output for details.
+- TPS measures the main task model's output tokens per second of generation. `~` marks estimates and `—` means the value is unavailable.
+
+Activity summaries count to-do changes separately. Expand a change to review its reason and checklist. When a file path in a reply appears as a link, click the text to open it in the editor.
+
+- **Commands**: Hover over the icon next to the status to identify foreground or background execution. Expand the row to see the command separately from its output, plus any working directory and log link. Skipped means the command did not run, unlike cancellation after startup. Activities also shows elapsed time and any positive timeout.
+- **Subagents**: Batches show counts by status. Expand an agent to inspect its task, context, tools, and available output. Copy includes its task, context, and any result or error.
+- **MCP, skills, and workflows**: Set both filters in Activities to **All** to see capability loads and MCP calls from the loaded messages. These do not increase the active count. Running MCP calls start expanded. Click the header to collapse a call. It stays collapsed when you switch between **Work** and **Activities** or when the result arrives. You can also collapse arguments independently of the response.
+- **Thinking**: The composer menu shows **Thinking level** or **Thinking budget** according to the model's capabilities.
+
+Follow-up options share the width of the longest line. Multiline explanations use a wider area. Click an option to answer immediately or type your own reply in the composer. Copying the question includes all options.
+
 ### Input area
 
-The **Auto-approve** bar sits above the input box, and a row of tool buttons sits below it:
+**Auto-approve** sits above the composer. Send and the microphone, when enabled, sit inside the lower-right corner of the editor. The toolbar stays on one line, with the model and reasoning selectors collapsing to icons in narrow windows. Available reasoning levels and service tiers depend on the model and Profile.
+
+The Profile, reasoning, service tier, MCP, and capabilities menus stay within the editor's left and right edges. Each points to its button. The MCP and capabilities panels use the full editor width. Press `Tab` to move focus; a solid outline marks the focused button.
 
 ![The Dline input area: the Auto-approve bar above and the numbered tool buttons below](@docs-assets/ui/chat-input-toolbar.png)
 

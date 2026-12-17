@@ -2,14 +2,35 @@ import { StateManager } from "@core/storage/StateManager"
 import type { McpServer } from "@shared/mcp"
 import type { McpServerConfig } from "./types"
 
+interface TaskUsage {
+    selection: Readonly<Record<string, boolean>>
+    optedIn: ReadonlySet<string>
+}
+
 /** Connection policy and rows that do not have a transport yet. Live clients remain owned by McpHub. */
 export class McpStartup {
-    private readonly tasks = new Map<string, Readonly<Record<string, boolean>>>()
+    private readonly tasks = new Map<string, TaskUsage>()
     private readonly pending = new Map<string, { server: McpServer; variable?: "deferred" | "missing" }>()
 
-    setTask(owner: string, servers?: Readonly<Record<string, boolean>>): void {
-        if (servers) this.tasks.set(owner, servers)
-        else this.tasks.delete(owner)
+    constructor(private readonly isProjectServer: (name: string) => boolean) {}
+
+    setTask(owner: string, selection?: Readonly<Record<string, boolean>>): void {
+        if (!selection) {
+            this.tasks.delete(owner)
+            return
+        }
+        // A task's first snapshot can contain inherited or restored values. Only a later
+        // off-to-on edit can opt a project server back into startup against its default.
+        const previous = this.tasks.get(owner)
+        const optedIn = new Set<string>()
+        if (previous) {
+            const defaults = StateManager.get().getWorkspaceStateKey("mcpServersToggles")
+            for (const [name, enabled] of Object.entries(selection)) {
+                if (!enabled || defaults?.[name] !== false) continue
+                if (previous.selection[name] === false || previous.optedIn.has(name)) optedIn.add(name)
+            }
+        }
+        this.tasks.set(owner, { selection, optedIn })
     }
 
     /** Apply the same enterprise restrictions to discovery and transport creation. */
@@ -28,8 +49,9 @@ export class McpStartup {
         const state = StateManager.get()
         if (!state.getCanonicalSettingsKey("mcpEnabled")) return false
         if (state.getWorkspaceStateKey("mcpServersToggles")?.[name] !== false) return true
-        for (const selection of this.tasks.values()) {
-            if (selection[name] === true) return true
+        const project = this.isProjectServer(name)
+        for (const { selection, optedIn } of this.tasks.values()) {
+            if (project ? optedIn.has(name) : selection[name] === true) return true
         }
         return false
     }

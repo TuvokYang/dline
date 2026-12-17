@@ -18,6 +18,38 @@
     }
     body {
         @apply bg-background text-foreground;
+        --chat-input-tint: color-mix(in srgb, #389bff 18%, var(--vscode-editor-background));
+        --chat-anchor: color-mix(
+            in srgb,
+            var(--vscode-foreground) 10%,
+            var(--vscode-sideBar-background, var(--vscode-editor-background))
+        );
+        --composer-selection: var(--vscode-list-activeSelectionBackground);
+        --tool-wait: #90c6ff;
+        --tool-running: #f6d365;
+        --tool-success: #78dca2;
+        --tool-error: #ff9393;
+        --tool-interrupted: #d2b0ff;
+        --mcp-server-name: var(--vscode-textPreformat-foreground, #d7ba7d);
+    }
+    body[data-vscode-theme-kind="vscode-light"],
+    body[data-vscode-theme-kind="vscode-high-contrast-light"] {
+        --tool-wait: #13558e;
+        --tool-running: #785700;
+        --tool-success: #12633c;
+        --tool-error: #a42326;
+        --tool-interrupted: #66438b;
+        --mcp-server-name: var(--vscode-textPreformat-foreground, #795300);
+    }
+    body[data-vscode-theme-kind="vscode-light"] {
+        --composer-selection: color-mix(in srgb, #389bff 25%, var(--vscode-editor-background));
+        --composer-plan: color-mix(
+            in srgb,
+            var(--vscode-activityWarningBadge-background, orange) 28%,
+            var(--vscode-editor-background)
+        );
+        --composer-act: var(--composer-selection);
+        --composer-active-text: var(--vscode-foreground);
     }
     p {
         @apply my-0 py-0 text-inherit leading-5 block line-clamp-3;
@@ -70,11 +102,127 @@
     }
 }
 
+/* Reveal the list from its fixed top edge without scaling text or moving the chat. */
+@keyframes checklist-open {
+    from {
+        clip-path: inset(0 0 100% 0);
+    }
+    to {
+        clip-path: inset(0);
+    }
+}
+
+@keyframes checklist-close {
+    from {
+        clip-path: inset(0);
+    }
+    to {
+        clip-path: inset(0 0 100% 0);
+    }
+}
+
+.focus-chain-popover[data-state="open"] {
+    animation: checklist-open 180ms ease-out;
+}
+
+.focus-chain-popover[data-state="closed"] {
+    animation: checklist-close 150ms ease-in forwards;
+    pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .focus-chain-popover[data-state] {
+        animation: none;
+    }
+}
+
+.chat-input-control-outline:focus-visible {
+    outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-foreground));
+    outline-offset: -1px;
+}
+
+body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
+    color: color-mix(in srgb, var(--vscode-textLink-foreground) 45%, var(--vscode-foreground));
+}
+
 @layer components {
     .view-column {
         width: 100%;
         max-width: 768px;
         margin-inline: auto;
+    }
+
+    .terminal-text {
+        --code-block-surface: transparent;
+        --code-block-padding: 0.25rem 0.5rem;
+        line-height: 1.3;
+    }
+
+    .terminal-text > pre {
+        padding: var(--code-block-padding);
+        font-size: var(--vscode-editor-font-size, var(--vscode-font-size, 12px));
+    }
+
+    /* One width per message, not per paragraph, code block or file in a patch. */
+    .chat-message {
+        /* Keep bubble margins inside the height measured by the virtual list. */
+        display: flow-root;
+        width: 100%;
+        max-width: min(100%, max(400px, var(--message-width, 80%)));
+        min-width: 0;
+    }
+
+    .chat-output-card {
+        --message-width: 90%;
+    }
+
+    .chat-surface {
+        @apply mx-3.5 flex flex-col rounded-chat;
+        --chat-base: var(--vscode-sideBar-background, var(--vscode-editor-background));
+        background: color-mix(in srgb, var(--vscode-foreground) 9%, var(--chat-base));
+        outline: 1px solid var(--vscode-contrastBorder, transparent);
+    }
+
+    .composer-menu,
+    .context-window-surface {
+        --menu-surface: color-mix(
+            in srgb,
+            var(--vscode-foreground) 13%,
+            var(--vscode-sideBar-background, var(--vscode-editor-background))
+        );
+        --menu-stroke: color-mix(in srgb, var(--vscode-foreground) 18%, var(--menu-surface));
+    }
+
+    .composer-option:hover,
+    .composer-option:focus-visible {
+        background: var(--vscode-list-hoverBackground);
+    }
+
+    .composer-option[aria-selected="true"] {
+        background: var(--composer-selection);
+    }
+
+    .composer-menu-pointer {
+        fill: var(--menu-surface);
+        stroke: var(--menu-stroke);
+        transform: translateY(-1px);
+    }
+
+    .chat-composer {
+        @apply rounded-chat;
+        --compact-control-gap: 2px;
+        background: color-mix(in srgb, var(--vscode-input-background) 55%, var(--chat-base, var(--vscode-editor-background)));
+    }
+
+    .slash-command-menu-item[aria-selected="true"] {
+        background-color: var(
+            --vscode-quickInputList-focusBackground,
+            var(--vscode-list-activeSelectionBackground, var(--vscode-focusBorder))
+        );
+        color: var(
+            --vscode-quickInputList-focusForeground,
+            var(--vscode-list-activeSelectionForeground, var(--vscode-foreground))
+        );
     }
 }
 

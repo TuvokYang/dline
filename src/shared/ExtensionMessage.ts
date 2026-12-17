@@ -14,6 +14,7 @@ import type { CompactionFailureKind } from "./context-compaction-failure"
 import type { ContextWindowIndicatorSnapshot } from "./context-window-indicator"
 import { DlineFeatureSettings } from "./DlineFeatureSettings"
 import { FocusChainSettings } from "./FocusChainSettings"
+import type { FocusChainTiming } from "./focus-chain-utils"
 import { HistoryItem } from "./HistoryItem"
 import type { QueuedInputEntry } from "./InputQueue"
 import type { ImageGenerationPresentationV1 } from "./image-generation"
@@ -106,6 +107,7 @@ export interface ExtensionState {
     firstItemIndex?: number
     currentTaskItem?: HistoryItem
     currentFocusChainChecklist?: string | null
+    focusChainTiming?: FocusChainTiming | null
     focusChainHistory?: string | null
     /**
      * Set when this payload was reduced because it exceeded the size a state

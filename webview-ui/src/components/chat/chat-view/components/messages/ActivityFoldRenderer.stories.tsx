@@ -244,3 +244,56 @@ export const CapabilitySummary: Story = {
         await expect(canvas.getByText("Skill unavailable", { exact: true })).not.toBeInTheDocument()
     },
 }
+
+const todoTranscript: UiMessage[] = [
+    userTask(1, "Revise the checklist."),
+    finishedRequest(2),
+    {
+        ts: 3,
+        type: "say",
+        say: "tool",
+        text: JSON.stringify({ tool: "focusChainChanged", path: "# Review\n- [ ] Inspect files", content: "Add inspection" }),
+    },
+    completion(4, "Inspection added."),
+    userFeedback(5, "Include testing."),
+    finishedRequest(6),
+    {
+        ts: 7,
+        type: "ask",
+        ask: "change_todo_list",
+        text: JSON.stringify({ plan: "# Review\n[+] - [ ] Run checks\n[-] - [ ] Publish", reason: "Add checks" }),
+    },
+    completion(8, "Checks added."),
+    userFeedback(9, "Review one more change."),
+    finishedRequest(10),
+    {
+        ts: 11,
+        type: "ask",
+        ask: "change_todo_list",
+        text: JSON.stringify({ plan: "# Review\n- [ ] Review results", reason: "Review checks" }),
+    },
+]
+
+export const TodoChanges: Story = {
+    render: () => (
+        <UiLanguageProvider language="zh-CN">
+            <ConversationRows level="user_turn" messages={todoTranscript} />
+        </UiLanguageProvider>
+    ),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement)
+        const summaries = canvas.getAllByRole("button", { name: /1 次待办变更/ })
+        await expect(summaries).toHaveLength(2)
+        for (const summary of summaries) {
+            await expect(summary).not.toHaveTextContent("其他操作")
+            await userEvent.click(summary)
+        }
+        await expect(canvas.getByText("已自动批准")).toBeVisible()
+        await userEvent.click(canvas.getByText("Add inspection"))
+        await expect(canvas.getByText("Inspect files")).toBeVisible()
+        await userEvent.click(canvas.getByText("Add checks"))
+        await expect(canvas.getByText("Run checks")).toBeVisible()
+        await expect(canvas.getByText("Publish")).toBeVisible()
+        await expect(canvas.getByText("Review checks")).toBeVisible()
+    },
+}

@@ -24,6 +24,7 @@ export const timelineZhCN = {
     "chatInput.fold.work.web": ({ count }) => `${count} 次网络工具调用`,
     "chatInput.fold.work.browser": ({ count }) => `${count} 次浏览器操作`,
     "chatInput.fold.work.compaction": ({ count }) => `${count} 次上下文压缩`,
+    "chatInput.fold.work.todo": ({ count }) => `${count} 次待办变更`,
     "chatInput.fold.work.other": ({ count }) => `${count} 次其他操作`,
     "chatInput.fold.filesystem": ({ operations, failed, cancelled }) => {
         const labels = { create: "创建", delete: "删除", move: "移动", rename: "重命名", copy: "复制" }

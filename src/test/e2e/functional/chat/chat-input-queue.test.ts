@@ -275,7 +275,7 @@ folderE2e(
                                 type: "tool",
                                 id: callId,
                                 name: "ask_followup_question",
-                                arguments: { question: "E2E_OPENING_QUESTION" },
+                                arguments: { question: "E2E_OPENING_QUESTION", options: ["Continue", "Stop"] },
                                 holdUntilReleased: "queue-opening",
                             },
                             {
@@ -326,7 +326,7 @@ folderE2e(
                             {
                                 type: "tool",
                                 name: "ask_followup_question",
-                                arguments: { question: "E2E_WAITING_QUESTION" },
+                                arguments: { question: "E2E_WAITING_QUESTION", options: ["Continue", "Stop"] },
                             },
                             {
                                 type: "tool",

@@ -298,6 +298,11 @@ describe("DefaultProductionToolExecutionService", () => {
                         },
                         callbacks: {
                             say,
+                            holdToolRow: async (row: { filesystemOperation: { status: string } }, ts: number) => {
+                                states.push(`${row.filesystemOperation.status}:${ts}`)
+                                return ts
+                            },
+                            moveToTrash: (file: string) => fs.rename(file, path.join(cwd, "recycled")),
                             clearActiveHookExecution: async () => {},
                             cancelTask: async () => states.push("teardown"),
                         },
@@ -327,7 +332,8 @@ describe("DefaultProductionToolExecutionService", () => {
                 surface: createDeniedSurface("detached_domain"),
             })
 
-            expect(states).toEqual(cancel ? ["cancelled", "teardown"] : ["completed"])
+            expect(states).toEqual([`running:${approvalRow.ts}`, ...(cancel ? ["cancelled", "teardown"] : ["completed"])])
+            expect(say).toHaveBeenCalledWith("tool", expect.any(String), undefined, undefined, false, approvalRow.ts)
             expect(say.mock.calls).toHaveLength(1)
             expect(JSON.parse(say.mock.calls[0][1] ?? "{}").filesystemOperation).toMatchObject({
                 entryKind: "file",
@@ -347,6 +353,7 @@ describe("DefaultProductionToolExecutionService", () => {
                     { type: "tool_result", content: expect.stringContaining('"status":"completed"') },
                 ])
                 await expect(fs.stat(entry)).rejects.toMatchObject({ code: "ENOENT" })
+                await expect(fs.readFile(path.join(cwd, "recycled"), "utf8")).resolves.toBe("to be deleted")
                 expect(trackModification).toHaveBeenCalledWith(entry)
             }
         } finally {
@@ -378,7 +385,7 @@ describe("DefaultProductionToolExecutionService", () => {
                         taskFileTracker: { trackModification: vi.fn(), markWorkspaceScanRequired: vi.fn() },
                         fileContextTracker: { trackFileContext: vi.fn() },
                     },
-                    callbacks: { say },
+                    callbacks: { say, moveToTrash: (file: string) => fs.rename(file, path.join(cwd, "recycled")) },
                     messageState: { clineMessages: [approvalRow] },
                 } as unknown as Partial<TaskConfig>,
                 cwd,
@@ -441,7 +448,7 @@ describe("DefaultProductionToolExecutionService", () => {
         const runtime = {
             coordinator,
             execute: (config: TaskConfig, block: Parameters<typeof render.execute>[1]) =>
-                block.name === render.name ? render.execute(config, block) : read.execute(config, block),
+                coordinator.getHandler(block.name)?.execute(config, block),
         } as unknown as ProductionToolHandlerRuntime
         const config = configFactory(
             {
@@ -491,7 +498,7 @@ describe("DefaultProductionToolExecutionService", () => {
                 failed: true,
                 failure: { stage: "validation" },
             })
-            const replay = await run(render.name, renderInput)
+            const replay = await run(DlineDefaultTool.LEGACY_RENDER_UI, renderInput)
             expect(replay.failed).toBeUndefined()
             const [replayed] = replayDurableToolResult(replay.content) ?? []
             if (replayed?.type !== "tool_result" || typeof replayed.content !== "string")

@@ -57,7 +57,9 @@ export enum DlineDefaultTool {
     LEGACY_STATUS_UPDATE = "status_update",
     GENERATE_IMAGE = "generate_image",
     FILESYSTEM_OPERATION = "filesystem_operation",
-    RENDER_UI = "render_ui",
+    PREVIEW = "preview",
+    /** Recorded preview calls still use this name. Do not offer it to models. */
+    LEGACY_RENDER_UI = "render_ui",
     READ_UI_PREVIEW = "read_ui_preview",
 }
 

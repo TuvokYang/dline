@@ -36,7 +36,7 @@ const LOW_STAKES_TOOLS = new Set([
     "findReferences",
 ])
 
-function readTool(message: UiMessage): UiSayTool | undefined {
+export function readTool(message: UiMessage): UiSayTool | undefined {
     if (message.say !== "tool" && message.ask !== "tool") return undefined
     try {
         return JSON.parse(message.text || "{}") as UiSayTool
@@ -57,21 +57,31 @@ export function isImageGenerationMessage(message: UiMessage | undefined): boolea
 export function resolveMessageRowExpanded(
     message: UiMessage | undefined,
     expandedRows: Readonly<Record<number, boolean>>,
+    messages: readonly UiMessage[] = [],
 ): boolean {
     if (!message) return false
-    return (
-        expandedRows[message.ts] ??
-        (isImageGenerationMessage(message) ||
-            (message.ask === "tool" && readTool(message)?.filesystemOperation?.status === "pending"))
-    )
+    const choice = expandedRows[message.ts]
+    if (choice !== undefined) return choice
+    if (isMcpRequest(message)) return message.partial === true || collectMcpResponses(messages, message.ts).length === 0
+    const status = readTool(message)?.filesystemOperation?.status
+    return isImageGenerationMessage(message) || status === "pending" || status === "running"
 }
 
 export function toggleMessageRowExpansion(
     message: UiMessage | undefined,
     expandedRows: Readonly<Record<number, boolean>>,
+    messages: readonly UiMessage[] = [],
 ): Record<number, boolean> {
-    if (!message) return { ...expandedRows }
-    return { ...expandedRows, [message.ts]: !resolveMessageRowExpanded(message, expandedRows) }
+    const next = { ...expandedRows }
+    if (!message) return next
+    const expanded = !resolveMessageRowExpanded(message, expandedRows, messages)
+    // Reopening a live call restores its default, so the eventual response still folds it.
+    if (isMcpRequest(message) && expanded && resolveMessageRowExpanded(message, {}, messages)) {
+        delete next[message.ts]
+    } else {
+        next[message.ts] = expanded
+    }
+    return next
 }
 
 /** Locate a message and its virtual row even when it is nested inside a browser-session group. */
@@ -129,11 +139,19 @@ export function resolveApiErrorMessage(input: ApiErrorMessageInput): string | un
     return input.lastModifiedMessage?.ask === "api_req_failed" ? input.lastModifiedMessage.text : input.streamingFailedMessage
 }
 
-export function collectMcpResponseTexts(messages: UiMessage[], requestTs: number): string[] {
+/** The start marker has no request ID. Notifications may follow it before the response arrives. */
+export function isMcpRunning(messages: readonly UiMessage[], requestTs: number): boolean {
+    let index = messages.length - 1
+    while (messages[index]?.say === "mcp_notification") index--
+    if (messages[index]?.say !== "mcp_server_request_started") return false
+    return messages[nearestPriorMcpRequestIndex(messages, index)]?.ts === requestTs
+}
+
+export function collectMcpResponses(messages: readonly UiMessage[], requestTs: number) {
     const structured = messages.flatMap((message) => {
         if (message.say !== "mcp_server_response") return []
         const response = parseMcpServerResponse(message.text)
-        return response.requestTs === requestTs ? response.responses : []
+        return response.requestTs === requestTs ? [response] : []
     })
     if (structured.length > 0) return structured
 
@@ -146,7 +164,7 @@ export function collectMcpResponseTexts(messages: UiMessage[], requestTs: number
             const linkedRequestExists = messages.some((message) => message.ts === response.requestTs && isMcpRequest(message))
             if (linkedRequestExists) return []
         }
-        return nearestPriorMcpRequestIndex(messages, index) === requestIndex ? response.responses : []
+        return nearestPriorMcpRequestIndex(messages, index) === requestIndex ? [response] : []
     })
 }
 

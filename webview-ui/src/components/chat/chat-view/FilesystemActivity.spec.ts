@@ -63,13 +63,21 @@ describe("filesystem activity in the chat timeline", () => {
 
     it("keeps pending approval visible and collapses the result at the same timestamp", () => {
         const pending = operation(3, "delete", "pending")
+        const running = operation(3, "delete", "running")
         const result = operation(3, "delete", "completed")
         const rows = (call: UiMessage) =>
             groupChatRows([finishedRequest(2), call, completion(4, "Done")], undefined, { level: "message_segment" })
         expect(rows(pending)).toContain(pending)
         expect(resolveMessageRowExpanded(pending, {})).toBe(true)
         expect(resolveMessageRowExpanded(pending, toggleMessageRowExpansion(pending, {}))).toBe(false)
+        expect(rows(running)).toContain(running)
+        expect(resolveMessageRowExpanded(running, {})).toBe(true)
+        expect(resolveMessageRowExpanded(running, toggleMessageRowExpansion(running, {}))).toBe(false)
         expect(resolveMessageRowExpanded(result, {})).toBe(false)
+        expect(resolveMessageRowExpanded(result, toggleMessageRowExpansion(result, {}))).toBe(true)
+        for (const status of ["cancelled", "failed", "partial", "skipped", "interrupted"] as const) {
+            expect(resolveMessageRowExpanded(operation(3, "delete", status), {})).toBe(false)
+        }
         const [fold] = rows(result).filter(isActivityFold)
         expect(fold._children).toEqual([result])
         const summary = summarizeActivityFold(fold, new Map())

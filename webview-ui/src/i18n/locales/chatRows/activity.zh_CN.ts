@@ -16,20 +16,22 @@ export const activityZhCN = {
     "chatRows.activity.filters.all": "全部",
     "chatRows.activity.filters.subagents": "子代理",
     "chatRows.activity.filters.commands": "命令",
+    "chatRows.activity.conversation": "已加载对话中的工具",
     "chatRows.activity.empty": "没有匹配的活动。",
     "chatRows.activity.environmentTitle": ({ environment }) => `环境：${environment}`,
     "chatRows.activity.commandTimeoutTitle": "命令超时",
     "chatRows.activity.commandTimeoutAria": ({ timeout }) => `命令超时：${timeout}`,
     "chatRows.activity.tabs.work": "工作",
     "chatRows.activity.tabs.activities": "活动",
-    "chatRows.subagent.title": ({ phase, count }) => {
+    "chatRows.subagent.title": ({ phase, count, name }) => {
         switch (phase) {
             case "approval":
                 return count === 1 ? "Dline 想要使用一个子代理：" : "Dline 想要使用多个子代理："
             case "running":
-                return "Dline 正在使用子代理："
+                return "正在使用子代理"
+            case "finished":
             case "completed":
-                return "子代理已完成："
+                return `使用了子代理：${name ?? ""}`
             case "failed":
                 return "子代理失败："
             case "timeout":
@@ -40,12 +42,25 @@ export const activityZhCN = {
                 return "子代理任务："
         }
     },
+    "chatRows.subagent.count": ({ count, status }) => {
+        const labels = {
+            completed: "完成",
+            failed: "失败",
+            running: "正在运行",
+            pending: "等待中",
+            timeout: "超时",
+            cancelled: "已取消",
+            interrupted: "已中断",
+        }
+        return `${count} 个${labels[status]}`
+    },
+    "chatRows.subagent.copy": "复制子代理任务和输出",
     "chatRows.subagent.cancelAll": "全部取消",
     "chatRows.subagent.expandStatus": "展开子代理状态",
     "chatRows.subagent.collapseStatus": "收起子代理状态",
     "chatRows.subagent.expandItem": ({ name }) => `展开子代理 ${name}`,
     "chatRows.subagent.collapseItem": ({ name }) => `收起子代理 ${name}`,
-    "chatRows.subagent.status.runningBackground": "正在后台运行",
+    "chatRows.subagent.status.runningBackground": "后台运行",
     "chatRows.subagent.status.timedOut": "已超时",
     "chatRows.subagent.status.cancelled": "已取消",
     "chatRows.subagent.unavailable": "子代理状态更新不可用。",

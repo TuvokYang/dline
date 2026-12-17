@@ -78,7 +78,7 @@ e2e(
                 type: "tool",
                 id: "away-question",
                 name: "ask_followup_question",
-                arguments: { question: "E2E_AWAY_AUTOMATIC_QUESTION" },
+                arguments: { question: "E2E_AWAY_AUTOMATIC_QUESTION", options: ["Run the check", "Skip the check"] },
             },
             {
                 type: "tool",
@@ -90,7 +90,7 @@ e2e(
                 type: "tool",
                 id: "normal-question",
                 name: "ask_followup_question",
-                arguments: { question: "E2E_AWAY_NORMAL_QUESTION" },
+                arguments: { question: "E2E_AWAY_NORMAL_QUESTION", options: ["Run again", "Finish now"] },
                 expectedToolResults: [{ callId: "away-command", contentIncludes: "E2E_AWAY_COMMAND_FINISHED" }],
             },
             { type: "tool", id: "normal-done", name: "attempt_completion", arguments: { result: "E2E_AWAY_NORMAL_DONE" } },

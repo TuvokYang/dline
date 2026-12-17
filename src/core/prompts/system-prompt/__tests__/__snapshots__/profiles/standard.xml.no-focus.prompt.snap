@@ -263,10 +263,10 @@ Usage:
 </list_code_definition_names>
 
 ## ask_followup_question
-Description: [TURN-END] Ask one focused question only when continuing requires a user-provided detail or decision that available tools cannot determine, or when at least two failed approaches leave the task genuinely blocked. Avoid unnecessary back-and-forth.
+Description: [TURN-END] Ask one focused question with answer options only when continuing requires a user-provided detail or decision that available tools cannot determine, or when at least two failed approaches leave the task genuinely blocked. Avoid unnecessary back-and-forth.
 Parameters:
-- question: (required) The question to ask the user. This should be a clear, specific question that addresses the information you need. Ask only one question.
-- options: (required) An array of 2-5 options (e.x: "["Option 1", "Option 2", "Option 3"]") for the user to choose from. Each option should be a string describing a possible answer to the single question. You may not always need to provide options, but it may be helpful in many cases where it can save the user from having to type out a response manually. IMPORTANT: NEVER include an option to toggle to Act mode, as this would be something you need to direct the user to do manually themselves if needed.
+- question: (required) Ask one specific question. Include enough context to answer it without rereading the conversation.
+- options: (required) Required: a JSON array of 2–5 non-blank strings. Write each option as a reply the user can send unchanged. Prefer wording without pronouns, e.g. ["Check this workspace only", "Check all workspaces"]. When needed, “I” means the user and “you” means Dline, e.g. “I will provide the path” or “You can use the default path”. Never offer switching to Act mode as an option.
 Usage:
 <ask_followup_question>
 <question></question>
@@ -582,7 +582,7 @@ Usage:
 </apply_patch>
 
 ## filesystem_operation
-Description: Create an empty file or directory, or delete, copy, or move filesystem entries without a shell. For file contents, use write_to_file. Deletion does not use a trash folder. Every call requires approval under the tool's policy. Only completed means success. A partial result reports recorded changes, failed steps, and work not executed; inspect the affected paths before continuing. An error reports the failing path and code; a structured cancelled result records no changes. If a restored call has no usable result or only a generic interruption notice, its effects are unknown: verify the affected paths before retrying. Do not assume nothing changed or that changes were rolled back.
+Description: Create an empty file or directory, or delete, copy, or move filesystem entries without a shell. For file contents, use write_to_file. Every call requires approval under the tool's policy. Only completed means success. A partial result reports recorded changes, failed steps, and work not executed; inspect the affected paths before continuing. An error reports the failing path and code; a structured cancelled result records no changes. If a restored call has no usable result or only a generic interruption notice, its effects are unknown: verify the affected paths before retrying. Do not assume nothing changed or that changes were rolled back.
 Parameters:
 - operation: (required) Use create, delete, copy, or move. To rename a file or directory, use move with a new name in the same parent directory; never pass rename as the operation.
 - path: (required) The source for copy or move, otherwise the target. Use a workspace-relative path, optionally prefixed with @root: in multi-root workspaces. Use an absolute path outside the workspace.
@@ -610,22 +610,22 @@ Usage:
 <requires_approval></requires_approval>
 </filesystem_operation>
 
-## render_ui
-Description: Save a new UI prototype or source revision for this task, returning the preview and version IDs and adding a chat card. By default this only saves source. You can optionally request playback of the newly published HTML version in the desktop editor. This tool does not run host commands, use host paths, or write to the workspace.
+## preview
+Description: Save a versioned PNG, SVG, video, HTML page or UI source in this task. Returns preview and version IDs and adds a chat card. No workspace access, host commands or external URLs. Saving does not open the editor unless requested.
 Parameters:
-- change: (required) A JSON string. To create: {"kind":"create","title":"…","framework":"html|react|vue|angular","files":[{"path":"index.html","content":"…"}]}. Supply one framework value. To update: {"kind":"update","previewId":"…","baseId":"…","edits":[{"kind":"add|replace|delete","path":"…","content":"…"}]}. Use one edit kind per entry; delete omits content. Paths are relative with / separators. An ordinary update must start at the latest saved version. Set "derive":true only to publish a new version from a deliberately selected older base. Omitted files are inherited.
-- run: (optional) Defaults to false. Set true only to request playback of the saved HTML revision, subject to the tool approval policy. Set up HTML in index.html and keep JavaScript and CSS within the saved files. A result of run=requested means playback was requested, not that scripts ran successfully. To let the user start it from the card, omit run.
+- change: (required) JSON string. For standalone media use {"kind":"create","title":"…","framework":"html","files":[{"path":"plot.svg","content":"<svg …>…</svg>"}]}. Supply exactly one .svg (SVG source or data URL), .png, .mp4 or .webm (matching base64 data URL); 256 KiB per encoded file. For a page use index.html and local JS/CSS files. React, Vue and Angular source may be saved using "react", "vue" or "angular" instead of "html" but not run. To update: {"kind":"update","previewId":"…","baseId":"…","edits":[{"kind":"add|replace|delete","path":"…","content":"…"}]}. Choose one edit kind; omit content for delete. Use relative virtual paths with / separators. Omitted files are inherited. Use the latest base, or set "derive":true only to branch from an older version.
+- run: (optional) Defaults to false. Set true to request opening the new media or running the saved index.html in the isolated desktop viewer, subject to approval. Video playback is user-controlled. run=requested does not prove the content loaded or ran.
 Usage:
-<render_ui>
+<preview>
 <change></change>
 <run></run>
-</render_ui>
+</preview>
 
 ## read_ui_preview
 Description: Read the file list or text from an exact published UI preview version in this task. Use the IDs from a saved result. Drafts, host paths, and other tasks cannot be read with this tool.
 Parameters:
-- preview_id: (required) The preview ID returned by render_ui.
-- version_id: (required) The exact saved version ID returned by render_ui.
+- preview_id: (required) The previewId returned by the preview tool.
+- version_id: (required) The exact versionId returned by the preview tool.
 - path: (optional) A relative virtual file path listed in that version. Omit to list files.
 - start_line: (optional) The first line to read, starting at 1. Only valid when path is supplied.
 - end_line: (optional) The last line to read, inclusive. Only valid with path, and at most 200 lines per read. Large text may be truncated.
@@ -898,6 +898,7 @@ Invoke the operation by filling that template and emitting exactly one complete,
 - Use web_fetch to retrieve readable content from a known URL when external source material is needed.
 - When the task requires current information (for example current documentation, best practices, or news), use web_search.
 - Markdown supports fenced `latex`, `math`, or `tex` blocks for formulas and fenced `mermaid` blocks for diagrams. Do not use `$...$` delimiters for rendered math.
+- Chat cards (including replies, plans, reports and completion results) render Markdown. Use a closed `svg` fence for SVG source, or `![description](data:image/png;base64,…)` with actual PNG, SVG (image/svg+xml), WebM (video/webm) or MP4 (video/mp4) data. Video has playback controls. Do not invent media data. Raw HTML is not rendered.
 
 ## MCP
 MCP tools connect Dline to external services, data sources, and specialized operations that are not provided by built-in tools. Use `load_mcp` to inspect one advertised MCP tool's detailed metadata and input schema before calling it. Loading does not execute the tool; use `use_mcp_tool` with the matching server and tool names when execution is required.

@@ -1,4 +1,12 @@
-import { isCompletedFocusChainItem, isFocusChainItem, parseFocusChainItem } from "@shared/focus-chain-utils"
+import {
+    type FocusChainTiming,
+    isCompletedFocusChainItem,
+    isFocusChainItem,
+    parseFocusChainItem,
+    readChecklistTiming,
+    withChecklistTiming,
+} from "@shared/focus-chain-utils"
+import { writeFileAtomic } from "@shared/storage/atomic-file"
 import * as fs from "fs/promises"
 import * as path from "path"
 import { ensureTaskDirectoryExists, resolveTaskDirectory } from "../../storage/disk"
@@ -29,6 +37,40 @@ export async function readFocusChainHistoryFile(taskId: string): Promise<string 
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
         throw error
     }
+}
+
+/** Read the checklist and its times from the same revision, including in a read-only history session. */
+export async function readChecklistDocument(taskId: string) {
+    const file = getFocusChainFilePath(await resolveTaskDirectory(taskId), taskId)
+    try {
+        const markdown = await fs.readFile(file, "utf8")
+        const checklist = extractFocusChainListFromText(markdown)
+        const timing = readChecklistTiming(markdown)
+        if (timing && (!checklist || !isAllItemsCompleted(checklist))) timing.endedAt = undefined
+        return { checklist, timing, file, markdown }
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+        return { checklist: null, timing: undefined, file, markdown: "" }
+    }
+}
+
+/** Preserve editor-owned text and ignore our own watcher echo. */
+export async function stampChecklistEdit(document: Awaited<ReturnType<typeof readChecklistDocument>>, timing: FocusChainTiming) {
+    const { file, markdown } = document
+    const updated = withChecklistTiming(markdown, timing)
+    if (updated === markdown || (await fs.readFile(file, "utf8")) !== markdown) return
+    await writeFileAtomic(file, updated)
+}
+
+export function checklistTiming(
+    previous: string | null,
+    timing: FocusChainTiming | undefined,
+    next: string,
+    now: number,
+): FocusChainTiming {
+    const startedAt = previous && hasValidTodoItem(previous) ? timing?.startedAt : now
+    const endedAt = isAllItemsCompleted(next) ? (timing?.endedAt ?? now) : undefined
+    return { startedAt, endedAt }
 }
 
 /**
@@ -102,7 +144,12 @@ export function formatHistoryEntry(focusChainText: string, timestamp: string): s
  * @param taskId - The task ID
  * @param focusChainText - The complete focus chain text to archive
  */
-export async function appendToFocusChainHistory(taskDir: string, taskId: string, focusChainText: string): Promise<void> {
+export async function appendToFocusChainHistory(
+    taskDir: string,
+    taskId: string,
+    focusChainText: string,
+    timing: FocusChainTiming & { endedAt: number },
+): Promise<void> {
     if (!focusChainText.trim()) {
         return
     }
@@ -124,8 +171,8 @@ export async function appendToFocusChainHistory(taskDir: string, taskId: string,
     }
 
     // Append the new entry
-    const entry = formatHistoryEntry(focusChainText, new Date().toISOString())
-    await fs.appendFile(historyPath, entry, "utf8")
+    const entry = formatHistoryEntry(focusChainText, new Date(timing.endedAt).toISOString())
+    await fs.appendFile(historyPath, `${withChecklistTiming(entry, timing)}\n`, "utf8")
 }
 
 /**

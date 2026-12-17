@@ -1648,6 +1648,7 @@ export const ExtensionStateContextProvider: React.FC<{
             remoteWorkflowToggles: state.remoteWorkflowToggles || {},
             enableCheckpointsSetting: state.enableCheckpointsSetting,
             currentFocusChainChecklist: state.currentFocusChainChecklist,
+            focusChainTiming: state.focusChainTiming,
             focusChainHistory: state.focusChainHistory,
 
             // Navigation functions

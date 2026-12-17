@@ -2,9 +2,8 @@ import { EmptyRequest } from "@shared/proto/dline/common"
 import type { McpServers } from "@shared/proto/dline/mcp"
 import { convertProtoMcpServersToMcpServers } from "@shared/proto-conversions/mcp/mcp-server-conversion"
 import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
-import PopupModalContainer from "@/components/common/PopupModalContainer"
+import { useEffect, useRef, useState } from "react"
+import PopupModalContainer, { type EditorAnchor } from "@/components/common/PopupModalContainer"
 import ServerRow from "@/components/mcp/configuration/tabs/installed/server-row/ServerRow"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
@@ -12,16 +11,13 @@ import { useTaskCapabilityToggles } from "@/hooks/useTaskCapabilityToggles"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { McpServiceClient } from "@/services/grpc-client"
 
-const ServersToggleModal: React.FC = () => {
+const ServersToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
     const { t } = useUiTranslation()
     const { mcpEnabled, mcpServers, navigateToMcp, setMcpServers } = useExtensionState()
     const capabilityScope = useTaskCapabilityToggles()
     const [isVisible, setIsVisible] = useState(false)
     const [hasWorkspace, setHasWorkspace] = useState<boolean>()
     const buttonRef = useRef<HTMLDivElement>(null)
-    const modalRef = useRef<HTMLDivElement>(null)
-    const [arrowPosition, setArrowPosition] = useState<number>()
-    const [menuPosition, setMenuPosition] = useState(0)
 
     useEffect(() => {
         if (isVisible) {
@@ -45,38 +41,6 @@ const ServersToggleModal: React.FC = () => {
             }
         }
     }, [isVisible, setMcpServers, capabilityScope.reconcile])
-
-    // Close modal when clicking outside
-    useEffect(() => {
-        if (!isVisible) return
-        const dismissOutside = (event: PointerEvent) => {
-            if (
-                event.target instanceof Node &&
-                !buttonRef.current?.contains(event.target) &&
-                !modalRef.current?.contains(event.target)
-            ) {
-                setIsVisible(false)
-            }
-        }
-        document.addEventListener("pointerdown", dismissOutside)
-        return () => document.removeEventListener("pointerdown", dismissOutside)
-    }, [isVisible])
-
-    useLayoutEffect(() => {
-        if (!isVisible || mcpEnabled === false) return
-        const position = () => {
-            const button = buttonRef.current?.getBoundingClientRect()
-            const panel = modalRef.current?.getBoundingClientRect()
-            if (!button || !panel) return
-            const fromRight = panel.right - (button.left + button.width / 2)
-            // The shared popup subtracts its 10px gutter. Hide the pointer if the trigger is outside the panel.
-            setArrowPosition(fromRight >= 10 && fromRight <= panel.width - 10 ? fromRight + 5 : undefined)
-            setMenuPosition(button.top + 1)
-        }
-        position()
-        window.addEventListener("resize", position)
-        return () => window.removeEventListener("resize", position)
-    }, [isVisible, mcpEnabled])
 
     if (mcpEnabled === false) {
         return null
@@ -104,50 +68,46 @@ const ServersToggleModal: React.FC = () => {
                 </Tooltip>
             </div>
 
-            {isVisible &&
-                createPortal(
-                    <PopupModalContainer
-                        $arrowPosition={arrowPosition ?? 0}
-                        $menuPosition={menuPosition}
-                        aria-label={t("chatRows.menu.servers.title")}
-                        className={`mx-auto box-border max-w-[400px] ${arrowPosition === undefined ? "after:hidden" : ""}`}
-                        ref={modalRef}
-                        role="dialog">
-                        <div className="flex-shrink-0 px-3 pt-2">
-                            <div className="flex justify-between items-center mb-2.5">
-                                <div className="m-0 text-sm font-medium">{t("chatRows.menu.servers.title")}</div>
-                                <VSCodeButton
-                                    appearance="icon"
-                                    aria-label={t("chatRows.menu.servers.settings")}
-                                    onClick={() => {
-                                        setIsVisible(false)
-                                        navigateToMcp("configure")
-                                    }}>
-                                    <span className="codicon codicon-gear text-[10px]" />
-                                </VSCodeButton>
-                            </div>
+            {isVisible && (
+                <PopupModalContainer
+                    aria-label={t("chatRows.menu.servers.title")}
+                    editorRef={editorRef}
+                    onDismiss={() => setIsVisible(false)}
+                    triggerRef={buttonRef}>
+                    <div className="flex-shrink-0 px-3 pt-2">
+                        <div className="flex justify-between items-center mb-2.5">
+                            <div className="m-0 text-sm font-medium">{t("chatRows.menu.servers.title")}</div>
+                            <VSCodeButton
+                                appearance="icon"
+                                aria-label={t("chatRows.menu.servers.settings")}
+                                onClick={() => {
+                                    setIsVisible(false)
+                                    navigateToMcp("configure")
+                                }}>
+                                <span className="codicon codicon-gear text-[10px]" />
+                            </VSCodeButton>
                         </div>
+                    </div>
 
-                        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 pb-3">
-                            {mcpServers.length === 0 && (
-                                <div className="my-5 text-center text-description">{t("capabilities.mcp.noInstalled")}</div>
-                            )}
-                            {mcpServers.map((server) => (
-                                <ServerRow
-                                    chatScope={{
-                                        hasWorkspace,
-                                        task: capabilityScope.isTaskScoped ? capabilityScope : undefined,
-                                    }}
-                                    hasTrashIcon={false}
-                                    isExpandable={false}
-                                    key={server.name}
-                                    server={server}
-                                />
-                            ))}
-                        </div>
-                    </PopupModalContainer>,
-                    document.body,
-                )}
+                    <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 pb-3">
+                        {mcpServers.length === 0 && (
+                            <div className="my-5 text-center text-description">{t("capabilities.mcp.noInstalled")}</div>
+                        )}
+                        {mcpServers.map((server) => (
+                            <ServerRow
+                                chatScope={{
+                                    hasWorkspace,
+                                    task: capabilityScope.isTaskScoped ? capabilityScope : undefined,
+                                }}
+                                hasTrashIcon={false}
+                                isExpandable={false}
+                                key={server.name}
+                                server={server}
+                            />
+                        ))}
+                    </div>
+                </PopupModalContainer>
+            )}
         </div>
     )
 }

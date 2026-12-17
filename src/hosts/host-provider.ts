@@ -38,6 +38,8 @@ export class HostProvider {
 
     createWebviewProvider: WebviewProviderCreator
     openPreviewPanel?: (input: OpenPreviewPanel) => Promise<void>
+    /** Reject if the host cannot recycle an entry; never substitute permanent removal. */
+    moveToTrash?: (path: string, recursive: boolean) => Promise<void>
     createDiffViewProvider: DiffViewProviderCreator
     createCommentReviewController: CommentReviewControllerCreator
     createTerminalManager: TerminalManagerCreator

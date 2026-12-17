@@ -43,6 +43,7 @@ export const formatResponse = {
     condense: () => generateResponse("condense"),
 
     toolDenied: () => generateToolResponse("toolHandlers", "toolDenied"),
+    invalidFollowup: () => generateToolResponse("toolHandlers", "invalidFollowup"),
 
     awayActive: (subagentsAvailable: boolean) =>
         [

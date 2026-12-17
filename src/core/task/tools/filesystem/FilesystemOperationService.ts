@@ -29,7 +29,10 @@ import type {
 } from "./types"
 
 type CopyContents = (source: FileHandle, target: FileHandle, signal?: AbortSignal) => Promise<void>
-type Operations = Pick<typeof fs, "rename" | "unlink"> & { copyContents: CopyContents }
+type Operations = Pick<typeof fs, "rename" | "unlink"> & {
+    copyContents: CopyContents
+    moveToTrash?: (path: string, recursive: boolean) => Promise<void>
+}
 
 function codedError(code: string): Error {
     return Object.assign(new Error(code), { code })
@@ -154,6 +157,29 @@ class OperationRun {
         }
     }
 
+    private recordRemoval(entry: FilesystemEntry): void {
+        for (const child of entry.children) this.recordRemoval(child)
+        this.change(entry.path, entry.kind, "removed")
+    }
+
+    private async recycle(entry: FilesystemEntry, recursive: boolean): Promise<FilesystemOperationResult> {
+        this.step("delete", entry.path)
+        const failure = { status: "error", path: entry.path, code: "delete_failed" } as const
+        if (!this.io.moveToTrash) return failure
+        await checkTree(entry, this.signal)
+        this.signal?.throwIfAborted()
+        // Submit the reviewed root once. After dispatch, wait for the actual outcome even on cancellation.
+        try {
+            await this.io.moveToTrash(entry.path, recursive)
+            if (await statEntry(entry.path)) return failure
+        } catch {
+            return failure
+        }
+        this.recordRemoval(entry)
+        return { status: "completed", changes: this.changes }
+    }
+
+    /** Only for replacing an approved destination or retiring a verified cross-volume source. */
     private async remove(entry: FilesystemEntry, phase: "delete" | "remove_source"): Promise<void> {
         this.step(phase, entry.path)
         await checkEntry(entry, true)
@@ -315,7 +341,7 @@ class OperationRun {
             } else if (!source) {
                 throw codedError("source_missing")
             } else if (request.operation === "delete") {
-                await this.remove(source, "delete")
+                return await this.recycle(source, request.recursive === true)
             } else {
                 if (destination) await this.remove(destination, "delete")
                 if (request.operation === "copy") await this.copy(source, target, links)

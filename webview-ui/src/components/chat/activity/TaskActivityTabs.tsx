@@ -15,7 +15,7 @@ export function TaskActivityTabs({
 }) {
     const { t } = useUiTranslation()
     return (
-        <div className="flex items-center gap-1 border-b border-editor-group-border px-4" role="tablist">
+        <div className="mx-3.5 flex items-center gap-1 border-b border-editor-group-border" role="tablist">
             {(
                 [
                     ["chat", "chatRows.activity.tabs.work", MessagesSquareIcon],

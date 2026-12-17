@@ -50,10 +50,11 @@ function SelectTrigger({
 function SelectContent({
     className,
     children,
+    arrow,
     position = "popper",
     align = "center",
     ...props
-}: React.ComponentProps<typeof SelectPrimitive.Content>) {
+}: React.ComponentProps<typeof SelectPrimitive.Content> & { arrow?: React.ReactNode }) {
     return (
         <SelectPrimitive.Portal>
             <SelectPrimitive.Content
@@ -77,6 +78,7 @@ function SelectContent({
                     {children}
                 </SelectPrimitive.Viewport>
                 <SelectScrollDownButton />
+                {arrow}
             </SelectPrimitive.Content>
         </SelectPrimitive.Portal>
     )

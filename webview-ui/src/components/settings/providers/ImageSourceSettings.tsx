@@ -31,33 +31,38 @@ const hosted = Source.IMAGE_GENERATION_SOURCE_HOSTED
 export function ImageSourceSettings({ imageProfiles, ...props }: Props) {
     const { t } = useUiTranslation()
     const id = useId()
-    const [pending, setPending] = useState<boolean>()
-    const [failed, setFailed] = useState(false)
+    const [draft, setDraft] = useState<boolean>()
+    const [saveState, setSaveState] = useState<"idle" | "saving" | "failed">("idle")
     const enabled = imageProfiles !== undefined
+    const checked = draft ?? enabled
+
+    // The save acknowledgement and the subscribed setting can arrive in either order.
+    useEffect(() => {
+        if (saveState === "idle" && enabled === draft) setDraft(undefined)
+    }, [draft, enabled, saveState])
+
     const toggle = async (next: boolean) => {
-        setFailed(false)
-        setPending(next)
+        setDraft(next)
+        setSaveState("saving")
         try {
             await updateSetting("imageGenerationEnabled", next)
+            setSaveState("idle")
         } catch {
-            setFailed(true)
-        } finally {
-            setPending(undefined)
+            setDraft(undefined)
+            setSaveState("failed")
         }
     }
 
     return (
         <ProfileSection>
             <ProfileField
-                actions={
-                    <Switch checked={pending ?? enabled} disabled={pending !== undefined} id={id} onCheckedChange={toggle} />
-                }
+                actions={<Switch checked={checked} disabled={saveState === "saving"} id={id} onCheckedChange={toggle} />}
                 description={t("settings.ui.imageScope")}
-                error={failed ? t("settings.ui.imageToggleFailed") : undefined}
+                error={saveState === "failed" ? t("settings.ui.imageToggleFailed") : undefined}
                 htmlFor={id}
                 label={t("settings.ui.features.images")}
             />
-            {imageProfiles && pending !== false && <ImageBinding {...props} imageProfiles={imageProfiles} />}
+            {imageProfiles && checked && <ImageBinding {...props} imageProfiles={imageProfiles} />}
         </ProfileSection>
     )
 }

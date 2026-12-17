@@ -2,8 +2,8 @@ import type { McpServer } from "@shared/mcp"
 import { McpServers } from "@shared/proto/dline/mcp"
 import { convertMcpServersToProtoMcpServers } from "@shared/proto-conversions/mcp/mcp-server-conversion"
 import type { Meta, StoryObj } from "@storybook/react-vite"
-import { expect, spyOn, userEvent, within } from "storybook/test"
-import ServersToggleModal from "@/components/chat/ServersToggleModal"
+import { expect, fn, spyOn, userEvent, within } from "storybook/test"
+import ChatView from "@/components/chat/ChatView"
 import { createStorybookDecorator } from "@/config/StorybookDecorator"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import { McpServiceClient } from "@/services/grpc-client"
@@ -12,7 +12,7 @@ import ConfigureServersView from "./ConfigureServersView"
 const meta: Meta<typeof ConfigureServersView> = {
     title: "MCP/ConfigureServersView",
     component: ConfigureServersView,
-    decorators: [createStorybookDecorator({ mcpServers: [] })],
+    decorators: [createStorybookDecorator({ mcpServers: [] }, "max-w-none")],
 }
 
 export default meta
@@ -22,7 +22,7 @@ export const Default: Story = {}
 
 const servers: McpServer[] = [
     { name: "project-docs", config: "{}", status: "connecting", source: "workspace" },
-    { name: "local-search", config: "{}", status: "connected", source: "settings" },
+    { name: "local-search", config: '{"env":{"INDEX":"${env:INDEX}"}}', status: "connected", source: "settings" },
     {
         name: "project-index",
         config: "{}",
@@ -81,27 +81,23 @@ export const Connecting: Story = {
 }
 
 export const BottomBar: Story = {
-    decorators: [preview],
+    decorators: [createStorybookDecorator({ uiLanguage: "zh-CN", mcpEnabled: true, mcpServers: servers }, "max-w-none")],
     parameters: { layout: "fullscreen", options: { showPanel: false } },
     beforeEach: () => {
         const response = McpServers.create({ mcpServers: convertMcpServersToProtoMcpServers(servers), hasWorkspace: true })
         const latest = spyOn(McpServiceClient, "getLatestMcpServers").mockResolvedValue(response)
         return () => latest.mockRestore()
     },
-    render: () => (
-        <div className="fixed bottom-4 left-16">
-            <ServersToggleModal />
-        </div>
-    ),
+    render: () => <ChatView hideAnnouncement={fn()} isHidden={false} showAnnouncement={false} showHistoryView={fn()} />,
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement)
         await userEvent.click(canvas.getByRole("button", { name: "显示 MCP 服务器" }))
         const page = within(canvasElement.ownerDocument.body)
         const panel = await page.findByRole("dialog", { name: "MCP 服务器" })
         const bounds = panel.getBoundingClientRect()
-        const width = canvasElement.ownerDocument.documentElement.clientWidth
-        await expect(bounds.width).toBeCloseTo(Math.min(width - 20, 400))
-        await expect(bounds.left).toBeCloseTo(width - bounds.right)
+        const editor = canvas.getByTestId("chat-input").getBoundingClientRect()
+        await expect(bounds.left).toBeCloseTo(editor.left)
+        await expect(bounds.right).toBeCloseTo(editor.right)
         await expect(await checkLayout(panel)).toBeVisible()
         await expect(within(panel).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
     },

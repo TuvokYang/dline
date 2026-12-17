@@ -1,10 +1,11 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { TelemetryService } from "../../telemetry/TelemetryService"
 import { McpHub } from "../McpHub"
 import { McpSettingsSchema } from "../schemas"
+import { createWorkspaceMcpScopeHash } from "../WorkspaceMcpRegistry"
 
 const fixture = vi.hoisted(() => ({
     enabled: true,
@@ -44,6 +45,13 @@ vi.mock("@/core/webview/DlineUiPresence", () => ({
     },
 }))
 vi.mock("chokidar", () => ({ default: { watch: () => ({ on: vi.fn(), close: async () => {} }) } }))
+vi.mock("@/services/file-watch/watchPaths", () => ({
+    watchPaths: () => ({
+        on: vi.fn().mockReturnThis(),
+        once: (_event: string, ready: () => void) => queueMicrotask(ready),
+        close: async () => {},
+    }),
+}))
 vi.mock("../McpAuthentication", () => ({
     McpAuthentication: class {
         readonly oauth = { getOrCreateProvider: async () => ({}), hasSavedTokens: () => false }
@@ -221,6 +229,39 @@ describe("MCP management catalog and automatic startup", () => {
         hub.setTaskUsage("other", { local: false })
         expect(fixture.start.mock.calls.flat()).toEqual(["local"])
         expect(fixture.close).not.toHaveBeenCalled()
+    })
+
+    it("does not wake a disabled project server from inherited or restored task selections", async () => {
+        const root = path.join(directory, ".agents", "mcp")
+        const id = `docs@${createWorkspaceMcpScopeHash(directory)}`
+        await mkdir(root, { recursive: true })
+        await writeFile(
+            path.join(root, "docs.json"),
+            JSON.stringify({ name: "docs", ...entry("docs"), env: { VALUE: "${env:UNSET_MCP_TEST}" } }),
+        )
+        fixture.shown = false
+        fixture.prompt.mockResolvedValue("fixture-value")
+        await open({})
+        await hub.registerWorkspaceOwner("owner", [directory])
+        await vi.waitFor(() => expect(fixture.onShown).toHaveBeenCalledOnce())
+        hub.setTaskUsage("owner", { [id]: true })
+        fixture.defaults = { [id]: false }
+        hub.refreshMcpUsage()
+        fixture.shown = true
+        fixture.onShown.mock.calls[0][0]()
+        hub.setTaskUsage("owner")
+        hub.setTaskUsage("owner", { [id]: true })
+        hub.setTaskUsage("owner", { [id]: true, other: true })
+        await vi.waitFor(() => expect(hub.isConnecting).toBe(false))
+        expect(fixture.prompt).not.toHaveBeenCalled()
+        expect(fixture.start).not.toHaveBeenCalled()
+        expect(hub.getAllServersForOwner("owner")).toMatchObject([{ name: id, status: "disconnected" }])
+
+        hub.setTaskUsage("owner", { [id]: false })
+        hub.setTaskUsage("owner", { [id]: true })
+        await vi.waitFor(() => expect(hub.getServersForOwner("owner")[0]?.status).toBe("connected"))
+        expect(fixture.prompt.mock.calls.map(([request]) => request.serverLabel)).toEqual(["docs"])
+        expect(fixture.start.mock.calls.flat()).toEqual(["docs"])
     })
 
     it("keeps configuration visible with the feature off, then starts only enabled entries", async () => {

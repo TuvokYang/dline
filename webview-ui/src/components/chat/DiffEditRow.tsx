@@ -1,7 +1,8 @@
 import { StringRequest } from "@shared/proto/dline/common"
-import { FilePlus, FileText, FileX, SquareArrowOutUpRightIcon } from "lucide-react"
+import { ChevronRightIcon, FilePlus, FileText, FileX } from "lucide-react"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import CodeAccordian from "@/components/common/CodeAccordian"
+import { TargetTooltip } from "@/components/common/TargetLink"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { FileServiceClient } from "@/services/grpc-client"
@@ -22,9 +23,9 @@ const MARKERS = {
 } as const
 
 const ACTION_STYLES = {
-    Add: { icon: FilePlus, iconClass: "text-success", borderClass: "border-l-success" },
-    Delete: { icon: FileX, iconClass: "text-error", borderClass: "border-l-error" },
-    default: { icon: FileText, iconClass: "text-info", borderClass: "border-l-background" },
+    Add: { icon: FilePlus, iconClass: "text-success" },
+    Delete: { icon: FileX, iconClass: "text-error" },
+    default: { icon: FileText, iconClass: "text-description" },
 } as const
 
 interface DiffEditRowProps {
@@ -47,7 +48,7 @@ export const DiffEditRow = memo<DiffEditRowProps>(({ patch, path, isLoading, sta
     if (!path) return null
 
     return (
-        <div className={`space-y-4 rounded-xs pr-1 ${TOOL_RESPONSE_SCROLL_CLASS}`} data-testid="diff-edit-scroll">
+        <div className={`file-edit-list space-y-1 ${TOOL_RESPONSE_SCROLL_CLASS}`} data-testid="diff-edit-scroll">
             {parsedFiles.map((file, index) => (
                 <FileBlock
                     blockError={blockErrors?.[index]}
@@ -119,12 +120,10 @@ const FileBlock = memo<{
             shouldFollowRef.current = Math.abs(scrollHeight - clientHeight - scrollTop) < 10
         }
 
-        const handleOpenFile = (event: React.MouseEvent) => {
-            event.stopPropagation()
-            if (file.path) {
-                const pathWithLine = startLineNumber ? `${file.path}:${startLineNumber}` : file.path
-                FileServiceClient.openFileRelativePath(StringRequest.create({ value: pathWithLine })).catch(console.error)
-            }
+        const pathWithLine = startLineNumber ? `${file.path}:${startLineNumber}` : file.path
+        const handleOpenFile = () => {
+            if (!file.path) return
+            FileServiceClient.openFileRelativePath(StringRequest.create({ value: pathWithLine })).catch(console.error)
         }
 
         const actionStyle = ACTION_STYLES[file.action as keyof typeof ACTION_STYLES] ?? ACTION_STYLES.default
@@ -153,36 +152,41 @@ const FileBlock = memo<{
         const openFileTitle = t("chatRows.edit.openFile")
 
         return (
-            <div className="bg-code rounded-sm border border-editor-group-border overflow-hidden">
-                <button
-                    className="w-full flex items-center gap-2 p-2 bg-code transition-colors justify-between cursor-pointer"
-                    onClick={toggleExpanded}
-                    type="button">
-                    <div className="flex items-center gap-3 flex-1 w-full overflow-hidden">
-                        <div className={cn("flex items-center gap-2 w-full", actionStyle.borderClass)}>
-                            <ActionIcon className={cn("w-5 h-5", actionStyle.iconClass)} />
-                            <span
-                                className="font-medium truncate hover:underline hover:text-link"
-                                onClick={handleOpenFile}
-                                title={openFileTitle}>
-                                {file.path}
-                            </span>
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        {hasError || startLineNumber === undefined ? (
-                            <div className="text-xs text-error">{file.lines.length}</div>
-                        ) : (
+            <div className={cn("overflow-hidden rounded-lg", isExpanded && "bg-code")}>
+                <div
+                    className={cn(
+                        "flex min-h-7 items-center gap-1.5 px-1.5 text-sm",
+                        isExpanded ? "bg-foreground/15" : "hover:bg-toolbar-hover",
+                    )}>
+                    <button
+                        aria-expanded={isExpanded}
+                        aria-label={t(isExpanded ? "shell.codeAccordian.collapse" : "shell.codeAccordian.expand")}
+                        className="flex shrink-0 cursor-pointer items-center gap-1 border-0 bg-transparent p-0.5 text-description"
+                        onClick={toggleExpanded}
+                        type="button">
+                        <ChevronRightIcon className={cn("size-3.5", isExpanded && "rotate-90")} />
+                        <ActionIcon className={cn("size-4", actionStyle.iconClass)} />
+                    </button>
+                    <TargetTooltip target={pathWithLine} title={openFileTitle}>
+                        <button
+                            className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-sm text-foreground hover:text-link hover:underline"
+                            onClick={handleOpenFile}
+                            type="button">
+                            {file.path}
+                        </button>
+                    </TargetTooltip>
+                    <button
+                        aria-expanded={isExpanded}
+                        aria-label={`${t(isExpanded ? "shell.codeAccordian.collapse" : "shell.codeAccordian.expand")} ${file.path}`}
+                        className="flex min-h-7 flex-1 cursor-pointer items-center justify-end gap-2 border-0 bg-transparent p-0 tabular-nums"
+                        onClick={toggleExpanded}
+                        type="button">
+                        {hasError && <span className="text-xs text-error">{file.lines.length}</span>}
+                        {!hasError && (file.additions > 0 || file.deletions > 0) && (
                             <DiffStats additions={file.additions} deletions={file.deletions} />
                         )}
-                        <span
-                            className="p-1 hover:bg-description/20 rounded-xs transition-colors"
-                            onClick={handleOpenFile}
-                            title={openFileTitle}>
-                            <SquareArrowOutUpRightIcon className="size-2 text-description hover:text-foreground" />
-                        </span>
-                    </div>
-                </button>
+                    </button>
+                </div>
                 {isExpanded &&
                     (hasError ? (
                         <CodeAccordian code={file.lines.join("\n")} isExpanded={isExpanded} onToggleExpand={toggleExpanded} />
@@ -234,11 +238,10 @@ function buildStreamingKey(lines: string[]): string {
 }
 
 const DiffStats = memo<{ additions: number; deletions: number }>(({ additions, deletions }) => (
-    <div className="text-xs text-gray-500 flex">
+    <span className="inline-flex gap-1.5 whitespace-nowrap text-xs">
         {additions > 0 && <span className="text-success">+{additions}</span>}
-        {additions > 0 && deletions > 0 && <span className="mx-1">|</span>}
         {deletions > 0 && <span className="text-error">-{deletions}</span>}
-    </div>
+    </span>
 ))
 
 const DiffLine = memo<{ line: string; lineNumber?: number; showLineNumberColumn?: boolean }>(
@@ -261,7 +264,7 @@ const DiffLine = memo<{ line: string; lineNumber?: number; showLineNumberColumn?
                 {showLineNumberColumn && (
                     <span
                         className={cn(
-                            "w-10 min-w-10 text-right pr-2 py-0.5 select-none border-r border-code-block-background/50",
+                            "min-w-10 shrink-0 px-1.5 py-0.5 text-right select-none border-r border-code-block-background/50",
                             isAddition && "text-green-400/60",
                             isDeletion && "text-red-400/60",
                             !isAddition && !isDeletion && "text-description/50",

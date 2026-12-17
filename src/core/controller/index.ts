@@ -3542,7 +3542,8 @@ export class Controller {
 
         // If currentFocusChainChecklist is null, fall back to searching
         // the full message list (not the window slice) for task_progress.
-        const checklistFromTaskState = this.task?.owners.toolState.currentFocusChainChecklist || null
+        const historyChecklist = !this.task ? this.historyDisplaySession?.getChecklist() : undefined
+        const checklistFromTaskState = this.task?.owners.toolState.currentFocusChainChecklist ?? historyChecklist?.checklist
         const checklistForState = checklistFromTaskState || getLastTaskProgressText(rawMessages)
 
         const result: ExtensionState = {
@@ -3563,6 +3564,7 @@ export class Controller {
             promptCacheHealth: this.task?.owners.promptCache.getSnapshot(),
             promptFreshness: this.task?.owners.prompt.getFreshness(),
             currentFocusChainChecklist: checklistForState,
+            focusChainTiming: this.task?.owners.toolState.focusChainTiming ?? historyChecklist?.timing ?? null,
             // The history file is append-only and used to be projected whole on
             // every push, which is what made a long-running task rebroadcast a
             // multi-megabyte payload several times a second. The full file stays

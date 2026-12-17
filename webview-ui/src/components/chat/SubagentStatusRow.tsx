@@ -6,24 +6,14 @@ import {
     UiSaySubagentStatus,
 } from "@shared/ExtensionMessage"
 import type { TaskActivityEvent, TaskActivityRuntimeConfig } from "@shared/proto/dline/task"
-import {
-    BotIcon,
-    BringToFrontIcon,
-    CheckIcon,
-    ChevronDownIcon,
-    ChevronRightIcon,
-    CircleSlashIcon,
-    CircleXIcon,
-    LoaderCircleIcon,
-    NetworkIcon,
-    SendToBackIcon,
-} from "lucide-react"
+import { BotIcon, ChevronRightIcon, NetworkIcon } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Button } from "@/components/ui/button"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { cn } from "@/lib/utils"
 import MarkdownBlock from "../common/MarkdownBlock"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
+import { ActivityActions } from "./activity/ActivityActions"
 import { SubagentMetrics } from "./activity/SubagentMetrics"
 import { SubagentRetryTimeline } from "./activity/SubagentRetryTimeline"
 import { SubagentRuntimeConfig } from "./activity/SubagentRuntimeConfig"
@@ -31,8 +21,19 @@ import { SubagentToolTimeline } from "./activity/SubagentToolTimeline"
 import { SubagentWorkSection } from "./activity/SubagentWorkSection"
 import { buildSubagentActivityPresentation, normalizeSubagentDisplayText } from "./activity/subagent-activity-model"
 import { useActivityControlGuard } from "./activity/useActivityControlGuard"
-import { cancelTaskActivities, finishTaskActivities, retryTaskActivities, useTaskActivities } from "./activity/useTaskActivities"
+import { cancelTaskActivities, useTaskActivities } from "./activity/useTaskActivities"
 import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
+import {
+    ExecutionMode,
+    StatusRail,
+    statusTone,
+    ToolAction,
+    ToolCopy,
+    ToolStatusIcon,
+    toolHeader,
+    toolRow,
+    toolToggle,
+} from "./ToolPresentation"
 
 interface SubagentStatusRowProps {
     message: UiMessage
@@ -70,21 +71,24 @@ interface SubagentDisplayItem extends SubagentStatusItem {
     retryUnavailableReason?: string
 }
 
-const statusIcon = (status: DisplayStatus) => {
-    switch (status) {
-        case "running":
-            return <LoaderCircleIcon className="size-2 animate-spin text-link shrink-0 mt-[1px]" />
-        case "completed":
-            return <CheckIcon className="size-2 text-success shrink-0 mt-[1px]" />
-        case "failed":
-            return <CircleXIcon className="size-2 text-error shrink-0 mt-[1px]" />
-        case "timeout":
-            return <CircleXIcon className="size-2 text-warning shrink-0 mt-[1px]" />
-        case "cancelled":
-            return <CircleSlashIcon className="size-2 text-foreground shrink-0 mt-[1px]" />
-        default:
-            return <BotIcon className="size-2 text-foreground/70 shrink-0 mt-[1px]" />
-    }
+const groupStatuses = ["completed", "failed", "running", "pending", "timeout", "cancelled", "interrupted"] as const
+
+function BatchCounts({ items }: { items: SubagentDisplayItem[] }) {
+    const { t } = useUiTranslation()
+    const counts = new Map<string, number>()
+    for (const item of items) counts.set(item.status, (counts.get(item.status) ?? 0) + 1)
+    return (
+        <span className="flex flex-wrap gap-x-2 text-[0.9rem] font-medium tabular-nums" data-testid="subagent-counts">
+            {groupStatuses.map((status) => {
+                const count = counts.get(status)
+                return count ? (
+                    <span className={cn("whitespace-nowrap", statusTone(status))} key={status}>
+                        {t("chatRows.subagent.count", { count, status })}
+                    </span>
+                ) : null
+            })}
+        </span>
+    )
 }
 
 function SubagentContext({ context }: { context: string }) {
@@ -95,7 +99,7 @@ function SubagentContext({ context }: { context: string }) {
             <PopoverTrigger asChild>
                 <button
                     aria-label={t("chatRows.subagent.showFullContext")}
-                    className="flex w-full min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-xs border border-editor-group-border bg-transparent px-2 py-1 text-left text-[11px] text-foreground opacity-80 cursor-pointer"
+                    className="flex w-full min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-sm border-0 bg-foreground/5 px-2 py-1 text-left text-xs text-foreground hover:bg-toolbar-hover"
                     data-testid="subagent-context"
                     type="button">
                     <span className="shrink-0 font-semibold">{t("chatRows.common.context")}</span>
@@ -395,9 +399,15 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
         interaction.taskAsk === "use_subagents" &&
         interaction.askMessageTs === message.ts &&
         (!message.interactionId || message.interactionId === interaction.interactionId)
+    const defaultName = t("chatRows.subagent.defaultName")
+    const finishedBatch =
+        data.items.length > 1 &&
+        data.items.some((item) => item.status === "completed") &&
+        data.items.every((item) => item.status !== "running" && item.status !== "pending")
     const title = t("chatRows.subagent.title", {
-        phase: awaitingManualApproval ? "approval" : data.status,
+        phase: awaitingManualApproval ? "approval" : finishedBatch ? "finished" : data.status,
         count: data.items.length,
+        name: data.items.length === 1 ? data.items[0].subagentName?.trim() || defaultName : undefined,
     })
     const isPromptConstructionRow = message.ask === "use_subagents" || message.say === "use_subagents"
     const statusSummary =
@@ -405,7 +415,7 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
             ? t("chatRows.subagent.status.timedOut")
             : data.status === "cancelled"
               ? t("chatRows.subagent.status.cancelled")
-              : data.status === "running" && data.items.some((entry) => entry.background)
+              : data.status === "running" && data.items.some((entry) => entry.background && entry.status === "running")
                 ? t("chatRows.subagent.status.runningBackground")
                 : undefined
     const toggleSection = (itemKey: string, section: SubagentWorkSectionKey) => {
@@ -434,29 +444,34 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
         }))
     }
     return (
-        <div className="mb-2">
-            <div className="flex items-center gap-2.5 mb-3">
+        <div className="min-w-0">
+            <div className={toolHeader}>
                 <button
+                    aria-expanded={!collapsed}
                     aria-label={collapsed ? t("chatRows.subagent.expandStatus") : t("chatRows.subagent.collapseStatus")}
-                    className="flex min-w-0 items-center gap-2.5 border-0 bg-transparent p-0 text-left cursor-pointer"
+                    className={cn(toolToggle, "flex-wrap gap-y-0 wrap-anywhere")}
                     onClick={() => setCollapsed((value) => !value)}
                     type="button">
-                    {collapsed ? <ChevronRightIcon className="size-3" /> : <ChevronDownIcon className="size-3" />}
-                    <NetworkIcon className="size-2 text-foreground" />
-                    <span className="font-bold text-foreground">{title}</span>
+                    <NetworkIcon className={cn("size-4 shrink-0", statusTone(data.status))} />
+                    <span className="font-medium leading-6" data-testid="subagent-heading">
+                        {title}
+                    </span>
+                    {data.items.length > 1 && <BatchCounts items={data.items} />}
+                    {statusSummary && (
+                        <span className={cn("text-[0.825rem] font-normal", statusTone(data.status))}>{statusSummary}</span>
+                    )}
+                    <ChevronRightIcon className={cn("size-3.5 shrink-0", !collapsed && "rotate-90")} />
                 </button>
-                {statusSummary && <span className="text-[11px] opacity-70">{statusSummary}</span>}
-                {showCancelButton && (
-                    <Button
-                        className="ml-auto h-5 border px-2 py-0 text-[11px] leading-none"
-                        onClick={(e) => {
-                            e.stopPropagation()
-                            if (taskId) void cancelTaskActivities(taskId, cancellableIds, taskInstanceId)
-                        }}
-                        size="sm"
-                        variant="danger">
+                {showCancelButton && taskId && (
+                    <ToolAction
+                        action="cancel"
+                        compact={collapsed}
+                        disabled={isPending("batch")}
+                        onClick={() =>
+                            void runControl("batch", () => cancelTaskActivities(taskId, cancellableIds, taskInstanceId))
+                        }>
                         {t("chatRows.subagent.cancelAll")}
-                    </Button>
+                    </ToolAction>
                 )}
             </div>
             {!collapsed && (
@@ -478,125 +493,78 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                         const toolsExpanded = expandedSections[itemKey]?.tools ?? true
                         const outputExpanded = expandedSections[itemKey]?.output ?? false
                         const hasStructuredPrompt = Boolean(entry.task || entry.context)
-                        const displaySubagentName = entry.subagentName?.trim() || t("chatRows.subagent.defaultName")
+                        const displaySubagentName = entry.subagentName?.trim() || defaultName
                         const isStreamingPromptUnderConstruction =
                             isPromptConstructionRow && message.partial === true && index === data.items.length - 1
                         const showToolsSection = !isStreamingPromptUnderConstruction && toolSteps.length > 0
                         const showOutputSection = !isStreamingPromptUnderConstruction && hasOutput
-                        const isBackground = entry.background === true
-                        const ExecutionModeIcon = isBackground ? SendToBackIcon : BringToFrontIcon
-                        const executionModeLabel = isBackground
-                            ? t("chatRows.common.background")
-                            : t("chatRows.common.foreground")
-                        const executionModeIndicator = (
-                            <div
-                                aria-label={t("chatRows.common.executionMode", { mode: executionModeLabel })}
-                                className={`flex min-w-[88px] shrink-0 items-center justify-center gap-1 rounded-xs border px-1.5 py-0.5 text-[11px] font-medium ${
-                                    isBackground
-                                        ? "border-editor-warning-foreground/40 bg-editor-warning-foreground/10 text-editor-warning-foreground"
-                                        : "border-info/40 bg-info/10 text-info"
-                                }`}
-                                data-testid="subagent-execution-mode"
-                                role="status">
-                                <ExecutionModeIcon aria-hidden="true" className="size-2.5 shrink-0" />
-                                <span>{executionModeLabel}</span>
-                            </div>
-                        )
-                        const showItemCancelButton = Boolean(taskId && entry.jobId && liveCancellableIds.has(entry.jobId))
-                        const showItemFinishButton = Boolean(taskId && entry.jobId && entry.finishable)
-                        const showItemRetryButton = Boolean(taskId && entry.jobId && entry.retryable)
-                        const finishKey = `finish:${entry.jobId ?? ""}`
-                        const retryKey = `retry:${entry.jobId ?? ""}`
                         return (
                             <div
-                                className="flex max-h-[max(30vh,240px)] flex-col overflow-hidden rounded-xs border border-editor-group-border"
+                                className={cn(
+                                    toolRow,
+                                    "flex max-h-[max(30vh,240px)] flex-col",
+                                    !isItemCollapsed && "bg-foreground/5",
+                                )}
                                 data-testid="subagent-item"
-                                key={itemKey}
-                                style={{ backgroundColor: "var(--vscode-editor-background)" }}>
+                                key={itemKey}>
+                                {!isItemCollapsed && <StatusRail status={displayStatus} testId="subagent-accent" />}
                                 <div
-                                    className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden px-2 py-1.5"
+                                    className={cn(toolHeader, "shrink-0 flex-wrap items-start gap-y-0")}
                                     data-testid="subagent-item-header">
                                     <button
+                                        aria-expanded={!isItemCollapsed}
                                         aria-label={
                                             isItemCollapsed
                                                 ? t("chatRows.subagent.expandItem", { name: displaySubagentName })
                                                 : t("chatRows.subagent.collapseItem", { name: displaySubagentName })
                                         }
-                                        className="flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent p-0 text-left text-foreground cursor-pointer"
+                                        className={cn(toolToggle, "flex-wrap gap-y-0 leading-5 wrap-anywhere")}
                                         onClick={() => toggleCollapsedItem(itemKey)}
                                         type="button">
-                                        {isItemCollapsed ? (
-                                            <ChevronRightIcon className="size-3 shrink-0" />
-                                        ) : (
-                                            <ChevronDownIcon className="size-3 shrink-0" />
-                                        )}
-                                        {statusIcon(displayStatus)}
-                                        <div
-                                            className={`min-w-0 truncate text-[11px] font-semibold uppercase tracking-wide opacity-70 ${summary ? "max-w-[50%] shrink-0" : "flex-1"}`}
+                                        <BotIcon className={cn("size-4 shrink-0", statusTone(displayStatus))} />
+                                        <span className={cn("inline-flex items-center gap-1", statusTone(displayStatus))}>
+                                            <ToolStatusIcon status={displayStatus} />
+                                            {t(`chatRows.common.status.${displayStatus}`)}
+                                        </span>
+                                        <ExecutionMode
+                                            background={entry.background === true}
+                                            compact={isItemCollapsed}
+                                            source="subagent"
+                                        />
+                                        <span
+                                            className="min-w-0 truncate font-medium"
                                             data-testid="subagent-name"
                                             title={displaySubagentName}>
                                             {displaySubagentName}
-                                        </div>
+                                        </span>
+                                        <ChevronRightIcon className={cn("size-3.5", !isItemCollapsed && "rotate-90")} />
                                         {summary && (
-                                            <div
-                                                className="min-w-0 flex-1 truncate text-[11px] text-description"
+                                            <span
+                                                className="min-w-0 flex-[1_1_8rem] truncate text-sm text-description"
                                                 data-testid="subagent-item-summary"
                                                 title={summary}>
                                                 {summary}
-                                            </div>
+                                            </span>
                                         )}
                                     </button>
-                                    <div className="flex shrink-0 items-center gap-2">
-                                        {executionModeIndicator}
-                                        {showItemFinishButton && (
-                                            <Button
-                                                className="h-5 border border-button-background px-2 py-0 text-[11px] leading-none hover:border-button-hover"
-                                                disabled={isPending(finishKey)}
-                                                onClick={() =>
-                                                    void runControl(finishKey, () =>
-                                                        finishTaskActivities(
-                                                            taskId as string,
-                                                            [entry.jobId as string],
-                                                            taskInstanceId,
-                                                        ),
-                                                    )
-                                                }
-                                                size="sm">
-                                                {t("chatRows.common.finish")}
-                                            </Button>
+                                    <div className="ml-auto flex h-6 shrink-0 items-center gap-1">
+                                        {taskId && entry.jobId && (
+                                            <ActivityActions
+                                                activityId={entry.jobId}
+                                                cancel={liveCancellableIds.has(entry.jobId)}
+                                                compact={isItemCollapsed}
+                                                finish={entry.finishable}
+                                                retry={entry.retryable}
+                                                taskId={taskId}
+                                                taskInstanceId={taskInstanceId}
+                                            />
                                         )}
-                                        {showItemRetryButton && (
-                                            <Button
-                                                className="h-5 border px-2 py-0 text-[11px] leading-none"
-                                                disabled={isPending(retryKey)}
-                                                onClick={() =>
-                                                    void runControl(retryKey, () =>
-                                                        retryTaskActivities(
-                                                            taskId as string,
-                                                            [entry.jobId as string],
-                                                            taskInstanceId,
-                                                        ),
-                                                    )
-                                                }
-                                                size="sm">
-                                                {t("chatRows.common.retry")}
-                                            </Button>
-                                        )}
-                                        {showItemCancelButton && (
-                                            <Button
-                                                className="h-5 border px-2 py-0 text-[11px] leading-none"
-                                                onClick={() =>
-                                                    void cancelTaskActivities(
-                                                        taskId as string,
-                                                        [entry.jobId as string],
-                                                        taskInstanceId,
-                                                    )
-                                                }
-                                                size="sm"
-                                                variant="danger">
-                                                {t("chatRows.common.cancel")}
-                                            </Button>
-                                        )}
+                                        <ToolCopy
+                                            ariaLabel={t("chatRows.subagent.copy")}
+                                            textToCopy={[entry.task || entry.prompt, entry.context, entry.result, entry.error]
+                                                .filter(Boolean)
+                                                .join("\n\n")}
+                                        />
                                     </div>
                                     <SubagentMetrics
                                         cacheHitRate={entry.cacheHitRate}
@@ -628,7 +596,7 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                                 </div>
                                 {!isItemCollapsed && (
                                     <div
-                                        className="flex min-h-0 flex-[0_1_auto] flex-col overflow-hidden px-2 pb-1.5"
+                                        className="flex min-h-0 flex-[0_1_auto] flex-col overflow-y-auto px-2 pb-1.5"
                                         data-testid="subagent-item-body">
                                         <SubagentWorkSection
                                             ariaLabel={
@@ -648,7 +616,6 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                                                                 {normalizeSubagentDisplayText(entry.task)}
                                                             </h4>
                                                         )}
-                                                        {entry.context && <SubagentContext context={entry.context} />}
                                                     </>
                                                 ) : (
                                                     <SubagentPromptText
@@ -659,6 +626,11 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                                                 )}
                                             </div>
                                         </SubagentWorkSection>
+                                        {entry.context && (
+                                            <div className="shrink-0 py-1">
+                                                <SubagentContext context={entry.context} />
+                                            </div>
+                                        )}
                                         {showToolsSection && (
                                             <SubagentWorkSection
                                                 ariaLabel={

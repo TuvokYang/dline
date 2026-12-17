@@ -34,7 +34,7 @@ folderE2e("restores the saved UI preview and working copy without running", asyn
         {
             type: "tool",
             id: "call_preview_create",
-            name: "render_ui",
+            name: "preview",
             arguments: {
                 change: JSON.stringify({
                     kind: "create",
@@ -207,7 +207,7 @@ e2e("runs the model's HTML preview only after approval", async ({ helper, server
     const request = (id: string, title: string) => ({
         type: "tool" as const,
         id,
-        name: "render_ui",
+        name: "preview",
         arguments: {
             run: true,
             change: JSON.stringify({

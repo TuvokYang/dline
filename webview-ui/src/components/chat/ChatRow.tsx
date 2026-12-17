@@ -1,12 +1,10 @@
 import { parseMcpServerResponse } from "@shared/chat/mcpResponseRows"
 import { findApiFailurePresentedBy } from "@shared/combineErrorRetryMessages"
-import { readCommandRow } from "@shared/commandRow"
 import {
     COMPLETION_RESULT_CHANGES_FLAG,
     UiApiReqInfo,
     UiAskQuestion,
     UiAskSpawnTask,
-    UiAskUseMcpServer,
     UiMakePlanResponse,
     UiMessage,
     UiSayGenerateExplanation,
@@ -41,6 +39,7 @@ import { MouseEvent, memo, useCallback, useEffect, useMemo, useRef, useState } f
 import { OptionsButtons } from "@/components/chat/OptionsButtons"
 import { CheckmarkControl } from "@/components/common/CheckmarkControl"
 import { WithCopyButton } from "@/components/common/CopyButton"
+import { TargetLink } from "@/components/common/TargetLink"
 import McpResponseDisplay from "@/components/mcp/chat-display/McpResponseDisplay"
 import { UiPreviewCard } from "@/components/ui-preview/UiPreviewCard"
 import { useExtensionState } from "@/context/ExtensionStateContext"
@@ -49,7 +48,6 @@ import { type UiMessageKey } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { FileServiceClient, UiServiceClient } from "@/services/grpc-client"
-import { getMcpServerDisplayName } from "@/utils/mcp"
 import CodeAccordian from "../common/CodeAccordian"
 import AgentUpdateRow from "./AgentUpdateRow"
 import { ApiErrorBox } from "./ApiErrorBox"
@@ -64,7 +62,7 @@ import { ChatUiText } from "./chat-view/components/ChatUiText"
 import { CheckpointMarker } from "./chat-view/components/messages/CheckpointMarker"
 import type { RowExpansionOrigin } from "./chat-view/types/chatTypes"
 import { attemptElapsedMs, formatElapsedDuration } from "./chat-view/utils/attemptElapsed"
-import { collectMcpResponseTexts, resolveApiErrorMessage } from "./chat-view/utils/messageUtils"
+import { resolveApiErrorMessage } from "./chat-view/utils/messageUtils"
 import { describeCompactionFailure } from "./compaction-failure-label"
 import { CHAT_ROW_HEADER_CLASSNAMES, TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import { DiffEditRow } from "./DiffEditRow"
@@ -231,10 +229,28 @@ function AutoRetryErrorBox({ info, startedAt }: { info: AutoRetryInfo; startedAt
     )
 }
 
+function isOutputCard({ ask, say }: UiMessage) {
+    return (
+        ask === "followup" ||
+        ask === "make_plan" ||
+        ask === "generate_report" ||
+        ask === "qna_respond" ||
+        ask === "completion_result" ||
+        say === "completion_result"
+    )
+}
+
 const ChatRow = memo(
     (props: ChatRowProps) => (
-        <div className="relative pt-2.5 px-4">
-            <ChatRowContent {...props} />
+        <div className="relative px-4">
+            <div
+                className={cn(
+                    "chat-message relative pt-2.5 has-[>.file-edit-list]:pt-1",
+                    isOutputCard(props.message) && "chat-output-card pt-[1.25rem] pb-1.5",
+                    (props.message.say === "user_feedback" || props.message.say === "task") && "ml-auto",
+                )}>
+                <ChatRowContent {...props} />
+            </div>
         </div>
     ),
     deepEqual,
@@ -258,8 +274,6 @@ export const ChatRowContent = memo(
     }: ChatRowContentProps) => {
         const {
             backgroundEditEnabled,
-            mcpServers,
-            mcpMarketplaceCatalog,
             onRelinquishControl,
             vscodeTerminalExecutionMode,
             clineMessages,
@@ -335,20 +349,7 @@ export const ChatRowContent = memo(
         const type = message.type === "ask" ? message.ask : message.say
 
         const isCommandMessage = type === "command"
-        // Check if command has output to determine if it's actually executing
-        const _commandHasOutput = (readCommandRow(message).output ?? "").length > 0
-        // Use commandStatus to determine state; legacy messages without commandStatus are treated as completed
         const isCommandExecuting = isCommandMessage && message.commandStatus === "running"
-        // A command row without a status has not reported any outcome yet. Reading
-        // that as "completed" made an unexecuted command render as Completed,
-        // which is the one direction a status may never guess: it claims work
-        // that never ran. The writers always seed `pending` (MessageChannel and
-        // createCanonicalAskRow), so a missing status is an unsettled row.
-        const isCommandPending = isCommandMessage && (message.commandStatus === "pending" || message.commandStatus === undefined)
-        const isCommandSkipped = isCommandMessage && message.commandStatus === "skipped"
-        const isCommandFailed = isCommandMessage && message.commandStatus === "failed"
-        const isCommandCancelled = isCommandMessage && message.commandStatus === "cancelled"
-        const isCommandInterrupted = isCommandMessage && message.commandStatus === "interrupted"
         const isCommandCompleted = isCommandMessage && message.commandStatus === "completed"
 
         // The canonical task view names the running task; the history item can be
@@ -360,8 +361,6 @@ export const ChatRowContent = memo(
             (message.activityId && runningTaskId && runningTaskInstanceId
                 ? () => void cancelTaskActivities(runningTaskId, [message.activityId as string], runningTaskInstanceId)
                 : undefined)
-
-        const isMcpServerResponding = isLast && lastModifiedMessage?.say === "mcp_server_request_started"
 
         const handleToggle = useCallback(() => {
             onToggleExpand(message.ts)
@@ -461,41 +460,7 @@ export const ChatRowContent = memo(
                 case "command":
                     return [null, null]
                 case "use_mcp_server":
-                    const mcpServerUse = JSON.parse(message.text || "{}") as UiAskUseMcpServer
-                    const serverDisplayName = getMcpServerDisplayName(mcpServerUse.serverName, mcpMarketplaceCatalog)
-                    return [
-                        isMcpServerResponding ? (
-                            <ProgressIndicator />
-                        ) : (
-                            <span className="codicon codicon-server text-foreground mb-[-1.5px]" />
-                        ),
-                        message.type === "ask" ? (
-                            <span className="ph-no-capture font-bold text-foreground break-words">
-                                {mcpServerUse.type === "use_mcp_tool" ? (
-                                    <ChatUiText
-                                        slots={{
-                                            server: <code className="break-all">{serverDisplayName}</code>,
-                                        }}
-                                        text={t("chatRows.header.mcpUseTool", { server: "{server}" })}
-                                    />
-                                ) : (
-                                    <ChatUiText
-                                        slots={{
-                                            server: <code className="break-all">{serverDisplayName}</code>,
-                                        }}
-                                        text={t("chatRows.header.mcpAccessResource", { server: "{server}" })}
-                                    />
-                                )}
-                            </span>
-                        ) : (
-                            <span className="ph-no-capture font-bold text-foreground break-words">
-                                <ChatUiText
-                                    slots={{ server: <code className="break-all">{serverDisplayName}</code> }}
-                                    text={t("chatRows.header.mcpUsingServer", { server: "{server}" })}
-                                />
-                            </span>
-                        ),
-                    ]
+                    return [null, null]
                 case "completion_result":
                     return [
                         <span className="codicon codicon-check text-success mb-[-1.5px]" />,
@@ -513,7 +478,7 @@ export const ChatRowContent = memo(
                 default:
                     return [null, null]
             }
-        }, [type, isMcpServerResponding, message.type, message.text, mcpMarketplaceCatalog, t])
+        }, [type, message.type, message.text, t])
 
         // Counted from the user input that started this attempt, so a later
         // attempt in the same task measures its own turn instead of the task.
@@ -589,12 +554,7 @@ export const ChatRowContent = memo(
 
         // Auto-collapse when command completes (once per command)
         useEffect(() => {
-            // A command row is streamed before it has any status, and a missing
-            // status reads as "completed" so legacy rows still collapse. Those two
-            // rules meet on a partial row, which would collapse the command before
-            // it ever ran and latch that choice for the rest of its life, hiding
-            // every later state behind the one-line summary. Only a settled row
-            // can be finished.
+            // A streamed preview does not own the completed row's one automatic collapse.
             if (isCommandMessage && !message.partial && isCommandCompleted && !autoCollapsedCommands.has(message.ts)) {
                 autoCollapsedCommands.add(message.ts)
                 commandCollapsedCache.set(message.ts, true)
@@ -669,6 +629,7 @@ export const ChatRowContent = memo(
                             ) : (
                                 <CodeAccordian
                                     code={Array.isArray(tool.content) ? tool.content.join("\n\n") : tool.content}
+                                    fileEdit
                                     isExpanded={isExpanded}
                                     onToggleExpand={handleToggle}
                                     path={tool.path ?? ""}
@@ -680,6 +641,7 @@ export const ChatRowContent = memo(
                     return (
                         <CodeAccordian
                             code={Array.isArray(tool.content) ? tool.content.join("\n\n") : tool.content}
+                            fileEdit
                             isExpanded={isExpanded}
                             onToggleExpand={handleToggle}
                             path={tool.path ?? ""}
@@ -700,6 +662,7 @@ export const ChatRowContent = memo(
                             ) : (
                                 <CodeAccordian
                                     code={Array.isArray(tool.content) ? tool.content.join("\n\n") : (tool.content ?? "")}
+                                    fileEdit
                                     isExpanded={isExpanded}
                                     isLoading={message.partial}
                                     onToggleExpand={handleToggle}
@@ -1112,24 +1075,12 @@ export const ChatRowContent = memo(
         if (message.ask === "command" || message.say === "command") {
             return (
                 <CommandOutputRow
-                    exitCode={message.exitCode}
-                    icon={icon}
-                    isBackgroundExec={message.commandExecutionMode === "background"}
                     isCollapsed={isCommandCollapsed}
-                    isCommandCancelled={isCommandCancelled}
-                    isCommandCompleted={isCommandCompleted}
-                    isCommandExecuting={isCommandExecuting}
-                    isCommandFailed={isCommandFailed}
-                    isCommandInterrupted={isCommandInterrupted}
-                    isCommandPending={isCommandPending}
-                    isCommandSkipped={isCommandSkipped}
-                    isLast={isLast}
                     isOutputFullyExpanded={isOutputFullyExpanded}
                     message={message}
                     onCancelCommand={cancelCommand}
                     onToggleCollapsed={toggleCommandCollapsed}
                     setIsOutputFullyExpanded={setIsOutputFullyExpanded}
-                    title={title}
                 />
             )
         }
@@ -1139,20 +1090,7 @@ export const ChatRowContent = memo(
         }
 
         if (message.ask === "use_mcp_server" || message.say === "use_mcp_server") {
-            const useMcpServer = JSON.parse(message.text || "{}") as UiAskUseMcpServer
-            const responseTexts = collectMcpResponseTexts(clineMessages, message.ts)
-            return (
-                <McpCallRow
-                    icon={icon}
-                    isExpanded={isExpanded}
-                    isFinal={responseTexts.length > 0 && !isMcpServerResponding && !message.partial}
-                    onToggleExpand={handleToggle}
-                    request={useMcpServer}
-                    responseTexts={responseTexts}
-                    server={mcpServers.find((server) => server.name === useMcpServer.serverName)}
-                    title={title}
-                />
-            )
+            return <McpCallRow isExpanded={isExpanded} message={message} messages={clineMessages} onToggleExpand={handleToggle} />
         }
 
         switch (message.type) {
@@ -1378,8 +1316,7 @@ export const ChatRowContent = memo(
                                 elapsedLabel={attemptElapsedLabel}
                                 explainChangesDisabled={explainChangesDisabled}
                                 handleQuoteClick={handleQuoteClick}
-                                headClassNames={HEADER_CLASSNAMES}
-                                messageTs={message.ts}
+                                message={message}
                                 quoteButtonState={quoteButtonState}
                                 seeNewChangesDisabled={seeNewChangesDisabled}
                                 setExplainChangesDisabled={setExplainChangesDisabled}
@@ -1408,11 +1345,11 @@ export const ChatRowContent = memo(
                                             shortcut: "{shortcut}",
                                         })}
                                     />{" "}
-                                    <a
+                                    <TargetLink
                                         className="px-1"
                                         href="https://github.com/cline/cline/wiki/Troubleshooting-%E2%80%90-Shell-Integration-Unavailable">
                                         {t("chatRows.shellIntegration.stillTrouble")}
-                                    </a>
+                                    </TargetLink>
                                 </div>
                             </div>
                         )
@@ -1518,8 +1455,7 @@ export const ChatRowContent = memo(
                                     elapsedLabel={attemptElapsedLabel}
                                     explainChangesDisabled={explainChangesDisabled}
                                     handleQuoteClick={handleQuoteClick}
-                                    headClassNames={HEADER_CLASSNAMES}
-                                    messageTs={message.ts}
+                                    message={message}
                                     quoteButtonState={quoteButtonState}
                                     seeNewChangesDisabled={seeNewChangesDisabled}
                                     setExplainChangesDisabled={setExplainChangesDisabled}
@@ -1545,21 +1481,23 @@ export const ChatRowContent = memo(
                             question = message.text
                         }
 
+                        const multiline = question?.trim().includes("\n") || options?.some((option) => option.includes("\n"))
                         return (
-                            <div>
-                                {title && (
-                                    <div className={HEADER_CLASSNAMES}>
-                                        {icon}
-                                        {title}
-                                    </div>
-                                )}
+                            <div className={multiline ? "w-full" : "w-fit max-w-full"} data-testid="followup-question">
                                 <WithCopyButton
-                                    className="pt-1"
+                                    copyButtonClassname="top-0 right-0"
                                     onMouseUp={handleMouseUp}
-                                    position="bottom-right"
                                     ref={contentRef}
-                                    textToCopy={question}>
-                                    <MarkdownRow markdown={question} />
+                                    textToCopy={options?.length ? `${question ?? ""}\n\n- ${options.join("\n- ")}` : question}>
+                                    {title && (
+                                        <div className={cn(HEADER_CLASSNAMES, "pr-6")}>
+                                            {icon}
+                                            {title}
+                                        </div>
+                                    )}
+                                    <div className="pt-1 pr-[12px]">
+                                        <MarkdownRow markdown={question} />
+                                    </div>
                                     {quoteButtonState.visible && (
                                         <QuoteButton
                                             left={quoteButtonState.left}
@@ -1649,7 +1587,7 @@ export const ChatRowContent = memo(
                         } catch (_e) {
                             // Keep malformed current records readable instead of failing the row.
                         }
-                        return <PlanCompletionOutputRow headClassNames={HEADER_CLASSNAMES} text={response} />
+                        return <PlanCompletionOutputRow message={message} text={response} />
                     }
                     case "command_output":
                         return (
@@ -1671,7 +1609,7 @@ export const ChatRowContent = memo(
                         } catch {
                             // legacy plain-text format — use as-is
                         }
-                        return <QnaOutputRow headClassNames={HEADER_CLASSNAMES} text={answer} />
+                        return <QnaOutputRow text={answer} />
                     }
                     case "generate_report": {
                         if (!message.text) {
@@ -1688,7 +1626,7 @@ export const ChatRowContent = memo(
                         }
                         return (
                             <div data-streaming={message.partial === true ? "true" : "false"} data-testid="generate-report-row">
-                                <GenerateReportRow content={content} headClassNames={HEADER_CLASSNAMES} title={title} />
+                                <GenerateReportRow content={content} message={message} title={title} />
                             </div>
                         )
                     }

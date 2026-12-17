@@ -1,6 +1,7 @@
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
 import React, { useRef } from "react"
 import { useClickAway } from "react-use"
+import { TargetLink } from "@/components/common/TargetLink"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useAutoApproveActions } from "@/hooks/useAutoApproveActions"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -13,7 +14,7 @@ interface AutoApproveModalProps {
     isVisible: boolean
     saveSettings?: typeof updateAutoApproveSettings
     setIsVisible: (visible: boolean) => void
-    buttonRef: React.RefObject<HTMLDivElement>
+    buttonRef: React.RefObject<HTMLButtonElement>
 }
 
 const AutoApproveModal: React.FC<AutoApproveModalProps> = ({ isVisible, saveSettings, setIsVisible, buttonRef }) => {
@@ -36,25 +37,20 @@ const AutoApproveModal: React.FC<AutoApproveModalProps> = ({ isVisible, saveSett
 
     return (
         <div
-            className="absolute bottom-full left-0 right-0 z-50 bg-(--vscode-editor-background) shadow-lg border border-(--vscode-panel-border) rounded"
+            className="absolute inset-x-0 bottom-full z-50 mb-1.5 flex max-h-[60vh] flex-col overflow-hidden rounded-chat border border-(--vscode-panel-border) bg-(--vscode-editor-background) shadow-lg"
             ref={modalRef}>
-            <div
-                className="overflow-y-auto pb-3 px-3.5 overscroll-contain"
-                style={{
-                    maxHeight: "60vh",
-                }}>
-                <div className="mb-2.5 text-muted-foreground text-xs cursor-pointer" onClick={() => setIsVisible(false)}>
-                    {t("chatInput.auto.description")}{" "}
-                    <a
-                        className="text-link hover:text-link-hover"
-                        href="https://docs.dline.cc/features/auto-approve/"
-                        rel="noopener"
-                        style={{ fontSize: "inherit" }}
-                        target="_blank">
-                        {t("chatInput.auto.docs")}
-                    </a>
-                </div>
-
+            <div className="shrink-0 px-3.5 py-3 text-description text-xs cursor-pointer" onClick={() => setIsVisible(false)}>
+                {t("chatInput.auto.description")}{" "}
+                <TargetLink
+                    className="text-link hover:text-link-hover"
+                    href="https://docs.dline.cc/features/auto-approve/"
+                    rel="noopener"
+                    style={{ fontSize: "inherit" }}
+                    target="_blank">
+                    {t("chatInput.auto.docs")}
+                </TargetLink>
+            </div>
+            <div className="min-h-0 overflow-y-auto overscroll-contain px-3.5 pb-3" data-testid="auto-approve-options">
                 <div className="@container/approval space-y-2">
                     {ACTION_GROUPS.map(({ id, actions }) => (
                         <fieldset className="m-0 min-w-0 border-0 border-t border-(--vscode-panel-border) px-0 py-1" key={id}>
@@ -96,7 +92,7 @@ const AutoApproveModal: React.FC<AutoApproveModalProps> = ({ isVisible, saveSett
                         <span className="text-sm">{t("chatInput.auto.notifications")}</span>
                     </VSCodeCheckbox>
                 </div>
-                <div className="mt-1 text-xs text-muted-foreground">{t("chatInput.auto.notificationsPrivacy")}</div>
+                <div className="mt-1 text-xs text-description">{t("chatInput.auto.notificationLocation")}</div>
             </div>
         </div>
     )

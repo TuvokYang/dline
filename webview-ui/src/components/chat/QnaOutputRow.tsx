@@ -1,13 +1,11 @@
-import { MessageSquareIcon } from "lucide-react"
+import { MessageCircleQuestionIcon } from "lucide-react"
 import { memo } from "react"
-import { CopyButton } from "@/components/common/CopyButton"
 import MarkdownBlock from "@/components/common/MarkdownBlock"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
-import { cn } from "@/lib/utils"
+import { ResultHeader } from "./ResultHeader"
 
 interface QnaOutputProps {
     text: string
-    headClassNames?: string
 }
 
 const MAX_MARKDOWN_QNA_LENGTH = 32 * 1024
@@ -18,29 +16,19 @@ function createPlainTextPreview(text: string): string {
     return finalCodeUnit >= 0xd800 && finalCodeUnit <= 0xdbff ? preview.slice(0, -1) : preview
 }
 
-/**
- * Styled output for Q&A responses.
- * Uses the same visual style as PlanCompletionOutputRow
- * but with MessageSquare icon and "Q&A" title.
- */
-const QnaOutputRow = memo(({ text, headClassNames }: QnaOutputProps) => {
+const QnaOutputRow = memo(({ text }: QnaOutputProps) => {
     const { t } = useUiTranslation()
     const usesPlainTextPreview = text.length > MAX_MARKDOWN_QNA_LENGTH
     const displayedText = usesPlainTextPreview ? createPlainTextPreview(text) : text
 
     return (
-        <div className="rounded-sm border border-amber-300/30 dark:border-amber-700/30 overflow-visible bg-amber-100/20 dark:bg-amber-900/10 p-2 pt-3 relative">
-            {/* Header */}
-            <div className={cn(headClassNames, "justify-between px-1")}>
-                <div className="flex gap-2 items-center">
-                    <MessageSquareIcon className="size-2 text-amber-500 dark:text-amber-400" />
-                    <span className="text-amber-600 dark:text-amber-400 font-semibold">{t("chatRows.qna.title")}</span>
-                </div>
-                <CopyButton textToCopy={text || ""} />
-            </div>
-
-            {/* Content */}
-            <div className="w-full relative border-t-1 border-amber-300/20 dark:border-amber-700/20 rounded-b-sm">
+        <div className="relative rounded-sm border border-yellow-500/12.5 bg-yellow-400/5 p-2 pt-3 text-foreground">
+            <ResultHeader
+                content={text}
+                icon={<MessageCircleQuestionIcon className="size-4 shrink-0" />}
+                title={t("chatRows.qna.title")}
+            />
+            <div className="relative w-full rounded-b-sm border-t border-yellow-500/10">
                 <div className="plan-completion-content p-2 pt-3 w-full [&_hr]:opacity-20 [&_p:last-child]:mb-0 max-h-[80vh] overflow-y-auto">
                     <div className="wrap-anywhere [&_hr]:opacity-20">
                         {usesPlainTextPreview ? (

@@ -1,15 +1,17 @@
 import { ApiProfile, type ApiProfilesResponse, type UpdateApiProfilesRequest } from "@shared/proto/dline/profile"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
+import { flushPendingSettingsRequests } from "../../utils/settingsHandlers"
 import ApiProfileCard from "../ProviderProfileCard"
+import ApiProfileEditor from "../ProviderProfileEditor"
 import { flushPendingApiProfileWrites, useApiProfiles } from "../useApiProfiles"
 
-const rpc = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn() }))
+const rpc = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), settings: vi.fn() }))
 vi.mock("@/services/grpc-client", () => ({
     FileServiceClient: { getApiProfiles: rpc.get, updateApiProfiles: rpc.update },
-    StateServiceClient: {},
+    ModelsServiceClient: { getAvailableModels: async () => ({ providers: [] }) },
+    StateServiceClient: { updateSettings: rpc.settings },
 }))
-vi.mock("../useProviderModels", () => ({ useProviderModels: () => undefined }))
 
 function ProfileSettings() {
     const { profiles, setProfileUse, updateProfile, reloadProfiles, saveError } = useApiProfiles()
@@ -48,6 +50,100 @@ function deferred<T>() {
     })
     return { promise, resolve }
 }
+
+describe("Image generation in provider capabilities", () => {
+    const profile = ApiProfile.create({ id: "images", provider: "openai", modelId: "example" })
+    const view = (enabled: boolean) => (
+        <ApiProfileEditor imageProfiles={enabled ? [] : undefined} onUpdateProfile={vi.fn()} profile={profile} />
+    )
+    function openCapabilities() {
+        fireEvent.click(screen.getByRole("button", { name: "Capability Configuration" }))
+        return screen.getByRole("switch", { name: "Enable Image Generation" })
+    }
+
+    it("keeps the switch and source stable when the save and the settings echo arrive in either order", async () => {
+        const enable = deferred<void>()
+        const disable = deferred<void>()
+        rpc.settings.mockReset().mockReturnValueOnce(enable.promise).mockReturnValueOnce(disable.promise)
+        const { rerender } = render(view(false))
+        const control = openCapabilities()
+        expect(control).not.toBeChecked()
+        fireEvent.click(control)
+        expect(control).toBeChecked()
+        expect(control).toBeDisabled()
+        await act(async () => {
+            enable.resolve(undefined)
+            await flushPendingSettingsRequests()
+        })
+        rerender(view(false))
+        expect(control).toBeChecked()
+        expect(screen.queryByRole("combobox", { name: "Image source" })).toBeNull()
+        rerender(view(true))
+        expect(screen.getByRole("combobox", { name: "Image source" })).toBeVisible()
+        expect(control).toBeEnabled()
+        fireEvent.click(control)
+        expect(control).not.toBeChecked()
+        expect(screen.queryByRole("combobox", { name: "Image source" })).toBeNull()
+        rerender(view(false))
+        expect(control).toBeDisabled()
+        await act(async () => {
+            disable.resolve(undefined)
+            await flushPendingSettingsRequests()
+        })
+        expect(control).toBeEnabled()
+        expect(control).not.toBeChecked()
+        expect(rpc.settings.mock.calls.map(([patch]) => patch.imageGenerationEnabled)).toEqual([true, false])
+        rerender(view(true))
+        expect(control).toBeChecked()
+    })
+
+    it("ignores a delayed enable notification while saving a reversal", async () => {
+        const disable = deferred<void>()
+        rpc.settings.mockReset().mockResolvedValueOnce({}).mockReturnValueOnce(disable.promise)
+        const { rerender } = render(view(false))
+        const control = openCapabilities()
+        fireEvent.click(control)
+        await act(async () => flushPendingSettingsRequests())
+        expect(control).toBeEnabled()
+        fireEvent.click(control)
+        rerender(view(true))
+        expect(control).not.toBeChecked()
+        expect(screen.queryByRole("combobox", { name: "Image source" })).toBeNull()
+        await act(async () => {
+            disable.resolve(undefined)
+            await flushPendingSettingsRequests()
+        })
+        expect(control).not.toBeChecked()
+        rerender(view(false))
+        expect(control).not.toBeChecked()
+        expect(rpc.settings.mock.calls.map(([patch]) => patch.imageGenerationEnabled)).toEqual([true, false])
+    })
+
+    it("restores the confirmed source on failure and uses the retried setting after reload", async () => {
+        let saved = true
+        rpc.settings.mockReset().mockRejectedValueOnce(new Error("Save failed"))
+        rpc.settings.mockImplementationOnce(async ({ imageGenerationEnabled }) => {
+            saved = imageGenerationEnabled
+        })
+        const { rerender, unmount } = render(view(saved))
+        const control = openCapabilities()
+        fireEvent.click(control)
+        await screen.findByRole("alert")
+        expect(control).toBeChecked()
+        expect(control).toBeEnabled()
+        expect(screen.getByRole("combobox", { name: "Image source" })).toBeVisible()
+        fireEvent.click(control)
+        await act(async () => flushPendingSettingsRequests())
+        expect(screen.queryByRole("alert")).toBeNull()
+        expect(control).not.toBeChecked()
+        expect(screen.queryByRole("combobox", { name: "Image source" })).toBeNull()
+        expect(saved).toBe(false)
+        rerender(view(saved))
+        unmount()
+        render(view(saved))
+        expect(openCapabilities()).not.toBeChecked()
+    })
+})
 
 describe("Profile settings persistence", () => {
     it("keeps the latest checkbox intent through a late read, saving and reloading", async () => {

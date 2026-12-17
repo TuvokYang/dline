@@ -44,15 +44,15 @@ export const ActivityFoldRenderer: React.FC<ActivityFoldRendererProps> = ({ fold
             <div className="px-4 py-1">
                 <button
                     aria-expanded={expanded}
-                    className="flex w-full items-start gap-1.5 rounded-xs border-0 bg-transparent p-0 text-left text-xs text-description hover:text-foreground cursor-pointer"
+                    className="chat-message flex items-center gap-1.5 rounded-xs border-0 bg-transparent p-0 text-left text-xs text-description hover:text-foreground cursor-pointer"
                     data-testid="activity-fold-header"
                     onClick={() => onToggleFold(foldId)}
                     title={detail}
                     type="button">
                     {expanded ? (
-                        <ChevronDownIcon className="mt-0.5 size-3 shrink-0" />
+                        <ChevronDownIcon className="size-[13px] shrink-0" />
                     ) : (
-                        <ChevronRightIcon className="mt-0.5 size-3 shrink-0" />
+                        <ChevronRightIcon className="size-[13px] shrink-0" />
                     )}
                     {/* One wrapping line: the figures ride beside the summary when they fit and
                         fall onto a second line aligned with it when the summary is too wide.

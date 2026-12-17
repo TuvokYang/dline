@@ -1,6 +1,5 @@
 import { readTaskConversation } from "@core/task/conversation/TaskConversationReader"
 import { encodeNewTaskAsk } from "@shared/new-task-ask"
-import fs from "fs/promises"
 import * as path from "path"
 import { UiMessage } from "@/shared/ExtensionMessage"
 import { ClineStorageMessage } from "@/shared/messages/content"
@@ -8,7 +7,7 @@ import { Logger } from "@/shared/services/Logger"
 import { writeJsonAtomic } from "@/shared/storage/atomic-file"
 import { ensureTaskDirectoryExists, getSavedClineMessages } from "../../../core/storage/disk"
 import { UIMessage } from "../../../core/storage/UIMessage"
-import { extractFocusChainListFromText } from "../../task/focus-chain/file-utils"
+import { readChecklistDocument } from "../../task/focus-chain/file-utils"
 import { Controller } from ".."
 
 /**
@@ -270,15 +269,13 @@ export async function recoverUiMessages(controller: Controller | undefined, task
     if (controller?.task?.taskId === id) {
         try {
             // Reload focus chain checklist from disk so TODOs reflect recovered state
-            const fcPath = path.join(taskDir, `focus_chain_taskid_${id}.md`)
-            try {
-                const fcContent = await fs.readFile(fcPath, "utf-8")
-                if (fcContent.trim()) {
-                    const checklist = extractFocusChainListFromText(fcContent) || fcContent
-                    controller.task.owners.toolState.currentFocusChainChecklist = checklist
-                }
-            } catch {
-                // Focus chain file may not exist — that's OK
+            const current = await readChecklistDocument(id).catch((error) => {
+                Logger.warn("[recoverUiMessages] Failed to read checklist", error)
+                return undefined
+            })
+            if (current?.checklist) {
+                controller.task.owners.toolState.currentFocusChainChecklist = current.checklist
+                controller.task.owners.toolState.focusChainTiming = current.timing
             }
             await controller.postStateToWebview()
         } catch (error) {

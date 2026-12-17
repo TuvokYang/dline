@@ -1,3 +1,4 @@
+import { ReplyIcon } from "lucide-react"
 import { memo } from "react"
 import { CopyButton } from "@/components/common/CopyButton"
 import MarkdownBlock from "@/components/common/MarkdownBlock"
@@ -9,10 +10,10 @@ export type AgentUpdateKind = "reply" | "phase_report"
 
 const UPDATE_PRESENTATION: Record<
     AgentUpdateKind,
-    { icon: string; labelKey: "chatRows.agentUpdate.reply" | "chatRows.agentUpdate.phaseReport"; testId: string }
+    { labelKey: "chatRows.agentUpdate.reply" | "chatRows.agentUpdate.phaseReport"; testId: string }
 > = {
-    reply: { icon: "comment", labelKey: "chatRows.agentUpdate.reply", testId: "working-respond-row" },
-    phase_report: { icon: "milestone", labelKey: "chatRows.agentUpdate.phaseReport", testId: "phase-report-row" },
+    reply: { labelKey: "chatRows.agentUpdate.reply", testId: "working-respond-row" },
+    phase_report: { labelKey: "chatRows.agentUpdate.phaseReport", testId: "phase-report-row" },
 }
 
 /**
@@ -31,8 +32,7 @@ interface AgentUpdateRowProps {
 /**
  * A reply or a phase report: a thin outline over a faint fill, one quiet header line.
  *
- * Codicons are font glyphs drawn at their native 14px and the label uses the
- * description color, so the header stays crisp. A phase report sets its header
+ * A phase report sets its header
  * apart with a divider, which is what tells it apart from a reply at a glance.
  */
 const AgentUpdateRow = memo(({ kind, text }: AgentUpdateRowProps) => {
@@ -46,7 +46,11 @@ const AgentUpdateRow = memo(({ kind, text }: AgentUpdateRowProps) => {
                 <CopyButton textToCopy={text} />
             </div>
             <div className="flex h-4 items-center gap-1.5 text-[12px] leading-4 text-description">
-                <span aria-hidden="true" className={`codicon codicon-${presentation.icon} text-[14px]! leading-none!`} />
+                {kind === "reply" ? (
+                    <ReplyIcon aria-hidden="true" size={14} />
+                ) : (
+                    <span aria-hidden="true" className="codicon codicon-milestone text-[14px]! leading-none!" />
+                )}
                 <span className="font-medium">{t(presentation.labelKey)}</span>
             </div>
             <div

@@ -1,6 +1,6 @@
 // The editor runs this fixed script, not the sources it converts to a browser document.
 export const previewFrameScript = `
-const previewPolicy = "default-src 'none'; script-src data:; style-src 'unsafe-inline' data:; img-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'";
+const previewPolicy = "default-src 'none'; script-src data:; style-src 'unsafe-inline' data:; img-src data:; media-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'";
 const virtualRoot = 'https://preview.invalid/';
 function dataResource(type, content) {
     return 'data:' + type + ';charset=utf-8,' + encodeURIComponent(content.toWellFormed());

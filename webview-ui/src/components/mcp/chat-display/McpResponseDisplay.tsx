@@ -28,7 +28,6 @@ const ResponseHeader = styled.div`
 	color: var(--vscode-descriptionForeground);
 	cursor: pointer;
 	user-select: none;
-	border-bottom: 1px dashed var(--vscode-editorGroup-border);
 	margin-bottom: 8px;
 	font-family: var(--vscode-font-family);
 	font-size: var(--vscode-font-size);
@@ -57,7 +56,6 @@ const ResponseContainer = styled.div<{ $embedded?: boolean }>`
 	background-color: ${CODE_BLOCK_BG_COLOR};
 	color: var(--vscode-editor-foreground, #d4d4d4);
 	border-radius: 3px;
-	border: 1px solid var(--vscode-editorGroup-border);
 	overflow: hidden;
 	z-index: 0;
 
@@ -79,7 +77,6 @@ const ResponseContainer = styled.div<{ $embedded?: boolean }>`
 			max-height: none;
 			background-color: transparent;
 			border: none;
-			border-top: 1px solid var(--vscode-editorGroup-border);
 			border-radius: 0;
 		`}
 `
@@ -97,7 +94,7 @@ interface McpResponseDisplayProps {
     responseText: string
     /**
      * Render as the lower section of an MCP request card. The card supplies the
-     * border, background and 60vh bound; the response keeps its own collapse
+     * background and 60vh bound; the response keeps its own collapse
      * toggle and scrolling content area.
      */
     embedded?: boolean
@@ -256,7 +253,6 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
                 <ResponseHeader
                     onClick={toggleExpand}
                     style={{
-                        borderBottom: isExpanded ? "1px dashed var(--vscode-editorGroup-border)" : "none",
                         marginBottom: isExpanded ? "8px" : "0px",
                         paddingLeft: headerInset,
                     }}>

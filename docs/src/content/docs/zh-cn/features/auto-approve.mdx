@@ -21,6 +21,10 @@ import { Aside } from "@astrojs/starlight/components"
 | └ **Read all files** | 读取工作区之外的文件 | 关 |
 | **Edit project files** | 创建和编辑工作区内的文件 | 关 |
 | └ **Edit all files** | 创建和编辑工作区之外的文件 | 关 |
+| **Create, copy, move or rename project files** | 在项目内用文件系统工具创建、复制、移动或更名 | 关 |
+| └ **Create, copy, move or rename all files** | 允许上述操作涉及项目外的路径 | 关 |
+| **Delete project files** | 文件系统工具删除项目内条目；覆盖已有目标还需要相应的文件操作权限 | 关 |
+| └ **Delete all files** | 允许删除项目外的条目 | 关 |
 | **Execute safe commands** | 模型标记为安全的命令 | 开 |
 | └ **Execute all commands** | 所有命令 | 关 |
 | **Use the browser** | 浏览器自动化 | 关 |
@@ -58,14 +62,13 @@ import { Aside } from "@astrojs/starlight/components"
 
 ## 通知
 
-菜单底部的 **Enable notifications** 默认关闭，说明为 “Notifications may show abbreviated tool details for safety and privacy.”。开启后，Dline 会在以下情况发送系统通知：
+**Enable notifications** 默认关闭。菜单顶部说明和文档链接固定，向下滚动选项可看到“通知位置：系统桌面”。开启后，Dline 会在以下情况尝试发送桌面通知：
 
-- 需要你批准某个操作时；
 - 任务完成时；
 - Dline 向你提问时；
 - 自动批准的命令运行超过 30 秒时。
 
-通知能否显示取决于操作系统设置。
+通知能否显示取决于操作系统设置。请在聊天中查看待审批操作，不要依赖桌面通知。
 
 ## YOLO 模式
 

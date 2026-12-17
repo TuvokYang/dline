@@ -39,6 +39,8 @@ export const zhCN = {
     "shell.image.sourceLabel": "来源：",
     "shell.image.altLabel": "替代文本：",
     "shell.image.load": "加载图片",
+    "shell.media.failed": "无法显示媒体。",
+    "shell.media.video": "视频",
 
     "shell.mermaid.generating": "正在生成 Mermaid 图表…",
     "shell.mermaid.copy": "复制代码",

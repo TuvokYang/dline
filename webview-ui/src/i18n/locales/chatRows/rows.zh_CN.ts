@@ -5,9 +5,10 @@ export const rowsZhCN = {
     "chatRows.header.dlineTrouble": "Dline 遇到了问题…",
     "chatRows.header.taskCompleted": "任务已完成",
     "chatRows.header.question": "Dline 有一个问题：",
-    "chatRows.header.mcpUseTool": ({ server }) => `Dline 想要在 ${server} MCP 服务器上使用工具：`,
-    "chatRows.header.mcpAccessResource": ({ server }) => `Dline 想要访问 ${server} MCP 服务器上的资源：`,
-    "chatRows.header.mcpUsingServer": ({ server }) => `Dline 正在使用 ${server} MCP 服务器：`,
+    "chatRows.mcp.heading.pending": ({ server }) => `请求使用 ${server} MCP 服务器：`,
+    "chatRows.mcp.heading.running": ({ server }) => `正在使用 ${server} MCP 服务器：`,
+    "chatRows.mcp.heading.completed": ({ server }) => `使用了 ${server} MCP 服务器：`,
+    "chatRows.mcp.heading.failed": ({ server }) => `调用 ${server} MCP 服务器：`,
     "chatRows.header.conditionalRules": "已应用的条件规则：",
     "chatRows.header.mcpNotification": "MCP 通知：",
     "chatRows.header.outsideWorkspace": "此文件在你的工作区之外",
@@ -65,7 +66,11 @@ export const rowsZhCN = {
     "chatRows.resultStats.tokens": "Token 消耗",
     "chatRows.resultStats.tokenBreakdown": ({ input, output }) => `输入 ${input} / 输出 ${output}`,
     "chatRows.resultStats.rate": "平均输出 TPS",
-    "chatRows.resultStats.rateBasis": "整个区间每秒输出的 Token 数，含等待时间",
+    "chatRows.resultStats.rateBasis": "主任务模型每秒生成的输出 Token 数，不计工具执行和等待回复的时间",
+    "chatRows.resultStats.work": "工作",
+    "chatRows.resultStats.workBasis": "从每个回合的首次模型请求计至回合结束，包含工具执行，不计回合之间的等待时间",
+    "chatRows.resultStats.rounds": "轮次",
+    "chatRows.resultStats.hit": "缓存命中率",
     "chatRows.resultStats.tools": "工具调用",
     "chatRows.resultStats.compactions": "上下文压缩",
     "chatRows.completion.viewChanges": "查看更改",
@@ -153,6 +158,9 @@ export const rowsZhCN = {
     },
     "chatRows.filesystem.truncated": "清空文件",
     "chatRows.filesystem.pending": "等待审批",
+    "chatRows.filesystem.running": "工作中",
+    "chatRows.filesystem.skipped": "已跳过",
+    "chatRows.filesystem.interrupted": "已中断",
     "chatRows.filesystem.completed": "已完成",
     "chatRows.filesystem.failed": "失败",
     "chatRows.filesystem.partial": "部分完成",
@@ -165,14 +173,14 @@ export const rowsZhCN = {
     "chatRows.filesystem.workspace": "工作区内",
     "chatRows.filesystem.flags": ({ recursive, overwrite }) =>
         `递归：${recursive ? "是" : "否"} · 覆盖：${overwrite ? "是" : "否"}`,
-    "chatRows.filesystem.deleteFile": "将直接删除此文件，不移入回收站。",
-    "chatRows.filesystem.deleteEmpty": "仅在目录为空时删除，不移入回收站。",
-    "chatRows.filesystem.deleteTree": "将删除此目录及其全部内容，不移入回收站。",
-    "chatRows.filesystem.deleteLink": "只删除链接本身，不删除它指向的目标。",
+    "chatRows.filesystem.deleteFile": "将此文件移入回收站。",
+    "chatRows.filesystem.deleteEmpty": "仅将空目录移入回收站。",
+    "chatRows.filesystem.deleteTree": "将此目录及其全部内容一起移入回收站。",
+    "chatRows.filesystem.deleteLink": "只将链接本身移入回收站，不影响它指向的目标。",
     "chatRows.filesystem.deleteUnspecified": ({ recursive }) =>
         recursive
-            ? "未指定目标类型。将直接删除，不移入回收站。若为目录，一并删除全部内容；若为链接，只删除链接本身。"
-            : "未指定目标类型。将直接删除，不移入回收站。非空目录不会删除，链接只删除链接本身。",
+            ? "未指定目标类型。将目标移入回收站。若为目录，一并移入全部内容；若为链接，只移入链接本身。"
+            : "未指定目标类型。将目标移入回收站。保留非空目录，链接只移入链接本身。",
     "chatRows.filesystem.moveSource": "移动后，原路径将不再存在。",
     "chatRows.filesystem.renameSource": "重命名后，原名称将不再可用。",
     "chatRows.filesystem.truncate": "如果目标文件已存在，将清空其内容。",
@@ -183,8 +191,8 @@ export const rowsZhCN = {
     "chatRows.filesystem.externalWarning": "检查点无法恢复工作区外的变更。",
     "chatRows.filesystem.deleted": ({ kind }) =>
         ({
-            file: "已删除文件，未移入回收站。",
-            directory: "已删除目录，未移入回收站。",
+            file: "已删除文件。",
+            directory: "已删除目录。",
             link: "已删除链接，未删除它指向的目标。",
         })[kind],
     "chatRows.filesystem.destinationRemoved": ({ kind }) =>
@@ -195,7 +203,7 @@ export const rowsZhCN = {
         })[kind],
     "chatRows.filesystem.cleared": "已清空原文件的内容。",
     "chatRows.filesystem.noChanges": "未作任何更改。",
-    "chatRows.filesystem.error": ({ code }) => `错误：${code}`,
+    "chatRows.filesystem.error": ({ code }) => (code === "delete_failed" ? "删除失败，无法确认已移入回收站。" : `错误：${code}`),
     "chatRows.filesystem.counts": ({ created, removed, modified, failed, pending }) =>
         [
             created && `创建 ${created}`,
@@ -243,7 +251,7 @@ export const rowsZhCN = {
     "chatRows.newTask.contextIndex": ({ index }) => `上下文 ${index}`,
     "chatRows.user.queued": "已排队输入",
     "chatRows.user.steering": "· 引导",
-    "chatRows.user.restoreAll": "全部恢复",
+    "chatRows.user.restoreAll": "恢复全部",
     "chatRows.user.restoreChat": "恢复对话",
     "chatRows.user.restoreAllTitle": "将对话和工作区文件都恢复到此检查点，并发送你编辑后的消息",
     "chatRows.user.restoreChatTitle": "仅将对话恢复到此检查点，并发送你编辑后的消息",

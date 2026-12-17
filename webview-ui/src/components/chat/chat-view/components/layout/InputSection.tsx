@@ -104,18 +104,8 @@ export const InputSection: React.FC<InputSectionProps> = ({
     submitKind,
     outputTokensPerSecond,
 }) => {
-    const {
-        activeQuote,
-        setActiveQuote,
-        isTextAreaFocused,
-        composer,
-        sendingDisabled,
-        composerRef,
-        handleFocusChange,
-        restoreDraft,
-    } = chatState
+    const { activeQuote, setActiveQuote, composer, sendingDisabled, composerRef, handleFocusChange, restoreDraft } = chatState
 
-    const { isAtBottom, scrollToBottomAuto } = scrollBehavior
     const submissionKey = `${submissionScope ?? "unscoped"}:${
         submissionIdentity ?? `draft-${currentDraft.ownerRevision ?? "unowned"}`
     }`
@@ -347,15 +337,7 @@ export const InputSection: React.FC<InputSectionProps> = ({
                 />
             )}
 
-            {activeQuote && (
-                <div style={{ marginBottom: "-12px", marginTop: "10px" }}>
-                    <QuotedMessagePreview
-                        isFocused={isTextAreaFocused}
-                        onDismiss={() => setActiveQuote(null)}
-                        text={activeQuote}
-                    />
-                </div>
-            )}
+            {activeQuote && <QuotedMessagePreview onDismiss={() => setActiveQuote(null)} text={activeQuote} />}
 
             <ChatTextArea
                 attachmentsDisabled={shouldDisableFilesAndImages}
@@ -363,11 +345,6 @@ export const InputSection: React.FC<InputSectionProps> = ({
                 imagesAllowed={imagesAllowed}
                 onCancelTask={onCancelTask}
                 onFocusChange={handleFocusChange}
-                onHeightChange={() => {
-                    if (isAtBottom) {
-                        scrollToBottomAuto()
-                    }
-                }}
                 onSend={handleSend}
                 onSendBlocked={onEnqueueInput ? enqueueBlockedDraft : undefined}
                 outputTokensPerSecond={outputTokensPerSecond}

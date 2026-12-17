@@ -1,8 +1,7 @@
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
+import { ChevronDownIcon, ShieldCheckIcon } from "lucide-react"
 import { forwardRef, useRef, useState } from "react"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
-import { getAsVar, VSC_TITLEBAR_INACTIVE_FOREGROUND } from "@/utils/vscStyles"
 import { ChatUiText } from "../chat-view/components/ChatUiText"
 import AutoApproveModal from "./AutoApproveModal"
 import type { updateAutoApproveSettings } from "./AutoApproveSettingsAPI"
@@ -19,7 +18,7 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
     const { autoApprovalSettings, yoloModeToggled, navigateToSettings } = useExtensionState()
 
     const [isModalVisible, setIsModalVisible] = useState(false)
-    const buttonRef = useRef<HTMLDivElement>(null)
+    const buttonRef = useRef<HTMLButtonElement>(null)
 
     const handleNavigateToFeatures = (e: React.MouseEvent) => {
         e.preventDefault()
@@ -28,9 +27,7 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
     }
 
     const getEnabledActionsText = () => {
-        const baseClasses = isModalVisible
-            ? "text-foreground truncate"
-            : "text-muted-foreground group-hover:text-foreground truncate"
+        const baseClasses = "truncate text-description group-hover:text-foreground"
         const enabledActionsNames = Object.keys(autoApprovalSettings.actions).filter(
             (key) => autoApprovalSettings.actions[key as keyof typeof autoApprovalSettings.actions],
         )
@@ -68,119 +65,43 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
         )
     }
 
-    const borderColor = `color-mix(in srgb, ${getAsVar(VSC_TITLEBAR_INACTIVE_FOREGROUND)} 20%, transparent)`
-    const borderGradient = `linear-gradient(to bottom, ${borderColor} 0%, transparent 50%)`
-    const bgGradient = `linear-gradient(to bottom, color-mix(in srgb, var(--vscode-sideBar-background) 96%, white) 0%, transparent 80%)`
-
-    // If YOLO mode is enabled, show disabled message
     if (yoloModeToggled) {
         return (
-            <div
-                className="mx-3.5 select-none break-words relative"
-                ref={ref}
-                style={{
-                    borderTop: `0.5px solid ${borderColor}`,
-                    borderRadius: "4px 4px 0 0",
-                    background: bgGradient,
-                    opacity: 0.5,
-                    ...style,
-                }}>
-                {/* Left border gradient */}
-                <div
-                    className="absolute left-0 pointer-events-none"
-                    style={{
-                        width: 0.5,
-                        top: 3,
-                        height: "100%",
-                        background: borderGradient,
-                    }}
-                />
-                {/* Right border gradient */}
-                <div
-                    className="absolute right-0 top-0 pointer-events-none"
-                    style={{
-                        width: 0.5,
-                        top: 3,
-                        height: "100%",
-                        background: borderGradient,
-                    }}
-                />
-
-                <div className="pt-4 pb-3.5 px-3.5">
-                    <div className="text-sm mb-1">{t("chatInput.auto.yolo")}</div>
-                    <div className="text-muted-foreground text-xs">
-                        <ChatUiText
-                            slots={{
-                                settings: (
-                                    <span
-                                        className="underline cursor-pointer hover:text-foreground"
-                                        onClick={handleNavigateToFeatures}>
-                                        {t("chatInput.auto.disableSettings")}
-                                    </span>
-                                ),
-                            }}
-                            text={t("chatInput.auto.yoloEnabled", { settings: "{settings}" })}
-                        />
-                    </div>
+            <div className="select-none break-words px-4 py-2.5" ref={ref} style={style}>
+                <div className="text-sm mb-1">{t("chatInput.auto.yolo")}</div>
+                <div className="text-description text-xs">
+                    <ChatUiText
+                        slots={{
+                            settings: (
+                                <button
+                                    className="border-0 bg-transparent p-0 text-inherit underline cursor-pointer hover:text-foreground"
+                                    onClick={handleNavigateToFeatures}
+                                    type="button">
+                                    {t("chatInput.auto.disableSettings")}
+                                </button>
+                            ),
+                        }}
+                        text={t("chatInput.auto.yoloEnabled", { settings: "{settings}" })}
+                    />
                 </div>
             </div>
         )
     }
 
     return (
-        <div
-            className="mx-3.5 select-none break-words relative"
-            ref={ref}
-            style={{
-                border: `0.5px solid ${borderColor}`,
-                borderRadius: "4px",
-                background: bgGradient,
-                ...style,
-            }}>
-            {/* Left border gradient */}
-            <div
-                className="absolute left-0 pointer-events-none"
-                style={{
-                    width: 0.5,
-                    top: 3,
-                    height: "100%",
-                    background: borderGradient,
-                }}
-            />
-            {/* Right border gradient */}
-            <div
-                className="absolute right-0 top-0 pointer-events-none"
-                style={{
-                    width: 0.5,
-                    top: 3,
-                    height: "100%",
-                    background: borderGradient,
-                }}
-            />
-
-            <div
+        <div className="relative select-none" ref={ref} style={style}>
+            <button
                 aria-expanded={isModalVisible}
                 aria-label={t(isModalVisible ? "chatInput.auto.close" : "chatInput.auto.open")}
-                className="group cursor-pointer pt-3 pb-3.5 pr-2 px-3.5 flex items-center justify-between gap-0"
-                onClick={() => {
-                    setIsModalVisible((prev) => !prev)
-                }}
-                onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        setIsModalVisible((prev) => !prev)
-                    }
-                }}
+                className="group flex w-full min-h-11 cursor-pointer items-center gap-1.5 rounded-chat border-0 bg-transparent px-4 py-2 text-left text-sm text-description hover:text-foreground aria-expanded:text-foreground focus-visible:outline-1 focus-visible:outline-border"
+                onClick={() => setIsModalVisible((visible) => !visible)}
                 ref={buttonRef}
-                role="button"
-                tabIndex={0}>
-                <div className="flex flex-nowrap items-center gap-1 min-w-0 flex-1">
-                    <span className="whitespace-nowrap">{t("chatInput.auto.title")}</span>
-                    {getEnabledActionsText()}
-                </div>
-                {isModalVisible ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
-            </div>
+                type="button">
+                <ShieldCheckIcon aria-hidden="true" className="mr-0.5 size-4 shrink-0" />
+                <span className="whitespace-nowrap text-foreground">{t("chatInput.auto.title")}</span>
+                {getEnabledActionsText()}
+                <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0 group-aria-expanded:rotate-180" />
+            </button>
 
             <AutoApproveModal
                 buttonRef={buttonRef}

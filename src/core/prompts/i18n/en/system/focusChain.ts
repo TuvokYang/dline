@@ -3,7 +3,10 @@ const prompts: Record<string, string> = {
 
 ACT MODE is active. In the next tool call that supports \`task_progress\`, create the initial TODO list with a \`# Title\`, optional \`## Section\` headings, and at least one non-empty \`- [ ]\` item.
 
+Name one verifiable result per item. Separate independent outcomes, not the files or commands needed to achieve each one.
+
 After creation:
+- Update as soon as work advances or the task changes; do not wait for a reminder.
 - Follow the stored item text and order exactly.
 - Report only newly completed exact \`- [x]\` items. You may also report one exact \`- [ ]\` item, either by itself to identify the current work or after completed items to identify the next work.
 - Use \`change_todo_list\` with user approval to change the list structure.
@@ -12,34 +15,24 @@ After creation:
     listInstructionsRecommended: `
 Create the initial TODO list through \`task_progress\`. Pass the complete list once, with a \`# Title\`, optional \`## Section\` headings, and at least one non-empty \`- [ ]\` item. Afterward, report only exact existing items whose completion state or current-work selection changed.
 
-**Example initial creation:**
+Use one item per independently verifiable outcome, not one broad phase or one item per file. Example:
 \`\`\`
-# Implement feature X
-## Analyze
-- [ ] Review existing code
-- [ ] Identify affected modules
-## Implement
-- [ ] Write core logic
-- [ ] Add error handling
-## Verify
-- [ ] Run tests
-- [ ] Check edge cases
+# Save workspace settings
+- [ ] Keep unsaved edits visible during refresh
+- [ ] Restore saved values after reopening the workspace
+- [ ] Verify a failed save preserves the draft for retry
 \`\`\`
 
-**After initial creation, report only exact existing items whose completion or current-work state changed:**
+After confirming the first result and starting the next:
 \`\`\`
-- [x] Review existing code
-- [x] Identify affected modules
-- [ ] Write core logic
+- [x] Keep unsaved edits visible during refresh
+- [ ] Restore saved values after reopening the workspace
 \`\`\`
 
-A single exact unchecked item may be sent by itself to identify the current work:
-\`\`\`
-- [ ] Add error handling
-\`\`\``,
+If the task changes, update immediately. Use \`change_todo_list\` for structural changes to an unfinished list.`,
 
     progressUpdateWhenSupported:
-        "# TODO LIST UPDATE: If your next tool supports task_progress and either completion state or the current work changed, include the exact update. Otherwise omit task_progress. Tools without task_progress remain valid and are not blocked.",
+        "# TODO LIST UPDATE: When the current work or completion state changes, you MUST send the exact update on the next tool that supports task_progress. Do not wait for a reminder. Tools without this parameter remain valid.",
 
     reminder: `
 Use \`task_progress\` only when completion state or the current work changes:
@@ -47,7 +40,7 @@ Use \`task_progress\` only when completion state or the current work changes:
 - You may report exactly one existing \`- [ ]\` item by itself to identify the current work.
 - When reporting completed items, you may append exactly one existing \`- [ ]\` item to identify the next current work.
 - Omit \`task_progress\` when neither completion state nor current work changed.
-- Complete items in strict order. Use \`change_todo_list\` with user approval to change list structure.`,
+- Complete items in strict order. When the task changes, you MUST reconcile the list immediately. If scope or order requires a structural change, request approval with \`change_todo_list\` before the changed work. Preserve valid completions and pending outcomes.`,
 
     planModeReminder: `# TODO LIST (RECOMMENDED IN PLAN MODE)
 
@@ -134,9 +127,9 @@ If the plan genuinely needs to change, use change_todo_list to request user appr
 
     focusChainChangeToolDescription: `Request user approval to replace the current TODO list. Only approved items are applied.`,
 
-    focusChainChangeNewPlanInstruction: `The complete proposed TODO list, organized with # Title and optional ## Section headings, including at least one non-empty checklist item. Example: "# Build Feature\n## Setup\n- [ ] Create files\n## Implement\n- [ ] Write code"`,
+    focusChainChangeNewPlanInstruction: `The complete proposed TODO list with # Title and optional ## Section headings. Use one item per verifiable outcome. Example: "# Workspace settings\n- [x] Preserve edits during refresh\n- [ ] Warn before overwriting a newer value"`,
 
-    focusChainChangeNewPlanNativeInstruction: `The complete proposed TODO list with a # Title, optional ## Section headings, and at least one non-empty checklist item.`,
+    focusChainChangeNewPlanNativeInstruction: `The complete proposed TODO list with a # Title, optional ## Section headings, and at least one non-empty item. Preserve valid completions and pending work. Split independent outcomes, not individual file edits.`,
 
     focusChainChangeReasonInstruction: `The reason for changing the current plan. This helps the user understand why the change is needed.`,
 

@@ -1,4 +1,5 @@
 import { parseAssistantMessage } from "@core/assistant-message"
+import { type ChecklistUpdateState, evaluateChecklistUpdate } from "@core/task/focus-chain/ChecklistUpdate"
 import { parseFilesystemCall } from "@core/task/tools/filesystem/FilesystemCall"
 import type { FilesystemOperationResult } from "@core/task/tools/filesystem/types"
 import { DlineDefaultTool } from "@shared/tools"
@@ -105,6 +106,9 @@ describe("Standard/Lite transport and capability behavior matrix", () => {
         expect(result.profile).toBe(profile)
         expect(result.warnings).toEqual([])
         expect(exposes(result, transport, "read_file")).toBe(true)
+        expect(exposes(result, transport, "preview")).toBe(profile === PromptProfile.Standard)
+        expect(exposes(result, transport, "read_ui_preview")).toBe(profile === PromptProfile.Standard)
+        expect(exposes(result, transport, "render_ui")).toBe(false)
         expect(exposes(result, transport, "execute_command")).toBe(true)
         expect(exposes(result, transport, "filesystem_operation")).toBe(profile === PromptProfile.Standard)
         expect(exposes(result, transport, "browser_action")).toBe(profile === PromptProfile.Standard)
@@ -114,6 +118,33 @@ describe("Standard/Lite transport and capability behavior matrix", () => {
         expect(exposes(result, transport, "make_plan")).toBe(true)
         expect(exposes(result, transport, "qna_respond")).toBe(true)
         expect(exposes(result, transport, "generate_report")).toBe(true)
+    })
+
+    it.each([PromptProfile.Standard, PromptProfile.Lite])("requires both follow-up fields on %s", async (profile) => {
+        const native = await generate(profile, "native")
+        const xml = await generate(profile, "xml")
+        const ask = native.tools?.find((tool) => "function" in tool && tool.function.name === DlineDefaultTool.ASK)
+        if (!ask || !("function" in ask)) throw new Error("Missing follow-up function")
+        const required = ["question", "options"]
+        expect(ask.function.parameters?.required).toEqual(required)
+        const section = xml.systemPrompt.split("## ask_followup_question\n")[1]?.split("\nUsage:")[0]
+        expect(Array.from(section.matchAll(/^- (\w+): \(required\)/gm), (match) => match[1])).toEqual(required)
+    })
+
+    it("applies the progress examples in sequence and keeps replacement behind approval", async () => {
+        const { systemPrompt } = await generate(PromptProfile.Standard, "native")
+        const examples = Array.from(systemPrompt.matchAll(/```markdown\n((?:[#-][^\n]*\n)+)```/g), (match) => match[1].trim())
+        expect(examples).toHaveLength(5)
+        let state: ChecklistUpdateState = { checklist: null, currentItem: null, warnedSkip: false }
+        for (const report of examples.slice(0, 4)) {
+            const decision = evaluateChecklistUpdate(state, report)
+            if (decision.kind !== "accepted") throw new Error(decision.message)
+            expect(decision.warnSkip).toBeUndefined()
+            state = { ...state, checklist: decision.checklist, currentItem: decision.currentItem }
+        }
+        expect(state.checklist?.match(/^- \[x\]/gm)).toHaveLength(2)
+        expect(state.currentItem).not.toBeNull()
+        expect(evaluateChecklistUpdate(state, examples[4]).kind).toBe("rejected")
     })
 
     it("exposes the same filesystem call contract to native tools and the XML parser", async () => {

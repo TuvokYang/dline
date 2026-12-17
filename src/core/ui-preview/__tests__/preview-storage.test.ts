@@ -65,6 +65,27 @@ describe("task UI preview revisions and working copies", () => {
         await expect(reopened.readFile(ref(fork), FILE)).resolves.toEqual(INITIAL.files[1])
     })
 
+    it.each([
+        ["image.png", "data:image/png;base64,iVBORw0KGgo="],
+        ["chart.svg", '<svg xmlns="http://www.w3.org/2000/svg"><title>Chart</title></svg>'],
+        ["clip.webm", "data:video/webm;base64,GkXfow=="],
+        ["clip.mp4", "data:video/mp4;base64,AAAAIGZ0eXA="],
+    ])("keeps the saved %s source when a later edit contains a non-media URL", async (path, content) => {
+        const files = [{ path, content }]
+        const saved = await service.commit({ ...INITIAL, files }, "media")
+        const replace = (value: string) => ({
+            kind: "update",
+            previewId: saved.previewId,
+            baseId: saved.versionId,
+            edits: [{ kind: "replace", path, content: value }],
+        })
+        for (const invalid of ["file:///file", "https://example.org/file", "data:text/html;base64,YQ=="]) {
+            await expect(service.commit(replace(invalid), "bad-source")).rejects.toMatchObject({ code: "invalid_input" })
+        }
+        const reopened = new PreviewService(layout, "task-1")
+        await expect(reopened.editorSnapshot(ref(saved))).resolves.toMatchObject({ files, versions: [saved.versionId] })
+    })
+
     it("admits one writer with the same base and replays the winner after reopening", async () => {
         const original = await service.commit(INITIAL, "call-1")
         const [winner, loser] = await Promise.allSettled([

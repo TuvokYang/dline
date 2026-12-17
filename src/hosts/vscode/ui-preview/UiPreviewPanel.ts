@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { type PreviewDraft, PreviewError } from "@core/ui-preview/PreviewData"
 import type { PreviewService } from "@core/ui-preview/PreviewService"
 import { Logger } from "@shared/services/Logger"
+import { mediaSource, standaloneFormat } from "@shared/ui-preview"
 import * as vscode from "vscode"
 import type { OpenPreviewPanel } from "@/hosts/host-provider"
 import { uiPreviewDocument } from "./UiPreviewDocument"
@@ -160,14 +161,14 @@ class PreviewPanel {
         this.snapshot = snapshot
         const writable = this.input.previews.isWritable()
         const draft = writable ? snapshot.draft : undefined
-        const { controls, hints, unavailable, idle, entryMissing, resourceMissing, readOnly, otherDraft } = previewLabels(
-            this.input.language,
-        )
+        const { continued: _continued, requestFailed: _requestFailed, ...labels } = previewLabels(this.input.language)
+        const format = standaloneFormat(snapshot.revision)
         await this.send({
             kind: "document",
             epoch: ++this.epoch,
             title: snapshot.revision.title,
             framework: snapshot.revision.framework,
+            media: format && { format, src: mediaSource(format, snapshot.files[0].content) },
             run: display.runWhenReady?.() === true,
             versionId,
             versions: snapshot.versions,
@@ -175,7 +176,7 @@ class PreviewPanel {
             draftBaseId: draft?.baseId,
             draftFiles: draft?.baseId === versionId ? draft.files : undefined,
             writable,
-            labels: { controls, hints, unavailable, idle, entryMissing, resourceMissing, readOnly, otherDraft },
+            labels,
         })
     }
 

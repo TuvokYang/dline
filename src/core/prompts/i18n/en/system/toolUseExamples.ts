@@ -2,16 +2,15 @@
 
 const prompts: Record<string, string> = {
     focusChainBash: `<task_progress>
-- [x] Set up project structure
-- [x] Install dependencies
+- [ ] Verify a failed save preserves the draft for retry
 </task_progress>\n`,
 
     focusChainNewFile: `<task_progress>
-- [x] Create components
+- [ ] Provide default colors for workspaces without a theme
 </task_progress>\n`,
 
     focusChainEdit: `<task_progress>
-- [x] Add error handling
+- [ ] Keep unsaved edits visible during refresh
 </task_progress>\n`,
 
     main: `# Tool Use Examples

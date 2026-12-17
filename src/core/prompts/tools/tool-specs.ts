@@ -406,7 +406,7 @@ export const STANDARD_TOOL_SPECS: readonly Omit<ProfileToolSpec, "profile">[] = 
         taskProgress,
     ]),
     spec(
-        DlineDefaultTool.RENDER_UI,
+        DlineDefaultTool.PREVIEW,
         getPrompt("uiPreview", "renderDescription"),
         [
             param("change", true, getPrompt("uiPreview", "changeInstruction")),

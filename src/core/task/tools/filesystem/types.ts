@@ -45,6 +45,7 @@ export interface FilesystemOperationPlan {
 
 export type FilesystemErrorCode =
     | "source_missing"
+    | "delete_failed"
     | "target_exists"
     | "parent_missing"
     | "not_empty"

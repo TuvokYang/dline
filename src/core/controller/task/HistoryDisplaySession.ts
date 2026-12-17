@@ -14,7 +14,7 @@ import { isInterruptedCommandRow } from "@/core/task/activity/interruptedCommand
 import { TaskActivityPersistence } from "@/core/task/activity/TaskActivityPersistence"
 import { TaskActivityStore } from "@/core/task/activity/TaskActivityStore"
 import { automaticCompactionFailureAwaitsRecovery } from "@/core/task/compaction/CompactionRecovery"
-import { readFocusChainHistoryFile } from "@/core/task/focus-chain/file-utils"
+import { readChecklistDocument, readFocusChainHistoryFile } from "@/core/task/focus-chain/file-utils"
 import { readHistoryContextWindowIndicator } from "@/core/task/HistoryContextWindow"
 import { getInteraction } from "@/core/task/interaction/InteractionRegistry"
 import { createInitialTaskState, type TaskState } from "@/core/task/kernel"
@@ -89,6 +89,7 @@ export class HistoryDisplaySession {
     /** In-flight metrics hydration, awaited by rate-history queries arriving before maintenance finishes. */
     private metricsReady?: Promise<TaskPerformanceOwner | undefined>
     private focusChainHistory: string | null = null
+    private checklist?: Pick<Awaited<ReturnType<typeof readChecklistDocument>>, "checklist" | "timing">
     private messages: UiMessage[] = []
     private durableMessageCount = 0
     private syntheticMessage?: UiMessage
@@ -139,12 +140,17 @@ export class HistoryDisplaySession {
             // task's whole request history, so they must not hold the first frame.
             // The surface is drawn from the snapshot, the latest window and the
             // activity gate; `maintain` loads the metrics once it is out.
-            const [latestMessages, snapshot, taskTitlePage, focusChainHistory] = await Promise.all([
+            const [latestMessages, snapshot, taskTitlePage, focusChainHistory, current] = await Promise.all([
                 reader.getLatest(HISTORY_MESSAGE_WINDOW_SIZE),
                 this.readSnapshot(),
                 reader.getPage(0, 1),
                 this.readFocusChainHistory(),
+                readChecklistDocument(this.taskId).catch((error) => {
+                    Logger.warn(`[HistoryDisplaySession] ${this.taskId}: checklist unreadable`, error)
+                    return undefined
+                }),
             ])
+            this.checklist = current && { checklist: current.checklist, timing: current.timing }
             this.focusChainHistory = focusChainHistory
             if (this.disposed) {
                 await this.releaseMetrics()
@@ -186,6 +192,10 @@ export class HistoryDisplaySession {
      */
     whenMaintained(): Promise<void> {
         return this.maintenance
+    }
+
+    getChecklist() {
+        return this.checklist
     }
 
     /** The focusChain history the task recorded, or null when it never recorded one. */

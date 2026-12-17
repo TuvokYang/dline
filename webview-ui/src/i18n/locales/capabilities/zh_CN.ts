@@ -255,7 +255,7 @@ export const zhCN = {
     "capabilities.mcp.timeout.3600": "1 小时",
     "capabilities.mcp.forgetVariables": "清除此服务器 ${env:...} 引用的已保存值并重新连接",
     "capabilities.mcp.clearing": "正在清除…",
-    "capabilities.mcp.clearVariables": "清除已保存的变量",
+    "capabilities.mcp.clearVariables": "清除环境变量",
     "capabilities.mcp.restart": "重启服务器",
     "capabilities.mcp.delete": "删除",
     "capabilities.mcp.enable": ({ name }) => `启用 ${name}`,

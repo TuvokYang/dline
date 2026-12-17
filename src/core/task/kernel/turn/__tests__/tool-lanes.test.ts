@@ -80,8 +80,9 @@ describe("tool lanes", () => {
 
     describe("shared resource lanes", () => {
         it("serializes preview publications without blocking saved reads or workspace mutations", () => {
-            const render = resolveToolLanes(DlineDefaultTool.RENDER_UI)
-            expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.RENDER_UI))).toBe(false)
+            const render = resolveToolLanes(DlineDefaultTool.PREVIEW)
+            expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.PREVIEW))).toBe(false)
+            expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.LEGACY_RENDER_UI))).toBe(false)
             expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.READ_UI_PREVIEW))).toBe(true)
             expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.FILESYSTEM_OPERATION))).toBe(true)
         })

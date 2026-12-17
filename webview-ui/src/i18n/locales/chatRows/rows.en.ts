@@ -5,10 +5,10 @@ export const rowsEn = {
     "chatRows.header.dlineTrouble": "Dline is having trouble...",
     "chatRows.header.taskCompleted": "Task Completed",
     "chatRows.header.question": "Dline has a question:",
-    "chatRows.header.mcpUseTool": ({ server }: { server: string }) => `Dline wants to use a tool on the ${server} MCP server:`,
-    "chatRows.header.mcpAccessResource": ({ server }: { server: string }) =>
-        `Dline wants to access a resource on the ${server} MCP server:`,
-    "chatRows.header.mcpUsingServer": ({ server }: { server: string }) => `Dline is using the ${server} MCP server:`,
+    "chatRows.mcp.heading.pending": ({ server }: { server: string }) => `Request to use the ${server} MCP server:`,
+    "chatRows.mcp.heading.running": ({ server }: { server: string }) => `Using the ${server} MCP server:`,
+    "chatRows.mcp.heading.completed": ({ server }: { server: string }) => `Used the ${server} MCP server:`,
+    "chatRows.mcp.heading.failed": ({ server }: { server: string }) => `Call to the ${server} MCP server:`,
     "chatRows.header.conditionalRules": "Conditional rules applied:",
     "chatRows.header.mcpNotification": "MCP Notification:",
     "chatRows.header.outsideWorkspace": "This file is outside of your workspace",
@@ -75,7 +75,12 @@ export const rowsEn = {
     "chatRows.resultStats.tokenBreakdown": ({ input, output }: { input: string; output: string }) =>
         `${input} in / ${output} out`,
     "chatRows.resultStats.rate": "Avg. output TPS",
-    "chatRows.resultStats.rateBasis": "Output tokens per second over the full interval, including waiting time",
+    "chatRows.resultStats.rateBasis": "Main task output tokens per second of model generation, excluding tool and reply time",
+    "chatRows.resultStats.work": "Work",
+    "chatRows.resultStats.workBasis":
+        "From the first model request through the turn's result, including tools but excluding gaps between turns",
+    "chatRows.resultStats.rounds": "Rounds",
+    "chatRows.resultStats.hit": "Cache hit",
     "chatRows.resultStats.tools": "Tool calls",
     "chatRows.resultStats.compactions": "Compactions",
     "chatRows.completion.viewChanges": "View Changes",
@@ -173,6 +178,9 @@ export const rowsEn = {
     },
     "chatRows.filesystem.truncated": "Clear file",
     "chatRows.filesystem.pending": "Awaiting approval",
+    "chatRows.filesystem.running": "Working",
+    "chatRows.filesystem.skipped": "Skipped",
+    "chatRows.filesystem.interrupted": "Interrupted",
     "chatRows.filesystem.completed": "Completed",
     "chatRows.filesystem.failed": "Failed",
     "chatRows.filesystem.partial": "Partially completed",
@@ -185,14 +193,14 @@ export const rowsEn = {
     "chatRows.filesystem.workspace": "Workspace",
     "chatRows.filesystem.flags": ({ recursive, overwrite }: { recursive: boolean; overwrite: boolean }) =>
         `Recursive: ${recursive ? "yes" : "no"} · Overwrite: ${overwrite ? "yes" : "no"}`,
-    "chatRows.filesystem.deleteFile": "This file will be deleted without going to the trash.",
-    "chatRows.filesystem.deleteEmpty": "Only an empty directory will be deleted. It will not go to the trash.",
-    "chatRows.filesystem.deleteTree": "This directory and all its contents will be deleted without going to the trash.",
-    "chatRows.filesystem.deleteLink": "Only the link will be deleted, not its target.",
+    "chatRows.filesystem.deleteFile": "This file will be moved to the trash.",
+    "chatRows.filesystem.deleteEmpty": "Only an empty directory will be moved to the trash.",
+    "chatRows.filesystem.deleteTree": "This directory and all its contents will be moved to the trash.",
+    "chatRows.filesystem.deleteLink": "Only the link will be moved to the trash, not its target.",
     "chatRows.filesystem.deleteUnspecified": ({ recursive }: { recursive: boolean }) =>
         recursive
-            ? "No type specified. Deletion skips the trash and includes all directory contents. Links are not followed."
-            : "No type specified. Deletion skips the trash, leaves nonempty directories intact and does not follow links.",
+            ? "No type specified. Move the entry and any directory contents to the trash. Links are not followed."
+            : "No type specified. Move the entry to the trash. Nonempty directories are kept and links are not followed.",
     "chatRows.filesystem.moveSource": "After the move, the source path will no longer exist.",
     "chatRows.filesystem.renameSource": "After renaming, the old name will no longer be available.",
     "chatRows.filesystem.truncate": "If a file already exists here, its contents will be cleared.",
@@ -203,8 +211,8 @@ export const rowsEn = {
     "chatRows.filesystem.externalWarning": "Checkpoints cannot restore changes outside the workspace.",
     "chatRows.filesystem.deleted": ({ kind }: { kind: FilesystemEntryKind }) =>
         ({
-            file: "File deleted without going to the trash.",
-            directory: "Directory deleted without going to the trash.",
+            file: "File deleted.",
+            directory: "Directory deleted.",
             link: "Link deleted. Its target was not touched.",
         })[kind],
     "chatRows.filesystem.destinationRemoved": ({ kind }: { kind: FilesystemEntryKind }) =>
@@ -215,7 +223,8 @@ export const rowsEn = {
         })[kind],
     "chatRows.filesystem.cleared": "The existing file was emptied.",
     "chatRows.filesystem.noChanges": "No changes made.",
-    "chatRows.filesystem.error": ({ code }: { code: string }) => `Error: ${code}`,
+    "chatRows.filesystem.error": ({ code }: { code: string }) =>
+        code === "delete_failed" ? "Deletion failed. Could not confirm the move to the trash." : `Error: ${code}`,
     "chatRows.filesystem.counts": ({
         created,
         removed,

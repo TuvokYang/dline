@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 
+import { appendFile } from "node:fs/promises"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod/v4"
+
+if (process.argv.includes("--record-start")) {
+    await appendFile("mcp-starts.log", "started\n")
+}
 
 const server = new McpServer({
     name: "dline-e2e-workspace",

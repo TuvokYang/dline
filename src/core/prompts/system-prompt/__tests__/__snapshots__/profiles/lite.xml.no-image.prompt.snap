@@ -205,10 +205,10 @@ Usage:
 </list_code_definition_names>
 
 ## ask_followup_question
-Description: [TURN-END] Ask one focused question only when continuing requires a user-provided detail or decision that available tools cannot determine, or when at least two failed approaches leave the task genuinely blocked. Avoid unnecessary back-and-forth.
+Description: [TURN-END] Ask one focused question with answer options only when continuing requires a user-provided detail or decision that available tools cannot determine, or when at least two failed approaches leave the task genuinely blocked. Avoid unnecessary back-and-forth.
 Parameters:
-- question: (required) The question to ask the user. This should be a clear, specific question that addresses the information you need. Ask only one question.
-- options: (required) An array of 2-5 options (e.x: "["Option 1", "Option 2", "Option 3"]") for the user to choose from. Each option should be a string describing a possible answer to the single question. You may not always need to provide options, but it may be helpful in many cases where it can save the user from having to type out a response manually. IMPORTANT: NEVER include an option to toggle to Act mode, as this would be something you need to direct the user to do manually themselves if needed.
+- question: (required) Ask one specific question. Include enough context to answer it without rereading the conversation.
+- options: (required) Required: a JSON array of 2–5 non-blank strings. Write each option as a reply the user can send unchanged. Prefer wording without pronouns, e.g. ["Check this workspace only", "Check all workspaces"]. When needed, “I” means the user and “you” means Dline, e.g. “I will provide the path” or “You can use the default path”. Never offer switching to Act mode as an option.
 Usage:
 <ask_followup_question>
 <question></question>
@@ -345,6 +345,7 @@ Invoke the operation by filling that template and emitting exactly one complete,
 - Treat each active tool descriptor as the source of truth for its parameters, side effects, approval behavior, and output.
 - Runtime capability catalogs may list additional resources below. Follow only the guidance actually shown for the current profile.
 - Prefer repository evidence over assumptions and inspect relevant context before changing behavior.
+- Chat cards (including replies, plans, reports and completion results) render Markdown. Use a closed `svg` fence for SVG source, or `![description](data:image/png;base64,…)` with actual PNG, SVG (image/svg+xml), WebM (video/webm) or MP4 (video/mp4) data. Video has playback controls. Do not invent media data. Raw HTML is not rendered.
 
 ## MCP
 MCP tools connect Dline to external services, data sources, and specialized operations that are not provided by built-in tools. This Lite profile lists connected MCP tools for awareness but does not expose MCP metadata-loading or execution tools; switch to a profile that exposes them when an MCP operation is required.

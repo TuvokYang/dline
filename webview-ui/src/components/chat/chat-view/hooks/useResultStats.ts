@@ -1,9 +1,19 @@
 import type { TaskViewState, UiMessage } from "@shared/ExtensionMessage"
+import { GetTaskRateMetricsRequest, TaskRateMetricsResolution } from "@shared/proto/dline/task"
 import { convertProtoToClineMessage } from "@shared/proto-conversions/cline-message"
 import { useEffect, useMemo, useState } from "react"
 import { useExtensionState } from "@/context/ExtensionStateContext"
+import { TaskServiceClient } from "@/services/grpc-client"
 import { fetchTaskMessages } from "@/services/task-messages"
-import { isResultStart, resultIndex, resultStartIndex, summarizeResult } from "../utils/resultCardStats"
+import {
+    isResultStart,
+    providerMetrics,
+    type ResultMetrics,
+    resultFigures,
+    resultIndex,
+    resultStartIndex,
+    summarizeResult,
+} from "../utils/resultCardStats"
 
 const PAGE_SIZE = 200
 
@@ -53,7 +63,7 @@ export function useResultStats(result: UiMessage) {
         }
     }, [firstItemIndex, key, needsPrefix, taskId, taskInstanceId])
 
-    return useMemo(() => {
+    const interval = useMemo(() => {
         if (window.end < 0) return undefined
         if (window.start >= 0) {
             return summarizeResult(clineMessages[window.start].ts, result, clineMessages.slice(window.start + 1, window.end))
@@ -68,4 +78,37 @@ export function useResultStats(result: UiMessage) {
             ...clineMessages.slice(0, window.end),
         ])
     }, [clineMessages, key, needsPrefix, prefix, result, taskTitleMessage, window])
+
+    const startedAt = interval?.startedAt
+    const rounds = interval?.rounds
+    const rangeKey = JSON.stringify([taskId, taskInstanceId, messageIndexSpace, startedAt, ts, rounds])
+    const [measurement, setMeasurement] = useState<{ key: string; metrics: ResultMetrics }>()
+    useEffect(() => {
+        if (!taskId || !taskInstanceId || !rounds || startedAt === undefined || startedAt >= ts) return
+        let current = true
+        // The RPC filters the exact half-open interval before bucketing. Adjacent cards never share a send.
+        void TaskServiceClient.getTaskRateMetrics(
+            GetTaskRateMetricsRequest.create({
+                taskId,
+                taskInstanceId,
+                resolution: TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_DAY,
+                startMs: startedAt + 1,
+                endMs: ts + 1,
+                maxPoints: 512,
+            }),
+        )
+            .then((data) => {
+                if (!current || data.taskId !== taskId || data.taskInstanceId !== taskInstanceId || data.truncated) return
+                const metrics = providerMetrics(data.points, rounds)
+                if (metrics && !data.degraded) setMeasurement({ key: rangeKey, metrics })
+            })
+            .catch(() => {
+                // Historical messages still carry usage, but never a provider duration.
+            })
+        return () => {
+            current = false
+        }
+    }, [taskId, taskInstanceId, startedAt, ts, rounds, rangeKey])
+
+    return interval && resultFigures(interval, measurement?.key === rangeKey ? measurement.metrics : undefined)
 }

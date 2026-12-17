@@ -37,7 +37,7 @@ import {
 import { buildMessageRowKey, getBottomFollowIntent, mergeMessageWindow } from "../../utils/messageWindowUtils"
 import { advanceRowCoordinate, ROW_INDEX_BASE, type RowCoordinate } from "../../utils/rowCoordinate"
 import { LAYOUT_SETTLE_RETRY_MS } from "../../utils/scrollArbiter"
-import { nestedScrollerConsumesWheel } from "../../utils/scrollUtils"
+import { nestedScrollerConsumesWheel, scrollToBottomEdge } from "../../utils/scrollUtils"
 import { ROW_SOURCE_INDEX_ATTRIBUTE } from "../../utils/viewportRowAnchor"
 import { decideWindowGrowth, SCROLL_SETTLE_MS } from "../../utils/windowGrowthTiming"
 import { createMessageRenderer, rowSourceIndex } from "../messages/MessageRenderer"
@@ -423,18 +423,6 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         [currentMessageWindow, renderRows.length],
     )
 
-    const scrollToBottomLast = useCallback(
-        (behavior: "auto" | "smooth" = "auto") => {
-            // Land on the scroller's real lower bound instead of asking for the last
-            // index. An index target is computed from the row heights Virtuoso has
-            // recorded, and those lag one frame behind a row that is still streaming,
-            // so every follow under-shot by the newly grown line and left the tail
-            // clipped until the content stopped changing.
-            virtuosoRef.current?.scrollTo({ top: Number.MAX_SAFE_INTEGER, behavior })
-        },
-        [virtuosoRef],
-    )
-
     const scrollToLoadedEdge = useCallback(
         (edge: ScrollEdge, behavior: "auto" | "smooth" = "auto", retryAfterLayout = false) => {
             if (renderRows.length === 0) return
@@ -445,7 +433,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
             requestProgrammaticScroll({
                 run: () => {
                     if (edge === "bottom") {
-                        scrollToBottomLast(behavior)
+                        scrollToBottomEdge(virtuosoRef, behavior)
                         return
                     }
                     scrollToRowOffset(index, align, behavior)
@@ -458,7 +446,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
                 isStillWanted: () => edge === "top" || !disableAutoScrollRef.current,
             })
         },
-        [disableAutoScrollRef, renderRows.length, requestProgrammaticScroll, scrollToBottomLast, scrollToRowOffset],
+        [disableAutoScrollRef, renderRows.length, requestProgrammaticScroll, scrollToRowOffset, virtuosoRef],
     )
 
     const handleMeasuredLayoutChange = useCallback(() => {
@@ -473,7 +461,8 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
 
     useEffect(() => {
         if (!scroller) return
-        // Input/header changes resize this element without resizing window.
+        // Composer and header changes matter only when the viewport actually resizes.
+        // Observing the editor separately can schedule a second scroll on every streamed render.
         const observer = new ResizeObserver(handleMeasuredLayoutChange)
         observer.observe(scroller)
         return () => observer.disconnect()
@@ -1147,11 +1136,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
 
     return (
         <div className="group/messages overflow-hidden flex flex-col h-full relative" style={FLOATING_CONTROL_LAYOUT_STYLE}>
-            <div
-                className={cn(
-                    "pointer-events-none absolute top-0 left-0 right-0 z-10 pl-[15px] pr-[14px] bg-background",
-                    scrolledPastUserMessage && "pb-2",
-                )}>
+            <div className="pointer-events-none absolute inset-x-3.5 top-0 z-10">
                 <StickyUserMessage
                     isVisible={!!scrolledPastUserMessage}
                     lastUserMessage={scrolledPastUserMessage}

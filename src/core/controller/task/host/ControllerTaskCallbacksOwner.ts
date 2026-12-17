@@ -142,6 +142,18 @@ export class ControllerTaskCallbacksOwner {
             project: (projectionOptions) => this.focusChain.projectInstructions(projectionOptions),
         }
         this.callbacks = {
+            holdToolRow: async (row, existingTs) => {
+                const ts = existingTs ?? options.nextPresentationId()
+                const held = options.messages.holdClineMessage({
+                    ts,
+                    type: "say",
+                    ask: undefined,
+                    say: "tool",
+                    text: JSON.stringify(row),
+                })
+                await this.publishRow(held, `running tool row ${ts}`)
+                return ts
+            },
             say: (...args) => this.say(...args),
             sayUserReply: (row) => this.sayUserReply(row),
             ask: (...args) => this.ask(...args),

@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import type { FilesystemOperationPresentation } from "@shared/filesystem-operation"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { FilesystemOperationRow } from "@/components/chat/FilesystemOperationRow"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import MarkdownBlock from "../MarkdownBlock"
 
@@ -30,6 +32,103 @@ function renderMarkdown(markdown: string) {
         </UiLanguageProvider>,
     )
 }
+
+describe("file operation links in chat", () => {
+    const source = "@app:config/original file.json"
+    const destination = "@tests:fixtures/copied file.json"
+    const copy: FilesystemOperationPresentation = {
+        operation: "copy",
+        status: "completed",
+        entryKind: "file",
+        scope: "workspace",
+        recursive: false,
+        overwrite: false,
+        destructive: false,
+        source,
+        destination,
+    }
+
+    it.each([
+        [copy, [source, destination]],
+        [{ ...copy, operation: "move" }, [destination]],
+        [{ ...copy, operation: "rename" }, [destination]],
+        [{ ...copy, status: "failed", entryKind: undefined }, [source]],
+        [{ ...copy, operation: "move", status: "partial" }, [source]],
+        [{ ...copy, status: "pending" }, []],
+        [{ ...copy, status: "cancelled" }, []],
+        [{ ...copy, entryKind: "directory" }, []],
+    ] as const)("routes only the available paths for %o", async (presentation, targets) => {
+        const opened: string[] = []
+        mocks.ifFileExistsRelativePath.mockResolvedValue({ value: true })
+        mocks.openFileRelativePath.mockImplementation(async ({ value }) => opened.push(value))
+        const toggle = vi.fn()
+        const view = (expanded: boolean) => (
+            <FilesystemOperationRow isExpanded={expanded} onToggleExpand={toggle} presentation={presentation} />
+        )
+        const { container, rerender } = render(view(false))
+        const links = screen.queryAllByRole("link")
+        expect(links.map((node) => node.getAttribute("href"))).toEqual(targets)
+        for (const link of links) fireEvent.click(link)
+        await waitFor(() => expect(opened).toEqual(targets))
+        expect(toggle).not.toHaveBeenCalled()
+        rerender(view(true))
+        const details = within(container.querySelector("dl")!)
+        expect(details.queryAllByRole("link").map((node) => node.getAttribute("href"))).toEqual(targets)
+    })
+
+    it("reports a missing historical source without opening the failed destination", async () => {
+        mocks.ifFileExistsRelativePath.mockResolvedValue({ value: false })
+        mocks.openFileRelativePath.mockClear()
+        render(
+            <FilesystemOperationRow isExpanded={false} onToggleExpand={vi.fn()} presentation={{ ...copy, status: "failed" }} />,
+        )
+        fireEvent.click(screen.getByRole("link", { name: source }))
+        expect((await screen.findByRole("alert")).textContent).toContain(source)
+        expect(mocks.openFileRelativePath).not.toHaveBeenCalled()
+    })
+})
+
+describe("Markdown card media", () => {
+    it("renders PNG and SVG only as images and keeps video playback user-controlled", () => {
+        const png = "data:image/png;base64,iVBORw0KGgo="
+        const svg = "data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E"
+        const clips = ["data:video/webm;base64,GkXfow==", "data:video/mp4;base64,AAAAIGZ0eXA="]
+        const { container } = renderMarkdown([png, svg, ...clips].map((src, i) => `![Item ${i}](${src})`).join("\n\n"))
+        expect(screen.getAllByRole("img").map((image) => image.getAttribute("src"))).toEqual([png, svg])
+        const players = Array.from(container.querySelectorAll("video"))
+        expect(players.map((player) => player.getAttribute("src"))).toEqual(clips)
+        for (const player of players) {
+            expect(player.controls).toBe(true)
+            expect(player.autoplay).toBe(false)
+        }
+        fireEvent.error(players[0])
+        expect(screen.getByRole("status")).toHaveTextContent("Item 2")
+        expect(players[1]).toBeInTheDocument()
+    })
+
+    it("waits for the closing fence and never inserts SVG or HTML markup into a card", () => {
+        const partial = '```svg\n<svg width="12" height="12"><title>Sample</title></svg>'
+        const { container, rerender } = renderMarkdown(partial)
+        expect(screen.queryByRole("img")).toBeNull()
+        expect(container.querySelector("pre")?.textContent).toContain("Sample")
+        const full = [partial, "```", "", "<video controls></video>", "", "![Bad](data:text/html;base64,YQ==)"].join("\n")
+        rerender(
+            <UiLanguageProvider language="en">
+                <MarkdownBlock markdown={full} />
+            </UiLanguageProvider>,
+        )
+        expect(container.querySelector("video, iframe, script, svg title")).toBeNull()
+        const image = screen.getByRole("img")
+        expect(decodeURIComponent(image.getAttribute("src") ?? "")).toContain('<svg xmlns="http://www.w3.org/2000/svg"')
+    })
+
+    it("does not turn data links into navigation or auto-load external images", () => {
+        const { container } = renderMarkdown("[link](data:image/png;base64,AAAA)\n\n![Remote](https://example.invalid/a.svg)")
+        expect(container.querySelector('a[href^="data:"], img, video')).toBeNull()
+        fireEvent.click(screen.getByRole("button", { name: "Load image" }))
+        expect(screen.getByRole("img", { name: "Remote" })).toHaveAttribute("src", "https://example.invalid/a.svg")
+    })
+})
 
 describe("MarkdownBlock local file links", () => {
     beforeEach(() => {
@@ -87,6 +186,20 @@ describe("MarkdownBlock local file links", () => {
             expect(mocks.ifFileExistsRelativePath).toHaveBeenCalledWith(expect.objectContaining({ value: expectedValue }))
             expect(mocks.openFileRelativePath).toHaveBeenCalledWith(expect.objectContaining({ value: expectedValue }))
         })
+    })
+
+    it("makes a confirmed inline path a text link and keeps an explicit destination authoritative", async () => {
+        renderMarkdown("`config/local.json` and [`config/sample.json`](docs/setup.md)")
+        const path = await screen.findByRole("link", { name: "config/local.json" })
+        const explicit = screen.getByRole("link", { name: "config/sample.json" })
+        expect(screen.getAllByRole("link")).toHaveLength(2)
+        expect(screen.queryByRole("button")).toBeNull()
+        fireEvent.click(path)
+        fireEvent.click(explicit)
+        expect(mocks.openFileRelativePath.mock.calls.map(([request]) => request.value)).toEqual([
+            "config/local.json",
+            "docs/setup.md",
+        ])
     })
 
     it("opens project-relative links carrying #L line ranges", async () => {

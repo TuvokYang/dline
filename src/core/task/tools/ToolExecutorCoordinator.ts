@@ -261,7 +261,8 @@ export class ToolExecutorCoordinator {
             new SharedToolHandler(DlineDefaultTool.NEW_RULE, new WriteToFileToolHandler(v)),
         [DlineDefaultTool.APPLY_PATCH]: (_v: ToolValidator) => new ApplyPatchHandler(_v),
         [DlineDefaultTool.FILESYSTEM_OPERATION]: () => new FilesystemOperationToolHandler(),
-        [DlineDefaultTool.RENDER_UI]: () => new RenderUiToolHandler(),
+        [DlineDefaultTool.PREVIEW]: () => new RenderUiToolHandler(),
+        [DlineDefaultTool.LEGACY_RENDER_UI]: () => undefined,
         [DlineDefaultTool.READ_UI_PREVIEW]: () => new ReadUiPreviewToolHandler(),
         [DlineDefaultTool.GENERATE_EXPLANATION]: (_v: ToolValidator) => new GenerateExplanationToolHandler(),
         [DlineDefaultTool.GENERATE_IMAGE]: (_v: ToolValidator) => new GenerateImageToolHandler(),
@@ -401,6 +402,7 @@ export class ToolExecutorCoordinator {
         if (toolName === DlineDefaultTool.LEGACY_ACT_MODE_RESPOND) return DlineDefaultTool.WORKING_RESPOND
         // status_update was renamed to phase_report in the same way.
         if (toolName === DlineDefaultTool.LEGACY_STATUS_UPDATE) return DlineDefaultTool.PHASE_REPORT
+        if (toolName === DlineDefaultTool.LEGACY_RENDER_UI) return DlineDefaultTool.PREVIEW
         return toolName
     }
 

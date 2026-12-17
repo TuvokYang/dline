@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { mediaSource, standaloneFormat } from "@shared/ui-preview"
 import {
     hashText,
     type PreviewChange,
@@ -40,6 +41,10 @@ export class PreviewRevisions {
         }
         const { identity, parentId, files } = prepareRevision(document, change)
         validateFiles(files)
+        const format = standaloneFormat({ ...identity, files })
+        if (format && !mediaSource(format, files[0].content)) {
+            throw new PreviewError("invalid_input", "The media source must match the saved file type.")
+        }
         const revision: PreviewRevision = {
             ...identity,
             versionId: randomUUID(),

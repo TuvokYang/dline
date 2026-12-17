@@ -42,6 +42,8 @@ export const en = {
     "shell.image.sourceLabel": "Source:",
     "shell.image.altLabel": "Alt:",
     "shell.image.load": "Load image",
+    "shell.media.failed": "Could not display media.",
+    "shell.media.video": "Video",
 
     "shell.mermaid.generating": "Generating mermaid diagram...",
     "shell.mermaid.copy": "Copy Code",

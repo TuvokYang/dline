@@ -1,11 +1,11 @@
 import type { ToolUse } from "@core/assistant-message"
 import { getPrompt, renderPrompt } from "@core/prompts/i18n"
 import { formatResponse } from "@core/prompts/responses"
-import { parsePartialArrayString } from "@shared/array"
 import { DlineDefaultTool } from "@shared/tools"
 import { Logger } from "@/shared/services/Logger"
 import type { ToolHandlerResult } from "../../../tools/ToolExecutionResult"
 import { interactionId, interactionTurnId, type TaskConfig } from "../../../tools/types/TaskConfig"
+import { parseFollowup } from "../../../tools/utils/FollowupQuestion"
 
 /**
  * Resolve blanket interaction policy before a conversational handler opens its dialog.
@@ -17,13 +17,14 @@ export async function resolveToolInteractionPolicy(config: TaskConfig, block: To
     if (!config.yoloModeToggled || !config.interactions?.present) return undefined
 
     if (block.name === DlineDefaultTool.ASK) {
-        const question = block.params.question
-        if (!question) return undefined
+        const followup = parseFollowup(block.params)
+        if (!followup) return undefined
+        const { question } = followup
         await config.interactions.present({
             turnId: interactionTurnId(block),
             interactionId: interactionId(block),
             kind: "followup",
-            presentation: JSON.stringify({ question, options: parsePartialArrayString(block.params.options || "[]") }),
+            presentation: JSON.stringify(followup),
             existingTs: block.ts,
         })
         const truncatedQuestion = `${question.substring(0, 100)}${question.length > 100 ? "..." : ""}`

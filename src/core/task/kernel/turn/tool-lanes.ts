@@ -129,7 +129,8 @@ const STATIC_LANES: Partial<Record<KernelToolId, readonly ToolLane[]>> = {
     [KernelToolId.REPLACE_TEXT]: [LANE_DIFF_EDITOR, LANE_DYNAMIC_WRITE_FANOUT, LANE_FILESYSTEM],
     [KernelToolId.RENAME]: [LANE_DIFF_EDITOR, LANE_DYNAMIC_WRITE_FANOUT, LANE_FILESYSTEM],
     [KernelToolId.FILESYSTEM_OPERATION]: [LANE_FILESYSTEM],
-    [KernelToolId.RENDER_UI]: [LANE_UI_PREVIEW],
+    [KernelToolId.PREVIEW]: [LANE_UI_PREVIEW],
+    [KernelToolId.LEGACY_RENDER_UI]: [LANE_UI_PREVIEW],
 
     // The browser handler reassigns config.services.browserSession on launch,
     // so a concurrent action would address a session that no longer exists.

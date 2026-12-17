@@ -7,6 +7,7 @@ import type { UiSayTool } from "@shared/ExtensionMessage"
 import type { FilesystemOperationPresentation } from "@shared/filesystem-operation"
 import { Logger } from "@shared/services/Logger"
 import { DlineDefaultTool } from "@shared/tools"
+import { isApprovalRowOf } from "../approval-interaction"
 import { filesystemAccess } from "../filesystem/FilesystemAccess"
 import { type ApprovedFilesystemCall, filesystemPaths } from "../filesystem/FilesystemCall"
 import { FilesystemOperationPlanner } from "../filesystem/FilesystemOperationPlanner"
@@ -60,15 +61,24 @@ function resultPresentation(call: ApprovedFilesystemCall, { result, plan }: Outc
     }
 }
 
-async function presentResult(config: TaskConfig, block: ToolUse, call: ApprovedFilesystemCall, outcome: Outcome): Promise<void> {
+function operationRow(filesystemOperation: FilesystemOperationPresentation): UiSayTool {
+    return { tool: "filesystemOperation", path: filesystemOperation.source, filesystemOperation }
+}
+
+async function presentResult(
+    config: TaskConfig,
+    ts: number | undefined,
+    operation: FilesystemOperationPresentation,
+): Promise<void> {
     if (config.isSubagentExecution) return
-    const filesystemOperation = resultPresentation(call, outcome)
-    const row: UiSayTool = { tool: "filesystemOperation", path: call.presentation.source, filesystemOperation }
     try {
-        await config.callbacks.say("tool", JSON.stringify(row), undefined, undefined, false, block.ts)
+        await config.callbacks.say("tool", JSON.stringify(operationRow(operation)), undefined, undefined, false, ts)
     } catch (error) {
         // A presentation failure must not disguise filesystem changes or replace their result.
         Logger.warn("[FilesystemOperationTool] Failed to present result", error)
+        if (ts !== undefined && config.messageState.removeTransientClineMessage(ts)) {
+            await config.callbacks.postStateToWebview().catch((cause) => Logger.warn("Could not withdraw running row", cause))
+        }
     }
 }
 
@@ -126,6 +136,17 @@ export class FilesystemOperationToolHandler implements IToolHandler {
         return `[${this.name}: ${block.params.operation ?? ""}]`
     }
 
+    async presentDenial(config: TaskConfig, block: ToolUse): Promise<void> {
+        const tid = block.dline_tid
+        if (!tid || config.isSubagentExecution) return
+        const anchor = config.messageState.clineMessages.find(
+            (row) => row.ask === "tool" && isApprovalRowOf(row.interactionId, tid),
+        )
+        if (!anchor?.text) return
+        const operation = (JSON.parse(anchor.text) as UiSayTool).filesystemOperation
+        if (operation?.status === "pending") await presentResult(config, anchor.ts, { ...operation, status: "skipped" })
+    }
+
     async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const call = config.approvedFilesystemCall
         if (!call) {
@@ -135,13 +156,30 @@ export class FilesystemOperationToolHandler implements IToolHandler {
             }
         }
         config.taskState.consecutiveMistakeCount = 0
+        let ts = block.ts
+        if (!config.isSubagentExecution && !config.taskState.operationSignal.aborted && config.callbacks.holdToolRow) {
+            const running = operationRow({ ...call.presentation, status: "running" })
+            ts = await config.callbacks.holdToolRow(running, ts).catch((error) => {
+                Logger.warn("[FilesystemOperationTool] Failed to present execution", error)
+                return block.ts
+            })
+        }
         // Hook cancellation must publish before teardown; the final result reuses that write.
         let presentation: Promise<void> | undefined
-        const present = (outcome: Outcome) => (presentation ??= presentResult(config, block, call, outcome))
-        const outcome = await this.run(config, block, call, present)
+        const present = (outcome: Outcome) => (presentation ??= presentResult(config, ts, resultPresentation(call, outcome)))
+        let outcome: Outcome
+        try {
+            outcome = await this.run(config, block, call, present)
+        } catch (error) {
+            if (!presentation) await presentResult(config, ts, { ...call.presentation, status: "interrupted" })
+            throw error
+        }
         const { result } = outcome
-        if (result.status !== "error") await recordEffects(config, call, result.changes)
-        await present(outcome)
+        try {
+            if (result.status !== "error") await recordEffects(config, call, result.changes)
+        } finally {
+            await present(outcome)
+        }
         const response = formatResponse.filesystemResult(result)
         if (result.status === "completed") return response
         const stage =
@@ -178,7 +216,8 @@ export class FilesystemOperationToolHandler implements IToolHandler {
                 beforeTaskCancellation: () => present({ result: cancelled, plan }),
             })
             if (!proceed) return { result: cancelled, plan }
-            const result = await new FilesystemOperationService().execute(plan, signal, filesystemAccess(roots))
+            const service = new FilesystemOperationService({ moveToTrash: config.callbacks.moveToTrash })
+            const result = await service.execute(plan, signal, filesystemAccess(roots))
             return { result, plan }
         } catch (error) {
             if (error instanceof PreToolUseHookCancellationError) return { result: cancelled, plan }

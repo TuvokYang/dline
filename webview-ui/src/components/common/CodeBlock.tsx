@@ -27,6 +27,8 @@ interface CodeBlockProps {
     forceWrap?: boolean
 }
 
+const codeSurface = `var(--code-block-surface, ${CODE_BLOCK_BG_COLOR})`
+
 const StyledMarkdown = styled.div<{ $forceWrap: boolean }>`
 	${({ $forceWrap }) =>
         $forceWrap &&
@@ -39,11 +41,11 @@ const StyledMarkdown = styled.div<{ $forceWrap: boolean }>`
   `}
 
 	pre {
-		background-color: ${CODE_BLOCK_BG_COLOR};
+		background-color: ${codeSurface};
 		border-radius: 5px;
 		margin: 0;
 		min-width: ${({ $forceWrap }) => ($forceWrap ? "auto" : "max-content")};
-		padding: 10px 10px;
+		padding: var(--code-block-padding, 10px);
 	}
 
 	pre > code {
@@ -65,7 +67,7 @@ const StyledMarkdown = styled.div<{ $forceWrap: boolean }>`
 		}
 		word-wrap: break-word;
 		border-radius: 5px;
-		background-color: ${CODE_BLOCK_BG_COLOR};
+		background-color: ${codeSurface};
 		font-size: var(--vscode-editor-font-size, var(--vscode-font-size, 12px));
 		font-family: var(--vscode-editor-font-family);
 	}
@@ -75,7 +77,7 @@ const StyledMarkdown = styled.div<{ $forceWrap: boolean }>`
 		color: #f78383;
 	}
 
-	background-color: ${CODE_BLOCK_BG_COLOR};
+	background-color: ${codeSurface};
 	font-family:
 		var(--vscode-font-family),
 		system-ui,
@@ -143,7 +145,7 @@ const CodeBlock = memo(({ source, forceWrap = false }: CodeBlockProps) => {
             style={{
                 overflowY: forceWrap ? "visible" : "auto",
                 maxHeight: forceWrap ? "none" : "100%",
-                backgroundColor: CODE_BLOCK_BG_COLOR,
+                backgroundColor: codeSurface,
             }}>
             <StyledMarkdown $forceWrap={forceWrap} className="ph-no-capture markdown">
                 <ReactMarkdown components={codeBlockComponents} rehypePlugins={rehypePlugins} remarkPlugins={remarkPlugins}>

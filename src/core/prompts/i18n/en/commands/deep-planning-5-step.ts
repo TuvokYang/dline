@@ -32,7 +32,7 @@ find . -name "requirements*.txt" -o -name "package.json" -o -name "Cargo.toml" -
 grep -r "TODO\\|FIXME\\|XXX\\|HACK\\|NOTE" --include="*.py" --include="*.js" --include="*.ts" --include="*.java" --include="*.cpp" --include="*.go" . | cat`,
 
     focusChainNote:
-        "You should track these five steps in your task_progress parameter, and update it only when steps are completed.",
+        "Track each step by its verifiable outcome. Update task_progress as soon as work advances. If the task changes, reconcile the checklist immediately and use change_todo_list for structural changes.",
     focusChainTaskProgressLine: "A task_progress list of steps that will need to be completed during the implementation",
     focusChainTaskNote: "The task must include a <task_progress> list that breaks down the implementation into trackable steps.",
 
@@ -40,10 +40,10 @@ grep -r "TODO\\|FIXME\\|XXX\\|HACK\\|NOTE" --include="*.py" --include="*.js" --i
 You absolutely MUST include the task_progress contents in context when creating the new task. When providing it, do not wrap it in XML tags- instead provide it like this:
 
 task_progress Items:
-- [ ] Step 1: Brief description of first implementation step
-- [ ] Step 2: Brief description of second implementation step  
-- [ ] Step 3: Brief description of third implementation step
-- [ ] Step N: Brief description of subsequent/final implementation step(s)
+# Save workspace settings
+- [ ] Keep unsaved edits visible during refresh
+- [ ] Restore saved values after reopening the workspace
+- [ ] Verify a failed save preserves the draft for retry
 
 **Markdown Implementation Plan Path:**
 You also MUST include the path to the markdown file you have created in your new task prompt. You should do this as follows:

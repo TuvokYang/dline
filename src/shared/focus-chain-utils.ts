@@ -3,6 +3,30 @@
  * Used by both extension and webview
  *  */
 
+export interface FocusChainTiming {
+    startedAt?: number
+    endedAt?: number
+}
+
+// Markdown comments stay outside the model's checklist grammar.
+const timingMarker = /^<!-- dline-todo-time: (\d{1,15}|-) (\d{1,15}|-) -->$/m
+
+export function readChecklistTiming(markdown: string): FocusChainTiming | undefined {
+    const match = timingMarker.exec(markdown)
+    if (!match) return undefined
+    return {
+        startedAt: match[1] === "-" ? undefined : Number(match[1]),
+        endedAt: match[2] === "-" ? undefined : Number(match[2]),
+    }
+}
+
+export function withChecklistTiming(markdown: string, timing: FocusChainTiming): string {
+    const marker = `<!-- dline-todo-time: ${timing.startedAt ?? "-"} ${timing.endedAt ?? "-"} -->`
+    if (timingMarker.test(markdown)) return markdown.replace(timingMarker, marker)
+    const newline = markdown.includes("\r\n") ? "\r\n" : "\n"
+    return `${markdown}${newline}${marker}`
+}
+
 /**
  * Checks if a trimmed line matches focus chain item patterns
  * @param line The trimmed line to check

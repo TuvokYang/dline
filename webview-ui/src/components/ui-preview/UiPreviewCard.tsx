@@ -34,12 +34,12 @@ export function UiPreviewCard({ preview }: { preview: PreviewCard }) {
             <div className="flex flex-wrap items-center gap-2">
                 <span aria-hidden="true" className="codicon codicon-preview" />
                 <strong className="min-w-0 break-words">{preview.title}</strong>
-                <span className="text-description">{preview.framework.toUpperCase()}</span>
+                <span className="text-description">{(preview.mediaFormat ?? preview.framework).toUpperCase()}</span>
             </div>
             <p className="m-0 mt-1 text-description">
                 {t("chatRows.uiPreview.version", { version: preview.versionId.slice(0, 8) })}
             </p>
-            <p className="m-0 text-description">{t("chatRows.uiPreview.noThumbnail")}</p>
+            {!preview.mediaFormat && <p className="m-0 text-description">{t("chatRows.uiPreview.noThumbnail")}</p>}
             <VSCodeButton
                 appearance="secondary"
                 className="mt-2"

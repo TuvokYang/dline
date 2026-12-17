@@ -18,7 +18,7 @@ import type { UrlContentFetcher } from "@services/browser/UrlContentFetcher"
 import type { McpHub } from "@services/mcp/McpHub"
 import type { AutoApprovalSettings } from "@shared/AutoApprovalSettings"
 import type { BrowserSettings } from "@shared/BrowserSettings"
-import type { CommandStatus, UiAsk, UiSay } from "@shared/ExtensionMessage"
+import type { CommandStatus, UiAsk, UiSay, UiSayTool } from "@shared/ExtensionMessage"
 import type { FocusChainSettings } from "@shared/FocusChainSettings"
 import type { SubmittedInputRow } from "@shared/input-semantics/submitted-input"
 import type { McpServer } from "@shared/mcp"
@@ -193,6 +193,9 @@ export interface TaskServices {
  * All callback functions available to tool handlers
  */
 export interface TaskCallbacks {
+    /** Temporarily replace the approval anchor while its approved tool executes. */
+    holdToolRow?(row: UiSayTool, existingTs?: number): Promise<number>
+    moveToTrash?(path: string, recursive: boolean): Promise<void>
     /** Request playback of an already published revision in the current editor opening. */
     runPreview?(ref: RevisionRef, signal?: AbortSignal): Promise<boolean>
     say: (

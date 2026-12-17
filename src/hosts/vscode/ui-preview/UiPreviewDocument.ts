@@ -6,7 +6,7 @@ export function uiPreviewDocument(nonce: string): string {
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' data:; style-src 'unsafe-inline' data:; img-src data:; frame-src about:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' data:; style-src 'unsafe-inline' data:; img-src data:; media-src data:; frame-src about:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style nonce="${nonce}">
 body { padding: 16px; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: var(--vscode-font-size, 13px) var(--vscode-font-family, sans-serif); }
@@ -33,6 +33,7 @@ textarea { font-family: var(--vscode-editor-font-family); font-size: var(--vscod
 #preview.mobile { inline-size: min(100%, 390px); margin-inline: auto; }
 #preview:has(iframe) { padding: 0; }
 #preview iframe { display: block; inline-size: 100%; block-size: 60vh; border: 0; background: white; }
+#preview :is(img, video) { display: block; max-inline-size: 100%; max-block-size: 75vh; margin-inline: auto; }
 [hidden] { display: none !important; }
 #status { color: var(--vscode-descriptionForeground); min-height: 1.4em; }
 @media (max-width: 720px) { main[data-view="split"] { grid-template-columns: 1fr; } }
@@ -98,6 +99,7 @@ function setView(view) {
     el('layout').dataset.view = view;
     el('source').hidden = view === 'preview';
     el('preview').hidden = view === 'source';
+    if (view === 'source') el('preview').querySelector('video')?.pause();
     for (const item of ['source', 'preview', 'split']) el(item + 'View').setAttribute('aria-pressed', String(item === view));
 }
 function setViewport(mobile) {
@@ -134,6 +136,30 @@ function showRunControl(running) {
 function stopPreview() {
     el('preview').textContent = canRun ? labels.idle : labels.unavailable;
     showRunControl(false);
+}
+function showMedia(media, title) {
+    const target = el('preview');
+    setView('preview');
+    if (!media.src) {
+        target.textContent = labels.mediaFailed;
+        return;
+    }
+    // Keep SVG in image mode: neither its markup nor its scripts enter the editor DOM.
+    const video = media.format === 'mp4' || media.format === 'webm';
+    const node = document.createElement(video ? 'video' : 'img');
+    if (video) {
+        node.controls = true;
+        node.playsInline = true;
+        node.preload = 'metadata';
+        node.setAttribute('aria-label', title);
+    } else {
+        node.alt = title;
+    }
+    node.addEventListener('error', () => {
+        if (target.contains(node)) target.textContent = labels.mediaFailed;
+    }, { once: true });
+    target.replaceChildren(node);
+    node.src = media.src;
 }
 function runSelected() {
     if (!canRun || busy) return;
@@ -175,7 +201,8 @@ window.addEventListener('message', ({ data }) => {
     if (data.kind !== 'document' || data.epoch <= epoch) return;
     epoch = data.epoch;
     labels = data.labels;
-    canRun = data.framework === 'html';
+    canRun = !data.media && data.framework === 'html';
+    el('runToggle').hidden = !!data.media;
     const otherDraft = !!data.draftBaseId && data.draftBaseId !== data.versionId;
     selectedVersion = data.versionId;
     editable = data.writable && !otherDraft;
@@ -198,7 +225,8 @@ window.addEventListener('message', ({ data }) => {
     saved = data.files;
     options(el('versions'), data.versions.slice().reverse(), value => value.slice(0, 8), data.versionId);
     showFiles((data.draftFiles ?? saved).map(file => ({ ...file })));
-    if (data.run === true) runSelected();
+    if (data.media) showMedia(data.media, data.title);
+    else if (data.run === true) runSelected();
 });
 el('files').addEventListener('change', showFile);
 el('versions').addEventListener('change', () => {

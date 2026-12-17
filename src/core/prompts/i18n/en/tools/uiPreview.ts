@@ -1,14 +1,14 @@
 export default {
     renderDescription:
-        "Save a new UI prototype or source revision for this task, returning the preview and version IDs and adding a chat card. By default this only saves source. You can optionally request playback of the newly published HTML version in the desktop editor. This tool does not run host commands, use host paths, or write to the workspace.",
+        "Save a versioned PNG, SVG, video, HTML page or UI source in this task. Returns preview and version IDs and adds a chat card. No workspace access, host commands or external URLs. Saving does not open the editor unless requested.",
     changeInstruction:
-        'A JSON string. To create: {"kind":"create","title":"…","framework":"html|react|vue|angular","files":[{"path":"index.html","content":"…"}]}. Supply one framework value. To update: {"kind":"update","previewId":"…","baseId":"…","edits":[{"kind":"add|replace|delete","path":"…","content":"…"}]}. Use one edit kind per entry; delete omits content. Paths are relative with / separators. An ordinary update must start at the latest saved version. Set "derive":true only to publish a new version from a deliberately selected older base. Omitted files are inherited.',
+        'JSON string. For standalone media use {"kind":"create","title":"…","framework":"html","files":[{"path":"plot.svg","content":"<svg …>…</svg>"}]}. Supply exactly one .svg (SVG source or data URL), .png, .mp4 or .webm (matching base64 data URL); 256 KiB per encoded file. For a page use index.html and local JS/CSS files. React, Vue and Angular source may be saved using "react", "vue" or "angular" instead of "html" but not run. To update: {"kind":"update","previewId":"…","baseId":"…","edits":[{"kind":"add|replace|delete","path":"…","content":"…"}]}. Choose one edit kind; omit content for delete. Use relative virtual paths with / separators. Omitted files are inherited. Use the latest base, or set "derive":true only to branch from an older version.',
     runInstruction:
-        "Defaults to false. Set true only to request playback of the saved HTML revision, subject to the tool approval policy. Set up HTML in index.html and keep JavaScript and CSS within the saved files. A result of run=requested means playback was requested, not that scripts ran successfully. To let the user start it from the card, omit run.",
+        "Defaults to false. Set true to request opening the new media or running the saved index.html in the isolated desktop viewer, subject to approval. Video playback is user-controlled. run=requested does not prove the content loaded or ran.",
     readDescription:
         "Read the file list or text from an exact published UI preview version in this task. Use the IDs from a saved result. Drafts, host paths, and other tasks cannot be read with this tool.",
-    previewInstruction: "The preview ID returned by render_ui.",
-    versionInstruction: "The exact saved version ID returned by render_ui.",
+    previewInstruction: "The previewId returned by the preview tool.",
+    versionInstruction: "The exact versionId returned by the preview tool.",
     pathInstruction: "A relative virtual file path listed in that version. Omit to list files.",
     startInstruction: "The first line to read, starting at 1. Only valid when path is supplied.",
     endInstruction:

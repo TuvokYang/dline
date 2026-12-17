@@ -64,7 +64,7 @@ export const RowContent: React.FC<RowContentProps> = ({
     onFollowupOptionSelect,
     footerActive,
 }) => {
-    const { mode } = useExtensionState()
+    const { mode, clineMessages } = useExtensionState()
 
     const rowMessageTimestamps = useMemo(() => new Set((Array.isArray(row) ? row : [row]).map((message) => message.ts)), [row])
     const attachedCheckpoints = useMemo(
@@ -132,7 +132,7 @@ export const RowContent: React.FC<RowContentProps> = ({
             })}
             data-message-ts={row.ts}>
             <ChatRow
-                isExpanded={resolveMessageRowExpanded(row, expandedRows)}
+                isExpanded={resolveMessageRowExpanded(row, expandedRows, clineMessages)}
                 isLast={isLastRow}
                 isRequestInProgress={isRequestInProgress}
                 key={row.ts}

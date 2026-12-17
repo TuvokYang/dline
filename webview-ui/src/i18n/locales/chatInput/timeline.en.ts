@@ -31,6 +31,7 @@ export const timelineEn = {
     "chatInput.fold.work.web": ({ count }: { count: number }) => `${count} web tools`,
     "chatInput.fold.work.browser": ({ count }: { count: number }) => plural(count, "browser action"),
     "chatInput.fold.work.compaction": ({ count }: { count: number }) => plural(count, "context compaction"),
+    "chatInput.fold.work.todo": ({ count }: { count: number }) => plural(count, "to-do change"),
     "chatInput.fold.work.other": ({ count }: { count: number }) => plural(count, "other"),
     "chatInput.fold.filesystem": ({
         operations,

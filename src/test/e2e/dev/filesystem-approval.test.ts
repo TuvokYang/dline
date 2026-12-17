@@ -106,8 +106,26 @@ e2e(
     },
 )
 
-e2e("Auto-approve workspace overwrite and delete", async ({ dlineDir, helper, server, sidebar, workspaceDir }) => {
+e2e("Auto-approve workspace overwrite and delete", async ({ app, dlineDir, helper, server, sidebar, workspaceDir }) => {
     await helper.signin(sidebar)
+    const recycled = path.join(workspaceDir, "recycled.txt")
+    const retained = "retained.txt"
+    await writeFile(path.join(workspaceDir, retained), "keep on failure")
+    // Intercept only the OS boundary of this test's isolated Electron process.
+    const requests = await app.evaluateHandle(
+        ({ shell }, { workspaceDir, target, recycled }) => {
+            const paths: string[] = []
+            const { relative } = process.getBuiltinModule("node:path")
+            shell.trashItem = async (file: string) => {
+                const name = relative(workspaceDir, file)
+                paths.push(name)
+                if (name !== target) throw new Error("Test trash unavailable")
+                await process.getBuiltinModule("node:fs").promises.rename(file, recycled)
+            }
+            return paths
+        },
+        { workspaceDir, target: RENAMED, recycled },
+    )
     await writeFile(path.join(workspaceDir, SOURCE), MARKER)
     await writeFile(path.join(workspaceDir, RENAMED), "replace this fixture")
     await sidebar.getByRole("button", { name: "Open auto-approve settings" }).click()
@@ -136,15 +154,27 @@ e2e("Auto-approve workspace overwrite and delete", async ({ dlineDir, helper, se
         },
         {
             type: "tool",
-            name: "attempt_completion",
-            arguments: { result: "Replacement and cleanup finished." },
+            id: "call_unavailable",
+            name: "filesystem_operation",
+            arguments: { ...APPROVAL, operation: "delete", path: retained, entry_type: "file" },
             expectedToolResults: [{ callId: "call_cleanup", contentIncludes: '"status":"completed"' }],
         },
+        {
+            type: "tool",
+            name: "attempt_completion",
+            arguments: { result: "Replacement and cleanup finished." },
+            expectedToolResults: [{ callId: "call_unavailable", contentIncludes: '"code":"delete_failed"' }],
+        },
     )
-    await sendTask(sidebar, "Replace the destination with the original fixture, then delete the result.")
+    await sendTask(sidebar, "Replace the destination, delete the result, then try deleting retained.txt.")
+    await expect.poll(() => server.openAiRequestCount).toBeGreaterThanOrEqual(2)
+    await expect.poll(() => readFile(recycled, "utf8").catch(() => undefined)).toBe(MARKER)
+    await expect.poll(() => requests.jsonValue()).toEqual([RENAMED, retained])
     await expect(sidebar.getByText("Replacement and cleanup finished.", { exact: true })).toBeVisible()
     const calls = server.getMockConsumptions("openai-compatible-chat")
-    expect(calls.map((call) => call.contractError)).toEqual([undefined, undefined, undefined])
+    expect(calls.map((call) => call.contractError)).toEqual([undefined, undefined, undefined, undefined])
+    await expect(readFile(path.join(workspaceDir, retained), "utf8")).resolves.toBe("keep on failure")
+    await expect(sidebar.locator('[data-testid="filesystem-operation"][data-status="failed"]')).toContainText(retained)
     for (const file of [SOURCE, RENAMED]) {
         await expect(readFile(path.join(workspaceDir, file), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
     }

@@ -43,7 +43,7 @@ export function SpeechInputOverlay({ status, elapsedMs, frames = [] }: SpeechInp
         <div
             aria-label={text}
             aria-live="polite"
-            className="absolute inset-0 z-20 flex items-center gap-2 rounded-xs border border-(--vscode-focusBorder) bg-(--vscode-input-background) px-3"
+            className="absolute inset-0 z-20 flex items-center gap-2 rounded-chat border border-(--vscode-focusBorder) bg-(--vscode-input-background) pl-3 pr-20"
             data-status={status}
             data-testid="speech-input-overlay"
             role="status">

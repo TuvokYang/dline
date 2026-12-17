@@ -2,9 +2,12 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { ToolUse } from "@core/assistant-message"
+import { showSystemNotification } from "@integrations/notifications"
 import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it, vi } from "vitest"
 import { taskApiResolver } from "@/test/task-api-resolver"
+import { resolveToolInteractionPolicy } from "../../executors/tool/production/ToolInteractionPolicy"
+import { AskFollowupQuestionToolHandler } from "../../tools/handlers/AskFollowupQuestionToolHandler"
 import { ExecuteCommandToolHandler } from "../../tools/handlers/ExecuteCommandToolHandler"
 import { FocusChainHandler } from "../../tools/handlers/FocusChainHandler"
 import { PhaseReportHandler } from "../../tools/handlers/PhaseReportHandler"
@@ -23,6 +26,7 @@ vi.mock("@core/prompts/responses", () => ({
     formatResponse: {
         toolResult: vi.fn((text: string) => text),
         toolDenied: vi.fn(() => "denied"),
+        invalidFollowup: () => "invalid follow-up",
         toolError: vi.fn((text: string) => text),
     },
 }))
@@ -87,6 +91,53 @@ function config(
 }
 
 describe("handler interaction matrix", () => {
+    it("rejects an unfinished options list before automatic presentation, notification or a live dialog", async () => {
+        const task = config()
+        const present = vi.fn()
+        Object.assign(task.interactions, { present })
+        Object.assign(task, { yoloModeToggled: true })
+        task.autoApprovalSettings.enableNotifications = true
+        vi.mocked(showSystemNotification).mockClear()
+        const call = block(DlineDefaultTool.ASK, { question: "Which?", options: '["One", "Two"' })
+        const result = await resolveToolInteractionPolicy(task, call)
+        expect(result).toBeUndefined()
+        await new AskFollowupQuestionToolHandler().execute(task, call)
+        expect(task.taskState.consecutiveMistakeCount).toBe(1)
+        expect(present).not.toHaveBeenCalled()
+        expect(task.interactions.open).not.toHaveBeenCalled()
+        expect(showSystemNotification).not.toHaveBeenCalled()
+    })
+
+    it("preserves choices verbatim and accepts a different typed reply", async () => {
+        const task = config({ actionId: "reply", text: "Only docs" })
+        task.autoApprovalSettings.enableNotifications = true
+        vi.mocked(showSystemNotification).mockClear()
+        const question = "Which workspace?"
+        const options = ["All workspaces", "I will provide a path"]
+        const call = block(DlineDefaultTool.ASK, { question, options: JSON.stringify(options) })
+        const result = await new AskFollowupQuestionToolHandler().execute(task, call)
+        expect(task.interactions.open).toHaveBeenCalledWith(
+            expect.objectContaining({ kind: "followup", presentation: JSON.stringify({ question, options }) }),
+        )
+        expect(showSystemNotification).toHaveBeenCalledWith(expect.objectContaining({ message: question }))
+        expect(result).toBe("<feedback>\nOnly docs\n</feedback>")
+        expect(task.callbacks.updateClineMessage).not.toHaveBeenCalled()
+    })
+
+    it("resumes a legacy question without choices or another notification", async () => {
+        const task = config()
+        task.autoApprovalSettings.enableNotifications = true
+        vi.mocked(showSystemNotification).mockClear()
+        const call = block(DlineDefaultTool.ASK, { question: "Path?" })
+        const result = await new AskFollowupQuestionToolHandler().continueInteraction(task, call, {
+            actionId: "reply",
+            draft: { text: "docs/guide", images: [], files: [] },
+        })
+        expect(result).toBe("<feedback>\ndocs/guide\n</feedback>")
+        expect(task.interactions.open).not.toHaveBeenCalled()
+        expect(showSystemNotification).not.toHaveBeenCalled()
+    })
+
     it("opens Q&A as qna_response", async () => {
         const taskConfig = config()
         await new QnaRespondHandler().execute(taskConfig, block(DlineDefaultTool.QNA_RESPOND, { response: "Answer" }))

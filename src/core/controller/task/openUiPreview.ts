@@ -4,6 +4,7 @@ import { PreviewService } from "@core/ui-preview/PreviewService"
 import type { Empty } from "@shared/proto/dline/common"
 import type { OpenUiPreviewRequest } from "@shared/proto/dline/task"
 import { resolveUiLanguage } from "@shared/UiLanguage"
+import { standaloneFormat } from "@shared/ui-preview"
 import { HostProvider } from "@/hosts/host-provider"
 import { HostRegistryInfo } from "@/registry"
 import type { Controller } from ".."
@@ -45,12 +46,8 @@ async function showPreview(
     if (!host) return false
     const revision = await previews.read(ref)
     if (controller.currentOpening() !== opening) return false
-    if (
-        runWhenReady &&
-        (revision.framework !== "html" || !revision.files.some(({ path }) => path === "index.html") || !runWhenReady())
-    ) {
-        return false
-    }
+    const hasPage = revision.framework === "html" && revision.files.some(({ path }) => path === "index.html")
+    if (runWhenReady && ((!hasPage && !standaloneFormat(revision)) || !runWhenReady())) return false
     const language = resolveUiLanguage(controller.stateManager.getUiLanguagePreference(), HostRegistryInfo.get()?.displayLanguage)
     await host({
         ...ref,

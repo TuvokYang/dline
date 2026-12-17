@@ -133,7 +133,7 @@ function QueuedEntryBody({ entry }: { entry: InputQueuePanelEntry }) {
                 markdown={markdown}
                 submittedEntities={document !== undefined}
                 testId={`input-queue-markdown-${entry.id}`}
-                variant="queued-pending"
+                variant={entry.mode === "steering" ? "steering-pending" : "queued-pending"}
             />
         </ResourceChipResolverContext.Provider>
     )
@@ -214,9 +214,9 @@ export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, o
                                     // The body carries the user's own text, so it stays on the
                                     // primary foreground token. Mode is signalled by the header
                                     // and the border instead of dimming the whole entry.
-                                    "group rounded border bg-(--vscode-editorWidget-background,var(--vscode-sideBar-background)) px-2 py-1.5 text-xs text-(--vscode-foreground)",
+                                    "group rounded border bg-(--chat-input-tint) px-2 py-1.5 text-xs text-foreground",
                                     entry.mode === "steering"
-                                        ? "border-(--vscode-charts-orange,var(--vscode-focusBorder))"
+                                        ? "chat-message ml-auto w-fit border-(--vscode-charts-orange,var(--vscode-focusBorder))"
                                         : "border-(--vscode-panel-border,var(--vscode-editorWidget-border))",
                                     entry.editing && "italic",
                                     draggingId === entry.id && "opacity-40",
@@ -236,7 +236,6 @@ export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, o
                                     setDraggingId(undefined)
                                 }}
                                 role="option"
-                                style={{ backgroundColor: WIDGET_SURFACE }}
                                 // Roving tabindex: the row is programmatically focusable for
                                 // assistive tech without adding a tab stop per queue entry.
                                 tabIndex={-1}>
@@ -244,7 +243,7 @@ export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, o
                                     className={classes(
                                         "mb-1 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide",
                                         entry.mode === "steering"
-                                            ? "text-(--vscode-charts-orange,var(--vscode-foreground))"
+                                            ? "flex-wrap justify-end text-(--vscode-charts-orange,var(--vscode-foreground))"
                                             : "text-(--vscode-descriptionForeground)",
                                     )}>
                                     <GripVerticalIcon className="size-3 shrink-0 cursor-grab" />

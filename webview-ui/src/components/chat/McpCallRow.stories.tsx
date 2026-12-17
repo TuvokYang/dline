@@ -1,12 +1,14 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { type ReactNode, useMemo, useState } from "react"
+import { expect, userEvent, within } from "storybook/test"
 import { ExtensionStateContext, useExtensionState } from "@/context/ExtensionStateContext"
 import { ChatRowContent } from "./ChatRow"
+import { resolveMessageRowExpanded, toggleMessageRowExpansion } from "./chat-view/utils/messageUtils"
 
 /*
- * An MCP call row through its life: the card stays open while the call is
- * pending or running, and once its response has landed the call is final and
+ * An MCP call row through its life: running calls start open but can be
+ * collapsed manually. Once the response has landed the call is final and
  * folds to its header, request and response together. The header reopens it.
  * Inside the card the tool name is a fixed title that folds the description and
  * arguments on its own; the description is long enough to make that area scroll.
@@ -65,9 +67,14 @@ function responseMessage(ts: number, requestTs: number): UiMessage {
     }
 }
 
-const PENDING_CALL = callMessage(1000)
-const FINAL_CALL = callMessage(2000)
-const MESSAGES = [PENDING_CALL, FINAL_CALL, responseMessage(2001, 2000)]
+const FINAL_CALL = callMessage(1000)
+const RUNNING_CALL = callMessage(2000)
+const MESSAGES: UiMessage[] = [
+    FINAL_CALL,
+    responseMessage(1001, FINAL_CALL.ts),
+    RUNNING_CALL,
+    { ts: 2001, type: "say", say: "mcp_server_request_started" },
+]
 
 /** One row with its own expansion state, as the chat list owns it. */
 function Row({
@@ -79,14 +86,14 @@ function Row({
     isLast: boolean
     initiallyExpanded?: boolean
 }) {
-    const [expanded, setExpanded] = useState(initiallyExpanded)
+    const [rows, setRows] = useState<Record<number, boolean>>(initiallyExpanded ? { [message.ts]: true } : {})
     return (
         <ChatRowContent
-            isExpanded={expanded}
+            isExpanded={resolveMessageRowExpanded(message, rows, MESSAGES)}
             isLast={isLast}
             message={message}
             onSetQuote={() => undefined}
-            onToggleExpand={() => setExpanded((value) => !value)}
+            onToggleExpand={() => setRows((value) => toggleMessageRowExpansion(message, value, MESSAGES))}
         />
     )
 }
@@ -121,7 +128,7 @@ function Gallery() {
         <ExtensionStateContext.Provider value={context}>
             <div className="flex flex-col gap-8">
                 <Section title="Running (no response yet): card open">
-                    <Row isLast={false} message={PENDING_CALL} />
+                    <Row isLast message={RUNNING_CALL} />
                 </Section>
                 <Section title="Final (response landed): folded, click the header to open">
                     <Row isLast={false} message={FINAL_CALL} />
@@ -150,4 +157,16 @@ const meta: Meta<typeof Gallery> = {
 export default meta
 type Story = StoryObj<typeof Gallery>
 
-export const RunningAndFinal: Story = {}
+export const RunningAndFinal: Story = {
+    play: async ({ canvasElement }) => {
+        const calls = within(canvasElement).getAllByTestId("mcp-call")
+        const running = within(calls.find((call) => call.dataset.status === "running")!)
+        const toggle = running.getByTestId("mcp-call-toggle")
+        await expect(running.getByTestId("mcp-request-card")).toBeVisible()
+        await userEvent.click(toggle)
+        await expect(running.queryByTestId("mcp-request-card")).toBeNull()
+        await expect(toggle).toHaveTextContent(TOOL)
+        await userEvent.click(toggle)
+        await expect(running.getByTestId("mcp-tool-arguments")).toBeVisible()
+    },
+}

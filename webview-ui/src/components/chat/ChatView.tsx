@@ -802,10 +802,11 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
         ],
     )
 
+    const footerRef = useRef<HTMLElement>(null)
     const placeholderText = t(hasTaskSurface ? "chatInput.view.messagePlaceholder" : "chatInput.view.taskPlaceholder")
 
     return (
-        <ChatLayout isHidden={isHidden}>
+        <ChatLayout footerRef={footerRef} isHidden={isHidden}>
             <div className="flex flex-col flex-1 overflow-hidden">
                 {showNavbar && <Navbar />}
                 {visibleTask ? (
@@ -868,8 +869,10 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
                             ) : null
                         ) : taskId ? (
                             <TaskActivityPanel
+                                chatState={chatState}
                                 filters={activityFilters}
                                 focusActivityId={focusedActivityId}
+                                messages={messages}
                                 onFiltersChange={handleActivityFiltersChange}
                                 taskId={taskId}
                                 taskInstanceId={taskInstanceId}
@@ -878,7 +881,10 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
                     </>
                 )}
             </div>
-            <footer className="bg-(--vscode-sidebar-background) flex flex-col gap-[0.375rem] mt-3" style={{ gridRow: "2" }}>
+            <footer
+                className="bg-(--vscode-sidebar-background) flex flex-col gap-[0.375rem] mt-3"
+                ref={footerRef}
+                style={{ gridRow: "2" }}>
                 {hasTaskSurface && taskViewState ? (
                     <InteractionHost
                         dispatch={dispatchInteraction}
@@ -895,55 +901,57 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
                 ) : hasTaskSurface && !taskViewState ? (
                     <div role="alert">{t("chatInput.view.interactionUnavailable")}</div>
                 ) : null}
-                <AutoApproveBar />
-                <InputSection
-                    canQueueInput={hasTaskSurface ? queueCanDeliver : false}
-                    chatState={chatState}
-                    draft={interactionDraft}
-                    enabled={hasTaskSurface ? taskInputEnabled : undefined}
-                    imagesAllowed={imagesAllowed}
-                    inputQueue={inputQueue.entries}
-                    messageHandlers={messageHandlers}
-                    onCancelQueuedInput={inputQueue.cancelEdit}
-                    onCancelTask={cancelTask}
-                    onCommitQueuedInput={inputQueue.commitEditWithOutcome}
-                    onDraftAccepted={clearOwnedDraft}
-                    onEditQueuedInput={inputQueue.beginEdit}
-                    onEnqueueInput={inputQueue.enqueueWithOutcome}
-                    onRemoveQueuedInput={inputQueue.remove}
-                    onReorderQueuedInput={inputQueue.reorder}
-                    onReportBugFallback={submitLocalReportBug}
-                    onSubmit={
-                        hasTaskSurface
-                            ? taskViewState?.activeInteraction
-                                ? submitInteractionDraft
-                                : submitOrdinaryTaskDraft
-                            : undefined
-                    }
-                    onToggleQueuedMode={inputQueue.toggleMode}
-                    outputTokensPerSecond={outputTokensPerSecond}
-                    placeholderText={placeholderText}
-                    scrollBehavior={scrollBehavior}
-                    semanticCatalog={semanticCatalog}
-                    shouldDisableFilesAndImages={Boolean(
-                        hasTaskSurface &&
-                            (!taskViewState ||
-                                !interactionSynchronized ||
-                                Boolean(
-                                    taskViewState.activeInteraction &&
-                                        !taskViewState.input.acceptsImages &&
-                                        !taskViewState.input.acceptsFiles,
-                                )),
-                    )}
-                    submissionIdentity={
-                        hasTaskSurface
-                            ? (taskViewState?.activeInteraction?.interactionId ??
-                              `draft-${interactionDraft.ownerRevision ?? "unowned"}`)
-                            : `draft-${interactionDraft.ownerRevision ?? "unowned"}`
-                    }
-                    submissionScope={hasTaskSurface ? taskId : undefined}
-                    submitKind={composerSubmitKind}
-                />
+                <div className="chat-surface mb-2">
+                    <AutoApproveBar />
+                    <InputSection
+                        canQueueInput={hasTaskSurface ? queueCanDeliver : false}
+                        chatState={chatState}
+                        draft={interactionDraft}
+                        enabled={hasTaskSurface ? taskInputEnabled : undefined}
+                        imagesAllowed={imagesAllowed}
+                        inputQueue={inputQueue.entries}
+                        messageHandlers={messageHandlers}
+                        onCancelQueuedInput={inputQueue.cancelEdit}
+                        onCancelTask={cancelTask}
+                        onCommitQueuedInput={inputQueue.commitEditWithOutcome}
+                        onDraftAccepted={clearOwnedDraft}
+                        onEditQueuedInput={inputQueue.beginEdit}
+                        onEnqueueInput={inputQueue.enqueueWithOutcome}
+                        onRemoveQueuedInput={inputQueue.remove}
+                        onReorderQueuedInput={inputQueue.reorder}
+                        onReportBugFallback={submitLocalReportBug}
+                        onSubmit={
+                            hasTaskSurface
+                                ? taskViewState?.activeInteraction
+                                    ? submitInteractionDraft
+                                    : submitOrdinaryTaskDraft
+                                : undefined
+                        }
+                        onToggleQueuedMode={inputQueue.toggleMode}
+                        outputTokensPerSecond={outputTokensPerSecond}
+                        placeholderText={placeholderText}
+                        scrollBehavior={scrollBehavior}
+                        semanticCatalog={semanticCatalog}
+                        shouldDisableFilesAndImages={Boolean(
+                            hasTaskSurface &&
+                                (!taskViewState ||
+                                    !interactionSynchronized ||
+                                    Boolean(
+                                        taskViewState.activeInteraction &&
+                                            !taskViewState.input.acceptsImages &&
+                                            !taskViewState.input.acceptsFiles,
+                                    )),
+                        )}
+                        submissionIdentity={
+                            hasTaskSurface
+                                ? (taskViewState?.activeInteraction?.interactionId ??
+                                  `draft-${interactionDraft.ownerRevision ?? "unowned"}`)
+                                : `draft-${interactionDraft.ownerRevision ?? "unowned"}`
+                        }
+                        submissionScope={hasTaskSurface ? taskId : undefined}
+                        submitKind={composerSubmitKind}
+                    />
+                </div>
             </footer>
         </ChatLayout>
     )

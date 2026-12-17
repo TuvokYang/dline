@@ -15,10 +15,9 @@ import {
 } from "@shared/proto/dline/file"
 import { VSCodeLink } from "@vscode/webview-ui-toolkit/react"
 import React, { useEffect, useRef, useState } from "react"
-import { useClickAway } from "react-use"
 import styled from "styled-components"
 import ShellEnvironmentModal from "@/components/chat/ShellEnvironmentModal"
-import PopupModalContainer from "@/components/common/PopupModalContainer"
+import PopupModalContainer, { type EditorAnchor } from "@/components/common/PopupModalContainer"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useTaskCapabilityToggles } from "@/hooks/useTaskCapabilityToggles"
@@ -43,7 +42,7 @@ function projectDiscoveredToggles(
     )
 }
 
-const ClineRulesToggleModal: React.FC = () => {
+const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
     const { t } = useUiTranslation()
     const {
         globalClineRulesToggles: globalClineRulesTogglesState = {},
@@ -125,9 +124,6 @@ const ClineRulesToggleModal: React.FC = () => {
     const isWindows = !isMacOSOrLinux()
     const [isVisible, setIsVisible] = useState(false)
     const buttonRef = useRef<HTMLDivElement>(null)
-    const modalRef = useRef<HTMLDivElement>(null)
-    const [arrowPosition, setArrowPosition] = useState(0)
-    const [menuPosition, setMenuPosition] = useState(0)
     const [currentView, setCurrentView] = useState<"rules" | "workflows" | "hooks" | "skills" | "subagents" | "environment">(
         "rules",
     )
@@ -599,30 +595,15 @@ const ClineRulesToggleModal: React.FC = () => {
             }
         })
 
-    // Close modal when clicking outside
-    useClickAway(modalRef, () => {
-        setIsVisible(false)
-    })
-
-    // Calculate positions for modal and arrow
-    useEffect(() => {
-        if (isVisible && buttonRef.current) {
-            const buttonRect = buttonRef.current.getBoundingClientRect()
-            const buttonCenter = buttonRect.left + buttonRect.width / 2
-            const rightPosition = document.documentElement.clientWidth - buttonCenter - 5
-
-            setArrowPosition(rightPosition)
-            setMenuPosition(buttonRect.top + 1)
-        }
-    }, [isVisible])
-
     return (
-        <div className="inline-flex min-w-0 max-w-full shrink-0 items-center" ref={modalRef}>
+        <div className="inline-flex min-w-0 max-w-full shrink-0 items-center">
             <div className="inline-flex w-full items-center" ref={buttonRef}>
                 <Tooltip>
                     {!isVisible && <TooltipContent>{t("capabilities.manage")}</TooltipContent>}
                     <TooltipTrigger asChild>
                         <button
+                            aria-expanded={isVisible}
+                            aria-haspopup="dialog"
                             aria-label={t(isVisible ? "capabilities.hide" : "capabilities.show")}
                             className="chat-input-control-outline inline-flex size-[18.5px] shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent p-0 text-foreground shadow-none transition-colors duration-150 hover:bg-toolbar-hover focus-visible:bg-toolbar-hover"
                             onClick={() => setIsVisible(!isVisible)}
@@ -635,11 +616,12 @@ const ClineRulesToggleModal: React.FC = () => {
 
             {isVisible && (
                 <PopupModalContainer
-                    $arrowPosition={arrowPosition}
-                    $height="min(520px, calc(100vh - 110px))"
-                    $maxHeight="min(520px, calc(100vh - 110px))"
-                    $menuPosition={menuPosition}
-                    data-testid="capabilities-popup">
+                    aria-label={t("capabilities.manage")}
+                    data-testid="capabilities-popup"
+                    editorRef={editorRef}
+                    height="min(520px, calc(100vh - 110px))"
+                    onDismiss={() => setIsVisible(false)}
+                    triggerRef={buttonRef}>
                     {/* Fixed header section - tabs and description */}
                     <div className="flex-shrink-0 px-3 pt-2">
                         {/* Tabs container */}

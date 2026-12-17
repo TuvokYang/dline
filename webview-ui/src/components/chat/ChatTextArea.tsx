@@ -29,6 +29,7 @@ import {
 } from "./chat-input-height"
 import { ChatUiText } from "./chat-view/components/ChatUiText"
 import { ChatInputRuntimeControls } from "./input/ChatInputRuntimeControls"
+import { ComposerBoundary } from "./input/ComposerMenu"
 import { ComposerActionButton } from "./input/composer-action/ComposerActionButton"
 import type { ComposerSubmitKind } from "./input/composer-action/composer-action"
 import type { InputQueuePanelMode } from "./input/InputQueuePanel"
@@ -78,7 +79,8 @@ const COMPOSER_PADDING_Y = 2 * CHAT_INPUT_PADDING_Y_PX
 const COMPOSER_MIN_HEIGHT = `calc(${CHAT_INPUT_MIN_ROWS} * ${CHAT_INPUT_LINE_HEIGHT} + ${COMPOSER_PADDING_Y}px)`
 const COMPOSER_MAX_HEIGHT = `calc(${CHAT_INPUT_MAX_HEIGHT_RATIO} * (${CHAT_INPUT_MIN_ROWS} * ${CHAT_INPUT_LINE_HEIGHT} + ${COMPOSER_PADDING_Y}px))`
 
-const PLAN_MODE_COLOR = "var(--vscode-activityWarningBadge-background)"
+const PLAN_MODE_COLOR = "var(--composer-plan, var(--vscode-activityWarningBadge-background))"
+const ACT_MODE_COLOR = "var(--composer-act, var(--vscode-focusBorder))"
 
 type TransientNotice = "rejected_files" | "oversized_images" | "refused_text" | "attachment_limit"
 
@@ -112,7 +114,6 @@ interface ChatTextAreaProps {
     attachmentsDisabled: boolean
     /** Whether the active model reads images natively, so the file dialog offers them. */
     imagesAllowed: boolean
-    onHeightChange?: (height: number) => void
     onFocusChange?: (isFocused: boolean) => void
     /** The catalog every submission of this view is composed against. */
     semanticCatalog: InputSemanticCatalog
@@ -121,9 +122,8 @@ interface ChatTextAreaProps {
 const SwitchContainer = styled.div<{ disabled: boolean }>`
 	display: flex;
 	align-items: center;
-	background-color: transparent;
-	border: 1px solid var(--vscode-input-border);
-	border-radius: 12px;
+	background-color: color-mix(in srgb, var(--vscode-foreground) 7%, transparent);
+	border-radius: var(--radius-chat);
 	overflow: hidden;
 	cursor: ${(props) => (props.disabled ? "not-allowed" : "pointer")};
 	opacity: ${(props) => (props.disabled ? 0.5 : 1)};
@@ -139,7 +139,7 @@ const Slider = styled.div.withConfig({
 	position: absolute;
 	height: 100%;
 	width: 50%;
-	background-color: ${(props) => (props.isPlan ? PLAN_MODE_COLOR : "var(--vscode-focusBorder)")};
+	background-color: ${(props) => (props.isPlan ? PLAN_MODE_COLOR : ACT_MODE_COLOR)};
 	transition: transform 0.2s ease;
 	transform: translateX(${(props) => (props.isAct ? "100%" : "0%")});
 `
@@ -148,9 +148,12 @@ const ButtonGroup = styled.div`
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	flex: 1 1 auto;
+	flex: 1 1 0;
 	min-width: 0;
-	max-width: 100%;
+
+	@container composer (max-width: 310px) {
+		gap: var(--compact-control-gap);
+	}
 `
 
 const ButtonContainer = styled.div`
@@ -208,7 +211,6 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
             outputTokensPerSecond,
             attachmentsDisabled,
             imagesAllowed,
-            onHeightChange,
             onFocusChange,
             semanticCatalog,
         },
@@ -465,7 +467,16 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
               : undefined
 
         return (
-            <div>
+            <div
+                className="chat-composer @container/composer"
+                style={{
+                    outline:
+                        isDraggingOver && !transientNotice
+                            ? "2px dashed var(--vscode-focusBorder)"
+                            : isFocused
+                              ? `1px solid ${mode === "plan" ? PLAN_MODE_COLOR : "var(--vscode-focusBorder)"}`
+                              : undefined,
+                }}>
                 {speech.errorMessage && (
                     <div
                         aria-live="polite"
@@ -488,7 +499,7 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                 {/* biome-ignore lint/a11y/noNoninteractiveElementInteractions: capture handlers block input before the editor while the voice overlay owns the composer. */}
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: capture handlers block input before the editor while the voice overlay owns the composer. */}
                 <div
-                    className="relative flex transition-colors ease-in-out duration-100 px-3.5 py-2.5"
+                    className="relative flex"
                     onBeforeInputCapture={speechActive ? blockSpeechComposerInput : undefined}
                     onCutCapture={speechActive ? blockSpeechComposerInput : undefined}
                     onDragEnter={(event) => {
@@ -505,7 +516,7 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                     onKeyDownCapture={speechActive ? blockSpeechComposerInput : undefined}
                     onPasteCapture={speechActive ? blockSpeechComposerInput : undefined}>
                     {transientNotice && (
-                        <div className="absolute inset-2.5 bg-[rgba(var(--vscode-errorForeground-rgb),0.1)] border-2 border-error rounded-xs flex items-center justify-center z-10 pointer-events-none">
+                        <div className="absolute inset-0 bg-[rgba(var(--vscode-errorForeground-rgb),0.1)] border-2 border-error rounded-chat flex items-center justify-center z-10 pointer-events-none">
                             <span className="text-error font-bold text-xs text-center">
                                 {transientNotice === "attachment_limit"
                                     ? t("chatInput.composer.attachmentLimit", { limit: MAX_IMAGES_AND_FILES_PER_MESSAGE })
@@ -541,7 +552,7 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                     )}
                     <SemanticComposerEditor
                         ariaLabel={t("chatInput.composer.input")}
-                        className={cn("rounded-xs bg-input-background", !isFocused && "border border-input-border")}
+                        className="rounded-t-chat border-0 bg-transparent"
                         composerId={draftId}
                         decorate={decorate}
                         engine={engine}
@@ -559,7 +570,6 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                             setIsFocused(true)
                             onFocusChange?.(true)
                         }}
-                        onHeightChange={onHeightChange}
                         onKeyDown={handleKeyDown}
                         onPaste={resourceInput.handlePaste}
                         onPasteText={resourceInput.handlePastedText}
@@ -582,59 +592,51 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                             // The standard scrollbar properties bypass the webview's ::-webkit-scrollbar theme,
                             // so the colors must be set here or the track renders as an untinted system gutter.
                             scrollbarColor: "var(--vscode-scrollbarSlider-background) transparent",
-                            padding: `${CHAT_INPUT_PADDING_Y_PX}px 28px ${CHAT_INPUT_PADDING_Y_PX}px 9px`,
+                            paddingBlock: CHAT_INPUT_PADDING_Y_PX,
+                            paddingLeft: "1rem",
+                            paddingRight: speech.visible ? 60 : 36,
                             flex: 1,
                             zIndex: 1,
-                            outline:
-                                isDraggingOver && !transientNotice
-                                    ? "2px dashed var(--vscode-focusBorder)"
-                                    : isFocused
-                                      ? `1px solid ${mode === "plan" ? PLAN_MODE_COLOR : "var(--vscode-focusBorder)"}`
-                                      : "none",
-                            outlineOffset: isDraggingOver && !transientNotice ? "1px" : "0px",
+                            outline: "none",
                         }}
                         testId="chat-input"
                     />
                     {speech.overlayStatus && (
                         <SpeechInputOverlay elapsedMs={speech.elapsedMs} frames={speech.frames} status={speech.overlayStatus} />
                     )}
-                    {segments.length === 0 && (
-                        <div className="text-xs absolute bottom-5 left-6.5 right-16 text-(--vscode-input-placeholderForeground)/50 whitespace-nowrap overflow-hidden text-ellipsis pointer-events-none z-1">
+                    {isFocused && segments.length === 0 && !speechActive && !transientNotice && (
+                        <div className="text-xs absolute bottom-2 left-4 right-20 text-input-placeholder truncate pointer-events-none z-1">
                             {t("chatInput.composer.hint")}
                         </div>
                     )}
-                    <div
-                        className="absolute flex items-end bottom-[13px] right-4 z-30 text-xs"
-                        style={{ height: COMPOSER_MIN_HEIGHT }}>
-                        <div className="flex items-center gap-1">
-                            {speech.visible && <SpeechInputButton onToggle={speech.toggle} phase={speech.phase} />}
-                            <ComposerActionButton
-                                onCancel={speechActive ? speech.cancel : onCancelTask}
-                                onSend={trySend}
-                                outputTokensPerSecond={outputTokensPerSecond}
-                                shortcuts={composerShortcutLabels(chatInputSendShortcut)}
-                                state={
-                                    speechActive
-                                        ? {
-                                              canSend: false,
-                                              canQueue: false,
-                                              canCancel: true,
-                                              hasContent: segments.length > 0,
-                                          }
-                                        : {
-                                              canSend: !sendingDisabled,
-                                              submitKind,
-                                              canQueue: Boolean(onSendBlocked) && queueAvailable,
-                                              canCancel: Boolean(onCancelTask),
-                                              hasContent: segments.length > 0,
-                                          }
-                                }
-                            />
-                        </div>
+                    <div className="absolute bottom-1.5 right-3 z-30 flex items-center gap-1 text-xs">
+                        {speech.visible && <SpeechInputButton onToggle={speech.toggle} phase={speech.phase} />}
+                        <ComposerActionButton
+                            onCancel={speechActive ? speech.cancel : onCancelTask}
+                            onSend={trySend}
+                            outputTokensPerSecond={outputTokensPerSecond}
+                            shortcuts={composerShortcutLabels(chatInputSendShortcut)}
+                            state={
+                                speechActive
+                                    ? {
+                                          canSend: false,
+                                          canQueue: false,
+                                          canCancel: true,
+                                          hasContent: segments.length > 0,
+                                      }
+                                    : {
+                                          canSend: !sendingDisabled,
+                                          submitKind,
+                                          canQueue: Boolean(onSendBlocked) && queueAvailable,
+                                          canCancel: Boolean(onCancelTask),
+                                          hasContent: segments.length > 0,
+                                      }
+                            }
+                        />
                     </div>
                 </div>
-                <div className="flex items-center -mt-0.5 px-3 pb-2 gap-2">
-                    <ButtonGroup className="ease-in-out h-5 z-10 flex items-center min-w-0">
+                <div className="composer-toolbar flex items-center gap-2 whitespace-nowrap px-3 pb-2.5 @max-[310px]/composer:gap-(--compact-control-gap) @max-[310px]/composer:px-1">
+                    <ButtonGroup className="z-10 min-h-6">
                         <Tooltip>
                             <TooltipContent>{t("chatInput.composer.addContext")}</TooltipContent>
                             <TooltipTrigger asChild>
@@ -670,24 +672,26 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                             </TooltipTrigger>
                         </Tooltip>
 
-                        <ServersToggleModal />
+                        <ServersToggleModal editorRef={editorRef} />
 
-                        <ClineRulesToggleModal />
+                        <ClineRulesToggleModal editorRef={editorRef} />
 
-                        <ChatInputRuntimeControls
-                            profileControl={
-                                <ModelSwitcher
-                                    draft={modeSwitchDraft}
-                                    draftComposer={transitionComposer}
-                                    onOpenSettings={() => navigateToSettings("api-config")}
-                                />
-                            }
-                        />
+                        <ComposerBoundary editorRef={editorRef}>
+                            <ChatInputRuntimeControls
+                                profileControl={
+                                    <ModelSwitcher
+                                        draft={modeSwitchDraft}
+                                        draftComposer={transitionComposer}
+                                        onOpenSettings={() => navigateToSettings("api-config")}
+                                    />
+                                }
+                            />
+                        </ComposerBoundary>
 
                         <UsageBar />
                     </ButtonGroup>
                     {/* Tooltip for Plan/Act toggle remains outside the conditional rendering */}
-                    <div className="ml-auto shrink-0">
+                    <div className="ml-auto flex shrink-0 items-center">
                         <ModeSwitchDialog
                             onCancel={modeSwitchFlow.cancelSwitch}
                             onConfirm={modeSwitchFlow.confirmSwitch}
@@ -715,11 +719,11 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                                     />
                                 </p>
                             </TooltipContent>
-                            <TooltipTrigger>
-                                <SwitchContainer
-                                    data-testid="mode-switch"
-                                    disabled={modeSwitchFlow.isSwitchPending}
-                                    onClick={onModeToggle}>
+                            <TooltipTrigger
+                                className="chat-input-control-outline rounded-chat border-0 bg-transparent p-0"
+                                disabled={modeSwitchFlow.isSwitchPending}
+                                onClick={onModeToggle}>
+                                <SwitchContainer data-testid="mode-switch" disabled={modeSwitchFlow.isSwitchPending}>
                                     <Slider
                                         isAct={modeSwitchFlow.displayMode === "act"}
                                         isPlan={modeSwitchFlow.displayMode === "plan"}
@@ -728,8 +732,10 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                                         <div
                                             aria-checked={modeSwitchFlow.displayMode === m}
                                             className={cn(
-                                                "pt-0.5 pb-px px-2 z-10 text-xs w-1/2 text-center bg-transparent",
-                                                modeSwitchFlow.displayMode === m ? "text-white" : "text-input-foreground",
+                                                "pt-0.5 pb-px px-2 z-10 text-xs w-1/2 text-center bg-transparent @max-[250px]/composer:px-1",
+                                                modeSwitchFlow.displayMode === m
+                                                    ? "text-[color:var(--composer-active-text,var(--vscode-button-foreground))]"
+                                                    : "text-input-foreground",
                                             )}
                                             key={m}
                                             onMouseLeave={() => setShownTooltipMode(null)}

@@ -19,7 +19,7 @@ const englishUi: UiTranslator = (key, ...args) => translateUi("en", key, ...args
  * workspace file. Reaching outside the workspace is not a kind either; it
  * qualifies only the file and command kinds.
  */
-export type FoldWorkKind = "read" | "write" | "command" | "subagent" | "web" | "browser" | "compaction" | "other"
+export type FoldWorkKind = (typeof WORK_KINDS)[number]
 
 /**
  * Facts a fold header states about its members.
@@ -39,7 +39,7 @@ export interface ActivityFoldSummary {
      * category: "12 read (3 external)" says the reads went outside, while a
      * separate `external` tally would make a reader add it to the total.
      */
-    readonly external: ReadonlyMap<FoldWorkKind, number>
+    readonly external: ReadonlyMap<ExternalKind, number>
     /** Which built-in tool each read, write and other count came from, for the tooltip. */
     readonly tools: ReadonlyMap<string, number>
     /**
@@ -113,7 +113,7 @@ export function summarizeActivityFold(
     context: FoldSummaryContext = {},
 ): ActivityFoldSummary {
     const work = new Map<FoldWorkKind, number>()
-    const external = new Map<FoldWorkKind, number>()
+    const external = new Map<ExternalKind, number>()
     const tools = new Map<string, number>()
     const subagents = new Map<string, number>()
     const failures = fold._failures ?? new Map<FoldFailureKind, number>()
@@ -151,6 +151,9 @@ export function summarizeActivityFold(
         } else if (member.say === "text") assistantMessages += 1
         else if (member.say === "subagent" || member.say === "use_subagents") {
             countSubagents(member, work, subagents)
+        } else if (member.ask === "change_todo_list") {
+            count(work, "todo")
+            count(tools, member.ask)
         } else if (member.say === "tool" || member.ask === "tool") {
             const tool = parseJson<UiSayTool>(member.text)
             const name = tool?.tool
@@ -193,6 +196,11 @@ export function summarizeActivityFold(
             // so it is counted as a message and never as a tool call.
             if (ASSISTANT_TOOLS.has(name)) {
                 assistantMessages += 1
+                continue
+            }
+            if (name === "focusChainChanged") {
+                count(work, "todo")
+                count(tools, "change_todo_list")
                 continue
             }
             count(tools, name)
@@ -348,9 +356,9 @@ export interface ActivityFoldPart {
  * `web tools` and `browser` say the request left the machine through a remote
  * tool rather than through a local one. Reaching outside the workspace is not a
  * kind: it qualifies only the local file and command kinds, which is why
- * `OUTSIDE_KINDS` below is narrower than this list.
+ * `ExternalKind` below is narrower than this list.
  */
-const WORK_KINDS: readonly FoldWorkKind[] = ["read", "write", "command", "subagent", "web", "browser", "compaction", "other"]
+const WORK_KINDS = ["read", "write", "command", "subagent", "web", "browser", "compaction", "todo", "other"] as const
 
 /**
  * The kinds a workspace boundary can qualify.
@@ -359,7 +367,11 @@ const WORK_KINDS: readonly FoldWorkKind[] = ["read", "write", "command", "subage
  * workspace. A web tool or a subagent is not a local operation, and calling one "external" would
  * describe the tool rather than where it ran.
  */
-const OUTSIDE_KINDS: ReadonlySet<FoldWorkKind> = new Set<FoldWorkKind>(["read", "write", "command"])
+function canBeExternal(kind: FoldWorkKind) {
+    return kind === "read" || kind === "write" || kind === "command"
+}
+
+type ExternalKind = Extract<FoldWorkKind, "read" | "write" | "command">
 
 /**
  * One fact per work category, with external reach and failures kept inline.
@@ -373,7 +385,7 @@ export function describeActivityFoldParts(summary: ActivityFoldSummary, t: UiTra
         const count = summary.work.get(kind) ?? 0
         if (count === 0) continue
         const work = t(`chatInput.fold.work.${kind}`, { count })
-        const external = OUTSIDE_KINDS.has(kind) ? (summary.external.get(kind) ?? 0) : 0
+        const external = canBeExternal(kind) ? (summary.external.get(kind) ?? 0) : 0
         const failureKind = FAILURE_KIND[kind]
         const failed = failureKind ? (summary.failures.get(failureKind) ?? 0) : 0
         parts.push({

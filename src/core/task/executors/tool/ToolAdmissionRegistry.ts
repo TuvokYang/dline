@@ -18,6 +18,7 @@ import { type ConfigurableCeilings, type PermissionScopeContext, resolveLaneCont
 import { type ApprovedFilesystemCall, filesystemPaths, parseFilesystemCall } from "../../tools/filesystem/FilesystemCall"
 import { samePath } from "../../tools/filesystem/FilesystemTree"
 import type { FilesystemOperationRequest } from "../../tools/filesystem/types"
+import { parseFollowup } from "../../tools/utils/FollowupQuestion"
 import { findReplaceTextFiles } from "../../tools/utils/replace-text-files"
 import { declaresWritePath, resolveToolPathParam } from "../../tools/utils/tool-path-params"
 import {
@@ -63,7 +64,6 @@ type RequiredParameter = string | readonly string[]
 
 /** Required input fields that can be checked without touching the target. */
 const REQUIRED_PARAMETERS: Partial<Record<DlineDefaultTool, readonly RequiredParameter[]>> = {
-    [DlineDefaultTool.ASK]: ["question"],
     [DlineDefaultTool.ATTEMPT]: ["result"],
     [DlineDefaultTool.BASH]: ["command", "requires_approval"],
     [DlineDefaultTool.KILL_COMMAND]: ["function_id"],
@@ -139,12 +139,13 @@ function hasValue(value: unknown): boolean {
 }
 
 function validateParameters(block: ToolUse, toolName: DlineDefaultTool, snapshot: ToolAdmissionSnapshot): string | undefined {
+    if (toolName === DlineDefaultTool.ASK && !parseFollowup(block.params)) return formatResponse.invalidFollowup()
     if (toolName === DlineDefaultTool.FILESYSTEM_OPERATION) {
         const call = resolveFilesystemCall(block, snapshot)
         if ("invalid" in call) return formatResponse.filesystemInvalid(call.invalid)
     }
     if (
-        (toolName === DlineDefaultTool.RENDER_UI && !parsePreviewRender(block.params)) ||
+        (toolName === DlineDefaultTool.PREVIEW && !parsePreviewRender(block.params)) ||
         (toolName === DlineDefaultTool.READ_UI_PREVIEW && !parsePreviewRead(block.params))
     ) {
         return formatResponse.previewError("invalid_input")
@@ -199,7 +200,7 @@ function validateParameters(block: ToolUse, toolName: DlineDefaultTool, snapshot
 }
 
 function declaredPaths(block: ToolUse, toolName?: DlineDefaultTool): string[] {
-    if (toolName === DlineDefaultTool.READ_UI_PREVIEW || toolName === DlineDefaultTool.RENDER_UI) return []
+    if (toolName === DlineDefaultTool.READ_UI_PREVIEW || toolName === DlineDefaultTool.PREVIEW) return []
     const params = block.params as Record<string, unknown> | undefined
     if (toolName === DlineDefaultTool.FILESYSTEM_OPERATION) {
         const call = parseFilesystemCall(block.params)
@@ -612,7 +613,9 @@ export function prepareRegisteredToolAdmission<T>(input: RegisteredToolAdmission
         return rejectToolCall({
             reason: "invalid_parameters",
             message: invalid,
-            ...(input.canonicalToolName === DlineDefaultTool.MCP_USE || input.canonicalToolName === DlineDefaultTool.MCP_ACCESS
+            ...(input.canonicalToolName === DlineDefaultTool.ASK ||
+            input.canonicalToolName === DlineDefaultTool.MCP_USE ||
+            input.canonicalToolName === DlineDefaultTool.MCP_ACCESS
                 ? { presentation: "model_only" as const }
                 : {}),
         })

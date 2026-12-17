@@ -74,6 +74,8 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
     yoloAutoRespond: '[YOLO MODE] Auto-responding to question: "@QUESTION@"',
     yoloToolResult:
         '[YOLO MODE: User input is not available in non-interactive mode. You must use available tools (read_file, list_files, search_files, etc.) to gather the information you need instead of asking the user. Proceed with using tools to find the answer to your question: "@QUESTION@"]',
+    invalidFollowup:
+        "Question not sent. Retry ask_followup_question with one non-blank question and options as a JSON array of 2–5 non-blank strings the user can send as replies.",
     askFollowupNotificationSubtitle: "Dline has a question...",
 
     // MakePlanHandler
