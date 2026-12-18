@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/sdk/shared/protocol.js"
 import {
     CallToolResultSchema,
     GetPromptResultSchema,
@@ -1394,6 +1395,19 @@ export class McpHub {
         }
     }
 
+    /** Snapshot the effective limit in seconds when a call starts, not when its history is viewed. */
+    requestTimeout(serverName: string, method: "tools/call" | "resources/read"): number {
+        if (method === "resources/read") return DEFAULT_REQUEST_TIMEOUT_MSEC / 1000
+        const server = this.connections.find((connection) => connection.server.name === serverName)?.server
+        if (!server) return DEFAULT_MCP_TIMEOUT_SECONDS
+        try {
+            return ServerConfigSchema.parse(JSON.parse(server.config)).timeout
+        } catch {
+            Logger.error(`Failed to parse timeout configuration for server ${serverName}`)
+            return DEFAULT_MCP_TIMEOUT_SECONDS
+        }
+    }
+
     async readResource(serverName: string, uri: string): Promise<McpResourceResponse> {
         const connection = this.connections.find((conn) => conn.server.name === serverName)
         if (!connection) {
@@ -1465,6 +1479,7 @@ export class McpHub {
         toolName: string,
         toolArguments: Record<string, unknown> | undefined,
         ulid: string,
+        timeoutSeconds = this.requestTimeout(serverName, "tools/call"),
     ): Promise<McpToolCallResponse> {
         const observation = new McpCallObservation({ taskId: ulid, argumentCount: Object.keys(toolArguments ?? {}).length })
         return observation.run(async () => {
@@ -1479,15 +1494,8 @@ export class McpHub {
                 throw new Error(`Server "${serverName}" is disabled and cannot be used`)
             }
 
-            let timeout = secondsToMs(DEFAULT_MCP_TIMEOUT_SECONDS)
             observation.setStage("configuration")
-            try {
-                const config = JSON.parse(connection.server.config)
-                const parsedConfig = ServerConfigSchema.parse(config)
-                timeout = secondsToMs(parsedConfig.timeout)
-            } catch (error) {
-                Logger.error(`Failed to parse timeout configuration for server ${serverName}: ${error}`)
-            }
+            const timeout = secondsToMs(timeoutSeconds)
 
             this.telemetryService.captureMcpToolCall(
                 ulid,

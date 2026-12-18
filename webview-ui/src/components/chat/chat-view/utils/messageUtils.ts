@@ -3,7 +3,7 @@
  */
 
 import { filterDrawnMessages } from "@shared/chat/drawnMessages"
-import { isMcpRequest, nearestPriorMcpRequestIndex, parseMcpServerResponse } from "@shared/chat/mcpResponseRows"
+import { isMcpRequest, mcpStartFor, nearestPriorMcpRequestIndex, parseMcpServerResponse } from "@shared/chat/mcpResponseRows"
 import { combineApiRequests } from "@shared/combineApiRequests"
 import { combineCommandSequences } from "@shared/combineCommandSequences"
 import type { TaskViewState, UiMessage, UiSayBrowserAction, UiSayTool } from "@shared/ExtensionMessage"
@@ -140,33 +140,42 @@ export function resolveApiErrorMessage(input: ApiErrorMessageInput): string | un
     return input.lastModifiedMessage?.ask === "api_req_failed" ? input.lastModifiedMessage.text : input.streamingFailedMessage
 }
 
-/** The start marker has no request ID. Notifications may follow it before the response arrives. */
-export function isMcpRunning(messages: readonly UiMessage[], requestTs: number): boolean {
-    let index = messages.length - 1
-    while (messages[index]?.say === "mcp_notification") index--
-    if (messages[index]?.say !== "mcp_server_request_started") return false
-    return messages[nearestPriorMcpRequestIndex(messages, index)]?.ts === requestTs
+/** Parallel calls can interleave starts, notifications and responses in the same live batch. */
+function findMcpStart(messages: readonly UiMessage[], requestTs: number, finished: boolean) {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const row = messages[index]
+        if (isMcpRequest(row) && row.ts === requestTs) break
+        if (row.say === "mcp_server_request_started") {
+            const start = mcpStartFor(messages, index, requestTs)
+            if (start) return start
+        } else if (!finished && !isMcpRequest(row) && row.say !== "mcp_notification" && row.say !== "mcp_server_response") {
+            break
+        }
+    }
+    return undefined
 }
 
 /** Use the same final-response and start-marker rules in chat and activity filters. */
 export function mcpCallState(messages: readonly UiMessage[], message: UiMessage) {
     const responses = collectMcpResponses(messages, message.ts)
-    const status =
-        responses.length && !message.partial
-            ? responses.some((response) => response.isError)
-                ? "failed"
-                : "completed"
-            : isMcpRunning(messages, message.ts)
-              ? "running"
-              : "pending"
-    return { responses, status } as const
+    const finished = responses.length > 0 && !message.partial
+    const start = findMcpStart(messages, message.ts, finished)
+    const status = finished
+        ? responses.some((response) => response.isError)
+            ? "failed"
+            : "completed"
+        : start
+          ? "running"
+          : "pending"
+    const timing = start && { ...start, finishedAt: finished ? responses.at(-1)?.finishedAt : undefined }
+    return { responses, status, timing } as const
 }
 
 export function collectMcpResponses(messages: readonly UiMessage[], requestTs: number) {
     const structured = messages.flatMap((message) => {
         if (message.say !== "mcp_server_response") return []
         const response = parseMcpServerResponse(message.text)
-        return response.requestTs === requestTs ? [response] : []
+        return response.requestTs === requestTs ? [{ ...response, finishedAt: message.ts }] : []
     })
     if (structured.length > 0) return structured
 
@@ -179,7 +188,7 @@ export function collectMcpResponses(messages: readonly UiMessage[], requestTs: n
             const linkedRequestExists = messages.some((message) => message.ts === response.requestTs && isMcpRequest(message))
             if (linkedRequestExists) return []
         }
-        return nearestPriorMcpRequestIndex(messages, index) === requestIndex ? [response] : []
+        return nearestPriorMcpRequestIndex(messages, index) === requestIndex ? [{ ...response, finishedAt: candidate.ts }] : []
     })
 }
 

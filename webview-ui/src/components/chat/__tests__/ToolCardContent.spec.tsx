@@ -1,4 +1,6 @@
+import { mcpStartMessage } from "@shared/chat/mcpResponseRows"
 import { normalizeCodeExecutionOutput } from "@shared/code-execution-tools"
+import type { UiMessage } from "@shared/ExtensionMessage"
 import { inlinePreview } from "@shared/ui-preview"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
@@ -9,6 +11,7 @@ import { isActivityFold } from "../chat-view/utils/chatRowKinds"
 import { groupChatRows, resolveMessageRowExpanded, toggleMessageRowExpansion } from "../chat-view/utils/messageUtils"
 import { DiffEditRow } from "../DiffEditRow"
 import LoadCapabilityRow from "../LoadCapabilityRow"
+import McpCallRow from "../McpCallRow"
 import WebFetchRow from "../WebFetchRow"
 import WebSearchRow from "../WebSearchRow"
 
@@ -17,11 +20,57 @@ vi.mock("@/config/platform.config", () => ({
     PLATFORM_CONFIG: { type: 0, postMessage: videoBridge.postMessage },
     PlatformType: { VSCODE: 0 },
 }))
-vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => ({ taskViewState: videoBridge.opening }) }))
+vi.mock("@/context/ExtensionStateContext", () => ({
+    useExtensionState: () => ({ taskViewState: videoBridge.opening, mcpServers: [], mcpMarketplaceCatalog: { items: [] } }),
+}))
 const openUrl = vi.hoisted(() => vi.fn().mockResolvedValue({}))
 vi.mock("@/services/grpc-client", () => ({ FileServiceClient: {}, TaskServiceClient: {}, UiServiceClient: { openUrl } }))
 
 describe("tool card content across disclosure and history", () => {
+    it("times parallel MCP calls only in Activities and freezes the duration at the matching response", () => {
+        vi.useFakeTimers()
+        vi.setSystemTime(12_000)
+        const call: UiMessage = {
+            ts: 500,
+            type: "say",
+            say: "use_mcp_server",
+            text: JSON.stringify({ serverName: "fixture", type: "use_mcp_tool", toolName: "check" }),
+        }
+        const messages: UiMessage[] = [call, { ...call, ts: 700 }]
+        const card = (activity: boolean) => (
+            <McpCallRow activity={activity} isExpanded={false} message={call} messages={messages} onToggleExpand={vi.fn()} />
+        )
+        try {
+            const { rerender } = render(card(true))
+            expect(screen.queryByTestId("mcp-timing")).toBeNull()
+            messages.push(
+                { ts: 5000, type: "say", say: "mcp_server_request_started", text: mcpStartMessage(500, 75) },
+                { ts: 8000, type: "say", say: "mcp_server_request_started", text: mcpStartMessage(700, 30) },
+            )
+            rerender(card(false))
+            expect(screen.queryByTestId("mcp-timing")).toBeNull()
+            rerender(card(true))
+            expect(screen.getByTestId("mcp-runtime-timeout")).toHaveTextContent("75 s")
+            expect(screen.getByTestId("mcp-elapsed")).toHaveTextContent("7s")
+            act(() => vi.advanceTimersByTime(2000))
+            expect(screen.getByTestId("mcp-elapsed")).toHaveTextContent("9s")
+            messages.push({
+                ts: 14_500,
+                type: "say",
+                say: "mcp_server_response",
+                text: JSON.stringify({ type: "mcp_server_response", requestTs: 500, responses: ["failed"], isError: true }),
+            })
+            rerender(card(true))
+            act(() => vi.advanceTimersByTime(5000))
+            expect(screen.getByTestId("mcp-call")).toHaveAttribute("data-status", "failed")
+            expect(screen.getByTestId("mcp-elapsed")).toHaveTextContent("9s")
+            rerender(card(false))
+            expect(screen.queryByTestId("mcp-timing")).toBeNull()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it("shows only a reported HTTP status and retains the page when reopened", () => {
         const page = { schemaVersion: 1, url: "https://example.invalid", status: "completed", content: "Page" } as const
         const { rerender } = render(<WebFetchRow pendingApproval={false} webFetch={{ ...page, statusCode: 206 }} />)

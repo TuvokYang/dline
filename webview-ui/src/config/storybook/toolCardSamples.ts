@@ -187,6 +187,8 @@ function measuredRequest(roundId: string, providerDurationMs: number, inputToken
     return say("api_req_started", text)
 }
 
+const inspectTs = Date.now() - 500
+
 function lookup(name: string, response = "OK") {
     const call = say(
         "use_mcp_server",
@@ -234,7 +236,9 @@ export const samples: Record<string, UiMessage[]> = {
     ],
     "MCP · use_mcp_tool / access_mcp_resource": [
         ...lookup("history_log", Array.from({ length: 100 }, (_, i) => `Session ${i + 1}: connection restored`).join("\n")),
-        ...toolPreview.filter((row) => row.say === "use_mcp_server" || row.say === "mcp_server_response"),
+        ...toolPreview.filter((row) =>
+            ["use_mcp_server", "mcp_server_request_started", "mcp_server_response"].includes(row.say ?? ""),
+        ),
         resource,
         say(
             "mcp_server_response",
@@ -243,9 +247,9 @@ export const samples: Record<string, UiMessage[]> = {
         say(
             "use_mcp_server",
             JSON.stringify({ type: "use_mcp_tool", serverName: "workspace", toolName: "inspect", arguments: "{}" }),
-            { ts: Date.now() - 500 },
+            { ts: inspectTs },
         ),
-        say("mcp_server_request_started", "", { ts: Date.now() - 400 }),
+        say("mcp_server_request_started", JSON.stringify({ requestTs: inspectTs, timeoutSeconds: 120 }), { ts: inspectTs + 100 }),
     ],
     "能力 · load_skill / load_workflow / load_mcp / load_mcp_documentation": [
         ...toolPreview.filter((row) => row.say === "tool"),
@@ -514,7 +518,7 @@ export function toolCardTranscript(): UiMessage[] {
         if (row.checkpointSource?.kind === "pre_edit") {
             next.checkpointSource = { ...row.checkpointSource, toolTs: times.get(row.checkpointSource.toolTs)! }
         }
-        if (row.say === "mcp_server_response" && row.text) {
+        if ((row.say === "mcp_server_response" || row.say === "mcp_server_request_started") && row.text) {
             const payload = JSON.parse(row.text)
             next.text = JSON.stringify({ ...payload, requestTs: times.get(payload.requestTs) })
         }

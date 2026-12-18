@@ -167,6 +167,15 @@ function mcpCall(ts: number, serverName: string, toolName: string, args: Record<
     }
 }
 
+function mcpStart(requestTs: number, timeoutSeconds: number): UiMessage {
+    return {
+        ts: requestTs + 10,
+        type: "say",
+        say: "mcp_server_request_started",
+        text: JSON.stringify({ requestTs, timeoutSeconds }),
+    }
+}
+
 function mcpResponse(requestTs: number, response: string, isError: boolean): UiMessage {
     return {
         ts: requestTs + 100,
@@ -219,8 +228,10 @@ export const toolPreview: UiMessage[] = [
         retries: 3,
         timeout: 60,
     }),
+    mcpStart(requestTs, 60),
     mcpResponse(requestTs, "Connection restored", false),
     mcpCall(requestTs + 300, "workspace", "connect", { path: "app", timeout: 30 }),
+    mcpStart(requestTs + 300, 30),
     mcpResponse(requestTs + 300, "Connection timed out after 30 seconds.", true),
     mcpCall(requestTs + 600, "easyeda-oauth", "check_session", { project: "workspace/app" }),
     {

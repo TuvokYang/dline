@@ -24,6 +24,7 @@ export const activityEn = {
     "chatRows.activity.empty": "No matching activities.",
     "chatRows.activity.environmentTitle": ({ environment }: { environment: string }) => `Environment: ${environment}`,
     "chatRows.activity.commandTimeoutAria": ({ timeout }: { timeout: string }) => `Command timeout: ${timeout}`,
+    "chatRows.activity.mcpTimeoutAria": ({ timeout }: { timeout: string }) => `MCP timeout: ${timeout}`,
     "chatRows.activity.tabs.work": "Work",
     "chatRows.activity.tabs.activities": "Activities",
     "chatRows.subagent.title": ({

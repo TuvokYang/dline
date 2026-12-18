@@ -33,7 +33,7 @@ function TimeValue({ label, children, testId }: { label: string; children: React
 }
 
 interface RunTimingProps {
-    kind: "command" | "subagent"
+    kind: "command" | "subagent" | "mcp"
     startedAt?: number
     finishedAt?: number
     timeoutSeconds?: number
@@ -67,9 +67,9 @@ export function RunTiming({ kind, startedAt, finishedAt, timeoutSeconds, active 
             {limit && (
                 <TimeValue
                     label={
-                        kind === "command"
-                            ? t("chatRows.activity.commandTimeoutAria", { timeout: limit })
-                            : t("chatRows.subagent.runtime.timeoutAria", { duration: limit })
+                        kind === "subagent"
+                            ? t("chatRows.subagent.runtime.timeoutAria", { duration: limit })
+                            : t(`chatRows.activity.${kind}TimeoutAria`, { timeout: limit })
                     }
                     testId={`${kind}-runtime-timeout`}>
                     <AlarmClockIcon aria-hidden="true" className="size-[1em] shrink-0" />

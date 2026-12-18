@@ -3,13 +3,7 @@ import type { UiMessage } from "@shared/ExtensionMessage"
 import type { LoadCapabilityKind, LoadCapabilityPayload } from "@shared/load-capabilities"
 import type { ChatState } from "../chat-view/types/chatTypes"
 import { readLoadCapability } from "../chat-view/utils/foldContext"
-import {
-    isMcpRunning,
-    mcpCallState,
-    readTool,
-    resolveMessageRowExpanded,
-    toggleMessageRowExpansion,
-} from "../chat-view/utils/messageUtils"
+import { mcpCallState, readTool, resolveMessageRowExpanded, toggleMessageRowExpansion } from "../chat-view/utils/messageUtils"
 import LoadCapabilityRow from "../LoadCapabilityRow"
 import McpCallRow from "../McpCallRow"
 
@@ -27,7 +21,6 @@ export function conversationTools(
     const rows: ConversationTool[] = []
     for (const message of messages) {
         if (isMcpRequest(message)) {
-            if (status === "active" && !isMcpRunning(messages, message.ts)) continue
             if (status !== "all") {
                 const state = mcpCallState(messages, message).status
                 if (status === "active" ? state !== "running" : state !== "completed" && state !== "failed") continue

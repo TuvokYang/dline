@@ -1,6 +1,7 @@
 import { resolveProvider } from "@core/api/provider-resolution"
 import type { ToolUse } from "@core/assistant-message"
 import { formatResponse } from "@core/prompts/responses"
+import { mcpStartMessage } from "@shared/chat/mcpResponseRows"
 import { UiAskUseMcpServer, UiSayMcpServerResponse } from "@shared/ExtensionMessage"
 import type { McpResourceResponse } from "@shared/mcp"
 import {
@@ -134,7 +135,8 @@ export class AccessMcpResourceHandler implements IFullyManagedTool {
             throw error
         }
 
-        await config.callbacks.say("mcp_server_request_started")
+        const timeoutSeconds = config.services.mcpHub.requestTimeout(server_name, "resources/read")
+        await config.callbacks.say("mcp_server_request_started", mcpStartMessage(requestTs, timeoutSeconds))
 
         // Hooks may yield while the owner's live connection changes.
         if ((config.isSubagentExecution || config.subagentCapabilitySelection) && !isAvailable()) return unavailable()

@@ -26,6 +26,7 @@ export const activityZhCN = {
     "chatRows.activity.empty": "没有匹配的活动。",
     "chatRows.activity.environmentTitle": ({ environment }) => `环境：${environment}`,
     "chatRows.activity.commandTimeoutAria": ({ timeout }) => `命令超时：${timeout}`,
+    "chatRows.activity.mcpTimeoutAria": ({ timeout }) => `MCP 超时：${timeout}`,
     "chatRows.activity.tabs.work": "工作",
     "chatRows.activity.tabs.activities": "活动",
     "chatRows.subagent.title": ({ phase, count, name }) => {

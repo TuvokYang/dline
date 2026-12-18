@@ -8,6 +8,7 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { findMatchingResourceOrTemplate, getMcpServerDisplayName } from "@/utils/mcp"
+import { RunTiming, timedHeader } from "./activity/RunTiming"
 import { ChatUiText } from "./chat-view/components/ChatUiText"
 import { mcpCallState } from "./chat-view/utils/messageUtils"
 import { ToolBody } from "./ToolBody"
@@ -73,7 +74,8 @@ const McpCallRow = ({ activity, message, messages, isExpanded, onToggleExpand }:
     if (!request?.serverName) return null
     const server = mcpServers.find((item) => item.name === request.serverName)
     const name = getMcpServerDisplayName(request.serverName, mcpMarketplaceCatalog)
-    const { responses, status } = mcpCallState(messages, message)
+    const { responses, status, timing } = mcpCallState(messages, message)
+    const timed = activity && timing
     const responseTexts = responses.flatMap((response) => response.responses)
     const hasResponse = responses.length > 0
     const heading = t(`chatRows.mcp.heading.${status}`, { server: "{server}" })
@@ -83,9 +85,12 @@ const McpCallRow = ({ activity, message, messages, isExpanded, onToggleExpand }:
         request.type === "use_mcp_tool" ? server?.tools?.find((tool) => tool.name === request.toolName)?.description || "" : ""
 
     return (
-        <div className={cn(toolRow, "chat-output-stack overflow-y-auto")} data-status={status} data-testid="mcp-call">
+        <div
+            className={cn(toolRow, "chat-output-stack overflow-y-auto", timed && "@container")}
+            data-status={status}
+            data-testid="mcp-call">
             {(activity || showCard) && <StatusRail status={status} testId="mcp-accent" />}
-            <div className={cn(toolHeader, "shrink-0", showCard && "bg-foreground/5")}>
+            <div className={cn(toolHeader, "shrink-0", timed && [timedHeader, "items-start"], showCard && "bg-foreground/5")}>
                 <button
                     aria-expanded={canToggle ? isExpanded : undefined}
                     aria-label={canToggle ? t(isExpanded ? "chatRows.mcp.collapseCall" : "chatRows.mcp.expandCall") : undefined}
@@ -118,6 +123,7 @@ const McpCallRow = ({ activity, message, messages, isExpanded, onToggleExpand }:
                         <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0", isExpanded && "rotate-90")} />
                     )}
                 </button>
+                {timed && <RunTiming active={status === "running"} kind="mcp" {...timed} />}
             </div>
             {showCard && (
                 <ToolBody className={toolDetail} testId="mcp-request-card">

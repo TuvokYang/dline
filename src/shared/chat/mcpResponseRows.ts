@@ -1,5 +1,28 @@
 import type { UiMessage } from "../ExtensionMessage"
 
+export function mcpStartMessage(requestTs: number, timeoutSeconds: number): string {
+    return JSON.stringify({ requestTs, timeoutSeconds })
+}
+
+/** Only legacy empty markers rely on adjacency; a structured marker belongs to exactly one request. */
+export function mcpStartFor(messages: readonly UiMessage[], index: number, requestTs: number) {
+    const marker = messages[index]
+    if (marker?.say !== "mcp_server_request_started") return undefined
+    if (!marker.text) {
+        if (messages[nearestPriorMcpRequestIndex(messages, index)]?.ts !== requestTs) return undefined
+        return { startedAt: marker.ts, timeoutSeconds: undefined }
+    }
+    try {
+        const start: { requestTs?: unknown; timeoutSeconds?: unknown } | null = JSON.parse(marker.text)
+        if (start?.requestTs !== requestTs) return undefined
+        const { timeoutSeconds } = start
+        if (typeof timeoutSeconds !== "number" || !Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) return undefined
+        return { startedAt: marker.ts, timeoutSeconds }
+    } catch {
+        return undefined
+    }
+}
+
 export interface ParsedMcpServerResponse {
     requestTs?: number
     responses: string[]
