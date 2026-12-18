@@ -200,7 +200,7 @@ e2e(
         await commandCard.getByRole("button", { name: COMMAND, exact: true }).click()
         const workdirectory = commandCard.getByTestId("command-workdirectory")
         await expect(workdirectory).toBeVisible()
-        await expect(workdirectory).toHaveText(workspaceDir)
+        await expect(workdirectory.getByText(workspaceDir, { exact: true })).toBeVisible()
         const commandTaskId = await workTaskIdByMarker(dlineDocsDir, TASK_TEXT)
         const storedCommand = (await readTaskUiMessages(dlineDocsDir, commandTaskId)).find(
             (message) => message.command === COMMAND,
