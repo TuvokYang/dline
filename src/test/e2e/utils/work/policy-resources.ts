@@ -175,12 +175,11 @@ export async function writeWorkspaceTaskStartHook(hookPath: string, markerPath: 
 export async function enableWorkspaceTaskStartHook(sidebar: Frame, workspaceName: string): Promise<void> {
     const toggle = hookRow(sidebar, workspaceName, "TaskStart").getByRole("switch")
     await expect(toggle).toHaveCount(1)
-    if (await toggle.isDisabled()) {
-        await expect(toggle).toHaveAttribute("data-state", "checked")
-        return
+    // Windows hooks are enabled by file presence; only POSIX templates start non-executable.
+    if (process.platform !== "win32") {
+        await expect(toggle).toHaveAttribute("data-state", "unchecked")
+        await toggle.click()
     }
-    await expect(toggle).toHaveAttribute("data-state", "unchecked")
-    await toggle.click()
     await expect(toggle).toHaveAttribute("data-state", "checked")
 }
 
