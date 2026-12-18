@@ -8,7 +8,7 @@ interface McpToolRequestProps {
     description: string
     /** Raw JSON arguments of the call. Absent or `{}` renders no arguments block. */
     argumentsJson?: string
-    /** With a response below, the details keep at most 30vh so the response always has room. */
+    /** Once the response arrives, share the available height with it. */
     hasResponse: boolean
 }
 
@@ -106,10 +106,7 @@ const McpToolRequest = ({ toolName, description, argumentsJson, hasResponse }: M
             </button>
             {showDetails && (
                 <div
-                    className={cn(
-                        "themed-scrollbar min-h-0 overflow-y-auto overscroll-x-contain px-2.5",
-                        hasResponse ? "max-h-[min(30vh,25cqh)] shrink-0 pb-0.5" : "pb-2",
-                    )}
+                    className={cn("themed-scrollbar px-2.5", hasResponse ? "tool-request pb-0.5" : "tool-result pb-2")}
                     data-testid="mcp-request-body">
                     {description && (
                         <div>

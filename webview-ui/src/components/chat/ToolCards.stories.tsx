@@ -75,7 +75,10 @@ function ToolCards({ initialTab, initialCategory = "" }: { initialTab: TaskConte
                                         <option key={title}>{title}</option>
                                     ))}
                                 </select>
-                                <div className="min-h-0 flex-1 overflow-y-auto pb-4" data-testid="chat-cards" key={category}>
+                                <div
+                                    className="min-h-0 flex-1 overflow-y-auto pb-4 [container-type:size]"
+                                    data-testid="chat-cards"
+                                    key={category}>
                                     {visible.map((section) => (
                                         <section data-sample={section.title} key={section.title}>
                                             <h2 className="mx-3.5 border-t py-2 text-xs text-description wrap-anywhere">
@@ -177,7 +180,13 @@ async function checkSkill(container: HTMLElement) {
     await expect(within(details).getAllByRole("definition")).toHaveLength(5)
     await expect(details).toHaveTextContent(".agents/skills/workspace-check/SKILL.md")
     const body = details.querySelector("pre")!
+    const metadata = details.querySelector("dl")!
     await expect(body.scrollHeight).toBeGreaterThan(body.clientHeight)
+    await expect(body.clientHeight).toBeGreaterThan(0)
+    await expect(metadata.clientHeight).toBeLessThanOrEqual(body.clientHeight + 1)
+    body.scrollTop = body.scrollHeight
+    await expect(body.scrollTop + body.clientHeight).toBeGreaterThanOrEqual(body.scrollHeight - 1)
+    await expect(details.scrollTop).toBe(0)
     await userEvent.click(toggle)
     await expect(details).not.toBeInTheDocument()
 }
@@ -198,6 +207,23 @@ export const ChatArea: Story = {
             await expect(approval.innerText.trim().length).toBeGreaterThan(0)
         }
         await checkSkill(canvasElement)
+    },
+}
+
+export const CommandSplit: Story = {
+    args: { initialTab: "chat", initialCategory: "命令 · execute_command / kill_command" },
+    play: async ({ canvasElement }) => {
+        const chat = within(await within(canvasElement).findByTestId("chat-cards"))
+        const card = chat.getAllByTestId("command-card").find((node) => node.dataset.status === "running")!
+        const command = within(card).queryByTestId("command-preview")
+        if (command) await userEvent.click(command)
+        const line = await within(card).findByTestId("command-text-scroll")
+        const output = within(card).getByTestId("command-output-scroll")
+        await expect(line.scrollHeight).toBeGreaterThan(line.clientHeight)
+        await expect(output.scrollHeight).toBeGreaterThan(output.clientHeight)
+        await expect(line.clientHeight).toBeGreaterThan(0)
+        await expect(line.clientHeight).toBeLessThanOrEqual(output.clientHeight + 1)
+        await expect(within(card).getByTestId("command-workdirectory")).toBeVisible()
     },
 }
 

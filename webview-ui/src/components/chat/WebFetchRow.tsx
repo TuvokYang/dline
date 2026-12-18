@@ -5,6 +5,7 @@ import { useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { UiServiceClient } from "@/services/grpc-client"
 import HostedCallDeferredNotice from "./HostedCallDeferredNotice"
+import { ToolBody } from "./ToolBody"
 import ToolCardHeader from "./ToolCardHeader"
 import WebRequest from "./WebRequest"
 
@@ -26,11 +27,11 @@ interface FetchedContentProps {
 const FetchedContent = ({ content, expanded, onToggle }: FetchedContentProps) => {
     const { t } = useUiTranslation()
     return (
-        <div className="flex min-h-0 flex-col border-t border-editor-widget-border/50 pt-1.5">
+        <>
             <button
                 aria-expanded={expanded}
                 aria-label={expanded ? t("chatRows.webFetch.collapseContent") : t("chatRows.webFetch.expandContent")}
-                className="flex w-full shrink-0 cursor-pointer items-center gap-1 border-0 bg-transparent text-left text-xs text-description"
+                className="flex w-full shrink-0 cursor-pointer items-center gap-1 border-0 border-t border-editor-widget-border/50 bg-transparent pt-1.5 text-left text-xs text-description"
                 data-testid="web-fetch-details-toggle"
                 onClick={onToggle}
                 type="button">
@@ -43,12 +44,12 @@ const FetchedContent = ({ content, expanded, onToggle }: FetchedContentProps) =>
             </button>
             {expanded && (
                 <div
-                    className="mt-1 min-h-7 max-h-[40vh] overflow-y-auto overscroll-contain border-t border-editor-widget-border/50 pt-1.5 pr-1"
+                    className="tool-result min-h-7 overscroll-contain border-t border-editor-widget-border/50 pt-1.5 pr-1"
                     data-testid="web-fetch-results">
                     <div className="ph-no-capture break-words whitespace-pre-wrap text-xs">{content}</div>
                 </div>
             )}
-        </div>
+        </>
     )
 }
 
@@ -76,7 +77,7 @@ const WebFetchRow = ({ pendingApproval, url, webFetch }: WebFetchRowProps) => {
             status={webFetch?.status}
             target={resolvedUrl}
             title={t("chatRows.webFetch.title", { ask: pendingApproval })}>
-            <div className="flex min-h-0 flex-col gap-[inherit]">
+            <ToolBody className="gap-[inherit]">
                 <WebRequest
                     kind="web-fetch"
                     pendingApproval={pendingApproval}
@@ -99,7 +100,7 @@ const WebFetchRow = ({ pendingApproval, url, webFetch }: WebFetchRowProps) => {
                 </WebRequest>
                 {webFetch?.status === "deferred" && <HostedCallDeferredNotice action="fetch" testId="web-fetch-deferred" />}
                 {content && <FetchedContent content={content} expanded={contentExpanded} onToggle={toggleContent} />}
-            </div>
+            </ToolBody>
         </ToolCardHeader>
     )
 }

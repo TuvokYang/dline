@@ -4,7 +4,7 @@ import { useMemo } from "react"
 import { type UiMessageKey, type UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
+import { ToolBody } from "./ToolBody"
 import {
     StatusLabel,
     StatusRail,
@@ -85,11 +85,9 @@ export default function LoadCapabilityRow({ activity, payload, isExpanded, onTog
  */
 function ExpandedContent({ details, body }: { details: LoadCapabilityDetail[]; body?: string }) {
     return (
-        <div
-            className={cn(toolDetail, "px-2.5 py-2 text-sm", TOOL_RESPONSE_SCROLL_CLASS)}
-            data-testid="load-capability-details-scroll">
+        <ToolBody className={cn(toolDetail, "gap-2 px-2.5 py-2 text-sm")} testId="load-capability-details-scroll">
             {details.length > 0 ? (
-                <dl className="space-y-1">
+                <dl className={cn("m-0 space-y-1", body ? "tool-request" : "tool-result")}>
                     {details.map((detail) => (
                         <div className="grid grid-cols-[min(38%,120px)_minmax(0,1fr)] gap-2" key={detail.label}>
                             <dt className="text-description">{detail.label}</dt>
@@ -98,10 +96,8 @@ function ExpandedContent({ details, body }: { details: LoadCapabilityDetail[]; b
                     ))}
                 </dl>
             ) : null}
-            {body ? (
-                <pre className="ph-no-capture mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs">{body}</pre>
-            ) : null}
-        </div>
+            {body ? <pre className="tool-result ph-no-capture m-0 whitespace-pre-wrap wrap-anywhere text-xs">{body}</pre> : null}
+        </ToolBody>
     )
 }
 

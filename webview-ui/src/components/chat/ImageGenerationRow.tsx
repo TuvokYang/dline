@@ -7,7 +7,7 @@ import { type UiMessageKey } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { FileServiceClient, UiServiceClient } from "@/services/grpc-client"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
+import { ToolBody } from "./ToolBody"
 import {
     StatusLabel,
     StatusRail,
@@ -196,9 +196,9 @@ export default function ImageGenerationRow({ presentation, isExpanded, onAddToIn
     const fitActionLabel = displayMode === "fit" ? t("chatRows.image.fill") : t("chatRows.image.keepRatio")
 
     return (
-        <div className={toolRow} data-testid="image-generation">
+        <div className={cn(toolRow, "chat-output-stack")} data-testid="image-generation">
             {isExpanded && <StatusRail status={status} testId="image-generation-accent" />}
-            <div className={cn(toolHeader, isExpanded && "bg-foreground/5")}>
+            <div className={cn(toolHeader, "shrink-0", isExpanded && "bg-foreground/5")}>
                 <button
                     aria-expanded={isExpanded}
                     aria-label={isExpanded ? t("chatRows.image.collapse") : t("chatRows.image.expand")}
@@ -213,10 +213,8 @@ export default function ImageGenerationRow({ presentation, isExpanded, onAddToIn
                 </button>
             </div>
             {isExpanded && (
-                <div
-                    className={cn(toolDetail, "space-y-3 p-2", TOOL_RESPONSE_SCROLL_CLASS)}
-                    data-testid="image-generation-scroll">
-                    <div className="whitespace-pre-wrap break-words text-sm">{presentation.prompt}</div>
+                <ToolBody className={cn(toolDetail, "gap-3 p-2")} testId="image-generation-scroll">
+                    <div className="tool-request whitespace-pre-wrap break-words text-sm">{presentation.prompt}</div>
                     {presentation.count > 1 && (
                         <div className="text-xs text-description">{t("chatRows.image.count", { count: presentation.count })}</div>
                     )}
@@ -229,7 +227,7 @@ export default function ImageGenerationRow({ presentation, isExpanded, onAddToIn
                     {presentation.error && <div className="text-sm text-error">{presentation.error.message}</div>}
                     {latestTransientPreview && (
                         <div
-                            className="overflow-hidden rounded"
+                            className="tool-result rounded"
                             data-preview-sequence={latestTransientPreview.sequence}
                             data-testid="image-generation-partial-preview">
                             <div className="flex items-center justify-between gap-2 border-b border-input-border px-2 py-1.5 text-xs text-description">
@@ -263,7 +261,7 @@ export default function ImageGenerationRow({ presentation, isExpanded, onAddToIn
                         </div>
                     )}
                     {artifacts.length > 0 && (
-                        <div className="grid grid-cols-1 gap-3" data-testid="image-generation-artifacts">
+                        <div className="tool-result space-y-3" data-testid="image-generation-artifacts">
                             {artifacts.map((artifact, index) => {
                                 const preview = previews[artifact.id]
                                 return (
@@ -329,7 +327,7 @@ export default function ImageGenerationRow({ presentation, isExpanded, onAddToIn
                             })}
                         </div>
                     )}
-                </div>
+                </ToolBody>
             )}
         </div>
     )

@@ -51,12 +51,7 @@ export default function ToolCardHeader({
     const label = state === "deferred" ? t("chatRows.webSearch.deferred") : t(`chatRows.common.status.${state}`)
     return (
         <div
-            className={cn(
-                toolRow,
-                web && "flex flex-col [&>.preview-disclosure]:flex [&>.preview-disclosure]:flex-col",
-                web && "[&>.preview-disclosure]:max-h-[calc(80cqh-var(--spacing)*2.5)]",
-                kind === "web-search" && "max-h-[40vh]",
-            )}
+            className={cn(toolRow, "chat-output-stack [&>.preview-disclosure]:flex [&>.preview-disclosure]:flex-col")}
             data-status={state}
             data-testid={`${kind}-card`}>
             {expanded && <StatusRail status={state} testId={`${kind}-accent`} />}
@@ -67,12 +62,7 @@ export default function ToolCardHeader({
                         <StatusLabel label={label} status={state} />
                     </span>
                 }
-                bodyClassName={cn(
-                    "min-h-0 overflow-y-auto overscroll-contain p-2 select-text",
-                    web
-                        ? "flex flex-col gap-2 [@container(height<20rem)]:gap-1 [@container(height<20rem)]:py-1"
-                        : "max-h-[40vh] space-y-2",
-                )}
+                bodyClassName="flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain p-2 select-text [@container(height<20rem)]:gap-1 [@container(height<20rem)]:py-1"
                 expansion={{ expanded, onToggle: () => setExpanded((current) => !current) }}
                 headerTestId={`${kind}-header`}
                 icon={icon}

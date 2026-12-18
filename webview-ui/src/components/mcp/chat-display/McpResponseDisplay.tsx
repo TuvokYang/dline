@@ -107,7 +107,7 @@ interface McpResponseDisplayProps {
     responseText: string
     /**
      * Render as the lower section of an MCP request card. The card supplies the
-     * background and 60vh bound; the response keeps its own collapse
+     * background and height budget; the response keeps its own collapse
      * toggle and scrolling content area.
      */
     embedded?: boolean
@@ -291,7 +291,7 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
 
                 {isExpanded && (
                     <div
-                        className="response-content themed-scrollbar"
+                        className="tool-result-content response-content themed-scrollbar"
                         data-testid="mcp-response-content"
                         style={{ overflowY: "auto" }}>
                         {renderContent()}

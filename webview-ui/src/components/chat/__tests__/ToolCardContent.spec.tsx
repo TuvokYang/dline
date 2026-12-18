@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import { UiPreviewCard } from "@/components/ui-preview/UiPreviewCard"
 import CodeExecutionRow from "../CodeExecutionRow"
 import { DiffEditRow } from "../DiffEditRow"
+import LoadCapabilityRow from "../LoadCapabilityRow"
 import WebFetchRow from "../WebFetchRow"
 import WebSearchRow from "../WebSearchRow"
 
@@ -118,6 +119,54 @@ describe("tool card content across disclosure and history", () => {
         } finally {
             width.mockRestore()
             height.mockRestore()
+        }
+    })
+
+    it("reserves only fixed rows when a skill wraps or its metadata becomes short", () => {
+        let resize = () => {}
+        const observer = vi.spyOn(ResizeObserver.prototype, "observe")
+        const Original = ResizeObserver
+        vi.stubGlobal(
+            "ResizeObserver",
+            class extends Original {
+                constructor(callback: ResizeObserverCallback) {
+                    super(callback)
+                    resize = () => callback([], this)
+                }
+            },
+        )
+        const payload = {
+            tool: "loadCapability",
+            kind: "skill",
+            name: "check",
+            status: "completed",
+            details: [{ label: "Path", value: "nested/".repeat(100) }],
+            body: "Read all lines\n".repeat(100),
+        } as const
+        try {
+            const { unmount } = render(
+                <LoadCapabilityRow isExpanded onToggleExpand={vi.fn()} payload={{ ...payload, details: [...payload.details] }} />,
+            )
+            const frame = screen.getByTestId("capability-row")
+            const detail = screen.getByTestId("load-capability-details-scroll")
+            const fields = detail.querySelector("dl")!
+            const text = detail.querySelector("pre")!
+            expect(observer).toHaveBeenCalledWith(frame)
+            const height = (value: number) => new DOMRect(0, 0, 320, value)
+            vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(height(360))
+            const metadata = vi.spyOn(fields, "getBoundingClientRect").mockReturnValue(height(150))
+            const instructions = vi.spyOn(text, "getBoundingClientRect").mockReturnValue(height(150))
+            resize()
+            expect(detail.style.getPropertyValue("--tool-reserved")).toBe("60px")
+            metadata.mockReturnValue(height(30))
+            instructions.mockReturnValue(height(240))
+            resize()
+            expect(detail.style.getPropertyValue("--tool-reserved")).toBe("90px")
+            expect(text.textContent).toBe(payload.body)
+            unmount()
+        } finally {
+            observer.mockRestore()
+            vi.unstubAllGlobals()
         }
     })
 

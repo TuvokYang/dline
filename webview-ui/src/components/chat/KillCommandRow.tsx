@@ -3,8 +3,8 @@ import { Button } from "@/components/ui/button"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { useTaskActivityNavigation } from "./activity/TaskActivityNavigationContext"
 import { useTaskActivities } from "./activity/useTaskActivities"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import { killCommandLabel, projectKillCommandOutcome } from "./killCommandOutcome"
+import { ToolBody } from "./ToolBody"
 
 interface KillCommandRowProps {
     command: string
@@ -30,26 +30,30 @@ export function KillCommandRowView({ command, result, activityId, status }: Kill
     const navigateToActivity = useTaskActivityNavigation()
     const outcome = projectKillCommandOutcome(activityId, status)
     return (
-        <div data-phase={outcome.phase} data-testid="kill-command-result">
-            <div className="flex items-center gap-2.5 mb-3">
+        <div className="chat-output-stack" data-phase={outcome.phase} data-testid="kill-command-result">
+            <div className="mb-3 flex shrink-0 items-center gap-2.5">
                 {outcome.pending ? <LoaderCircleIcon className="size-3 animate-spin" /> : <CircleStopIcon className="size-2" />}
                 <span className="font-bold">{killCommandLabel(outcome, t)}</span>
             </div>
-            <div
-                className={`bg-code border border-editor-group-border rounded-[3px] py-2 px-2.5 ${TOOL_RESPONSE_SCROLL_CLASS}`}
-                data-testid="kill-command-scroll">
-                <code className="ph-no-capture break-all">{command}</code>
+            <ToolBody
+                className="rounded-[3px] border border-editor-group-border bg-code px-2.5 py-2"
+                testId="kill-command-scroll">
+                <code className="tool-request ph-no-capture break-all">{command}</code>
                 {/* Until the activity status arrives, the tool's own result is the only outcome known. */}
                 {outcome.phase === "requested" && result ? (
-                    <div className="mt-1 text-description break-words">{result}</div>
+                    <div className="tool-result mt-1 text-description break-words">{result}</div>
                 ) : null}
                 {activityId ? (
-                    <Button className="mt-2" onClick={() => navigateToActivity(activityId)} size="sm" variant="secondary">
+                    <Button
+                        className="mt-2 self-start"
+                        onClick={() => navigateToActivity(activityId)}
+                        size="sm"
+                        variant="secondary">
                         <ActivityIcon className="size-3.5" />
                         {t("chatRows.kill.viewActivity")}
                     </Button>
                 ) : null}
-            </div>
+            </ToolBody>
         </div>
     )
 }

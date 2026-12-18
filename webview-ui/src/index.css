@@ -209,14 +209,45 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
 
     /* Let variable output shrink before the heading. A very tall heading can still scroll. */
     .chat-output-stack {
+        --tool-height: 80cqh;
         display: flex;
         flex-direction: column;
-        max-height: 80cqh;
+        max-height: var(--tool-height);
         overflow-y: auto;
     }
 
     .chat-card-viewport > .chat-output-stack {
-        max-height: calc(80cqh - var(--spacing) * 2.5);
+        --tool-height: calc(80cqh - var(--spacing) * 2.5);
+    }
+
+    .tool-body {
+        /* If controls leave less than four lines, scroll the pair rather than hiding a pane. */
+        --pane-budget: max(4lh, var(--tool-height) - var(--tool-reserved, 0px));
+        --request-limit: calc(var(--pane-budget) / 2);
+    }
+
+    .tool-body > .tool-request {
+        flex: none;
+        min-width: 0;
+        max-height: min(var(--request-preview, var(--request-limit)), var(--request-limit));
+        overflow-y: auto;
+        overscroll-behavior-x: contain;
+    }
+
+    .tool-body > .tool-result {
+        min-height: 0;
+        min-width: 0;
+        overflow-y: auto;
+        overscroll-behavior-x: contain;
+    }
+
+    .tool-body > .tool-result:not(:empty),
+    .tool-body .tool-result-content:not(:empty) {
+        min-height: 1lh;
+    }
+
+    .tool-body > :not(.tool-request, .tool-result) {
+        flex-shrink: 0;
     }
 
     .chat-user-message {

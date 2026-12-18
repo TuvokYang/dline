@@ -61,13 +61,10 @@ export default function WebRequest({ kind, source, pendingApproval, children }: 
                 </div>
             )}
             <div
-                className={cn(
-                    "min-w-0 shrink-0 leading-5",
-                    open ? "max-h-[clamp(3lh,min(16vh,25cqh),8lh)] overflow-y-auto overscroll-contain" : "overflow-clip",
-                )}
+                className={cn("tool-request leading-5", open ? "overscroll-contain [--request-preview:8lh]" : "overflow-clip")}
                 data-testid={`${kind}-request`}
                 id={id}
-                style={open ? undefined : { maxHeight: `${previewLines}lh` }}>
+                style={open ? undefined : { maxHeight: `min(${previewLines}lh, var(--request-limit))` }}>
                 <div className={cn("ph-no-capture leading-5 wrap-anywhere *:leading-5", open && "space-y-2")} ref={content}>
                     {children}
                 </div>

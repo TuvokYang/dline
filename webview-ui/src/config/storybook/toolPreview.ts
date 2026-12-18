@@ -65,7 +65,12 @@ const now = Date.now()
 const testResults = Array.from({ length: 80 }, (_, index) => `PASS session-${index + 1}.test.ts`)
 const commandExamples = [
     ["pending", "foreground", "npm run check", ""],
-    ["running", "background", "npm run test:watch", [...testResults, "Watching workspace changes…"].join("\n")],
+    [
+        "running",
+        "background",
+        `npm run test:watch -- ${testResults.map((line) => line.slice(5)).join(" ")}`,
+        [...testResults, "Watching workspace changes…"].join("\n"),
+    ],
     ["completed", "foreground", "npm run test:unit", "Loading tests…\n12 passed"],
     ["failed", "foreground", "npm run test:connection", "Connection timed out"],
     ["cancelled", "background", "npm run preview", "Preview stopped"],
@@ -132,7 +137,9 @@ const capabilities: LoadCapabilityPayload[] = [
 - 缺少结束记录时，不推断执行成功。
 
 ## 输出
-列出检查范围、关键事件和未确认项。`,
+列出检查范围、关键事件和未确认项。
+
+${Array.from({ length: 80 }, (_, i) => `- 核对样例 ${i + 1} 的状态与时间。`).join("\n")}`,
     ),
     loadedDocument(
         "workflow",

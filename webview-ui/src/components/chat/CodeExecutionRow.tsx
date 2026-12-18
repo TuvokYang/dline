@@ -4,6 +4,7 @@ import { ChevronDownIcon, ChevronRightIcon, TerminalIcon } from "lucide-react"
 import { useState } from "react"
 import { type UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { ToolBody } from "./ToolBody"
 import ToolCardHeader from "./ToolCardHeader"
 
 interface CodeExecutionRowProps {
@@ -82,7 +83,7 @@ const CodeExecutionRow = ({ pendingApproval, codeExecution, description }: CodeE
             result={exitCode}
             status={codeExecution?.status}
             title={operationTitle(operation, pendingApproval, t)}>
-            <div className="space-y-2">
+            <ToolBody className="gap-[inherit]">
                 {sourceLabel && <div className="text-xs font-semibold text-description">{sourceLabel}</div>}
                 {hasOutput && (
                     <>
@@ -107,9 +108,7 @@ const CodeExecutionRow = ({ pendingApproval, codeExecution, description }: CodeE
                             </span>
                         </button>
                         {outputExpanded && (
-                            <div
-                                className="min-h-0 max-h-48 flex-1 space-y-0.5 overflow-y-auto"
-                                data-testid="code-execution-output">
+                            <div className="tool-result min-h-7 space-y-0.5" data-testid="code-execution-output">
                                 {chunks.map(({ stream, text }, index) => (
                                     <OutputBlock key={index} stream={stream} text={text} />
                                 ))}
@@ -136,12 +135,12 @@ const CodeExecutionRow = ({ pendingApproval, codeExecution, description }: CodeE
                 )}
                 {code && (
                     <pre
-                        className="ph-no-capture m-0 max-h-48 overflow-auto bg-transparent whitespace-pre-wrap break-words font-mono text-xs"
+                        className="tool-request ph-no-capture m-0 bg-transparent whitespace-pre-wrap wrap-anywhere font-mono text-xs"
                         data-testid="code-execution-code">
                         {code}
                     </pre>
                 )}
-            </div>
+            </ToolBody>
         </ToolCardHeader>
     )
 }

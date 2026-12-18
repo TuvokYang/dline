@@ -133,7 +133,7 @@ function Gallery() {
                 <Section title="Final (response landed): folded, click the header to open">
                     <Row isLast={false} message={FINAL_CALL} />
                 </Section>
-                <Section title="Final, opened: the details keep 30vh and scroll; click the tool name to fold them">
+                <Section title="Final, opened: scroll the request and response independently; click the tool name to fold details">
                     <Row initiallyExpanded isLast={false} message={FINAL_CALL} />
                 </Section>
             </div>

@@ -4,6 +4,7 @@ import { ChevronDownIcon, ChevronRightIcon, SearchIcon, TriangleAlertIcon } from
 import { useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import HostedCallDeferredNotice from "./HostedCallDeferredNotice"
+import { ToolBody } from "./ToolBody"
 import ToolCardHeader from "./ToolCardHeader"
 import WebRequest from "./WebRequest"
 
@@ -67,7 +68,7 @@ const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) 
             status={webSearch?.status}
             target={operationDetails.join(" · ")}
             title={operationTitle}>
-            <div className="flex min-h-0 flex-col gap-[inherit]">
+            <ToolBody className="gap-[inherit]">
                 <WebRequest kind="web-search" pendingApproval={pendingApproval} source={sourceLabel}>
                     {operationDetails.map((detail, index) => (
                         <div className="whitespace-pre-wrap" key={`${index}:${detail}`}>
@@ -108,7 +109,7 @@ const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) 
                         </button>
                         {detailsExpanded && (
                             <div
-                                className="min-h-7 space-y-2 overflow-y-auto overscroll-contain border-t border-editor-widget-border/50 pt-1.5"
+                                className="tool-result min-h-7 space-y-2 overscroll-contain border-t border-editor-widget-border/50 pt-1.5"
                                 data-testid="web-search-results">
                                 {items.map((item) => (
                                     <div className="space-y-0.5" key={item.url}>
@@ -127,7 +128,7 @@ const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) 
                         )}
                     </>
                 )}
-            </div>
+            </ToolBody>
         </ToolCardHeader>
     )
 }

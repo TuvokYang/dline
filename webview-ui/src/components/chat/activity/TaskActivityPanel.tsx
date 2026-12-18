@@ -11,6 +11,7 @@ import { CommandDirectory, CommandOutputContent } from "../CommandOutputRow"
 import { CommandToggle } from "../CommandToggle"
 import type { ChatState } from "../chat-view/types/chatTypes"
 import { getCommandEnvironmentLabel, getCommandOutputSummary } from "../command-output"
+import { ToolBody } from "../ToolBody"
 import {
     ExecutionMode,
     StatusLabel,
@@ -377,12 +378,14 @@ export function TaskActivityPanel({
                                 </div>
                             )}
                             {isExpanded && (
-                                <div className={cn(toolDetail, "min-h-0 overflow-y-auto")} data-testid="activity-body">
+                                <div
+                                    className={cn(toolDetail, "min-h-0 overflow-y-auto", !isSubagent && "flex flex-col")}
+                                    data-testid="activity-body">
                                     {activity.kind === "command" ? (
-                                        <>
+                                        <ToolBody>
                                             {(activity.detail || activity.title) && (
                                                 <div
-                                                    className="max-h-[72px] overflow-y-auto bg-foreground/10 px-2 py-1"
+                                                    className="tool-request bg-foreground/10 px-2 py-1 [--request-preview:72px]"
                                                     data-testid="activity-command-line">
                                                     <code className="whitespace-pre-wrap break-words font-mono text-sm text-code-foreground">
                                                         {activity.detail || activity.title}
@@ -393,7 +396,7 @@ export function TaskActivityPanel({
                                                 activity={activity}
                                                 message={commands.get(activity.activityId)}
                                             />
-                                        </>
+                                        </ToolBody>
                                     ) : (
                                         <div className="space-y-2 px-3 py-2" data-testid="subagent-activity-body">
                                             {(subagentDetail?.task || subagentDetail?.context) && (

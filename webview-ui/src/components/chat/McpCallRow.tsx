@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils"
 import { findMatchingResourceOrTemplate, getMcpServerDisplayName } from "@/utils/mcp"
 import { ChatUiText } from "./chat-view/components/ChatUiText"
 import { mcpCallState } from "./chat-view/utils/messageUtils"
+import { ToolBody } from "./ToolBody"
 import {
     StatusLabel,
     StatusRail,
@@ -47,10 +48,7 @@ function McpResourceRequest({
     }
     return (
         <div
-            className={cn(
-                "themed-scrollbar min-h-0 overflow-y-auto overscroll-x-contain px-2.5 py-2",
-                hasResponse && "max-h-[min(30vh,25cqh)] shrink-0",
-            )}
+            className={cn("themed-scrollbar px-2.5 py-2", hasResponse ? "tool-request" : "tool-result")}
             data-testid="mcp-request-body">
             <McpResourceRow item={{ ...resource, uri }} />
         </div>
@@ -61,8 +59,7 @@ function McpResourceRequest({
  * Approval stays visible. After approval the reader can fold a running call;
  * the conversation owns that choice across renders and tab changes.
  *
- * The card is capped at 60vh. With a response the request keeps at most 30vh so the
- * response always has room, and each part scrolls inside its own area.
+ * Requests without a response can use the whole detail area, including during approval.
  */
 const McpCallRow = ({ activity, message, messages, isExpanded, onToggleExpand }: McpCallRowProps) => {
     const { t } = useUiTranslation()
@@ -123,9 +120,7 @@ const McpCallRow = ({ activity, message, messages, isExpanded, onToggleExpand }:
                 </button>
             </div>
             {showCard && (
-                <div
-                    className={cn(toolDetail, "flex min-h-0 max-h-[60vh] flex-col overflow-y-auto")}
-                    data-testid="mcp-request-card">
+                <ToolBody className={toolDetail} testId="mcp-request-card">
                     {request.type === "use_mcp_tool" && (
                         <McpToolRequest
                             argumentsJson={request.arguments}
@@ -138,11 +133,11 @@ const McpCallRow = ({ activity, message, messages, isExpanded, onToggleExpand }:
                         <McpResourceRequest hasResponse={hasResponse} request={request} server={server} />
                     )}
                     {hasResponse && (
-                        <div className="flex min-h-12 flex-col" data-testid="mcp-response-group">
+                        <div className="tool-result flex min-h-12 flex-col" data-testid="mcp-response-group">
                             <McpResponseDisplay embedded responseText={responseTexts.join("\n\n")} />
                         </div>
                     )}
-                </div>
+                </ToolBody>
             )}
         </div>
     )

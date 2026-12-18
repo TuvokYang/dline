@@ -15,6 +15,7 @@ import { useTaskActivities } from "./activity/useTaskActivities"
 import { CommandToggle } from "./CommandToggle"
 import { getCommandOutputSummary, sanitizeCommandOutput, stripCommandPromptArtifacts } from "./command-output"
 import ExpandHandle from "./ExpandHandle"
+import { ToolBody } from "./ToolBody"
 import { StatusRail, ToolAction, ToolCopy, toolDetail, toolHeader, toolRow } from "./ToolPresentation"
 import { useOutputPages } from "./useOutputPages"
 
@@ -30,15 +31,6 @@ const ANSI_ESCAPE_PATTERN = /\x1b\[[\d;]*[A-Za-z]/
 function hasAnsiSequences(text: string): boolean {
     return ANSI_ESCAPE_PATTERN.test(text)
 }
-
-/**
- * Height ceiling for the command text before it collapses.
- *
- * A long here-doc or a generated one-liner would otherwise push the output and
- * the controls far below the fold, so the command claims at most this much of
- * the viewport and offers a handle to see the rest.
- */
-const COMMAND_TEXT_MAX_HEIGHT = "40vh"
 
 /**
  * Render the command text, collapsing it when it would claim too much height.
@@ -72,15 +64,20 @@ const CollapsibleCommandText = memo(({ command }: { command: string }) => {
     const toggle = useCallback(() => setIsExpanded((expanded) => !expanded), [])
 
     return (
-        <div className={cn("relative", isOverflowing && "mb-2")}>
+        <div
+            className={cn(
+                "tool-request terminal-text flex flex-col bg-foreground/10 text-sm",
+                !isExpanded && "[--request-preview:120px]",
+            )}
+            data-testid="command-line">
             <div
-                className="overflow-y-auto"
+                className="min-h-0 overflow-y-auto"
                 data-testid="command-text-scroll"
                 ref={scrollRef}
-                style={{ maxHeight: isExpanded ? undefined : COMMAND_TEXT_MAX_HEIGHT }}>
+                tabIndex={isOverflowing ? 0 : undefined}>
                 <CodeBlock forceWrap={true} source={`${"```"}shell\n${command}\n${"```"}`} />
             </div>
-            {isOverflowing && <ExpandHandle isExpanded={isExpanded} onToggle={toggle} />}
+            {isOverflowing && <ExpandHandle className="ml-auto w-8 shrink-0" isExpanded={isExpanded} onToggle={toggle} />}
         </div>
     )
 })
@@ -144,23 +141,19 @@ export const CommandOutputContent = memo(
             )
         }
 
-        const maxH =
-            presentation === "activity"
-                ? isOutputFullyExpanded
-                    ? "max-h-[50vh]"
-                    : "max-h-[96px]"
-                : isOutputFullyExpanded
-                  ? "max-h-[80cqh]"
-                  : "max-h-[120px]"
+        const maxH = isOutputFullyExpanded ? "max-h-[80cqh]" : presentation === "activity" ? "max-h-[96px]" : "max-h-[120px]"
         const showHandle = pages.overflow || isOutputFullyExpanded
 
         return (
             <div
-                className="relative flex min-h-0 w-full flex-col bg-editor-background"
+                className="tool-result relative flex w-full flex-col bg-editor-background"
                 data-testid={presentation === "activity" ? "activity-command-output" : undefined}>
                 <div
                     aria-label={t("chatRows.common.output")}
-                    className={cn("terminal-text min-h-0 text-code-foreground overflow-auto overscroll-x-contain", maxH)}
+                    className={cn(
+                        "tool-result-content terminal-text text-code-foreground overflow-auto overscroll-x-contain",
+                        maxH,
+                    )}
                     data-testid="command-output-scroll"
                     onScroll={pages.measure}
                     ref={pages.ref}
@@ -275,10 +268,8 @@ export const CommandOutputRow = memo(function CommandOutputRow({
                 </div>
             )}
             {!isCollapsed && (
-                <div className={cn(toolDetail, "flex min-h-0 flex-col overflow-y-auto")}>
-                    <div className="terminal-text shrink-0 bg-foreground/10 text-sm" data-testid="command-line">
-                        <CollapsibleCommandText command={command} />
-                    </div>
+                <ToolBody className={toolDetail}>
+                    <CollapsibleCommandText command={command} />
                     <CommandOutputContent
                         isCommandActive={active}
                         isContainerExpanded
@@ -294,7 +285,7 @@ export const CommandOutputRow = memo(function CommandOutputRow({
                         </div>
                     )}
                     <CommandDirectory directory={workingDirectory} />
-                </div>
+                </ToolBody>
             )}
         </div>
     )
