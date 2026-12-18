@@ -23,7 +23,6 @@ import { SubagentWorkSection } from "./activity/SubagentWorkSection"
 import { buildSubagentActivityPresentation, normalizeSubagentDisplayText } from "./activity/subagent-activity-model"
 import { useActivityControlGuard } from "./activity/useActivityControlGuard"
 import { cancelTaskActivities, useTaskActivities } from "./activity/useTaskActivities"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import {
     ExecutionMode,
     StatusRail,
@@ -413,7 +412,7 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
         }))
     }
     return (
-        <div className={toolRow} data-testid="subagent-group">
+        <div className={cn(toolRow, "subagent-group")} data-testid="subagent-group">
             {!collapsed && <StatusRail status={data.status} testId="subagent-group-accent" />}
             <div className={toolHeader}>
                 <button
@@ -445,7 +444,7 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                 )}
             </div>
             {!collapsed && (
-                <div className={`space-y-2 pl-4 ${TOOL_RESPONSE_SCROLL_CLASS}`} data-testid="subagent-list-scroll">
+                <div className="space-y-2 pl-4" data-testid="subagent-list-scroll">
                     {data.items.map((entry, index) => {
                         const displayStatus: DisplayStatus = entry.status
                         const itemKey = entry.jobId ?? String(entry.index)
@@ -471,7 +470,7 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                             <div
                                 className={cn(
                                     toolRow,
-                                    "@container flex max-h-[max(30vh,240px)] flex-col",
+                                    "subagent-work @container flex max-h-[80cqh] flex-col overflow-y-auto",
                                     !isItemCollapsed && "bg-foreground/5",
                                 )}
                                 data-testid="subagent-item"
@@ -569,7 +568,7 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                                 </div>
                                 {!isItemCollapsed && (
                                     <div
-                                        className="flex min-h-0 flex-[0_1_auto] flex-col overflow-y-auto px-2 pb-1.5"
+                                        className="subagent-sections flex min-h-0 flex-col px-2 pb-1.5"
                                         data-testid="subagent-item-body">
                                         <SubagentTask
                                             context={entry.context}

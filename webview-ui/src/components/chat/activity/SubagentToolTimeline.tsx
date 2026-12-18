@@ -74,7 +74,7 @@ function ToolStep({
                     className="ml-7 min-w-0 border-l border-editor-group-border pl-2 pb-1 text-[11px]"
                     data-testid="subagent-tool-step-details">
                     {step.resultText && (
-                        <pre className="m-0 max-h-[160px] overflow-auto whitespace-pre-wrap break-words font-mono text-foreground/80">
+                        <pre className="m-0 whitespace-pre-wrap wrap-anywhere font-mono text-foreground/80">
                             {step.resultText}
                         </pre>
                     )}

@@ -6,7 +6,7 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 
 /** The title may shrink, never the clock or the actions. Narrow cards put the title above them. */
 export const timedHeader =
-    "grid grid-cols-[minmax(0,1fr)_minmax(8rem,max-content)_7.5rem] @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-y-0 @max-[36rem]:[&>button]:col-span-2"
+    "grid grid-cols-[minmax(0,1fr)_minmax(8rem,max-content)_minmax(7.5rem,max-content)] @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-y-0 @max-[36rem]:[&>button]:col-span-2"
 
 function elapsed(start: number, end: number) {
     const seconds = Math.max(0, Math.floor((end - start) / 1000))

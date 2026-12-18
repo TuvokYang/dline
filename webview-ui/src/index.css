@@ -226,11 +226,28 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
     }
 
     /* The messages or activity scroller supplies the block size, excluding header and composer. */
-    /* A diff list is a group of independent cards, not another scrollable card. */
-    .chat-card-viewport:not(:has(> .diff-edit-list)) {
+    /* Groups arrange independent cards; they do not own another scroll region. */
+    .chat-card-viewport:not(:has(> .diff-edit-list, > .subagent-group)) {
         max-height: 80cqh;
         overflow-y: auto;
         overscroll-behavior-x: contain;
+    }
+
+    /* Each open section needs space for its label and at least one line.
+       In short lists let the item scroll as a whole, including its metadata. */
+    .subagent-sections .subagent-section {
+        min-height: 0;
+        overflow-y: auto;
+    }
+
+    @container (height < 390px) {
+        .subagent-work .subagent-sections {
+            flex: none;
+        }
+
+        .subagent-sections .subagent-section {
+            overflow: visible;
+        }
     }
 
     /* Pass the remaining row height through to the card's own scrolling body. */

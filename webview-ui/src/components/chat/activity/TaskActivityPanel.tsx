@@ -379,7 +379,7 @@ export function TaskActivityPanel({
                             )}
                             {isExpanded && (
                                 <div
-                                    className={cn(toolDetail, "min-h-0", isSubagent ? "overflow-y-auto" : "flex flex-col")}
+                                    className={cn(toolDetail, isSubagent ? "shrink-0" : "flex min-h-0 flex-col")}
                                     data-testid="activity-body">
                                     {activity.kind === "command" ? (
                                         <ToolBody command>
@@ -412,12 +412,12 @@ export function TaskActivityPanel({
                                             <SubagentRetryTimeline attempts={subagentPresentation?.retryAttempts} />
                                             <SubagentToolTimeline steps={subagentPresentation?.toolSteps} />
                                             {activity.result && (
-                                                <div className="max-h-[240px] overflow-y-auto whitespace-pre-wrap break-words border-t border-editor-widget-border/25 pt-2">
+                                                <div className="whitespace-pre-wrap wrap-anywhere border-t border-editor-widget-border/25 pt-2">
                                                     {activity.result}
                                                 </div>
                                             )}
                                             {activity.error && (
-                                                <div className="max-h-[120px] overflow-y-auto whitespace-pre-wrap break-words border-t border-editor-widget-border/25 pt-2 text-error">
+                                                <div className="whitespace-pre-wrap wrap-anywhere border-t border-editor-widget-border/25 pt-2 text-error">
                                                     {activity.error}
                                                 </div>
                                             )}
