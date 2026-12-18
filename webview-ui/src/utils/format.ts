@@ -17,15 +17,16 @@ export function formatLargeNumber(num: number): string {
  * Compact token count shared by the task header and usage surfaces:
  * `950`, `12.3K`, `4.56M`, `1.25B`.
  */
-export function formatTokenMetric(tokens: number): string {
-    if (tokens >= 1_000_000_000) {
-        return `${(tokens / 1_000_000_000).toFixed(2)}B`
+export function formatTokenMetric(tokens: number, style: "compact" | "detail" = "compact"): string {
+    const detailed = style === "detail"
+    if (tokens >= 1_000_000_000 || (detailed && tokens >= 999_999_500)) {
+        return `${(tokens / 1_000_000_000).toFixed(detailed ? 3 : 2)}B`
     }
     if (tokens >= 1_000_000) {
-        return `${(tokens / 1_000_000).toFixed(2)}M`
+        return `${(tokens / 1_000_000).toFixed(detailed ? 3 : 2)}M`
     }
     if (tokens >= 1_000) {
-        return `${(tokens / 1_000).toFixed(1)}K`
+        return detailed ? `${(tokens / 1_000).toFixed(3)}k` : `${(tokens / 1_000).toFixed(1)}K`
     }
     return tokens.toString()
 }

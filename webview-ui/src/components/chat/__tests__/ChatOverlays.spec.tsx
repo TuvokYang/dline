@@ -3,8 +3,10 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 import { TOOLTIP_OPEN_DELAY_MS } from "@/components/ui/tooltip"
+import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import { InputQueuePanel } from "../input/InputQueuePanel"
 import { FocusChain } from "../task-header/FocusChain"
+import { TaskRateMetrics } from "../task-header/rate-metrics/TaskRateMetrics"
 
 const state = vi.hoisted(() => ({ focusChainHistory: "" }))
 vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => state }))
@@ -13,6 +15,35 @@ vi.mock("@/components/chat/UserInputMarkdownBody", () => ({
     UserInputMarkdownBody: ({ markdown }: { markdown: string }) => <span>{markdown}</span>,
 }))
 vi.mock("@/config/platform.config", () => ({ PLATFORM_CONFIG: { type: 0 }, PlatformType: { VSCODE: 0 } }))
+
+it.each(["en", "zh-CN"] as const)("scales only token counts in the %s rate tooltip", async (language) => {
+    const user = userEvent.setup()
+    render(
+        <UiLanguageProvider language={language}>
+            <TaskRateMetrics
+                cacheHitRate={98.2}
+                cacheReads={2_730_742_895}
+                cacheWrites={0}
+                isCostAvailable={false}
+                requestsPerMinute={2}
+                tokensOut={6_373_255}
+                tokensPerMinute={1_000}
+                totalCost={0}
+                totalInputTokens={2_781_616_503}
+            />
+        </UiLanguageProvider>,
+    )
+    const button = screen.getByRole("button", { name: /2\.782B.*6\.373M.*RPM: 2.*TPM: 1\.000k.*2\.731B.*98\.2%/ })
+    await user.tab()
+    expect(button).toHaveFocus()
+    const tooltip = await screen.findByRole("tooltip")
+    expect(
+        tooltip.textContent
+            ?.split("\n")
+            .slice(1)
+            .map((line) => line.split(/[:：]/).at(-1)?.trim()),
+    ).toEqual(["2.782B", "6.373M", "2", "1.000k", "2.731B", "0", "98.2%"])
+})
 
 it("opens the queue without a tooltip and keeps deliberate focus and hover hints", async () => {
     const user = userEvent.setup()

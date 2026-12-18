@@ -157,12 +157,12 @@ export function TaskRateMetrics({
     const costLabel = showCost ? formatCurrencyAmount(displayedCost.totalCost, displayedCost.currency, 3) : undefined
     const lines = [
         t("chatInput.metrics.viewHistory"),
-        t("chatInput.metrics.input", { value: totalInputTokens }),
-        t("chatInput.metrics.output", { value: tokensOut }),
+        t("chatInput.metrics.input", { value: formatTokenMetric(totalInputTokens, "detail") }),
+        t("chatInput.metrics.output", { value: formatTokenMetric(tokensOut, "detail") }),
         `RPM: ${requestsPerMinute}`,
-        `TPM: ${tokensPerMinute}`,
-        t("chatInput.metrics.cacheRead", { value: cacheReads ?? 0 }),
-        t("chatInput.metrics.cacheWrite", { value: cacheWrites ?? 0 }),
+        `TPM: ${formatTokenMetric(tokensPerMinute, "detail")}`,
+        t("chatInput.metrics.cacheRead", { value: formatTokenMetric(cacheReads ?? 0, "detail") }),
+        t("chatInput.metrics.cacheWrite", { value: formatTokenMetric(cacheWrites ?? 0, "detail") }),
         cacheHitRate != null ? t("chatInput.metrics.hit", { value: cacheHitRate.toFixed(1) }) : undefined,
         showCost && costLabel ? t("chatInput.metrics.cost", { cost: costLabel }) : undefined,
     ].filter((value): value is string => value !== undefined)
