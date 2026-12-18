@@ -245,8 +245,15 @@ e2e(
             }
 
             await expect(completion).toBeVisible({ timeout: 60_000 })
-            await expect(sidebar.getByLabel("Expand focus chain")).toBeVisible({ timeout: 60_000 })
-            await expect(sidebar.getByTitle("Work Smoke Focus Chain")).toContainText("5/5")
+            const focusChain = sidebar.getByRole("button", { name: "Expand focus chain", exact: true })
+            await expect(focusChain).toBeVisible({ timeout: 60_000 })
+            await expect(focusChain.getByText("5/5", { exact: true })).toBeVisible()
+            await focusChain.click()
+            const checklist = sidebar.getByRole("dialog", { name: "Work Smoke Focus Chain", exact: true })
+            await expect(checklist).toBeVisible()
+            // Remove the checklist's own "Checkpoint" item before looking for the workspace marker.
+            await checklist.press("Escape")
+            await expect(sidebar.getByTestId("focus-chain-expanded-content")).toHaveCount(0)
             await expect
                 .poll(async () => (await readFile(path.join(workspaceDir, "work-smoke-checkpoint.txt"), "utf8")).trim())
                 .toBe("WORK_SMOKE_CHECKPOINT_OK")
