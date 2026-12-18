@@ -1,12 +1,10 @@
 import { StringRequest } from "@shared/proto/dline/common"
 import { ChevronRightIcon, FilePlus, FileText, FileX } from "lucide-react"
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import CodeAccordian from "@/components/common/CodeAccordian"
 import { TargetTooltip } from "@/components/common/TargetLink"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { FileServiceClient } from "@/services/grpc-client"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import { fileToolIcon } from "./ToolPresentation"
 
 interface Patch {
@@ -49,7 +47,7 @@ export const DiffEditRow = memo<DiffEditRowProps>(({ patch, path, isLoading, sta
     if (!path) return null
 
     return (
-        <div className={`file-edit-list space-y-1 ${TOOL_RESPONSE_SCROLL_CLASS}`} data-testid="diff-edit-scroll">
+        <div className="file-edit-list diff-edit-list space-y-1" data-testid="diff-edit-scroll">
             {parsedFiles.map((file, index) => (
                 <FileBlock
                     blockError={blockErrors?.[index]}
@@ -151,10 +149,12 @@ const FileBlock = memo<{
         }, [file.lines, startLineNumber])
 
         return (
-            <div className={cn("overflow-hidden rounded-lg", isExpanded && "bg-foreground/5")}>
+            <div
+                className={cn("flex max-h-[80cqh] min-h-7 flex-col overflow-hidden rounded-lg", isExpanded && "bg-foreground/5")}
+                data-testid="diff-edit-card">
                 <div
                     className={cn(
-                        "flex min-h-7 items-center gap-1.5 px-1.5 text-sm",
+                        "flex min-h-7 shrink-0 items-center gap-1.5 px-1.5 text-sm",
                         isExpanded ? "bg-foreground/15" : "hover:bg-toolbar-hover",
                     )}>
                     <button
@@ -186,11 +186,13 @@ const FileBlock = memo<{
                         )}
                     </button>
                 </div>
-                {isExpanded &&
-                    (hasError ? (
-                        <CodeAccordian code={file.lines.join("\n")} isExpanded={isExpanded} onToggleExpand={toggleExpanded} />
-                    ) : (
-                        <div className="max-h-80 overflow-auto" onScroll={handleScroll} ref={scrollContainerRef}>
+                {(isExpanded || hasError) && (
+                    <div
+                        className="max-h-80 min-h-0 overflow-auto overscroll-x-contain"
+                        data-testid="diff-edit-body"
+                        onScroll={handleScroll}
+                        ref={scrollContainerRef}>
+                        {isExpanded && !hasError && (
                             <div className="font-mono text-xs w-max min-w-full">
                                 {file.lines.map((line, index) => (
                                     <DiffLine
@@ -200,11 +202,17 @@ const FileBlock = memo<{
                                     />
                                 ))}
                             </div>
-                        </div>
-                    ))}
-                {hasError && (
-                    <div className="border-t border-error/30 px-2 py-1 text-xs font-bold bg-error/10 text-error">
-                        {blockError}
+                        )}
+                        {hasError && isExpanded && (
+                            <pre className="ph-no-capture m-0 bg-code p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">
+                                {file.lines.join("\n")}
+                            </pre>
+                        )}
+                        {hasError && (
+                            <div className="border-t border-error/30 bg-error/10 px-2 py-1 text-xs font-bold text-error wrap-anywhere">
+                                {blockError}
+                            </div>
+                        )}
                     </div>
                 )}
             </div>

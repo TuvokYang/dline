@@ -201,7 +201,8 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
     }
 
     /* The messages or activity scroller supplies the block size, excluding header and composer. */
-    .chat-card-viewport {
+    /* A diff list is a group of independent cards, not another scrollable card. */
+    .chat-card-viewport:not(:has(> .diff-edit-list)) {
         max-height: 80cqh;
         overflow-y: auto;
         overscroll-behavior-x: contain;

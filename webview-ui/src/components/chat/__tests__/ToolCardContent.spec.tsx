@@ -316,6 +316,31 @@ describe("tool card content across disclosure and history", () => {
         }
     })
 
+    it("keeps same-file edits independent through streaming, completion and a failed block", () => {
+        const changes = Array.from({ length: 40 }, (_, i) => `+ line ${i}`).join("\n")
+        const view = (isLoading: boolean) => (
+            <DiffEditRow
+                blockErrors={[undefined, "No matching lines"]}
+                isLoading={isLoading}
+                patch={[changes, "- old value\n+ replacement"]}
+                path="sample.ts"
+                startLineNumbers={[1, 80]}
+            />
+        )
+        const { rerender } = render(view(true))
+        expect(screen.getByText("line 39")).toBeVisible()
+        fireEvent.click(screen.getByText("+40"))
+        rerender(view(false))
+        expect(screen.queryByText("line 39")).toBeNull()
+        expect(screen.getByText(/old value/)).toBeVisible()
+        fireEvent.click(screen.getByText("2"))
+        expect(screen.queryByText(/old value/)).toBeNull()
+        expect(screen.getByText("No matching lines")).toBeVisible()
+        fireEvent.click(screen.getByText("+40"))
+        expect(screen.getByText("line 39")).toBeVisible()
+        expect(screen.queryByText(/old value/)).toBeNull()
+    })
+
     it("retains real short divider lines in a historical block with longer markers", () => {
         const patch = ["<<<<<<<< SEARCH\n=======\n========\nready\n>>>>>>>> REPLACE"]
         render(<DiffEditRow patch={patch} path="sample.ts" startLineNumbers={[14]} />)

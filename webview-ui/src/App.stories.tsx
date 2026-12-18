@@ -1697,6 +1697,20 @@ export const TaskLayoutEnglish: Story = {
 
 export const DiffEditNewFormat: Story = {
     decorators: [createStoryDecorator({ backgroundEditEnabled: true, clineMessages: createNewFormatMultiFileMessages() })],
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement)
+        const toggles = await canvas.findAllByRole("button", { expanded: false, name: /\.(ts|js)$/ })
+        await expect(toggles).toHaveLength(4)
+        for (const toggle of toggles) await userEvent.click(toggle)
+        const group = canvas.getByTestId("diff-edit-scroll")
+        await expect(within(group).getAllByTestId("diff-edit-body")).toHaveLength(4)
+        const list = group.closest("[data-virtuoso-scroller]")
+        await expect(list).not.toBeNull()
+        for (let node: HTMLElement | null = group; node && node !== list; node = node.parentElement) {
+            // Virtuoso's positioning layer can overflow visibly without scrolling or clipping the cards.
+            if (node.scrollHeight > node.clientHeight + 1) await expect(getComputedStyle(node).overflowY).toBe("visible")
+        }
+    },
     parameters: {
         docs: {
             description: {
