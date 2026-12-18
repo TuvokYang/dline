@@ -869,6 +869,7 @@ export const ChatRowContent = memo(
                               : t("chatRows.compaction.labelPartial")
                     return (
                         <div
+                            className="card-column flex min-h-0 flex-col"
                             data-compaction-attempt-id={tool.compactionAttemptId}
                             data-compaction-attempt-index={tool.compactionAttemptIndex}
                             data-compaction-durable={tool.compactionDurable}
@@ -880,12 +881,8 @@ export const ChatRowContent = memo(
                             data-compaction-unit-kind={tool.compactionUnitKind}
                             data-testid="compaction-pass">
                             <div
-                                className={cn(
-                                    "min-w-0 overflow-hidden rounded-lg text-foreground",
-                                    isExpanded && "flex max-h-[60vh] flex-col",
-                                )}
-                                data-testid="compaction-card-surface"
-                                style={isExpanded ? { maxHeight: "60vh" } : undefined}>
+                                className="flex min-h-0 min-w-0 flex-col rounded-lg text-foreground"
+                                data-testid="compaction-card-surface">
                                 <PreviewHeader
                                     expansion={{ expanded: isExpanded, onToggle: handleToggle }}
                                     icon={<FoldVerticalIcon className={toolIconClass} />}
@@ -911,10 +908,7 @@ export const ChatRowContent = memo(
                                 )}
                                 {content ? (
                                     <div
-                                        className={cn(
-                                            "min-w-0 bg-foreground/5 p-2.5",
-                                            isExpanded && "flex min-h-0 flex-1 flex-col overflow-hidden",
-                                        )}
+                                        className="flex min-h-0 min-w-0 flex-col rounded-b-lg bg-foreground/5 p-2.5"
                                         data-testid="compaction-summary-content">
                                         {isExpanded ? (
                                             <div className="flex min-h-0 flex-1 w-full flex-col">
@@ -1499,9 +1493,10 @@ export const ChatRowContent = memo(
                     case "condense":
                         return (
                             <PreviewDisclosure
+                                bodyClassName="flex min-h-0 flex-col"
                                 icon={<FoldVerticalIcon className={toolIconClass} />}
                                 title={t("chatRows.header.condense")}>
-                                <SummaryScrollContainer>
+                                <SummaryScrollContainer className="min-h-0">
                                     <NewTaskPreview task={message.text || ""} />
                                 </SummaryScrollContainer>
                             </PreviewDisclosure>

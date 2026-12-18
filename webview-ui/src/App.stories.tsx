@@ -523,6 +523,9 @@ export const StreamingSummary: Story = {
         }
         await expect(gap(inner)).toBeLessThan(2)
         await expect(movement).toBeLessThan(2)
+        const message = card.closest<HTMLElement>(".chat-message")!
+        const edge = Math.min(message.getBoundingClientRect().bottom, outer.getBoundingClientRect().bottom)
+        await expect(inner.getBoundingClientRect().bottom).toBeLessThanOrEqual(edge + 1)
     },
 }
 

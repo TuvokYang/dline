@@ -83,7 +83,7 @@ function SummaryViewport({ children, isStreaming, testId }: { children: ReactNod
     const bottom = canScrollDown ? "white calc(100% - 1.5rem), transparent" : "white"
 
     return (
-        <div className="w-full min-w-0 text-left">
+        <div className="flex min-h-0 w-full min-w-0 flex-col text-left">
             <div
                 aria-label={t("chatRows.summary.content")}
                 className={SUMMARY_VIEWPORT_CLASSNAMES}

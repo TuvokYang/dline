@@ -10,7 +10,7 @@ interface SummaryScrollContainerProps {
 export function SummaryScrollContainer({ children, className, maxHeight = "60vh" }: SummaryScrollContainerProps) {
     return (
         <div
-            className={`overflow-y-auto pr-1 ${maxHeight === "60vh" ? "max-h-[60vh]" : ""} ${className ?? ""}`.trim()}
+            className={`summary-scroll overflow-y-auto pr-1 ${className ?? ""}`.trim()}
             data-testid="summary-scroll-container"
             style={{ maxHeight, overflowY: "auto" }}>
             {children}
