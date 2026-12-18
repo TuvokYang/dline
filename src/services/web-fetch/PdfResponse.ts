@@ -63,7 +63,10 @@ async function countPages(bytes: Buffer): Promise<number> {
     // @ts-expect-error Only the package's top-level entry point has declarations.
     const { default: pdf } = await import("pdf-parse/lib/pdf-parse")
     try {
-        const { numpages } = await pdf(bytes, { max: 1, pagerender: async () => "" })
+        // PDF.js addresses substreams from byte zero of the backing store. Never give it
+        // a pooled Buffer or allow cloning through Buffer's pool-backed constructor.
+        const input = bytes.byteLength === bytes.buffer.byteLength ? new Uint8Array(bytes.buffer) : new Uint8Array(bytes)
+        const { numpages } = await pdf(input, { max: 1, pagerender: async () => "" })
         if (Number.isSafeInteger(numpages) && numpages > 0) return numpages
     } catch {
         // A parser exception can contain untrusted document data.

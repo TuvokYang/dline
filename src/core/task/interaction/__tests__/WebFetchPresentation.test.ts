@@ -82,8 +82,8 @@ describe("local Web Fetch presentation", () => {
 })
 
 /** A single blank page with a real cross-reference table; no external resources. */
-function examplePdf(): Buffer {
-    let body = "%PDF-1.4\n"
+function examplePdf(comment = ""): Buffer {
+    let body = `%PDF-1.4\n${comment ? `%${comment}\n` : ""}`
     const entries = ["0000000000 65535 f "]
     for (const object of [
         "<< /Type /Catalog /Pages 2 0 R >>",
@@ -173,8 +173,21 @@ describe("PDF delivery through local Web Fetch", () => {
         expect(browser.goto).not.toHaveBeenCalled()
     })
 
+    it("keeps PDFs with distinct cross-reference offsets independent across requests", async () => {
+        for (const lines of [1, 3, 9, 20, 4096]) {
+            const bytes = examplePdf("document comment\n%".repeat(lines))
+            const result = await mockFetchForTesting(
+                async () => new Response(new Uint8Array(bytes)),
+                () => runFetch(pdfUrl, { ...limits, maxTotalBytes: 100_000 }),
+            )
+            expect(result.row?.error).toBeUndefined()
+            expect(result.documents?.[0]).toMatchObject({ data: bytes.toString("base64"), page_count: 1 })
+        }
+        expect(await readdir(directory)).toHaveLength(5)
+    })
+
     it("takes a PDF response stream before a viewer or download can consume the navigation", async () => {
-        const bytes = examplePdf()
+        const bytes = examplePdf("browser response")
         browser.send.mockImplementation(async (method) => {
             if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "top" } } }
             if (method === "Fetch.takeResponseBodyAsStream") return { stream: "fixture" }
