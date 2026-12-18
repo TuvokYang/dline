@@ -6,6 +6,7 @@ import styled, { css } from "styled-components"
 import ChatErrorBoundary from "@/components/chat/ChatErrorBoundary"
 import { TOOL_RESPONSE_MAX_HEIGHT } from "@/components/chat/constants"
 import { CODE_BLOCK_BG_COLOR } from "@/components/common/CodeBlock"
+import { CopyButton } from "@/components/common/CopyButton"
 import MarkdownBlock from "@/components/common/MarkdownBlock"
 import { DropdownContainer } from "@/components/settings/ApiOptions"
 import { updateSetting } from "@/components/settings/utils/settingsHandlers"
@@ -76,7 +77,8 @@ const ResponseContainer = styled.div<{ $embedded?: boolean }>`
 		min-height: 0;
 		overflow-x: auto;
 		overflow-y: auto;
-		overscroll-behavior: contain;
+		overscroll-behavior-x: contain;
+		user-select: text;
 		max-width: 100%;
 		padding: 10px;
 	}
@@ -229,7 +231,7 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
         }
 
         if (mcpDisplayMode === "plain") {
-            return <UrlText>{truncateDataUris(responseText, t)}</UrlText>
+            return <UrlText className="ph-no-capture">{responseText}</UrlText>
         }
 
         if (mcpDisplayMode === "markdown") {
@@ -287,6 +289,7 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
                             value={mcpDisplayMode}
                         />
                     </DropdownContainer>
+                    {isExpanded && responseText && <CopyButton className="ml-1 shrink-0" textToCopy={responseText} />}
                 </ResponseHeader>
 
                 {isExpanded && (
@@ -317,6 +320,7 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
                         )}
                         {t("capabilities.mcp.responseError")}
                     </button>
+                    {isExpanded && responseText && <CopyButton className="ml-1 shrink-0" textToCopy={responseText} />}
                 </ResponseHeader>
                 {isExpanded && (
                     <div
