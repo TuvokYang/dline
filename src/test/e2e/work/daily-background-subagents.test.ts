@@ -3,7 +3,6 @@ import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { subagentCardByTask, subagentCardOpenControl } from "@e2e/utils/subagent-card"
-import { trajectoryRail } from "@e2e/utils/trajectory-rail"
 import {
     expectWorkMessageVisible,
     openWorkActivities,
@@ -225,6 +224,25 @@ async function revealAndClickInChat(sidebar: Frame, control: Locator): Promise<v
         await revealInChat(sidebar, control)
         await control.click({ timeout: REVEAL_CLICK_TIMEOUT_MS })
     }).toPass({ timeout: REVEAL_AND_CLICK_TIMEOUT_MS })
+}
+
+/** Scroll back through overlapping windows until the earlier launch card is mounted again. */
+async function revisitBackgroundCard(sidebar: Frame, card: Locator): Promise<void> {
+    const scroller = sidebar.locator('[data-virtuoso-scroller="true"]')
+    const { mouse } = sidebar.page()
+    await expect
+        .poll(
+            async () => {
+                if (await card.isVisible()) return true
+                const list = await scroller.boundingBox()
+                if (!list) return false
+                await mouse.move(list.x + SCROLLER_GUTTER_PX, list.y + list.height - REVEAL_MARGIN_PX)
+                await mouse.wheel(0, -Math.max(1, list.height - STICKY_USER_MESSAGE_CLEARANCE_PX - REVEAL_MARGIN_PX))
+                return false
+            },
+            { timeout: 60_000, intervals: [REVEAL_SETTLE_MS], message: "Find the background launch card in Work" },
+        )
+        .toBe(true)
 }
 
 async function expectCompletedSubagentCard(
@@ -620,8 +638,7 @@ e2e(
             await openWorkTab(sidebar)
             await sendWorkMessage(sidebar, COLLECT_SUBAGENT_INPUT)
             await expectWorkMessageVisible(sidebar, COMPLETE, { exact: false, timeout: 60_000 })
-            // Later turns can move the launch card outside the virtualized transcript window.
-            if (!(await backgroundCard.isVisible())) await trajectoryRail(sidebar).jumpTo(BACKGROUND_SUBAGENT_REQUEST)
+            await revisitBackgroundCard(sidebar, backgroundCard)
             await expectCompletedSubagentCard(
                 sidebar,
                 BACKGROUND_CHILD_TASK,
