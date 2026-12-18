@@ -14,7 +14,7 @@ import {
 import { arePathsEqual } from "@/utils/path"
 import { getAvailableTerminalProfiles, resolveTerminalProfileId } from "@/utils/shell"
 
-const CONFIG_RELATIVE_PATH = path.join(".agents", "bashrc.yml")
+export const CONFIG_RELATIVE_PATH = path.join(".agents", "bashrc.yml")
 
 type YamlRecord = Record<string, unknown>
 
@@ -160,17 +160,40 @@ async function buildPreview(request: UpdateShellEnvironmentProfileRequest): Prom
     return { workspacePath, configPath, currentContent, proposedContent }
 }
 
-export async function getShellEnvironmentProfile(request: ShellEnvironmentProfileRequest): Promise<ShellEnvironmentProfile> {
+async function readDocument(root: string) {
+    const source = await readSource(path.join(root, CONFIG_RELATIVE_PATH))
+    return { source, document: parseSource(source) }
+}
+
+/** Private to the owning workspace. Writes still compare against fresh disk bytes. */
+export class ShellDocuments {
+    private readonly documents = new Map<string, ReturnType<typeof readDocument>>()
+
+    read(root: string) {
+        const key = path.resolve(root)
+        const cached = this.documents.get(key)
+        if (cached) return cached
+        const pending = readDocument(key).catch((error) => {
+            if (this.documents.get(key) === pending) this.documents.delete(key)
+            throw error
+        })
+        this.documents.set(key, pending)
+        return pending
+    }
+
+    invalidate(root: string) {
+        this.documents.delete(path.resolve(root))
+    }
+}
+
+export async function getShellEnvironmentProfile(
+    request: ShellEnvironmentProfileRequest,
+    cache?: ShellDocuments,
+): Promise<ShellEnvironmentProfile> {
     validateProfile(request.profile)
     const workspacePath = await resolveWorkspacePath(request.workspacePath)
-    const sourceContent = await readSource(path.join(workspacePath, CONFIG_RELATIVE_PATH))
-    return toProfileResponse(
-        workspacePath,
-        resolveTerminalProfileId(request.profile),
-        sourceContent,
-        parseSource(sourceContent),
-        request.profile,
-    )
+    const { source, document } = await (cache ? cache.read(workspacePath) : readDocument(workspacePath))
+    return toProfileResponse(workspacePath, resolveTerminalProfileId(request.profile), source, document, request.profile)
 }
 
 export async function previewShellEnvironmentProfile(

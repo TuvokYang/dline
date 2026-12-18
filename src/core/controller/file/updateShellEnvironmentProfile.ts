@@ -3,8 +3,10 @@ import type { Controller } from ".."
 import { updateShellEnvironmentProfile as writeProfile } from "./shellEnvironmentConfig"
 
 export async function updateShellEnvironmentProfile(
-    _controller: Controller,
+    controller: Controller,
     request: UpdateShellEnvironmentProfileRequest,
 ): Promise<ShellEnvironmentProfile> {
-    return writeProfile(request)
+    const result = await writeProfile(request)
+    controller.capabilityPanel?.shell.invalidate(result.workspacePath)
+    return result
 }

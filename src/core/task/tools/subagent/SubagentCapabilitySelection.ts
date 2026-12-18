@@ -1,4 +1,5 @@
 import { parseYamlFrontmatter } from "@core/context/instructions/user-instructions/frontmatter"
+import { getRuleSourceCache } from "@core/context/instructions/user-instructions/RuleSourceCache"
 import {
     extractPathLikeStrings,
     toWorkspaceRelativePosixPath,
@@ -8,7 +9,7 @@ import {
     getRuleFilesTotalContentWithMetadata,
 } from "@core/context/instructions/user-instructions/rule-helpers"
 import { discoverSkills, getAvailableSkills, parseRemoteSkillEntries } from "@core/context/instructions/user-instructions/skills"
-import { projectCapabilities } from "@core/prompts/capabilities/CapabilitiesAggregator"
+import { type CapabilitySourceSnapshot, projectCapabilities } from "@core/prompts/capabilities/CapabilitiesAggregator"
 import type { CapabilitiesSnapshot } from "@core/prompts/capabilities/types"
 import { PromptProfile, requirePromptProfile } from "@core/prompts/profiles/types"
 import { formatResponse } from "@core/prompts/responses"
@@ -184,16 +185,29 @@ function metadata(content: string): { name?: string; description: string; body: 
     }
 }
 
-async function discoverRules(roots: RuleRoot[], remote: GlobalInstructionsFile[]): Promise<RuleResource[]> {
+interface DisplaySources {
+    readonly files: CapabilitySourceSnapshot
+    readonly global: string[]
+    readonly workspace: string[]
+}
+
+async function discoverRules(
+    roots: RuleRoot[],
+    remote: GlobalInstructionsFile[],
+    display?: DisplaySources,
+): Promise<RuleResource[]> {
     const rules: RuleResource[] = []
     for (const root of roots) {
-        for (const filePath of await listFiles(root)) {
+        for (const filePath of display?.[root.scope] ?? (await listFiles(root))) {
             const relativePath = posix(path.relative(root.path, filePath))
             const info = { name: relativePath, description: "", scope: root.scope, path: relativePath, required: false }
             try {
                 const safe = await safeFile(filePath, root)
-                const { description } = metadata(await fs.readFile(safe.file, "utf8"))
-                rules.push({ kind: "disk", root, filePath, info: { ...info, description, available: true } })
+                const { description } = display
+                    ? (await getRuleSourceCache().readRuleFile(filePath)).frontmatter
+                    : metadata(await fs.readFile(safe.file, "utf8"))
+                const label = typeof description === "string" ? description.trim() : ""
+                rules.push({ kind: "disk", root, filePath, info: { ...info, description: label, available: true } })
             } catch {
                 rules.push({
                     kind: "disk",
@@ -229,19 +243,29 @@ async function discoverRules(roots: RuleRoot[], remote: GlobalInstructionsFile[]
  * unavailable. Do not add a hard schema here: loaders and prompt projection
  * accept plain markdown workflows today.
  */
-async function discoverWorkflows(cwd: string, remote: GlobalInstructionsFile[]): Promise<WorkflowResource[]> {
+async function discoverWorkflows(
+    cwd: string,
+    remote: GlobalInstructionsFile[],
+    display?: DisplaySources,
+): Promise<WorkflowResource[]> {
     const workflows: WorkflowResource[] = []
+    const entries = display && new Map(display.files.workflows.map((item) => [item.path, item.entry]))
     for (const directory of getWorkflowsScanDirectories(cwd)) {
         const root: RuleRoot = {
             scope: directory.source === "project" ? "workspace" : "global",
             path: path.resolve(directory.path),
             owner: directory.source === "project" ? cwd : getDlineDocumentsPathSync(),
         }
-        for (const filePath of await listFiles(root, true)) {
+        const paths = entries ? [...entries.keys()].filter((file) => isWithin(root.path, file)) : await listFiles(root, true)
+        for (const filePath of paths) {
             const fallbackName = path.basename(filePath, path.extname(filePath))
             try {
                 const safe = await safeFile(filePath, root)
-                const parsed = metadata(await fs.readFile(safe.file, "utf8"))
+                // The editor needs metadata only. Execution still reads the validated target for its body.
+                const entry = entries?.get(filePath)
+                const parsed = entry
+                    ? { name: entry.name.trim(), description: entry.description.trim(), body: "" }
+                    : metadata(await fs.readFile(safe.file, "utf8"))
                 // metadata() already trims; an empty result means "no name", so the
                 // basename wins exactly like LoadCapabilityService.extractName.
                 const name = parsed.name || fallbackName
@@ -352,7 +376,7 @@ function projectServer(server: McpServer, tools = server.tools ?? [], resources 
     }
 }
 
-function serverInfo(server: McpServer): SubagentMcpServerInfo {
+export function serverInfo(server: McpServer): SubagentMcpServerInfo {
     const unavailableReason = mcpUnavailableReason(server)
     return {
         name: server.name,
@@ -368,7 +392,10 @@ function serverInfo(server: McpServer): SubagentMcpServerInfo {
     }
 }
 
-async function prepareCapabilities(config: SubagentCapabilityDiscoveryConfig): Promise<PreparedCapabilities> {
+async function prepareCapabilities(
+    config: SubagentCapabilityDiscoveryConfig,
+    display?: DisplaySources,
+): Promise<PreparedCapabilities> {
     const cwd = path.resolve(config.cwd)
     const remote = config.services.stateManager.getRemoteConfigSettings()
     // Detach enterprise entries before any asynchronous disk work.
@@ -389,9 +416,9 @@ async function prepareCapabilities(config: SubagentCapabilityDiscoveryConfig): P
     const ownedServers = config.getMcpServersForOwner?.() ?? hub.getAllServersForOwner("")
     const servers = ownedServers.map((server) => projectServer(server))
     const [rules, discoveredSkills, allWorkflows] = await Promise.all([
-        discoverRules(roots, remoteRules),
-        discoverSkills(cwd, remoteSkills),
-        discoverWorkflows(cwd, remoteWorkflows),
+        discoverRules(roots, remoteRules, display),
+        display ? display.files.skills.map(({ skill }) => skill) : discoverSkills(cwd, remoteSkills),
+        discoverWorkflows(cwd, remoteWorkflows, display),
     ])
     const allSkills = discoveredSkills.map((skill) => ({ ...skill }))
     const requiredSkillNames = new Set(remoteSkills.filter((entry) => entry.alwaysEnabled).map((entry) => entry.name))
@@ -414,6 +441,11 @@ async function prepareCapabilities(config: SubagentCapabilityDiscoveryConfig): P
         mcp: servers.map(serverInfo),
     }
     return { roots, rules, skills, allSkills, workflows, allWorkflows, remoteSkills, servers, catalog }
+}
+
+/** Prepare only the display directory. Never feed the display cache into an execution. */
+export async function subagentDirectory(config: SubagentCapabilityDiscoveryConfig, display: DisplaySources) {
+    return freezeSnapshot((await prepareCapabilities(config, display)).catalog)
 }
 
 export function discoverSubagentCapabilities(config: Pick<TaskConfig, "cwd" | "services">): Promise<SubagentCapabilityCatalog>

@@ -29,5 +29,6 @@ export async function deleteHook(
 
     // Return updated hooks state
     const hooksToggles = await refreshHooks(controller, undefined, globalHooksDirOverride)
+    controller.capabilityPanel?.acceptHooks(hooksToggles)
     return DeleteHookResponse.create({ hooksToggles })
 }

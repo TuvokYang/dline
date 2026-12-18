@@ -26,6 +26,13 @@ import type { ModeSwitchSnapshot } from "./mode-switch"
 import type { PromptCacheHealthSnapshot } from "./PromptCacheHealth"
 import type { PromptFreshnessSnapshot } from "./PromptFreshness"
 import type { ProfileSwitchSnapshot } from "./profile-switch"
+import type {
+    HooksToggles,
+    RefreshedSkills,
+    RefreshedSubagents,
+    SubagentCapabilitiesResponse,
+    ToolGroup,
+} from "./proto/dline/file"
 import { OnboardingModelGroup } from "./proto/dline/state"
 import type { TaskLockStatus } from "./proto/dline/task"
 import { Mode } from "./storage/types"
@@ -199,6 +206,15 @@ export interface ExtensionState {
     multiRootSetting: DlineFeatureSettings
     hooksEnabled?: boolean
     remoteConfigSettings?: Partial<RemoteConfigFields>
+    /** Display metadata only. Shell values remain on the workspace-validated profile RPC. */
+    capabilityFiles?: RefreshedSkills &
+        RefreshedSubagents & {
+            revision: number
+            hooks?: HooksToggles
+            shellRevision: number
+            candidates?: SubagentCapabilitiesResponse
+            tools?: ToolGroup[]
+        }
     globalSkillsToggles?: Record<string, boolean>
     localSkillsToggles?: Record<string, boolean>
     remoteSkillsToggles?: Record<string, boolean>

@@ -124,7 +124,10 @@ export async function getSubagentCapabilities(
         },
         getMcpServersForOwner: () => controller.mcpHub.getAllServersForOwner(controller.mcpOwnerId),
     })
-    const catalog = includeUnavailableSelections(discovered, agent)
+    return presentCandidates(includeUnavailableSelections(discovered, agent))
+}
+
+export function presentCandidates(catalog: SubagentCapabilityCatalog): SubagentCapabilitiesResponse {
     // Explicit projection is the transport/privacy boundary, not a cast of runtime objects.
     const info = (entry: SubagentCapabilityInfo) => ({
         name: entry.name,

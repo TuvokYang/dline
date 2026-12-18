@@ -119,6 +119,7 @@ import { approvalInteractionId } from "../task/tools/approval-interaction"
 import { KernelTaskViewPort } from "../task/view/KernelTaskViewPort"
 import { type OpeningTrajectoryAccess, openingTrajectoryAccess } from "../trajectory/OpeningTrajectoryAccess"
 import { TrajectoryAdmission } from "../trajectory/TrajectorySource"
+import { CapabilityPanel } from "./file/CapabilityPanel"
 import { hasDiscoveredTogglesSnapshot, readDiscoveredToggles } from "./file/capability-discovery-cache"
 import {
     getWorkspaceHistoryManager,
@@ -358,6 +359,7 @@ export class Controller {
 
     // NEW: Add workspace manager (optional initially)
     private workspaceManager?: WorkspaceRootManager
+    capabilityPanel?: CapabilityPanel
     private workspaceHistoryManager?: WorkspaceHistoryManager
     private workspaceHistorySession?: WorkspaceHistorySession
     private backgroundCommandRunning = false
@@ -805,7 +807,12 @@ export class Controller {
         })
             .then(async (manager) => {
                 this.workspaceManager = manager
-                await this.updateWorkspaceMcpRegistration(manager.getRoots().map((root) => root.path))
+                const roots = manager.getRoots().map((root) => root.path)
+                if (!this.disposed) {
+                    this.capabilityPanel = new CapabilityPanel(this, roots, manager.getPrimaryRoot()?.path)
+                    this.capabilityPanel.start()
+                }
+                await this.updateWorkspaceMcpRegistration(roots)
                 return manager
             })
             .catch((error) => {
@@ -1288,6 +1295,7 @@ export class Controller {
         const taskId = this.task?.taskId ?? "none"
         this.detachUi()
         this.disposed = true
+        await this.capabilityPanel?.dispose().catch((error) => Logger.warn("Failed to release capability watchers", error))
         this.openAiCodexRuntimeMutationDispose?.()
         this.openAiCodexRuntimeMutationDispose = undefined
         // Clear the remote config timer
@@ -3617,6 +3625,7 @@ export class Controller {
             localWorkflowToggles: workflowToggles || {},
             globalWorkflowToggles: globalWorkflowToggles || {},
             globalSkillsToggles: globalSkillsToggles || {},
+            capabilityFiles: this.capabilityPanel?.snapshot(),
             taskCapabilityToggles,
             localSkillsToggles: localSkillsToggles || {},
             remoteSkillsToggles: remoteSkillsToggles || {},

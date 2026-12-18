@@ -24,9 +24,17 @@ import useSubagentConfig, { type SubagentConfig } from "./useSubagentConfig"
 
 interface SubagentRowProps {
     agent: SubagentInfo
+    directory?: {
+        tools?: ToolGroup[]
+        candidates?: SubagentCapabilitiesResponse
+        profiles: Pick<ApiProfile, "name" | "id">[]
+        loaded: boolean
+        error?: string | null
+        reloadProfiles: () => Promise<unknown>
+    }
     isGlobal: boolean
     onToggle: (path: string, enabled: boolean) => Promise<void> | void
-    onDelete: () => void
+    onDelete?: () => void
 }
 
 type ResourceTab = "rules" | "skills" | "workflows" | "mcp"
@@ -300,23 +308,32 @@ function SelectionRow({
 }
 
 /** Production editor: independent directories, bounded reads, field-only patches. */
-const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onToggle, onDelete }) => {
+const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onToggle, onDelete, directory }) => {
     const { t } = useUiTranslation()
     const id = useId()
     const [expanded, setExpanded] = useState(false)
     const [tab, setTab] = useState<Tab>("tools")
     const [query, setQuery] = useState("")
     const [reload, setReload] = useState(0)
-    const [toolGroups, setToolGroups] = useState<ToolGroup[]>([])
-    const [capabilities, setCapabilities] = useState<SubagentCapabilitiesResponse>({
+    const [fallbackTools, setToolGroups] = useState<ToolGroup[]>([])
+    const [fallbackChoices, setCapabilities] = useState<SubagentCapabilitiesResponse>({
         rules: [],
         skills: [],
         workflows: [],
         mcp: [],
     })
-    const [profiles, setProfiles] = useState<ApiProfile[]>([])
-    const [loading, setLoading] = useState({ tools: true, capabilities: true, profiles: true })
-    const [errors, setErrors] = useState<Partial<Record<"tools" | "capabilities" | "profiles", string>>>({})
+    const [fallbackProfiles, setProfiles] = useState<ApiProfile[]>([])
+    const [pending, setLoading] = useState({ tools: true, capabilities: true, profiles: true })
+    const [failures, setErrors] = useState<Partial<Record<"tools" | "capabilities" | "profiles", string>>>({})
+    const toolGroups = directory?.tools ?? fallbackTools
+    const capabilities = directory?.candidates ?? fallbackChoices
+    const profiles = directory?.profiles ?? fallbackProfiles
+    const loading = {
+        tools: !directory?.tools && pending.tools,
+        capabilities: !directory?.candidates && pending.capabilities,
+        profiles: directory ? !directory.loaded && !directory.error : pending.profiles,
+    }
+    const errors = { ...failures, profiles: directory ? directory.error : failures.profiles }
     const { config, edit, saving, saved, error, refreshError, refresh } = useSubagentConfig(agent)
     const [pendingEnabled, setPendingEnabled] = useState<boolean>()
     const [actionError, setActionError] = useState<{ kind: keyof typeof ACTION_ERRORS; diagnostics: string }>()
@@ -335,11 +352,12 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         if (pendingEnabled === agent.enabled) setPendingEnabled(undefined)
     }, [agent.enabled, pendingEnabled])
 
-    // The tool summary is always visible, so its directory cannot wait for the
-    // row to be expanded. getAvailableTools only enumerates built-in identities,
-    // so loading it per row is cheap; the heavier capability directories stay on
-    // the expansion path below.
+    // Standalone editors without a prepared directory can still request the individual sections.
+    const needsTools = !directory?.tools
+    const needsChoices = !directory?.candidates
+    const needsProfiles = !directory
     useEffect(() => {
+        if (!needsTools) return
         let cancelled = false
         FileServiceClient.getAvailableTools({} as EmptyRequest)
             .then((response) => {
@@ -358,10 +376,10 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         return () => {
             cancelled = true
         }
-    }, [])
+    }, [needsTools, reload])
 
     useEffect(() => {
-        if (!expanded) return
+        if (!expanded || (!needsChoices && !needsProfiles)) return
         let cancelled = false
         // The tool directory is loaded on mount and stays valid across expansion,
         // so only the directories this effect owns are reset to loading.
@@ -377,26 +395,27 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         const done = (kind: "tools" | "capabilities" | "profiles") => {
             if (!cancelled) setLoading((current) => ({ ...current, [kind]: false }))
         }
-        FileServiceClient.getSubagentCapabilities({ subagentPath: agent.path })
-            .then((response) => {
-                if (!cancelled) setCapabilities(response)
-            })
-            .catch((cause) => failed("capabilities", cause))
-            .finally(() => done("capabilities"))
-        FileServiceClient.getApiProfiles({} as EmptyRequest)
-            .then((response) => {
-                if (!cancelled) {
-                    setProfiles(
-                        (response.profiles || []).filter((profile) => profile.enabled && profile.usedFor.includes("subagents")),
-                    )
-                }
-            })
-            .catch((cause) => failed("profiles", cause))
-            .finally(() => done("profiles"))
+        if (needsChoices) {
+            FileServiceClient.getSubagentCapabilities({ subagentPath: agent.path })
+                .then((response) => {
+                    if (!cancelled) setCapabilities(response)
+                })
+                .catch((cause) => failed("capabilities", cause))
+                .finally(() => done("capabilities"))
+        }
+        if (needsProfiles) {
+            FileServiceClient.getApiProfiles({} as EmptyRequest)
+                .then(({ profiles }) => {
+                    if (!cancelled)
+                        setProfiles(profiles.filter((profile) => profile.enabled && profile.usedFor.includes("subagents")))
+                })
+                .catch((cause) => failed("profiles", cause))
+                .finally(() => done("profiles"))
+        }
         return () => {
             cancelled = true
         }
-    }, [expanded, agent.path, reload])
+    }, [expanded, agent.path, reload, needsChoices, needsProfiles])
 
     const allTools = toolGroups.flatMap((group) => group.tools)
     const requiredTools = new Set(allTools.filter((tool) => tool.required).map((tool) => tool.name))
@@ -506,7 +525,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         setActionError(undefined)
         FileServiceClient.deleteSubagentFile(DeleteSubagentRequest.create({ subagentPath: agent.path, isGlobal }))
             .then(() => {
-                if (mountedRef.current) onDelete()
+                if (mountedRef.current) onDelete?.()
             })
             .catch((cause) => {
                 if (mountedRef.current)
@@ -583,7 +602,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
 
     return (
         <div className="mb-2.5">
-            <div className="flex items-center rounded bg-foreground/5 px-2 py-2">
+            <div className="capability-field flex items-center rounded px-2 py-2">
                 <button
                     aria-controls={`${id}-configuration`}
                     aria-expanded={expanded}
@@ -679,7 +698,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                             ))}
                         </select>
                     </label>
-                    {Object.entries(errors).length > 0 && (
+                    {Object.values(errors).some(Boolean) && (
                         <div className="mb-2 rounded border border-editor-group-border p-2 text-xs" role="alert">
                             {(["tools", "capabilities", "profiles"] as const).map(
                                 (kind) =>
@@ -692,7 +711,13 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                                         </p>
                                     ),
                             )}
-                            <Button onClick={() => setReload((current) => current + 1)} size="xs" variant="secondary">
+                            <Button
+                                onClick={() => {
+                                    if (directory?.error) void directory.reloadProfiles()
+                                    setReload((current) => current + 1)
+                                }}
+                                size="xs"
+                                variant="secondary">
                                 {t("capabilities.subagent.retryDirectories")}
                             </Button>
                         </div>

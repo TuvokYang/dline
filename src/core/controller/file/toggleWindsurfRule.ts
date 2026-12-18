@@ -34,5 +34,6 @@ export async function toggleWindsurfRule(controller: Controller, request: Toggle
         enabled,
     )
 
+    controller.capabilityPanel?.preferencesChanged()
     return ClineRulesToggles.create({ toggles: toggles as Record<string, boolean> })
 }

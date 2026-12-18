@@ -1,24 +1,20 @@
 import { parseYamlFrontmatter } from "@core/context/instructions/user-instructions/frontmatter"
 import type { SkillToggleState } from "@core/context/instructions/user-instructions/skills"
 import {
-    discoverSkills,
     filterEnabledSkills,
     getAvailableSkills,
-    getSkillContentForMetadata,
+    parseRemoteSkillEntries,
 } from "@core/context/instructions/user-instructions/skills"
-import { getSubagentsScanDirectories, getWorkflowsScanDirectories } from "@core/storage/disk"
-import { parseAgentConfigFromYaml } from "@core/task/tools/subagent/AgentConfigLoader"
-import { DEFAULT_SUBAGENT_CONFIG, isDefaultSubagentName } from "@core/task/tools/subagent/DefaultSubagentConfig"
+import type { AgentBaseConfig } from "@core/task/tools/subagent/AgentConfigLoader"
+import { DEFAULT_SUBAGENT_CONFIG } from "@core/task/tools/subagent/DefaultSubagentConfig"
 import { sanitizeSubagentTools } from "@core/task/tools/subagent/subagent-tool-policy"
 import type { McpServer } from "@shared/mcp"
 import { nativeMcpToolName } from "@shared/mcp-native-name"
 import type { GlobalInstructionsFile } from "@shared/remote-config/schema"
 import type { SkillMetadata } from "@shared/skills"
 import { hashStableJson } from "@shared/stable-json"
-import { fileExistsAtPath, isDirectory } from "@utils/fs"
-import fs from "fs/promises"
-import path from "path"
 import { hashPromptContent } from "../system-prompt-cache/hash"
+import { CapabilityFiles } from "./CapabilityFiles"
 import type { CapabilitiesSnapshot, CapabilityEntry } from "./types"
 
 export interface CapabilityToggleState extends SkillToggleState {
@@ -35,22 +31,26 @@ export interface CapabilityMcpHub {
 }
 
 export interface CollectCapabilitiesInput extends CapabilityToggleState {
+    readonly globalOnly?: boolean
     readonly cwd: string
     readonly mcpHub?: CapabilityMcpHub
 }
 
 export interface CapabilitySourceCollectionInput {
+    readonly globalOnly?: boolean
     readonly cwd: string
     readonly remoteSkillEntries?: GlobalInstructionsFile[]
     readonly remoteWorkflowEntries?: readonly GlobalInstructionsFile[]
 }
 
 export interface SkillCapabilitySource {
+    readonly alwaysEnabled?: boolean
     readonly skill: SkillMetadata
     readonly entry: CapabilityEntry
 }
 
 export interface WorkflowCapabilitySource {
+    readonly firstLine?: string
     readonly source: "project" | "global" | "remote"
     readonly path: string
     readonly remoteName?: string
@@ -59,12 +59,14 @@ export interface WorkflowCapabilitySource {
 }
 
 export interface SubagentCapabilitySource {
+    readonly selections?: Pick<AgentBaseConfig, "profile" | "skills" | "rules" | "workflows" | "mcp">
     readonly source: "project" | "global" | "builtin"
     readonly path?: string
     readonly entry: CapabilityEntry
 }
 
 export interface CapabilitySourceSnapshot {
+    readonly complete?: Readonly<Record<"skills" | "workflows" | "subagents", boolean>>
     readonly skills: readonly SkillCapabilitySource[]
     readonly workflows: readonly WorkflowCapabilitySource[]
     readonly subagents: readonly SubagentCapabilitySource[]
@@ -113,21 +115,12 @@ function skillIdentity(skill: SkillMetadata): string {
     return `${skill.path}\u0000${skill.name}`
 }
 
-async function collectSkillSources(input: CapabilitySourceCollectionInput): Promise<SkillCapabilitySource[]> {
-    const skills = await discoverSkills(input.cwd, input.remoteSkillEntries)
-    return Promise.all(
-        skills.map(async (skill) => {
-            const content = await getSkillContentForMetadata(skill, input.remoteSkillEntries)
-            return {
-                skill,
-                entry: {
-                    name: skill.name,
-                    description: skill.description,
-                    contentHash: hashPromptContent(content?.instructions ?? ""),
-                },
-            }
-        }),
-    )
+function remoteSkills(input: CapabilitySourceCollectionInput): SkillCapabilitySource[] {
+    return parseRemoteSkillEntries(input.remoteSkillEntries ?? []).map(({ name, description, contents, alwaysEnabled }) => ({
+        skill: { name, description, path: `remote:${name}`, source: "global" },
+        alwaysEnabled,
+        entry: { name, description, contentHash: hashPromptContent(parseYamlFrontmatter(contents).body.trim()) },
+    }))
 }
 
 function isEnabledPath(
@@ -140,44 +133,8 @@ function isEnabledPath(
     return toggles?.[filePath] !== false
 }
 
-async function readWorkflowFiles(directoryPath: string): Promise<string[]> {
-    try {
-        const directoryEntries = (await fs.readdir(directoryPath, { withFileTypes: true })).sort((left, right) =>
-            left.name.localeCompare(right.name),
-        )
-        const nested = await Promise.all(
-            directoryEntries.map(async (entry) => {
-                const entryPath = path.join(directoryPath, entry.name)
-                if (entry.isDirectory()) return readWorkflowFiles(entryPath)
-                return /\.(md|mdx)$/i.test(entry.name) ? [entryPath] : []
-            }),
-        )
-        return nested.flat()
-    } catch {
-        return []
-    }
-}
-
-async function collectWorkflowSources(input: CapabilitySourceCollectionInput): Promise<WorkflowCapabilitySource[]> {
+function remoteWorkflows(input: CapabilitySourceCollectionInput): WorkflowCapabilitySource[] {
     const entries: WorkflowCapabilitySource[] = []
-    for (const directory of getWorkflowsScanDirectories(input.cwd)) {
-        if (!(await fileExistsAtPath(directory.path)) || !(await isDirectory(directory.path))) continue
-        for (const filePath of await readWorkflowFiles(directory.path)) {
-            try {
-                const content = await fs.readFile(filePath, "utf8")
-                const { data } = parseYamlFrontmatter(content)
-                entries.push({
-                    source: directory.source,
-                    path: filePath,
-                    entry: {
-                        name: typeof data.name === "string" ? data.name : path.basename(filePath, path.extname(filePath)),
-                        description: typeof data.description === "string" ? data.description : "",
-                        contentHash: hashPromptContent(content),
-                    },
-                })
-            } catch {}
-        }
-    }
     for (const workflow of input.remoteWorkflowEntries ?? []) {
         try {
             const { data } = parseYamlFrontmatter(workflow.contents)
@@ -197,50 +154,31 @@ async function collectWorkflowSources(input: CapabilitySourceCollectionInput): P
     return entries
 }
 
-async function collectSubagentSources(input: CapabilitySourceCollectionInput): Promise<SubagentCapabilitySource[]> {
-    const entries: SubagentCapabilitySource[] = []
-    for (const directory of getSubagentsScanDirectories(input.cwd)) {
-        if (!(await fileExistsAtPath(directory.path)) || !(await isDirectory(directory.path))) continue
-        for (const fileName of (await fs.readdir(directory.path)).sort((left, right) => left.localeCompare(right))) {
-            if (!/\.(yaml|yml)$/i.test(fileName)) continue
-            const filePath = path.join(directory.path, fileName)
-            try {
-                const content = await fs.readFile(filePath, "utf8")
-                const config = parseAgentConfigFromYaml(content)
-                entries.push({
-                    source: directory.source,
-                    path: filePath,
-                    entry: {
-                        name: config.name,
-                        description: config.description,
-                        contentHash: hashPromptContent(content),
-                        tools: sanitizeSubagentTools(config.tools, {
-                            builtInDefault: isDefaultSubagentName(config.name),
-                            explicitlyNarrowed: config.toolsExplicitlyNarrowed === true,
-                        }),
-                    },
-                })
-            } catch {}
-        }
+export async function collectCapabilitySources(
+    input: CapabilitySourceCollectionInput,
+    files = new CapabilityFiles(input.cwd, input.globalOnly),
+): Promise<CapabilitySourceSnapshot> {
+    const disk = await files.scan()
+    return {
+        complete: { skills: disk.skills.complete, workflows: disk.workflows.complete, subagents: disk.subagents.complete },
+        skills: [
+            ...remoteSkills(input),
+            ...disk.skills.items.filter(({ skill }) => skill.source === "global"),
+            ...disk.skills.items.filter(({ skill }) => skill.source === "project"),
+        ],
+        workflows: [...disk.workflows.items, ...remoteWorkflows(input)],
+        subagents: [
+            ...disk.subagents.items,
+            {
+                source: "builtin",
+                entry: {
+                    name: DEFAULT_SUBAGENT_CONFIG.name,
+                    description: DEFAULT_SUBAGENT_CONFIG.description,
+                    tools: sanitizeSubagentTools(DEFAULT_SUBAGENT_CONFIG.tools, { builtInDefault: true }),
+                },
+            },
+        ],
     }
-    entries.push({
-        source: "builtin",
-        entry: {
-            name: DEFAULT_SUBAGENT_CONFIG.name,
-            description: DEFAULT_SUBAGENT_CONFIG.description,
-            tools: sanitizeSubagentTools(DEFAULT_SUBAGENT_CONFIG.tools, { builtInDefault: true }),
-        },
-    })
-    return entries
-}
-
-export async function collectCapabilitySources(input: CapabilitySourceCollectionInput): Promise<CapabilitySourceSnapshot> {
-    const [skills, workflows, subagents] = await Promise.all([
-        collectSkillSources(input),
-        collectWorkflowSources(input),
-        collectSubagentSources(input),
-    ])
-    return { skills, workflows, subagents }
 }
 
 export function projectAvailableSkills(sources: CapabilitySourceSnapshot, input: SkillToggleState): SkillMetadata[] {

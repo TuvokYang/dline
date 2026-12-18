@@ -34,6 +34,7 @@ export async function toggleCursorRule(controller: Controller, request: ToggleCu
         enabled,
     )
 
+    controller.capabilityPanel?.preferencesChanged()
     return ClineRulesToggles.create({
         toggles: cursorToggles as Record<string, boolean>,
     })

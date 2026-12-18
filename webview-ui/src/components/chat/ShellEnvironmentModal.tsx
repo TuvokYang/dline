@@ -6,7 +6,7 @@ import {
     UpdateShellEnvironmentProfileRequest,
 } from "@shared/proto/dline/file"
 import { Plus, Trash2 } from "lucide-react"
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -140,9 +140,12 @@ function detectEnvironmentManager(preCommands: readonly string[]): {
     return { manager: "none", value: "" }
 }
 
-const ShellEnvironmentModal: React.FC<{ isActive: boolean }> = ({ isActive }) => {
+/** Read the selected profile while the composer is mounted, independently of tab visibility. */
+export function useShellEnvironment(isActive: boolean) {
     const { t } = useUiTranslation()
-    const { availableTerminalProfiles, defaultTerminalProfile, platform, primaryRootIndex, workspaceRoots } = useExtensionState()
+    const { availableTerminalProfiles, defaultTerminalProfile, platform, primaryRootIndex, workspaceRoots, capabilityFiles } =
+        useExtensionState()
+    const shellRevision = capabilityFiles?.shellRevision ?? 0
     const initialWorkspace = workspaceRoots[primaryRootIndex]?.path ?? workspaceRoots[0]?.path ?? ""
     const initialProfile =
         availableTerminalProfiles.find((profile) => profile.id === defaultTerminalProfile)?.id ??
@@ -167,7 +170,6 @@ const ShellEnvironmentModal: React.FC<{ isActive: boolean }> = ({ isActive }) =>
     const savedDrafts = useRef(new Map<string, string>())
     const savingProfiles = useRef(new Set<string>())
     const editorRef = useRef(editor)
-    const syncInFlight = useRef(false)
     const condaEnvironmentRef = useRef("")
     editorRef.current = editor
     const updateCondaEnvironment = (value: string) => {
@@ -175,7 +177,7 @@ const ShellEnvironmentModal: React.FC<{ isActive: boolean }> = ({ isActive }) =>
         setCondaEnvironment(value)
     }
 
-    const loadProfile = useCallback(async (workspacePath: string, profile: string) => {
+    const loadProfile = useCallback(async (workspacePath: string, profile: string, sync: boolean) => {
         const sequence = ++loadSequence.current
         if (!workspacePath || !profile) {
             setEditor(EMPTY_EDITOR)
@@ -184,14 +186,24 @@ const ShellEnvironmentModal: React.FC<{ isActive: boolean }> = ({ isActive }) =>
             setVenvPath("")
             return
         }
-        setIsLoading(true)
-        setError(null)
-        setStatus(null)
+        if (!sync) {
+            setIsLoading(true)
+            setError(null)
+            setStatus(null)
+        }
         try {
             const response = await FileServiceClient.getShellEnvironmentProfile(
                 ShellEnvironmentProfileRequest.create({ workspacePath, profile }),
             )
             if (sequence === loadSequence.current) {
+                if (sync) {
+                    const current = editorRef.current
+                    const key = editorProfileKey(current)
+                    if (savingProfiles.current.has(key) || savedDrafts.current.get(key) !== editorDraftKey(current)) return
+                    if (current.sourceContent === response.sourceContent) return
+                    setStatus("synced")
+                }
+                setError(null)
                 const nextEditor = toEditorState(response)
                 savedDrafts.current.set(editorProfileKey(nextEditor), editorDraftKey(nextEditor))
                 const detected = detectEnvironmentManager(nextEditor.preCommands)
@@ -231,12 +243,14 @@ const ShellEnvironmentModal: React.FC<{ isActive: boolean }> = ({ isActive }) =>
     }, [availableTerminalProfiles, initialProfile])
 
     useEffect(() => {
-        if (!isActive) return
         const selection = JSON.stringify([selectedWorkspace, selectedProfile])
-        if (loadedSelection.current === selection) return
+        const sync = selection === loadedSelection.current && !!editorRef.current.workspacePath
         loadedSelection.current = selection
-        void loadProfile(selectedWorkspace, selectedProfile)
-    }, [isActive, loadProfile, selectedProfile, selectedWorkspace])
+        void loadProfile(selectedWorkspace, selectedProfile, sync)
+        return () => {
+            loadSequence.current++
+        }
+    }, [loadProfile, selectedProfile, selectedWorkspace, shellRevision])
 
     const saveEditor = useCallback(async (draft: EditorState) => {
         const profileKey = editorProfileKey(draft)
@@ -276,56 +290,6 @@ const ShellEnvironmentModal: React.FC<{ isActive: boolean }> = ({ isActive }) =>
         const timeout = window.setTimeout(() => void saveEditor(editor), 350)
         return () => window.clearTimeout(timeout)
     }, [editor, isActive, isLoading, saveEditor])
-
-    useEffect(() => {
-        if (!isActive || !selectedWorkspace || !selectedProfile) return
-        const syncFromConfig = async () => {
-            if (syncInFlight.current) return
-            syncInFlight.current = true
-            try {
-                const response = await FileServiceClient.getShellEnvironmentProfile(
-                    ShellEnvironmentProfileRequest.create({ workspacePath: selectedWorkspace, profile: selectedProfile }),
-                )
-                const current = editorRef.current
-                const profileKey = editorProfileKey(current)
-                const hasDraft = savedDrafts.current.get(profileKey) !== editorDraftKey(current)
-                if (
-                    !profileKey ||
-                    hasDraft ||
-                    savingProfiles.current.has(profileKey) ||
-                    current.workspacePath !== response.workspacePath ||
-                    current.profile !== response.profile ||
-                    current.sourceContent === response.sourceContent
-                ) {
-                    return
-                }
-
-                const nextEditor = toEditorState(response)
-                savedDrafts.current.set(editorProfileKey(nextEditor), editorDraftKey(nextEditor))
-                const detected = detectEnvironmentManager(nextEditor.preCommands)
-                setEditor(nextEditor)
-                setEnvironmentManager(detected.manager)
-                if (detected.manager === "conda") {
-                    updateCondaEnvironment(detected.value)
-                    setVenvPath("")
-                } else if (detected.manager === "venv") {
-                    setVenvPath(detected.value)
-                    updateCondaEnvironment("")
-                } else {
-                    updateCondaEnvironment("")
-                    setVenvPath("")
-                }
-                setError(null)
-                setStatus("synced")
-            } catch {
-                // Background synchronization must not replace the current editor with an error state.
-            } finally {
-                syncInFlight.current = false
-            }
-        }
-        const interval = window.setInterval(() => void syncFromConfig(), 1000)
-        return () => window.clearInterval(interval)
-    }, [isActive, selectedProfile, selectedWorkspace])
 
     const refreshCondaEnvironments = useCallback(async () => {
         setIsCondaLoading(true)
@@ -405,6 +369,7 @@ const ShellEnvironmentModal: React.FC<{ isActive: boolean }> = ({ isActive }) =>
         replaceManagedActivation(buildVenvActivationCommand(nextVenvPath, selectedProfile, platform))
     }
 
+    if (!isActive) return null
     const condaNoticeText = condaNotice?.kind === "empty" ? t("chatRows.env.noCondaEnvironments") : condaNotice?.message
 
     return (
@@ -723,4 +688,6 @@ const ListEditor = ({
     </div>
 )
 
-export default ShellEnvironmentModal
+export default function ShellEnvironmentModal({ isActive }: { isActive: boolean }) {
+    return useShellEnvironment(isActive)
+}

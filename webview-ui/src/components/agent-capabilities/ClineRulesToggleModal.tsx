@@ -1,10 +1,5 @@
-import { EmptyRequest } from "@shared/proto/dline/common"
 import {
-    RefreshedDlineToggles,
-    RefreshedSubagents,
     RuleScope,
-    SkillInfo,
-    SubagentInfo,
     ToggleAgentsRuleRequest,
     ToggleClineRuleRequest,
     ToggleCursorRuleRequest,
@@ -16,8 +11,9 @@ import {
 import { VSCodeLink } from "@vscode/webview-ui-toolkit/react"
 import React, { useEffect, useRef, useState } from "react"
 import styled from "styled-components"
-import ShellEnvironmentModal from "@/components/chat/ShellEnvironmentModal"
+import { useShellEnvironment } from "@/components/chat/ShellEnvironmentModal"
 import PopupModalContainer, { type EditorAnchor } from "@/components/common/PopupModalContainer"
+import { useApiProfiles } from "@/components/settings/providers/useApiProfiles"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useTaskCapabilityToggles } from "@/hooks/useTaskCapabilityToggles"
@@ -56,20 +52,18 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
         remoteWorkflowToggles: remoteWorkflowTogglesState = {},
         remoteConfigSettings = {},
         hooksEnabled,
-        setGlobalClineRulesToggles,
-        setLocalClineRulesToggles,
-        setLocalCursorRulesToggles,
-        setLocalWindsurfRulesToggles,
-        setLocalAgentsRulesToggles,
-        setLocalWorkflowToggles,
-        setGlobalWorkflowToggles,
-        setGlobalSkillsToggles,
-        setLocalSkillsToggles,
-        setRemoteSkillsToggles,
-        setRemoteRulesToggles,
-        setRemoteWorkflowToggles,
+        capabilityFiles,
     } = useExtensionState()
     const capabilityScope = useTaskCapabilityToggles()
+    const { profiles, loaded, error, reloadProfiles } = useApiProfiles()
+    const directory = {
+        tools: capabilityFiles?.tools,
+        candidates: capabilityFiles?.candidates,
+        profiles: profiles.filter((profile) => profile.enabled && profile.usedFor.includes("subagents")),
+        loaded,
+        error: error?.message,
+        reloadProfiles,
+    }
     // Where a resource comes from and where its preference is stored are two
     // separate axes: a global rule can be turned off for one task only. The
     // section headings name the origin, so the notice names the storage layer.
@@ -104,22 +98,11 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
     )
     const remoteRulesToggles = capabilityScope.snapshot?.remoteRulesToggles ?? remoteRulesTogglesState
     const remoteWorkflowToggles = capabilityScope.snapshot?.remoteWorkflowToggles ?? remoteWorkflowTogglesState
-    const [globalHooks, setGlobalHooks] = useState<Array<{ name: string; enabled: boolean; absolutePath: string }>>([])
-    const [workspaceHooks, setWorkspaceHooks] = useState<
-        Array<{ workspaceName: string; hooks: Array<{ name: string; enabled: boolean; absolutePath: string }> }>
-    >([])
-    const [globalSkills, setGlobalSkills] = useState<SkillInfo[]>([])
-    const [localSkills, setLocalSkills] = useState<SkillInfo[]>([])
-    const [globalSubagents, setGlobalSubagents] = useState<SubagentInfo[]>([])
-    const [localSubagents, setLocalSubagents] = useState<SubagentInfo[]>([])
-    const mutationEpochRef = useRef(0)
+    const { globalSkills = [], localSkills = [], globalSubagents = [], localSubagents = [], hooks } = capabilityFiles ?? {}
+    const { globalHooks = [], workspaceHooks = [] } = hooks ?? {}
     const mutationQueueRef = useRef(new KeyedMutationQueue())
-    const runCapabilityMutation = (mutationKey: string, operation: () => Promise<void>) => {
-        mutationEpochRef.current++
-        return mutationQueueRef.current.enqueue(mutationKey, operation).finally(() => {
-            mutationEpochRef.current++
-        })
-    }
+    const runCapabilityMutation = (mutationKey: string, operation: () => Promise<void>) =>
+        mutationQueueRef.current.enqueue(mutationKey, operation)
 
     const isWindows = !isMacOSOrLinux()
     const [isVisible, setIsVisible] = useState(false)
@@ -128,210 +111,14 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
         "rules",
     )
 
+    const environment = useShellEnvironment(isVisible && currentView === "environment")
+
     // Auto-switch to rules tab if hooks become disabled while viewing hooks tab
     useEffect(() => {
         if (currentView === "hooks" && !hooksEnabled) {
             setCurrentView("rules")
         }
     }, [currentView, hooksEnabled])
-
-    useEffect(() => {
-        if (!isVisible) return
-
-        let isCancelled = false
-        const refreshAllToggles = () => {
-            if (isCancelled) return
-            const refreshEpoch = mutationEpochRef.current
-            FileServiceClient.refreshRules({} as EmptyRequest)
-                .then((response: RefreshedDlineToggles) => {
-                    if (isCancelled || refreshEpoch !== mutationEpochRef.current) return
-                    if (response.globalClineRulesToggles?.toggles)
-                        setGlobalClineRulesToggles(response.globalClineRulesToggles.toggles)
-                    if (response.localClineRulesToggles?.toggles)
-                        setLocalClineRulesToggles(response.localClineRulesToggles.toggles)
-                    if (response.localCursorRulesToggles?.toggles)
-                        setLocalCursorRulesToggles(response.localCursorRulesToggles.toggles)
-                    if (response.localWindsurfRulesToggles?.toggles)
-                        setLocalWindsurfRulesToggles(response.localWindsurfRulesToggles.toggles)
-                    if (response.localAgentsRulesToggles?.toggles)
-                        setLocalAgentsRulesToggles(response.localAgentsRulesToggles.toggles)
-                    if (response.localWorkflowToggles?.toggles) setLocalWorkflowToggles(response.localWorkflowToggles.toggles)
-                    if (response.globalWorkflowToggles?.toggles) setGlobalWorkflowToggles(response.globalWorkflowToggles.toggles)
-                    if (response.localSkillsToggles?.toggles) setLocalSkillsToggles(response.localSkillsToggles.toggles)
-                    if (response.globalSkillsToggles?.toggles) setGlobalSkillsToggles(response.globalSkillsToggles.toggles)
-                    void capabilityScope.reconcile({
-                        globalClineRulesToggles: response.globalClineRulesToggles?.toggles ?? {},
-                        localClineRulesToggles: response.localClineRulesToggles?.toggles ?? {},
-                        localCursorRulesToggles: response.localCursorRulesToggles?.toggles ?? {},
-                        localWindsurfRulesToggles: response.localWindsurfRulesToggles?.toggles ?? {},
-                        localAgentsRulesToggles: response.localAgentsRulesToggles?.toggles ?? {},
-                        localWorkflowToggles: response.localWorkflowToggles?.toggles ?? {},
-                        globalWorkflowToggles: response.globalWorkflowToggles?.toggles ?? {},
-                        localSkillsToggles: response.localSkillsToggles?.toggles ?? {},
-                        globalSkillsToggles: response.globalSkillsToggles?.toggles ?? {},
-                    })
-                })
-                .catch((error) => {
-                    if (!isCancelled) console.error("Failed to refresh rules:", error)
-                })
-        }
-
-        refreshAllToggles()
-        const pollInterval = setInterval(refreshAllToggles, 1000)
-        return () => {
-            isCancelled = true
-            clearInterval(pollInterval)
-        }
-    }, [
-        isVisible,
-        setGlobalClineRulesToggles,
-        setLocalClineRulesToggles,
-        setLocalAgentsRulesToggles,
-        setGlobalWorkflowToggles,
-        setLocalCursorRulesToggles,
-        setLocalWindsurfRulesToggles,
-        setLocalWorkflowToggles,
-        setLocalSkillsToggles,
-        setGlobalSkillsToggles,
-        capabilityScope.reconcile,
-    ])
-
-    // Refresh hooks when hooks tab becomes visible
-    useEffect(() => {
-        if (!isVisible || currentView !== "hooks") {
-            return
-        }
-
-        const abortController = new AbortController()
-
-        // Initial refresh when tab opens
-        const refreshHooks = () => {
-            if (abortController.signal.aborted) return
-
-            FileServiceClient.refreshHooks({} as EmptyRequest)
-                .then((response) => {
-                    if (!abortController.signal.aborted) {
-                        setGlobalHooks(response.globalHooks || [])
-                        setWorkspaceHooks(response.workspaceHooks || [])
-                    }
-                })
-                .catch((error) => {
-                    if (!abortController.signal.aborted) {
-                        console.error("Failed to refresh hooks:", error)
-                    }
-                })
-        }
-
-        // Refresh immediately
-        refreshHooks()
-
-        // Poll every 1 second to detect filesystem changes
-        const pollInterval = setInterval(refreshHooks, 1000)
-
-        return () => {
-            abortController.abort()
-            clearInterval(pollInterval)
-        }
-    }, [isVisible, currentView])
-
-    // Refresh skills when skills tab becomes visible
-    useEffect(() => {
-        if (!isVisible || currentView !== "skills") {
-            return
-        }
-
-        let isCancelled = false
-
-        const refreshSkills = () => {
-            if (isCancelled) return
-            const refreshEpoch = mutationEpochRef.current
-
-            FileServiceClient.refreshSkills({} as EmptyRequest)
-                .then((response) => {
-                    if (!isCancelled && refreshEpoch === mutationEpochRef.current) {
-                        setGlobalSkills(response.globalSkills || [])
-                        setLocalSkills(response.localSkills || [])
-                        void capabilityScope.reconcile({
-                            globalSkillsToggles: Object.fromEntries(
-                                (response.globalSkills || [])
-                                    .filter((skill) => !skill.path.startsWith("remote:"))
-                                    .map((skill) => [skill.path, skill.enabled]),
-                            ),
-                            localSkillsToggles: Object.fromEntries(
-                                (response.localSkills || []).map((skill) => [skill.path, skill.enabled]),
-                            ),
-                            remoteSkillsToggles: Object.fromEntries(
-                                (response.globalSkills || [])
-                                    .filter((skill) => skill.path.startsWith("remote:"))
-                                    .map((skill) => [skill.name, skill.enabled]),
-                            ),
-                        })
-                    }
-                })
-                .catch((error) => {
-                    if (!isCancelled) {
-                        console.error("Failed to refresh skills:", error)
-                    }
-                })
-        }
-
-        // Refresh immediately
-        refreshSkills()
-
-        // Poll every 1 second to detect filesystem changes
-        const pollInterval = setInterval(refreshSkills, 1000)
-
-        return () => {
-            isCancelled = true
-            clearInterval(pollInterval)
-        }
-    }, [isVisible, currentView, capabilityScope.reconcile])
-
-    // Refresh subagents when subagents tab becomes visible
-    useEffect(() => {
-        if (!isVisible || currentView !== "subagents") {
-            return
-        }
-
-        let isCancelled = false
-
-        const refreshSubagents = () => {
-            if (isCancelled) return
-            const refreshEpoch = mutationEpochRef.current
-
-            FileServiceClient.refreshSubagents({} as EmptyRequest)
-                .then((response: RefreshedSubagents) => {
-                    if (!isCancelled && refreshEpoch === mutationEpochRef.current) {
-                        setGlobalSubagents(response.globalSubagents || [])
-                        setLocalSubagents(response.localSubagents || [])
-                        void capabilityScope.reconcile({
-                            globalSubagentsToggles: Object.fromEntries(
-                                (response.globalSubagents || []).map((agent) => [agent.path, agent.enabled]),
-                            ),
-                            localSubagentsToggles: Object.fromEntries(
-                                (response.localSubagents || []).map((agent) => [agent.path, agent.enabled]),
-                            ),
-                        })
-                    }
-                })
-                .catch((error) => {
-                    if (!isCancelled) {
-                        console.error("Failed to refresh subagents:", error)
-                    }
-                })
-        }
-
-        // Refresh immediately
-        refreshSubagents()
-
-        // Poll every 2 seconds to detect filesystem changes
-        const pollInterval = setInterval(refreshSubagents, 2000)
-
-        return () => {
-            isCancelled = true
-            clearInterval(pollInterval)
-        }
-    }, [isVisible, currentView, capabilityScope.reconcile])
 
     // Format global rules for display with proper typing
     const globalRules = Object.entries(globalClineRulesToggles || {})
@@ -371,28 +158,6 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
     const hasRemoteRules = remoteGlobalRules.length > 0
     const hasRemoteWorkflows = remoteGlobalWorkflows.length > 0
 
-    useEffect(() => {
-        if (!isVisible) return
-        void capabilityScope.reconcile({
-            remoteRulesToggles: Object.fromEntries(
-                remoteGlobalRules.map((rule) => [rule.name, rule.alwaysEnabled || remoteRulesTogglesState[rule.name] !== false]),
-            ),
-            remoteWorkflowToggles: Object.fromEntries(
-                remoteGlobalWorkflows.map((workflow) => [
-                    workflow.name,
-                    workflow.alwaysEnabled || remoteWorkflowTogglesState[workflow.name] !== false,
-                ]),
-            ),
-        })
-    }, [
-        isVisible,
-        remoteGlobalRules,
-        remoteGlobalWorkflows,
-        remoteRulesTogglesState,
-        remoteWorkflowTogglesState,
-        capabilityScope.reconcile,
-    ])
-
     // Handle toggle rule using gRPC
     const toggleRule = (isGlobal: boolean, rulePath: string, enabled: boolean) =>
         runCapabilityMutation(`${isGlobal ? "global" : "local"}:rule:${rulePath}`, async () => {
@@ -404,22 +169,9 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                 )
                 return
             }
-            const response = await FileServiceClient.toggleClineRule(
-                ToggleClineRuleRequest.create({
-                    scope: isGlobal ? RuleScope.GLOBAL : RuleScope.LOCAL,
-                    rulePath,
-                    enabled,
-                }),
+            await FileServiceClient.toggleClineRule(
+                ToggleClineRuleRequest.create({ scope: isGlobal ? RuleScope.GLOBAL : RuleScope.LOCAL, rulePath, enabled }),
             )
-            if (response.globalClineRulesToggles?.toggles) {
-                setGlobalClineRulesToggles(response.globalClineRulesToggles.toggles)
-            }
-            if (response.localClineRulesToggles?.toggles) {
-                setLocalClineRulesToggles(response.localClineRulesToggles.toggles)
-            }
-            if (response.remoteRulesToggles?.toggles) {
-                setRemoteRulesToggles(response.remoteRulesToggles.toggles)
-            }
         })
 
     const toggleCursorRule = (rulePath: string, enabled: boolean) =>
@@ -428,8 +180,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                 await capabilityScope.updateToggle("localCursorRulesToggles", rulePath, enabled)
                 return
             }
-            const response = await FileServiceClient.toggleCursorRule(ToggleCursorRuleRequest.create({ rulePath, enabled }))
-            if (response.toggles) setLocalCursorRulesToggles(response.toggles)
+            await FileServiceClient.toggleCursorRule(ToggleCursorRuleRequest.create({ rulePath, enabled }))
         })
 
     const toggleWindsurfRule = (rulePath: string, enabled: boolean) =>
@@ -438,10 +189,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                 await capabilityScope.updateToggle("localWindsurfRulesToggles", rulePath, enabled)
                 return
             }
-            const response = await FileServiceClient.toggleWindsurfRule(
-                ToggleWindsurfRuleRequest.create({ rulePath, enabled } as ToggleWindsurfRuleRequest),
-            )
-            if (response.toggles) setLocalWindsurfRulesToggles(response.toggles)
+            await FileServiceClient.toggleWindsurfRule(ToggleWindsurfRuleRequest.create({ rulePath, enabled }))
         })
 
     const toggleAgentsRule = (rulePath: string, enabled: boolean) =>
@@ -450,10 +198,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                 await capabilityScope.updateToggle("localAgentsRulesToggles", rulePath, enabled)
                 return
             }
-            const response = await FileServiceClient.toggleAgentsRule(
-                ToggleAgentsRuleRequest.create({ rulePath, enabled } as ToggleAgentsRuleRequest),
-            )
-            if (response.toggles) setLocalAgentsRulesToggles(response.toggles)
+            await FileServiceClient.toggleAgentsRule(ToggleAgentsRuleRequest.create({ rulePath, enabled }))
         })
 
     // Toggle hook handler
@@ -464,14 +209,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
             isGlobal,
             enabled,
             workspaceName,
-        })
-            .then((response) => {
-                setGlobalHooks(response.hooksToggles?.globalHooks || [])
-                setWorkspaceHooks(response.hooksToggles?.workspaceHooks || [])
-            })
-            .catch((error) => {
-                console.error("Error toggling hook:", error)
-            })
+        }).catch((error) => console.error("Error toggling hook:", error))
     }
 
     const toggleWorkflow = (isGlobal: boolean, workflowPath: string, enabled: boolean) =>
@@ -484,17 +222,13 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                 )
                 return
             }
-            const response = await FileServiceClient.toggleWorkflow(
+            await FileServiceClient.toggleWorkflow(
                 ToggleWorkflowRequest.create({
                     workflowPath,
                     enabled,
                     scope: isGlobal ? RuleScope.GLOBAL : RuleScope.LOCAL,
                 }),
             )
-            if (response.toggles) {
-                if (isGlobal) setGlobalWorkflowToggles(response.toggles)
-                else setLocalWorkflowToggles(response.toggles)
-            }
         })
 
     // Handle toggle for remote rules
@@ -504,10 +238,9 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                 await capabilityScope.updateToggle("remoteRulesToggles", ruleName, enabled)
                 return
             }
-            const response = await FileServiceClient.toggleClineRule(
+            await FileServiceClient.toggleClineRule(
                 ToggleClineRuleRequest.create({ scope: RuleScope.REMOTE, rulePath: ruleName, enabled }),
             )
-            if (response.remoteRulesToggles?.toggles) setRemoteRulesToggles(response.remoteRulesToggles.toggles)
         })
 
     // Handle toggle for remote workflows
@@ -517,10 +250,9 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                 await capabilityScope.updateToggle("remoteWorkflowToggles", workflowName, enabled)
                 return
             }
-            const response = await FileServiceClient.toggleWorkflow(
+            await FileServiceClient.toggleWorkflow(
                 ToggleWorkflowRequest.create({ workflowPath: workflowName, enabled, scope: RuleScope.REMOTE }),
             )
-            if (response.toggles) setRemoteWorkflowToggles(response.toggles)
         })
 
     // Handle toggle for skills
@@ -537,30 +269,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                     )
                     return
                 }
-                const response = await FileServiceClient.toggleSkill(
-                    ToggleSkillRequest.create({
-                        skillPath,
-                        isGlobal,
-                        enabled,
-                    }),
-                )
-                if (response.globalSkillsToggles) {
-                    setGlobalSkillsToggles(response.globalSkillsToggles)
-                }
-                if (response.localSkillsToggles) {
-                    setLocalSkillsToggles(response.localSkillsToggles)
-                }
-                if (response.remoteSkillsToggles) {
-                    setRemoteSkillsToggles(response.remoteSkillsToggles)
-                }
-                // Update local skills state
-                if (skillPath.startsWith("remote:")) {
-                    setGlobalSkills((prev) => prev.map((s) => (s.path === skillPath ? { ...s, enabled } : s)))
-                } else if (isGlobal) {
-                    setGlobalSkills((prev) => prev.map((s) => (s.path === skillPath ? { ...s, enabled } : s)))
-                } else {
-                    setLocalSkills((prev) => prev.map((s) => (s.path === skillPath ? { ...s, enabled } : s)))
-                }
+                await FileServiceClient.toggleSkill(ToggleSkillRequest.create({ skillPath, isGlobal, enabled }))
             },
         )
 
@@ -574,25 +283,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                 )
                 return
             }
-            const response = await FileServiceClient.toggleSubagent(
-                ToggleSubagentRequest.create({ subagentPath, isGlobal, enabled }),
-            )
-            if (response.globalSubagentsToggles) {
-                setGlobalSubagents((current) =>
-                    current.map((agent) => ({
-                        ...agent,
-                        enabled: response.globalSubagentsToggles[agent.path] ?? agent.enabled,
-                    })),
-                )
-            }
-            if (response.localSubagentsToggles) {
-                setLocalSubagents((current) =>
-                    current.map((agent) => ({
-                        ...agent,
-                        enabled: response.localSubagentsToggles[agent.path] ?? agent.enabled,
-                    })),
-                )
-            }
+            await FileServiceClient.toggleSubagent(ToggleSubagentRequest.create({ subagentPath, isGlobal, enabled }))
         })
 
     return (
@@ -728,9 +419,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                 : "flex-1 overflow-y-auto px-3 pb-3"
                         }
                         style={{ minHeight: 0 }}>
-                        <div className={currentView === "environment" ? "flex min-h-0 flex-1" : "hidden"}>
-                            <ShellEnvironmentModal isActive={currentView === "environment"} />
-                        </div>
+                        {environment}
                         {currentView !== "environment" && <CapabilityScopeNotice scope={storageScope} />}
                         {currentView !== "environment" &&
                             (currentView === "rules" ? (
@@ -909,7 +598,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                     <div className="mb-3">
                                         <div className="text-sm font-normal mb-2">{t("capabilities.globalHooks")}</div>
                                         <div className="flex flex-col gap-0">
-                                            {globalHooks
+                                            {[...globalHooks]
                                                 .sort((a, b) => a.name.localeCompare(b.name))
                                                 .map((hook) => (
                                                     <HookRow
@@ -919,11 +608,6 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                                         isGlobal={true}
                                                         isWindows={isWindows}
                                                         key={hook.name}
-                                                        onDelete={(hooksToggles) => {
-                                                            // Use response data directly, no need to refresh
-                                                            setGlobalHooks(hooksToggles.globalHooks || [])
-                                                            setWorkspaceHooks(hooksToggles.workspaceHooks || [])
-                                                        }}
                                                         onToggle={(name: string, newEnabled: boolean) =>
                                                             toggleHook(true, name, newEnabled)
                                                         }
@@ -946,7 +630,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                                 {workspace.workspaceName}/.agents/hooks/
                                             </div>
                                             <div className="flex flex-col gap-0">
-                                                {workspace.hooks
+                                                {[...workspace.hooks]
                                                     .sort((a, b) => a.name.localeCompare(b.name))
                                                     .map((hook) => (
                                                         <HookRow
@@ -956,11 +640,6 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                                             isGlobal={false}
                                                             isWindows={isWindows}
                                                             key={hook.absolutePath}
-                                                            onDelete={(hooksToggles) => {
-                                                                // Use response data directly, no need to refresh
-                                                                setGlobalHooks(hooksToggles.globalHooks || [])
-                                                                setWorkspaceHooks(hooksToggles.workspaceHooks || [])
-                                                            }}
                                                             onToggle={(name: string, newEnabled: boolean) =>
                                                                 toggleHook(false, name, newEnabled, workspace.workspaceName)
                                                             }
@@ -1037,7 +716,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                     <div className="-mb-2.5">
                                         <div className="text-sm font-normal mb-2">{t("capabilities.workspaceSkills")}</div>
                                         <div className="flex flex-col gap-0">
-                                            {localSkills
+                                            {[...localSkills]
                                                 .sort((a, b) => a.name.localeCompare(b.name))
                                                 .map((skill) => (
                                                     <RuleRow
@@ -1062,7 +741,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                     <div className="mb-3">
                                         <div className="text-sm font-normal mb-2">{t("capabilities.globalSubagents")}</div>
                                         <div className="flex flex-col gap-0">
-                                            {globalSubagents
+                                            {[...globalSubagents]
                                                 .sort((a, b) => a.name.localeCompare(b.name))
                                                 .map((agent) => (
                                                     <SubagentRow
@@ -1072,17 +751,9 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                                                 capabilityScope.snapshot?.globalSubagentsToggles[agent.path] ??
                                                                 agent.enabled,
                                                         }}
+                                                        directory={directory}
                                                         isGlobal={true}
                                                         key={agent.path}
-                                                        onDelete={() => {
-                                                            // Trigger refresh after delete
-                                                            FileServiceClient.refreshSubagents({} as EmptyRequest)
-                                                                .then((response: RefreshedSubagents) => {
-                                                                    setGlobalSubagents(response.globalSubagents || [])
-                                                                    setLocalSubagents(response.localSubagents || [])
-                                                                })
-                                                                .catch(console.error)
-                                                        }}
                                                         onToggle={(_path, enabled) => toggleSubagent(true, agent.path, enabled)}
                                                     />
                                                 ))}
@@ -1094,7 +765,7 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                     <div className="-mb-2.5">
                                         <div className="text-sm font-normal mb-2">{t("capabilities.workspaceSubagents")}</div>
                                         <div className="flex flex-col gap-0">
-                                            {localSubagents
+                                            {[...localSubagents]
                                                 .sort((a, b) => a.name.localeCompare(b.name))
                                                 .map((agent) => (
                                                     <SubagentRow
@@ -1104,16 +775,9 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
                                                                 capabilityScope.snapshot?.localSubagentsToggles[agent.path] ??
                                                                 agent.enabled,
                                                         }}
+                                                        directory={directory}
                                                         isGlobal={false}
                                                         key={agent.path}
-                                                        onDelete={() => {
-                                                            FileServiceClient.refreshSubagents({} as EmptyRequest)
-                                                                .then((response: RefreshedSubagents) => {
-                                                                    setGlobalSubagents(response.globalSubagents || [])
-                                                                    setLocalSubagents(response.localSubagents || [])
-                                                                })
-                                                                .catch(console.error)
-                                                        }}
                                                         onToggle={(_path, enabled) => toggleSubagent(false, agent.path, enabled)}
                                                     />
                                                 ))}
@@ -1129,11 +793,11 @@ const ClineRulesToggleModal = ({ editorRef }: { editorRef: EditorAnchor }) => {
     )
 }
 
-const StyledTabButton = styled.button<{ isActive: boolean }>`
+const StyledTabButton = styled.button`
 	background: none;
 	border: none;
-	border-bottom: 2px solid ${(props) => (props.isActive ? "var(--vscode-foreground)" : "transparent")};
-	color: ${(props) => (props.isActive ? "var(--vscode-foreground)" : "var(--vscode-descriptionForeground)")};
+	border-bottom: 2px solid transparent;
+	color: var(--vscode-descriptionForeground);
 	padding: 8px 12px;
 	cursor: pointer;
 	font-size: 13px;
@@ -1141,7 +805,11 @@ const StyledTabButton = styled.button<{ isActive: boolean }>`
 	font-family: inherit;
 	white-space: nowrap;
 
-	&:hover {
+	&[aria-pressed="true"] {
+		border-bottom-color: var(--vscode-foreground);
+	}
+
+	&[aria-pressed="true"], &:hover {
 		color: var(--vscode-foreground);
 	}
 `
@@ -1155,7 +823,7 @@ export const TabButton = ({
     isActive: boolean
     onClick: () => void
 }) => (
-    <StyledTabButton aria-pressed={isActive} isActive={isActive} onClick={onClick}>
+    <StyledTabButton aria-pressed={isActive} onClick={onClick}>
         {children}
     </StyledTabButton>
 )

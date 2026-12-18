@@ -36,6 +36,7 @@ export async function toggleSubagent(controller: Controller, request: ToggleSuba
         )) as Record<string, boolean>
     }
 
+    controller.capabilityPanel?.preferencesChanged()
     return SubagentToggles.create({
         globalSubagentsToggles: globalToggles,
         localSubagentsToggles: localToggles,

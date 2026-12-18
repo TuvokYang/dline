@@ -86,8 +86,13 @@ export function rememberDiscoveredToggles(
         return
     }
 
+    const cache = cacheFor(controller, scope)
+    const previous = cache.get(kind)
+    if (previous && Object.keys(previous).length === Object.keys(discovered).length) {
+        if (Object.keys(discovered).every((key) => previous[key] === discovered[key])) return
+    }
     const snapshot = { ...discovered }
-    cacheFor(controller, scope).set(kind, snapshot)
+    cache.set(kind, snapshot)
     void persistDiscoveredToggles(controller, kind, snapshot, scope)
 }
 

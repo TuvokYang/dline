@@ -178,6 +178,7 @@ export async function updateTaskSettings(controller: Controller, request: Update
         if (taskCapabilityTogglesChanged && controller.task && controller.task.taskId === taskId) {
             controller.syncTaskMcp()
             await controller.task.owners.prompt.flush("task_capability_toggle")
+            controller.capabilityPanel?.preferencesChanged()
             promptFreshnessPublished = true
         }
     }

@@ -52,5 +52,6 @@ export async function createHook(
 
     // Return updated hooks state
     const hooksToggles = await refreshHooks(controller, undefined, globalHooksDirOverride)
+    controller.capabilityPanel?.acceptHooks(hooksToggles)
     return CreateHookResponse.create({ hooksToggles })
 }
