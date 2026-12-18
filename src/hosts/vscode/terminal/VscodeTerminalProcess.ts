@@ -296,6 +296,13 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
     }
 
     private sanitizeFirstChunk(data: string): string {
+        // A short command's first read can start after OSC 633;C and already contain OSC 633;D.
+        // Do not trim past its output. The ordinary line reader still verifies the exact marker.
+        const end = data.indexOf("\x1b]633;D")
+        if (end >= 0 && this.completionMarkerToken) {
+            const output = data.slice(0, end)
+            if (parseInternalCommandExitMarker(output, this.completionMarkerToken) !== undefined) data = output
+        }
         const outputBetweenSequences = this.removeLastLineArtifacts(data.match(/\]633;C([\s\S]*?)\]633;D/)?.[1] || "").trim()
         const vscodeSequenceRegex = /\x1b\]633;.[^\x07]*\x07/g
         const lastMatch = [...data.matchAll(vscodeSequenceRegex)].pop()
@@ -309,7 +316,8 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
             lines[0].length >= 2 &&
             lines[0].charCodeAt(0) < 128 &&
             lines[0].charCodeAt(0) === lines[0].charCodeAt(1) &&
-            !["[", "{", '"', "'", "<", "("].includes(lines[0][0])
+            // A marker can start the stream and split immediately after its double underscore.
+            !["_", "[", "{", '"', "'", "<", "("].includes(lines[0][0])
         ) {
             lines[0] = lines[0].slice(1)
         }

@@ -220,6 +220,36 @@ ${setup}
         expect(executeCommand.mock.calls).toEqual([[expect.stringMatching(/Set-PSReadLineOption/)]])
     })
 
+    it.each([
+        {
+            name: "output and shell end in the first read",
+            chunks: ["start\r\nend\r\n__DLINE_INTERNAL_COMMAND_EXIT__fixture:0\r\n\x1b]633;D;0\x07"],
+            output: ["start", "end"],
+            exitCode: 0,
+        },
+        {
+            name: "a split leading marker with a nonzero status",
+            chunks: ["__", "DLINE_INTERNAL_COMMAND_EXIT__fixture:7\r\n"],
+            output: [],
+            exitCode: 7,
+        },
+    ])("preserves $name on a prepared terminal", async ({ chunks, output, exitCode }) => {
+        const { manager, executeCommand } = host()
+        const launch = { workspaceRoot: cwd, profileId: "default", environmentFingerprint: "fixture" }
+        const info = await manager.getOrCreateTerminal(cwd, launch, request)
+        executeCommand.mockReturnValueOnce({
+            async *read() {
+                yield* chunks
+            },
+        })
+        const lines: string[] = []
+        const command = manager.runCommand(info, "work", { completionMarkerToken: "fixture" })
+        command.on("line", (line) => lines.push(line))
+        await command
+        expect(command.getCompletionDetails?.().exitCode).toBe(exitCode)
+        expect(lines.filter(Boolean)).toEqual(output)
+    })
+
     it("does not repeat preparation on a leased or reused shell", async () => {
         const { manager, submissions } = host()
         const launch = { workspaceRoot: cwd, profileId: "default", environmentFingerprint: "fixture" }
