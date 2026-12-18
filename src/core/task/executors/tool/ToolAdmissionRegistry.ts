@@ -3,7 +3,7 @@ import { isTaskReadScopePath } from "@core/artifacts/runtime"
 import type { ToolUse } from "@core/assistant-message"
 import { formatResponse } from "@core/prompts/responses"
 import { getTaskTempDirectory } from "@core/storage/task-temp"
-import { parsePreviewRead, parsePreviewRender } from "@core/ui-preview/PreviewCall"
+import { parsePreviewRead, parsePreviewRender, parsePreviewRun } from "@core/ui-preview/PreviewCall"
 import type { AutoApprovalSettings, FilesystemApprovalAction } from "@shared/AutoApprovalSettings"
 import { type BrowserAction, browserActions, type UiAsk, type UiSayTool } from "@shared/ExtensionMessage"
 import type { FilesystemOperationPresentation } from "@shared/filesystem-operation"
@@ -374,6 +374,7 @@ function resolveScopeContext(
                           !roots.some((root) => isPathInsideRoot(absolutePath, root)),
                   ),
         ...(toolName === DlineDefaultTool.PREVIEW && block.params.path ? { readsPreviewFile: true } : {}),
+        ...(toolName === DlineDefaultTool.PREVIEW && parsePreviewRun(block.params.run) === false ? { passivePreview: true } : {}),
         ...(awayCommand === undefined ? {} : { awayCommand }),
         isSafeCommand: toolName === DlineDefaultTool.BASH ? !requiresApproval : false,
         isToolAutoApproveEnabled: resolveToolAutoApprove(toolName, snapshot),

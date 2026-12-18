@@ -57,10 +57,10 @@ folderE2e("restores the saved UI preview and working copy without running", asyn
     )
     const taskIds = await snapshotTaskIds(folderHost.dlineDocsDir)
     await sendTask(sidebar, TASK)
-    await sidebar.getByText("Approve", { exact: true }).click()
     const taskId = await waitForNewTaskId(folderHost.dlineDocsDir, taskIds)
     const open = sidebar.getByTestId("ui-preview-card").getByRole("button", { name: "Preview", exact: true })
     await expect(open).toBeEnabled()
+    await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
     await open.click()
 
     const editor = previewEditor(page)

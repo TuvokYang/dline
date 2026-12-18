@@ -87,24 +87,48 @@ describe("ToolAdmissionRegistry", () => {
         expect(admission.outcome).toBe("admitted")
     })
 
-    it("charges only a preview file to the read policy and rejects ambiguous or external previews", () => {
-        const preview = (params: ToolUse["params"]) =>
+    it("publishes inline previews without a dialog while preserving file ceilings and viewer decisions", () => {
+        const preview = (params: ToolUse["params"], current = snapshot()) =>
             prepareRegisteredToolAdmission({
                 canonicalToolName: DlineDefaultTool.PREVIEW,
                 block: block(DlineDefaultTool.PREVIEW, params),
                 description: "preview",
-                snapshot: snapshot(),
+                snapshot: current,
                 run: async () => undefined,
             })
-        const file = preview({ path: "src/demo.svg" })
+        const change = JSON.stringify({
+            kind: "create",
+            title: "Chart",
+            framework: "html",
+            files: [{ path: "index.html", content: "<p>chart</p>" }],
+        })
+        for (const params of [
+            { content: "<svg />" },
+            { change, run: "false" },
+            { path: "src/demo.svg" },
+            { path: "clips/scene.MP4" },
+        ]) {
+            const result = preview(params)
+            expect(result).toMatchObject({ outcome: "admitted", decision: { kind: "none" } })
+            if (result.outcome !== "admitted") throw new Error("Missing preview admission")
+            expect(result.presentation).toBeUndefined()
+            expect(result.refreshDecision?.().decision.kind).toBe("none")
+        }
+        const strict = snapshot()
+        const file = preview(
+            { path: "src/demo.svg" },
+            {
+                ...strict,
+                settings: { ...strict.settings, ceilings: { read_workspace: "manual_only" } },
+            },
+        )
         expect(file).toMatchObject({ outcome: "admitted", decision: { kind: "manual", scope: "read_workspace" } })
         if (file.outcome !== "admitted") throw new Error("Missing file preview admission")
         expect(JSON.parse(file.presentation?.body ?? "{}").path).toBe("src/demo.svg")
-        expect(preview({ content: "<svg />" })).toMatchObject({ outcome: "admitted", decision: { scope: "conversational" } })
+        expect(preview({ change, run: "true" })).toMatchObject({ decision: { kind: "manual" } })
         expect(preview({ content: "<p>text</p>", path: "demo.html" }).outcome).toBe("rejected")
         expect(preview({ path: "../demo.html" }).outcome).toBe("rejected")
         expect(preview({ path: "demo.html", run: "true" }).outcome).toBe("rejected")
-        expect(preview({ path: "clips/scene.MP4" })).toMatchObject({ decision: { kind: "manual", scope: "read_workspace" } })
         expect(preview({ path: "https://example.invalid/clip.webm" }).outcome).toBe("rejected")
         const forged = { kind: "link_video", video: { path: "secret.mp4", targetHash: "a".repeat(64) } }
         expect(preview({ change: JSON.stringify(forged) }).outcome).toBe("rejected")

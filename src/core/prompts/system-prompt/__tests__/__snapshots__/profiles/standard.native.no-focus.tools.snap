@@ -788,7 +788,7 @@
           },
           "path": {
             "type": "string",
-            "description": "One workspace-relative file, subject to read approval. For .mp4 or .webm, link the current file at that path without copying it (maximum 1 GB = 1,000,000,000 raw bytes). Playback requires the path to remain accessible; reopening shows its current contents, not a snapshot. For .html, .htm, .svg or .png, capture just that file, up to 256 KiB after encoding. No linked resources. Do not combine with run=true."
+            "description": "One workspace-relative file. For .mp4 or .webm, link the current file at that path without copying it (maximum 1 GB = 1,000,000,000 raw bytes). Playback requires the path to remain accessible; reopening shows its current contents, not a snapshot. For .html, .htm, .svg or .png, capture just that file, up to 256 KiB after encoding. No linked resources. Do not combine with run=true."
           },
           "change": {
             "type": "string",
@@ -796,7 +796,7 @@
           },
           "run": {
             "type": "boolean",
-            "description": "Defaults to false. Set true to request opening the new media or running the saved index.html in the isolated desktop viewer, subject to approval. Video playback is user-controlled. run=requested does not prove the content loaded or ran."
+            "description": "Defaults to false. Set true to request opening the new media or running the saved index.html in the isolated desktop viewer. Video playback is user-controlled. run=requested does not prove the content loaded or ran."
           }
         },
         "required": [],

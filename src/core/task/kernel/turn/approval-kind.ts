@@ -90,6 +90,8 @@ export interface PermissionScopeContext {
     awayCommand?: "workspace" | "external"
     /** Only a preview sourced from a file needs the file-read policy. */
     readsPreviewFile?: boolean
+    /** A validated inline publication, never a request to start the desktop viewer. */
+    passivePreview?: boolean
     /** True when the call's target lies outside every workspace root. */
     isExternalPath?: boolean
     /** True when the command matched the safe-command classifier. */
@@ -395,6 +397,9 @@ export function resolveApprovalKind(input: ApprovalKindInput): ApprovalDecision 
         return { kind: "manual", scope, ceiling }
     }
     if (input.inheritsApproval === true) {
+        return { kind: "none", scope, ceiling }
+    }
+    if (tool === KernelToolId.PREVIEW && input.context?.passivePreview && !input.context.isExternalPath) {
         return { kind: "none", scope, ceiling }
     }
     if (ownsItsInteraction(tool) || withdrawsAnApprovedEffect(tool)) {
