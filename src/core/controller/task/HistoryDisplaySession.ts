@@ -142,10 +142,10 @@ export class HistoryDisplaySession {
             // task's whole request history, so they must not hold the first frame.
             // The surface is drawn from the snapshot, the latest window and the
             // activity gate; `maintain` loads the metrics once it is out.
-            const [latestMessages, snapshot, taskTitlePage, focusChainHistory, current] = await Promise.all([
+            const [latestMessages, snapshot, taskTitle, focusChainHistory, current] = await Promise.all([
                 reader.getLatest(HISTORY_MESSAGE_WINDOW_SIZE),
                 this.readSnapshot(),
-                reader.getPage(0, 1),
+                reader.getTaskTitle(),
                 this.readFocusChainHistory(),
                 readChecklistDocument(this.taskId).catch((error) => {
                     Logger.warn(`[HistoryDisplaySession] ${this.taskId}: checklist unreadable`, error)
@@ -165,7 +165,7 @@ export class HistoryDisplaySession {
             this.durableMessageCount = reader.count
             this.syntheticMessage = projected.syntheticMessage
             this.messages = projected.messages
-            this.taskTitleMessage = taskTitlePage.messages[0]
+            this.taskTitleMessage = taskTitle
             this.inputQueue = [...inputQueue]
             this.viewState = projected.view
             this.loaded = true

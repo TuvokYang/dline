@@ -10,6 +10,7 @@ import { asc } from "../../backend/api/UnifyStoreQuery"
 import { closeInstanceStoragesUnder, ensureInstanceLayout, InstanceDatabase, openInstanceStorage } from "../../instance"
 import { databaseLocation, INSTANCE_BACKEND_ENV, InstanceBackend } from "../../instance/InstanceBackends"
 import { InstanceLayout } from "../../instance/InstanceLayout"
+import { UIMessage } from "../../UIMessage"
 import { importLegacyUiMessages } from "../importLegacyUiMessages"
 import { openStoredUiMessageRows, UI_MESSAGE_READER, UI_MESSAGE_WRITER } from "../openUiMessageRows"
 import { subscribeUiMessageCommits, UiMessageRowStore } from "../UiMessageRowStore"
@@ -125,6 +126,30 @@ describe.each([InstanceBackend.Sqlite, InstanceBackend.Jsonl])("UiMessageRowStor
             await storage.close()
         }
     }
+
+    it("reopens the first task with its attachments and index after startup hooks leave the visible window", async () => {
+        const taskId = "task-after-hooks"
+        const { store } = await open(taskId)
+        const title = say(40, "Review README.md", { say: "task", files: ["README.md"] })
+        await store.insert([
+            record(0, say(10, "TaskStart", { say: "hook_status" })),
+            record(1, say(20, "starting", { say: "hook_output_stream" })),
+            record(2, say(30, "done", { say: "hook_output_stream" })),
+            record(3, title),
+            record(4, say(50, "Later task", { say: "task" })),
+            ...rows(201, 5),
+        ])
+        await store.close()
+
+        const reader = await UIMessage.openWindow(taskId)
+        try {
+            expect((await reader.getLatest(200))[0].messageIndex).toBe(6)
+            expect(await reader.getTaskTitle()).toMatchObject({ ...title, messageIndex: 3 })
+            expect((await reader.getPage(0, 1)).messages[0].say).toBe("hook_status")
+        } finally {
+            await reader.close()
+        }
+    })
 
     it("reads a history written before the commit log as an empty log and leaves its schema unchanged", async () => {
         const root = await writeCollections("task-before-log", async (database) => {

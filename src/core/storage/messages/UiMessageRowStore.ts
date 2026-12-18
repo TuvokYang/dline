@@ -105,6 +105,7 @@ function encodeAll(records: readonly UiMessageRecord[]) {
 const ROW_ORDINAL = UiMessageRow.storage.fields.ordinal
 const ROW_TIMESTAMP = UiMessageRow.storage.fields.ts
 const ROW_TYPE = UiMessageRow.storage.fields.type
+const ROW_SAY = UiMessageRow.storage.fields.say
 const ROW_INTERACTION_ID = UiMessageRow.storage.fields.interactionId
 const ATTACHMENT_ORDINAL = UiMessageAttachmentRow.storage.fields.ordinal
 const COMMIT_SEQ = UiMessageCommitRow.storage.fields.seq
@@ -691,12 +692,22 @@ export class UiMessageRowStore implements UnifyStore<UiMessageRecord> {
         return toRecords(rows, attachments)
     }
 
+    /** TaskStart hook rows can precede the first user task, even outside the latest window. */
+    async findFirstTask(end: number): Promise<UiMessageRecord | undefined> {
+        const [row] = (
+            await this.rows.query({
+                where: and(eq(ROW_SAY, "task"), lt(ROW_ORDINAL, end)),
+                orderBy: [asc(ROW_ORDINAL)],
+                limit: 1,
+            })
+        ).records
+        return this.readRecord(row)
+    }
+
     /** The last record stored with timestamp `ts`, which is the one the chat shows for it. */
     async findLastByTimestamp(ts: number): Promise<UiMessageRecord | undefined> {
         const [row] = (await this.rows.query({ where: eq(ROW_TIMESTAMP, ts), orderBy: [desc(ROW_ORDINAL)], limit: 1 })).records
-        if (!row) return undefined
-        const attachments = (await this.attachments.query({ where: eq(ATTACHMENT_ORDINAL, row.ordinal) })).records
-        return toRecords([row], attachments)[0]
+        return this.readRecord(row)
     }
 
     /** The last ask row revealed for `interactionId`, which is the row an interaction anchors to. */
@@ -708,6 +719,10 @@ export class UiMessageRowStore implements UnifyStore<UiMessageRecord> {
                 limit: 1,
             })
         ).records
+        return this.readRecord(row)
+    }
+
+    private async readRecord(row: UiMessageRow | undefined): Promise<UiMessageRecord | undefined> {
         if (!row) return undefined
         const attachments = (await this.attachments.query({ where: eq(ATTACHMENT_ORDINAL, row.ordinal) })).records
         return toRecords([row], attachments)[0]

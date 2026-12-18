@@ -48,6 +48,7 @@ interface WindowSource {
     /** Whether row positions are the ones the task's `messages.db` gives them. */
     readonly canonicalIndexes: boolean
     read(start: number, end: number): Promise<UiMessage[]>
+    findFirstTask(): Promise<UiMessage | undefined>
     getBySourceIndex(sourceIndex: number): Promise<UiMessage | undefined>
     findByTimestamp(timestamp: number): Promise<UiMessage | undefined>
     /** Position of the last row stored with `timestamp`, the one the chat shows for it. */
@@ -70,6 +71,10 @@ class RowSource implements WindowSource {
             ...normalizeStoredCheckpointMessage(record.message),
             messageIndex: record.ordinal,
         }))
+    }
+
+    async findFirstTask(): Promise<UiMessage | undefined> {
+        return normalizeRow(await this.rows.findFirstTask(this.count))
     }
 
     async getBySourceIndex(sourceIndex: number): Promise<UiMessage | undefined> {
@@ -121,6 +126,10 @@ class LegacySource implements WindowSource {
 
     async read(start: number, end: number): Promise<UiMessage[]> {
         return this.messages.slice(start, end)
+    }
+
+    async findFirstTask(): Promise<UiMessage | undefined> {
+        return this.messages.find((message) => message.say === "task")
     }
 
     async getBySourceIndex(_sourceIndex: number): Promise<UiMessage | undefined> {
@@ -192,6 +201,13 @@ export class UIMessageWindowReader {
      */
     get canonicalIndexes(): boolean {
         return this.source.canonicalIndexes
+    }
+
+    /** Prefer the original task over hook output, retaining the first-row fallback for untitled histories. */
+    async getTaskTitle(): Promise<UiMessage | undefined> {
+        this.assertOpen()
+        if (this.count === 0) return undefined
+        return (await this.source.findFirstTask()) ?? (await this.source.read(0, 1))[0]
     }
 
     async getLatest(limit: number): Promise<UiMessage[]> {
