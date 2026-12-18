@@ -3,6 +3,7 @@ import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { subagentCardByTask, subagentCardOpenControl } from "@e2e/utils/subagent-card"
+import { trajectoryRail } from "@e2e/utils/trajectory-rail"
 import {
     expectWorkMessageVisible,
     openWorkActivities,
@@ -619,6 +620,8 @@ e2e(
             await openWorkTab(sidebar)
             await sendWorkMessage(sidebar, COLLECT_SUBAGENT_INPUT)
             await expectWorkMessageVisible(sidebar, COMPLETE, { exact: false, timeout: 60_000 })
+            // Later turns can move the launch card outside the virtualized transcript window.
+            if (!(await backgroundCard.isVisible())) await trajectoryRail(sidebar).jumpTo(BACKGROUND_SUBAGENT_REQUEST)
             await expectCompletedSubagentCard(
                 sidebar,
                 BACKGROUND_CHILD_TASK,
