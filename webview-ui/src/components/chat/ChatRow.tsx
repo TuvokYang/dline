@@ -1272,9 +1272,7 @@ export const ChatRowContent = memo(
                                             shortcut: "{shortcut}",
                                         })}
                                     />{" "}
-                                    <TargetLink
-                                        className="px-1"
-                                        href="https://github.com/cline/cline/wiki/Troubleshooting-%E2%80%90-Shell-Integration-Unavailable">
+                                    <TargetLink className="px-1" href="https://github.com/TuvokYang/dline/issues">
                                         {t("chatRows.shellIntegration.stillTrouble")}
                                     </TargetLink>
                                 </div>
