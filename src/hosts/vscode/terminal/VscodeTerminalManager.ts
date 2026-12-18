@@ -18,6 +18,7 @@ import { recordDiagnostic } from "@/services/telemetry/instrumentation/diagnosti
 import { markPerfPhase, recordPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
+import { prepareHistory } from "./VscodeTerminalHistory"
 import {
     type VscodeTerminalLease,
     VscodeTerminalPool,
@@ -243,7 +244,11 @@ export class VscodeTerminalManager implements ITerminalManager {
                     `[TerminalPerf] phase=process_start terminalId=${vscodeTerminalInfo.id} capability=${capability} waitMs=${Math.round(processStartedAt - requestedAt)}`,
                 )
             }
-            void process.run(vscodeTerminalInfo.terminal, command, options).catch((error) => process.emit("error", error))
+            // Cold shells share the existing integration wait. The first submission may
+            // be a project startup script; prepare it before attaching a command reader.
+            const run = () => process.run(vscodeTerminalInfo.terminal, command, options)
+            const running = vscodeTerminalInfo.pendingHistorySetup ? prepareHistory(vscodeTerminalInfo).then(run) : run()
+            void running.catch((error) => process.emit("error", error))
         }
 
         vscodeTerminalInfo.busy = true

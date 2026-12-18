@@ -6,6 +6,7 @@ import { recordPerfPhase } from "@/services/telemetry/instrumentation/duration-r
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
 import { arePathsEqual } from "@/utils/path"
+import { prepareHistory } from "./VscodeTerminalHistory"
 import type { VscodeTerminalPoolPreparation, VscodeTerminalPoolRuntime } from "./VscodeTerminalPool"
 import { type TerminalInfo, TerminalRegistry } from "./VscodeTerminalRegistry"
 
@@ -47,6 +48,7 @@ export class DefaultVscodeTerminalPoolRuntime implements VscodeTerminalPoolRunti
         launchConfiguration: TerminalLaunchConfiguration,
     ): Promise<void> {
         await this.activateInBackground(terminal)
+        await prepareHistory(terminal)
         if (launchConfiguration.initializationCommand) {
             await this.executeInternal(terminal, launchConfiguration.initializationCommand)
             if (launchConfiguration.initializationDiagnosticsPath) {

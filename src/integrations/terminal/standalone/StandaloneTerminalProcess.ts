@@ -23,6 +23,7 @@ import {
     TRUNCATE_KEEP_LINES,
 } from "../constants"
 import type { WindowsProcessTreeProvider } from "../process-tree"
+import { historySetup } from "../shell-history"
 import type {
     ITerminal,
     ITerminalProcess,
@@ -285,6 +286,8 @@ export class StandaloneTerminalProcess extends EventEmitter<TerminalProcessEvent
                 stdio: ["ignore", "pipe", "pipe"], // Disable STDIN to prevent interactivity
                 env: {
                     ...childEnvironment,
+                    // Non-interactive processes have no input editor to configure.
+                    ...historySetup(shell, environmentOverrides.WSLENV).environment,
                     TERM: "xterm-256color",
                     PAGER: "cat", // Prevent less from being used, reducing interactivity
                     EDITOR: process.env.EDITOR || "cat", // Set EDITOR if not already set

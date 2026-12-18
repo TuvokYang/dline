@@ -1,4 +1,5 @@
 import * as vscode from "vscode"
+import { historySetup } from "@/integrations/terminal/shell-history"
 import type { TerminalAcquisitionSource, TerminalLaunchConfiguration } from "@/integrations/terminal/types"
 import { ExtensionRegistryInfo } from "@/registry"
 
@@ -11,6 +12,7 @@ export interface TerminalInfo {
     configurationId?: string
     lastActive: number
     pendingCwdChange?: string
+    pendingHistorySetup?: string
     cwdResolved?: {
         resolve: () => void
         reject: (error: Error) => void
@@ -34,12 +36,14 @@ export class TerminalRegistry {
         shellPath?: string,
         launchConfiguration?: TerminalLaunchConfiguration,
     ): TerminalInfo {
+        const history = historySetup(shellPath ?? vscode.env.shell ?? "", launchConfiguration?.environment?.WSLENV)
         const terminalOptions: vscode.TerminalOptions = {
             cwd,
             name: ExtensionRegistryInfo.displayName,
             iconPath: new vscode.ThemeIcon(ExtensionRegistryInfo.productIconId),
             env: {
                 ...launchConfiguration?.environment,
+                ...history.environment,
                 DLINE_ACTIVE: "true",
             },
         }
@@ -57,6 +61,7 @@ export class TerminalRegistry {
             lastCommand: "",
             id: TerminalRegistry.nextTerminalId,
             shellPath,
+            pendingHistorySetup: history.interactiveCommand,
             configurationId: launchConfiguration?.configurationId,
             lastActive: Date.now(),
         }
