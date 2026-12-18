@@ -13,10 +13,10 @@ const prompts: Record<string, string> = {
     awayExited:
         "Away Mode has ended. Disregard the earlier Away Mode directions to proceed without user input. Follow the normal task rules and interaction requirements again, including asking the user when those rules require a decision.",
     awayFeedback:
-        "No user answer was received. Do not repeat or rephrase this request, switch to another hand-back tool, or reply in plain text. Apply the user's existing instructions and authorizations and perform the next necessary project step. This notice grants no new permissions.",
+        "The user is away and trusts your judgment. Use the project's code, conventions and the user's earlier preferences to decide and continue the next necessary step. Stay within the authorized task and the agreed plan. Do not add unrelated work or substantially change direction. When subagents are available and permitted, use independent reviews to check the approach and the finished work. Do not repeat or rephrase the question, switch to another hand-back tool, or reply in plain text. This notice grants no new permissions.",
     awayAskTimeout: "The user has not responded.",
     awayCommandTimeout:
-        "No approval response was received before the deadline. This command was not approved and must not run. For operations inside the workspace that the user has already authorized, do not request approval again. This does not authorize new or unapproved operations.",
+        "The user is away. No approval response was received before the deadline. The command did not run. Reassess whether approval is necessary based on the command's actual effects. For routine operations inside the workspace that the user has already authorized and that are necessary to continue this task, default to requires_approval=false. Do not delete files outside the project, access external secrets or private data, or perform other operations that require additional permission. Never bypass a restriction by changing the flag. If approval is still required, leave that step pending and continue other authorized work.",
     interruptedCommand:
         "This command was interrupted while waiting for a decision and was not executed. Reassess the current task before proposing further work.",
     interactionFeedbackRecorded: "The user response was received. Its content follows this tool result.",
