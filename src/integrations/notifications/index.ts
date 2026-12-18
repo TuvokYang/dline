@@ -13,6 +13,7 @@ export interface ApprovalNotificationOptions {
     requiresExplicitApproval?: boolean
 }
 
+const NOTIFICATION_APP_ID = "Dline"
 const EXPLICIT_APPROVAL_NOTIFICATION_SUFFIX = " (explicit approval required)"
 const MAX_APPROVAL_NOTIFICATION_LENGTH = 140
 
@@ -81,7 +82,7 @@ export function buildWindowsToastNotificationScript(options: NotificationOptions
     $textNodes.Item(1).InnerText = $message
 
     $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Cline').Show($toast)
+    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('${NOTIFICATION_APP_ID}').Show($toast)
     `
 }
 
@@ -123,7 +124,7 @@ async function showLinuxNotification(options: NotificationOptions): Promise<void
 
 export async function showSystemNotification(options: NotificationOptions): Promise<void> {
     try {
-        const { title = "Cline", message } = options
+        const { title = NOTIFICATION_APP_ID, message } = options
 
         if (!message) {
             throw new Error("Message is required")
