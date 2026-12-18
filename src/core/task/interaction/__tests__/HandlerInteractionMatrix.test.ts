@@ -146,7 +146,9 @@ describe("handler interaction matrix", () => {
         expect(task.interactions.open).toHaveBeenCalledWith(
             expect.objectContaining({ kind: "followup", presentation: JSON.stringify({ question, options }) }),
         )
-        expect(showSystemNotification).toHaveBeenCalledWith(expect.objectContaining({ message: question }))
+        expect(showSystemNotification).toHaveBeenCalledWith(
+            expect.objectContaining({ message: question, target: { taskId: "task-1", messageTs: 100 } }),
+        )
         expect(result).toBe("<feedback>\nOnly docs\n</feedback>")
         expect(task.callbacks.updateClineMessage).not.toHaveBeenCalled()
     })

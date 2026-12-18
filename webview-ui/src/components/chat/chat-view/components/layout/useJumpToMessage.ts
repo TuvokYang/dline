@@ -10,7 +10,7 @@ export interface AnchoredPage {
 }
 
 /** Where the target row lands in the viewport. */
-export type JumpAlign = "start" | "center"
+export type JumpAlign = "start" | "center" | "focus"
 
 /** Numeric targets retain the existing timestamp-only navigation semantics. */
 export type MessageJumpTarget = number | { anchorIndex: number; anchorTs?: number }

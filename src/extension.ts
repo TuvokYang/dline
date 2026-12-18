@@ -51,6 +51,7 @@ import {
     disposeVscodeCommentReviewController,
     getVscodeCommentReviewController,
 } from "./hosts/vscode/review/VscodeCommentReviewController"
+import { TaskFocusManager } from "./hosts/vscode/TaskFocusManager"
 import { VscodeTerminalManager } from "./hosts/vscode/terminal/VscodeTerminalManager"
 import { VscodeTerminalPool } from "./hosts/vscode/terminal/VscodeTerminalPool"
 import { DefaultVscodeTerminalPoolRuntime } from "./hosts/vscode/terminal/VscodeTerminalPoolRuntime"
@@ -297,7 +298,13 @@ export async function activate(context: vscode.ExtensionContext) {
     })()
     context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(DIFF_VIEW_URI_SCHEME, diffContentProvider))
 
+    const taskFocus = new TaskFocusManager(context.extension.id)
+    context.subscriptions.push(taskFocus)
+    if (vscode.env.uiKind === vscode.UIKind.Desktop) {
+        HostProvider.get().taskNotificationUri = (target) => taskFocus.createLink(target)
+    }
     const handleUri = async (uri: vscode.Uri) => {
+        if (await taskFocus.handleUri(uri)) return
         const url = decodeURIComponent(uri.toString())
         const isTaskUri = getUriPath(url) === TASK_URI_PATH
 

@@ -1,3 +1,4 @@
+import type { TaskFocusTarget } from "@shared/ExtensionMessage"
 import type { UiLanguage } from "@shared/UiLanguage"
 import type { PreviewService } from "@/core/ui-preview/PreviewService"
 import { WebviewProvider } from "@/core/webview"
@@ -38,6 +39,7 @@ export class HostProvider {
 
     createWebviewProvider: WebviewProviderCreator
     openPreviewPanel?: (input: OpenPreviewPanel) => Promise<void>
+    taskNotificationUri?: (target: TaskFocusTarget) => Promise<string>
     /** Reject if the host cannot recycle an entry; never substitute permanent removal. */
     moveToTrash?: (path: string, recursive: boolean) => Promise<void>
     createDiffViewProvider: DiffViewProviderCreator

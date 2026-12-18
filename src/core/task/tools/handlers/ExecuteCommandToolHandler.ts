@@ -267,6 +267,7 @@ export class ExecuteCommandToolHandler implements IFullyManagedTool {
             // if the command was auto-approved, and it's long running we need to notify the user after some time has passed without proceeding
             timeoutId = setTimeout(() => {
                 showSystemNotification({
+                    target: { taskId: config.taskId, messageTs: block.ts },
                     subtitle: "Command is still running",
                     message: "An auto-approved command has been running for 30s, and may need your attention.",
                 })

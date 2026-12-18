@@ -1,8 +1,11 @@
+import type { TaskFocusTarget } from "@shared/ExtensionMessage"
 import { execa } from "execa"
 import { platform } from "os"
+import { HostProvider } from "@/hosts/host-provider"
 import { Logger } from "@/shared/services/Logger"
 
 interface NotificationOptions {
+    target?: TaskFocusTarget
     title?: string
     subtitle?: string
     message: string
@@ -62,10 +65,14 @@ export function createApprovalNotificationMessage(options: ApprovalNotificationO
  * Note: `title` is not rendered on Windows because the ToastText02 template only exposes
  * two text slots, which we use for subtitle (id=1) and message (id=2).
  */
-export function buildWindowsToastNotificationScript(options: NotificationOptions): string {
+export function buildWindowsToastNotificationScript(options: NotificationOptions, launchUri?: string): string {
     const { subtitle = "", message } = options
     const safeSubtitle = escapePowerShellSingleQuotedString(subtitle)
     const safeMessage = escapePowerShellSingleQuotedString(message)
+    const activation = launchUri
+        ? `$xml.DocumentElement.SetAttribute('activationType', 'protocol')
+    $xml.DocumentElement.SetAttribute('launch', '${escapePowerShellSingleQuotedString(launchUri)}')`
+        : ""
 
     return `
     [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
@@ -77,6 +84,7 @@ export function buildWindowsToastNotificationScript(options: NotificationOptions
     $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
     $xml.LoadXml('<toast><visual><binding template="ToastText02"><text id="1"></text><text id="2"></text></binding></visual></toast>')
 
+    ${activation}
     $textNodes = $xml.GetElementsByTagName('text')
     $textNodes.Item(0).InnerText = $subtitle
     $textNodes.Item(1).InnerText = $message
@@ -98,14 +106,25 @@ async function showMacOSNotification(options: NotificationOptions): Promise<void
     }
 }
 
+async function notificationLink(target?: TaskFocusTarget): Promise<string | undefined> {
+    if (!target || !HostProvider.isInitialized()) return undefined
+    try {
+        return await HostProvider.get().taskNotificationUri?.(target)
+    } catch {
+        Logger.warn("[Notifications] Task link unavailable; sending a text-only notification")
+        return undefined
+    }
+}
+
 async function showWindowsNotification(options: NotificationOptions): Promise<void> {
-    const script = buildWindowsToastNotificationScript(options)
+    const script = buildWindowsToastNotificationScript(options, await notificationLink(options.target))
     const encodedScript = encodePowerShellCommand(script)
 
     try {
         await execaImpl("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodedScript])
-    } catch (error) {
-        throw new Error(`Failed to show Windows notification: ${error}`)
+    } catch {
+        // Process errors include the complete encoded message and its activation link.
+        throw new Error("Failed to show Windows notification")
     }
 }
 

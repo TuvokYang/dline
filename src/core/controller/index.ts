@@ -44,7 +44,15 @@ import type { ModelInfo } from "@shared/api"
 import type { ChatContent } from "@shared/ChatContent"
 import { resolveMaxParallelSubagents, resolveMaxParallelToolCalls } from "@shared/concurrency-limits"
 import { type ContextWindowIndicatorSnapshot, getContextWindowIndicatorTotalTokens } from "@shared/context-window-indicator"
-import type { ExtensionState, Platform, TaskHandoffSource, TaskViewState, UiMessage } from "@shared/ExtensionMessage"
+import type {
+    ExtensionState,
+    Platform,
+    TaskFocusRequest,
+    TaskFocusTarget,
+    TaskHandoffSource,
+    TaskViewState,
+    UiMessage,
+} from "@shared/ExtensionMessage"
 import type { ApiMetrics } from "@shared/getApiMetrics"
 import type { HistoryItem } from "@shared/HistoryItem"
 import type { McpMarketplaceCatalog, McpServer } from "@shared/mcp"
@@ -395,6 +403,7 @@ export class Controller {
     private readonly profileTransitionEngine: ContextTransitionEngine
     private readonly modeSwitchCoordinator: ModeSwitchCoordinator
     private readonly profileSwitchCoordinator: ProfileSwitchCoordinator
+    private taskFocus?: TaskFocusRequest
     private nextStateRevision = 0
     private latestStateRevision = 0
     /** Lightweight fingerprint of the visible canonical input queue last published to the Webview. */
@@ -1060,6 +1069,14 @@ export class Controller {
 	- https://vscode-docs.readthedocs.io/en/stable/extensions/patterns-and-principles/
 	- https://github.com/microsoft/vscode-extension-samples/blob/main/webview-sample/src/extension.ts
 	*/
+    /** Include the latest click in hydration as well as reveals of a previously hidden surface. */
+    async requestTaskFocus(target: TaskFocusTarget): Promise<void> {
+        const opening = this.currentOpening()
+        if (!this.isUiAttached() || !opening || opening.taskId !== target.taskId) return
+        this.taskFocus = { ...target, taskInstanceId: opening.taskInstanceId, requestId: randomUUID() }
+        await this.postStateToWebview({ immediate: true })
+    }
+
     /** Return the task identity owned by either the interactive runtime or lightweight history display. */
     getCurrentTaskId(): string | undefined {
         return this.currentOpening()?.taskId
@@ -3710,6 +3727,7 @@ export class Controller {
             transitionDraft: this.task ? await projectTransitionDraft(this.task) : undefined,
             /** Complete interaction view projected only from canonical runtime state. */
             taskViewState: this.projectCurrentTaskViewState(rawMessages),
+            taskFocus: this.taskFocus && this.isCurrentOpening(this.taskFocus) ? this.taskFocus : undefined,
         }
 
         const durationMs = Math.round(performance.now() - startTime)

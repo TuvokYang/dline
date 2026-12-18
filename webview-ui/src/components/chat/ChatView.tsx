@@ -61,6 +61,7 @@ import { PendingApprovalCard } from "./chat-view/components/messages/PendingAppr
 import { useComposerDraftKeepAlive } from "./chat-view/hooks/useComposerDraftKeepAlive"
 import { useGroupedChatRows } from "./chat-view/hooks/useGroupedChatRows"
 import { useSuccessorDraftTransfer } from "./chat-view/hooks/useSuccessorDraftTransfer"
+import { useTaskFocus } from "./chat-view/hooks/useTaskFocus"
 import { isTransitionRunning, useTransitionDraftRestore } from "./chat-view/hooks/useTransitionDraftRestore"
 import { withoutFooterOwnedApproval } from "./chat-view/utils/footerOwnedApproval"
 import { resolveActiveProfile, resolveTaskCurrency } from "./chat-view/utils/profileUtils"
@@ -108,6 +109,8 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
         taskLockStatus,
         currentTaskItem,
         taskTitleMessage,
+        taskFocus,
+        navigateToChat,
         dismissHistoryTaskOpening,
         transitionDraft,
         modeSwitch,
@@ -171,6 +174,11 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
         setContentTab(nextTab)
         if (nextTab === "chat") setFocusedActivityId(undefined)
     }, [])
+    const showTaskChat = useCallback(() => {
+        navigateToChat()
+        handleContentTabChange("chat")
+    }, [navigateToChat, handleContentTabChange])
+    const takeTaskFocus = useTaskFocus(taskFocus, taskViewState, showTaskChat, isHidden)
     const navigateToActivity = useCallback((activityId: string) => {
         setFocusedActivityId(activityId)
         setContentTab("activity")
@@ -862,6 +870,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
                                             modifiedMessages={modifiedMessages}
                                             onFollowupOptionSelect={submitFollowupOption}
                                             scrollBehavior={scrollBehavior}
+                                            takeTaskFocus={takeTaskFocus}
                                             task={visibleTask}
                                         />
                                     </InteractionSelectionProvider>

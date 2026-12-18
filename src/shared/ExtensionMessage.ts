@@ -76,7 +76,21 @@ export const COMMAND_CANCEL_TOKEN = "__cline_command_cancel__"
 /** Canonical lifecycle status for a command timeline message. */
 export type CommandStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "skipped" | "interrupted"
 
+/** A notification addresses a task and its stable message timestamp, never a page offset. */
+export interface TaskFocusTarget {
+    readonly taskId: string
+    readonly messageTs?: number
+}
+
+/** Each click is delivered to exactly one opening, even when it repeats the same target. */
+export interface TaskFocusRequest extends TaskFocusTarget {
+    readonly taskInstanceId: string
+    readonly requestId: string
+}
+
 export interface ExtensionState {
+    /** Transient navigation intent; not a task command or a persisted setting. */
+    taskFocus?: TaskFocusRequest
     /** Monotonic revision used to reject stale asynchronous state snapshots. */
     stateRevision: number
     /** Current task-local mode-switch transaction state. */

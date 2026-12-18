@@ -32,6 +32,7 @@ export class AskFollowupQuestionToolHandler implements IToolHandler {
         // Show notification if enabled
         if (config.autoApprovalSettings.enableNotifications) {
             showSystemNotification({
+                target: { taskId: config.taskId, messageTs: block.ts },
                 subtitle: getPrompt("toolHandlers", "askFollowupNotificationSubtitle"),
                 message: followup.question.replace(/\n/g, " "),
             })

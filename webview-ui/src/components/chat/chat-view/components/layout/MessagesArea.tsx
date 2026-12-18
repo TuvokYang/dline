@@ -84,6 +84,7 @@ const EMPTY_PLACEHOLDER_MSG: UiMessage = { ts: -1, type: "__empty_placeholder__"
 
 interface MessagesAreaProps {
     task: UiMessage
+    takeTaskFocus?: () => number | undefined
     groupedMessages: (UiMessage | UiMessage[])[]
     modifiedMessages: UiMessage[]
     scrollBehavior: ScrollBehavior
@@ -125,6 +126,7 @@ function createTailMessageSnapshot(message: UiMessage | undefined): TailMessageS
 
 export const MessagesArea: React.FC<MessagesAreaProps> = ({
     task,
+    takeTaskFocus,
     groupedMessages,
     modifiedMessages,
     scrollBehavior,
@@ -893,6 +895,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
     const findRowOffsetByTargetRef = useRef(findRowOffsetByTarget)
     findRowOffsetByTargetRef.current = findRowOffsetByTarget
 
+    const { setExpandedFolds, setExpandedRows } = chatState
     const scrollToMessage = useCallback(
         (target: MessageJumpTarget, behavior: "auto" | "smooth", align: JumpAlign, isStillWanted: () => boolean) => {
             // Only a row the list has laid out has a measured position. A smooth scroll towards
@@ -905,18 +908,35 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
                     : row === undefined
                       ? undefined
                       : `[${ROW_SOURCE_INDEX_ATTRIBUTE}="${rowSourceIndex(row)}"]`
-            const smooth = behavior === "smooth" && selector !== undefined && scroller?.querySelector(selector) != null
+            const focus = align === "focus"
+            if (focus && typeof target === "number" && row) {
+                if (isActivityFold(row)) setExpandedFolds((previous) => ({ ...previous, [row._activityFoldId]: true }))
+                setExpandedRows((previous) => ({ ...previous, [target]: true }))
+            }
+            const smooth = !focus && behavior === "smooth" && selector !== undefined && scroller?.querySelector(selector) != null
             requestProgrammaticScroll({
                 run: () => {
                     const rowOffset = findRowOffsetByTargetRef.current(target)
-                    if (rowOffset >= 0) scrollToRowOffset(rowOffset, align, smooth ? "smooth" : "auto")
+                    if (rowOffset < 0) return
+                    // A fold occupies one virtual row. Once its children mount, align the actual member.
+                    const member = focus && selector ? scroller?.querySelector(`[data-fold-id] ${selector}`) : undefined
+                    if (member) member.scrollIntoView({ block: "center", behavior: "auto" })
+                    else scrollToRowOffset(rowOffset, focus ? "center" : align, smooth ? "smooth" : "auto")
                 },
                 priority: smooth ? "user" : "layout",
                 retryDelaysMs: smooth ? undefined : LAYOUT_SETTLE_RETRY_MS,
                 isStillWanted,
             })
         },
-        [findRowOffsetByTarget, renderRows, requestProgrammaticScroll, scrollToRowOffset, scroller],
+        [
+            findRowOffsetByTarget,
+            renderRows,
+            requestProgrammaticScroll,
+            scrollToRowOffset,
+            scroller,
+            setExpandedFolds,
+            setExpandedRows,
+        ],
     )
 
     const isMessageLoaded = useCallback(
@@ -962,6 +982,11 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         ],
     )
     const jumpToMessage = useJumpToMessage(jumpPort)
+    useEffect(() => {
+        if (isWebviewHidden || !scroller || !taskKey || !clineMessages.length) return
+        const ts = takeTaskFocus?.()
+        if (ts !== undefined) void jumpToMessage(ts, "focus")
+    }, [isWebviewHidden, scroller, taskKey, clineMessages.length, takeTaskFocus, jumpToMessage])
 
     const selectTrajectoryTurn = useCallback(
         (turn: TrajectoryTurn) => {
