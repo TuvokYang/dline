@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { composerText, expectComposerText } from "@e2e/utils/composer"
 import { E2ETestHelper } from "@e2e/utils/helpers"
@@ -168,8 +168,8 @@ export async function writeWorkspaceTaskStartHook(hookPath: string, markerPath: 
                   `printf '%s' 'WORK_POLICY_HOOK_RAN' > ${shellQuote(markerPath)}`,
                   `printf '%s\\n' ${shellQuote(JSON.stringify({ cancel: false, contextModification: contextMarker, errorMessage: "" }))}`,
               ].join("\n")
+    // Keep the template's mode: enabling through the switch also invalidates cached discovery.
     await writeFile(hookPath, `${script}\n`, "utf8")
-    if (process.platform !== "win32") await chmod(hookPath, 0o755)
 }
 
 export async function enableWorkspaceTaskStartHook(sidebar: Frame, workspaceName: string): Promise<void> {
@@ -179,7 +179,8 @@ export async function enableWorkspaceTaskStartHook(sidebar: Frame, workspaceName
         await expect(toggle).toHaveAttribute("data-state", "checked")
         return
     }
-    if ((await toggle.getAttribute("data-state")) !== "checked") await toggle.click()
+    await expect(toggle).toHaveAttribute("data-state", "unchecked")
+    await toggle.click()
     await expect(toggle).toHaveAttribute("data-state", "checked")
 }
 
