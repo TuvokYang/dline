@@ -131,9 +131,9 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
     }
     const frame = currentPage && displayState && (
         <div
-            className="min-w-0 overflow-auto bg-foreground/5 px-1.5 py-1"
+            className="browser-pane min-w-0 overflow-auto bg-foreground/5 px-1.5 py-1"
             data-testid="browser-session-frame"
-            style={{ maxHeight: TOOL_RESPONSE_MAX_HEIGHT }}>
+            style={{ maxHeight: `var(--frame-limit, ${TOOL_RESPONSE_MAX_HEIGHT})` }}>
             <div className="flex min-w-0 items-center gap-1.5 px-1.5 py-1 text-description">
                 <GlobeIcon aria-hidden className="size-3.5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate text-xs" data-testid="browser-session-url" title={url}>
@@ -239,7 +239,7 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
                 {!isFolded && frame}
                 {!isFolded && (
                     <div
-                        className={cn(toolDetail, "min-h-0 overflow-y-auto pl-5 pr-1.5 py-1")}
+                        className={cn(toolDetail, "browser-pane min-h-0 overflow-y-auto pl-5 pr-1.5 py-1")}
                         data-testid="browser-session-steps"
                         id={stepsId}>
                         {steps.map(({ key, lead, action, page, pageIndex }) => (

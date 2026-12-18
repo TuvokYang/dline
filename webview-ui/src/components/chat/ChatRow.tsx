@@ -1166,7 +1166,7 @@ export const ChatRowContent = memo(
                         // Show feature tips only while reasoning still owns the visible tail.
                         const _showFeatureTip = isActiveReasoning
                         return (
-                            <div>
+                            <div className="card-column flex min-h-0 flex-col">
                                 <ThinkingRow
                                     isExpanded={(isActiveReasoning && hasReasoningText) || isExpanded}
                                     isStreaming={isActiveReasoning}

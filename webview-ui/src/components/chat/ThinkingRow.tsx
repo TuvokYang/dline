@@ -45,13 +45,13 @@ export const ThinkingRow = memo(
         }
 
         return (
-            <div className="ml-1 pl-0 mb-0 -mt-[2px]">
+            <div className="ml-1 flex min-h-0 flex-col pl-0 mb-0 -mt-[2px]">
                 {showTitle ? (
                     <Button
                         aria-controls={isExpanded ? contentId : undefined}
                         aria-expanded={showChevron ? isExpanded : undefined}
                         className={cn(
-                            "inline-flex justify-baseline gap-0.5 text-left select-none px-0 py-0 my-0 h-auto min-h-0 w-full text-description overflow-visible",
+                            "inline-flex shrink-0 justify-baseline gap-0.5 text-left select-none px-0 py-0 my-0 h-auto min-h-0 w-full text-description overflow-visible",
                             {
                                 "cursor-pointer": !!onToggle,
                                 "cursor-default": !onToggle,
@@ -78,10 +78,10 @@ export const ThinkingRow = memo(
                 ) : null}
 
                 {isExpanded && (
-                    <div className="relative w-full min-w-0 text-left">
+                    <div className="relative flex min-h-0 w-full min-w-0 flex-col text-left">
                         <div
                             aria-label={t("chatRows.thinking.content")}
-                            className="max-h-[150px] overflow-y-auto text-description leading-normal break-words pl-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [direction:ltr]"
+                            className="thinking-content max-h-[150px] overflow-y-auto text-description leading-normal break-words pl-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [direction:ltr]"
                             id={contentId}
                             onScroll={onScroll}
                             ref={scrollRef}

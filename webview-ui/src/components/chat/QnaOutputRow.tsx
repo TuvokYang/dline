@@ -29,7 +29,7 @@ const QnaOutputRow = memo(({ text }: QnaOutputProps) => {
                 title={t("chatRows.qna.title")}
             />
             <div className="relative w-full rounded-b-sm border-t border-yellow-500/10">
-                <div className="plan-completion-content p-2 pt-3 w-full [&_hr]:opacity-20 [&_p:last-child]:mb-0 max-h-[80vh] overflow-y-auto">
+                <div className="plan-completion-content p-2 pt-3 w-full [&_hr]:opacity-20 [&_p:last-child]:mb-0">
                     <div className="wrap-anywhere [&_hr]:opacity-20">
                         {usesPlainTextPreview ? (
                             <>

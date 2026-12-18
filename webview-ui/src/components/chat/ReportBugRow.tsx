@@ -19,7 +19,7 @@ export function ReportBugRow({ message }: { message: UiMessage }) {
     const data = message.text ?? ""
     return (
         <PreviewDisclosure icon={<BugIcon className={toolIcon} />} title={t("chatRows.header.reportBug")}>
-            <div className="max-h-[80vh] overflow-y-auto overscroll-x-contain" data-testid="report-bug-card">
+            <div data-testid="report-bug-card">
                 {selection ? (
                     <ReportBugPreview
                         data={data}

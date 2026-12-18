@@ -330,6 +330,20 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         }
     }
 
+    /* Browser thoughts belong to the steps pane, not a third nested pane. */
+    .browser-pane .thinking-content {
+        max-height: none;
+        overflow: visible;
+    }
+
+    @container (height < 240px) {
+        .chat-output-stack > .browser-pane {
+            --frame-limit: none;
+            flex: none;
+            overflow: visible;
+        }
+    }
+
     /* Pending cards share the approval viewport above the action buttons. */
     .approval-viewport
     :is(.chat-card-viewport, .chat-output-stack, .tool-body, .tool-request, .tool-result, .tool-result-content, .command-text) {
