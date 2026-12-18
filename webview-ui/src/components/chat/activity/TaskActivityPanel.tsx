@@ -379,10 +379,10 @@ export function TaskActivityPanel({
                             )}
                             {isExpanded && (
                                 <div
-                                    className={cn(toolDetail, "min-h-0 overflow-y-auto", !isSubagent && "flex flex-col")}
+                                    className={cn(toolDetail, "min-h-0", isSubagent ? "overflow-y-auto" : "flex flex-col")}
                                     data-testid="activity-body">
                                     {activity.kind === "command" ? (
-                                        <ToolBody>
+                                        <ToolBody command>
                                             {(activity.detail || activity.title) && (
                                                 <div
                                                     className="tool-request bg-foreground/10 px-2 py-1 [--request-preview:72px]"

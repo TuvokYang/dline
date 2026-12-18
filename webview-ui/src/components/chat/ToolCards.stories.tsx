@@ -223,6 +223,11 @@ export const CommandSplit: Story = {
         await expect(output.scrollHeight).toBeGreaterThan(output.clientHeight)
         await expect(line.clientHeight).toBeGreaterThan(0)
         await expect(line.clientHeight).toBeLessThanOrEqual(output.clientHeight + 1)
+        for (const pane of [line, output]) {
+            for (let parent = pane.parentElement; parent && parent !== card.parentElement; parent = parent.parentElement) {
+                await expect(parent.scrollHeight).toBeLessThanOrEqual(parent.clientHeight + 1)
+            }
+        }
         await expect(within(card).getByTestId("command-workdirectory")).toBeVisible()
     },
 }

@@ -66,12 +66,12 @@ const CollapsibleCommandText = memo(({ command }: { command: string }) => {
     return (
         <div
             className={cn(
-                "tool-request terminal-text flex flex-col bg-foreground/10 text-sm",
+                "tool-request command-line terminal-text flex flex-col bg-foreground/10 text-sm",
                 !isExpanded && "[--request-preview:120px]",
             )}
             data-testid="command-line">
             <div
-                className="min-h-0 overflow-y-auto"
+                className="command-text min-h-0 overflow-y-auto"
                 data-testid="command-text-scroll"
                 ref={scrollRef}
                 tabIndex={isOverflowing ? 0 : undefined}>
@@ -146,7 +146,7 @@ export const CommandOutputContent = memo(
 
         return (
             <div
-                className="tool-result relative flex w-full flex-col bg-editor-background"
+                className="tool-result command-result relative flex w-full flex-col bg-editor-background"
                 data-testid={presentation === "activity" ? "activity-command-output" : undefined}>
                 <div
                     aria-label={t("chatRows.common.output")}
@@ -170,10 +170,10 @@ export const CommandOutputContent = memo(
                     ) : null}
                 </div>
                 {(logFilePath || showHandle) && (
-                    <div className="flex min-w-0 shrink-0 items-center">
+                    <div className="command-controls flex min-w-0 shrink-0 items-center">
                         {logFilePath && (
                             <div
-                                className={cn(pathRow, "min-w-0 flex-1 hover:bg-toolbar-hover")}
+                                className={cn(pathRow, "command-log min-w-0 flex-1 hover:bg-toolbar-hover")}
                                 data-testid={presentation === "activity" ? "activity-log-row" : "command-log-row"}>
                                 <span className="inline-flex items-center gap-1">
                                     <FileTextIcon aria-hidden="true" className="size-3.5 shrink-0" />
@@ -268,7 +268,7 @@ export const CommandOutputRow = memo(function CommandOutputRow({
                 </div>
             )}
             {!isCollapsed && (
-                <ToolBody className={toolDetail}>
+                <ToolBody className={toolDetail} command>
                     <CollapsibleCommandText command={command} />
                     <CommandOutputContent
                         isCommandActive={active}

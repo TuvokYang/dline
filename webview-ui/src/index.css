@@ -251,6 +251,43 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         flex-shrink: 0;
     }
 
+    /* The two text panes own scrolling, not their controls or wrappers. */
+    .command-panes > .command-line,
+    .command-panes > .command-result {
+        overflow: visible;
+    }
+
+    .command-controls:has(.command-log) {
+        position: relative;
+        padding-inline-end: calc(var(--spacing) * 8);
+    }
+
+    .command-controls:has(.command-log) > button {
+        position: absolute;
+        right: 0;
+    }
+}
+
+@layer utilities {
+    /* When even the controls won't fit, give the card one continuous scroll. */
+    .command-panes[data-single-scroll] {
+        flex: none;
+    }
+
+    .command-panes[data-single-scroll] > *,
+    .command-panes[data-single-scroll] .command-text,
+    .command-panes[data-single-scroll] .tool-result-content {
+        max-height: none;
+        overflow: visible;
+    }
+
+    .command-panes[data-single-scroll] .command-controls > button,
+    .command-panes[data-single-scroll] .command-line > button {
+        display: none;
+    }
+}
+
+@layer components {
     .chat-user-message {
         max-width: min(100%, max(400px, 80%));
         margin-left: auto;

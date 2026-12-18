@@ -26,7 +26,7 @@ const ExpandHandle = memo(({ isExpanded, onToggle, className }: ExpandHandleProp
             data-testid="expand-handle"
             onClick={onToggle}
             type="button">
-            <ChevronDownIcon aria-hidden="true" className={cn("size-4", isExpanded && "rotate-180")} />
+            <ChevronDownIcon aria-hidden="true" className={cn("size-4 max-h-full", isExpanded && "rotate-180")} />
         </button>
     )
 })

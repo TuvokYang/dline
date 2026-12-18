@@ -1,12 +1,34 @@
 import { type ReactNode, useLayoutEffect, useRef } from "react"
 import { cn } from "@/lib/utils"
 
+interface ToolBodyProps {
+    children: ReactNode
+    className?: string
+    testId?: string
+    command?: boolean
+}
+
+// A constrained result's height excludes overflowing controls. Measure the log
+// and directory at their natural height instead, independent of the text panes.
+function measureCommand(card: HTMLElement, body: HTMLElement) {
+    const top = body.getBoundingClientRect().top - card.getBoundingClientRect().top + card.scrollTop
+    const controls = body.querySelectorAll(":scope > :not(.tool-request, .tool-result), .command-log")
+    let fixed = top
+    for (const control of controls) fixed += control.getBoundingClientRect().height
+    const line = Number.parseFloat(getComputedStyle(body).lineHeight)
+    const limit = Number.parseFloat(getComputedStyle(card).maxHeight)
+    // Keep room for a line and a disclosure in each pane. The threshold must
+    // not depend on the disclosures themselves, which disappear in single mode.
+    body.toggleAttribute("data-single-scroll", limit - fixed < 4 * line)
+    return fixed
+}
+
 /**
  * Reserve the actual wrapped heading, controls, gaps and footer before splitting the
  * remaining card budget. Only the request is capped: a short request leaves the
  * rest to the result, and two short panes never stretch to fill the viewport.
  */
-export function ToolBody({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) {
+export function ToolBody({ children, className, testId, command }: ToolBodyProps) {
     const ref = useRef<HTMLDivElement>(null)
     useLayoutEffect(() => {
         const body = ref.current
@@ -18,10 +40,12 @@ export function ToolBody({ children, className, testId }: { children: ReactNode;
             if (!request) return
             const height = card.getBoundingClientRect().height
             if (!height) return
-            let fixed = height - request.getBoundingClientRect().height
-            for (const result of body.querySelectorAll(":scope > .tool-result")) {
-                const content = result.querySelector(".tool-result-content") ?? result
-                fixed -= content.getBoundingClientRect().height
+            let fixed = command ? measureCommand(card, body) : height - request.getBoundingClientRect().height
+            if (!command) {
+                for (const result of body.querySelectorAll(":scope > .tool-result")) {
+                    const content = result.querySelector(".tool-result-content") ?? result
+                    fixed -= content.getBoundingClientRect().height
+                }
             }
             // Leave the container-relative ceiling in CSS so resizing the composer
             // updates the limit even when neither pane currently fills its budget.
@@ -34,20 +58,27 @@ export function ToolBody({ children, className, testId }: { children: ReactNode;
             resize.observe(card)
             resize.observe(body)
             for (const child of body.children) resize.observe(child)
-            for (const content of body.querySelectorAll(".tool-result-content")) resize.observe(content)
+            for (const content of body.querySelectorAll(".tool-result-content, .command-log")) resize.observe(content)
             measure()
         }
         // A nested disclosure can replace a pane without rendering the card again.
         const changes = new MutationObserver(observe)
         changes.observe(body, { childList: true })
+        if (command) {
+            const result = body.querySelector(".command-result")
+            if (result) changes.observe(result, { childList: true })
+        }
         observe()
         return () => {
             changes.disconnect()
             resize.disconnect()
         }
-    }, [])
+    }, [command])
     return (
-        <div className={cn("tool-body flex min-h-0 min-w-0 flex-col overflow-y-auto", className)} data-testid={testId} ref={ref}>
+        <div
+            className={cn("tool-body flex min-h-0 min-w-0 flex-col", command ? "command-panes" : "overflow-y-auto", className)}
+            data-testid={testId}
+            ref={ref}>
             {children}
         </div>
     )
