@@ -15,11 +15,15 @@ function measureCommand(card: HTMLElement, body: HTMLElement) {
     const controls = body.querySelectorAll(":scope > :not(.tool-request, .tool-result), .command-log")
     let fixed = top
     for (const control of controls) fixed += control.getBoundingClientRect().height
-    const line = Number.parseFloat(getComputedStyle(body).lineHeight)
     const limit = Number.parseFloat(getComputedStyle(card).maxHeight)
-    // Keep room for a line and a disclosure in each pane. The threshold must
-    // not depend on the disclosures themselves, which disappear in single mode.
-    body.toggleAttribute("data-single-scroll", limit - fixed < 4 * line)
+    // Budget a line and a disclosure per pane, independent of the extra space
+    // used to round the last line or the handles hidden in single-scroll mode.
+    let minimum = 0
+    for (const pane of body.querySelectorAll<HTMLElement>(".terminal-lines")) {
+        const line = Number.parseFloat(getComputedStyle(pane).lineHeight)
+        minimum += 2 * (line + pane.clientTop)
+    }
+    body.toggleAttribute("data-single-scroll", limit - fixed < minimum)
     return fixed
 }
 

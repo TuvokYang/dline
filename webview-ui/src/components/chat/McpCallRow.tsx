@@ -48,7 +48,7 @@ function McpResourceRequest({
     }
     return (
         <div
-            className={cn("themed-scrollbar px-2.5 py-2", hasResponse ? "tool-request" : "tool-result")}
+            className={cn("themed-scrollbar px-2.5 my-2", hasResponse ? "tool-request" : "tool-result")}
             data-testid="mcp-request-body">
             <McpResourceRow item={{ ...resource, uri }} />
         </div>

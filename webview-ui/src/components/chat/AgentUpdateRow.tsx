@@ -47,15 +47,15 @@ const AgentUpdateRow = memo(({ kind, text }: AgentUpdateRowProps) => {
             <div className="absolute top-1 right-1 z-10 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                 <CopyButton textToCopy={text} />
             </div>
-            <div className="flex min-h-6 items-center gap-1.5 text-description">
+            <div
+                className={cn(
+                    "flex min-h-6 items-center gap-1.5 text-description",
+                    kind === "phase_report" && "border-b border-editor-widget-border/50 pb-2",
+                )}>
                 <Icon aria-hidden="true" className={toolIcon} />
                 <span className="text-base font-medium leading-5">{t(presentation.labelKey)}</span>
             </div>
-            <div
-                className={cn(
-                    BODY_CLASSNAMES,
-                    kind === "phase_report" ? "mt-2 border-t border-editor-widget-border/50 pt-2" : "mt-1.5",
-                )}>
+            <div className={cn(BODY_CLASSNAMES, kind === "phase_report" ? "mt-2" : "mt-1.5")}>
                 <div className="wrap-anywhere [&_hr]:opacity-20 [&_p:last-child]:mb-0">
                     <MarkdownBlock markdown={text} />
                 </div>

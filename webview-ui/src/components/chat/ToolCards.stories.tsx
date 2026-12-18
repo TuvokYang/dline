@@ -2,7 +2,7 @@ import { HeroUIProvider } from "@heroui/react"
 import { indexPreEditCheckpointAttachments } from "@shared/chat/drawnMessages"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useMemo, useState } from "react"
-import { expect, spyOn, userEvent, within } from "storybook/test"
+import { expect, spyOn, userEvent, waitFor, within } from "storybook/test"
 import { createChatStoryState } from "@/config/storybook/chatStoryFixtures"
 import { approvals, compactionCategory, sampleImage, samples } from "@/config/storybook/toolCardSamples"
 import { mockActivities, previewCommand } from "@/config/storybook/toolPreview"
@@ -224,6 +224,18 @@ export const CommandSplit: Story = {
         await expect(line.clientHeight).toBeGreaterThan(0)
         await expect(line.clientHeight).toBeLessThanOrEqual(output.clientHeight + 1)
         for (const pane of [line, output]) {
+            // A scrolled line must stay separated from both the heading and the controls.
+            const original = pane.scrollTop
+            const lineHeight = Number.parseFloat(getComputedStyle(pane.querySelector("pre")!).lineHeight)
+            pane.scrollTop = lineHeight * 2.25
+            await waitFor(() => expect(pane.scrollTop).toBeCloseTo(lineHeight * 2, 0))
+            await expect(pane.clientHeight % lineHeight).toBe(0)
+            const frame = pane.parentElement!.getBoundingClientRect()
+            const visibleTop = pane.getBoundingClientRect().top + pane.clientTop
+            const bottom = pane.nextElementSibling?.getBoundingClientRect().top ?? frame.bottom
+            await expect(visibleTop - frame.top).toBeGreaterThan(1)
+            await expect(bottom - visibleTop - pane.clientHeight).toBeGreaterThan(1)
+            pane.scrollTop = original
             for (let parent = pane.parentElement; parent && parent !== card.parentElement; parent = parent.parentElement) {
                 await expect(parent.scrollHeight).toBeLessThanOrEqual(parent.clientHeight + 1)
             }

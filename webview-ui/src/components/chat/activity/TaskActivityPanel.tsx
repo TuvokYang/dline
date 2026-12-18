@@ -24,6 +24,7 @@ import {
     toolRow,
     toolToggle,
 } from "../ToolPresentation"
+import { useOutputPages } from "../useOutputPages"
 import { ActivityActions } from "./ActivityActions"
 import { ConversationTools, conversationTools } from "./ConversationTools"
 import { CommandTiming, RunTiming, timedHeader } from "./RunTiming"
@@ -147,8 +148,21 @@ function ActivityToggle({ activity, expanded, onToggle }: { activity: TaskActivi
 function CommandActivityOutput({ activity, message }: { activity: TaskActivity; message?: UiMessage }) {
     const [isOutputFullyExpanded, setIsOutputFullyExpanded] = useState(false)
     const row = message && readCommandRow(message)
+    const command = activity.detail || activity.title
+    const pages = useOutputPages(command, { anchor: "start" })
     return (
         <>
+            {command && (
+                <div
+                    className="tool-request terminal-lines card-scroll-inset bg-foreground/10 px-2 [--request-preview:72px]"
+                    data-testid="activity-command-line"
+                    ref={pages.ref}
+                    tabIndex={pages.overflow ? 0 : undefined}>
+                    <code className="block whitespace-pre-wrap break-words font-mono text-sm text-code-foreground">
+                        {command}
+                    </code>
+                </div>
+            )}
             <CommandOutputContent
                 isCommandActive={ACTIVE_STATUSES.has(activity.status)}
                 isContainerExpanded
@@ -159,13 +173,17 @@ function CommandActivityOutput({ activity, message }: { activity: TaskActivity; 
                 presentation="activity"
             />
             {activity.result && (
-                <div className="max-h-[120px] overflow-y-auto border-t border-editor-widget-border/25 px-3 py-2.5 whitespace-pre-wrap break-words">
-                    {activity.result}
+                <div className="border-t border-editor-widget-border/25 px-3 py-2.5">
+                    <div className="command-note max-h-[120px] overflow-y-auto whitespace-pre-wrap break-words">
+                        {activity.result}
+                    </div>
                 </div>
             )}
             {activity.error && (
-                <div className="max-h-[120px] overflow-y-auto border-t border-editor-widget-border/25 px-3 py-2.5 whitespace-pre-wrap break-words text-error">
-                    {activity.error}
+                <div className="border-t border-editor-widget-border/25 px-3 py-2.5 text-error">
+                    <div className="command-note max-h-[120px] overflow-y-auto whitespace-pre-wrap break-words">
+                        {activity.error}
+                    </div>
                 </div>
             )}
             <CommandDirectory directory={row?.workingDirectory} />
@@ -383,15 +401,6 @@ export function TaskActivityPanel({
                                     data-testid="activity-body">
                                     {activity.kind === "command" ? (
                                         <ToolBody command>
-                                            {(activity.detail || activity.title) && (
-                                                <div
-                                                    className="tool-request bg-foreground/10 px-2 py-1 [--request-preview:72px]"
-                                                    data-testid="activity-command-line">
-                                                    <code className="whitespace-pre-wrap break-words font-mono text-sm text-code-foreground">
-                                                        {activity.detail || activity.title}
-                                                    </code>
-                                                </div>
-                                            )}
                                             <CommandActivityOutput
                                                 activity={activity}
                                                 message={commands.get(activity.activityId)}

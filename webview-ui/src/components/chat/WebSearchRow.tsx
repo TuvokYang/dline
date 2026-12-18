@@ -92,7 +92,7 @@ const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) 
                             aria-label={
                                 detailsExpanded ? t("chatRows.webSearch.collapseResults") : t("chatRows.webSearch.expandResults")
                             }
-                            className="flex w-full shrink-0 cursor-pointer items-center gap-1 border-0 border-t border-editor-widget-border/50 bg-transparent pt-2 text-left text-xs text-description"
+                            className="flex w-full shrink-0 cursor-pointer items-center gap-1 border-0 border-t border-editor-widget-border/50 bg-transparent pt-2 text-left text-xs text-description aria-expanded:border-b aria-expanded:pb-1.5"
                             data-testid="web-search-details-toggle"
                             onClick={toggleDetails}
                             type="button">
@@ -108,9 +108,7 @@ const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) 
                             </span>
                         </button>
                         {detailsExpanded && (
-                            <div
-                                className="tool-result min-h-7 space-y-2 overscroll-contain border-t border-editor-widget-border/50 pt-1.5"
-                                data-testid="web-search-results">
+                            <div className="tool-result min-h-7 space-y-2 overscroll-contain" data-testid="web-search-results">
                                 {items.map((item) => (
                                     <div className="space-y-0.5" key={item.url}>
                                         <div className="font-medium ph-no-capture break-words">

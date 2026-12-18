@@ -42,7 +42,7 @@ export function SubagentWorkSection({
             </button>
             {expanded && (
                 <div
-                    className={cn("subagent-section min-w-0 px-1 pb-1 wrap-anywhere", contentClassName)}
+                    className={cn("subagent-section min-w-0 px-1 mb-1 wrap-anywhere", contentClassName)}
                     data-testid={scrollTestId}>
                     {children}
                 </div>

@@ -24,10 +24,10 @@ const PlanCompletionOutputRow = memo(({ text, message }: PlanCompletionOutputPro
                 message={message}
                 title={t("chatRows.plan.created")}
             />
-            <div
-                className="relative min-h-0 w-full flex-auto overflow-y-auto overscroll-x-contain rounded-b-sm border-t border-link/20"
-                data-testid="plan-completion-scroll">
-                <div className="plan-completion-content p-2 pt-3 w-full [&_hr]:opacity-20 [&_p:last-child]:mb-0">
+            <div className="relative flex min-h-0 w-full flex-col rounded-b-sm border-t border-link/20 pt-1.5">
+                <div
+                    className="plan-completion-content w-full overflow-y-auto overscroll-x-contain p-2 pt-1.5 [&_hr]:opacity-20 [&_p:last-child]:mb-0"
+                    data-testid="plan-completion-scroll">
                     <div className="wrap-anywhere [&_hr]:opacity-20">
                         <MarkdownBlock markdown={text} />
                     </div>

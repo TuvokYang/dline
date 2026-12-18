@@ -1492,7 +1492,7 @@ export const ChatRowContent = memo(
                     case "condense":
                         return (
                             <PreviewDisclosure
-                                bodyClassName="flex min-h-0 flex-col"
+                                bodyClassName="flex min-h-0 flex-col py-1.5"
                                 icon={<FoldVerticalIcon className={toolIconClass} />}
                                 title={t("chatRows.header.condense")}>
                                 <SummaryScrollContainer className="min-h-0">

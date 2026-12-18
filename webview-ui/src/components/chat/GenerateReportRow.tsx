@@ -21,8 +21,8 @@ const GenerateReportRow = memo(({ title, content, message }: GenerateReportProps
                 message={message}
                 title={title || t("chatRows.report.defaultTitle")}
             />
-            <div className="relative w-full rounded-b-sm border-t border-foreground/15">
-                <div className="plan-completion-content p-2 pt-3 w-full [&_hr]:opacity-20 [&_p:last-child]:mb-0 max-h-[50vh] overflow-y-auto overscroll-contain">
+            <div className="relative w-full rounded-b-sm border-t border-foreground/15 pt-1.5">
+                <div className="plan-completion-content p-2 pt-1.5 w-full [&_hr]:opacity-20 [&_p:last-child]:mb-0 max-h-[50vh] overflow-y-auto overscroll-contain">
                     <div className="wrap-anywhere [&_hr]:opacity-20">
                         <MarkdownBlock markdown={content} />
                     </div>

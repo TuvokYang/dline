@@ -119,7 +119,9 @@ const CodeAccordian = ({
                 </Button>
             )}
             {(!(path || isFeedback || isConsoleLogs) || isExpanded) && (
-                <div className="overflow-auto max-h-80 max-w-full" ref={codeContainerRef}>
+                <div
+                    className="card-scroll-inset overflow-auto max-h-80 max-w-full [--code-block-padding:5px_10px]"
+                    ref={codeContainerRef}>
                     <CodeBlock
                         source={`${"```"}${diff !== undefined ? "diff" : inferredLanguage}\n${(
                             code ?? diff ?? ""

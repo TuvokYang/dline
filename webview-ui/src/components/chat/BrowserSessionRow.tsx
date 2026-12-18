@@ -131,7 +131,7 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
     }
     const frame = currentPage && displayState && (
         <div
-            className="browser-pane min-w-0 overflow-auto bg-foreground/5 px-1.5 py-1"
+            className="browser-pane card-scroll-inset min-w-0 overflow-auto bg-foreground/5 px-1.5"
             data-testid="browser-session-frame"
             style={{ maxHeight: `var(--frame-limit, ${TOOL_RESPONSE_MAX_HEIGHT})` }}>
             <div className="flex min-w-0 items-center gap-1.5 px-1.5 py-1 text-description">
@@ -180,7 +180,9 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
                 {t("chatRows.browser.consoleLogs")}
             </button>
             {consoleLogsExpanded && (
-                <pre className="h-32 overflow-auto px-2 text-xs whitespace-pre-wrap wrap-anywhere" key={currentPage.resultTs}>
+                <pre
+                    className="card-scroll-inset h-32 overflow-auto px-2 text-xs whitespace-pre-wrap wrap-anywhere"
+                    key={currentPage.resultTs}>
                     {displayState.consoleLogs || t("chatRows.browser.noNewLogs")}
                 </pre>
             )}
@@ -239,7 +241,7 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
                 {!isFolded && frame}
                 {!isFolded && (
                     <div
-                        className={cn(toolDetail, "browser-pane min-h-0 overflow-y-auto pl-5 pr-1.5 py-1")}
+                        className={cn(toolDetail, "browser-pane card-scroll-inset min-h-0 overflow-y-auto pl-5 pr-1.5")}
                         data-testid="browser-session-steps"
                         id={stepsId}>
                         {steps.map(({ key, lead, action, page, pageIndex }) => (

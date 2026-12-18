@@ -213,7 +213,7 @@ export const FocusChainChangeRow: React.FC<FocusChainChangeRowProps> = ({
 
             {isExpanded && (
                 <div
-                    className="max-h-[80vh] overflow-y-auto bg-foreground/5 p-2 wrap-anywhere"
+                    className="card-scroll-inset max-h-[80vh] overflow-y-auto bg-foreground/5 px-2 py-0.5 wrap-anywhere"
                     data-testid="focus-chain-change-details">
                     {title && <div className="text-base font-bold">{title}</div>}
 

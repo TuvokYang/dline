@@ -106,7 +106,7 @@ const McpToolRequest = ({ toolName, description, argumentsJson, hasResponse }: M
             </button>
             {showDetails && (
                 <div
-                    className={cn("themed-scrollbar px-2.5", hasResponse ? "tool-request pb-0.5" : "tool-result pb-2")}
+                    className={cn("themed-scrollbar px-2.5", hasResponse ? "tool-request mb-1" : "tool-result mb-2")}
                     data-testid="mcp-request-body">
                     {description && (
                         <div>

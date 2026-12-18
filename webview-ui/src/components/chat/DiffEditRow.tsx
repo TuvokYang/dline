@@ -188,7 +188,7 @@ const FileBlock = memo<{
                 </div>
                 {(isExpanded || hasError) && (
                     <div
-                        className="max-h-80 min-h-0 overflow-auto overscroll-x-contain"
+                        className="card-scroll-inset max-h-80 min-h-0 overflow-auto overscroll-x-contain"
                         data-testid="diff-edit-body"
                         onScroll={handleScroll}
                         ref={scrollContainerRef}>

@@ -82,7 +82,7 @@ const ResponseContainer = styled.div<{ $embedded?: boolean }>`
 		overscroll-behavior-x: contain;
 		user-select: text;
 		max-width: 100%;
-		padding: ${({ $embedded }) => ($embedded ? "8px 10px" : "10px")};
+		padding: ${({ $embedded }) => ($embedded ? "4px 10px" : "6px 10px")};
 	}
 
 	${({ $embedded }) =>
@@ -300,7 +300,7 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, r
 
                 {isExpanded && (
                     <div
-                        className="tool-result-content response-content themed-scrollbar"
+                        className="tool-result-content response-content card-scroll-inset themed-scrollbar"
                         data-testid="mcp-response-content"
                         style={{ overflowY: "auto" }}>
                         {renderContent()}
@@ -330,7 +330,7 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, r
                 </ResponseHeader>
                 {isExpanded && (
                     <div
-                        className="response-content themed-scrollbar"
+                        className="response-content card-scroll-inset themed-scrollbar"
                         data-testid="mcp-response-content"
                         style={{ overflowY: "auto" }}>
                         <div style={{ color: "var(--vscode-errorForeground)" }}>{t("capabilities.mcp.parsingError")}</div>

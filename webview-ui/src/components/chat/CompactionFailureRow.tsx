@@ -82,7 +82,7 @@ export function CompactionFailureRow({ reason, error, expanded, onToggle }: Fail
             </div>
             {expandable && (
                 <div
-                    className="ph-no-capture max-h-[40vh] overflow-y-auto overscroll-contain bg-foreground/5 px-2 py-1.5 text-sm whitespace-pre-wrap wrap-anywhere select-text"
+                    className="card-scroll-inset ph-no-capture max-h-[40vh] overflow-y-auto overscroll-contain bg-foreground/5 px-2 text-sm whitespace-pre-wrap wrap-anywhere select-text"
                     hidden={!open}
                     id={id}>
                     {structured ? (

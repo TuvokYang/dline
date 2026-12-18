@@ -31,7 +31,7 @@ const FetchedContent = ({ content, expanded, onToggle }: FetchedContentProps) =>
             <button
                 aria-expanded={expanded}
                 aria-label={expanded ? t("chatRows.webFetch.collapseContent") : t("chatRows.webFetch.expandContent")}
-                className="flex w-full shrink-0 cursor-pointer items-center gap-1 border-0 border-t border-editor-widget-border/50 bg-transparent pt-1.5 text-left text-xs text-description"
+                className="flex w-full shrink-0 cursor-pointer items-center gap-1 border-0 border-t border-editor-widget-border/50 bg-transparent pt-1.5 text-left text-xs text-description aria-expanded:border-b aria-expanded:pb-1.5"
                 data-testid="web-fetch-details-toggle"
                 onClick={onToggle}
                 type="button">
@@ -43,9 +43,7 @@ const FetchedContent = ({ content, expanded, onToggle }: FetchedContentProps) =>
                 <span>{expanded ? t("chatRows.webFetch.collapseLabel") : t("chatRows.webFetch.showLabel")}</span>
             </button>
             {expanded && (
-                <div
-                    className="tool-result min-h-7 overscroll-contain border-t border-editor-widget-border/50 pt-1.5 pr-1"
-                    data-testid="web-fetch-results">
+                <div className="tool-result min-h-7 overscroll-contain pr-1" data-testid="web-fetch-results">
                     <div className="ph-no-capture break-words whitespace-pre-wrap text-xs">{content}</div>
                 </div>
             )}

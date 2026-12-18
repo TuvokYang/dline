@@ -4,7 +4,7 @@ import type { CommandStatus, UiMessage } from "@shared/ExtensionMessage"
 import AnsiUp from "ansi-to-html"
 import DOMPurify from "dompurify"
 import { FileTextIcon, FolderRootIcon, TriangleAlertIcon } from "lucide-react"
-import { memo, useCallback, useLayoutEffect, useRef, useState } from "react"
+import { memo, useCallback, useState } from "react"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
@@ -40,26 +40,8 @@ function hasAnsiSequences(text: string): boolean {
  * command that fits must not grow a handle it does not need.
  */
 const CollapsibleCommandText = memo(({ command }: { command: string }) => {
-    const scrollRef = useRef<HTMLDivElement>(null)
     const [isExpanded, setIsExpanded] = useState(false)
-    const [isOverflowing, setIsOverflowing] = useState(false)
-
-    useLayoutEffect(() => {
-        const element = scrollRef.current
-        if (!element) return
-
-        const measure = () => {
-            if (!isExpanded) setIsOverflowing(element.scrollHeight > element.clientHeight + 1)
-        }
-        measure()
-
-        // Wrapping depends on the panel width, so a resize can change the verdict
-        // without the command text changing at all.
-        if (typeof ResizeObserver === "undefined") return
-        const observer = new ResizeObserver(measure)
-        observer.observe(element)
-        return () => observer.disconnect()
-    }, [command, isExpanded])
+    const pages = useOutputPages(command, { anchor: "start", expanded: isExpanded })
 
     const toggle = useCallback(() => setIsExpanded((expanded) => !expanded), [])
 
@@ -71,13 +53,15 @@ const CollapsibleCommandText = memo(({ command }: { command: string }) => {
             )}
             data-testid="command-line">
             <div
-                className="command-text min-h-0 overflow-y-auto"
+                className="command-text terminal-lines card-scroll-inset min-h-0 overflow-y-auto"
                 data-testid="command-text-scroll"
-                ref={scrollRef}
-                tabIndex={isOverflowing ? 0 : undefined}>
+                ref={pages.ref}
+                tabIndex={pages.overflow ? 0 : undefined}>
                 <CodeBlock forceWrap={true} source={`${"```"}shell\n${command}\n${"```"}`} />
             </div>
-            {isOverflowing && <ExpandHandle className="ml-auto w-8 shrink-0" isExpanded={isExpanded} onToggle={toggle} />}
+            {(pages.overflow || isExpanded) && (
+                <ExpandHandle className="ml-auto w-8 shrink-0" isExpanded={isExpanded} onToggle={toggle} />
+            )}
         </div>
     )
 })
@@ -120,7 +104,7 @@ export const CommandOutputContent = memo(
         const logNotice = findCommandLogNotice(displayOutput)
         const logFilePath = logPath || logNotice?.logFilePath
         const text = logNotice ? displayOutput.slice(0, logNotice.start) + displayOutput.slice(logNotice.end) : displayOutput
-        const pages = useOutputPages(text, isOutputFullyExpanded, isContainerExpanded)
+        const pages = useOutputPages(text, { anchor: "tail", expanded: isOutputFullyExpanded, visible: isContainerExpanded })
         if (!isContainerExpanded) return null
 
         /**
@@ -151,7 +135,7 @@ export const CommandOutputContent = memo(
                 <div
                     aria-label={t("chatRows.common.output")}
                     className={cn(
-                        "tool-result-content terminal-text text-code-foreground overflow-auto overscroll-x-contain",
+                        "tool-result-content terminal-text terminal-lines card-scroll-inset text-code-foreground overflow-auto overscroll-x-contain",
                         maxH,
                     )}
                     data-testid="command-output-scroll"
@@ -166,7 +150,7 @@ export const CommandOutputContent = memo(
                             <CodeBlock forceWrap source={`${"```"}shell\n${text}\n${"```"}`} />
                         )
                     ) : !logFilePath && !isCommandActive ? (
-                        <div className="px-2 py-1 text-xs text-description">{t("chatRows.command.noOutput")}</div>
+                        <div className="px-2 text-xs text-description">{t("chatRows.command.noOutput")}</div>
                     ) : null}
                 </div>
                 {(logFilePath || showHandle) && (
