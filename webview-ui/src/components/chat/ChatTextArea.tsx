@@ -582,8 +582,8 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                             fontFamily: "var(--vscode-font-family)",
                             fontSize: "var(--vscode-editor-font-size)",
                             lineHeight: CHAT_INPUT_LINE_HEIGHT,
-                            minHeight: COMPOSER_MIN_HEIGHT,
-                            maxHeight: COMPOSER_MAX_HEIGHT,
+                            minHeight: `min(${COMPOSER_MIN_HEIGHT}, var(--composer-limit, 100vh))`,
+                            maxHeight: `min(${COMPOSER_MAX_HEIGHT}, var(--composer-limit, 100vh))`,
                             overflowX: "hidden",
                             overflowY: "auto",
                             // A visible scrollbar shows that long input continues beyond the visible rows.

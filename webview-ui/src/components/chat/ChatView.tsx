@@ -815,7 +815,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
 
     return (
         <ChatLayout footerRef={footerRef} isHidden={isHidden}>
-            <div className="flex flex-col flex-1 overflow-hidden">
+            <div className="chat-timeline flex flex-col flex-1 overflow-hidden">
                 {showNavbar && <Navbar />}
                 {visibleTask ? (
                     <TaskSection

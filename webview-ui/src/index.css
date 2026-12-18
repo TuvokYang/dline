@@ -191,6 +191,31 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         font-size: var(--vscode-editor-font-size, var(--vscode-font-size, 12px));
     }
 
+    /* Reserve room for the tabs and message list after the footer has been laid out. */
+    .chat-timeline > .chat-surface {
+        flex: none;
+        max-height: max(2.75rem, 100% - 10rem);
+        overflow-y: auto;
+    }
+
+    .chat-timeline > .chat-surface > * {
+        flex-shrink: 0;
+    }
+
+    .chat-timeline + footer {
+        --composer-limit: clamp(2.9rem, 100vh - 26rem, 32vh);
+        flex: none;
+    }
+
+    /* Long drafts must leave space for the approval and its action row too. */
+    .chat-timeline + footer:has(.approval-viewport) {
+        --composer-limit: clamp(2.9rem, 70vh - 20rem, 32vh);
+    }
+
+    .approval-viewport {
+        max-height: clamp(3.5rem, 100vh - 26rem, 30vh);
+    }
+
     /* One width per message, not per paragraph, code block or file in a patch. */
     .chat-message {
         /* Keep bubble margins inside the height measured by the virtual list. */
@@ -276,6 +301,25 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
 }
 
 @layer utilities {
+    @media (max-height: 440px) {
+        .chat-timeline + footer {
+            margin-top: 2px;
+            gap: 2px;
+        }
+
+        .chat-timeline > .chat-surface {
+            margin-top: 2px;
+            padding-block: 2px;
+        }
+    }
+
+    /* Pending cards share the approval viewport above the action buttons. */
+    .approval-viewport
+    :is(.chat-card-viewport, .chat-output-stack, .tool-body, .tool-request, .tool-result, .tool-result-content, .command-text) {
+        max-height: none;
+        overflow: visible;
+    }
+
     /* When even the controls won't fit, give the card one continuous scroll. */
     .command-panes[data-single-scroll] {
         flex: none;

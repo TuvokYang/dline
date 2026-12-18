@@ -51,7 +51,7 @@ export const APPROVAL_PRESENTATION_KINDS: ReadonlySet<PresentationKind> = new Se
 /** Keep action controls visible while long interaction bodies scroll independently. */
 function presentationContainerClassName(kind: PresentationKind): string | undefined {
     if (APPROVAL_PRESENTATION_KINDS.has(kind)) {
-        return "max-h-[30vh] overflow-y-auto overscroll-x-contain"
+        return "approval-viewport overflow-y-auto overscroll-x-contain"
     }
     if (kind === "make_plan" || kind === "report_bug") {
         return "max-h-[80vh] overflow-y-auto overscroll-x-contain"

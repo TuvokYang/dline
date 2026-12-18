@@ -248,7 +248,7 @@ export function TaskActivityPanel({
 
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="mx-4 space-y-2 border-b border-editor-group-border py-2">
+            <div className="mx-4 max-h-[45%] shrink-0 space-y-2 overflow-y-auto border-b border-editor-group-border py-2">
                 <div className="flex flex-wrap gap-1" data-testid="activity-status-filters">
                     {statusFilters.map((filter) => (
                         <button
