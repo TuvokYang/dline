@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
+import { CommandToggle } from "./CommandToggle"
 import { KillCommandRowView } from "./KillCommandRow"
+import { toolHeader, toolRow } from "./ToolPresentation"
 
 const COMMAND = "npm --prefix docs run preview -- --port 4321"
 
@@ -35,9 +37,22 @@ export const Terminating: Story = { args: { status: "cancelling" } }
 export const Terminated: Story = { args: { status: "cancelled" } }
 
 export const StoppedCommand: Story = {
-    args: { command: "npm run mcp", status: "cancelled" },
+    args: { command: "npm run preview", status: "cancelled" },
     render: (args) => (
         <UiLanguageProvider language="zh-CN">
+            <div className={toolRow}>
+                <div className={toolHeader}>
+                    <CommandToggle
+                        background={false}
+                        command="npm run coverage"
+                        expanded={false}
+                        label="已跳过"
+                        labels={[]}
+                        onToggle={() => {}}
+                        status="skipped"
+                    />
+                </div>
+            </div>
             <KillCommandRowView {...args} />
         </UiLanguageProvider>
     ),

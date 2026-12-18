@@ -1047,6 +1047,7 @@ export const ChatRowContent = memo(
                         <KillCommandRow
                             activityId={tool.activityId}
                             command={tool.path || ""}
+                            expansion={{ expanded: isExpanded, onToggle: handleToggle }}
                             result={Array.isArray(tool.content) ? tool.content.join("\n") : tool.content || ""}
                             taskId={runningTaskId}
                             taskInstanceId={runningTaskInstanceId}
