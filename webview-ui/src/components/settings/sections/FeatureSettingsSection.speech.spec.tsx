@@ -61,8 +61,10 @@ function renderSection() {
 
 function openProviderSelect() {
     const trigger = screen.getByRole("combobox", { name: "Voice provider" })
-    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" })
-    return trigger
+    // Without PointerEvent, jsdom drops the mouse fields Radix checks before opening.
+    const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })
+    fireEvent(trigger, Object.assign(down, { pointerType: "mouse", pointerId: 1 }))
+    expect(trigger).toHaveAttribute("aria-expanded", "true")
 }
 
 beforeAll(() => {
@@ -109,14 +111,14 @@ describe("FeatureSettingsSection voice input", () => {
             ),
         ).toBeTruthy()
 
-        const voiceSwitch = screen.getByRole("switch", { name: "Voice input" })
-        fireEvent.click(voiceSwitch)
-        expect(mocks.updateSetting).toHaveBeenCalledWith("speechInputEnabled", false)
-
         openProviderSelect()
         const option = await screen.findByRole("option", { name: "DeepSeek" })
         fireEvent.click(option)
         expect(mocks.updateSetting).toHaveBeenCalledWith("speechProfileId", "deepseek-main")
+
+        const voiceSwitch = screen.getByRole("switch", { name: "Voice input" })
+        fireEvent.click(voiceSwitch)
+        expect(mocks.updateSetting).toHaveBeenCalledWith("speechInputEnabled", false)
     })
 
     it("maps the automatic selection to an empty speechProfileId", async () => {
@@ -127,7 +129,8 @@ describe("FeatureSettingsSection voice input", () => {
             enabled: true,
         })
         renderSection()
-        await screen.findByRole("combobox", { name: "Voice provider" })
+        const trigger = await screen.findByRole("combobox", { name: "Voice provider" })
+        await waitFor(() => expect(trigger).toHaveTextContent("DeepSeek"))
 
         openProviderSelect()
         const autoOption = await screen.findByRole("option", { name: "Automatic (first available)" })
