@@ -153,7 +153,15 @@ ${Array.from({ length: 80 }, (_, i) => `- 核对样例 ${i + 1} 的状态与时�
         name: "workspace.health",
         status: "completed",
         source: "mcp",
-        details: [{ label: "path", value: "workspace/app" }],
+        summary: "workspace.health: 检查工作区连接状态和最近的重试记录。",
+        details: [
+            { label: "Server", value: "workspace" },
+            { label: "Tool", value: "health" },
+            { label: "Description", value: "检查工作区连接状态和最近的重试记录。" },
+            { label: "Input schema", value: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+            { label: "Usage", value: "workspace.health" },
+            { label: "Available", value: "yes" },
+        ],
     },
 ]
 const requestTs = now - 100000

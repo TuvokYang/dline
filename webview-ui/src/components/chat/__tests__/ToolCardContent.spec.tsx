@@ -174,52 +174,54 @@ describe("tool card content across disclosure and history", () => {
         }
     })
 
-    it("reserves only fixed rows when a skill wraps or its metadata becomes short", () => {
-        let resize = () => {}
-        const observer = vi.spyOn(ResizeObserver.prototype, "observe")
-        const Original = ResizeObserver
-        vi.stubGlobal(
-            "ResizeObserver",
-            class extends Original {
-                constructor(callback: ResizeObserverCallback) {
-                    super(callback)
-                    resize = () => callback([], this)
-                }
-            },
-        )
+    it.each(["skill", "workflow", "mcp"] as const)("discloses the full %s details only after expansion", (kind) => {
+        const description = "Check connection and retry history"
+        const schema = { properties: { path: { type: "string" } } }
         const payload = {
-            tool: "loadCapability",
-            kind: "skill",
-            name: "check",
-            status: "completed",
-            details: [{ label: "Path", value: "nested/".repeat(100) }],
-            body: "Read all lines\n".repeat(100),
-        } as const
-        try {
-            const { unmount } = render(
-                <LoadCapabilityRow isExpanded onToggleExpand={vi.fn()} payload={{ ...payload, details: [...payload.details] }} />,
-            )
-            const frame = screen.getByTestId("capability-row")
-            const detail = screen.getByTestId("load-capability-details-scroll")
-            const fields = detail.querySelector("dl")!
-            const text = detail.querySelector("pre")!
-            expect(observer).toHaveBeenCalledWith(frame)
-            const height = (value: number) => new DOMRect(0, 0, 320, value)
-            vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(height(360))
-            const metadata = vi.spyOn(fields, "getBoundingClientRect").mockReturnValue(height(150))
-            const instructions = vi.spyOn(text, "getBoundingClientRect").mockReturnValue(height(150))
-            resize()
-            expect(detail.style.getPropertyValue("--tool-reserved")).toBe("60px")
-            metadata.mockReturnValue(height(30))
-            instructions.mockReturnValue(height(240))
-            resize()
-            expect(detail.style.getPropertyValue("--tool-reserved")).toBe("90px")
-            expect(text.textContent).toBe(payload.body)
-            unmount()
-        } finally {
-            observer.mockRestore()
-            vi.unstubAllGlobals()
+            tool: "loadCapability" as const,
+            kind,
+            name: "workspace.check",
+            status: "completed" as const,
+            summary: `workspace.check: ${description}`,
+            details: [
+                { label: "Description", value: description },
+                kind === "mcp" ? { label: "Input schema", value: schema } : { label: "Path", value: "nested/".repeat(100) },
+            ],
+            body: kind === "mcp" ? undefined : "Read all lines\n".repeat(100),
         }
+        const toggle = vi.fn()
+        const row = (expanded: boolean) => <LoadCapabilityRow isExpanded={expanded} onToggleExpand={toggle} payload={payload} />
+        const { rerender } = render(row(false))
+        const header = screen.getByRole("button", { expanded: false })
+        expect(header).toHaveTextContent(payload.name)
+        expect(header).not.toHaveTextContent(description)
+        expect(screen.queryByRole("definition")).toBeNull()
+        fireEvent.click(header)
+        expect(toggle).toHaveBeenCalledOnce()
+        rerender(row(true))
+        const fields = screen.getAllByRole("definition")
+        expect(fields[0].textContent).toBe(description)
+        if (kind === "mcp") expect(JSON.parse(fields[1].textContent!)).toEqual(schema)
+        else {
+            expect(fields[1].textContent).toBe(payload.details[1].value)
+            expect(screen.getByTestId("load-capability-details-scroll").querySelector("pre")?.textContent).toBe(payload.body)
+        }
+        rerender(row(false))
+        expect(screen.queryByText(description)).toBeNull()
+        expect(screen.queryByTestId("load-capability-details-scroll")).toBeNull()
+    })
+
+    it("keeps summary-only history and load failures accessible behind the heading", () => {
+        const base = { tool: "loadCapability", name: "review", kind: "skill" } as const
+        const legacy = { ...base, status: "completed" as const, summary: "Original description" }
+        const failed = { ...base, status: "failed" as const, error: "Not available" }
+        const { rerender } = render(<LoadCapabilityRow isExpanded onToggleExpand={vi.fn()} payload={legacy} />)
+        expect(screen.getByText(legacy.summary)).toBeVisible()
+        rerender(<LoadCapabilityRow isExpanded={false} onToggleExpand={vi.fn()} payload={failed} />)
+        expect(screen.queryByText(failed.error)).toBeNull()
+        expect(screen.getByRole("button", { expanded: false })).toBeEnabled()
+        rerender(<LoadCapabilityRow isExpanded onToggleExpand={vi.fn()} payload={failed} />)
+        expect(screen.getByText(failed.error)).toBeVisible()
     })
 
     it("preserves stream order and falls back to legacy output without visible stream labels", () => {

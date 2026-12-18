@@ -175,18 +175,23 @@ type Story = StoryObj<typeof meta>
 async function checkSkill(container: HTMLElement) {
     const skill = container.querySelector<HTMLElement>('[data-kind="skill"][data-status="completed"]')!
     const toggle = within(skill).getByRole("button")
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect(toggle).not.toHaveTextContent("检查工作区连接失败")
+    await expect(toggle.clientHeight).toBeLessThanOrEqual(Number.parseFloat(getComputedStyle(toggle).lineHeight) + 1)
     await userEvent.click(toggle)
     const details = await within(skill).findByTestId("load-capability-details-scroll")
     await expect(within(details).getAllByRole("definition")).toHaveLength(5)
     await expect(details).toHaveTextContent(".agents/skills/workspace-check/SKILL.md")
     const body = details.querySelector("pre")!
     const metadata = details.querySelector("dl")!
-    await expect(body.scrollHeight).toBeGreaterThan(body.clientHeight)
-    await expect(body.clientHeight).toBeGreaterThan(0)
-    await expect(metadata.clientHeight).toBeLessThanOrEqual(body.clientHeight + 1)
-    body.scrollTop = body.scrollHeight
-    await expect(body.scrollTop + body.clientHeight).toBeGreaterThanOrEqual(body.scrollHeight - 1)
-    await expect(details.scrollTop).toBe(0)
+    await expect(details.scrollHeight).toBeGreaterThan(details.clientHeight)
+    await expect(details.clientHeight).toBeGreaterThan(0)
+    for (const node of [skill, metadata, body]) {
+        await expect(node.scrollHeight).toBeLessThanOrEqual(node.clientHeight + 1)
+    }
+    details.scrollTop = details.scrollHeight
+    await expect(details.scrollTop + details.clientHeight).toBeGreaterThanOrEqual(details.scrollHeight - 1)
+    await expect(body.getBoundingClientRect().bottom).toBeLessThanOrEqual(details.getBoundingClientRect().bottom + 1)
     await userEvent.click(toggle)
     await expect(details).not.toBeInTheDocument()
 }
