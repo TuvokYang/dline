@@ -231,7 +231,14 @@ export interface ITerminalManager {
      * @param cwd The working directory for the terminal
      * @returns The terminal info for an available terminal
      */
-    getOrCreateTerminal(cwd: string, launchConfiguration?: TerminalLaunchConfiguration): Promise<TerminalInfo>
+    getOrCreateTerminal(
+        cwd: string,
+        launchConfiguration?: TerminalLaunchConfiguration,
+        acquisition?: TerminalAcquisition,
+    ): Promise<TerminalInfo>
+
+    /** Return a terminal acquired for a command that never reached runCommand. */
+    releaseUnused?(terminal: TerminalInfo): Promise<void>
 
     /** Non-blockingly establish the configured standby watermark when supported. */
     ensureWarm?(cwd: string, launchConfiguration?: TerminalLaunchConfiguration): Promise<void>
@@ -294,6 +301,12 @@ export interface StandaloneTerminalOptions {
     environment?: Readonly<Record<string, string | null>>
     /** Identity of the project shell environment used by this terminal. */
     configurationId?: string
+}
+
+/** A capacity request belongs to one task, not to a workspace or a shell profile. */
+export interface TerminalAcquisition {
+    readonly taskId: string
+    readonly signal: AbortSignal
 }
 
 export interface TerminalLaunchConfiguration {

@@ -1,22 +1,20 @@
 import { createHash, randomUUID } from "node:crypto"
+import { availableParallelism } from "node:os"
 import path from "node:path"
-import type { TerminalCompletionDetails, TerminalLaunchConfiguration } from "@/integrations/terminal/types"
+import type { TerminalAcquisition, TerminalCompletionDetails, TerminalLaunchConfiguration } from "@/integrations/terminal/types"
 import { DiagnosticDomain, DiagnosticOutcome } from "@/services/telemetry/instrumentation/diagnostic-events"
 import { recordDiagnostic } from "@/services/telemetry/instrumentation/diagnostic-recorder"
 import { Logger } from "@/shared/services/Logger"
 import { arePathsEqual } from "@/utils/path"
 import type { TerminalInfo } from "./VscodeTerminalRegistry"
 
-/**
- * Idle terminals each partition keeps warm for the next command, so that this
- * many commands start without waiting for a shell to become ready.
- */
+/** Baseline capacity includes busy shells that will return to the same partition. */
 export const DEFAULT_TERMINAL_STANDBY_COUNT = 3
-/**
- * Commands one partition may run at once. It is independent of the standby
- * count: a command beyond the warm standby waits for a terminal to warm.
- */
-export const DEFAULT_TERMINAL_LEASE_CAPACITY = 3
+
+/** Physical terminals and concurrent leases are different resources. */
+export function terminalLimits(cores = availableParallelism()) {
+    return { host: Math.min(64, cores * 4), task: Math.min(32, cores * 2) }
+}
 
 /**
  * Why the pool could not hand out a warm terminal.
@@ -118,6 +116,16 @@ export interface VscodeTerminalLease {
     readonly acquiredAt: number
 }
 
+interface PendingLease extends TerminalAcquisition {
+    readonly deadline: number
+}
+
+interface ActiveLease extends VscodeTerminalLease {
+    readonly taskId: string
+    /** Cold one-shot terminals belong to the host but have no reusable partition. */
+    readonly entry?: PooledTerminal
+}
+
 export interface VscodeTerminalReleaseResult {
     readonly healthy: boolean
     readonly reason?: string
@@ -176,7 +184,6 @@ interface TerminalPartition {
     readonly scopeKey: string
     preparation: VscodeTerminalPoolPreparation
     readonly entries: Map<number, PooledTerminal>
-    readonly stateWaiters: Set<() => void>
     draining: boolean
     lastActiveAt: number
     retryAttempt: number
@@ -187,6 +194,7 @@ interface TerminalPartition {
 
 export interface VscodeTerminalPoolOptions {
     readonly targetStandby?: number
+    /** Optional tighter ceilings, never a way to exceed the host's hardware limits. */
     readonly maxConcurrentLeases?: number
     readonly maxGlobalTerminals?: number
     readonly idlePartitionTtlMs?: number
@@ -198,14 +206,17 @@ export interface VscodeTerminalPoolOptions {
 
 export class VscodeTerminalPool {
     private readonly targetStandby: number
-    private readonly maxConcurrentLeases: number
+    private readonly maxTaskLeases: number
     private readonly maxGlobalTerminals: number
     private readonly idlePartitionTtlMs: number
     private readonly retryDelaysMs: readonly number[]
     private readonly hasExplicitAcquireWaitTimeout: boolean
     private acquireWaitTimeoutMs: number
     private readonly partitions = new Map<string, TerminalPartition>()
-    private readonly leases = new Map<string, PooledTerminal>()
+    private readonly leases = new Map<string, ActiveLease>()
+    private readonly pending = new Set<PendingLease>()
+    // A release in a different partition can free either a host slot or a task lease.
+    private readonly waiters = new Set<() => void>()
     private readonly processByTerminal = new Map<TerminalInfo["terminal"], TerminalProcessCompletionSink>()
     private readonly disposables: Array<{ dispose(): void }> = []
     private readonly cleanupTimer: NodeJS.Timeout
@@ -216,8 +227,9 @@ export class VscodeTerminalPool {
         options: VscodeTerminalPoolOptions = {},
     ) {
         this.targetStandby = options.targetStandby ?? DEFAULT_TERMINAL_STANDBY_COUNT
-        this.maxConcurrentLeases = options.maxConcurrentLeases ?? DEFAULT_TERMINAL_LEASE_CAPACITY
-        this.maxGlobalTerminals = options.maxGlobalTerminals ?? 24
+        const limits = terminalLimits()
+        this.maxTaskLeases = Math.min(limits.task, options.maxConcurrentLeases ?? limits.task)
+        this.maxGlobalTerminals = Math.min(limits.host, options.maxGlobalTerminals ?? limits.host)
         this.idlePartitionTtlMs = options.idlePartitionTtlMs ?? 10 * 60_000
         this.retryDelaysMs = options.retryDelaysMs ?? [1_000, 5_000, 30_000]
         this.hasExplicitAcquireWaitTimeout = options.acquireWaitTimeoutMs !== undefined
@@ -300,13 +312,10 @@ export class VscodeTerminalPool {
         const partition = this.getOrCreatePartition(preparation)
         partition.lastActiveAt = Date.now()
         if (partition.retryTimer || partition.draining) return partition.ensurePromise ?? Promise.resolve()
-        const desiredCapacity = Math.max(this.targetStandby, partition.pendingAcquires)
-        const desiredDeficit = Math.max(0, desiredCapacity - this.countStandby(partition))
-        const deficit = Math.min(desiredDeficit, Math.max(0, this.maxGlobalTerminals - this.countGlobalTerminals()))
-        if (deficit === 0) {
-            if (desiredDeficit > 0) this.scheduleWarmRetry(partition)
-            return partition.ensurePromise ?? Promise.resolve()
-        }
+        const desired = Math.max(this.targetStandby, this.countLeased(partition) + partition.pendingAcquires)
+        const available = this.maxGlobalTerminals - this.countGlobalTerminals()
+        const deficit = Math.min(desired - partition.entries.size, available)
+        if (deficit <= 0) return partition.ensurePromise ?? Promise.resolve()
 
         const startedAt = performance.now()
         const warming = Array.from({ length: deficit }, () => this.warmOne(partition))
@@ -318,7 +327,7 @@ export class VscodeTerminalPool {
             const hadFailure = results.some((result) => result.status === "rejected")
             if (hadFailure) this.scheduleWarmRetry(partition)
             else partition.retryAttempt = 0
-            this.notifyPartitionStateChanged(partition)
+            this.notifyWaiters()
             Logger.debug(
                 `[TerminalPool] operation=ensureWarm partition=${partition.key} target=${this.targetStandby} durationMs=${Math.round(performance.now() - startedAt)} ready=${snapshot.ready} warming=${snapshot.warming}`,
             )
@@ -327,44 +336,59 @@ export class VscodeTerminalPool {
         return pending
     }
 
-    async acquire(
+    acquire(
         preparation: VscodeTerminalPoolPreparation,
         cwd: string,
         reusePolicy: VscodeTerminalReusePolicy,
+        request: TerminalAcquisition,
+    ): Promise<VscodeTerminalLease> {
+        return this.withTaskSlot(request, (pending) => this.acquireWarm(preparation, cwd, reusePolicy, pending))
+    }
+
+    private async acquireWarm(
+        preparation: VscodeTerminalPoolPreparation,
+        cwd: string,
+        reusePolicy: VscodeTerminalReusePolicy,
+        request: PendingLease,
     ): Promise<VscodeTerminalLease> {
         const startedAt = performance.now()
         const partition = this.getOrCreatePartition(preparation)
-        partition.lastActiveAt = Date.now()
-        if (this.countLeased(partition) >= this.maxConcurrentLeases) {
-            throw new WarmAcquireFailure("capacity_reached", `Terminal partition lease capacity reached: ${partition.key}`)
-        }
-        let entry = this.selectReadyTerminal(partition, cwd, reusePolicy)
-        if (!entry) {
+        let entry: PooledTerminal | undefined
+        while (!entry) {
+            this.checkRequest(request)
+            if (partition.draining) throw new WarmAcquireFailure("partition_draining", "Terminal partition is draining")
+            entry = this.selectReadyTerminal(partition, cwd, reusePolicy)
+            if (entry) break
+            if (partition.retryTimer && !partition.ensurePromise) {
+                throw new WarmAcquireFailure("retry_pending", `Terminal warming retry pending: ${partition.key}`)
+            }
             partition.pendingAcquires++
             try {
-                if (partition.retryTimer && !partition.ensurePromise) {
-                    throw new WarmAcquireFailure("retry_pending", `Terminal warming retry pending: ${partition.key}`)
+                const warming = this.snapshot(partition).warming
+                if (warming < partition.pendingAcquires && (warming > 0 || !partition.ensurePromise)) {
+                    this.makeRoom(partition)
+                    void this.ensureWarm(preparation)
                 }
-                void this.ensureWarm(preparation)
-                const deadlineAt = Date.now() + this.acquireWaitTimeoutMs
-                entry = await this.waitForReadyTerminal(partition, cwd, reusePolicy, deadlineAt)
+                if (this.snapshot(partition).warming > 0 || partition.ensurePromise) {
+                    await this.waitForChange(request, "warm_timeout")
+                } else if (this.countGlobalTerminals() >= this.maxGlobalTerminals) {
+                    await this.waitForChange(request, "capacity_reached")
+                } else {
+                    throw new WarmAcquireFailure("none_ready", `No ready terminal available for partition ${partition.key}`)
+                }
             } finally {
                 partition.pendingAcquires--
             }
         }
-        if (!entry) throw new WarmAcquireFailure("none_ready", `No ready terminal available for partition ${partition.key}`)
+
+        // Charge both the task and the selected shell before yielding to another waiter.
         const sameCwd = arePathsEqual(entry.currentCwd, cwd)
-
-        const leaseId = randomUUID()
-        entry.state = "leased"
-        entry.activeLeaseId = leaseId
-        entry.userCommandCount++
-        entry.terminalInfo.busy = true
-        this.leases.set(leaseId, entry)
-
+        const lease = this.claim(request, entry.terminalInfo, reusePolicy, entry)
         if (!sameCwd) {
             try {
                 await this.runtime.prepareCwd?.(entry.terminalInfo, cwd)
+                this.checkRequest(request)
+                if (!this.leases.has(lease.leaseId)) throw new Error("Terminal closed during directory change")
                 entry.currentCwd = cwd
             } catch (error) {
                 await this.invalidateEntry(entry, error instanceof Error ? error.message : String(error))
@@ -375,14 +399,75 @@ export class VscodeTerminalPool {
         Logger.debug(
             `[TerminalPool] operation=acquire partition=${partition.key} terminalId=${entry.terminalInfo.id} policy=${reusePolicy} sameCwd=${sameCwd} durationMs=${Math.round(performance.now() - startedAt)} readyAfter=${this.snapshot(partition).ready}`,
         )
-        return { leaseId, partitionKey: partition.key, terminalInfo: entry.terminalInfo, reusePolicy, acquiredAt: Date.now() }
+        return lease
+    }
+
+    /** A cold fallback must not escape the pool's physical or task limits. */
+    acquireCold(
+        cwd: string,
+        shellPath: string | undefined,
+        configuration: TerminalLaunchConfiguration | undefined,
+        request: TerminalAcquisition,
+    ): Promise<VscodeTerminalLease> {
+        return this.withTaskSlot(request, async (pending) => {
+            while (!this.makeRoom()) {
+                await this.waitForChange(pending, "capacity_reached")
+                this.checkRequest(pending)
+            }
+            const terminal = this.runtime.createTerminal(cwd, shellPath, configuration)
+            return this.claim(pending, terminal, "consume")
+        })
+    }
+
+    /** Reserve in arrival order, including the interval while the shell is warming. */
+    private async withTaskSlot(
+        request: TerminalAcquisition,
+        acquire: (pending: PendingLease) => Promise<VscodeTerminalLease>,
+    ): Promise<VscodeTerminalLease> {
+        this.checkRequest(request)
+        const pending = { ...request, deadline: Date.now() + this.acquireWaitTimeoutMs }
+        this.pending.add(pending)
+        try {
+            while (!this.hasTaskSlot(pending)) {
+                await this.waitForChange(pending, "capacity_reached")
+                this.checkRequest(pending)
+            }
+            return await acquire(pending)
+        } finally {
+            // A successful claim has already converted the reservation into a lease.
+            if (this.pending.delete(pending)) this.notifyWaiters()
+        }
+    }
+
+    private claim(
+        request: PendingLease,
+        terminalInfo: TerminalInfo,
+        reusePolicy: VscodeTerminalReusePolicy,
+        entry?: PooledTerminal,
+    ): VscodeTerminalLease {
+        const leaseId = randomUUID()
+        if (entry) {
+            entry.state = "leased"
+            entry.activeLeaseId = leaseId
+            entry.userCommandCount++
+        }
+        terminalInfo.busy = true
+        const lease = { leaseId, partitionKey: entry?.partitionKey ?? "cold", terminalInfo, reusePolicy, acquiredAt: Date.now() }
+        this.pending.delete(request)
+        this.leases.set(leaseId, { ...lease, taskId: request.taskId, entry })
+        return lease
     }
 
     async release(lease: VscodeTerminalLease, result: VscodeTerminalReleaseResult): Promise<void> {
         const startedAt = performance.now()
-        const entry = this.leases.get(lease.leaseId)
-        if (!entry || entry.activeLeaseId !== lease.leaseId) return
+        const active = this.leases.get(lease.leaseId)
+        if (!active) return
         this.leases.delete(lease.leaseId)
+        const { entry } = active
+        if (!entry) {
+            this.retireTerminal(active.terminalInfo)
+            return
+        }
         entry.activeLeaseId = undefined
         entry.terminalInfo.busy = false
         const partition = entry.partition
@@ -404,9 +489,9 @@ export class VscodeTerminalPool {
             entry.state = "ready"
             entry.terminalInfo.lastActive = Date.now()
             this.trimExcessStandby(partition)
-            this.notifyPartitionStateChanged(partition)
+            this.notifyWaiters()
         }
-        if (partition && !partition.draining) void this.ensureWarm(partition.preparation)
+        if (!partition.draining) void this.ensureWarm(partition.preparation)
         Logger.debug(
             `[TerminalPool] operation=release partition=${entry.partitionKey} terminalId=${entry.terminalInfo.id} disposition=${shouldDispose ? "disposed" : "reusable"} durationMs=${Math.round(performance.now() - startedAt)} ready=${this.snapshot(partition).ready}`,
         )
@@ -444,8 +529,12 @@ export class VscodeTerminalPool {
             if (partition.retryTimer) clearTimeout(partition.retryTimer)
             for (const entry of partition.entries.values()) entries.add(entry)
         }
-        for (const entry of this.leases.values()) entries.add(entry)
+        for (const lease of this.leases.values()) {
+            if (lease.entry) entries.add(lease.entry)
+            else this.retireTerminal(lease.terminalInfo)
+        }
         for (const entry of entries) this.disposeEntry(entry)
+        this.notifyWaiters()
         this.partitions.clear()
         this.leases.clear()
         this.processByTerminal.clear()
@@ -464,7 +553,6 @@ export class VscodeTerminalPool {
                 scopeKey,
                 preparation,
                 entries: new Map(),
-                stateWaiters: new Set(),
                 draining: false,
                 lastActiveAt: Date.now(),
                 retryAttempt: 0,
@@ -495,7 +583,7 @@ export class VscodeTerminalPool {
         partition.entries.set(terminalInfo.id, entry)
         try {
             await this.runtime.prepareTerminal?.(terminalInfo, preparation, launchConfiguration)
-            if (partition.draining || this.runtime.isTerminalClosed(terminalInfo)) {
+            if (this.disposed || partition.draining || this.runtime.isTerminalClosed(terminalInfo)) {
                 this.disposeEntry(entry)
                 return
             }
@@ -503,7 +591,7 @@ export class VscodeTerminalPool {
             terminalInfo.busy = false
             terminalInfo.lastCommand = ""
             this.trimExcessStandby(partition)
-            this.notifyPartitionStateChanged(partition)
+            this.notifyWaiters()
             Logger.debug(
                 `[TerminalPool] operation=warm partition=${partition.key} terminalId=${terminalInfo.id} state=ready durationMs=${Math.round(performance.now() - startedAt)}`,
             )
@@ -514,6 +602,7 @@ export class VscodeTerminalPool {
     }
 
     private async invalidateEntry(entry: PooledTerminal, reason: string): Promise<void> {
+        if (entry.state === "disposed") return
         entry.state = "invalid"
         Logger.warn(
             `[TerminalPool] operation=invalidate partition=${entry.partitionKey} terminalId=${entry.terminalInfo.id} reason=${reason}`,
@@ -525,12 +614,14 @@ export class VscodeTerminalPool {
         if (entry.state === "disposed") return
         entry.state = "disposed"
         entry.terminalInfo.busy = false
-        this.leases.forEach((leasedEntry, leaseId) => {
-            if (leasedEntry === entry) this.leases.delete(leaseId)
-        })
+        if (entry.activeLeaseId) this.leases.delete(entry.activeLeaseId)
         entry.partition.entries.delete(entry.terminalInfo.id)
-        if (!this.runtime.isTerminalClosed(entry.terminalInfo)) this.runtime.disposeTerminal(entry.terminalInfo)
-        this.notifyPartitionStateChanged(entry.partition)
+        this.retireTerminal(entry.terminalInfo)
+    }
+
+    private retireTerminal(terminal: TerminalInfo): void {
+        if (!this.runtime.isTerminalClosed(terminal)) this.runtime.disposeTerminal(terminal)
+        this.notifyWaiters()
     }
 
     private handleTerminalClosed(terminal: TerminalInfo["terminal"]): void {
@@ -539,9 +630,12 @@ export class VscodeTerminalPool {
         const activeEntry = [...this.partitions.values()]
             .flatMap((partition) => [...partition.entries.values()])
             .find((candidate) => candidate.terminalInfo.terminal === terminal)
-        const entry =
-            activeEntry ?? [...new Set(this.leases.values())].find((candidate) => candidate.terminalInfo.terminal === terminal)
-        if (!entry) return
+        const lease = [...this.leases.values()].find((candidate) => candidate.terminalInfo.terminal === terminal)
+        const entry = activeEntry ?? lease?.entry
+        if (!entry) {
+            if (lease && this.leases.delete(lease.leaseId)) this.notifyWaiters()
+            return
+        }
         const partition = entry.partition
         this.disposeEntry(entry)
         if (!partition.draining) void this.ensureWarm(partition.preparation)
@@ -563,7 +657,7 @@ export class VscodeTerminalPool {
 
     private drainPartition(partition: TerminalPartition): { closedCount: number; busyTerminals: TerminalInfo[] } {
         partition.draining = true
-        this.notifyPartitionStateChanged(partition)
+        this.notifyWaiters()
         this.partitions.delete(partition.key)
         if (partition.retryTimer) clearTimeout(partition.retryTimer)
         let closedCount = 0
@@ -609,92 +703,72 @@ export class VscodeTerminalPool {
         return ready.find((candidate) => arePathsEqual(candidate.currentCwd, cwd)) ?? ready[0]
     }
 
-    private async waitForReadyTerminal(
-        partition: TerminalPartition,
-        cwd: string,
-        reusePolicy: VscodeTerminalReusePolicy,
-        deadlineAt: number,
-    ): Promise<PooledTerminal> {
-        while (true) {
-            if (this.disposed) throw new WarmAcquireFailure("pool_disposed", "Terminal pool is disposed")
-            if (partition.draining) {
-                throw new WarmAcquireFailure("partition_draining", `Terminal partition is draining: ${partition.key}`)
-            }
-            if (this.countLeased(partition) >= this.maxConcurrentLeases) {
-                throw new WarmAcquireFailure("capacity_reached", `Terminal partition lease capacity reached: ${partition.key}`)
-            }
-
-            const ready = this.selectReadyTerminal(partition, cwd, reusePolicy)
-            if (ready) {
-                // Claim it before returning across an await: another waiter woken by the
-                // same state change would otherwise select the same terminal.
-                ready.state = "leased"
-                return ready
-            }
-
-            const snapshot = this.snapshot(partition)
-            if (partition.retryTimer && !partition.ensurePromise && snapshot.warming === 0) {
-                throw new WarmAcquireFailure("retry_pending", `Terminal warming retry pending: ${partition.key}`)
-            }
-            if (!partition.ensurePromise && snapshot.warming === 0) {
-                throw new WarmAcquireFailure("none_ready", `No ready terminal available for partition ${partition.key}`)
-            }
-
-            const remainingMs = deadlineAt - Date.now()
-            if (remainingMs <= 0) {
-                throw new WarmAcquireFailure(
-                    "warm_timeout",
-                    `Terminal warm wait timed out after ${this.acquireWaitTimeoutMs}ms: ${partition.key}`,
-                )
-            }
-            await this.waitForPartitionStateChange(partition, remainingMs)
-        }
+    private checkRequest(request: TerminalAcquisition): void {
+        request.signal.throwIfAborted()
+        if (this.disposed) throw new WarmAcquireFailure("pool_disposed", "Terminal pool is disposed")
     }
 
-    private waitForPartitionStateChange(partition: TerminalPartition, timeoutMs: number): Promise<void> {
+    private hasTaskSlot(request: PendingLease): boolean {
+        let occupied = 0
+        for (const lease of this.leases.values()) {
+            if (lease.taskId === request.taskId) occupied++
+        }
+        for (const earlier of this.pending) {
+            if (earlier === request) break
+            if (earlier.taskId === request.taskId) occupied++
+        }
+        return occupied < this.maxTaskLeases
+    }
+
+    /** Real work may displace an idle spare, never another request's shell. */
+    private makeRoom(target?: TerminalPartition): boolean {
+        if (this.countGlobalTerminals() < this.maxGlobalTerminals) return true
+        let oldest: PooledTerminal | undefined
+        for (const partition of this.partitions.values()) {
+            if (partition === target || partition.pendingAcquires) continue
+            for (const entry of partition.entries.values()) {
+                if (entry.state !== "ready" || entry.terminalInfo.busy) continue
+                if (!oldest || entry.terminalInfo.lastActive < oldest.terminalInfo.lastActive) oldest = entry
+            }
+        }
+        if (!oldest) return false
+        this.disposeEntry(oldest)
+        return true
+    }
+
+    private waitForChange(request: PendingLease, reason: "capacity_reached" | "warm_timeout"): Promise<void> {
+        const remaining = request.deadline - Date.now()
+        const expired = () => new WarmAcquireFailure(reason, `Terminal acquisition timed out: ${reason}`)
+        if (remaining <= 0) return Promise.reject(expired())
         return new Promise((resolve, reject) => {
-            let timeout: NodeJS.Timeout | undefined
-            let settled = false
-            const finish = (error?: Error) => {
-                if (settled) return
-                settled = true
-                partition.stateWaiters.delete(onStateChanged)
-                if (timeout) clearTimeout(timeout)
-                if (error) reject(error)
+            const finish = (error?: unknown) => {
+                if (!this.waiters.delete(wake)) return
+                clearTimeout(timer)
+                request.signal.removeEventListener("abort", abort)
+                if (error !== undefined) reject(error)
                 else resolve()
             }
-            const onStateChanged = () => finish()
-            partition.stateWaiters.add(onStateChanged)
-            // This timer, not the deadline check in the acquire loop, is what
-            // expires when nothing changes while waiting. Rejecting with a plain
-            // Error here would leave the caller unable to name the reason, and
-            // the resulting diagnostic would report `unknown` for the most
-            // common warm miss there is.
-            timeout = setTimeout(
-                () =>
-                    finish(
-                        new WarmAcquireFailure(
-                            "warm_timeout",
-                            `Terminal warm wait timed out after ${this.acquireWaitTimeoutMs}ms: ${partition.key}`,
-                        ),
-                    ),
-                timeoutMs,
-            )
-            timeout.unref?.()
+            const abort = () => finish(request.signal.reason)
+            const wake = () => finish()
+            const timer = setTimeout(() => finish(expired()), remaining)
+            timer.unref?.()
+            this.waiters.add(wake)
+            request.signal.addEventListener("abort", abort, { once: true })
         })
     }
 
-    private notifyPartitionStateChanged(partition: TerminalPartition): void {
-        for (const waiter of [...partition.stateWaiters]) waiter()
+    private notifyWaiters(): void {
+        for (const wake of this.waiters) wake()
     }
 
     private countGlobalTerminals(): number {
-        const entries = new Set<PooledTerminal>()
+        // Leases include cold starts and shells still running in a draining partition.
+        const terminals = new Set<TerminalInfo>()
         for (const partition of this.partitions.values()) {
-            for (const entry of partition.entries.values()) entries.add(entry)
+            for (const entry of partition.entries.values()) terminals.add(entry.terminalInfo)
         }
-        for (const entry of this.leases.values()) entries.add(entry)
-        return entries.size
+        for (const lease of this.leases.values()) terminals.add(lease.terminalInfo)
+        return terminals.size
     }
 
     private countLeased(partition: TerminalPartition): number {

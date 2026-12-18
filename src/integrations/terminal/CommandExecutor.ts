@@ -86,6 +86,7 @@ export class CommandExecutor {
 
     // Track the currently executing foreground process for cancellation
     private currentProcess: TerminalProcessResultPromise | null = null
+    private pendingTerminals = new AbortController()
     private readonly processes = new Map<string, TerminalProcessResultPromise>()
     private readonly activityIdsByFunctionId = new Map<string, string>()
     private readonly functionIdsByActivityId = new Map<string, string>()
@@ -192,6 +193,7 @@ export class CommandExecutor {
         timeoutSeconds: number | undefined,
         options?: CommandExecutionOptions,
     ): Promise<CommandExecutionOutcome> {
+        const { signal } = this.pendingTerminals
         const workdirectory = options?.workdirectory ?? this.cwd
         const activityId = `command_${options?.commandTs ?? Date.now()}_${this.nextActivityNumber++}`
         const executeStartedAt = performance.now()
@@ -216,7 +218,7 @@ export class CommandExecutor {
                   : useStandalone
                     ? "background"
                     : "foreground"
-        const manager = useStandalone ? this.standaloneManager : this.terminalManager
+        const manager: ITerminalManager = useStandalone ? this.standaloneManager : this.terminalManager
         const terminalMode = useStandalone ? "standalone" : "vscode"
         markPerfPhase(PerfDomain.Terminal, "execute_start", { activityId, terminalMode }, { taskId: this.taskId })
         if (Logger.isDebugEnabled()) {
@@ -285,7 +287,11 @@ export class CommandExecutor {
         // histogram is for.
         const acquirePhase = startPerfPhase(PerfDomain.Terminal, "terminal_acquired", { terminalMode }, { taskId: this.taskId })
         const terminalAcquireStartedAt = performance.now()
-        const terminalInfo = await manager.getOrCreateTerminal(workdirectory, launchConfiguration)
+        signal.throwIfAborted()
+        const terminalInfo = await manager.getOrCreateTerminal(workdirectory, launchConfiguration, {
+            taskId: this.taskId,
+            signal,
+        })
         // A warm hit and a cold start differ by seconds. Without this dimension
         // the two collapse into one distribution, and a pool that stopped
         // serving hits would be indistinguishable from one that still does.
@@ -296,17 +302,21 @@ export class CommandExecutor {
                 `[TerminalPerf] phase=terminal_acquired taskId=${this.taskId} activityId=${activityId} terminalId=${terminalInfo.id} source=${acquisitionSource} durationMs=${Math.round(performance.now() - terminalAcquireStartedAt)} elapsedMs=${Math.round(performance.now() - executeStartedAt)}`,
             )
         }
-        if (options?.startInBackground) {
-            terminalInfo.terminal.hide()
-        } else {
+        let process: TerminalProcessResultPromise
+        try {
+            signal.throwIfAborted()
             // Revealing an automated command must not route an in-progress chat draft into the shell.
-            terminalInfo.terminal.show(true)
+            if (options?.startInBackground) terminalInfo.terminal.hide()
+            else terminalInfo.terminal.show(true)
+            process = manager.runCommand(
+                terminalInfo,
+                executionCommand,
+                completionMarkerToken ? { completionMarkerToken } : undefined,
+            )
+        } catch (error) {
+            await manager.releaseUnused?.(terminalInfo)
+            throw error
         }
-        const process = manager.runCommand(
-            terminalInfo,
-            executionCommand,
-            completionMarkerToken ? { completionMarkerToken } : undefined,
-        )
         if (diagnosticsPath) {
             let diagnosticsLogged = false
             const logDiagnostics = () => {
@@ -862,6 +872,9 @@ export class CommandExecutor {
 
     /** Cancel commands matching one lifecycle owner, or all commands for explicit user cancellation. */
     private async cancelCommands(cancellationOwner?: CommandCancellationOwner): Promise<boolean> {
+        // Waiting acquisitions have no process or activity to cancel yet.
+        this.pendingTerminals.abort()
+        this.pendingTerminals = new AbortController()
         let cancelled = false
 
         // 1. Cancel detached background commands owned by this lifecycle.
@@ -934,6 +947,7 @@ export class CommandExecutor {
      * unreachable but alive for the remaining lifetime of the extension host.
      */
     async dispose(): Promise<void> {
+        this.pendingTerminals.abort()
         this.releaseBackgroundCommandSettlement?.()
         this.releaseBackgroundCommandSettlement = undefined
         this.processes.clear()
