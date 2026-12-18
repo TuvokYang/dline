@@ -129,6 +129,57 @@ const summary = [
     "</task_progress>",
 ].join("\n")
 
+function longWebRequests() {
+    const topics = ["timeout", "backoff", "retry limits", "cancellation", "reconnect", "session expiry", "jitter", "recovery"]
+    const queries = topics.map(
+        (topic) =>
+            `session retry policy: ${topic} – how does a client recover from a dropped connection without replaying a request?`,
+    )
+    const items = Array.from({ length: 18 }, (_, index) => ({
+        url: `${url}/reference/${index + 1}`,
+        title: `Session reference ${index + 1}`,
+        snippet: `Example ${index + 1}: ${queries[index % queries.length]}`,
+    }))
+    const target = `${url}?topics=${"retry,timeout,backoff,reconnect,".repeat(22)}cancellation`
+    return [
+        tool({
+            tool: "webSearch",
+            webSearch: {
+                schemaVersion: 1,
+                status: "completed",
+                source: { id: "hosted-search", label: "OpenAI Web Search", execution: "hosted" },
+                operation: { type: "search", queries },
+                items,
+            },
+        }),
+        tool({
+            tool: "webFetch",
+            path: target,
+            webFetch: {
+                schemaVersion: 1,
+                status: "completed",
+                source: { id: "browser", label: "Browser Web Fetch", execution: "dline" },
+                url: target,
+                prompt: queries.join("\n"),
+                statusCode: 200,
+                content: items.map((item) => `${item.title}\n${item.snippet}`).join("\n\n"),
+            },
+        }),
+        tool({
+            tool: "webSearch",
+            webSearch: {
+                schemaVersion: 1,
+                status: "completed",
+                operation: {
+                    type: "find_in_page",
+                    url,
+                    pattern: "Retry a session only after checking for a cancellation signal",
+                },
+            },
+        }),
+    ]
+}
+
 const rounds = new Map<string, FoldRoundUsage>()
 function measuredRequest(roundId: string, providerDurationMs: number, inputTokens: number, outputTokens: number) {
     const text = JSON.stringify({ request: roundId, cost: 0.01 })
@@ -344,6 +395,7 @@ export const samples: Record<string, UiMessage[]> = {
             },
         }),
         tool({ tool: "webFetch", path: url, webFetch: { schemaVersion: 1, status: "failed", url, error: "Timeout" } }),
+        ...(new URLSearchParams(window.location.search).get("web") === "long" ? longWebRequests() : []),
         tool({
             tool: "codeExecution",
             codeExecution: {

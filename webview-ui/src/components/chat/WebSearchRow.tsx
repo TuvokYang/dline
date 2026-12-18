@@ -5,6 +5,7 @@ import { useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import HostedCallDeferredNotice from "./HostedCallDeferredNotice"
 import ToolCardHeader from "./ToolCardHeader"
+import WebRequest from "./WebRequest"
 
 interface WebSearchRowProps {
     pendingApproval: boolean
@@ -66,13 +67,14 @@ const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) 
             status={webSearch?.status}
             target={operationDetails.join(" · ")}
             title={operationTitle}>
-            <div className="space-y-2">
-                {sourceLabel && <div className="text-xs font-semibold text-description">{sourceLabel}</div>}
-                {operationDetails.map((detail, index) => (
-                    <div className="ph-no-capture break-words" key={`${index}:${detail}`}>
-                        {detail}
-                    </div>
-                ))}
+            <div className="flex min-h-0 flex-col gap-[inherit]">
+                <WebRequest kind="web-search" pendingApproval={pendingApproval} source={sourceLabel}>
+                    {operationDetails.map((detail, index) => (
+                        <div className="whitespace-pre-wrap" key={`${index}:${detail}`}>
+                            {detail}
+                        </div>
+                    ))}
+                </WebRequest>
                 {webSearch?.status === "deferred" && <HostedCallDeferredNotice action="search" testId="web-search-deferred" />}
                 {webSearch?.notice && (
                     <div
@@ -89,7 +91,7 @@ const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) 
                             aria-label={
                                 detailsExpanded ? t("chatRows.webSearch.collapseResults") : t("chatRows.webSearch.expandResults")
                             }
-                            className="flex w-full cursor-pointer items-center gap-1 border-0 border-t border-editor-widget-border/50 bg-transparent pt-2 text-left text-xs text-description"
+                            className="flex w-full shrink-0 cursor-pointer items-center gap-1 border-0 border-t border-editor-widget-border/50 bg-transparent pt-2 text-left text-xs text-description"
                             data-testid="web-search-details-toggle"
                             onClick={toggleDetails}
                             type="button">
@@ -100,13 +102,13 @@ const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) 
                             )}
                             <span>
                                 {detailsExpanded
-                                    ? t("chatRows.webSearch.hideResults")
+                                    ? t("chatRows.webSearch.hideResults", { count: items.length })
                                     : t("chatRows.webSearch.showResults", { count: items.length })}
                             </span>
                         </button>
                         {detailsExpanded && (
                             <div
-                                className="space-y-2 border-t border-editor-widget-border/50 pt-2"
+                                className="min-h-7 space-y-2 overflow-y-auto overscroll-contain border-t border-editor-widget-border/50 pt-1.5"
                                 data-testid="web-search-results">
                                 {items.map((item) => (
                                     <div className="space-y-0.5" key={item.url}>

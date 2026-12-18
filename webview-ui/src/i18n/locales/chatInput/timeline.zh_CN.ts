@@ -32,7 +32,8 @@ export const timelineZhCN = {
         const outcomes = [failed && `${failed} 个失败`, cancelled && `${cancelled} 个取消`].filter(Boolean)
         return `${work.join("，")}${outcomes.length ? `（${outcomes.join("，")}）` : ""}`
     },
-    "chatInput.fold.mcp": ({ servers, tools, failed }) => `${servers} 个 MCP（${tools} 次工具调用，${failed} 次失败）`,
+    "chatInput.fold.mcp": ({ servers, tools, failed }) =>
+        `${servers} 个 MCP（${tools} 次工具调用${failed > 0 ? `，${failed} 次失败` : ""}）`,
     "chatInput.fold.skills": ({ count, calls, failed }) =>
         `${count} 个技能（${calls} 次调用${failed ? `，${failed} 次失败` : ""}）`,
     "chatInput.fold.workflows": ({ count }) => `${count} 个工作流`,

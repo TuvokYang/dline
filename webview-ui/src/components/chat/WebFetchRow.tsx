@@ -6,6 +6,7 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { UiServiceClient } from "@/services/grpc-client"
 import HostedCallDeferredNotice from "./HostedCallDeferredNotice"
 import ToolCardHeader from "./ToolCardHeader"
+import WebRequest from "./WebRequest"
 
 interface WebFetchRowProps {
     pendingApproval: boolean
@@ -25,7 +26,7 @@ interface FetchedContentProps {
 const FetchedContent = ({ content, expanded, onToggle }: FetchedContentProps) => {
     const { t } = useUiTranslation()
     return (
-        <div className="border-t border-editor-widget-border/50 pt-1.5">
+        <div className="flex min-h-0 flex-col border-t border-editor-widget-border/50 pt-1.5">
             <button
                 aria-expanded={expanded}
                 aria-label={expanded ? t("chatRows.webFetch.collapseContent") : t("chatRows.webFetch.expandContent")}
@@ -42,7 +43,7 @@ const FetchedContent = ({ content, expanded, onToggle }: FetchedContentProps) =>
             </button>
             {expanded && (
                 <div
-                    className="mt-1 max-h-[40vh] overflow-y-auto overscroll-contain border-t border-editor-widget-border/50 pt-1.5 pr-1"
+                    className="mt-1 min-h-7 max-h-[40vh] overflow-y-auto overscroll-contain border-t border-editor-widget-border/50 pt-1.5 pr-1"
                     data-testid="web-fetch-results">
                     <div className="ph-no-capture break-words whitespace-pre-wrap text-xs">{content}</div>
                 </div>
@@ -75,24 +76,27 @@ const WebFetchRow = ({ pendingApproval, url, webFetch }: WebFetchRowProps) => {
             status={webFetch?.status}
             target={resolvedUrl}
             title={t("chatRows.webFetch.title", { ask: pendingApproval })}>
-            <div className="space-y-2">
-                {(label || httpStatus) && (
-                    <div className="text-xs font-semibold text-description">
-                        {[label, httpStatus].filter(Boolean).join(" · ")}
-                    </div>
-                )}
-                <button
-                    className="w-full cursor-pointer text-left text-link underline"
-                    onClick={() => {
-                        if (!resolvedUrl) return
-                        UiServiceClient.openUrl(StringRequest.create({ value: resolvedUrl })).catch((error) => {
-                            console.error("Failed to open URL:", error)
-                        })
-                    }}
-                    type="button">
-                    <span className="ph-no-capture block break-all text-left [direction:ltr]">{resolvedUrl}</span>
-                </button>
-                {webFetch?.prompt && <div className="ph-no-capture break-words text-xs text-description">{webFetch.prompt}</div>}
+            <div className="flex min-h-0 flex-col gap-[inherit]">
+                <WebRequest
+                    kind="web-fetch"
+                    pendingApproval={pendingApproval}
+                    source={[label, httpStatus].filter(Boolean).join(" · ")}>
+                    {resolvedUrl && (
+                        <button
+                            className="block w-full cursor-pointer text-left leading-5 text-link underline focus-visible:-outline-offset-1"
+                            onClick={() => {
+                                UiServiceClient.openUrl(StringRequest.create({ value: resolvedUrl })).catch((error) => {
+                                    console.error("Failed to open URL:", error)
+                                })
+                            }}
+                            type="button">
+                            <span className="block break-all text-left [direction:ltr]">{resolvedUrl}</span>
+                        </button>
+                    )}
+                    {webFetch?.prompt && (
+                        <div className="text-xs leading-5 whitespace-pre-wrap text-description">{webFetch.prompt}</div>
+                    )}
+                </WebRequest>
                 {webFetch?.status === "deferred" && <HostedCallDeferredNotice action="fetch" testId="web-fetch-deferred" />}
                 {content && <FetchedContent content={content} expanded={contentExpanded} onToggle={toggleContent} />}
             </div>

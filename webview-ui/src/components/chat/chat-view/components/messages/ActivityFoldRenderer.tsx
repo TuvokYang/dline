@@ -69,12 +69,10 @@ export const ActivityFoldRenderer: React.FC<ActivityFoldRendererProps> = ({ fold
                                 </span>
                             ))}
                         </span>
-                        {/* The cost capsule is one unbroken unit: it states what the block
-                            spent, and a header too narrow for it wraps the capsule to its own
-                            line instead of truncating the figures. */}
+                        {/* Keep the usage figures together when they wrap below the summary. */}
                         {usage !== "" && (
                             <span
-                                className="shrink-0 whitespace-nowrap rounded-xs bg-toolbar-hover/40 px-1.5 py-0.5 text-[11px] leading-none tabular-nums text-description"
+                                className="shrink-0 whitespace-nowrap px-1.5 py-0.5 text-[11px] leading-none tabular-nums text-description"
                                 data-testid="activity-fold-usage">
                                 {usage}
                             </span>

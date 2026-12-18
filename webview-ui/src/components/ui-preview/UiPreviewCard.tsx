@@ -112,6 +112,9 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
     const notice = message && <VideoNotice message={message} />
     const format = published ? (published.mediaFormat ?? published.framework) : path?.split(".").at(-1)
     const title = published?.title
+    const missing = issue === "path_missing"
+    const showTitle = title && title !== path && !(missing && title === path?.split(/[\\/]/).at(-1))
+    const showPath = path && !missing && (disclosure.expanded || !pathIssue)
     const html = useMemo(() => (inline?.kind === "html" ? staticDocument(inline) : undefined), [inline])
     const playable = inline?.kind === "media" || inline?.kind === "linked_video"
     useLayoutEffect(() => {
@@ -126,10 +129,13 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
         <section className="group/preview min-w-0" data-testid="ui-preview-card" ref={card}>
             <PreviewDisclosure
                 actions={
-                    <>
-                        <span className="shrink-0 empty:hidden" hidden={!disclosure.expanded} ref={setToolbar} />
-                        {published && inline?.kind !== "linked_video" && <EditorAction preview={published} />}
-                    </>
+                    published &&
+                    (!inline || disclosure.expanded) && (
+                        <>
+                            {playable && <span className="shrink-0 empty:hidden" ref={setToolbar} />}
+                            {inline?.kind !== "linked_video" && <EditorAction preview={published} />}
+                        </>
+                    )
                 }
                 expansion={inline || !published ? disclosure : undefined}
                 headerTestId="preview-header"
@@ -138,10 +144,8 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
                     <span className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 py-1">
                         <span>{t("chatRows.uiPreview.open")}</span>
                         <span className="text-xs text-description">{format?.toUpperCase()}</span>
-                        {title && title !== path && <span className="ph-no-capture min-w-0 wrap-anywhere">{title}</span>}
-                        {path && (disclosure.expanded || !pathIssue) && (
-                            <bdi className="ph-no-capture min-w-0 text-xs text-description wrap-anywhere">{path}</bdi>
-                        )}
+                        {showTitle && <span className="ph-no-capture min-w-0 wrap-anywhere">{title}</span>}
+                        {showPath && <bdi className="ph-no-capture min-w-0 text-xs text-description wrap-anywhere">{path}</bdi>}
                         {!disclosure.expanded && notice}
                     </span>
                 }>

@@ -1,7 +1,9 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
 import { describe, expect, it } from "vitest"
+import { translateUi, type UiTranslator } from "@/i18n/messages"
 import { headCheckpoint, projectBrowserSession } from "../browser-session/browser-session-model"
-import { summarizeActivityFold } from "./utils/activityFoldSummary"
+import { completion, finishedRequest } from "./components/messages/activityFoldStoryFixtures"
+import { describeActivityFoldParts, summarizeActivityFold } from "./utils/activityFoldSummary"
 import { isActivityFold, isBrowserSession } from "./utils/chatRowKinds"
 import { groupChatRows } from "./utils/messageUtils"
 
@@ -27,6 +29,27 @@ function turnRows(messages: UiMessage[]) {
 }
 
 describe("turn checkpoint grouping", () => {
+    it.each([false, true])("reports only actual MCP failures in folded turns (failed: %s)", (failed) => {
+        const messages = [user, checkpoint(2), finishedRequest(3)]
+        for (const requestTs of [4, 6, 8, 10]) {
+            const call = { type: "use_mcp_tool", serverName: "workspace", toolName: "inspect", arguments: "{}" }
+            const result = { type: "mcp_server_response", requestTs, responses: ["response"], isError: failed && requestTs === 8 }
+            messages.push(
+                { ts: requestTs, type: "say", say: "use_mcp_server", text: JSON.stringify(call) },
+                { ts: requestTs + 1, type: "say", say: "mcp_server_response", text: JSON.stringify(result) },
+            )
+        }
+        const [fold] = turnRows([...messages, completion(12, "Done")]).filter(isActivityFold)
+        const summary = summarizeActivityFold(fold, new Map())
+        for (const language of ["en", "zh-CN"] as const) {
+            const t: UiTranslator = (key, ...args) => translateUi(language, key, ...args)
+            const mcp = describeActivityFoldParts(summary, t).find((part) => part.kind === "mcp")
+            expect(mcp?.isFailure).toBe(failed)
+            expect(mcp?.text.match(/\d+/g)).toEqual(failed ? ["1", "4", "1"] : ["1", "4"])
+            expect(mcp?.text).not.toMatch(/[,，]\s*[)）]/)
+        }
+    })
+
     it("keeps only each retained browser action's own capture across a rewind and a new branch", () => {
         const launch: UiMessage = { ts: 81, type: "say", say: "browser_action_launch", text: "https://example.invalid/" }
         const capture = (ts: number, screenshot: string): UiMessage => ({

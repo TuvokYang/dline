@@ -14,7 +14,8 @@ vi.mock("@/config/platform.config", () => ({
     PlatformType: { VSCODE: 0 },
 }))
 vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => ({ taskViewState: videoBridge.opening }) }))
-vi.mock("@/services/grpc-client", () => ({ FileServiceClient: {}, TaskServiceClient: {}, UiServiceClient: {} }))
+const openUrl = vi.hoisted(() => vi.fn().mockResolvedValue({}))
+vi.mock("@/services/grpc-client", () => ({ FileServiceClient: {}, TaskServiceClient: {}, UiServiceClient: { openUrl } }))
 
 describe("tool card content across disclosure and history", () => {
     it("shows only a reported HTTP status and retains the page when reopened", () => {
@@ -22,6 +23,7 @@ describe("tool card content across disclosure and history", () => {
         const { rerender } = render(<WebFetchRow pendingApproval={false} webFetch={{ ...page, statusCode: 206 }} />)
         const header = screen.getByTestId("web-fetch-header")
         const results = screen.getByTestId("web-fetch-details-toggle")
+        expect(screen.queryByTestId("web-fetch-request-toggle")).toBeNull()
         expect(results).toBeVisible()
         expect(results).toHaveAttribute("aria-expanded", "false")
         expect(screen.queryByTestId("web-fetch-results")).toBeNull()
@@ -49,6 +51,7 @@ describe("tool card content across disclosure and history", () => {
             <WebSearchRow pendingApproval={false} webSearch={{ schemaVersion: 1, status: "completed", source, query, items }} />,
         )
         const details = screen.getByTestId("web-search-details-toggle")
+        expect(screen.queryByTestId("web-search-request-toggle")).toBeNull()
         expect(details).toBeVisible()
         expect(details).toHaveTextContent(String(items.length))
         expect(screen.getByText(query)).toBeVisible()
@@ -63,6 +66,59 @@ describe("tool card content across disclosure and history", () => {
         fireEvent.click(details)
         expect(screen.queryByTestId("web-search-results")).toBeNull()
         expect(screen.getByText(query)).toBeVisible()
+    })
+
+    it.each(["web-search", "web-fetch"])("keeps %s request, results and URL actions independent", (kind) => {
+        // jsdom has no layout. Give each request entry three wrapped lines.
+        const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(240)
+        const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(60)
+        const queries = ["timeout policy", "retry intervals", "cancel a retry"]
+        const url = `https://example.invalid/?q=${"retry".repeat(40)}`
+        const page = { schemaVersion: 1, status: "completed", url, prompt: queries.join("\n"), content: "Page" } as const
+        const operation = { type: "search" as const, queries }
+        const items = [{ url, title: "Guide" }]
+        openUrl.mockClear()
+        try {
+            render(
+                <>
+                    <style>{`[data-testid="${kind}-request"] * { line-height: 20px; }`}</style>
+                    {kind === "web-fetch" ? (
+                        <WebFetchRow pendingApproval={false} webFetch={page} />
+                    ) : (
+                        <WebSearchRow
+                            pendingApproval={false}
+                            webSearch={{ schemaVersion: 1, status: "completed", operation, items }}
+                        />
+                    )}
+                </>,
+            )
+            const header = screen.getByTestId(`${kind}-header`)
+            const request = screen.getByTestId(`${kind}-request`)
+            const toggle = screen.getByTestId(`${kind}-request-toggle`)
+            const details = screen.getByTestId(`${kind}-details-toggle`)
+            expect(toggle).toHaveAttribute("aria-controls", request.id)
+            expect(toggle).toHaveAttribute("aria-expanded", "false")
+            fireEvent.click(toggle)
+            expect(details).toHaveAttribute("aria-expanded", "false")
+            for (const query of queries) expect(request).toHaveTextContent(query)
+            fireEvent.click(details)
+            fireEvent.click(header)
+            expect(request).not.toBeVisible()
+            fireEvent.click(header)
+            expect(screen.getByTestId(`${kind}-request-toggle`)).toHaveAttribute("aria-expanded", "true")
+            expect(screen.getByTestId(`${kind}-results`)).toHaveTextContent(kind === "web-fetch" ? page.content : items[0].title)
+            fireEvent.click(toggle)
+            expect(details).toHaveAttribute("aria-expanded", "true")
+            expect(openUrl).not.toHaveBeenCalled()
+            if (kind === "web-fetch") {
+                fireEvent.click(screen.getByRole("button", { name: url }))
+                expect(openUrl).toHaveBeenCalledWith(expect.objectContaining({ value: url }))
+                expect(toggle).toHaveAttribute("aria-expanded", "false")
+            }
+        } finally {
+            width.mockRestore()
+            height.mockRestore()
+        }
     })
 
     it("preserves stream order and falls back to legacy output without visible stream labels", () => {
@@ -141,10 +197,15 @@ describe("tool card content across disclosure and history", () => {
             expect(notice).toHaveTextContent(path)
             const message = notice.textContent
             expect(header).not.toContainElement(notice)
+            expect(header).not.toHaveTextContent(path)
+            expect(header).toHaveTextContent(preview.title)
             fireEvent.click(header)
             expect(header).toHaveTextContent(message!)
             expect(header.textContent?.split(path)).toHaveLength(2)
             expect(screen.getByTestId("preview-video-notice")).toBeVisible()
+            fireEvent.click(header)
+            expect(header).not.toHaveTextContent(path)
+            expect(screen.getByTestId("preview-video-notice")).toHaveTextContent(path)
             unmount()
             expect(videoBridge.postMessage.mock.calls.slice(1)).toEqual([
                 [{ type: "dlineReleaseVideo", requestId: request.requestId }],
@@ -176,6 +237,14 @@ describe("tool card content across disclosure and history", () => {
         const policy = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content")
         expect(policy).toContain("default-src 'none'")
         expect(policy).not.toMatch(/https?:|script-src/)
+        const header = screen.getByTestId("preview-header")
+        expect(screen.getAllByRole("button")).toHaveLength(2)
+        fireEvent.click(header)
+        expect(screen.getByRole("button")).toBe(header)
+        expect(frame).not.toBeVisible()
+        fireEvent.click(header)
+        expect(screen.getAllByRole("button")).toHaveLength(2)
+        expect(frame).toBeVisible()
     })
 
     it("never counts an unfinished separator as an edit while streaming a replacement", () => {

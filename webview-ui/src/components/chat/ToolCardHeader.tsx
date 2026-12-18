@@ -34,7 +34,7 @@ export default function ToolCardHeader({
 }: ToolCardHeaderProps) {
     const { t } = useUiTranslation()
     const state = pendingApproval ? "awaiting_approval" : (status ?? "unknown")
-    // Keep the result count and content control in view. Long results have their own disclosure.
+    const web = kind !== "code-execution"
     const [expanded, setExpanded] = useState(true)
     const timeout = error?.trim().match(/^(?:web fetch |request )?(?:timeout|timed out)(?: after (\d+) seconds)?[.!]?$/i)
     const reason = timeout ? `${t("chatRows.tool.timeout")}${timeout[1] ? ` (${timeout[1]} s)` : ""}` : error
@@ -53,8 +53,9 @@ export default function ToolCardHeader({
         <div
             className={cn(
                 toolRow,
-                kind === "web-search" &&
-                    "flex max-h-[40vh] flex-col [&>.preview-disclosure]:flex [&>.preview-disclosure]:flex-col",
+                web && "flex flex-col [&>.preview-disclosure]:flex [&>.preview-disclosure]:flex-col",
+                web && "[&>.preview-disclosure]:max-h-[calc(80cqh-var(--spacing)*2.5)]",
+                kind === "web-search" && "max-h-[40vh]",
             )}
             data-status={state}
             data-testid={`${kind}-card`}>
@@ -67,21 +68,31 @@ export default function ToolCardHeader({
                     </span>
                 }
                 bodyClassName={cn(
-                    "min-h-0 space-y-2 p-2 select-text",
-                    kind !== "web-fetch" && "max-h-[40vh] overflow-y-auto overscroll-contain",
+                    "min-h-0 overflow-y-auto overscroll-contain p-2 select-text",
+                    web
+                        ? "flex flex-col gap-2 [@container(height<20rem)]:gap-1 [@container(height<20rem)]:py-1"
+                        : "max-h-[40vh] space-y-2",
                 )}
                 expansion={{ expanded, onToggle: () => setExpanded((current) => !current) }}
                 headerTestId={`${kind}-header`}
                 icon={icon}
                 title={
-                    <>
-                        {title}
-                        {!expanded && target && <bdi className="ph-no-capture ml-1.5 text-description">{target}</bdi>}
-                        {!expanded && result && <span className="ml-1.5 text-description">{result}</span>}
-                    </>
+                    !expanded && target ? (
+                        <span className="flex items-baseline gap-1.5">
+                            <span className="shrink-0">{title}</span>
+                            <bdi className="ph-no-capture truncate text-description">{target}</bdi>
+                            {result && <span className="shrink-0 text-description">{result}</span>}
+                        </span>
+                    ) : (
+                        <>
+                            {title}
+                            {!expanded && result && <span className="ml-1.5 text-description">{result}</span>}
+                        </>
+                    )
                 }>
                 {expanded && failure}
-                {expanded && children}
+                {/* PreviewDisclosure hides the body without resetting the two web disclosures. */}
+                {(web || expanded) && children}
             </PreviewDisclosure>
         </div>
     )

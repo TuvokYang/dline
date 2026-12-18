@@ -50,7 +50,7 @@ export const timelineEn = {
         return `${work.join(", ")}${outcomes.length ? ` (${outcomes.join(", ")})` : ""}`
     },
     "chatInput.fold.mcp": ({ servers, tools, failed }: { servers: number; tools: number; failed: number }) =>
-        `${servers} MCP (${plural(tools, "tool")}, ${failed} failed)`,
+        `${servers} MCP (${plural(tools, "tool")}${failed > 0 ? `, ${failed} failed` : ""})`,
     "chatInput.fold.skills": ({ count, calls, failed }: { count: number; calls: number; failed: number }) =>
         `${plural(count, "skill")} (${plural(calls, "call")}${failed ? `, ${failed} failed` : ""})`,
     "chatInput.fold.workflows": ({ count }: { count: number }) => plural(count, "workflow"),
