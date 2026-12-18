@@ -246,18 +246,18 @@ export function classifyFoldRow(row: ChatRow, isLastRow: boolean, options: FoldO
     if (isUserRow(row)) return "user"
     if (isTurnEndRow(row)) return "turn_end"
     if (isSplitterMessage(row, options, context) || (isLastRow && row.type === "ask")) return "splitter"
-    if (isAssistantMessage(row)) return "assistant"
+    if (row.say === "tool" || row.ask === "tool") {
+        const name = toolName(row)
+        // A preview is a user-facing result with its own manual disclosure.
+        if (name === "uiPreview") return "splitter"
+        if (row.type === "say" && name && ASSISTANT_TOOLS.has(name)) return "assistant"
+    }
+    if (row.type === "say" && row.say === "text") return "assistant"
     return "activity"
 }
 
 function isUserRow(message: UiMessage): boolean {
     return message.type === "say" && (message.say === "task" || message.say === "user_feedback")
-}
-
-function isAssistantMessage(message: UiMessage): boolean {
-    if (message.type !== "say") return false
-    if (message.say === "text") return true
-    return message.say === "tool" && ASSISTANT_TOOLS.has(toolName(message) ?? "")
 }
 
 function toolName(message: UiMessage): string | undefined {

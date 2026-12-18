@@ -4,6 +4,9 @@ import { act, fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { UiPreviewCard } from "@/components/ui-preview/UiPreviewCard"
 import CodeExecutionRow from "../CodeExecutionRow"
+import { completion, finishedRequest, readFile, userFeedback } from "../chat-view/components/messages/activityFoldStoryFixtures"
+import { isActivityFold } from "../chat-view/utils/chatRowKinds"
+import { groupChatRows, resolveMessageRowExpanded, toggleMessageRowExpansion } from "../chat-view/utils/messageUtils"
 import { DiffEditRow } from "../DiffEditRow"
 import LoadCapabilityRow from "../LoadCapabilityRow"
 import WebFetchRow from "../WebFetchRow"
@@ -262,6 +265,24 @@ describe("tool card content across disclosure and history", () => {
         } finally {
             load.mockRestore()
         }
+    })
+
+    it.each(["none", "round", "message_segment", "user_turn"] as const)("keeps previews manual at %s level", (level) => {
+        const uiPreview = { previewId: "chart", versionId: "v1", title: "Chart", framework: "html" }
+        const text = JSON.stringify({ tool: "uiPreview", uiPreview })
+        const preview = { ts: 4, type: "say", say: "tool", text } as const
+        const before = [userFeedback(1, "Show chart"), finishedRequest(2), readFile(3, "a.ts"), preview]
+        const after = [...before, finishedRequest(5), readFile(6, "b.ts"), completion(7, "Done")]
+        expect(resolveMessageRowExpanded(preview, {}, before)).toBe(true)
+        const closed = toggleMessageRowExpansion(preview, {}, before)
+        const rows = groupChatRows(after, undefined, { level })
+        expect(rows).toContain(preview)
+        const folded = rows.filter(isActivityFold).flat()
+        expect(folded.some((item) => item.ts === preview.ts)).toBe(false)
+        expect(rows.some(isActivityFold)).toBe(level !== "none")
+        expect(resolveMessageRowExpanded(preview, {}, after)).toBe(true)
+        expect(resolveMessageRowExpanded(preview, closed, after)).toBe(false)
+        expect(resolveMessageRowExpanded(preview, toggleMessageRowExpansion(preview, closed, after), after)).toBe(true)
     })
 
     it("isolates a passive HTML card from scripts, navigation and external resources", () => {
