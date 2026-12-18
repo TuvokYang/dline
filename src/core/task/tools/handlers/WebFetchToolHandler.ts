@@ -1,12 +1,16 @@
 import { getPrompt } from "@core/prompts/i18n"
+import { saveTaskPdf } from "@core/storage/task-temp"
 import { UiSayTool } from "@shared/ExtensionMessage"
+import { PDF_MEDIA_TYPE } from "@shared/input-semantics/media-types"
+import type { ClineUserAttachedDocumentBlock } from "@shared/messages/content"
 import { DlineDefaultTool } from "@shared/tools"
 import { telemetryService } from "@/services/telemetry"
 import { BrowserWebFetchProvider, type LocalWebFetchProvider } from "@/services/web-fetch/LocalWebFetchProvider"
+import { PdfFetchError } from "@/services/web-fetch/PdfResponse"
 import { ToolUse } from "../../../assistant-message"
 import { formatResponse } from "../../../prompts/responses"
+import { type ToolHandlerResult, withToolDocuments } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
 import { NO_TOOL_RESULT } from "../utils/ToolResultUtils"
@@ -51,7 +55,7 @@ export class WebFetchToolHandler implements IFullyManagedTool {
         await uiHelpers.say("tool", partialMessage, undefined, undefined, true, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const operationSignal = config.taskState.operationSignal
         let terminalMessage: UiSayTool | undefined
         let failureWritten = false
@@ -140,12 +144,36 @@ export class WebFetchToolHandler implements IFullyManagedTool {
 
             throwIfCancelled(operationSignal)
             const prompt = this.provider.supportsPrompt ? block.params.prompt : undefined
+            const pdfLimits = config.isSubagentExecution ? undefined : config.api.getDocumentInputLimits?.()
             const result = await this.provider.fetch({
                 url,
                 signal: operationSignal,
+                ...(pdfLimits ? { pdfLimits } : {}),
                 ...(prompt === undefined ? {} : { prompt }),
             })
             throwIfCancelled(operationSignal)
+            let content: string
+            const documents: ClineUserAttachedDocumentBlock[] = []
+            if ("pdf" in result) {
+                if (!pdfLimits) throw new PdfFetchError("pdfUnsupported")
+                const { bytes, pageCount } = result.pdf
+                const name = await saveTaskPdf(config.taskId, bytes, operationSignal).catch(() => {
+                    throw new PdfFetchError("pdfStorage")
+                })
+                throwIfCancelled(operationSignal)
+                documents.push({
+                    type: "attached_document",
+                    path: name,
+                    media_type: PDF_MEDIA_TYPE,
+                    byte_length: bytes.byteLength,
+                    page_count: pageCount,
+                    data: bytes.toString("base64"),
+                    fallback_text: getPrompt("webFetch", "pdfUnavailable"),
+                })
+                content = `${name}: ${getPrompt("webFetch", "pdfReceipt")}`
+            } else {
+                content = result.content
+            }
             const completedMessage: UiSayTool = {
                 ...sharedMessageProps,
                 content: `Fetched URL: ${result.url}`,
@@ -155,20 +183,20 @@ export class WebFetchToolHandler implements IFullyManagedTool {
                     source: result.source,
                     url: result.url,
                     statusCode: result.statusCode,
-                    content: result.content,
+                    content: documents[0]?.path ?? content,
                 },
             }
             await config.callbacks.say("tool", JSON.stringify(completedMessage), undefined, undefined, false, block.ts)
-            return formatResponse.toolResult(
-                JSON.stringify({
-                    url: result.url,
-                    source: result.source,
-                    content: result.content,
-                }),
-            )
+            const response = formatResponse.toolResult(JSON.stringify({ url: result.url, source: result.source, content }))
+            return withToolDocuments(response, documents)
         } catch (error) {
             if (operationSignal.aborted) {
                 return NO_TOOL_RESULT
+            }
+            if (error instanceof PdfFetchError) {
+                const reason = getPrompt("webFetch", error.reason)
+                await writeFailure(reason)
+                return formatResponse.toolError(reason)
             }
             const message = error instanceof Error ? error.message : String(error)
             await writeFailure(message)

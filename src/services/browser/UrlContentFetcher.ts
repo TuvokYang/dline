@@ -47,11 +47,11 @@ export class UrlContentFetcher {
     private abortSignal?: AbortSignal
     private abortListener?: () => void
 
-    async launchBrowser(signal?: AbortSignal): Promise<void> {
+    async launchBrowser(signal?: AbortSignal): Promise<Page> {
         throwIfAborted(signal)
-        if (this.browser) {
+        if (this.browser && this.page) {
             this.bindAbortSignal(signal)
-            return
+            return this.page
         }
         const stats = await waitForAbort(ensureChromiumExists(), signal)
         throwIfAborted(signal)
@@ -84,6 +84,7 @@ export class UrlContentFetcher {
         try {
             // The latest Puppeteer no longer adds "Headless" to the user agent.
             this.page = await waitForAbort(browser.newPage(), signal)
+            return this.page
         } catch (error) {
             await this.closeBrowser().catch(() => undefined)
             throw error

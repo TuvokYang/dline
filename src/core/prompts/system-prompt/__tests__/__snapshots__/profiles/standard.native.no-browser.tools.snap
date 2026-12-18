@@ -381,7 +381,7 @@
     "type": "function",
     "function": {
       "name": "web_fetch",
-      "description": "Retrieves readable webpage content from a specified URL.",
+      "description": "Retrieves readable web pages and, when supported by the current model, PDFs from HTTP(S) URLs.",
       "strict": false,
       "parameters": {
         "type": "object",

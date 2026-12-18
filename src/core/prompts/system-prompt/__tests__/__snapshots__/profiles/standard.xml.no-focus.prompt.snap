@@ -389,7 +389,7 @@ Usage:
 </browser_action>
 
 ## web_fetch
-Description: Retrieves readable webpage content from a specified URL.
+Description: Retrieves readable web pages and, when supported by the current model, PDFs from HTTP(S) URLs.
 Parameters:
 - url: (required) The URL to fetch content from
 Usage:

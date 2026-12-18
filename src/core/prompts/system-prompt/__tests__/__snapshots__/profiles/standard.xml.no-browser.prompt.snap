@@ -386,7 +386,7 @@ Usage:
 </kill_command>
 
 ## web_fetch
-Description: Retrieves readable webpage content from a specified URL.
+Description: Retrieves readable web pages and, when supported by the current model, PDFs from HTTP(S) URLs.
 Parameters:
 - url: (required) The URL to fetch content from
 - task_progress: (optional) When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here.

@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import * as fsPromises from "node:fs/promises"
 import * as path from "node:path"
+import { writeFileAtomic } from "@shared/storage/atomic-file"
 import { getDlineDocumentsPathSync } from "./documents-path"
 
 /**
@@ -8,8 +10,8 @@ import { getDlineDocumentsPathSync } from "./documents-path"
  *
  * Every ephemeral file that belongs to one task lives under
  * `<documents-root>/tasks/<taskId>/tmp/<section>/`. Placing them there ties their
- * lifetime to the task: deleting the task removes them, and the task read scope
- * (`isTaskReadScopePath`) already authorizes the agent to read its own files.
+ * lifetime to the task: deleting the task removes them. The task read scope
+ * (`isTaskReadScopePath`) excludes downloads owned by Web Fetch.
  *
  * This module is the single source of truth for that layout. Callers must not
  * rebuild the `tmp` path themselves.
@@ -22,6 +24,8 @@ export const TASK_TEMP_DIRECTORY_NAME = "tmp"
 export const TaskTempSection = {
     /** Complete command output retained for one command activity. */
     CommandLogs: "command-logs",
+    /** Private PDF downloads retained by Web Fetch for this task. */
+    WebFetch: "web-fetch",
     /** Shell startup/pre/post command failure diagnostics, consumed then deleted. */
     ShellDiagnostics: "shell-diagnostics",
     /** Provider partial image previews. */
@@ -39,11 +43,9 @@ export type TaskTempSection = (typeof TaskTempSection)[keyof typeof TaskTempSect
 /**
  * Retention policy for one task's command logs.
  *
- * Command logs are the only task temp section that must survive across sessions,
- * because chat rows and Activities keep a clickable path to them. They are
- * therefore bounded by total size instead of cleared or expired: a log stays
- * reachable from its chat row for as long as the task's budget allows, however
- * old the task is.
+ * Command logs must survive across sessions because chat rows and Activities
+ * keep a clickable path to them. They are bounded by total size instead of
+ * age so a log stays reachable while the task's budget allows.
  */
 export interface TaskCommandLogRetentionPolicy {
     readonly maxTotalBytes: number
@@ -172,6 +174,23 @@ export function getTaskTempEntryDirectory(taskId: string, section: TaskTempSecti
         throw new Error(`Task temp entry escapes its section: ${stableStem}`)
     }
     return entryDirectory
+}
+
+/** Publish a validated PDF only inside the active task. No server-provided name reaches the filesystem. */
+export async function saveTaskPdf(taskId: string, bytes: Uint8Array, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted()
+    const temp = getTaskTempDirectory(taskId)
+    const directory = getTaskTempSectionDirectory(taskId, TaskTempSection.WebFetch)
+    // Check each parent before creating its child so a junction cannot redirect a download.
+    const task = path.dirname(temp)
+    for (const parent of [task, temp, directory]) {
+        if (parent !== task) await fsPromises.mkdir(parent, { recursive: true, mode: 0o700 })
+        const stats = await fsPromises.lstat(parent)
+        if (stats.isSymbolicLink() || !stats.isDirectory()) throw new Error("Unsafe task download directory")
+    }
+    const name = `${randomUUID()}.pdf`
+    await writeFileAtomic(path.join(directory, name), bytes, { mode: 0o600, signal })
+    return name
 }
 
 /** Return whether an absolute path belongs to the task-owned temporary root. */
