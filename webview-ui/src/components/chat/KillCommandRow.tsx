@@ -1,10 +1,10 @@
-import { ActivityIcon, CircleStopIcon, LoaderCircleIcon } from "lucide-react"
+import { ActivityIcon, LoaderCircleIcon, SquareIcon, TerminalIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { useTaskActivityNavigation } from "./activity/TaskActivityNavigationContext"
 import { useTaskActivities } from "./activity/useTaskActivities"
 import { killCommandLabel, projectKillCommandOutcome } from "./killCommandOutcome"
-import { ToolBody } from "./ToolBody"
+import { toolIcon } from "./ToolPresentation"
 
 interface KillCommandRowProps {
     command: string
@@ -31,29 +31,30 @@ export function KillCommandRowView({ command, result, activityId, status }: Kill
     const outcome = projectKillCommandOutcome(activityId, status)
     return (
         <div className="chat-output-stack" data-phase={outcome.phase} data-testid="kill-command-result">
-            <div className="mb-3 flex shrink-0 items-center gap-2.5">
-                {outcome.pending ? <LoaderCircleIcon className="size-3 animate-spin" /> : <CircleStopIcon className="size-2" />}
-                <span className="font-bold">{killCommandLabel(outcome, t)}</span>
-            </div>
-            <ToolBody
-                className="rounded-[3px] border border-editor-group-border bg-code px-2.5 py-2"
-                testId="kill-command-scroll">
-                <code className="tool-request ph-no-capture break-all">{command}</code>
-                {/* Until the activity status arrives, the tool's own result is the only outcome known. */}
-                {outcome.phase === "requested" && result ? (
-                    <div className="tool-result mt-1 text-description break-words">{result}</div>
-                ) : null}
-                {activityId ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 py-1">
+                <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+                    <span aria-hidden="true" className="relative inline-flex shrink-0">
+                        <TerminalIcon className={toolIcon} />
+                        <SquareIcon className="absolute top-0 right-0 size-[42%] fill-current text-error" />
+                    </span>
+                    {killCommandLabel(outcome, t)}
+                    {outcome.pending && <LoaderCircleIcon aria-hidden="true" className="size-3 animate-spin" />}
+                </span>
+                {activityId && (
                     <Button
-                        className="mt-2 self-start"
+                        className="ml-auto gap-1 text-description hover:text-foreground"
                         onClick={() => navigateToActivity(activityId)}
-                        size="sm"
-                        variant="secondary">
-                        <ActivityIcon className="size-3.5" />
+                        size="xs"
+                        variant="ghost">
+                        <ActivityIcon aria-hidden="true" className="size-3.5" />
                         {t("chatRows.kill.viewActivity")}
                     </Button>
-                ) : null}
-            </ToolBody>
+                )}
+            </div>
+            <div className="min-w-0 shrink-0 pl-5 text-sm wrap-anywhere" data-testid="kill-command-scroll">
+                <code className="ph-no-capture bg-transparent font-mono whitespace-pre-wrap">{command}</code>
+                {outcome.phase === "requested" && result && <div className="mt-1 text-description">{result}</div>}
+            </div>
         </div>
     )
 }

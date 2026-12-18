@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
+import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import { KillCommandRowView } from "./KillCommandRow"
 
 const COMMAND = "npm --prefix docs run preview -- --port 4321"
@@ -32,6 +33,15 @@ export const Terminating: Story = { args: { status: "cancelling" } }
 
 /** The command stopped because of the request. */
 export const Terminated: Story = { args: { status: "cancelled" } }
+
+export const StoppedCommand: Story = {
+    args: { command: "npm run mcp", status: "cancelled" },
+    render: (args) => (
+        <UiLanguageProvider language="zh-CN">
+            <KillCommandRowView {...args} />
+        </UiLanguageProvider>
+    ),
+}
 
 /** The command had exited before the request reached it. */
 export const AlreadyFinished: Story = { args: { status: "completed" } }
