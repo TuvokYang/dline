@@ -265,7 +265,8 @@ export const Activities: Story = {
         await userEvent.click(canvas.getByTestId("activity-kind-filter-mcp"))
         await userEvent.click(canvas.getByTestId("activity-status-filter-completed"))
         const calls = list.getAllByTestId("mcp-call")
-        await expect(calls.map((row) => row.dataset.status).sort()).toEqual(["completed", "completed", "failed"])
+        // Three completed calls in the MCP fixtures and three in the multi-round conversation.
+        await expect(calls.map((row) => row.dataset.status).sort()).toEqual([...Array(6).fill("completed"), "failed"])
         await expect(list.queryByTestId("activity-item")).not.toBeInTheDocument()
         await userEvent.click(canvas.getByTestId("activity-status-filter-active"))
         await expect(list.getByTestId("mcp-call")).toHaveAttribute("data-status", "running")

@@ -82,7 +82,7 @@ const ResponseContainer = styled.div<{ $embedded?: boolean }>`
 		overscroll-behavior-x: contain;
 		user-select: text;
 		max-width: 100%;
-		padding: 10px;
+		padding: ${({ $embedded }) => ($embedded ? "8px 10px" : "10px")};
 	}
 
 	${({ $embedded }) =>

@@ -861,7 +861,7 @@ export const BrowserActionLaunch = quickStory(
 export const McpServerUsage = quickStory(
     "MCP Server",
     "use_mcp_server",
-    JSON.stringify({ tool: "get_weather", location: "New York" }),
+    JSON.stringify({ type: "use_mcp_tool", serverName: "demo", toolName: "weather", arguments: '{"city":"New York"}' }),
     "Shows MCP server usage approval with Approve/Reject buttons for external tool usage.",
 )
 export const Followup = quickStory(
