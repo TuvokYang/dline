@@ -241,10 +241,23 @@ const parseHistoryContent = (historyText: string): { entries: HistoryEntry[] } =
     return { entries }
 }
 
+function localHistoryEnd(value?: string): string | undefined {
+    if (!value) return undefined
+    const match = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) UTC([+-]\d{1,2}(?:\.\d{1,2})?)$/.exec(value)
+    if (!match) return value
+
+    // Interpret the archived wall clock independently of the viewer's time zone.
+    const iso = `${match[1]}T${match[2]}.000Z`
+    const clock = new Date(iso)
+    const offsetHours = Number(match[3])
+    if (!Number.isFinite(clock.getTime()) || clock.toISOString() !== iso || offsetHours < -12 || offsetHours > 14) return value
+    return localDateTime(new Date(clock.getTime() - offsetHours * 3_600_000))
+}
+
 function ChecklistTimes({ timing, legacyEnd }: { timing?: FocusChainTiming | null; legacyEnd?: string }) {
     const { t } = useUiTranslation()
     const start = timing?.startedAt == null ? undefined : localDateTime(new Date(timing.startedAt))
-    const end = timing?.endedAt == null ? legacyEnd : localDateTime(new Date(timing.endedAt))
+    const end = timing?.endedAt == null ? localHistoryEnd(legacyEnd) : localDateTime(new Date(timing.endedAt))
     if (!start && !end) return null
     return (
         <div className="mb-1 flex flex-wrap gap-x-2 text-[11px] tabular-nums" data-testid="checklist-times">

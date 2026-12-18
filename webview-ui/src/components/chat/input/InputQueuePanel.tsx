@@ -200,7 +200,12 @@ export function InputQueuePanel({
                     className="queue-overlay flex w-(--radix-popover-trigger-width) flex-col overflow-y-auto overscroll-contain rounded-t-chat rounded-b-none border-0 p-0 text-xs text-foreground shadow-lg"
                     collisionPadding={8}
                     data-testid="input-queue-overlay"
-                    // The surface is portalled out of ChatLayout's overflow-hidden tree.
+                    onOpenAutoFocus={(event) => {
+                        // Focus the list, not the first action and its keyboard tooltip.
+                        if (!(event.currentTarget instanceof HTMLElement)) return
+                        event.preventDefault()
+                        event.currentTarget.focus({ preventScroll: true })
+                    }}
                     role="listbox"
                     // The list meets the queue toggle with no gap and no arrow: the auto-approve
                     // bar sits right above the toggle, and any gap left a strip of it visible

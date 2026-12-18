@@ -53,20 +53,31 @@ export const EditResultRow = memo<EditResultRowProps>((props) => {
     const stats = fileCount !== undefined && changes !== undefined ? t("chatRows.edit.counts", { files: fileCount, changes }) : ""
     const preview = dryRun ?? !!parsed?.[5]
     const title = (
-        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 py-1 text-sm" data-edit-kind={toolType}>
-            <span className="font-medium">{label}</span>
-            {previous !== undefined && next !== undefined ? (
-                renderHeader(previous, next)
-            ) : (
-                <span className="min-w-0 wrap-anywhere">{header || query || (error ? "" : t("chatRows.edit.processing"))}</span>
+        <span
+            className={cn(
+                "flex min-w-0 items-center gap-x-1.5 gap-y-0.5 py-1 text-sm",
+                isExpanded ? "flex-wrap" : "overflow-hidden whitespace-nowrap",
             )}
-            {stats && <span className="text-xs text-foreground tabular-nums">{stats}</span>}
+            data-edit-kind={toolType}>
+            <span className="shrink-0 font-medium">{label}</span>
+            {previous !== undefined && next !== undefined ? (
+                renderHeader(previous, next, isExpanded)
+            ) : (
+                <span className={isExpanded ? "min-w-0 wrap-anywhere" : "truncate"}>
+                    {header || query || (error ? "" : t("chatRows.edit.processing"))}
+                </span>
+            )}
+            {stats && <span className="shrink-0 text-xs text-foreground tabular-nums">{stats}</span>}
             {preview && (
-                <span className="rounded-full bg-current/15 px-1.5 text-xs font-medium text-[color:var(--tool-wait)]">
+                <span className="shrink-0 rounded-full bg-current/15 px-1.5 text-xs font-medium text-[color:var(--tool-wait)]">
                     {t("chatRows.edit.preview")}
                 </span>
             )}
-            {path && <span className="basis-full text-xs text-description wrap-anywhere">{path}</span>}
+            {path && (
+                <span className={cn("text-xs text-description", isExpanded ? "basis-full wrap-anywhere" : "truncate")}>
+                    {path}
+                </span>
+            )}
         </span>
     )
     const hasOutput = lines.some((line) => line.trim())
@@ -95,12 +106,13 @@ export const EditResultRow = memo<EditResultRowProps>((props) => {
     )
 })
 
-function renderHeader(oldText: string, newText: string): React.ReactNode {
+function renderHeader(oldText: string, newText: string, expanded: boolean): React.ReactNode {
+    const token = cn("rounded-sm px-0.5", !expanded && "truncate")
     return (
-        <span className="ph-no-capture min-w-0 whitespace-pre-wrap wrap-anywhere">
-            <span className={cn("rounded-sm px-0.5", OLD_BG_CLASS)}>{oldText || '""'}</span>
-            <span className="mx-1">→</span>
-            <span className={cn("rounded-sm px-0.5 font-semibold", NEW_BG_CLASS)}>{newText || '""'}</span>
+        <span className={cn("ph-no-capture min-w-0", expanded ? "whitespace-pre-wrap wrap-anywhere" : "flex items-center")}>
+            <span className={cn(token, OLD_BG_CLASS)}>{oldText || '""'}</span>
+            <span className="mx-1 shrink-0">→</span>
+            <span className={cn(token, "font-semibold", NEW_BG_CLASS)}>{newText || '""'}</span>
         </span>
     )
 }
