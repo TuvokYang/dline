@@ -55,6 +55,8 @@ export const composerZhCN = {
     "chatInput.queue.queued": "排队输入",
     "chatInput.queue.steering": "引导输入",
     "chatInput.queue.editing": "· 编辑中",
+    "chatInput.queue.syncing": "同步中",
+    "chatInput.queue.restorePending": "有消息未能加入队列，输入框清空后将自动回填。",
     "chatInput.queue.pause": "暂停发送",
     "chatInput.queue.resume": "恢复发送",
     "chatInput.queue.paused": "已暂停",

@@ -34,6 +34,7 @@ export const QUEUE_COMMAND_PERFORMED = "command_performed"
 
 function refusalOf(mutation: CanonicalInputQueueMutation, reason: RejectReason | RuntimeRejection["reason"]): string {
     if (reason === "read_only") return "task_read_only"
+    if (reason === "persist_failed") return "persist_failed"
     if (reason === "capacity_exceeded") return "queue_full"
     if (reason === "generation_mismatch") return "stale_generation"
     if (mutation.kind === "enqueue" && reason === "phase_invalid") return "input_held"

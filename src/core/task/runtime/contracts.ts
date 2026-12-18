@@ -48,7 +48,8 @@ export interface CommandDispatch {
 }
 
 /**
- * A refusal decided by the runtime before the kernel sees the event.
+ * A refusal decided by the runtime before making a transition visible.
+ * `persist_failed`: a provisional input never reached the durable queue.
  *
  * `read_only`: this window does not own the task, so committing the event would
  * write the stores the owning window is writing.
@@ -56,7 +57,7 @@ export interface CommandDispatch {
 export interface RuntimeRejection {
     readonly kind: "rejected"
     readonly state: TaskState
-    readonly reason: "read_only"
+    readonly reason: "read_only" | "persist_failed"
     readonly diagnostic: Diagnostic
 }
 

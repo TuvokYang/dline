@@ -1,27 +1,21 @@
 import { flushPendingTaskSettingsRequests } from "@components/settings/utils/settingsHandlers"
 import type { InputSemanticCatalog } from "@shared/input-semantics/catalog"
 import type { SemanticInputDocument } from "@shared/input-semantics/document"
-import React, { useEffect, useRef, useState } from "react"
+import React, { useRef } from "react"
 import ChatTextArea from "@/components/chat/ChatTextArea"
 import type { ComposerSubmitKind } from "@/components/chat/input/composer-action/composer-action"
 import { InputQueuePanel, type InputQueuePanelEntry, type InputQueuePanelMode } from "@/components/chat/input/InputQueuePanel"
-import type { ComposerSegment } from "@/components/chat/input/semantic-composer/model"
-import type { ComposerSendDraft, ComposerSendRefusal } from "@/components/chat/input/semantic-composer/send-draft"
-import type { InputQueueDraft, InputQueueMutationOutcome } from "@/components/chat/input/useInputQueue"
+import type { ComposerSendDraft } from "@/components/chat/input/semantic-composer/send-draft"
+import type { InputQueueDraft } from "@/components/chat/input/useInputQueue"
+import { type QueueMutationResult, useQueueSubmission } from "@/components/chat/input/useQueueSubmission"
 import QuotedMessagePreview from "@/components/chat/QuotedMessagePreview"
+import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import type { AcceptedInteractionSettlement, InteractionDraft } from "@/task-interaction/types"
 import { ChatState, MessageHandlers, ScrollBehavior } from "../../types/chatTypes"
 import { resolveSendDisposition } from "./submit-or-enqueue"
 
-type QueueMutationResult = Promise<boolean | InputQueueMutationOutcome> | undefined
-
-function refusalForQueueResult(result: string | undefined): ComposerSendRefusal {
-    if (result === "queue_full") return "queue_full"
-    if (result === "invalid_payload") return "submission_rejected"
-    return "input_not_ready"
-}
-
 interface InputSectionProps {
+    queueOwner?: string
     chatState: ChatState
     messageHandlers: MessageHandlers
     scrollBehavior: ScrollBehavior
@@ -40,7 +34,7 @@ interface InputSectionProps {
     submissionScope?: string
     /** Causal owner used to deduplicate only repeated dispatches of the same submission. */
     submissionIdentity?: string
-    /** Queue entries owned by the backend; the composer only renders them. */
+    /** Host-confirmed rows, combined with pending submissions for display only. */
     inputQueue?: readonly InputQueuePanelEntry[]
     /**
      * Whether a blocked send can still be delivered later.
@@ -92,6 +86,7 @@ export const InputSection: React.FC<InputSectionProps> = ({
     onDraftAccepted,
     submissionScope,
     submissionIdentity,
+    queueOwner,
     inputQueue,
     canQueueInput,
     onEnqueueInput,
@@ -167,106 +162,17 @@ export const InputSection: React.FC<InputSectionProps> = ({
             directSubmissionsInFlightRef.current.delete(submissionKey)
         }
     }
-    // A blocked send is never retained for replay. Re-enabling the composer only
-    // means the next explicit send may proceed; it must never resurrect a draft
-    // captured while the task was busy. Instead the draft is handed to the queue,
-    // which is the only place a blocked send can survive and the only path that
-    // can later deliver it.
-    // Identifies the entry currently held in the composer. A blocked send while
-    // this is set completes that edit rather than adding a second copy of it.
-    const [editingEntryId, setEditingEntryId] = useState<string>()
-
-    // The edited entry can disappear underneath the composer: the user may
-    // remove it, or the whole task may be switched out. Keeping the id would
-    // send the next blocked draft to an entry that no longer exists, silently
-    // discarding what the user just typed.
-    const editedEntryExists = editingEntryId ? inputQueue?.some((entry) => entry.id === editingEntryId) === true : false
-    useEffect(() => {
-        if (editingEntryId && !editedEntryExists) {
-            setEditingEntryId(undefined)
-        }
-    }, [editingEntryId, editedEntryExists])
-
-    /**
-     * Clear the composer once a draft has been handed to the queue.
-     *
-     * The queue panel now owns the text, so leaving it in the composer would show
-     * the same input twice and invite an accidental duplicate send.
-     */
-    const clearComposerDraft = () => {
-        composer.retire()
-        setActiveQuote(null)
-    }
-
-    // The draft last handed to the queue, held until the composer holds a
-    // different draft. Without it, a second send arriving before the queue
-    // acknowledged the first would queue the same draft again, and the composer
-    // would keep showing input the queue already owns. Drafts are immutable, so
-    // identity is exact: any edit produces a new one.
-    const handedToQueueRef = useRef<readonly ComposerSegment[]>()
-    if (composer.state.segments !== handedToQueueRef.current) {
-        handedToQueueRef.current = undefined
-    }
-
-    const enqueueBlockedDraft = (capturedDraft: ComposerSendDraft, mode: InputQueuePanelMode) => {
-        if (capturedDraft.segments === handedToQueueRef.current) {
-            return
-        }
-        const draft = {
-            text: capturedDraft.text,
-            images: [...capturedDraft.images],
-            files: [...capturedDraft.files],
-            ...(activeQuote ? { activeQuote } : {}),
-            ...(capturedDraft.semanticInput === undefined ? {} : { semanticInput: capturedDraft.semanticInput }),
-        }
-        // Keep the draft visible until the queue has durably accepted it. The
-        // acknowledgement may arrive after the user has edited the composer, so
-        // only clear the exact draft that is still pending.
-        const clearAcceptedDraft = (result: QueueMutationResult, onAccepted?: () => void) => {
-            void Promise.resolve(result).then(
-                (outcome) => {
-                    const accepted = typeof outcome === "object" && outcome !== null ? outcome.accepted : outcome !== false
-                    if (!accepted) {
-                        if (handedToQueueRef.current === capturedDraft.segments) {
-                            handedToQueueRef.current = undefined
-                            const reason = typeof outcome === "object" && outcome !== null ? outcome.result : undefined
-                            composer.reportSendRefusal(refusalForQueueResult(reason))
-                        }
-                        return
-                    }
-                    if (handedToQueueRef.current !== capturedDraft.segments) {
-                        return
-                    }
-                    onAccepted?.()
-                    clearComposerDraft()
-                },
-                () => {
-                    if (handedToQueueRef.current === capturedDraft.segments) {
-                        handedToQueueRef.current = undefined
-                        composer.reportSendRefusal("input_not_ready")
-                    }
-                },
-            )
-        }
-        // Only commit when the entry is still there; otherwise this is ordinary
-        // new input and must be queued rather than dropped.
-        if (editingEntryId && editedEntryExists && onCommitQueuedInput) {
-            handedToQueueRef.current = capturedDraft.segments
-            clearAcceptedDraft(onCommitQueuedInput(editingEntryId, draft), () => setEditingEntryId(undefined))
-            return
-        }
-        // Nothing will drain the queue, so the draft stays in the composer where
-        // the user can still see it and send it once the task accepts input.
-        // The ref is left alone as well, otherwise the retry would be mistaken
-        // for a duplicate of a send that never happened. The refusal is shown:
-        // a send that leaves no trace reads as lost input.
-        if (!onEnqueueInput || !queueCanDeliver) {
-            composer.reportSendRefusal("input_not_ready")
-            return
-        }
-        handedToQueueRef.current = capturedDraft.segments
-        clearAcceptedDraft(onEnqueueInput(draft, mode), followSubmission)
-    }
+    const { t } = useUiTranslation()
+    const queueCanDeliver = canQueueInput !== false && submitKind !== "resume"
+    const queue = useQueueSubmission({
+        owner: queueOwner ?? submissionScope,
+        chat: chatState,
+        catalog: semanticCatalog,
+        entries: inputQueue,
+        enqueue: queueCanDeliver ? onEnqueueInput : undefined,
+        commitEdit: onCommitQueuedInput,
+        follow: followSubmission,
+    })
 
     // Every entry point — the Enter key, the send button and a resume — decides
     // here, so a send behaves the same way whichever one raised it.
@@ -280,20 +186,11 @@ export const InputSection: React.FC<InputSectionProps> = ({
         // `retain` leaves the draft in the composer: nothing can carry it now,
         // so it stays where the user can still see and resend it.
         if (disposition === "enqueue" && capturedDraft) {
-            enqueueBlockedDraft(capturedDraft, "queued")
+            void queue.submit(capturedDraft, "queued")
             return
         }
         if (capturedDraft) composer.reportSendRefusal("input_not_ready")
     }
-
-    /**
-     * Whether a send that cannot go out right now may be handed to the queue.
-     *
-     * Defaults to allowed so a caller that does not track task progress keeps
-     * the previous behaviour; only a caller that knows the task is finished
-     * turns it off.
-     */
-    const queueCanDeliver = canQueueInput !== false && submitKind !== "resume"
 
     // Editing happens in the composer because attaching images or file
     // references is only possible there. The entry keeps its queue position and
@@ -313,24 +210,24 @@ export const InputSection: React.FC<InputSectionProps> = ({
             activeQuote: entry.activeQuote ?? null,
             ...(entry.semanticInput === undefined ? {} : { semanticInput: entry.semanticInput }),
         })
-        setEditingEntryId(id)
+        queue.setEditing(id)
         onEditQueuedInput?.(id)
     }
 
     // Cancelling returns the entry to the queue untouched. The composer keeps
     // whatever the user typed, which is now treated as new input.
     const handleCancelQueuedEdit = (id: string) => {
-        if (editingEntryId === id) {
-            setEditingEntryId(undefined)
+        if (queue.editing === id) {
+            queue.setEditing(undefined)
         }
         onCancelQueuedInput?.(id)
     }
 
     return (
         <>
-            {inputQueue && inputQueue.length > 0 && (
+            {queue.rows.length > 0 && (
                 <InputQueuePanel
-                    entries={inputQueue}
+                    entries={queue.rows}
                     onCancelEdit={handleCancelQueuedEdit}
                     onEdit={handleEditQueuedInput}
                     onRemove={(id) => onRemoveQueuedInput?.(id)}
@@ -340,6 +237,11 @@ export const InputSection: React.FC<InputSectionProps> = ({
                 />
             )}
 
+            {queue.waitingToRestore && (
+                <div className="px-3.5 py-1 text-xs text-warning" role="status">
+                    {t("chatInput.queue.restorePending")}
+                </div>
+            )}
             {activeQuote && <QuotedMessagePreview onDismiss={() => setActiveQuote(null)} text={activeQuote} />}
 
             <ChatTextArea
@@ -349,7 +251,7 @@ export const InputSection: React.FC<InputSectionProps> = ({
                 onCancelTask={onCancelTask}
                 onFocusChange={handleFocusChange}
                 onSend={handleSend}
-                onSendBlocked={onEnqueueInput ? enqueueBlockedDraft : undefined}
+                onSendBlocked={onEnqueueInput ? queue.submit : undefined}
                 outputTokensPerSecond={outputTokensPerSecond}
                 placeholderText={placeholderText}
                 queueAvailable={queueCanDeliver}

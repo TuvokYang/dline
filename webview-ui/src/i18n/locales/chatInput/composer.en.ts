@@ -65,6 +65,8 @@ export const composerEn = {
     "chatInput.queue.queued": "Queued input",
     "chatInput.queue.steering": "Steering input",
     "chatInput.queue.editing": "· Editing",
+    "chatInput.queue.syncing": "Syncing",
+    "chatInput.queue.restorePending": "An input could not be queued. It will return when the composer is empty.",
     "chatInput.queue.pause": "Pause delivery",
     "chatInput.queue.resume": "Resume delivery",
     "chatInput.queue.paused": "Paused",

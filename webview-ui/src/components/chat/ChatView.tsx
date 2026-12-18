@@ -197,8 +197,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
 
     // Use custom hooks for state management
     const chatState = useChatState(messages, taskKey)
-    // Retained input the user typed while the task was busy. The backend owns it;
-    // this only projects it and forwards the user's changes.
+    // The host owns delivery. InputSection overlays submissions awaiting a receipt.
     const inputQueue = useInputQueue(taskId)
     const { composer, activeQuote, setActiveQuote, restoreDraft, expandedRows, setExpandedRows, setExpandedFolds, composerRef } =
         chatState
@@ -928,6 +927,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
                         onToggleQueuedMode={inputQueue.toggleMode}
                         outputTokensPerSecond={outputTokensPerSecond}
                         placeholderText={placeholderText}
+                        queueOwner={hasTaskSurface ? taskKey : undefined}
                         scrollBehavior={scrollBehavior}
                         semanticCatalog={semanticCatalog}
                         shouldDisableFilesAndImages={Boolean(

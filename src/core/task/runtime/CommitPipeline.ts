@@ -64,6 +64,27 @@ export class CommitPipeline {
         return { revision: state.revision, durable }
     }
 
+    /**
+     * The event loop holds later events while an input is provisional. Unlike a
+     * runtime transition, a refused draft goes back to the user and must never
+     * be retried inside a subsequent snapshot.
+     */
+    async commitInput(snapshot: DurableTaskSnapshot, accept: () => void): Promise<CommitReceipt | undefined> {
+        await this.flushThrough(this.latestRevision)
+        const { state } = snapshot
+        try {
+            await this.vault.save(snapshot)
+        } catch (error) {
+            this.recordDurabilityFailure(error instanceof Error ? error : new Error(String(error)), state.revision)
+            return undefined
+        }
+        this.latestRevision = state.revision
+        this.durableRevision = state.revision
+        accept()
+        this.publish([state])
+        return { revision: state.revision, durable: Promise.resolve() }
+    }
+
     /** Retry the newest snapshot rejected by the vault; no later event is admitted until this succeeds. */
     retryFailed(): Promise<DurableTaskSnapshot | undefined> {
         if (!this.failedBatch) return Promise.resolve(undefined)

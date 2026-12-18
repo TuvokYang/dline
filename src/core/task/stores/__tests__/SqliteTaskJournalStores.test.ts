@@ -8,8 +8,11 @@ import {
     InstanceDatabase,
     openInstanceStorage,
 } from "../../../storage/instance"
-import type { Command } from "../../kernel"
+import { type Command, createInitialTaskState } from "../../kernel"
+import { TaskRuntime } from "../../runtime"
+import { deferred } from "../../runtime/deferred"
 import { KERNEL_COMMIT_WRITER, openTaskPersistence } from "../../shell/TaskPersistenceAssembly"
+import { InMemoryTaskViewPort } from "../InMemoryRuntimeStores"
 import { openTaskJournalStores } from "../sqlite"
 
 const encoder = new TextEncoder()
@@ -229,6 +232,64 @@ describe("SQLite task journal stores", () => {
         const reopened = (await openStores("task-shared")).stores
         expect(reopened.journal.watermark()).toEqual({ seq: 1 })
         expect(await reopened.publications.has(prepareCommand.commandId)).toBe(false)
+    })
+
+    it("keeps pending inputs private, isolates slow writes and never replays a refused draft", async () => {
+        const open = async (taskId: string) => {
+            const store = await openTaskPersistence(taskId)
+            const view = new InMemoryTaskViewPort()
+            const runtime = new TaskRuntime({
+                ...store.ports,
+                taskView: view,
+                initialState: { ...createInitialTaskState(taskId), flow: { phase: "running" } },
+                executors: [],
+            })
+            const enqueue = (entryId: string) =>
+                runtime.submit({ type: "input_queue.enqueued", generation: 0, mode: "steering", entryId, payloadRef: entryId })
+            return { store, view, runtime, enqueue }
+        }
+        const slow = await open("slow")
+        const fast = await open("fast")
+        const started = deferred<void>()
+        const blocked = deferred<void>()
+        const save = vi.spyOn(slow.store.ports.vault, "save").mockImplementationOnce(() => {
+            started.resolve()
+            return blocked.promise
+        })
+        const pending = slow.enqueue("refused")
+        await started.promise
+        const next = slow.enqueue("retained")
+        try {
+            await expect(fast.enqueue("independent")).resolves.toMatchObject({ kind: "accepted" })
+            expect(slow.runtime.getState().intake.queued).toHaveLength(0)
+            expect(slow.view.committed).toHaveLength(0)
+        } finally {
+            blocked.reject(new Error("Simulated failed snapshot"))
+        }
+        await expect(pending).resolves.toMatchObject({ kind: "rejected", reason: "persist_failed" })
+        await expect(next).resolves.toMatchObject({ kind: "accepted" })
+        save.mockRestore()
+        const paused = await slow.runtime.submit({
+            type: "input_queue.pause_set",
+            generation: 0,
+            entryId: "retained",
+            paused: true,
+        })
+        if (paused.kind !== "accepted") throw new Error("Pause refused")
+        await paused.receipt.durable
+        await slow.runtime.waitForQuiescence()
+        expect(slow.view.committed.map((state) => state.revision)).toEqual([1, 2])
+        await slow.store.close?.()
+        await fast.store.close?.()
+        const reopened = await openTaskPersistence("slow")
+        const saved = await reopened.ports.vault.load("slow")
+        expect(saved?.state.intake.queued).toMatchObject([{ entryId: "retained", queue: { paused: true } }])
+        const layout = await ensureInstanceLayout({ taskId: "slow" })
+        await rm(layout.stateFile)
+        const backup = await reopened.ports.vault.load("slow")
+        expect(backup?.state.revision).toBe(1)
+        expect(backup?.state.intake.queued.map((entry) => entry.entryId)).toEqual(["retained"])
+        await reopened.close?.()
     })
 
     it("assembles the kernel ports on journal.db and releases the file on close", async () => {

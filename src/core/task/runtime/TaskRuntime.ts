@@ -60,7 +60,9 @@ export class TaskRuntime implements RuntimeFacade {
         )
         this.commits = new CommitPipeline(options.vault, options.taskView, options.diagnostics)
         this.outbox = new DurableCommandOutbox(this.router, options.publications, options.diagnostics)
-        this.events = new EventLoop(options.initialState, this.commits, this.outbox, options.awayTimeoutMs)
+        this.events = new EventLoop(options.initialState, this.commits, this.outbox, options.awayTimeoutMs, (event) =>
+            this.canSubmit(event) ? undefined : readOnlyRejection(this.getState(), event),
+        )
         this.writable = options.deferRestoredCommands !== true
         this.restoredReleaseAllowed = options.holdRestoredCommands !== true
         this.deadlineClock = options.deadlineClock ?? systemTaskDeadlineClock
@@ -152,6 +154,7 @@ export class TaskRuntime implements RuntimeFacade {
     }
 
     async waitForQuiescence(): Promise<void> {
+        await this.events.whenIdle()
         await this.commits.flushAll()
         await this.outbox.whenIdle()
         await this.router.waitForQuiescence()

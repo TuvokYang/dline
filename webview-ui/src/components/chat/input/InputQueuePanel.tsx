@@ -8,6 +8,7 @@ import {
     ChevronRightIcon,
     ChevronUpIcon,
     GripVerticalIcon,
+    LoaderCircleIcon,
     PauseIcon,
     PencilIcon,
     PlayIcon,
@@ -46,6 +47,7 @@ export interface InputQueuePanelEntry {
     readonly mode: InputQueuePanelMode
     readonly editing?: boolean
     readonly paused?: boolean
+    readonly syncing?: boolean
 }
 
 export interface InputQueuePanelProps {
@@ -169,6 +171,13 @@ export function InputQueuePanel({
 
     const steeringCount = entries.filter((entry) => entry.mode === "steering").length
     const pausedCount = entries.filter((entry) => entry.paused).length
+    const syncing = entries.some((entry) => entry.syncing)
+    const syncLabel = (
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs normal-case text-description" role="status">
+            <LoaderCircleIcon aria-hidden="true" className="size-3 motion-safe:animate-spin" />
+            {t("chatInput.queue.syncing")}
+        </span>
+    )
 
     return (
         <div className="w-full min-w-0" data-testid="input-queue-root">
@@ -191,6 +200,7 @@ export function InputQueuePanel({
                                 {t("chatInput.queue.pausedCount", { count: pausedCount })}
                             </span>
                         )}
+                        {syncing && syncLabel}
                     </button>
                 </PopoverTrigger>
 
@@ -226,6 +236,7 @@ export function InputQueuePanel({
                         const modeLabel = t(entry.mode === "steering" ? "chatInput.queue.return" : "chatInput.queue.nextRound")
                         return (
                             <div
+                                aria-busy={entry.syncing}
                                 aria-selected={entry.mode === "steering"}
                                 className={classes(
                                     "group w-full min-w-0 shrink-0 border-b border-foreground/15 px-3.5 py-1.5 text-left text-xs text-foreground",
@@ -236,13 +247,13 @@ export function InputQueuePanel({
                                 data-mode={entry.mode}
                                 data-paused={entry.paused === true}
                                 data-testid={`input-queue-entry-${entry.id}`}
-                                draggable={true}
+                                draggable={!entry.syncing}
                                 key={entry.id}
                                 onDragEnd={() => setDraggingId(undefined)}
-                                onDragOver={(event) => event.preventDefault()}
-                                onDragStart={() => setDraggingId(entry.id)}
+                                onDragOver={(event) => !entry.syncing && event.preventDefault()}
+                                onDragStart={(event) => (entry.syncing ? event.preventDefault() : setDraggingId(entry.id))}
                                 onDrop={() => {
-                                    if (draggingId && draggingId !== entry.id) {
+                                    if (!entry.syncing && draggingId && draggingId !== entry.id) {
                                         onReorder(draggingId, index)
                                     }
                                     setDraggingId(undefined)
@@ -258,10 +269,11 @@ export function InputQueuePanel({
                                             ? "text-(--vscode-charts-orange,var(--vscode-errorForeground))"
                                             : "text-(--vscode-descriptionForeground)",
                                     )}>
-                                    <GripVerticalIcon className="size-3 shrink-0 cursor-grab" />
+                                    {!entry.syncing && <GripVerticalIcon className="size-3 shrink-0 cursor-grab" />}
                                     <span>
                                         {t(entry.mode === "steering" ? "chatInput.queue.steering" : "chatInput.queue.queued")}
                                     </span>
+                                    {entry.syncing && syncLabel}
                                     {entry.paused && (
                                         <span className="text-(--queue-pause) normal-case">{t("chatInput.queue.paused")}</span>
                                     )}
@@ -276,13 +288,14 @@ export function InputQueuePanel({
                                     ) : null}
                                 </header>
                                 <QueuedEntryBody entry={entry} />
-                                <footer className="mt-1 flex items-center justify-end gap-1">
+                                <footer className="mt-1 flex items-center justify-end gap-1" hidden={entry.syncing}>
                                     {onSetPaused && (
                                         <QueueTip label={pauseLabel}>
                                             <button
                                                 aria-label={pauseLabel}
                                                 className="input-icon-button grid size-[18px] shrink-0 cursor-pointer place-items-center rounded-[3px] border-0 bg-transparent p-0"
                                                 data-testid={`input-queue-pause-${entry.id}`}
+                                                disabled={entry.syncing}
                                                 onClick={() => onSetPaused(entry.id, !entry.paused)}
                                                 style={
                                                     entry.paused ? { backgroundColor: "#f4d979", color: "#352904" } : undefined
@@ -306,6 +319,7 @@ export function InputQueuePanel({
                                                     : "bg-transparent",
                                             )}
                                             data-testid={`input-queue-send-${entry.id}`}
+                                            disabled={entry.syncing}
                                             onClick={() => onToggleMode(entry.id)}
                                             style={
                                                 entry.mode === "steering"
@@ -343,6 +357,7 @@ export function InputQueuePanel({
                                             aria-label={t("chatInput.queue.cancelEdit")}
                                             className="input-icon-button shrink-0 appearance-none border-0 bg-transparent p-0"
                                             data-testid={`input-queue-cancel-edit-${entry.id}`}
+                                            disabled={entry.syncing}
                                             onClick={() => onCancelEdit(entry.id)}
                                             type="button">
                                             <RotateCcwIcon className="size-3" />
@@ -352,6 +367,7 @@ export function InputQueuePanel({
                                             aria-label={t("chatInput.queue.edit")}
                                             className="input-icon-button shrink-0 appearance-none border-0 bg-transparent p-0"
                                             data-testid={`input-queue-edit-${entry.id}`}
+                                            disabled={entry.syncing}
                                             onClick={() => onEdit(entry.id)}
                                             type="button">
                                             <PencilIcon className="size-3" />
@@ -361,6 +377,7 @@ export function InputQueuePanel({
                                         aria-label={t("chatInput.queue.remove")}
                                         className="input-icon-button shrink-0 appearance-none border-0 bg-transparent p-0"
                                         data-testid={`input-queue-remove-${entry.id}`}
+                                        disabled={entry.syncing}
                                         onClick={() => onRemove(entry.id)}
                                         type="button">
                                         <XIcon className="size-3" />
