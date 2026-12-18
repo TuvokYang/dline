@@ -323,6 +323,7 @@ export const zhCN = {
     "capabilities.mcp.processingError": "处理响应内容失败。请切换到纯文本模式以安全查看。",
     "capabilities.mcp.loadingResponse": "正在加载响应内容…",
     "capabilities.mcp.displayMode": "响应显示模式",
+    "capabilities.mcp.autoMode": ({ mode }) => `自动（${mode}）`,
     "capabilities.mcp.plain": "纯文本",
     "capabilities.mcp.rich": "富内容",
     "capabilities.mcp.markdown": "Markdown",

@@ -61,7 +61,8 @@ export const en = {
     "settings.ui.features.parallelTools": ({ max }: { max: number }) => `Max Parallel Tool Calls (1-${max})`,
     "settings.ui.features.reminder": "Reminder Interval (1-10)",
     "settings.ui.features.mcpDisplay": "MCP Display Mode",
-    "settings.ui.features.mcpDisplayHelp": "Controls how MCP responses are displayed",
+    "settings.ui.features.mcpDisplayHelp":
+        "Inline images and Markdown are detected automatically. Other responses use this mode. You can override it per response.",
     "settings.ui.features.plain": "Plain Text",
     "settings.ui.features.rich": "Rich Display",
     "settings.ui.away.title": "Away Mode",

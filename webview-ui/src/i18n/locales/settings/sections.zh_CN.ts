@@ -58,7 +58,7 @@ export const zhCN = {
     "settings.ui.features.parallelTools": ({ max }) => `最大并行工具调用数（1-${max}）`,
     "settings.ui.features.reminder": "提醒间隔（1-10）",
     "settings.ui.features.mcpDisplay": "MCP 显示模式",
-    "settings.ui.features.mcpDisplayHelp": "控制 MCP 响应的显示方式",
+    "settings.ui.features.mcpDisplayHelp": "自动识别内嵌图片和 Markdown，其他响应使用此模式。你可以在单条响应中手动切换。",
     "settings.ui.features.plain": "纯文本",
     "settings.ui.features.rich": "丰富显示",
     "settings.ui.away.title": "离开模式",

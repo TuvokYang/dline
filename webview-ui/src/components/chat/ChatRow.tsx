@@ -1107,7 +1107,12 @@ export const ChatRowContent = memo(
                         return <InvisibleSpacer /> // we should never see this message type
                     case "mcp_server_response": {
                         const response = parseMcpServerResponse(message.text)
-                        return <McpResponseDisplay responseText={response.responses.join("\n\n")} />
+                        return (
+                            <McpResponseDisplay
+                                responseText={response.responses.join("\n\n")}
+                                rowTs={response.requestTs ?? message.ts}
+                            />
+                        )
                     }
                     case "mcp_notification":
                         return (

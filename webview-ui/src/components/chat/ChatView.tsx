@@ -12,6 +12,7 @@ import { resolveInputMediaTypes } from "@shared/providers/input-media"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { McpResponseModes } from "@/components/mcp/chat-display/McpResponseModes"
 import { useApiProfiles } from "@/components/settings/providers/useApiProfiles"
 import { useProviderModels } from "@/components/settings/providers/useProviderModels"
 import { useExtensionState } from "@/context/ExtensionStateContext"
@@ -848,7 +849,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
                     />
                 )}
                 {hasTaskSurface && (
-                    <>
+                    <McpResponseModes opening={taskKey ?? taskId}>
                         <TaskActivityTabs activeCount={activeCount} onChange={handleContentTabChange} value={contentTab} />
                         {contentTab === "chat" ? (
                             visibleTask ? (
@@ -877,7 +878,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
                                 taskInstanceId={taskInstanceId}
                             />
                         ) : null}
-                    </>
+                    </McpResponseModes>
                 )}
             </div>
             <footer className="bg-background flex flex-col gap-[0.375rem] mt-3" ref={footerRef} style={{ gridRow: "2" }}>

@@ -321,6 +321,7 @@ export const en = {
     "capabilities.mcp.processingError": "Failed to process response content. Switch to plain text mode to view safely.",
     "capabilities.mcp.loadingResponse": "Loading response content...",
     "capabilities.mcp.displayMode": "Response display mode",
+    "capabilities.mcp.autoMode": ({ mode }: { mode: string }) => `Auto (${mode})`,
     "capabilities.mcp.plain": "Plain Text",
     "capabilities.mcp.rich": "Rich Display",
     "capabilities.mcp.markdown": "Markdown",

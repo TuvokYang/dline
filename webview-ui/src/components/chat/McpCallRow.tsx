@@ -134,7 +134,7 @@ const McpCallRow = ({ activity, message, messages, isExpanded, onToggleExpand }:
                     )}
                     {hasResponse && (
                         <div className="tool-result flex min-h-12 flex-col" data-testid="mcp-response-group">
-                            <McpResponseDisplay embedded responseText={responseTexts.join("\n\n")} />
+                            <McpResponseDisplay embedded responseText={responseTexts.join("\n\n")} rowTs={message.ts} />
                         </div>
                     )}
                 </ToolBody>
