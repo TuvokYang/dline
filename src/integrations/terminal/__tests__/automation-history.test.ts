@@ -305,6 +305,40 @@ ${setup}
         expect(process.env.HISTFILE).toBe("inherited")
     })
 
+    const bash = process.platform === "win32" ? process.env.DLINE_TEST_BASH : "/bin/bash"
+    it.runIf(bash)("reports each full Bash command to shell integration but retains none at the prompt", async () => {
+        const { warm, submissions } = host()
+        const options = await warm("/bin/bash")
+        const child = promisify(execFile)(bash!, ["--noprofile", "--norc", "--noediting", "-i"], {
+            cwd: process.env.DLINE_DIR,
+            env: { ...process.env, ...options.env, HOME: process.env.DLINE_DIR, INPUTRC: "/dev/null", PS1: "" },
+            timeout: 5_000,
+        })
+        // VS Code reads the last history line at execution start; BASH_COMMAND alone loses the second half.
+        const first = "report; (exit 7)"
+        const second = "report; (exit 0)"
+        child.child.stdin?.end(
+            [
+                "HISTCONTROL=ignoreboth; __vsc_history_verify=0; exec 3>&1",
+                `report() { if [[ $__vsc_history_verify == 1 ]]; then builtin history 1; else echo partial; fi; }`,
+                `PROMPT_COMMAND='echo status:$?'; PS1='$(echo prompt:$HISTFILE:$(builtin history 1) >&3)'`,
+                submissions[0],
+                first,
+                second,
+                "exit",
+                "",
+            ].join("\n"),
+        )
+        const { stdout } = await child
+        expect(
+            stdout
+                .trim()
+                .split(/\r?\n/)
+                .slice(-6)
+                .map((line) => line.replace(/^\s*\d+\s+/, "")),
+        ).toEqual([first, "status:7", "prompt:/dev/null:", second, "status:0", "prompt:/dev/null:"])
+    })
+
     it("passes the null device into WSL without assuming the distro shell or dropping other mappings", async () => {
         const { warm, submissions } = host()
         const options = await warm("C:\\Windows\\System32\\wsl.exe", { WSLENV: "SDK/p:HISTFILE/p:FLAGS/u" })
