@@ -252,7 +252,7 @@ e2e(
             await expectLanguage(panel, "zh-CN")
 
             await general(page, sidebar)
-            await sidebar.getByTestId("tab-features").click()
+            await sidebar.getByTestId("tab-context-manager").click()
             await expect(sidebar.getByRole("switch", { name: "自动压缩", exact: true })).toBeVisible()
             await writeFile(testInfo.outputPath("ui-language-zh-settings.png"), await captureWindow(browsing.app, page))
             await sidebar.getByTestId("tab-browser").click()

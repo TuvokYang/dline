@@ -76,7 +76,10 @@ function withoutUndefined<T extends object>(source: T): Partial<T> {
  * replacement: fields the vendor does not report keep their stored values. This
  * matters most for pricing, which several listing endpoints omit entirely.
  */
-function overlayRemoteModel(remote: ModelInfo, stored: ModelInfo): ModelInfo {
+function overlayRemoteModel(remote: ModelInfo, stored: ModelInfo, partialRates: boolean): ModelInfo {
+    const prices = remote.pricing?.strategy?.flat?.prices
+    const previous = stored.pricing?.strategy?.flat?.prices
+    const mergeRates = partialRates && prices && previous && remote.pricing?.currency === stored.pricing?.currency
     return {
         ...stored,
         ...withoutUndefined(remote),
@@ -84,7 +87,9 @@ function overlayRemoteModel(remote: ModelInfo, stored: ModelInfo): ModelInfo {
             remote.capabilities || stored.capabilities
                 ? mergeCapabilities(stored.capabilities, remote.capabilities ?? {})
                 : undefined,
-        pricing: remote.pricing ?? stored.pricing,
+        pricing: mergeRates
+            ? { ...remote.pricing, strategy: { flat: { prices: { ...previous, ...withoutUndefined(prices) } } } }
+            : (remote.pricing ?? stored.pricing),
         apiFormats: remote.apiFormats ?? stored.apiFormats,
         userDefined: stored.userDefined === true ? true : false,
     }
@@ -103,12 +108,15 @@ function overlayRemoteModels(remote: ProviderModelsConfig, stored: ProviderModel
         models[modelId] = storedModel
     }
 
+    const partialRates = remote.provider === "openrouter" || remote.provider === "vercel-ai-gateway"
     for (const [modelId, remoteModel] of Object.entries(remote.models)) {
         const storedModel = stored.models[modelId]
         if (storedModel?.userDefined === true) {
             continue
         }
-        models[modelId] = storedModel ? overlayRemoteModel(remoteModel, storedModel) : { ...remoteModel, userDefined: false }
+        models[modelId] = storedModel
+            ? overlayRemoteModel(remoteModel, storedModel, partialRates)
+            : { ...remoteModel, userDefined: false }
     }
 
     return models

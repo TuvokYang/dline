@@ -1,3 +1,5 @@
+import { appName } from "@shared/brand/product"
+
 export const composerEn = {
     "chatInput.view.messagePlaceholder": "Type a message...",
     "chatInput.view.taskPlaceholder": "Type your task here...",
@@ -25,8 +27,8 @@ export const composerEn = {
     }) => `${shortHash} by ${author} on ${date}`,
     "chatInput.mode.plan": "Plan",
     "chatInput.mode.act": "Act",
-    "chatInput.mode.actDescription": "In Act mode, Dline will complete the task immediately",
-    "chatInput.mode.planDescription": "In Plan mode, Dline will gather information to architect a plan",
+    "chatInput.mode.actDescription": `In Act mode, ${appName} will complete the task immediately`,
+    "chatInput.mode.planDescription": `In Plan mode, ${appName} will gather information to architect a plan`,
     "chatInput.mode.toggleShortcut": ({ shortcut }: { shortcut: string }) => `Toggle w/ ${shortcut}`,
     "chatInput.switch.checking": "Checking...",
     "chatInput.switch.confirm": "Confirm",
@@ -37,14 +39,11 @@ export const composerEn = {
     "chatInput.switch.confirmationRequired": "Confirmation required",
     "chatInput.switch.targetProfile": "target Profile",
     "chatInput.switch.activating": ({ profile }: { profile: string }) => `Activating ${profile}...`,
-    "chatInput.send.readOnly":
-        "This task is open in another Dline window and is read-only here. Your message was kept; continue the task in that window.",
+    "chatInput.send.readOnly": `This task is open in another ${appName} window and is read-only here. Your message was kept; continue the task in that window.`,
     "chatInput.send.staging": "Attachments are still being added. Send again once they are ready.",
     "chatInput.send.failed": "An attachment could not be added. Retry or remove it before sending.",
-    "chatInput.send.input_not_ready":
-        "Dline cannot take input yet. Your message was kept; send it again once the input is ready.",
-    "chatInput.send.submission_rejected":
-        "Dline could not accept this message, possibly because an attachment is no longer available. Your message was kept; remove or re-add the attachment and send again.",
+    "chatInput.send.input_not_ready": `${appName} cannot take input yet. Your message was kept; send it again once the input is ready.`,
+    "chatInput.send.submission_rejected": `${appName} could not accept this message, possibly because an attachment is no longer available. Your message was kept; remove or re-add the attachment and send again.`,
     "chatInput.send.queue_full":
         "The input queue is full. Your message was kept; wait for a queued message to be sent or remove one before adding another.",
     "chatInput.action.send": "Send message",
@@ -153,13 +152,13 @@ export const composerEn = {
     "chatInput.common.retry": "Retry",
     "chatInput.common.remove": "Remove",
     "chatInput.auto.none": "None",
-    "chatInput.auto.title": "Auto-approve:",
+    "chatInput.auto.title": "Auto-approve",
     "chatInput.auto.yolo": "Auto-approve: YOLO",
     "chatInput.auto.yoloEnabled": ({ settings }: { settings: string }) => `YOLO mode is enabled. ${settings}.`,
     "chatInput.auto.disableSettings": "Disable it in Settings",
     "chatInput.auto.open": "Open auto-approve settings",
     "chatInput.auto.close": "Close auto-approve settings",
-    "chatInput.auto.description": "Let Dline take these actions without asking for approval.",
+    "chatInput.auto.description": `Let ${appName} take these actions without asking for approval.`,
     "chatInput.auto.group.read": "Read operations",
     "chatInput.auto.group.write": "Write operations",
     "chatInput.auto.group.command": "Command operations",

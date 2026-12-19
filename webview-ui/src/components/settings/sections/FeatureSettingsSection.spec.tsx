@@ -15,14 +15,12 @@ vi.mock("@/context/ExtensionStateContext", () => ({
         mcpDisplayMode: "rich",
         strictPlanModeEnabled: false,
         yoloModeToggled: false,
-        useAutoCondense: false,
         subagentsEnabled: false,
         imageGenerationEnabled: false,
         clineWebToolsEnabled: false,
         localWebSearchEngine: "duckduckgo",
         searxngSearchUrl: undefined,
         worktreesEnabled: { user: true, featureFlag: true },
-        focusChainSettings: { enabled: false, remindClineInterval: 6 },
         remoteConfigSettings: {},
         backgroundEditEnabled: false,
         doubleCheckCompletionEnabled: false,
@@ -193,6 +191,15 @@ describe("FeatureSettingsSection", () => {
         fireEvent.click(webToolsSwitch as Element)
 
         expect(mockUpdateSetting).toHaveBeenCalledWith("clineWebToolsEnabled", true)
+    })
+
+    it("leaves the compression and focus chain controls to the Context Manager tab", () => {
+        render(<FeatureSettingsSection renderSectionHeader={() => null} />)
+
+        expect(screen.queryByRole("switch", { name: "Auto Compact" })).toBeNull()
+        expect(screen.queryByRole("switch", { name: "Focus Chain" })).toBeNull()
+        expect(screen.queryByRole("slider", { name: "Reminder Interval (1-10)" })).toBeNull()
+        expect(screen.queryByRole("spinbutton", { name: "Environment reset interval" })).toBeNull()
     })
 
     it("configures only Dline local search engines from the Agent section", () => {

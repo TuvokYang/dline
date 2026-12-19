@@ -818,7 +818,7 @@ e2e(
             }
 
             await page.getByRole("button", { name: "Settings", exact: true }).click()
-            await sidebar.getByTestId("tab-features").click()
+            await sidebar.getByTestId("tab-context-manager").click()
             const autoCompact = sidebar.getByRole("switch", { name: "Auto Compact", exact: true })
             await expect(autoCompact).toHaveAttribute("aria-checked", "false")
             await autoCompact.click()

@@ -15,6 +15,24 @@ export interface WorkspaceRoot {
     commitHash?: string // Optional latest commit hash/changeset ID for VCS tracking
 }
 
+export interface WorktreeLocation {
+    path: string
+    branch?: string
+    commit?: string
+}
+
+/** Confirmed only for this task opening. An absent worktree denotes the workspace folder itself. */
+export interface CommandLocation {
+    rootPath: string
+    worktree?: WorktreeLocation
+}
+
+/** Live editor metadata, not a task execution root or a persisted workspace preference. */
+export interface WorkspaceLocation extends WorkspaceRoot {
+    worktree?: WorktreeLocation
+    linkedWorktrees?: readonly WorktreeLocation[]
+}
+
 // Example usage:
 // const workspaceRoots: WorkspaceRoot[] = [
 //   {

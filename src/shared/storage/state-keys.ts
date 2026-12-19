@@ -14,6 +14,7 @@ import { BrowserSettings, DEFAULT_BROWSER_SETTINGS } from "@shared/BrowserSettin
 import { type ChatInputSendShortcut, DEFAULT_CHAT_INPUT_SEND_SHORTCUT } from "@shared/ChatInputSendShortcut"
 import { ClineRulesToggles } from "@shared/cline-rules"
 import { DEFAULT_MAX_PARALLEL_SUBAGENTS, DEFAULT_MAX_PARALLEL_TOOL_CALLS } from "@shared/concurrency-limits"
+import { DEFAULT_ENVIRONMENT_RESET_INTERVAL, normalizeEnvironmentResetInterval } from "@shared/environment-reset"
 import { DEFAULT_FOCUS_CHAIN_SETTINGS, FocusChainSettings } from "@shared/FocusChainSettings"
 import { HistoryItem } from "@shared/HistoryItem"
 import { DEFAULT_MCP_DISPLAY_MODE, McpDisplayMode } from "@shared/McpDisplayMode"
@@ -234,6 +235,14 @@ const USER_SETTINGS_FIELDS = {
     autoCondenseMaxContextTokens: {
         default: DEFAULT_AUTO_CONDENSE_MAX_CONTEXT_TOKENS as number,
         transform: normalizeAutoCondenseMaxContextTokens,
+    },
+    /**
+     * Turns between periodic full environment rebuilds. 0 stops the periodic
+     * rebuild; change-driven environment updates keep flowing either way.
+     */
+    environmentResetInterval: {
+        default: DEFAULT_ENVIRONMENT_RESET_INTERVAL as number,
+        transform: normalizeEnvironmentResetInterval,
     },
     subagentsEnabled: { default: true as boolean },
     mcpEnabled: { default: true as boolean },

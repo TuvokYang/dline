@@ -85,6 +85,7 @@ export interface TaskConfig {
     taskId: string
     ulid: string
     cwd: string
+    hasDirectorySelection?: boolean
     mode: Mode
     strictPlanModeEnabled: boolean
     yoloModeToggled: boolean

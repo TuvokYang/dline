@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { ToolUse } from "@core/assistant-message"
+import { DlineDefaultTool } from "@shared/tools"
 import { isTurnEndingToolUse } from "../../../assistant-message-order"
 import { getInteraction, specializedToolApprovalKind } from "../../../interaction/InteractionRegistry"
 import {
@@ -10,7 +11,9 @@ import {
     resolveToolLanes,
 } from "../../../kernel"
 import { approvalInteractionId } from "../../../tools/approval-interaction"
+import { commandWorkspaceHint } from "../../../tools/handlers/command-workdirectory"
 import type { ToolExecutorCoordinator } from "../../../tools/ToolExecutorCoordinator"
+import type { PlannedProviderTool } from "../../provider/service/ProviderRequest"
 import type { ToolAdmissionSnapshot } from "../ToolAdmissionRegistry"
 import { isAwayFeedbackTool } from "./AwayToolPolicy"
 
@@ -80,6 +83,29 @@ function approval(
         actionRules: approvalActionRules(result.presentation?.ask),
         ...(result.scope?.awayCommand === "external" ? { externalCommand: true as const } : {}),
     }
+}
+
+/** Bind before the first await, not when a queued or restored invocation eventually runs. */
+export async function planProviderTool(
+    coordinator: ToolExecutorCoordinator,
+    tool: ToolUse,
+    readSnapshot: (block: ToolUse, cwd?: string) => ToolAdmissionSnapshot | Promise<ToolAdmissionSnapshot>,
+    directory?: string,
+): Promise<PlannedProviderTool> {
+    if (!directory) return planProductionTool(coordinator, tool, await readSnapshot(tool))
+    const bindCommand =
+        tool.name === DlineDefaultTool.BASH &&
+        tool.params.workdirectory === undefined &&
+        tool.params.command &&
+        !commandWorkspaceHint(tool.params.command)
+    const effective = bindCommand ? { ...tool, params: { ...tool.params, workdirectory: directory } } : tool
+    const snapshot = await readSnapshot(effective, directory)
+    const plan = planProductionTool(coordinator, effective, {
+        ...snapshot,
+        cwd: directory,
+        usesCommandDefault: tool.name === DlineDefaultTool.BASH,
+    })
+    return { ...plan, workingDirectory: directory, ...(bindCommand ? { executionInput: effective.params } : {}) }
 }
 
 /** Plan one tool from value-only admission facts without canonical target I/O. */

@@ -2,19 +2,23 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { ToolUse } from "@core/assistant-message"
+import { resolveWorkspacePath } from "@core/workspace"
+import { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
+import { VcsType } from "@shared/multi-root/types"
 import { AutoApprovalSettingsRequest } from "@shared/proto/dline/state"
 import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it, vi } from "vitest"
 import { resolvePermissionScope } from "../../../kernel/turn/approval-kind"
 import { AccessMcpResourceHandler } from "../../../tools/handlers/AccessMcpResourceHandler"
+import { ExecuteCommandToolHandler } from "../../../tools/handlers/ExecuteCommandToolHandler"
 import { FilesystemOperationToolHandler } from "../../../tools/handlers/FilesystemOperationToolHandler"
 import { GenerateImageToolHandler } from "../../../tools/handlers/GenerateImageToolHandler"
 import { UseMcpToolHandler } from "../../../tools/handlers/UseMcpToolHandler"
 import { WebFetchToolHandler } from "../../../tools/handlers/WebFetchToolHandler"
 import { ToolExecutorCoordinator } from "../../../tools/ToolExecutorCoordinator"
 import { ProductionApprovalPolicyAdapter } from "../../policy/ProductionApprovalPolicyAdapter"
-import { planProductionTool } from "../production/ProductionToolPlanner"
+import { planProductionTool, planProviderTool } from "../production/ProductionToolPlanner"
 import {
     prepareRegisteredToolAdmission,
     reviewRegisteredToolBoundary,
@@ -901,6 +905,75 @@ describe("ToolAdmissionRegistry", () => {
 
         expect(result).toMatchObject({ outcome: "admitted", decision: { kind: "manual", scope, ceiling: "manual_only" } })
         expect(run).not.toHaveBeenCalled()
+    })
+
+    it("pins only unqualified commands before admission and never grants an external default", async () => {
+        const coordinator = new ToolExecutorCoordinator()
+        coordinator.register(new ExecuteCommandToolHandler())
+        const cwd = path.resolve("project")
+        const other = path.resolve("other")
+        const linked = path.resolve("linked")
+        const state = snapshot({ cwd, workspaceRoots: [cwd, other], blanket: { approveAll: true }, isMultiRootEnabled: true })
+        const call = block(DlineDefaultTool.BASH, { command: "echo ok", requires_approval: "false" })
+        const seen: Array<string | undefined> = []
+        const read = (input: ToolUse) => {
+            seen.push(input.params.workdirectory)
+            return state
+        }
+        const first = planProviderTool(coordinator, call, read, linked)
+        const next = await planProviderTool(coordinator, call, read, other)
+        const pending = await first
+        expect(pending.approval).toMatchObject({ kind: "manual", presentationWorkingDirectory: linked })
+        expect(pending.executionInput?.workdirectory).toBe(linked)
+        expect(next.approval.kind).toBe("automatic")
+        expect(next.executionInput?.workdirectory).toBe(other)
+        expect(call.params.workdirectory).toBeUndefined()
+        for (const params of [{ workdirectory: "explicit" }, { command: "@other:echo ok" }]) {
+            const explicit = { ...call, params: { ...call.params, ...params } }
+            expect((await planProviderTool(coordinator, explicit, read, linked)).executionInput).toBeUndefined()
+        }
+        expect(seen).toEqual([linked, other, "explicit", undefined])
+        const hinted = (name: string) => ({ ...call, params: { ...call.params, command: `@${name}:echo ok` } })
+        const unknown = await planProviderTool(coordinator, hinted("missing"), read, linked)
+        expect(unknown.approval).toMatchObject({ kind: "manual", presentationWorkingDirectory: linked })
+        expect((await planProviderTool(coordinator, hinted("other"), read, linked)).approval.kind).toBe("automatic")
+    })
+
+    it("resolves selected roots, external trees and explicit paths identically at admission and execution", async () => {
+        const primary = path.resolve("project")
+        const other = path.resolve("other")
+        const linked = path.resolve("linked")
+        const roots = [primary, other].map((dir) => ({ name: path.basename(dir), path: dir, vcs: VcsType.Git }))
+        const manager = new WorkspaceRootManager(roots)
+        for (const [cwd, target, expected, scope] of [
+            [other, "item", path.join(other, "item"), "read_workspace"],
+            [linked, "item", path.join(linked, "item"), "read_external"],
+            [linked, "@project:item", path.join(primary, "item"), "read_workspace"],
+            [other, path.join(linked, "item"), path.join(linked, "item"), "read_external"],
+        ]) {
+            const tool = block(DlineDefaultTool.FILE_READ, { path: target })
+            const state = snapshot({
+                cwd,
+                workspaceRoots: [primary, other],
+                workspaceRootEntries: roots,
+                primaryWorkspaceRoot: primary,
+                isMultiRootEnabled: true,
+            })
+            const admission = prepareRegisteredToolAdmission({
+                canonicalToolName: DlineDefaultTool.FILE_READ,
+                block: tool,
+                snapshot: state,
+                description: "read",
+                run: async () => undefined,
+            })
+            expect(admission).toMatchObject({ outcome: "admitted", decision: { scope } })
+            expect(resolveWorkspacePath({ cwd, workspaceManager: manager, isMultiRootEnabled: true }, target)).toMatchObject({
+                absolutePath: expected,
+            })
+            const boundary = await reviewRegisteredToolBoundary(tool, DlineDefaultTool.FILE_READ, state)
+            expect(boundary).toMatchObject({ outcome: "approved", canonicalPaths: [expected] })
+        }
+        expect(manager.getPrimaryRoot()?.path).toBe(primary)
     })
 
     it("projects the lexical command workdirectory before target I/O", () => {

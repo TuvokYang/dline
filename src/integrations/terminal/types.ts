@@ -40,7 +40,8 @@ export interface TerminalProcessEvents {
     continue: []
     completed: [details?: TerminalCompletionDetails]
     error: [error: Error]
-    no_shell_integration: []
+    /** Recovery requires both a verified exit code and output isolated to the current command. */
+    no_shell_integration: [recovery: "complete" | "incomplete"]
 }
 
 /**
@@ -204,7 +205,10 @@ export type TerminalProcessResultPromise = Promise<void> &
         /** Listen for error events */
         on(event: "error", listener: (error: Error) => void): TerminalProcessResultPromise
         /** Listen for no shell integration event */
-        on(event: "no_shell_integration", listener: () => void): TerminalProcessResultPromise
+        on(
+            event: "no_shell_integration",
+            listener: (...args: TerminalProcessEvents["no_shell_integration"]) => void,
+        ): TerminalProcessResultPromise
         /** Listen once for any event */
         once(event: string, listener: (...args: any[]) => void): TerminalProcessResultPromise
     }
@@ -607,8 +611,8 @@ export interface OrchestrationOptions {
     onOutputFrame?: (frame: readonly TerminalOutputLine[]) => void | Promise<void>
     /** @deprecated Use onOutputFrame for bounded runtime work. */
     onOutputLine?: (line: string, stream: TerminalOutputStream) => void
-    /** Whether to show shell integration warning with suggestion */
-    showShellIntegrationSuggestion?: boolean
+    /** Record an unsuppressed recovery failure and choose whether to suggest background execution. */
+    shouldSuggestBackground?: () => boolean
     /**
      * Callback invoked when user clicks "Proceed While Running".
      * Used to start background command tracking in the terminal manager.

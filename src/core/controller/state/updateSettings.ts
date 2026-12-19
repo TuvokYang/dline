@@ -8,6 +8,11 @@ import {
     MIN_AUTO_CONDENSE_TRIGGER_PERCENT,
 } from "@shared/auto-condense"
 import { resolveMaxParallelSubagents, resolveMaxParallelToolCalls } from "@shared/concurrency-limits"
+import {
+    DISABLED_ENVIRONMENT_RESET_INTERVAL,
+    isValidEnvironmentResetInterval,
+    MAX_ENVIRONMENT_RESET_INTERVAL,
+} from "@shared/environment-reset"
 import { Empty } from "@shared/proto/dline/common"
 import { PlanActMode, McpDisplayMode as ProtoMcpDisplayMode, UpdateSettingsRequest } from "@shared/proto/dline/state"
 import type { Settings, SettingsKey } from "@shared/storage/state-keys"
@@ -72,6 +77,12 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             throw new Error(`Unsupported local web search engine: ${localWebSearchEngine}`)
         }
 
+        const { environmentResetInterval } = request
+        if (environmentResetInterval !== undefined && !isValidEnvironmentResetInterval(environmentResetInterval)) {
+            throw new Error(
+                `Environment reset interval must be an integer from ${DISABLED_ENVIRONMENT_RESET_INTERVAL} to ${MAX_ENVIRONMENT_RESET_INTERVAL} turns`,
+            )
+        }
         const shouldUpdateMinReserve = request.autoCondenseMinReserveTokens !== undefined
         const shouldUpdateMaxReserve = request.autoCondenseMaxReserveTokens !== undefined
         let resolvedMinReserveTokens: number | undefined
@@ -419,6 +430,10 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         }
         if (shouldUpdateMaxReserve && resolvedMaxReserveTokens !== undefined) {
             controller.stateManager.setGlobalState("autoCondenseMaxReserveTokens", resolvedMaxReserveTokens)
+        }
+
+        if (environmentResetInterval !== undefined) {
+            controller.stateManager.setGlobalState("environmentResetInterval", environmentResetInterval)
         }
 
         // Update focus chain settings

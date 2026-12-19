@@ -588,7 +588,7 @@ export class CommandExecutor {
                 }
             },
             startInBackground: options?.startInBackground,
-            showShellIntegrationSuggestion: this.shouldShowBackgroundTerminalSuggestion(),
+            shouldSuggestBackground: () => this.shouldShowBackgroundTerminalSuggestion(),
             terminalType: useStandalone ? "standalone" : "vscode",
         })
 

@@ -94,6 +94,8 @@ export interface PermissionScopeContext {
     passivePreview?: boolean
     /** True when the call's target lies outside every workspace root. */
     isExternalPath?: boolean
+    /** Selecting a linked worktree is not permission to run commands outside the workspace. */
+    usesCommandDefault?: boolean
     /** True when the command matched the safe-command classifier. */
     isSafeCommand?: boolean
     /** Optional tool-local gate applied in addition to its permission-scope toggle. */
@@ -387,6 +389,9 @@ export function resolveApprovalKind(input: ApprovalKindInput): ApprovalDecision 
     const scope = resolvePermissionScope(input.toolName, input.context)
     const ceiling = resolveApprovalCeiling(scope, input.ceilings)
 
+    if (tool === KernelToolId.BASH && input.context?.usesCommandDefault && input.context.isExternalPath) {
+        return { kind: "manual", scope, ceiling: "manual_only" }
+    }
     if (tool === KernelToolId.BASH && input.context?.awayCommand)
         return {
             kind: input.context.awayCommand === "external" ? "manual" : "none",

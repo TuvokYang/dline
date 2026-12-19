@@ -18,6 +18,7 @@ import { type ConfigurableCeilings, type PermissionScopeContext, resolveLaneCont
 import { type ApprovedFilesystemCall, filesystemPaths, parseFilesystemCall } from "../../tools/filesystem/FilesystemCall"
 import { samePath } from "../../tools/filesystem/FilesystemTree"
 import type { FilesystemOperationRequest } from "../../tools/filesystem/types"
+import { commandWorkspaceHint } from "../../tools/handlers/command-workdirectory"
 import { parseFollowup } from "../../tools/utils/FollowupQuestion"
 import { findReplaceTextFiles } from "../../tools/utils/replace-text-files"
 import { declaresWritePath, resolveToolPathParam } from "../../tools/utils/tool-path-params"
@@ -45,6 +46,7 @@ export interface ToolAdmissionSnapshot {
     mcpServerUnavailable?: McpServerAvailability
     awayActive?: boolean
     awayCommandScope?: "workspace" | "external"
+    usesCommandDefault?: boolean
 }
 
 /** Inputs supplied by the coordinator for one registered handler. */
@@ -256,10 +258,23 @@ function resolveLexicalPath(candidate: string | undefined, snapshot: ToolAdmissi
                 (candidateRoot) => candidateRoot.path === workspaceHint || candidateRoot.path.includes(workspaceHint),
             )
         }
-        root ??= roots.find((candidateRoot) => candidateRoot.path === snapshot.primaryWorkspaceRoot) ?? roots[0]
-        if (root) return normalizedPath ? path.join(root.path, normalizedPath) : path.resolve(root.path)
+        return path.resolve(root?.path ?? snapshot.cwd, normalizedPath)
     }
     return path.isAbsolute(normalizedInput) ? path.resolve(normalizedInput) : path.resolve(snapshot.cwd, normalizedInput)
+}
+
+function commandTarget(block: ToolUse, snapshot: ToolAdmissionSnapshot): string {
+    const command = parameterValue(block, "command")
+    const hint = typeof command === "string" && snapshot.isMultiRootEnabled ? commandWorkspaceHint(command)?.[1] : undefined
+    const requested = declaredPath(block, DlineDefaultTool.BASH) ?? (hint ? `@${hint}:.` : undefined)
+    return resolveLexicalPath(requested, snapshot) ?? snapshot.cwd
+}
+
+function resolvedTargets(block: ToolUse, tool: DlineDefaultTool, snapshot: ToolAdmissionSnapshot): string[] {
+    if (tool === DlineDefaultTool.BASH) return [commandTarget(block, snapshot)]
+    return declaredPaths(block, tool)
+        .map((candidate) => resolveLexicalPath(candidate, snapshot))
+        .filter((candidate): candidate is string => candidate !== undefined)
 }
 
 function filesystemPath(value: string, snapshot: ToolAdmissionSnapshot): string | undefined {
@@ -360,7 +375,7 @@ function resolveScopeContext(
         }
     }
     const roots = projectRoots(snapshot)
-    const absolutePaths = declaredPaths(block, toolName).map((candidate) => resolveLexicalPath(candidate, snapshot))
+    const absolutePaths = resolvedTargets(block, toolName, snapshot)
     const requiresApproval = String(parameterValue(block, "requires_approval") ?? "").toLowerCase() === "true"
     const awayCommand = toolName === DlineDefaultTool.BASH && snapshot.awayActive ? snapshot.awayCommandScope : undefined
     return {
@@ -369,13 +384,13 @@ function resolveScopeContext(
                 ? awayCommand === "external"
                 : absolutePaths.some(
                       (absolutePath) =>
-                          absolutePath !== undefined &&
                           !isTrustedTaskRead(toolName, absolutePath, snapshot) &&
                           !roots.some((root) => isPathInsideRoot(absolutePath, root)),
                   ),
         ...(toolName === DlineDefaultTool.PREVIEW && block.params.path ? { readsPreviewFile: true } : {}),
         ...(toolName === DlineDefaultTool.PREVIEW && parsePreviewRun(block.params.run) === false ? { passivePreview: true } : {}),
         ...(awayCommand === undefined ? {} : { awayCommand }),
+        ...(snapshot.usesCommandDefault ? { usesCommandDefault: true } : {}),
         isSafeCommand: toolName === DlineDefaultTool.BASH ? !requiresApproval : false,
         isToolAutoApproveEnabled: resolveToolAutoApprove(toolName, snapshot),
     }
@@ -442,9 +457,7 @@ async function confirmScopeContext(
             absolutePaths =
                 typeof filePattern === "string" && filePattern.trim() ? await findReplaceTextFiles(snapshot.cwd, filePattern) : []
         } else {
-            absolutePaths = declaredPaths(block, toolName)
-                .map((candidate) => resolveLexicalPath(candidate, snapshot))
-                .filter((candidate): candidate is string => candidate !== undefined)
+            absolutePaths = resolvedTargets(block, toolName, snapshot)
         }
     } catch {
         return { scope: { ...lexical, isExternalPath: true }, canonicalPaths: [], confirmationFailed: true }
@@ -575,7 +588,7 @@ function buildPresentation(
             return { ask, body: typeof functionId === "string" ? `Terminate command ${functionId}` : description, notify }
         }
         const command = parameterValue(block, "command")
-        const workingDirectory = resolveLexicalPath(declaredPath(block, toolName), snapshot) ?? snapshot.cwd
+        const workingDirectory = commandTarget(block, snapshot)
         const commandLine = typeof command === "string" ? command : description
         // The directory is its own fact; `body` is the command line only.
         return { ask, body: commandLine, commandWorkingDirectory: workingDirectory, notify }
@@ -595,9 +608,11 @@ function buildPresentation(
     }
     // An unmapped tool gets a neutral card; borrowing another tool's key would render
     // its approval as that tool (a phase report, for instance).
+    const target = declaredPath(block, toolName)
+    const selected = snapshot.primaryWorkspaceRoot && snapshot.cwd !== snapshot.primaryWorkspaceRoot
     const body: UiSayTool = {
         tool: PRESENTATION_TOOLS[toolName] ?? "genericTool",
-        path: declaredPath(block, toolName) ?? description,
+        path: (selected ? resolveLexicalPath(target, snapshot) : target) ?? description,
         content: description,
     }
     return { ask, body: JSON.stringify(body), notify }

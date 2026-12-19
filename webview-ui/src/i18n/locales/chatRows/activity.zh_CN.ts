@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import type { UiResource } from "../../resource"
 import type { activityEn } from "./activity.en"
 
@@ -32,7 +33,7 @@ export const activityZhCN = {
     "chatRows.subagent.title": ({ phase, count, name }) => {
         switch (phase) {
             case "approval":
-                return count === 1 ? "Dline 想要使用一个子代理：" : "Dline 想要使用多个子代理："
+                return count === 1 ? `${appName} 想要使用一个子代理：` : `${appName} 想要使用多个子代理：`
             case "running":
                 return "正在使用子代理"
             case "finished":
@@ -101,7 +102,7 @@ export const activityZhCN = {
     "chatRows.subagent.runtime.thinkingEnabled": "已启用",
     "chatRows.subagent.runtime.thinkingDisabled": "已禁用",
     "chatRows.subagent.runtime.value": ({ label, value }) => `${label}：${value}`,
-    "chatRows.browser.phase.awaitingApproval": "Dline 想要使用浏览器",
+    "chatRows.browser.phase.awaitingApproval": `${appName} 想要使用浏览器`,
     "chatRows.browser.phase.declined": "浏览器启动未获批准",
     "chatRows.browser.phase.running": "浏览器会话运行中",
     "chatRows.browser.phase.completed": "浏览器会话已完成",
@@ -184,17 +185,17 @@ export const activityZhCN = {
     "chatRows.usage.refreshFailed": "无法刷新提供方用量。",
     "chatRows.usage.queryFailed": "用量查询失败",
     "chatRows.usage.resetFailed": "无法完成提供方速率限制重置。",
-    "chatRows.tips.doubleCheck": "在设置中启用“双重检查完成”，让 Dline 在结束任务前验证其工作。",
-    "chatRows.tips.rules": "在项目根目录添加 .clinerules 文件，为 Dline 提供项目专属说明。",
-    "chatRows.tips.planMode": "切换到 Plan 模式，在 Dline 采取行动前先讨论并规划方案。",
+    "chatRows.tips.doubleCheck": `在设置中启用“双重检查完成”，让 ${appName} 在结束任务前验证其工作。`,
+    "chatRows.tips.rules": `在项目根目录添加 .clinerules 文件，为 ${appName} 提供项目专属说明。`,
+    "chatRows.tips.planMode": `切换到 Plan 模式，在 ${appName} 采取行动前先讨论并规划方案。`,
     "chatRows.tips.mentions": "在聊天输入框中使用 @ 添加文件、文件夹或 URL 作为任务上下文。",
-    "chatRows.tips.mcp": "配置 MCP 服务器，让 Dline 能访问外部工具和 API。",
-    "chatRows.tips.checkpoints": "Dline 会在更改后创建检查点——你随时可以恢复到先前的状态。",
+    "chatRows.tips.mcp": `配置 MCP 服务器，让 ${appName} 能访问外部工具和 API。`,
+    "chatRows.tips.checkpoints": `${appName} 会在更改后创建检查点——你随时可以恢复到先前的状态。`,
     "chatRows.tips.compact": "使用 /compact 精简长对话，释放上下文窗口空间。",
     "chatRows.tips.autoApprove": "为文件读取等只读工具启用自动批准，加快探索速度。",
-    "chatRows.tips.quote": "使用引用按钮选中 Dline 回复中的文本，并在你的回复中引用它。",
-    "chatRows.tips.images": "你可以将图片拖入聊天，与 Dline 分享截图。",
-    "chatRows.tips.browser": "Dline 可以浏览网站——让它用浏览器测试你的本地开发服务器。",
+    "chatRows.tips.quote": `使用引用按钮选中 ${appName} 回复中的文本，并在你的回复中引用它。`,
+    "chatRows.tips.images": `你可以将图片拖入聊天，与 ${appName} 分享截图。`,
+    "chatRows.tips.browser": `${appName} 可以浏览网站——让它用浏览器测试你的本地开发服务器。`,
     "chatRows.tips.reportBug": "使用 /reportbug 快速提交带有诊断上下文的 GitHub 问题。",
     "chatRows.tips.disable": "你可以在 设置 → 功能 →“功能提示”中关闭这些提示。",
     "chatRows.env.workspace": "工作区",

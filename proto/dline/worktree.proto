@@ -13,6 +13,9 @@ service WorktreeService {
   // Lists all worktrees in the current repository
   rpc listWorktrees(EmptyRequest) returns (WorktreeList);
 
+  // Query a root's linked worktrees or select the default for future commands in this opening.
+  rpc commandDirectory(CommandDirectoryRequest) returns (CommandDirectoryResponse);
+
   // Creates a new worktree
   rpc createWorktree(CreateWorktreeRequest) returns (WorktreeResult);
 
@@ -42,6 +45,20 @@ service WorktreeService {
 
   // Tracks when the worktrees view is opened (for telemetry)
   rpc trackWorktreeViewOpened(TrackWorktreeViewOpenedRequest) returns (Empty);
+}
+
+message CommandDirectoryRequest {
+  Metadata metadata = 1;
+  string task_id = 2;
+  string task_instance_id = 3;
+  string root_path = 4;
+  // Absent: list only. Present: the workspace root itself or a linked worktree.
+  optional string select_path = 5;
+}
+
+message CommandDirectoryResponse {
+  repeated Worktree linked = 1;
+  string error = 2;
 }
 
 // Represents a single git worktree

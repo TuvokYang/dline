@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { ToolUse } from "@core/assistant-message"
 import { readSystemPromptComposition } from "@core/prompts/generators/system-prompt-composition"
 import { ToolPromptGenerator } from "@core/prompts/generators/ToolPromptGenerator"
+import { getPrompt } from "@core/prompts/i18n"
 import { resolveFrozenPromptRuntime } from "@core/prompts/system-prompt-cache/FrozenPromptRuntime"
 import type { StateManager } from "@core/storage/StateManager"
 import { DEFAULT_API_PROVIDER } from "@shared/api"
@@ -10,6 +11,7 @@ import { ServerTool } from "@shared/proto/dline/models/metadata"
 import { DlineDefaultTool } from "@shared/tools"
 import { startPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
+import { describeDirectory } from "../environment/EnvironmentManager"
 import type { ConversationViewEntry, JournalConversationView } from "../executors/provider/service/JournalConversationView"
 import type { ProviderJournalMessageMaterializer } from "../executors/provider/service/ProviderJournalMessageMaterializer"
 import type {
@@ -20,7 +22,7 @@ import type {
     ProviderRequestScope,
 } from "../executors/provider/service/ProviderRequest"
 import type { ProductionToolHandlerRuntime } from "../executors/tool/production/ProductionToolHandlerRuntime"
-import { planProductionTool } from "../executors/tool/production/ProductionToolPlanner"
+import { planProviderTool } from "../executors/tool/production/ProductionToolPlanner"
 import type { ToolAdmissionSnapshot } from "../executors/tool/ToolAdmissionRegistry"
 import type { TaskTurnAuthority } from "../explicit-instructions/TurnAuthority"
 import type { ExplicitInstructionDeclaration } from "../explicit-instructions/types"
@@ -35,6 +37,7 @@ import type { TaskPayloadStore } from "../stores"
 import type { ProviderDraftEnvelope } from "../stores/payload/TaskPayloadEnvelopes"
 import type { TaskStateManager } from "../TaskStateManager"
 import type { TaskApiHandlerOwner } from "./TaskApiHandlerOwner"
+import type { TaskCommandDirectory } from "./TaskCommandDirectory"
 
 interface RequestFrameCandidate {
     readonly frame: ProviderRequestFrame
@@ -52,13 +55,14 @@ export interface TaskProviderRequestFactoryOptions {
     readonly api: TaskApiHandlerOwner
     readonly promptContext: TaskPromptContextOwner
     readonly prompt: TaskPromptLifecycle
+    readonly directory?: TaskCommandDirectory
     /** The task's conversation, held in memory and read through the draft's position. */
     readonly conversation: JournalConversationView
     /** Reads the one-shot authority the round's admitted inputs carry. */
     readonly messages: ProviderJournalMessageMaterializer
     readonly authority: TaskTurnAuthority
     readonly tools: ProductionToolHandlerRuntime
-    readonly readAdmissionSnapshot: (block: ToolUse) => ToolAdmissionSnapshot | Promise<ToolAdmissionSnapshot>
+    readonly readAdmissionSnapshot: (block: ToolUse, cwd?: string) => ToolAdmissionSnapshot | Promise<ToolAdmissionSnapshot>
     /** The same predicate the prompt and tool execution use, so all three route Web tools alike. */
     readonly usesNativeToolCalls: NativeToolCallsPredicate
 }
@@ -109,8 +113,13 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
             // Every Profile, Mode or configuration change ends in a handler rebuild,
             // so handler identity is what tells whether this projection still applies.
             isCurrent: () => this.options.api.current() === frame.api,
-            planTool: async (tool: ToolUse) =>
-                planProductionTool(this.options.tools.coordinator, tool, await this.options.readAdmissionSnapshot(tool)),
+            planTool: (tool) =>
+                planProviderTool(
+                    this.options.tools.coordinator,
+                    tool,
+                    this.options.readAdmissionSnapshot,
+                    draft.workingDirectory,
+                ),
         }
     }
 
@@ -292,10 +301,20 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
         const serverTools = Object.freeze([
             ...new Set([...runtime.webSearchRoutingPlan.serverTools, ...requestScope.hostedImageGenerationPlan.serverTools]),
         ])
-        const systemPromptComposition = readSystemPromptComposition(frozen.composition)
+        // Keep the opening's prefix out of the durable prompt cache. Only a successful
+        // compaction advances contextLocation; ordinary changes travel in the journal.
+        const location = this.options.directory?.contextLocation
+        const suffix = location
+            ? `\n\n${describeDirectory(location)}\n${getPrompt("runtimeEnvironment", "taskDirectoryRule")}`
+            : ""
+        const composition = readSystemPromptComposition(frozen.composition)
+        const systemPromptComposition = composition && {
+            ...composition,
+            totalBytes: composition.totalBytes + Buffer.byteLength(suffix, "utf8"),
+        }
         return {
             api,
-            systemPrompt: frozen.text,
+            systemPrompt: frozen.text + suffix,
             tools,
             options: { serverTools, taskNamespace: this.options.taskId, retryOwner: "task" },
             nativeTools: Boolean(tools?.length),

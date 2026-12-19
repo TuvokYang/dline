@@ -4,9 +4,6 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ThinkingContent } from "./ThinkingContent"
 import { useThinkingScroll } from "./useThinkingScroll"
 
-const TASK_PROGRESS_OPEN = "<task_progress>"
-const TASK_PROGRESS_CLOSE = "</task_progress>"
-
 /**
  * The viewport classes of the reasoning row, reused verbatim.
  *
@@ -16,51 +13,6 @@ const TASK_PROGRESS_CLOSE = "</task_progress>"
  */
 const SUMMARY_VIEWPORT_CLASSNAMES =
     "max-h-[150px] overflow-y-auto text-description leading-normal break-words pl-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [direction:ltr]"
-
-export interface CompactionSummaryParts {
-    /** The prose that Markdown renders. */
-    body: string
-    /** The trailing protocol block, kept out of Markdown, or `null` when absent. */
-    taskProgress: string | null
-}
-
-/**
- * Split a trailing `<task_progress>` block off the prose it trails.
- *
- * Compaction promotes a task-progress block into its own protocol field, so an ordinary
- * summary carries none and this returns the content untouched. A legacy or refit payload can
- * still append one, and because that block is closure-delimited it is only lifted out when the
- * last closing tag belongs to the last opening tag.
- */
-export function splitTrailingTaskProgress(content: string): CompactionSummaryParts {
-    const trimmed = content.trimEnd()
-    if (!trimmed.endsWith(TASK_PROGRESS_CLOSE)) return { body: content, taskProgress: null }
-    const openIndex = trimmed.lastIndexOf(TASK_PROGRESS_OPEN)
-    if (openIndex === -1) return { body: content, taskProgress: null }
-    const block = trimmed.slice(openIndex)
-    if (block.indexOf(TASK_PROGRESS_CLOSE) !== block.length - TASK_PROGRESS_CLOSE.length) {
-        return { body: content, taskProgress: null }
-    }
-    return { body: trimmed.slice(0, openIndex).trimEnd(), taskProgress: block }
-}
-
-/** Shared Markdown summary body with any trailing `<task_progress>` block lifted beside it. */
-function CompactionSummaryBody({ content }: { content: string }) {
-    const { body, taskProgress } = splitTrailingTaskProgress(content)
-
-    return (
-        <>
-            <ThinkingContent content={body} />
-            {taskProgress !== null && (
-                <div
-                    className="ph-no-capture mt-2 border-description/30 border-l-2 pl-2 font-mono text-[0.9em] whitespace-pre-wrap break-words"
-                    data-testid="compaction-task-progress">
-                    {taskProgress}
-                </div>
-            )}
-        </>
-    )
-}
 
 /**
  * The reasoning row's viewport, reused for the collapsed compaction window.
@@ -106,16 +58,16 @@ function SummaryViewport({ children, isStreaming, testId }: { children: ReactNod
 export function CollapsedCompactionSummary({ content, isStreaming = false }: { content: string; isStreaming?: boolean }) {
     return (
         <SummaryViewport isStreaming={isStreaming} testId="compaction-summary-collapsed-window">
-            <CompactionSummaryBody content={content} />
+            <ThinkingContent content={content} />
         </SummaryViewport>
     )
 }
 
 /**
- * The expanded card: rendered Markdown, with any trailing progress block beside it.
+ * The expanded card: rendered Markdown with inline progress snapshots.
  *
  * The caller owns the viewport-bounded scroll region, so this stays a single scroll surface.
  */
 export function ExpandedCompactionSummary({ content }: { content: string }) {
-    return <CompactionSummaryBody content={content} />
+    return <ThinkingContent content={content} />
 }

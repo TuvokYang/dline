@@ -1,6 +1,6 @@
 // type that represents json data that is sent from extension to webview, called ExtensionMessage and has 'type' enum which can be 'plusButtonClicked' or 'settingsButtonClicked' or 'hello'
 
-import { WorkspaceRoot } from "@shared/multi-root/types"
+import type { CommandLocation, WorkspaceLocation } from "@shared/multi-root/types"
 import { RemoteConfigFields } from "@shared/storage/state-keys"
 import type { Environment } from "../config"
 import type { AggressiveRenderingSetting } from "./AggressiveRendering"
@@ -186,6 +186,8 @@ export interface ExtensionState {
     autoCondenseMinReserveTokens?: number
     autoCondenseMaxReserveTokens?: number
     autoCondenseMaxContextTokens?: number
+    /** Turns between periodic full environment rebuilds; 0 stops the periodic rebuild. */
+    environmentResetInterval?: number
     subagentsEnabled?: boolean
     mcpEnabled?: boolean
     mcpToolsOnDemandEnabled?: boolean
@@ -214,7 +216,8 @@ export interface ExtensionState {
     /** Process-local revision incremented after each local or externally observed Profile Catalog commit. */
     profileCatalogRevision: number
     // NEW: Add workspace information
-    workspaceRoots: WorkspaceRoot[]
+    workspaceRoots: WorkspaceLocation[]
+    commandDirectory?: CommandLocation & { taskId: string; taskInstanceId: string }
     primaryRootIndex: number
     isMultiRootWorkspace: boolean
     multiRootSetting: DlineFeatureSettings

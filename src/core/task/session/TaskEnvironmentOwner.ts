@@ -14,10 +14,12 @@ import type { TaskStateManager } from "../TaskStateManager"
 import type { DefaultToolHandlerState } from "../tools/state/ToolHandlerState"
 import type { TaskServices } from "../tools/types/TaskConfig"
 import type { TaskApiHandlerOwner } from "./TaskApiHandlerOwner"
+import type { TaskCommandDirectory } from "./TaskCommandDirectory"
 
 export interface TaskEnvironmentOwnerOptions {
     readonly taskId: string
     readonly cwd: string
+    readonly directory?: TaskCommandDirectory
     readonly host: TaskEnvironmentHost
     readonly stateManager: StateManager
     readonly settings: TaskStateManager
@@ -38,14 +40,10 @@ export interface TaskEnvironmentOwnerOptions {
 /**
  * Task-scoped owner of the environment block appended to every composed round.
  *
- * Wraps the host-facing projection behind the compose port so the compose
- * domain never learns about terminals, trackers or workspace roots. The first
- * round of a session carries the full file listing, later rounds only the
- * dynamic sections, matching the legacy request loop.
+ * Each draft captures its own directory, baseline and event receipts.
  */
 export class TaskEnvironmentOwner implements ComposeEnvironmentPort {
     private readonly projection: TaskEnvironmentProjection
-    private renderedFileDetails = false
 
     constructor(private readonly options: TaskEnvironmentOwnerOptions) {
         this.projection = new TaskEnvironmentProjection({
@@ -70,16 +68,20 @@ export class TaskEnvironmentOwner implements ComposeEnvironmentPort {
     async render(input: { readonly signal: AbortSignal; readonly turnId?: string }): Promise<RoundEnvironment> {
         if (input.signal.aborted) throw input.signal.reason
         await this.options.beforeRequest?.()
-        const snapshot = await this.projection.build(!this.renderedFileDetails, undefined, { requestId: input.turnId })
-        if (input.signal.aborted) throw input.signal.reason
-        return {
-            text: snapshot.text,
-            acknowledge: () => {
-                this.renderedFileDetails = true
-                this.projection.acknowledgeRequestSnapshots()
-                snapshot.acknowledge?.()
-            },
-        }
+        const directory = this.options.directory
+        const workingDirectory = directory?.override
+        const snapshot = await this.projection.build(true, undefined, {
+            requestId: input.turnId,
+            location: directory?.location,
+            contextLocation: directory?.contextLocation,
+        })
+        input.signal.throwIfAborted()
+        return { ...snapshot, workingDirectory }
+    }
+
+    reset() {
+        this.options.directory?.refreshContext()
+        this.projection.reset()
     }
 
     /**
@@ -90,7 +92,11 @@ export class TaskEnvironmentOwner implements ComposeEnvironmentPort {
      */
     async preview(input: { readonly signal: AbortSignal }): Promise<string | undefined> {
         if (input.signal.aborted) throw input.signal.reason
-        const { text } = await this.projection.build(!this.renderedFileDetails, undefined, { preview: true })
+        const { text } = await this.projection.build(true, undefined, {
+            preview: true,
+            location: this.options.directory?.location,
+            contextLocation: this.options.directory?.contextLocation,
+        })
         if (input.signal.aborted) throw input.signal.reason
         return text
     }

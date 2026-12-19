@@ -7,6 +7,7 @@ import {
     FlaskConical,
     HardDriveDownload,
     Info,
+    Layers,
     type LucideIcon,
     SlidersHorizontal,
     SquareMousePointer,
@@ -30,6 +31,7 @@ import SectionHeader from "./SectionHeader"
 import AboutSection from "./sections/AboutSection"
 import ApiConfigurationSection from "./sections/ApiConfigurationSection"
 import BrowserSettingsSection from "./sections/BrowserSettingsSection"
+import ContextManagerSettingsSection from "./sections/ContextManagerSettingsSection"
 import DebugSection from "./sections/DebugSection"
 import FeatureSettingsSection from "./sections/FeatureSettingsSection"
 import GeneralSettingsSection from "./sections/GeneralSettingsSection"
@@ -39,7 +41,16 @@ import TerminalSettingsSection from "./sections/TerminalSettingsSection"
 const IS_DEV = process.env.IS_DEV
 
 // Tab definitions
-type SettingsTabID = "api-config" | "features" | "browser" | "terminal" | "general" | "about" | "debug" | "remote-config"
+type SettingsTabID =
+    | "api-config"
+    | "features"
+    | "context-manager"
+    | "browser"
+    | "terminal"
+    | "general"
+    | "about"
+    | "debug"
+    | "remote-config"
 interface SettingsTab {
     id: SettingsTabID
     nameKey: Extract<UiMessageKey, `settings.${string}.name`>
@@ -63,6 +74,13 @@ export const SETTINGS_TABS: SettingsTab[] = [
         tooltipKey: "settings.features.tooltip",
         headingKey: "settings.features.heading",
         icon: CheckCheck,
+    },
+    {
+        id: "context-manager",
+        nameKey: "settings.contextManager.name",
+        tooltipKey: "settings.contextManager.tooltip",
+        headingKey: "settings.contextManager.heading",
+        icon: Layers,
     },
     {
         id: "browser",
@@ -251,6 +269,8 @@ const SettingsView = ({ onDone, targetSection }: SettingsViewProps) => {
                 return <GeneralSettingsSection renderSectionHeader={renderSectionHeader} />
             case "features":
                 return <FeatureSettingsSection renderSectionHeader={renderSectionHeader} />
+            case "context-manager":
+                return <ContextManagerSettingsSection renderSectionHeader={renderSectionHeader} />
             case "browser":
                 return <BrowserSettingsSection renderSectionHeader={renderSectionHeader} />
             case "terminal":

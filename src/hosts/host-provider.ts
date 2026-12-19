@@ -1,4 +1,5 @@
 import type { TaskFocusTarget } from "@shared/ExtensionMessage"
+import type { WorkspaceLocation } from "@shared/multi-root/types"
 import type { UiLanguage } from "@shared/UiLanguage"
 import type { PreviewService } from "@/core/ui-preview/PreviewService"
 import { WebviewProvider } from "@/core/webview"
@@ -40,6 +41,14 @@ export class HostProvider {
     createWebviewProvider: WebviewProviderCreator
     openPreviewPanel?: (input: OpenPreviewPanel) => Promise<void>
     taskNotificationUri?: (target: TaskFocusTarget) => Promise<string>
+    /** Read-only worktree metadata for the open roots of one controller. */
+    watchWorkspaceGit?: (
+        paths: readonly string[],
+        changed: () => void,
+    ) => {
+        get(path: string): WorkspaceLocation["worktree"]
+        dispose(): void
+    }
     /** Reject if the host cannot recycle an entry; never substitute permanent removal. */
     moveToTrash?: (path: string, recursive: boolean) => Promise<void>
     createDiffViewProvider: DiffViewProviderCreator

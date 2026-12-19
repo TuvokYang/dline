@@ -1,3 +1,5 @@
+import { appName } from "@shared/brand/product"
+
 /**
  * Product-owned error presentation for the chat rows.
  *
@@ -20,7 +22,7 @@ export const errorsEn = {
     "chatRows.errors.field.errorCode": "Error code",
     "chatRows.errors.field.requestId": "Request ID",
     "chatRows.errors.diffMismatch": "The model used search patterns that don't match anything in the file. Retrying...",
-    "chatRows.errors.ignoredPath": "Dline tried to access {path} which is blocked by the {file} file.",
+    "chatRows.errors.ignoredPath": `${appName} tried to access {path} which is blocked by the {file} file.`,
     "chatRows.errors.outOfCredits": "You have run out of credits.",
     "chatRows.errors.currentBalance": "Current Balance:",
     "chatRows.errors.totalSpent": "Total Spent:",

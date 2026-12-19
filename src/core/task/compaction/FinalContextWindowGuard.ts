@@ -18,7 +18,11 @@ import {
 } from "../ContextWindowIndicatorProjection"
 import { getHighContextPressureWarning, withHighContextPressureWarning } from "../environment-context"
 import type { CompactionFailurePresentationPort } from "../executors/compaction/ProductionCompactionAdapter"
-import type { ComposeContextWindowGuardPort, ContextWindowAdmission } from "../executors/compose/ProductionComposeAdapter"
+import type {
+    ComposeContextWindowGuardPort,
+    ContextWindowAdmission,
+    ContextWindowCandidate,
+} from "../executors/compose/ProductionComposeAdapter"
 import type { ProviderRequestFrame, ProviderRequestFramePort } from "../executors/provider/service/ProviderRequest"
 import { AUTOMATIC_COMPACTION_FAILED, AUTOMATIC_COMPACTION_WITHDRAWN } from "./CompactionRoundBarrier"
 import { estimateFramedRequestWithFrame, type FramedRequestEstimate } from "./FramedRequestEstimate"
@@ -95,7 +99,7 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
         return this.admitted
     }
 
-    async admit(input: { readonly signal: AbortSignal; readonly environment?: string }): Promise<ContextWindowAdmission> {
+    async admit(input: ContextWindowCandidate): Promise<ContextWindowAdmission> {
         // Wall time of the whole admission, frame build and any compaction
         // included; `outcome` separates rounds that compacted or refused.
         const span = startPerfPhase(PerfDomain.TurnPrepare, "context_guard", { taskId: this.options.taskId })
@@ -109,12 +113,9 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
         }
     }
 
-    private async admitMeasured(input: {
-        readonly signal: AbortSignal
-        readonly environment?: string
-    }): Promise<ContextWindowAdmission> {
+    private async admitMeasured(input: ContextWindowCandidate): Promise<ContextWindowAdmission> {
         let environment = input.environment
-        const frame = await this.options.frames.frame(input.signal)
+        let frame = await this.options.frames.frame(input.signal)
         let measured = await this.measure(frame, environment)
         if (measured.projection.shouldCompact && this.options.compaction) {
             const compaction = await this.options.compaction.compactForAdmission(input.signal)
@@ -123,15 +124,21 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
             if (compaction.kind === "failed") {
                 return { kind: "failed", reason: AUTOMATIC_COMPACTION_FAILED, presentation: compaction.error }
             }
-            if (compaction.kind === "completed") measured = await this.measure(frame, environment)
+            if (compaction.kind === "completed") {
+                if (input.afterCompaction) {
+                    environment = await input.afterCompaction()
+                    frame = await this.options.frames.frame(input.signal)
+                }
+                measured = await this.measure(frame, environment)
+            }
         }
         const warning = getHighContextPressureWarning({
             contextWindow: measured.estimate.contextWindow,
             lastApiReqTotalTokens: measured.projection.projectedUsageTokens,
             modelId: measured.estimate.modelId,
         })
-        if (warning && environment !== undefined) {
-            const warned = withHighContextPressureWarning(environment, warning)
+        if (warning && (input.includeWarning?.(warning) ?? environment !== undefined)) {
+            const warned = withHighContextPressureWarning(environment ?? "<environment_details>\n</environment_details>", warning)
             if (warned !== environment) {
                 environment = warned
                 measured = await this.measure(frame, environment)

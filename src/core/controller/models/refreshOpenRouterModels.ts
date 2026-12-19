@@ -1,6 +1,8 @@
 import { persistProviderCatalog } from "@core/model-registry/provider-catalog-storage"
 import { discoverProviderModels } from "@core/model-registry/remote/model-refresh"
 import { type ModelInfo, openRouterDefaultModelId } from "@shared/api"
+import { OpenRouterCompatibleModelInfo } from "@shared/proto/dline/models"
+import { toProtobufModels } from "@shared/proto-conversions/models/typeConversion"
 import { flatMeteredPricing, patchFlatPrices, readPriceSet, withBands } from "@shared/providers/pricing-shape"
 import { GEMINI_FLASH_MAX_OUTPUT_TOKENS, isGeminiFlashModel } from "@utils/model-utils"
 import cloneDeep from "clone-deep"
@@ -15,11 +17,13 @@ import {
 } from "@/shared/api"
 import { Logger } from "@/shared/services/Logger"
 import type { Controller } from ".."
+import { sendOpenRouterModelsEvent } from "./subscribeToOpenRouterModels"
 
 const OPENROUTER_PROVIDER_ID = "openrouter"
 
 // Track pending refresh promise to prevent duplicate concurrent fetches
 let pendingRefresh: Promise<Record<string, ModelInfo>> | null = null
+let pendingRefreshForced = false
 
 /**
  * Core function: Refreshes the OpenRouter models and returns application types
@@ -29,10 +33,20 @@ let pendingRefresh: Promise<Record<string, ModelInfo>> | null = null
 export async function refreshOpenRouterModels(controller: Controller, forceRefresh = false): Promise<Record<string, ModelInfo>> {
     // If a fetch is already in progress, return the same promise
     if (pendingRefresh) {
-        return pendingRefresh
+        // A manual refresh must not be satisfied by an automatic TTL/cache check.
+        if (forceRefresh && !pendingRefreshForced) {
+            const refresh = () => refreshOpenRouterModels(controller, true)
+            return pendingRefresh.then(refresh, refresh)
+        }
+        const models = await pendingRefresh
+        // The shared fetch only persisted through its first caller. Every joining
+        // panel still needs its own registry-version publication.
+        await controller.postStateToWebview()
+        return models
     }
 
     // Start new fetch and track the promise
+    pendingRefreshForced = forceRefresh
     pendingRefresh = (async () => {
         try {
             return await fetchAndCacheModels(controller, forceRefresh)
@@ -52,7 +66,8 @@ async function fetchAndCacheModels(controller: Controller, forceRefresh: boolean
 
         if (Object.keys(discovered).length > 0) {
             for (const [modelId, listedModel] of Object.entries(discovered)) {
-                // The listing is authoritative; the corrections below only add what it cannot express.
+                // Declared listing fields are authoritative; persistence overlays them on
+                // existing per-model metadata that the remote endpoint does not describe.
                 const modelInfo = cloneDeep(listedModel)
 
                 switch (modelId) {
@@ -205,7 +220,7 @@ async function fetchAndCacheModels(controller: Controller, forceRefresh: boolean
                     }
                 }
             }
-            await persistOpenRouterProviderModels(controller, models)
+            models = await persistOpenRouterProviderModels(controller, models)
             Logger.log("OpenRouter models fetched and saved")
         } else {
             throw new Error("Invalid response data when fetching OpenRouter models")
@@ -225,16 +240,24 @@ async function fetchAndCacheModels(controller: Controller, forceRefresh: boolean
 }
 
 /** Persist the dynamic catalog where ModelRegistry and provider editors preload it. */
-export async function persistOpenRouterProviderModels(controller: Controller, models: Record<string, ModelInfo>): Promise<void> {
-    await persistProviderCatalog({
+export async function persistOpenRouterProviderModels(
+    controller: Controller,
+    models: Record<string, ModelInfo>,
+): Promise<Record<string, ModelInfo>> {
+    const catalog = await persistProviderCatalog({
         providerId: OPENROUTER_PROVIDER_ID,
         providerName: "OpenRouter",
         baseUrl: "https://openrouter.ai/api/v1",
         billingMode: "token",
         models,
         preferredDefaultModelId: openRouterDefaultModelId,
+        reconciliationMode: "overlay-remote",
     })
     await controller.postStateToWebview()
+    await sendOpenRouterModelsEvent(
+        OpenRouterCompatibleModelInfo.create({ models: toProtobufModels(appendClineStealthModels(catalog.models)) }),
+    )
+    return catalog.models
 }
 
 /**

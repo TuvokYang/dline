@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import type { UiResource } from "../../resource"
 import type { headerEn } from "./header.en"
 
@@ -34,7 +35,7 @@ export const headerZhCN = {
     "chatInput.checkpoint.instructions": "查看说明",
     "chatInput.checkpoint.error": ({ message }) => `检查点初始化失败：${message}`,
     "chatInput.cache.warming": ({ round, target }) => `提示词缓存预热中（${round}/${target}）`,
-    "chatInput.cache.checking": "Dline 正在检查缓存输入是否随请求增长。",
+    "chatInput.cache.checking": `${appName} 正在检查缓存输入是否随请求增长。`,
     "chatInput.cache.low": "接近上下文限制时提示词缓存命中率偏低",
     "chatInput.cache.notImproving": "提示词缓存未见改善",
     "chatInput.cache.lowDescription": ({ rate }) =>

@@ -15,10 +15,6 @@ export const en = {
     "settings.ui.features.activeHelp": "Show currently active tasks in environment details.",
     "settings.ui.features.strictPlan": "Strict Plan Mode",
     "settings.ui.features.strictPlanHelp": "Prevents file edits while in Plan mode",
-    "settings.ui.features.compact": "Auto Compact",
-    "settings.ui.features.compactHelp": "Automatically compress conversation history.",
-    "settings.ui.features.focus": "Focus Chain",
-    "settings.ui.features.focusHelp": "Maintain context focus across interactions",
     "settings.ui.features.images": "Enable Image Generation",
     "settings.ui.features.imagesHelp": "Expose the generate_image tool and route calls through the configured image source.",
     "settings.ui.features.web": "Web Tools",
@@ -59,7 +55,6 @@ export const en = {
     "settings.ui.speech.configure": "Open API Configuration",
     "settings.ui.features.parallelSubagents": ({ max }: { max: number }) => `Max Parallel Subagents (1-${max})`,
     "settings.ui.features.parallelTools": ({ max }: { max: number }) => `Max Parallel Tool Calls (1-${max})`,
-    "settings.ui.features.reminder": "Reminder Interval (1-10)",
     "settings.ui.features.mcpDisplay": "MCP Display Mode",
     "settings.ui.features.mcpDisplayHelp":
         "Inline images and Markdown are detected automatically. Other responses use this mode. You can override it per response.",
@@ -73,6 +68,17 @@ export const en = {
     "settings.ui.away.automaticHelp":
         "Enter Away Mode after a new question or command approval waits ten minutes; timed-out commands are rejected. Command approvals while away are rejected after 60 seconds. Existing waits are not affected when enabled.",
     "settings.ui.away.saveError": "The Away Mode setting could not be saved. Try again.",
+    "settings.ui.context.compact": "Auto Compact",
+    "settings.ui.context.compactHelp": "Automatically compress conversation history.",
+    "settings.ui.context.focus": "Focus Chain",
+    "settings.ui.context.focusHelp": "Maintain context focus across interactions",
+    "settings.ui.context.reminder": "Reminder Interval (1-10)",
+    "settings.ui.context.saveError": "Could not save this Context Manager setting. Try again.",
+    "settings.ui.context.reset.label": "Environment reset interval",
+    "settings.ui.context.reset.description": ({ max }: { max: number }) =>
+        `By default (0), only changes are sent until the context is reinitialized after compaction. Set 1–${max} turns for periodic full updates.`,
+    "settings.ui.context.reset.invalid": ({ max }: { max: number }) => `Enter a whole number from 0 to ${max}.`,
+    "settings.ui.context.reset.saveError": "Could not save the environment reset interval. Try again.",
     "settings.ui.compact.description":
         "When the model window exceeds Maximum context, that absolute cap is the trigger center. Otherwise, the percentage-derived reserve is clamped between the minimum and maximum reserve. A 2K estimation tolerance is applied automatically.",
     "settings.ui.compact.point": "Compression point (%)",

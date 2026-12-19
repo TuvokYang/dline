@@ -1,4 +1,5 @@
 import type { FilesystemApprovalAction } from "@shared/AutoApprovalSettings"
+import { appName } from "@shared/brand/product"
 
 const plural = (count: number, singular: string, pluralForm = `${singular}s`) => `${count} ${count === 1 ? singular : pluralForm}`
 type ScaleArgs = { count: number; files?: number; truncated: boolean }
@@ -9,10 +10,16 @@ const scale = ({ count, files, truncated }: ScaleArgs, singular: string, pluralF
 type ReadArgs = { path: string; start?: number; end?: number; pending?: boolean }
 
 export const timelineEn = {
+    "chatInput.location.workspace": "Workspace",
+    "chatInput.location.loading": "Loading worktrees…",
+    "chatInput.location.saving": "Switching working directory…",
+    "chatInput.location.failed": "Could not confirm the working directory. Reopen the menu to retry.",
+    "chatInput.location.worktree": "Git worktree",
+    "chatInput.location.scope": "Switch the workspace for this task.",
     "chatInput.welcome.current": ({ label, branch }: { label: string; branch: string }) => `${label} ${branch}`,
     "chatInput.welcome.currentLabel": "Current:",
     "chatInput.welcome.detached": "detached HEAD",
-    "chatInput.welcome.worktrees": "View and manage git worktrees. Great for running parallel Dline tasks.",
+    "chatInput.welcome.worktrees": `View and manage git worktrees. Great for running parallel ${appName} tasks.`,
     "chatInput.timeline.collapseAll": "Collapse all activity",
     "chatInput.timeline.expandAll": "Expand all activity",
     "chatInput.timeline.bottom": "Scroll to bottom",

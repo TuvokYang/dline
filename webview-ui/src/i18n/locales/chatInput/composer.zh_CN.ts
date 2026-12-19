@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import type { UiResource } from "../../resource"
 import type { composerEn } from "./composer.en"
 
@@ -18,8 +19,8 @@ export const composerZhCN = {
     "chatInput.composer.gitCommitDescription": ({ shortHash, author, date }) => `${shortHash} 由 ${author} 提交于 ${date}`,
     "chatInput.mode.plan": "规划",
     "chatInput.mode.act": "执行",
-    "chatInput.mode.actDescription": "在执行模式下，Dline 会立即执行任务",
-    "chatInput.mode.planDescription": "在规划模式下，Dline 会收集信息以制定计划",
+    "chatInput.mode.actDescription": `在执行模式下，${appName} 会立即执行任务`,
+    "chatInput.mode.planDescription": `在规划模式下，${appName} 会收集信息以制定计划`,
     "chatInput.mode.toggleShortcut": ({ shortcut }) => `切换快捷键：${shortcut}`,
     "chatInput.switch.checking": "检查中…",
     "chatInput.switch.confirm": "确认",
@@ -30,12 +31,11 @@ export const composerZhCN = {
     "chatInput.switch.confirmationRequired": "需要确认",
     "chatInput.switch.targetProfile": "目标配置",
     "chatInput.switch.activating": ({ profile }) => `正在启用 ${profile}…`,
-    "chatInput.send.readOnly": "此任务已在另一个 Dline 窗口中打开，在此处为只读。消息已保留；请在该窗口中继续任务。",
+    "chatInput.send.readOnly": `此任务已在另一个 ${appName} 窗口中打开，在此处为只读。消息已保留；请在该窗口中继续任务。`,
     "chatInput.send.staging": "附件仍在添加中。请在准备就绪后再次发送。",
     "chatInput.send.failed": "无法添加某个附件。请在发送前重试或移除该附件。",
-    "chatInput.send.input_not_ready": "Dline 暂时无法接收输入。消息已保留；请在输入就绪后再次发送。",
-    "chatInput.send.submission_rejected":
-        "Dline 无法接收此消息，可能是因为某个附件已不可用。消息已保留；请移除或重新添加附件后再次发送。",
+    "chatInput.send.input_not_ready": `${appName} 暂时无法接收输入。消息已保留；请在输入就绪后再次发送。`,
+    "chatInput.send.submission_rejected": `${appName} 无法接收此消息，可能是因为某个附件已不可用。消息已保留；请移除或重新添加附件后再次发送。`,
     "chatInput.send.queue_full": "输入队列已满。消息已保留；请等待队列中的消息发送或移除一条后再添加。",
     "chatInput.action.send": "发送消息",
     "chatInput.action.resume": "恢复任务",
@@ -136,13 +136,13 @@ export const composerZhCN = {
     "chatInput.common.retry": "重试",
     "chatInput.common.remove": "移除",
     "chatInput.auto.none": "无",
-    "chatInput.auto.title": "自动批准：",
+    "chatInput.auto.title": "自动批准",
     "chatInput.auto.yolo": "自动批准：YOLO",
     "chatInput.auto.yoloEnabled": ({ settings }) => `已启用 YOLO 模式。${settings}。`,
     "chatInput.auto.disableSettings": "在设置中禁用",
     "chatInput.auto.open": "打开自动批准设置",
     "chatInput.auto.close": "关闭自动批准设置",
-    "chatInput.auto.description": "允许 Dline 无需询问批准即可执行这些操作。",
+    "chatInput.auto.description": `允许 ${appName} 无需询问批准即可执行这些操作。`,
     "chatInput.auto.group.read": "读取操作",
     "chatInput.auto.group.write": "写入操作",
     "chatInput.auto.group.command": "命令操作",

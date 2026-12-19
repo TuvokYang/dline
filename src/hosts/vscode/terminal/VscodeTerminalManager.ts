@@ -294,9 +294,7 @@ export class VscodeTerminalManager implements ITerminalManager {
                 terminalId: vscodeTerminalInfo.id,
                 capability: "no_shell_integration",
             })
-            // The timing above says how long the wait cost; this says what the
-            // system lost. Without shell integration there is no authoritative
-            // exit code, so the terminal is retired instead of reused.
+            // A recovered exit marker proves one result, not that the shell is safe to reuse.
             recordDiagnostic(DiagnosticDomain.Terminal, "shell_integration_unavailable", DiagnosticOutcome.Degraded, {
                 terminalId: vscodeTerminalInfo.id,
             })

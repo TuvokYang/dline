@@ -62,6 +62,30 @@ describe("StateManager — Per-Task Settings Isolation", () => {
         })
     })
 
+    describe("environment reset interval setting", () => {
+        it("should read the declared default before anything is written", () => {
+            expect(sm.getGlobalSettingsKey("environmentResetInterval")).toBe(0)
+        })
+        it("should keep an explicit off switch across commit and reopen", async () => {
+            sm.setGlobalState("environmentResetInterval", 12)
+            await sm.flushPendingState()
+            sm.setGlobalState("environmentResetInterval", 0)
+            expect(sm.getGlobalSettingsKey("environmentResetInterval")).toBe(0)
+
+            await sm.flushPendingState()
+            await StateManager.resetForTest()
+            const reopened = await StateManager.initialize(createStorageContext({ clineDir: tempDir }))
+            expect(reopened.getGlobalSettingsKey("environmentResetInterval")).toBe(0)
+        })
+        it("should keep the upper bound across commit and reopen", async () => {
+            sm.setGlobalState("environmentResetInterval", 256)
+            await sm.flushPendingState()
+            await StateManager.resetForTest()
+            const reopened = await StateManager.initialize(createStorageContext({ clineDir: tempDir }))
+            expect(reopened.getGlobalSettingsKey("environmentResetInterval")).toBe(256)
+        })
+    })
+
     it("defaults quota resume on and preserves an explicit false across commit and reopen", async () => {
         expect(sm.getGlobalSettingsKey("autoRetryUsageLimit")).toBe(true)
         const request = UpdateSettingsRequest.create({ autoRetryUsageLimit: false })

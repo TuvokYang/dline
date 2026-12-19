@@ -24,6 +24,7 @@ import type {
 } from "@/integrations/terminal/types"
 import { Logger } from "@/shared/services/Logger"
 
+const FALLBACK_CAPTURE_DELAY_MS = 3_000
 const MARKER_SNAPSHOT_TIMEOUT_MS = 5_000
 /**
  * An execution end only hints that the marker may be on screen: the terminal renders the marker
@@ -267,32 +268,35 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
             await this.waitForCompletionDetails()
             this.complete()
         } else {
-            // no shell integration detected, we'll fallback to running the command and capturing the terminal's output after some time
             telemetryService.captureTerminalOutputFailure(TerminalOutputFailureReason.NO_SHELL_INTEGRATION, "vscode")
             terminal.sendText(command, true)
+            await this.waitForExecutionStateChange(FALLBACK_CAPTURE_DELAY_MS)
+            if (this.completionEmitted) return
 
-            // wait 3 seconds for the command to run
-            await new Promise((resolve) => setTimeout(resolve, 3000))
-
-            // For terminals without shell integration, also try to capture terminal content
-            const terminalSnapshot = await returnCurrentTerminalContents()
-            // Check if clipboard fallback worked
-            if (terminalSnapshot?.trim()) {
-                telemetryService.captureTerminalExecution(true, "vscode", "clipboard")
-            } else {
-                telemetryService.captureTerminalExecution(false, "vscode", "none")
+            let captured = false
+            if (!this.terminalDisposed && !this.signal) {
+                captured = this.completionMarkerToken
+                    ? await this.recoverFallbackOutput()
+                    : Boolean((await returnCurrentTerminalContents())?.trim())
             }
-            // Publish the capability failure first so the manager invalidates a pooled
-            // lease before the generic completion handler can consider it reusable.
-            this.emit("no_shell_integration")
-            // Without shell integration there is no authoritative exit code. Preserve
-            // lifecycle compatibility while leaving success unverified.
+            if (this.completionEmitted) return
+            telemetryService.captureTerminalExecution(captured, "vscode", captured ? "clipboard" : "none")
+            // Retire the shell even when we recovered the result. It still lacks integration.
+            this.emit("no_shell_integration", this.completionVerified && captured ? "complete" : "incomplete")
             this.complete()
-            // setTimeout(() => {
-            // 	Logger.log(`Emitting continue after delay for terminal`)
-            // 	// can't emit completed since we don't if the command actually completed, it could still be running server
-            // }, 500) // Adjust this delay as needed
         }
+    }
+
+    /** Raw scrollback is not command output. Require both the wrapper echo and its exact exit marker. */
+    private async recoverFallbackOutput(): Promise<boolean> {
+        await this.adoptMarkerFromTerminalBuffer("send_text", "buffer")
+        const output = this.recoveredMarkerOutput
+        if (output === undefined || this.completionEmitted || this.terminalDisposed || this.signal) return false
+        if (output === "") return true
+        for (const line of removeInternalCommandExitMarkers(output).split(/\r?\n/)) {
+            this.emit("line", line, "combined")
+        }
+        return true
     }
 
     private sanitizeFirstChunk(data: string): string {
@@ -589,14 +593,14 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         }
     }
 
-    /** Adopt this command's exact marker without selecting the terminal or changing keyboard focus. */
-    private async adoptMarkerFromTerminalBuffer(trigger: string): Promise<boolean> {
+    /** Read the last command when integrated, or inspect the existing fallback snapshot after sendText. */
+    private async adoptMarkerFromTerminalBuffer(trigger: string, scope: "command" | "buffer" = "command"): Promise<boolean> {
         const token = this.completionMarkerToken
         const terminal = this.terminal
         if (!token || !terminal || !this.isAwaitingMarker()) return false
         let buffer: string
         try {
-            buffer = await getLatestTerminalOutput({ terminal, wholeBuffer: true, scope: "command" })
+            buffer = await getLatestTerminalOutput({ terminal, wholeBuffer: true, scope })
         } catch (error) {
             Logger.error("Error capturing terminal output:", error)
             return false
@@ -608,7 +612,8 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         this.exitCode = completion.exitCode
         this.completionVerified = true
         // Command-scoped output is already isolated from earlier scrollback, even without a wrapper echo.
-        this.recoveredMarkerOutput = completion.output ?? removeInternalCommandExitMarkers(buffer).trim()
+        this.recoveredMarkerOutput =
+            completion.output ?? (scope === "command" ? removeInternalCommandExitMarkers(buffer).trim() : undefined)
         Logger.debug(`[TerminalProcess] completion_source=terminal_buffer trigger=${trigger} exitCode=${completion.exitCode}`)
         this.signalTerminalEnd()
         return true

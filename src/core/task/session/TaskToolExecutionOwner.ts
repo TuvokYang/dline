@@ -138,9 +138,8 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
 
     /** Move a manually rejected tool's existing row into its handler-owned terminal presentation. */
     async presentDenial(invocationRef: string): Promise<void> {
-        const block = await this.readInvocation(invocationRef)
-        const runtime = this.options.toolRuntime
-        await runtime.presentDenial(this.create({ coordinator: runtime.coordinator }), block)
+        const { block, config } = await this.readInvocation(invocationRef)
+        await this.options.toolRuntime.presentDenial(config, block)
     }
 
     /** Route one provider-owned incomplete block through its existing presentation handler. */
@@ -160,21 +159,24 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
 
     /** Withdraw a streaming preview card when a planned block never runs (skipped, cancelled, or halted). */
     async withdrawUnsettled(invocationRef: string): Promise<void> {
-        const block = await this.readInvocation(invocationRef)
-        await withdrawUnsettledCard(this.create({ coordinator: this.options.toolRuntime.coordinator }), block)
+        const { block, config } = await this.readInvocation(invocationRef)
+        await withdrawUnsettledCard(config, block)
     }
 
     /** The result a manually rejected tool reports to the model, in its handler's own words. */
     async describeDenial(invocationRef: string): Promise<ToolDenial> {
-        const block = await this.readInvocation(invocationRef)
-        const runtime = this.options.toolRuntime
-        return runtime.describeDenial(this.create({ coordinator: runtime.coordinator }), block)
+        const { block, config } = await this.readInvocation(invocationRef)
+        return this.options.toolRuntime.describeDenial(config, block)
     }
 
     private async readInvocation(invocationRef: string) {
         const invocation = decodeTaskPayload<ToolInvocationEnvelope>(await this.options.payloads.read(invocationRef))
         if (invocation.kind !== "tool_invocation") throw new Error("InvalidToolInvocationPayload")
-        return materializeToolInvocation(invocation)
+        // Presentation must use the frozen base without consuming execution-only approval feedback.
+        const config = this.create({ coordinator: this.options.toolRuntime.coordinator })
+        config.cwd = invocation.workingDirectory ?? config.cwd
+        config.hasDirectorySelection = invocation.workingDirectory !== undefined
+        return { block: materializeToolInvocation(invocation), config }
     }
 
     /**
@@ -213,7 +215,8 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         return {
             taskId: this.options.taskId,
             ulid: this.options.taskIncarnationId,
-            cwd: this.options.cwd,
+            cwd: input.invocation?.workingDirectory ?? this.options.cwd,
+            hasDirectorySelection: input.invocation?.workingDirectory !== undefined,
             mode,
             strictPlanModeEnabled: this.options.stateManager.getGlobalSettingsKey("strictPlanModeEnabled"),
             yoloModeToggled: this.options.stateManager.getGlobalSettingsKey("yoloModeToggled"),
@@ -256,18 +259,18 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         }
     }
 
-    async prepareAdmissionSnapshot(block: ToolUse): Promise<ToolAdmissionSnapshot> {
-        const snapshot = this.readAdmissionSnapshot(block)
+    async prepareAdmissionSnapshot(block: ToolUse, cwd?: string): Promise<ToolAdmissionSnapshot> {
+        const snapshot = this.readAdmissionSnapshot(block, cwd)
         if (!snapshot.awayActive || block.name !== DlineDefaultTool.BASH || !block.params.command) return snapshot
         try {
             const target = await resolveCommandTarget({
-                cwd: this.options.cwd,
+                cwd: snapshot.cwd,
                 command: block.params.command,
                 workdirectory: block.params.workdirectory,
                 workspaceManager: this.options.workspaceManager,
                 isMultiRootEnabled: snapshot.isMultiRootEnabled,
             })
-            if (!this.options.readAwayActive?.()) return this.readAdmissionSnapshot(block)
+            if (!this.options.readAwayActive?.()) return this.readAdmissionSnapshot(block, cwd)
             return { ...snapshot, awayCommandScope: target.isWithinWorkspace ? "workspace" : "external" }
         } catch {
             // Invalid targets retain ordinary admission and the handler's existing error result.
@@ -275,7 +278,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         }
     }
 
-    readAdmissionSnapshot(block: ToolUse): ToolAdmissionSnapshot {
+    readAdmissionSnapshot(block: ToolUse, cwd?: string): ToolAdmissionSnapshot {
         const workspaceRoots = this.options.workspaceManager?.getRoots()
         const isMcpCall = block.name === DlineDefaultTool.MCP_USE || block.name === DlineDefaultTool.MCP_ACCESS
         const mcpServerName = isMcpCall ? block.params.server_name : undefined
@@ -295,8 +298,8 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         })
         return {
             taskId: this.options.taskId,
-            cwd: this.options.cwd,
-            workspaceRoots: workspaceRoots?.map((root) => root.path) ?? [this.options.cwd],
+            cwd: cwd ?? this.options.cwd,
+            workspaceRoots: workspaceRoots?.length ? workspaceRoots.map((root) => root.path) : [this.options.cwd],
             workspaceRootEntries: workspaceRoots?.map((root) => ({
                 name: root.name || path.basename(root.path),
                 path: root.path,

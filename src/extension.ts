@@ -61,6 +61,7 @@ import { VscodeDiffViewProvider } from "./hosts/vscode/VscodeDiffViewProvider"
 import { VscodeWebviewProvider } from "./hosts/vscode/VscodeWebviewProvider"
 import { VscodeWorkspaceTreeWatch } from "./hosts/vscode/VscodeWorkspaceTreeWatch"
 import { exportVSCodeStorageToSharedFiles } from "./hosts/vscode/vscode-to-file-migration"
+import { watchWorkspaceGit } from "./hosts/vscode/WorkspaceGit"
 import { disposeAllWorkspaceAcpProcesses, startWorkspaceAcpProcessMaintenance } from "./integrations/acp"
 import { ExtensionRegistryInfo } from "./registry"
 import { AuthService } from "./services/auth/AuthService"
@@ -878,6 +879,7 @@ function setupHostProvider(context: ExtensionContext) {
         windowsProcessTreeProvider,
         new VscodeWorkspaceTreeWatch(),
     )
+    HostProvider.get().watchWorkspaceGit = watchWorkspaceGit
     if (vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName) {
         // A remote or virtual filesystem need not implement the desktop trash operation.
         HostProvider.get().moveToTrash = async (target, recursive) => {

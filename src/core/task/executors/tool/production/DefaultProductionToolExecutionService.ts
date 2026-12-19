@@ -37,8 +37,8 @@ export interface ProductionToolConfigFactoryInput {
 export interface ProductionToolConfigFactory {
     create(input: ProductionToolConfigFactoryInput): TaskConfig
     /** Value-only snapshot used by the post-approval canonical boundary review. */
-    readAdmissionSnapshot(block: ToolUse): ToolAdmissionSnapshot
-    prepareAdmissionSnapshot?(block: ToolUse): Promise<ToolAdmissionSnapshot>
+    readAdmissionSnapshot(block: ToolUse, cwd?: string): ToolAdmissionSnapshot
+    prepareAdmissionSnapshot?(block: ToolUse, cwd?: string): Promise<ToolAdmissionSnapshot>
     settleAwayFeedback?(block: ToolUse): Promise<void>
 }
 
@@ -317,8 +317,9 @@ export class DefaultProductionToolExecutionService implements ProductionToolExec
     ): Promise<SerializedToolResult> {
         const block = materializeToolInvocation(input.invocation)
         const description = ToolDisplayUtils.getToolDescription(block, this.options.runtime.coordinator)
-        const snapshot = await (this.options.config.prepareAdmissionSnapshot?.(block) ??
-            this.options.config.readAdmissionSnapshot(block))
+        const { workingDirectory } = input.invocation
+        const snapshot = await (this.options.config.prepareAdmissionSnapshot?.(block, workingDirectory) ??
+            this.options.config.readAdmissionSnapshot(block, workingDirectory))
         if (usesAwayFeedback(block.name, snapshot.awayActive === true, input.invocation.disposition)) {
             await this.options.config.settleAwayFeedback?.(block)
             return serializeResult(input.invocation, formatResponse.awayFeedback(), description)

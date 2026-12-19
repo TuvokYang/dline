@@ -19,6 +19,7 @@ import { expect, spyOn, userEvent, waitFor, within } from "storybook/test"
 import { ChatGrouping } from "@/components/chat/chat-view/hooks/useGroupedChatRows"
 import { type ChatStoryStateOverrides, createChatStoryState } from "@/config/storybook/chatStoryFixtures"
 import { useLayoutTrajectory } from "@/config/storybook/layoutTrajectory"
+import { layoutWorkspaces } from "@/config/storybook/layoutWorkspaces"
 import { groupLayoutRows, sampleImage, toolCardTranscript } from "@/config/storybook/toolCardSamples"
 import { mockActivities, previewCommand } from "@/config/storybook/toolPreview"
 import { ExtensionStateContext, type ExtensionStateContextType, useExtensionState } from "@/context/ExtensionStateContext"
@@ -34,7 +35,6 @@ import { useTaskActivities } from "./components/chat/activity/useTaskActivities"
 import ChatView from "./components/chat/ChatView"
 import OnboardingView from "./components/onboarding/OnboardingView"
 
-// Mock component that mimics App behavior but works in Storybook
 const MockApp = () => {
     const { showWelcome, showAnnouncement } = useExtensionState()
 
@@ -974,7 +974,7 @@ export const ShellIntegrationWarningWithSuggestion: Story = {
                 createMessage(4.7, "say", "text", "I'll run the command for you."),
                 createMessage(4.5, "say", "shell_integration_warning_with_suggestion", ""),
             ],
-            vscodeTerminalExecutionMode: "integrated",
+            vscodeTerminalExecutionMode: "vscodeTerminal",
         }),
     ],
     parameters: {
@@ -1019,7 +1019,7 @@ export const ShellIntegrationWarning: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows shell integration unavailable warning with instructions to update VSCode and select a supported shell.",
+                story: "Shows an incomplete result and directs users to Dline's integration timeout and terminal profile settings.",
             },
         },
     },
@@ -1490,6 +1490,7 @@ export const TaskLayout: Story = {
     },
     decorators: [
         createStoryDecorator({
+            ...layoutWorkspaces,
             backgroundEditEnabled: true,
             profileCatalogRevision: 2,
             speechInputEnabled: true,

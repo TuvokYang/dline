@@ -16,7 +16,6 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { SpeechServiceClient, UiServiceClient } from "@/services/grpc-client"
-import AutoCondenseSettings from "../AutoCondenseSettings"
 import AwayModeSettings from "../AwayModeSettings"
 import Section from "../Section"
 import SettingsSlider from "../SettingsSlider"
@@ -50,8 +49,6 @@ interface FeatureToggle {
     description: ReactNode
     settingKey: FeatureSettingKey
     stateKey: string
-    /** If set, the setting value is nested with this key (e.g., "enabled" -> { enabled: checked }) */
-    nestedKey?: string
 }
 
 const agentFeatures = (t: UiTranslator): FeatureToggle[] => [
@@ -89,21 +86,6 @@ const agentFeatures = (t: UiTranslator): FeatureToggle[] => [
         description: t("settings.ui.features.strictPlanHelp"),
         stateKey: "strictPlanModeEnabled",
         settingKey: "strictPlanModeEnabled",
-    },
-    {
-        id: "auto-compact",
-        label: t("settings.ui.features.compact"),
-        description: t("settings.ui.features.compactHelp"),
-        stateKey: "useAutoCondense",
-        settingKey: "useAutoCondense",
-    },
-    {
-        id: "focus-chain",
-        label: t("settings.ui.features.focus"),
-        description: t("settings.ui.features.focusHelp"),
-        stateKey: "focusChainEnabled",
-        settingKey: "focusChainSettings",
-        nestedKey: "enabled",
     },
     {
         id: "image-generation",
@@ -268,7 +250,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         awayModeGateEnabled,
         awayModeEnabled,
         autoAwayModeEnabled,
-        useAutoCondense,
         subagentsEnabled,
         mcpEnabled,
         mcpToolsOnDemandEnabled,
@@ -279,7 +260,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         worktreesEnabled,
         accountEnabled,
         externalFileCheckpoints,
-        focusChainSettings,
         remoteConfigSettings,
         maxParallelToolCalls,
         maxParallelSubagents,
@@ -321,13 +301,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         void UiServiceClient.scrollToSettings(StringRequest.create({ value: "api-config" })).catch(() => undefined)
     }, [])
 
-    const handleFocusChainIntervalChange = useCallback(
-        (value: number) => {
-            updateSetting("focusChainSettings", { ...focusChainSettings, remindClineInterval: value })
-        },
-        [focusChainSettings],
-    )
-
     const handleMaxParallelToolCallsChange = useCallback((value: number) => {
         updateSetting("maxParallelToolCalls", value)
     }, [])
@@ -351,8 +324,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         enableCheckpointsSetting,
         strictPlanModeEnabled,
         hooksEnabled,
-        focusChainEnabled: focusChainSettings?.enabled,
-        useAutoCondense,
         subagentsEnabled,
         mcpEnabled,
         mcpToolsOnDemandEnabled,
@@ -377,22 +348,9 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         mcpToolsOnDemandEnabled: mcpEnabled !== false,
     }
 
-    // Handler for feature toggle changes, supports nested settings like focusChainSettings
-    const handleFeatureChange = useCallback(
-        (feature: FeatureToggle, checked: boolean) => {
-            if (feature.nestedKey) {
-                // For nested settings, spread the existing value and set the nested key
-                let currentValue = {}
-                if (feature.settingKey === "focusChainSettings") {
-                    currentValue = focusChainSettings ?? {}
-                }
-                updateSetting(feature.settingKey, { ...currentValue, [feature.nestedKey]: checked })
-            } else {
-                updateSetting(feature.settingKey, checked)
-            }
-        },
-        [focusChainSettings],
-    )
+    const handleFeatureChange = useCallback((feature: FeatureToggle, checked: boolean) => {
+        updateSetting(feature.settingKey, checked)
+    }, [])
 
     return (
         <div className="mb-2">
@@ -415,11 +373,7 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
                                         isVisible={featureVisibility[feature.stateKey] ?? true}
                                         key={feature.id}
                                         label={feature.label}
-                                        onChange={(checked) =>
-                                            feature.nestedKey === "enabled"
-                                                ? handleFeatureChange(feature, checked)
-                                                : updateSetting(feature.settingKey, checked)
-                                        }
+                                        onChange={(checked) => handleFeatureChange(feature, checked)}
                                     />
                                     {feature.id === "subagents" && featureState[feature.stateKey] && (
                                         <SettingsSlider
@@ -432,18 +386,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
                                             valueWidth="w-6"
                                         />
                                     )}
-                                    {feature.id === "focus-chain" && featureState[feature.stateKey] && (
-                                        <SettingsSlider
-                                            label={t("settings.ui.features.reminder")}
-                                            max={10}
-                                            min={1}
-                                            onChange={handleFocusChainIntervalChange}
-                                            step={1}
-                                            value={focusChainSettings?.remindClineInterval || 6}
-                                            valueWidth="w-6"
-                                        />
-                                    )}
-                                    {feature.id === "auto-compact" && featureState[feature.stateKey] && <AutoCondenseSettings />}
                                     {feature.id === "web-tools" && (
                                         <WebToolsSettings
                                             localWebSearchEngine={localWebSearchEngine}

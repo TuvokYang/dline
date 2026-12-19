@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext } from "react"
 import { type EditorAnchor, MenuSurface, useMenuBounds } from "@/components/common/PopupModalContainer"
 
-const MenuBounds = createContext({ left: 8, right: 8 })
+export const MenuBounds = createContext({ left: 8, right: 8 })
 
 export function ComposerBoundary({ editorRef, children }: { editorRef: EditorAnchor; children: ReactNode }) {
     const bounds = useMenuBounds(editorRef)

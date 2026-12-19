@@ -161,6 +161,10 @@ function convertProtoEnumToClineAsk(ask: ProtoAsk): AppClineAsk | undefined {
     return mapping[ask]
 }
 
+// Both shell warnings share one wire enum. The suggestion has no body, so carry its
+// existing row kind there. Older readers still recognize a plain shell warning.
+const SHELL_SUGGESTION = "shell_integration_warning_with_suggestion"
+
 // Helper function to convert ProtoSay string to enum
 function convertClineSayToProtoEnum(say: AppClineSay | undefined): ProtoSay | undefined {
     if (!say) {
@@ -183,7 +187,7 @@ function convertClineSayToProtoEnum(say: AppClineSay | undefined): ProtoSay | un
         command_output: ProtoSay.COMMAND_OUTPUT_SAY,
         tool: ProtoSay.TOOL_SAY,
         shell_integration_warning: ProtoSay.SHELL_INTEGRATION_WARNING,
-        shell_integration_warning_with_suggestion: ProtoSay.SHELL_INTEGRATION_WARNING,
+        [SHELL_SUGGESTION]: ProtoSay.SHELL_INTEGRATION_WARNING,
         browser_action_launch: ProtoSay.BROWSER_ACTION_LAUNCH_SAY,
         browser_action: ProtoSay.BROWSER_ACTION,
         browser_action_result: ProtoSay.BROWSER_ACTION_RESULT,
@@ -313,7 +317,7 @@ export function convertClineMessageToProto(message: AppClineMessage): ProtoCline
         type: message.type === "ask" ? ClineMessageType.ASK : ClineMessageType.SAY,
         ask: finalAskEnum,
         say: finalSayEnum,
-        text: message.text ?? "",
+        text: message.say === SHELL_SUGGESTION && !message.text ? SHELL_SUGGESTION : (message.text ?? ""),
         reasoning: message.reasoning ?? "",
         images: message.images ?? [],
         files: message.files ?? [],
@@ -404,8 +408,9 @@ export function convertProtoToClineMessage(protoMessage: ProtoClineMessage): App
         }
     }
 
-    // Convert other fields - preserve empty strings as they may be intentional
-    if (protoMessage.text !== "") {
+    if (message.say === "shell_integration_warning" && protoMessage.text === SHELL_SUGGESTION) {
+        message.say = SHELL_SUGGESTION
+    } else if (protoMessage.text !== "") {
         message.text = protoMessage.text
     }
     if (protoMessage.reasoning !== "") {

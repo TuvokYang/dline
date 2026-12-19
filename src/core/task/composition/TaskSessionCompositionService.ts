@@ -81,6 +81,7 @@ import { TaskApiHandlerOwner } from "../session/TaskApiHandlerOwner"
 import { TaskAwayConfigurationBinding } from "../session/TaskAwayConfigurationBinding"
 import { TaskBackgroundIngressOwner } from "../session/TaskBackgroundIngressOwner"
 import { TaskCollaborationSessionOwner } from "../session/TaskCollaborationSessionOwner"
+import { TaskCommandDirectory } from "../session/TaskCommandDirectory"
 import { createTaskContextBudget } from "../session/TaskContextBudget"
 import { isRunAtRest, TaskContextUsageProjection } from "../session/TaskContextUsageProjection"
 import { TaskEnvironmentOwner } from "../session/TaskEnvironmentOwner"
@@ -563,6 +564,7 @@ export class TaskSessionCompositionService {
                   persist: completionHost.persist,
               })
             : undefined
+        const commandDirectory = new TaskCommandDirectory(options.cwd)
         const promptContext = new TaskPromptContextOwner({
             identity: { taskId: options.taskId, cwd: options.cwd },
             host: options.prompt.ports.promptContext,
@@ -811,6 +813,7 @@ export class TaskSessionCompositionService {
         const environment = tool.terminals
             ? new TaskEnvironmentOwner({
                   taskId: options.taskId,
+                  directory: commandDirectory,
                   cwd: options.cwd,
                   host: options.prompt.ports.environment,
                   stateManager: options.stateManager,
@@ -831,6 +834,7 @@ export class TaskSessionCompositionService {
             : undefined
         const providerRequests = new TaskProviderRequestFactory({
             taskId: options.taskId,
+            directory: commandDirectory,
             stateManager: options.stateManager,
             settings,
             api,
@@ -840,7 +844,7 @@ export class TaskSessionCompositionService {
             messages: journalMessages,
             authority: turnAuthority,
             tools: toolRuntime,
-            readAdmissionSnapshot: (block) => toolExecution.prepareAdmissionSnapshot(block),
+            readAdmissionSnapshot: (block, cwd) => toolExecution.prepareAdmissionSnapshot(block, cwd),
             usesNativeToolCalls: options.prompt.shouldUseNativeToolCalls,
         })
         const realtimeMessages: RealtimeMessagePublisher = {
@@ -882,6 +886,7 @@ export class TaskSessionCompositionService {
         })
         const owners: TaskSessionOwners = {
             identity: { taskId: options.taskId, taskIncarnationId },
+            commandDirectory,
             nextPresentationId,
             compactionScopes,
             // The barrier is what saw the automatic compaction fail, so it alone
@@ -1046,12 +1051,12 @@ export class TaskSessionCompositionService {
                     conversation: providerConversation,
                     usage: contextUsage,
                 }),
-                new PromptStateCompactionLanding(prompt, promptCache),
                 // Results that waited for room are delivered once the summary freed it.
                 { land: () => backgroundIngress.releaseHeld() },
                 // The durable completed card is last: an earlier post-commit projection
                 // failure must not leave a card for a run the executor records as failed.
                 new MessageStateCompactionLanding(compactionCards),
+                new PromptStateCompactionLanding(prompt, promptCache, environment),
             ]),
             // A summary the user asked for is theirs to accept or regenerate before
             // it replaces the conversation, through the same dialog every task uses.

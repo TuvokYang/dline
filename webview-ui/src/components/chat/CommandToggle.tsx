@@ -10,7 +10,6 @@ interface CommandToggleProps {
     labels: string[]
     expanded: boolean
     background: boolean
-    summary?: string
     activity?: boolean
     environment?: string
     onToggle: () => void
@@ -23,7 +22,6 @@ export function CommandToggle({
     labels,
     expanded,
     background,
-    summary,
     activity,
     environment,
     onToggle,
@@ -71,13 +69,6 @@ export function CommandToggle({
                     </span>
                 )}
             </span>
-            {!expanded && summary && (
-                <span
-                    className="min-w-0 truncate font-mono text-sm text-description"
-                    data-testid={activity ? "activity-output-summary" : "command-output-summary"}>
-                    {summary}
-                </span>
-            )}
         </button>
     )
 }

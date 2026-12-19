@@ -1,4 +1,5 @@
 import type { BackgroundCommand } from "@integrations/terminal"
+import type { EnvironmentItem } from "../environment/EnvironmentManager"
 import type { SubagentInjectableResult, SubagentJobManager, SubagentJobRecord } from "../tools/subagent/SubagentJobManager"
 
 export interface BackgroundCommandProvider {
@@ -12,6 +13,8 @@ export interface BackgroundContextInjectorOptions {
 
 export interface BackgroundEnvironmentSection {
     text: string
+    agents: EnvironmentItem[]
+    commands: EnvironmentItem[]
     commandLineCounts: Array<{ id: string; lineCount: number; settled: boolean }>
 }
 
@@ -96,28 +99,29 @@ export class BackgroundContextInjector {
     /** Build Environment text and capture the exact output counts described by that text. */
     buildEnvironmentSectionWithMetadata(): BackgroundEnvironmentSection {
         const commands = this.listVisibleCommands()
-        const sections = [this.buildSubagentSection(), this.buildCommandSection(commands)].filter((section) => section.length > 0)
+        const agents = this.subagentJobManager
+            .listJobs()
+            .filter((job) => job.status === "running" || job.retryable === true)
+            .map((job) => ({ id: job.jobId, text: this.formatSubagent(job) }))
+        const entries = commands.map((command) => ({
+            id: command.functionId ?? command.id,
+            text: this.formatCommand(command),
+            state: JSON.stringify([command.status, command.lineCount, command.command, command.logFilePath]),
+        }))
+        const sections = [
+            agents.length && ["# Background Subagents", ...agents.map((entry) => entry.text)].join("\n"),
+            entries.length && ["# Background Commands", ...entries.map((entry) => entry.text)].join("\n"),
+        ]
         return {
-            text: sections.join("\n\n"),
+            agents,
+            commands: entries,
+            text: sections.filter(Boolean).join("\n\n"),
             commandLineCounts: commands.map((command) => ({
                 id: command.id,
                 lineCount: command.lineCount,
                 settled: command.status !== "running",
             })),
         }
-    }
-
-    /**
-     * Build the background subagent environment section.
-     *
-     * A cancelled job the user can still retry stays listed, as in dev, so the
-     * model knows it was stopped rather than lost.
-     * @returns Markdown section for visible subagent jobs.
-     */
-    private buildSubagentSection(): string {
-        const jobs = this.subagentJobManager.listJobs().filter((job) => job.status === "running" || job.retryable === true)
-        if (jobs.length === 0) return ""
-        return ["# Background Subagents", ...jobs.map((job) => this.formatSubagent(job))].join("\n")
     }
 
     /**
@@ -141,11 +145,6 @@ export class BackgroundContextInjector {
                 ?.listBackgroundCommands()
                 .filter((command) => command.status === "running" || !command.finalStatusReported) ?? []
         )
-    }
-
-    private buildCommandSection(commands: BackgroundCommand[]): string {
-        if (commands.length === 0) return ""
-        return ["# Background Commands", ...commands.map((command) => this.formatCommand(command))].join("\n")
     }
 
     /**

@@ -67,7 +67,7 @@ export async function orchestrateCommandExecution(
         onTimeout,
         onOutputFrame,
         onOutputLine,
-        showShellIntegrationSuggestion,
+        shouldSuggestBackground,
         onLogFileCreated,
         onProceedWhileRunning,
         startInBackground = false,
@@ -169,6 +169,13 @@ export async function orchestrateCommandExecution(
             }
         }
     }
+
+    let shellWarning: "shell_integration_warning" | "shell_integration_warning_with_suggestion" | undefined
+    process.once("no_shell_integration", (recovery) => {
+        if (recovery === "complete" || suppressUserInteraction || options.isCancellationRequested?.()) return
+        if (process.getCompletionDetails?.().signal) return
+        shellWarning = shouldSuggestBackground?.() ? "shell_integration_warning_with_suggestion" : "shell_integration_warning"
+    })
 
     let pendingCompletion: { details?: TerminalCompletionDetails } | undefined
     let processCompletion: ((details?: TerminalCompletionDetails) => void) | undefined
@@ -426,6 +433,7 @@ export async function orchestrateCommandExecution(
             if (partialSayOutputTs !== undefined) {
                 await say("command_output", partialSayText, undefined, undefined, false, partialSayOutputTs)
             }
+            if (shellWarning) await say(shellWarning)
         })()
         void completionWork.catch((error) => {
             if (error instanceof Error && error.message === "Dline instance aborted") {
@@ -441,14 +449,6 @@ export async function orchestrateCommandExecution(
         processCompletion(details)
     }
     process.once("error", () => undefined)
-
-    process.once("no_shell_integration", async () => {
-        if (showShellIntegrationSuggestion) {
-            await say("shell_integration_warning_with_suggestion")
-        } else {
-            await say("shell_integration_warning")
-        }
-    })
 
     const startedAt = configuredStartedAt ?? (process.started ? await process.started : Date.now())
     const hasFiniteTimeout = timeoutSeconds !== undefined && timeoutSeconds > 0

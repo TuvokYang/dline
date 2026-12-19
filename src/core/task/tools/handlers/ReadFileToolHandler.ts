@@ -351,19 +351,16 @@ export class ReadFileToolHandler implements IFullyManagedTool {
         }
         if (!relPath) throw new Error("Validated read-file path is missing")
 
-        // Check clineignore access
-        const accessValidation = this.validator.checkClineIgnorePath(relPath)
+        const pathResult = resolveWorkspacePath(config, relPath, "ReadFileToolHandler.execute")
+        const { absolutePath, displayPath } =
+            typeof pathResult === "string" ? { absolutePath: pathResult, displayPath: relPath } : pathResult
+        const accessValidation = this.validator.checkClineIgnorePath(relPath, absolutePath)
         if (!accessValidation.ok) {
             if (!config.isSubagentExecution) {
                 await config.callbacks.say("clineignore_error", relPath)
             }
             return formatResponse.toolError(formatResponse.clineIgnoreError(relPath))
         }
-
-        // Resolve the absolute path based on multi-workspace configuration
-        const pathResult = resolveWorkspacePath(config, relPath, "ReadFileToolHandler.execute")
-        const { absolutePath, displayPath } =
-            typeof pathResult === "string" ? { absolutePath: pathResult, displayPath: relPath } : pathResult
 
         // Determine workspace context for telemetry
         const fallbackAbsolutePath = path.resolve(config.cwd, relPath ?? "")

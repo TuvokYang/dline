@@ -1,11 +1,14 @@
 import { AnimatePresence } from "framer-motion"
-import { ChevronDownIcon, ShieldCheckIcon } from "lucide-react"
-import { forwardRef, useRef, useState } from "react"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { ShieldCheckIcon } from "lucide-react"
+import { forwardRef, useCallback, useRef, useState } from "react"
+import { useMenuBounds } from "@/components/common/PopupModalContainer"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useAutoApproveActions } from "@/hooks/useAutoApproveActions"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ChatUiText } from "../chat-view/components/ChatUiText"
+import { MenuBounds } from "../input/ComposerMenu"
+import { ComposerMenuButton } from "../input/ComposerMenuButton"
+import { WorkspaceIndicator } from "../input/WorkspaceIndicator"
 import AutoApproveModal from "./AutoApproveModal"
 import type { updateAutoApproveSettings } from "./AutoApproveSettingsAPI"
 import { ACTION_METADATA, autoApproveText } from "./constants"
@@ -18,7 +21,42 @@ interface AutoApproveBarProps {
 /** The ref reaches the bar's outer box. */
 const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style, saveSettings }, ref) => {
     const { t } = useUiTranslation()
-    const { yoloModeToggled, navigateToSettings } = useExtensionState()
+    const {
+        yoloModeToggled,
+        navigateToSettings,
+        workspaceRoots,
+        primaryRootIndex,
+        worktreesEnabled,
+        taskViewState,
+        commandDirectory,
+    } = useExtensionState()
+    const directory =
+        commandDirectory &&
+        commandDirectory.taskId === taskViewState?.taskId &&
+        commandDirectory.taskInstanceId === taskViewState.taskInstanceId
+            ? commandDirectory
+            : undefined
+    const bar = useRef<{ element: HTMLDivElement | null }>({ element: null })
+    const attachBar = useCallback(
+        (element: HTMLDivElement | null) => {
+            bar.current.element = element
+            if (typeof ref === "function") ref(element)
+            else if (ref) ref.current = element
+        },
+        [ref],
+    )
+    const bounds = useMenuBounds(bar)
+    const location = (
+        <MenuBounds.Provider value={bounds}>
+            <WorkspaceIndicator
+                directory={directory}
+                key={taskViewState?.taskInstanceId}
+                primary={primaryRootIndex}
+                roots={workspaceRoots ?? []}
+                worktreesEnabled={worktreesEnabled}
+            />
+        </MenuBounds.Provider>
+    )
     const { isChecked } = useAutoApproveActions(saveSettings)
 
     const [isModalVisible, setIsModalVisible] = useState(false)
@@ -32,8 +70,11 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
 
     if (yoloModeToggled) {
         return (
-            <div className="select-none break-words px-4 py-2.5" ref={ref} style={style}>
-                <div className="text-sm mb-1">{t("chatInput.auto.yolo")}</div>
+            <div className="select-none break-words px-4 py-2.5" ref={attachBar} style={style}>
+                <div className="composer-toolbar mb-1 flex min-w-0 items-center gap-1 text-sm">
+                    <span className="truncate">{t("chatInput.auto.yolo")}</span>
+                    {location}
+                </div>
                 <div className="text-description text-xs">
                     <ChatUiText
                         slots={{
@@ -56,40 +97,32 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
     const actions = ACTION_METADATA.map((action) =>
         action.subAction && isChecked(action.subAction) ? action.subAction : action,
     ).filter(isChecked)
-    const summary = actions.map((action) => autoApproveText(action, "short", t)).join(", ") || t("chatInput.auto.none")
+    const title = t("chatInput.auto.title")
 
     return (
-        <div className="@container relative flex min-w-0 select-none" ref={ref} style={style}>
-            <Tooltip>
-                <TooltipTrigger asChild>
-                    <button
-                        aria-expanded={isModalVisible}
-                        aria-label={t(isModalVisible ? "chatInput.auto.close" : "chatInput.auto.open")}
-                        className="group flex min-h-11 w-[30%] min-w-0 shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-chat border-0 bg-transparent px-2 py-2 text-left text-sm text-description hover:text-foreground aria-expanded:text-foreground focus-visible:outline-1 focus-visible:outline-border @min-[400px]:px-4"
-                        onClick={() => setIsModalVisible((visible) => !visible)}
-                        ref={buttonRef}
-                        type="button">
-                        <ShieldCheckIcon aria-hidden="true" className="mr-0.5 size-4 shrink-0" />
-                        <span className="hidden min-w-0 truncate text-foreground @min-[360px]:block @min-[520px]:shrink-0">
-                            {t("chatInput.auto.title")}
-                        </span>
-                        <span className="hidden min-w-0 truncate text-description group-hover:text-foreground @min-[520px]:block">
-                            {summary}
-                        </span>
-                        <ChevronDownIcon aria-hidden="true" className="size-4 shrink-0 group-aria-expanded:rotate-180" />
-                    </button>
-                </TooltipTrigger>
-                {!isModalVisible && (
-                    <TooltipContent align="start" contentClassName="flex flex-col gap-1" side="top">
-                        <strong>{t("chatInput.auto.title")}</strong>
-                        {actions.length === 0 ? (
-                            <span>{summary}</span>
-                        ) : (
-                            actions.map((action) => <span key={action.id}>{autoApproveText(action, "label", t)}</span>)
-                        )}
-                    </TooltipContent>
-                )}
-            </Tooltip>
+        <div
+            className="composer-toolbar relative flex min-h-11 min-w-0 select-none items-center gap-1 px-2"
+            onKeyDown={(event) => {
+                if (event.key !== "Escape" || !isModalVisible) return
+                event.stopPropagation()
+                setIsModalVisible(false)
+                buttonRef.current?.focus()
+            }}
+            ref={attachBar}
+            style={style}>
+            <ComposerMenuButton
+                heading={title}
+                icon={ShieldCheckIcon}
+                label={t(isModalVisible ? "chatInput.auto.close" : "chatInput.auto.open")}
+                onToggle={() => setIsModalVisible((visible) => !visible)}
+                open={isModalVisible}
+                ref={buttonRef}
+                text={title}>
+                {actions.length === 0
+                    ? t("chatInput.auto.none")
+                    : actions.map((action) => <span key={action.id}>{autoApproveText(action, "label", t)}</span>)}
+            </ComposerMenuButton>
+            {location}
 
             <AnimatePresence>
                 {isModalVisible && (

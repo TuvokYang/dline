@@ -626,6 +626,36 @@ describe("ProductionComposeAdapter frozen retained material", () => {
         expect(JSON.stringify(await h.view.messages())).not.toContain("LATER_ENV")
     })
 
+    it("freezes only the replacement environment and directory when admission compacts", async () => {
+        const h = await fixture("tool_round")
+        const confirmed: string[] = []
+        let cwd = "/first"
+        const adapter = new ProductionComposeAdapter({
+            ...h.options,
+            environment: {
+                render: async () => {
+                    const selected = cwd
+                    return { text: selected, workingDirectory: selected, acknowledge: () => confirmed.push(selected) }
+                },
+            },
+            contextWindowGuard: {
+                admit: async ({ afterCompaction }) => {
+                    cwd = "/next"
+                    const environment = await afterCompaction!()
+                    cwd = "/later"
+                    return { kind: "ready", environment }
+                },
+            },
+        })
+        const first = await adapter.compose(h.input)
+        if (!("draftRef" in first)) throw new Error("Expected a frozen draft")
+        const draft = decodeTaskPayload<ProviderDraftEnvelope>(await h.store.read(first.draftRef))
+        expect(draft.workingDirectory).toBe("/next")
+        expect(await adapter.compose(h.input)).toEqual(first)
+        expect(confirmed).toEqual(["/next"])
+        expect(JSON.stringify(await h.view.messages())).not.toContain("/first")
+    })
+
     it("retracts all retained material after request admission refuses the prepared draft", async () => {
         const h = await fixture("tool_round")
         const acknowledge = vi.fn()

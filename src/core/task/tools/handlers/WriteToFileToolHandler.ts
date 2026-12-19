@@ -426,7 +426,7 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
 
         // Writing has its own permission, so a read-only directory is refused here
         // even though its files can still be opened.
-        const accessValidation = this.validator.checkWritePath(resolvedPath)
+        const accessValidation = this.validator.checkWritePath(resolvedPath, absolutePath)
         if (!accessValidation.ok) {
             // Show error and return early (full original behavior)
             await config.callbacks.say("clineignore_error", resolvedPath)

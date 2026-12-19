@@ -1,4 +1,5 @@
 import * as path from "node:path"
+import { getPrompt } from "@core/prompts/i18n"
 import { FocusChainSettings } from "@shared/FocusChainSettings"
 import { type FocusChainTiming, withChecklistTiming } from "@shared/focus-chain-utils"
 import { writeFileAtomic } from "@shared/storage/atomic-file"
@@ -34,6 +35,7 @@ import { parseFocusChainListCounts } from "./utils"
 
 export interface FocusChainProjectionOptions {
     preview?: boolean
+    nextRequest?: boolean
     mode?: Mode
     didSwitchFromPlan?: boolean
 }
@@ -257,8 +259,7 @@ export class FocusChainManager {
 
             const policy = selectFocusChainInstructionPolicy(completedItems, totalItems)
             const listCurrentProgress = `**Current Progress: ${completedItems}/${totalItems} items completed (${percentComplete}%)**`
-            const noteChecklistInEnv =
-                "(Full checklist shown in environment_details above — report exact completed updates and, when current work changes, one exact unchecked item.)"
+            const noteChecklistInEnv = getPrompt("runtimeEnvironment", "checklistContext")
 
             if (policy.kind === "terminal") {
                 return `\n
@@ -312,11 +313,12 @@ export class FocusChainManager {
             return FocusChainPrompts.planModeReminder
         }
         // Check if we're early in the task
-        const isEarlyInTask = this.taskState.apiRequestCount < 10
+        const requestCount = this.taskState.apiRequestCount + (options.nextRequest ? 1 : 0)
+        const isEarlyInTask = requestCount < 10
         if (isEarlyInTask) {
             return FocusChainPrompts.recommended
         }
-        return FocusChainPrompts.apiRequestCount(this.taskState.apiRequestCount)
+        return FocusChainPrompts.apiRequestCount(requestCount)
     }
 
     /** Count one real provider request; previews never call this boundary. */
@@ -620,13 +622,14 @@ export class FocusChainManager {
         const userUpdatedList = this.taskState.todoListWasUpdatedByUser
         // Include when reaching the reminder interval, configured by settings
         const interval = Math.max(1, settings.remindClineInterval)
-        const completedRound = this.completedRequests
+        const increment = options.nextRequest ? 1 : 0
+        const completedRound = this.completedRequests === undefined ? undefined : this.completedRequests + increment
         const reachedReminderInterval =
             completedRound === undefined
-                ? this.taskState.apiRequestsSinceLastTodoUpdate >= interval
+                ? this.taskState.apiRequestsSinceLastTodoUpdate + increment >= interval
                 : completedRound === 1 || completedRound === 2 || (completedRound > 2 && (completedRound - 2) % interval === 0)
         // Include on first API request if list does not exist
-        const isFirstApiRequest = this.taskState.apiRequestCount === 1 && !this.taskState.currentFocusChainChecklist
+        const isFirstApiRequest = this.taskState.apiRequestCount + increment === 1 && !this.taskState.currentFocusChainChecklist
 
         const hasPendingRejection = this.taskState.focusChainRejectionMessage !== null
 

@@ -1,11 +1,14 @@
 import { mcpStartMessage } from "@shared/chat/mcpResponseRows"
 import { normalizeCodeExecutionOutput } from "@shared/code-execution-tools"
+import { formatCommandLogNotice, formatLargeOutputLogNotice } from "@shared/command-log-notice"
 import type { UiMessage } from "@shared/ExtensionMessage"
 import { inlinePreview } from "@shared/ui-preview"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { UiPreviewCard } from "@/components/ui-preview/UiPreviewCard"
 import CodeExecutionRow from "../CodeExecutionRow"
+import { CommandOutputContent, CommandOutputRow } from "../CommandOutputRow"
+import { ExpandedCompactionSummary } from "../CompactionSummaryView"
 import { completion, finishedRequest, readFile, userFeedback } from "../chat-view/components/messages/activityFoldStoryFixtures"
 import { isActivityFold } from "../chat-view/utils/chatRowKinds"
 import { groupChatRows, resolveMessageRowExpanded, toggleMessageRowExpansion } from "../chat-view/utils/messageUtils"
@@ -27,6 +30,85 @@ const openUrl = vi.hoisted(() => vi.fn().mockResolvedValue({}))
 vi.mock("@/services/grpc-client", () => ({ FileServiceClient: {}, TaskServiceClient: {}, UiServiceClient: { openUrl } }))
 
 describe("tool card content across disclosure and history", () => {
+    it("renders complete progress snapshots without interpreting fenced examples or changing surrounding prose", () => {
+        const block = "<task_progress>\r\n# Recovery\r\n## Inputs\r\n- [x] Checked\r\n- [ ] Retry\r\n</task_progress>"
+        const card = (content: string) => <ExpandedCompactionSummary content={content} />
+        const { rerender, container } = render(card(`Before\n${block.slice(0, -3)}`))
+        expect(screen.queryByTestId("compaction-task-progress")).toBeNull()
+        rerender(card(`Before\n${block}\nAfter`))
+        const progress = screen.getByTestId("compaction-task-progress")
+        expect(container).toHaveTextContent(/Before.*Recovery.*1\/2.*Inputs.*Checked.*Retry.*After/)
+        expect(progress.querySelector('[data-checked="true"]')).toHaveTextContent("Checked")
+        expect(progress.querySelector('[data-checked="false"]')).toHaveTextContent("Retry")
+        expect(container.textContent).not.toContain("task_progress")
+        rerender(card(`~~~xml\n${block}\n~~~`))
+        expect(screen.queryByTestId("compaction-task-progress")).toBeNull()
+        expect(container.querySelector("code")).toHaveTextContent("<task_progress>")
+        rerender(card(`${block}\n\nBetween\n\n${block.replace("[ ]", "[x]")}`))
+        const snapshots = screen.getAllByTestId("compaction-task-progress")
+        expect(snapshots).toHaveLength(2)
+        expect(snapshots[0]).toHaveTextContent("1/2")
+        expect(snapshots[1]).toHaveTextContent("2/2")
+        expect(container).toHaveTextContent(/Retry.*Between.*Recovery/)
+    })
+
+    it("keeps output out of the folded command and restores every line on expansion", () => {
+        const command = "npm test"
+        const message: UiMessage = {
+            type: "say",
+            say: "command",
+            ts: 42,
+            command,
+            commandStatus: "completed",
+            exitCode: 0,
+            commandOutput: "first line\r\n\x1b[31m最终_🚀\x1b[0m\tCOLUMN\b",
+        }
+        const card = (isCollapsed: boolean) => (
+            <CommandOutputRow
+                isCollapsed={isCollapsed}
+                isOutputFullyExpanded={false}
+                message={message}
+                onToggleCollapsed={vi.fn()}
+                setIsOutputFullyExpanded={vi.fn()}
+            />
+        )
+        const { rerender } = render(card(true))
+        expect(screen.getByTestId("command-preview")).toHaveTextContent(command)
+        expect(screen.getByTestId("command-card")).not.toHaveTextContent(/最终|first line/)
+        rerender(card(false))
+        const output = screen.getByTestId("command-output-scroll")
+        expect(output).toHaveTextContent(/first line.*最终_🚀→ COLUMN⌫/)
+        expect(output.textContent).not.toContain("\x1b")
+        rerender(card(true))
+        expect(screen.getByTestId("command-card")).not.toHaveTextContent(/最终|first line/)
+    })
+
+    it.each(["default", "activity"] as const)("separates the log link from streamed %s output, even at EOF", (presentation) => {
+        const logFilePath = "C:\\task logs\\command_17.log"
+        const notice =
+            presentation === "activity"
+                ? formatLargeOutputLogNotice({ lineCount: 1000, byteCount: 16384, logFilePath })
+                : formatCommandLogNotice(logFilePath)
+        const card = (output: string) => (
+            <CommandOutputContent
+                isContainerExpanded
+                isOutputFullyExpanded={false}
+                onToggle={vi.fn()}
+                output={output}
+                presentation={presentation}
+            />
+        )
+        const { rerender } = render(card(`building\n${notice}`))
+        const output = screen.getByTestId("command-output-scroll")
+        expect(output).toHaveTextContent(/^building$/)
+        expect(screen.getByRole("button", { name: /command_17\.log/ }).title).toContain(logFilePath)
+        rerender(card(`building\r\n${notice}\r\nfinished`))
+        expect(output).toHaveTextContent(/^building finished$/)
+        rerender(card(notice))
+        expect(output).toBeEmptyDOMElement()
+        expect(screen.getByRole("button", { name: /command_17\.log/ })).toBeVisible()
+    })
+
     it("times parallel MCP calls only in Activities and freezes the duration at the matching response", () => {
         vi.useFakeTimers()
         vi.setSystemTime(12_000)

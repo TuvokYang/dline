@@ -211,6 +211,11 @@ describe("State Keys Type Safety", () => {
             expect(getDefaultValue("useAutoCondense")).to.equal(true)
         })
 
+        it("disables periodic full environment refreshes by default", () => {
+            expect(SETTINGS_DEFAULTS.environmentResetInterval).to.equal(0)
+            expect(getDefaultValue("environmentResetInterval")).to.equal(0)
+        })
+
         it("should send chat input with Enter by default", () => {
             expect(SETTINGS_DEFAULTS.chatInputSendShortcut).to.equal(DEFAULT_CHAT_INPUT_SEND_SHORTCUT)
             expect(getDefaultValue("chatInputSendShortcut")).to.equal(DEFAULT_CHAT_INPUT_SEND_SHORTCUT)
@@ -280,6 +285,17 @@ describe("State Keys Type Safety", () => {
                 expect(result).to.be.an("object")
                 expect(result.viewport).to.deep.equal({ width: 800, height: 600 })
             }
+        })
+
+        it("should keep a persisted environment reset interval inside the supported turns", () => {
+            expect(applyTransform("environmentResetInterval", 9999)).to.equal(256)
+            expect(applyTransform("environmentResetInterval", -3)).to.equal(0)
+            expect(applyTransform("environmentResetInterval", 0)).to.equal(0)
+            expect(applyTransform("environmentResetInterval", 20)).to.equal(20)
+            expect(applyTransform("environmentResetInterval", "12")).to.equal(12)
+            expect(applyTransform("environmentResetInterval", "broken")).to.equal(0)
+            expect(applyTransform("environmentResetInterval", null)).to.equal(0)
+            expect(applyTransform("environmentResetInterval", {})).to.equal(0)
         })
     })
 

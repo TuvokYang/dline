@@ -139,6 +139,7 @@ import { projectMcpServersWithToggleOverrides } from "./mcp/mcp-server-toggle-pr
 import { sendMcpMarketplaceCatalogEvent } from "./mcp/subscribeToMcpMarketplaceCatalog"
 import { ModeSwitchCoordinator } from "./mode-switch/ModeSwitchCoordinator"
 import type { ModeSwitchOperation, ResolvedModeProfile } from "./mode-switch/types"
+import { stopAutomaticModelRefresh, syncAutomaticModelRefresh } from "./models/automaticModelRefresh"
 import { getClineOnboardingModels } from "./models/getClineOnboardingModels"
 import { appendClineStealthModels } from "./models/refreshOpenRouterModels"
 import { ProfileSwitchCoordinator } from "./profile-switch/ProfileSwitchCoordinator"
@@ -367,6 +368,7 @@ export class Controller {
 
     // NEW: Add workspace manager (optional initially)
     private workspaceManager?: WorkspaceRootManager
+    private workspaceGit?: ReturnType<NonNullable<HostProvider["watchWorkspaceGit"]>>
     capabilityPanel?: CapabilityPanel
     private workspaceHistoryManager?: WorkspaceHistoryManager
     private workspaceHistorySession?: WorkspaceHistorySession
@@ -800,6 +802,19 @@ export class Controller {
         } finally {
             refreshTarget.handler.abort?.()
         }
+    }
+
+    private syncWorkspaceGit(enabled: boolean) {
+        if (!enabled || this.disposed || !this.workspaceManager) {
+            this.workspaceGit?.dispose()
+            this.workspaceGit = undefined
+            return
+        }
+        if (this.workspaceGit) return
+        const roots = this.workspaceManager.getRoots().map((root) => root.path)
+        this.workspaceGit = HostProvider.get().watchWorkspaceGit?.(roots, () => {
+            void this.postStateToWebview().catch((error) => Logger.warn("Failed to update worktree indicators", error))
+        })
     }
 
     // Public getter for workspace manager with lazy initialization - To get workspaces when task isn't initialized (Used by file mentions)
@@ -1299,6 +1314,7 @@ export class Controller {
     detachUi(): void {
         if (this.uiDetached) return
         this.uiDetached = true
+        stopAutomaticModelRefresh(this)
         this.clearPendingStatePost()
         this.stopAccountUsagePolling()
         const cleanup = cleanupStateSubscriptions(this)
@@ -1312,6 +1328,7 @@ export class Controller {
         const taskId = this.task?.taskId ?? "none"
         this.detachUi()
         this.disposed = true
+        this.workspaceGit?.dispose()
         await this.capabilityPanel?.dispose().catch((error) => Logger.warn("Failed to release capability watchers", error))
         this.openAiCodexRuntimeMutationDispose?.()
         this.openAiCodexRuntimeMutationDispose = undefined
@@ -3098,6 +3115,7 @@ export class Controller {
         // deferred flag survives so returning to sight publishes once, from current
         // state, instead of replaying every skipped revision.
         if (this.isSurfaceHidden()) {
+            if (!options?.projection) syncAutomaticModelRefresh(this)
             this.deferredStatePostWhileHidden = true
             return
         }
@@ -3376,6 +3394,7 @@ export class Controller {
         }
         if (revision > this.latestStateRevision) {
             this.latestStateRevision = revision
+            if (this.isUiAttached()) syncAutomaticModelRefresh(this)
         }
         return state
     }
@@ -3439,6 +3458,7 @@ export class Controller {
         const autoCondenseMinReserveTokens = this.stateManager.getGlobalSettingsKey("autoCondenseMinReserveTokens")
         const autoCondenseMaxReserveTokens = this.stateManager.getGlobalSettingsKey("autoCondenseMaxReserveTokens")
         const autoCondenseMaxContextTokens = this.stateManager.getGlobalSettingsKey("autoCondenseMaxContextTokens")
+        const environmentResetInterval = this.stateManager.getGlobalSettingsKey("environmentResetInterval")
         const subagentsEnabled = this.stateManager.getGlobalSettingsKey("subagentsEnabled")
         const userInfo = this.stateManager.getGlobalStateKey("userInfo")
         const mcpMarketplaceEnabled = this.stateManager.getGlobalStateKey("mcpMarketplaceEnabled")
@@ -3580,6 +3600,14 @@ export class Controller {
         const historyChecklist = !this.task ? this.historyDisplaySession?.getChecklist() : undefined
         const checklistFromTaskState = this.task?.owners.toolState.currentFocusChainChecklist ?? historyChecklist?.checklist
         const checklistForState = checklistFromTaskState || getLastTaskProgressText(rawMessages)
+        const worktreesEnabled = {
+            user: this.stateManager.getGlobalSettingsKey("worktreesEnabled"),
+            featureFlag: featureFlagsService.getWorktreesEnabled(),
+        }
+        const showWorktrees = worktreesEnabled.user && worktreesEnabled.featureFlag
+        this.syncWorkspaceGit(showWorktrees)
+        const directory = this.task?.writable ? this.task.owners.commandDirectory : undefined
+        if (!showWorktrees) directory?.disableWorktrees()
 
         const result: ExtensionState = {
             stateRevision: revision,
@@ -3623,6 +3651,7 @@ export class Controller {
             autoCondenseMinReserveTokens,
             autoCondenseMaxReserveTokens,
             autoCondenseMaxContextTokens,
+            environmentResetInterval,
             subagentsEnabled,
             userInfo,
             mcpMarketplaceEnabled,
@@ -3670,8 +3699,12 @@ export class Controller {
             profileCatalogRevision: getProfileCatalogRevision(),
             backgroundCommandRunning: this.backgroundCommandRunning,
             backgroundCommandTaskId: this.backgroundCommandTaskId,
-            // NEW: Add workspace information
-            workspaceRoots: this.workspaceManager?.getRoots() ?? [],
+            commandDirectory:
+                directory && this.task
+                    ? { ...directory.location, taskId: this.task.taskId, taskInstanceId: this.task.taskInstanceId }
+                    : undefined,
+            workspaceRoots:
+                this.workspaceManager?.getRoots().map((root) => ({ ...root, worktree: this.workspaceGit?.get(root.path) })) ?? [],
             primaryRootIndex: this.workspaceManager?.getPrimaryIndex() ?? 0,
             isMultiRootWorkspace: (this.workspaceManager?.getRoots().length ?? 0) > 1,
             multiRootSetting: {
@@ -3681,10 +3714,7 @@ export class Controller {
             clineWebToolsEnabled: this.stateManager.getGlobalSettingsKey("clineWebToolsEnabled"),
             localWebSearchEngine: this.stateManager.getGlobalSettingsKey("localWebSearchEngine"),
             searxngSearchUrl: this.stateManager.getGlobalSettingsKey("searxngSearchUrl"),
-            worktreesEnabled: {
-                user: this.stateManager.getGlobalSettingsKey("worktreesEnabled"),
-                featureFlag: featureFlagsService.getWorktreesEnabled(),
-            },
+            worktreesEnabled,
             externalFileCheckpoints: {
                 user: this.stateManager.getGlobalSettingsKey("externalFileCheckpointsEnabled"),
                 featureFlag: featureFlagsService.getExternalFileCheckpointsEnabled(),

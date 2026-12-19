@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import type { UiResource } from "../../resource"
 import type { errorsEn } from "./errors.en"
 
@@ -17,7 +18,7 @@ export const errorsZhCN = {
     "chatRows.errors.field.errorCode": "错误代码",
     "chatRows.errors.field.requestId": "请求 ID",
     "chatRows.errors.diffMismatch": "模型使用的搜索模式与文件中的任何内容都不匹配，正在重试…",
-    "chatRows.errors.ignoredPath": "Dline 尝试访问 {path}，该路径被 {file} 文件阻止。",
+    "chatRows.errors.ignoredPath": `${appName} 尝试访问 {path}，该路径被 {file} 文件阻止。`,
     "chatRows.errors.outOfCredits": "你的额度已用尽。",
     "chatRows.errors.currentBalance": "当前余额：",
     "chatRows.errors.totalSpent": "累计支出：",

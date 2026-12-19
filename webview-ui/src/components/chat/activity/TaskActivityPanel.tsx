@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils"
 import { CommandDirectory, CommandOutputContent } from "../CommandOutputRow"
 import { CommandToggle } from "../CommandToggle"
 import type { ChatState } from "../chat-view/types/chatTypes"
-import { getCommandEnvironmentLabel, getCommandOutputSummary } from "../command-output"
+import { getCommandEnvironmentLabel } from "../command-output"
 import { ToolBody } from "../ToolBody"
 import {
     ExecutionMode,
@@ -27,7 +27,7 @@ import {
 import { useOutputPages } from "../useOutputPages"
 import { ActivityActions } from "./ActivityActions"
 import { ConversationTools, conversationTools } from "./ConversationTools"
-import { CommandTiming, RunTiming, timedHeader } from "./RunTiming"
+import { CommandTiming, foldedCommandHeader, RunTiming, timedHeader } from "./RunTiming"
 import { SubagentMetrics } from "./SubagentMetrics"
 import { SubagentRetryTimeline } from "./SubagentRetryTimeline"
 import { SubagentRuntimeConfig } from "./SubagentRuntimeConfig"
@@ -118,7 +118,6 @@ function ActivityToggle({ activity, expanded, onToggle }: { activity: TaskActivi
                 labels={labels}
                 onToggle={onToggle}
                 status={activity.status}
-                summary={getCommandOutputSummary(activity.output) ?? getCommandOutputSummary(activity.latestEvent)}
             />
         )
     }
@@ -329,7 +328,12 @@ export function TaskActivityPanel({
                             }}>
                             <StatusRail status={activity.status} testId="activity-status-accent" />
                             <div
-                                className={cn(toolHeader, "shrink-0 items-start", timedHeader, isExpanded && "bg-foreground/5")}
+                                className={cn(
+                                    toolHeader,
+                                    "shrink-0 items-start",
+                                    activity.kind === "command" && !isExpanded ? foldedCommandHeader : timedHeader,
+                                    isExpanded && "bg-foreground/5",
+                                )}
                                 data-testid="activity-header">
                                 <ActivityToggle
                                     activity={activity}

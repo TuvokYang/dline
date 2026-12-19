@@ -1,3 +1,5 @@
+import { appName } from "@shared/brand/product"
+
 export const headerEn = {
     "chatInput.header.collapse": "Collapse task header",
     "chatInput.header.expand": "Expand task header",
@@ -33,7 +35,7 @@ export const headerEn = {
     "chatInput.checkpoint.error": ({ message }: { message: string }) => `Checkpoint initialization failed: ${message}`,
     "chatInput.cache.warming": ({ round, target }: { round: number; target: number }) =>
         `Prompt cache warming (${round}/${target})`,
-    "chatInput.cache.checking": "Dline is checking whether cached input grows across requests.",
+    "chatInput.cache.checking": `${appName} is checking whether cached input grows across requests.`,
     "chatInput.cache.low": "Prompt cache is low near the context limit",
     "chatInput.cache.notImproving": "Prompt cache is not improving",
     "chatInput.cache.lowDescription": ({ rate }: { rate: string }) =>

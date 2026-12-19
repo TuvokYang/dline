@@ -1,14 +1,20 @@
 import { withChecklistTiming } from "@shared/focus-chain-utils"
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { VcsType } from "@shared/multi-root/types"
+import { CommandDirectoryResponse } from "@shared/proto/dline/worktree"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 import { TOOLTIP_OPEN_DELAY_MS } from "@/components/ui/tooltip"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
+import { WorktreeServiceClient } from "@/services/grpc-client"
+import AutoApproveBar from "../auto-approve-menu/AutoApproveBar"
 import { InputQueuePanel } from "../input/InputQueuePanel"
+import { WorkspaceIndicator } from "../input/WorkspaceIndicator"
 import { FocusChain } from "../task-header/FocusChain"
 import { TaskRateMetrics } from "../task-header/rate-metrics/TaskRateMetrics"
 
-const state = vi.hoisted(() => ({ focusChainHistory: "" }))
+const state = vi.hoisted(() => ({ focusChainHistory: "", primaryRootIndex: 0, workspaceRoots: [] as { path: string }[] }))
+vi.mock("@/hooks/useAutoApproveActions", () => ({ useAutoApproveActions: () => ({ isChecked: () => false }) }))
 vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => state }))
 
 vi.mock("@/components/chat/UserInputMarkdownBody", () => ({
@@ -43,6 +49,120 @@ it.each(["en", "zh-CN"] as const)("scales only token counts in the %s rate toolt
             .slice(1)
             .map((line) => line.split(/[:：]/).at(-1)?.trim()),
     ).toEqual(["2.782B", "6.373M", "2", "1.000k", "2.731B", "0", "98.2%"])
+})
+
+it("keeps the location menu within an inset approval bar after resizing", async () => {
+    const user = userEvent.setup()
+    state.workspaceRoots = [{ path: "/one" }, { path: "/two" }]
+    const bar = { current: null as HTMLDivElement | null }
+    try {
+        render(<AutoApproveBar ref={bar} />)
+        const rect = vi.spyOn(bar.current!, "getBoundingClientRect")
+        await user.click(screen.getByTestId("workspace-picker"))
+        for (const width of [276, 512]) {
+            rect.mockReturnValue(new DOMRect(48, 600, width, 36))
+            fireEvent.resize(window)
+            expect(screen.getByRole("dialog").style.maxWidth).toBe(`calc(100vw - ${window.innerWidth - width}px)`)
+        }
+    } finally {
+        state.workspaceRoots = []
+    }
+})
+
+it("offers only multiple roots and tracks an explicit choice by path, not name or position", async () => {
+    const user = userEvent.setup()
+    const a = { path: "/one/app", name: "app", vcs: VcsType.None }
+    const b = { ...a, path: "/two/app" }
+    const { rerender } = render(<WorkspaceIndicator primary={0} roots={[a]} />)
+    expect(screen.queryByTestId("workspace-picker")).toBeNull()
+    rerender(<WorkspaceIndicator primary={1} roots={[a, b]} />)
+    const picker = screen.getByTestId("workspace-picker")
+    expect(picker).toHaveTextContent(b.path)
+    await user.click(picker)
+    await user.click(screen.getByRole("button", { name: /one\/app/, pressed: false }))
+    expect(picker).toHaveTextContent(a.path)
+    rerender(<WorkspaceIndicator primary={0} roots={[b, a]} />)
+    expect(picker).toHaveTextContent(a.path)
+    rerender(<WorkspaceIndicator primary={0} roots={[b, { ...a, path: "/three/app" }]} />)
+    expect(picker).toHaveTextContent(b.path)
+    rerender(<WorkspaceIndicator primary={0} roots={[]} />)
+    expect(screen.queryByTestId("workspace-indicator")).toBeNull()
+})
+
+it("shows only the selected worktree and updates detached HEAD without implying a branch", async () => {
+    const user = userEvent.setup()
+    const repo = { path: "/site/ui", vcs: VcsType.Git, worktree: { path: "/site", branch: "dev" } }
+    const docs = { path: "/notes", vcs: VcsType.None }
+    const enabled = { featureFlag: true, user: true }
+    const { rerender } = render(<WorkspaceIndicator primary={0} roots={[repo]} />)
+    for (const settings of [
+        { ...enabled, featureFlag: false },
+        { ...enabled, user: false },
+    ]) {
+        rerender(<WorkspaceIndicator primary={0} roots={[repo]} worktreesEnabled={settings} />)
+        expect(screen.queryByTestId("workspace-indicator")).toBeNull()
+    }
+    rerender(<WorkspaceIndicator primary={0} roots={[repo]} worktreesEnabled={enabled} />)
+    expect(screen.queryByTestId("workspace-picker")).toBeNull()
+    await user.click(screen.getByRole("button", { name: /dev/ }))
+    expect(screen.getByRole("dialog")).toHaveTextContent(repo.worktree.path)
+    await user.keyboard("{Escape}")
+    const linked = { path: "/review", branch: "review" }
+    const candidates = [{ ...repo, linkedWorktrees: [linked] }, docs]
+    rerender(<WorkspaceIndicator primary={0} roots={candidates} worktreesEnabled={enabled} />)
+    await user.click(screen.getByTestId("worktree-indicator"))
+    await user.click(screen.getByRole("button", { name: /review/ }))
+    const tree = screen.getByTestId("worktree-indicator")
+    expect(tree).not.toHaveAttribute("title")
+    expect(tree).toHaveTextContent(linked.branch)
+    await user.click(tree)
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent(linked.path)
+    expect(screen.queryByRole("tooltip")).toBeNull()
+    await user.keyboard("{Escape}")
+    const picker = screen.getByTestId("workspace-picker")
+    expect(picker).not.toHaveAttribute("title")
+    await user.click(picker)
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent(repo.path)
+    await user.click(screen.getByRole("button", { name: /notes/, pressed: false }))
+    expect(screen.queryByTestId("worktree-indicator")).toBeNull()
+    const worktree = { path: "/site", commit: "1234567890abcdef" }
+    rerender(<WorkspaceIndicator primary={0} roots={[{ ...repo, worktree }, docs]} worktreesEnabled={enabled} />)
+    await user.click(picker)
+    await user.click(screen.getByRole("button", { name: /site\/ui/, pressed: false }))
+    expect(screen.getByTestId("worktree-indicator")).toHaveTextContent("12345678")
+    expect(screen.queryByRole("button", { name: /dev/ })).toBeNull()
+})
+
+it("uses the opening's confirmed command directory and keeps it after a failed worktree selection", async () => {
+    const user = userEvent.setup()
+    const repo = { path: "/repo", vcs: VcsType.Git, worktree: { path: "/repo", branch: "dev" } }
+    const directory = { taskId: "task", taskInstanceId: "opening", rootPath: repo.path }
+    const tree = { path: "/linked", branch: "feature" }
+    const rpc = vi
+        .spyOn(WorktreeServiceClient, "commandDirectory")
+        .mockResolvedValueOnce(CommandDirectoryResponse.create({ linked: [tree] }))
+        .mockResolvedValueOnce(CommandDirectoryResponse.create({ error: "unavailable" }))
+        .mockResolvedValueOnce(CommandDirectoryResponse.create({}))
+    const props = { roots: [repo], primary: 0, worktreesEnabled: { user: true, featureFlag: true } }
+    try {
+        const { rerender } = render(<WorkspaceIndicator {...props} directory={directory} />)
+        const trigger = screen.getByTestId("worktree-indicator")
+        expect(rpc).not.toHaveBeenCalled()
+        await user.click(trigger)
+        const option = await screen.findByRole("button", { name: /feature/ })
+        await user.click(option)
+        expect(await screen.findByRole("alert")).toBeVisible()
+        expect(trigger).toHaveTextContent("dev")
+        expect(rpc).toHaveBeenLastCalledWith(expect.objectContaining({ ...directory, selectPath: tree.path }))
+        await user.click(option)
+        expect(trigger).toHaveTextContent("dev")
+        rerender(<WorkspaceIndicator {...props} directory={{ ...directory, worktree: tree }} />)
+        expect(trigger).toHaveTextContent("feature")
+        rerender(<WorkspaceIndicator {...props} directory={{ ...directory, taskInstanceId: "new" }} />)
+        expect(trigger).toHaveTextContent("dev")
+    } finally {
+        rpc.mockRestore()
+    }
 })
 
 it("opens the queue without a tooltip and keeps deliberate focus and hover hints", async () => {

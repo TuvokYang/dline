@@ -194,10 +194,11 @@ e2e(
         })
         const commandCard = sidebar.getByTestId("command-card").last()
         await expect(commandCard.getByRole("button", { name: COMMAND, exact: true })).toBeVisible()
-        await expect(commandCard.getByTestId("command-output-summary")).toContainText("WORK_DAILY_COMMAND_END")
-        // Completed cards fold into a summary; open the card to read its metadata.
+        await expect(commandCard.getByTestId("command-preview")).toHaveText(COMMAND)
+        await expect(commandCard.getByTestId("command-output-scroll")).toHaveCount(0)
         // Keep the directory separate from the executable command and verify its stored value below.
         await commandCard.getByRole("button", { name: COMMAND, exact: true }).click()
+        await expect(commandCard.getByTestId("command-output-scroll")).toContainText("WORK_DAILY_COMMAND_END")
         const workdirectory = commandCard.getByTestId("command-workdirectory")
         await expect(workdirectory).toBeVisible()
         await expect(workdirectory.getByText(workspaceDir, { exact: true })).toBeVisible()

@@ -267,6 +267,7 @@ message Settings {
   optional bool auto_retry_usage_limit = 263;
   optional bool speech_input_enabled = 264;
   optional string speech_profile_id = 265;
+  optional int32 environment_reset_interval = 266;
 }
 
 // Account usage quota for rate-limited providers (e.g., Codex, Copilot)
@@ -583,6 +584,7 @@ message UpdateSettingsRequest {
   optional bool auto_retry_usage_limit = 73;
   optional bool speech_input_enabled = 74;
   optional string speech_profile_id = 75;
+  optional int32 environment_reset_interval = 76;
 }
 
 message UpdateTerminalConnectionTimeoutRequest {

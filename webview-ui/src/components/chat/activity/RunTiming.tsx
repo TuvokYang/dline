@@ -4,6 +4,9 @@ import { type ReactNode, useEffect, useState } from "react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 
+/** Folded commands keep the timer and actions on the command line, even in the sidebar. */
+export const foldedCommandHeader = "grid grid-cols-[minmax(0,1fr)_max-content_max-content]"
+
 /** The title may shrink, never the clock or the actions. Narrow cards put the title above them. */
 export const timedHeader =
     "grid grid-cols-[minmax(0,1fr)_minmax(8rem,max-content)_minmax(7.5rem,max-content)] @max-[36rem]:grid-cols-[minmax(0,1fr)_auto] @max-[36rem]:gap-y-0 @max-[36rem]:[&>button]:col-span-2"

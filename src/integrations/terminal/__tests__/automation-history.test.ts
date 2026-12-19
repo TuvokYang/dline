@@ -6,14 +6,17 @@ import type { TerminalOptions } from "vscode"
 import { VscodeTerminalManager } from "@/hosts/vscode/terminal/VscodeTerminalManager"
 import { VscodeTerminalPool } from "@/hosts/vscode/terminal/VscodeTerminalPool"
 import { DefaultVscodeTerminalPoolRuntime } from "@/hosts/vscode/terminal/VscodeTerminalPoolRuntime"
+import { convertClineMessageToProto, convertProtoToClineMessage } from "@/shared/proto-conversions/cline-message"
 import { WINDOWS_POWERSHELL_7_PATH, WINDOWS_POWERSHELL_LEGACY_PATH } from "@/utils/shell"
+import { CommandExecutor } from "../CommandExecutor"
 import { StandaloneTerminal } from "../standalone/StandaloneTerminal"
 import { StandaloneTerminalProcess } from "../standalone/StandaloneTerminalProcess"
 
 const spawn = vi.hoisted(() => vi.fn<(_shell: string, _args: string[], _options: { env: NodeJS.ProcessEnv }) => unknown>())
 vi.mock("child_process", async (original) => ({ ...(await original<typeof import("child_process")>()), spawn }))
 
-vi.mock("@/hosts/vscode/terminal/get-latest-output", () => ({ getLatestTerminalOutput: async () => "" }))
+const capture = vi.hoisted(() => vi.fn(async () => ""))
+vi.mock("@/hosts/vscode/terminal/get-latest-output", () => ({ getLatestTerminalOutput: capture }))
 const createTerminal = vi.hoisted(() => vi.fn<(options: TerminalOptions) => unknown>())
 vi.mock("vscode", async () => {
     const api = await import("@/test/vscode-mock")
@@ -31,6 +34,7 @@ const pools: VscodeTerminalPool[] = []
 afterEach(() => {
     for (const pool of pools.splice(0)) pool.dispose()
     createTerminal.mockReset()
+    capture.mockReset()
     spawn.mockReset()
     vi.unstubAllEnvs()
     vi.useRealTimers()
@@ -64,6 +68,147 @@ function host() {
     }
     return { manager, warm, submissions, executeCommand, terminal }
 }
+
+describe("VS Code command recovery without shell integration", () => {
+    function fallback() {
+        vi.useFakeTimers()
+        const { manager, terminal } = host()
+        const commands: string[] = []
+        const warnings: string[] = []
+        const delivered: string[] = []
+        const statuses: string[] = []
+        createTerminal.mockImplementation(() => ({
+            ...terminal,
+            shellIntegration: undefined,
+            show() {},
+            sendText(text: string) {
+                if (text.includes("__DLINE_INTERNAL_COMMAND_EXIT__")) commands.push(text)
+            },
+        }))
+        const executor = new CommandExecutor(
+            {
+                cwd,
+                workspaceRoots: [],
+                taskId: "fallback",
+                ulid: "fixture",
+                terminalExecutionMode: "vscodeTerminal",
+                terminalManager: manager,
+                terminalConfiguration: {
+                    ...manager.getConfiguration(),
+                    defaultTerminalProfile: process.platform === "win32" ? "powershell-legacy" : "default",
+                },
+            },
+            {
+                async say(say, text) {
+                    if (say === "shell_integration_warning" || say === "shell_integration_warning_with_suggestion") {
+                        warnings.push(say)
+                        const wire = convertClineMessageToProto({ type: "say", ts: Date.now(), say, text })
+                        delivered.push(convertProtoToClineMessage(wire).say ?? "")
+                    }
+                    return undefined
+                },
+                ask: vi.fn(),
+                getClineMessages: () => [],
+                updateClineMessage: vi.fn(),
+                updateBackgroundCommandState: vi.fn(),
+                addToUserMessageContent: vi.fn(),
+                updateCommandActivity: (_, patch) => {
+                    if (patch.status) statuses.push(patch.status)
+                },
+            },
+        )
+        const run = async (exitCode?: number, suppressUserInteraction = false) => {
+            capture.mockImplementationOnce(async () => {
+                const echo = commands.at(-1) ?? ""
+                const marker = echo.match(/__DLINE_INTERNAL_COMMAND_EXIT__[\w-]+:/)?.[0]
+                const last = exitCode === undefined ? "__DLINE_INTERNAL_COMMAND_EXIT__other:0" : `${marker}${exitCode}`
+                return `earlier scrollback\r\nPS> ${echo}\r\nvisible\r\n${last}\r\nPS>`
+            })
+            const result = executor.execute("work", 30, { synchronous: true, suppressUserInteraction })
+            await vi.advanceTimersByTimeAsync(10_000)
+            return result
+        }
+        return { run, commands, statuses, warnings, delivered, executor }
+    }
+
+    it.each([0, 7])("recovers only this submission's output and exit code %i without an extra warning", async (code) => {
+        const { run, commands, statuses, warnings, executor } = fallback()
+        try {
+            const result = await run(code)
+            expect(commands).toHaveLength(1)
+            expect(result.exitCode).toBe(code)
+            expect(statuses).toEqual([code === 0 ? "completed" : "failed"])
+            expect(result.result).toContain("visible")
+            expect(result.result).not.toMatch(/earlier scrollback|PS>|__DLINE_INTERNAL_COMMAND_EXIT__/)
+            expect(warnings).toEqual([])
+        } finally {
+            await executor.dispose()
+        }
+    })
+
+    it("keeps the verified status but never returns unrelated output without the wrapper echo", async () => {
+        const { commands, warnings, executor } = fallback()
+        try {
+            capture.mockImplementationOnce(async () => {
+                const marker = commands[0].match(/__DLINE_INTERNAL_COMMAND_EXIT__[\w-]+:/)?.[0]
+                return `earlier scrollback\r\n${marker}7`
+            })
+            const result = executor.execute("work", 30)
+            await vi.advanceTimersByTimeAsync(10_000)
+            const outcome = await result
+            expect(outcome.exitCode).toBe(7)
+            expect(outcome.result).not.toContain("earlier scrollback")
+            expect(warnings).toEqual(["shell_integration_warning"])
+        } finally {
+            await executor.dispose()
+        }
+    })
+
+    it("does not capture the terminal or report a warning after cancellation", async () => {
+        const { commands, statuses, warnings, executor } = fallback()
+        try {
+            const result = executor.execute("work", 30, { functionId: "cancel-me" })
+            await vi.advanceTimersByTimeAsync(4500)
+            expect(commands).toHaveLength(1)
+            const cancellation = executor.cancelCommandByFunctionId("cancel-me")
+            await vi.advanceTimersByTimeAsync(5000)
+            expect((await cancellation).cancelled).toBe(true)
+            expect((await result).userRejected).toBe(true)
+            expect(statuses.at(-1)).toBe("cancelled")
+            expect(capture).not.toHaveBeenCalled()
+            expect(warnings).toEqual([])
+        } finally {
+            await executor.dispose()
+        }
+    })
+
+    it("counts only visible capture failures and preserves the hourly suggestion through message delivery", async () => {
+        const { run, statuses, warnings, delivered, executor } = fallback()
+        const warning = "shell_integration_warning"
+        const suggestion = "shell_integration_warning_with_suggestion"
+        try {
+            await run(0)
+            await run(undefined, true)
+            const unverified = await run()
+            expect(unverified.exitCode).toBeUndefined()
+            expect(statuses.at(-1)).toBe("failed")
+            expect(unverified.result).not.toContain("earlier scrollback")
+            expect(warnings).toEqual([warning])
+            await run()
+            await run()
+            await run()
+            expect(warnings).toEqual([warning, warning, suggestion, warning])
+            expect(delivered).toEqual(warnings)
+            await vi.advanceTimersByTimeAsync(3_600_000)
+            await run()
+            await run()
+            await run()
+            expect(delivered.slice(-3)).toEqual([warning, warning, suggestion])
+        } finally {
+            await executor.dispose()
+        }
+    })
+})
 
 describe("automation terminal history", () => {
     it.each([

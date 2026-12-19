@@ -10,10 +10,10 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import CodeBlock from "../common/CodeBlock"
 import { OpenFilePathLink } from "../common/OpenFilePathLink"
-import { CommandTiming, timedHeader } from "./activity/RunTiming"
+import { CommandTiming, foldedCommandHeader, timedHeader } from "./activity/RunTiming"
 import { useTaskActivities } from "./activity/useTaskActivities"
 import { CommandToggle } from "./CommandToggle"
-import { getCommandOutputSummary, sanitizeCommandOutput, stripCommandPromptArtifacts } from "./command-output"
+import { sanitizeCommandOutput, stripCommandPromptArtifacts } from "./command-output"
 import ExpandHandle from "./ExpandHandle"
 import { ToolBody } from "./ToolBody"
 import { StatusRail, ToolAction, ToolCopy, toolDetail, toolHeader, toolRow } from "./ToolPresentation"
@@ -215,7 +215,6 @@ export const CommandOutputRow = memo(function CommandOutputRow({
     const statusText = t(`chatRows.command.status.${status}`)
     const active = status === "running" || status === "pending"
     const { command, workingDirectory, output, requestsApproval } = readCommandRow(message)
-    const summary = isCollapsed ? getCommandOutputSummary(sanitizeCommandOutput(output)) : undefined
     return (
         <div
             className={cn(toolRow, "@container chat-output-stack overflow-y-auto")}
@@ -226,7 +225,7 @@ export const CommandOutputRow = memo(function CommandOutputRow({
                 <div
                     className={cn(
                         toolHeader,
-                        activity && timedHeader,
+                        activity && (isCollapsed ? foldedCommandHeader : timedHeader),
                         "shrink-0 items-start",
                         !isCollapsed && "bg-foreground/5",
                     )}>
@@ -238,7 +237,6 @@ export const CommandOutputRow = memo(function CommandOutputRow({
                         labels={commandStatuses.map((value) => t(`chatRows.command.status.${value}`))}
                         onToggle={onToggleCollapsed}
                         status={status}
-                        summary={summary}
                     />
                     {activity && <CommandTiming activity={activity} />}
                     <div className="ml-auto flex h-6 shrink-0 items-center gap-1">

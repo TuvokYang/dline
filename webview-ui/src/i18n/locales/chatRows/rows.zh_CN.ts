@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import type { UiResource } from "../../resource"
 import type { rowsEn } from "./rows.en"
 
@@ -21,7 +22,7 @@ const fileReasons = new Map([
 ])
 
 export const rowsZhCN = {
-    "chatRows.header.dlineTrouble": "Dline 遇到了问题…",
+    "chatRows.header.dlineTrouble": `${appName} 遇到了问题…`,
     "chatRows.header.taskCompleted": "任务已完成",
     "chatRows.header.question": "提问",
     "chatRows.mcp.heading.pending": ({ server }) => `请求使用 ${server} MCP 服务器：`,
@@ -35,20 +36,19 @@ export const rowsZhCN = {
     "chatRows.header.mcpDocs": "文档",
     "chatRows.header.shellIntegrationUnavailable": "Shell 集成不可用",
     "chatRows.header.shellIntegrationIssues": "Shell 集成问题",
-    "chatRows.header.readFile": ({ ask }) => (ask ? "Dline 想要读取此文件：" : "读取文件"),
-    "chatRows.header.listFilesTopLevel": ({ ask }) => (ask ? "Dline 想要查看此目录的顶层文件：" : "列出顶层文件"),
-    "chatRows.header.listFilesRecursive": ({ ask }) => (ask ? "Dline 想要递归查看此目录中的所有文件：" : "递归列出文件"),
-    "chatRows.header.listCodeDefinitions": ({ ask }) => (ask ? "Dline 想要查看此目录中的代码定义：" : "列出代码定义"),
-    "chatRows.header.searchFiles": ({ ask, regex }) => (ask ? `Dline 想要在此目录中搜索 ${regex}：` : `搜索文件：${regex}`),
+    "chatRows.header.readFile": ({ ask }) => (ask ? `${appName} 想要读取此文件：` : "读取文件"),
+    "chatRows.header.listFilesTopLevel": ({ ask }) => (ask ? `${appName} 想要查看此目录的顶层文件：` : "列出顶层文件"),
+    "chatRows.header.listFilesRecursive": ({ ask }) => (ask ? `${appName} 想要递归查看此目录中的所有文件：` : "递归列出文件"),
+    "chatRows.header.listCodeDefinitions": ({ ask }) => (ask ? `${appName} 想要查看此目录中的代码定义：` : "列出代码定义"),
+    "chatRows.header.searchFiles": ({ ask, regex }) => (ask ? `${appName} 想要在此目录中搜索 ${regex}：` : `搜索文件：${regex}`),
     "chatRows.header.newTask": "新任务",
-    "chatRows.header.spawnTask": ({ ask }) => (ask ? "Dline 想要派生一个独立任务：" : "独立任务"),
+    "chatRows.header.spawnTask": ({ ask }) => (ask ? `${appName} 想要派生一个独立任务：` : "独立任务"),
     "chatRows.header.condense": "精简对话",
     "chatRows.header.reportBug": "GitHub 问题草稿",
-    "chatRows.shellIntegration.warning": ({ profile, shortcut }) =>
-        `Dline 可能无法读取命令的输出。请更新 VSCode（${shortcut} →“更新”），并确认你使用的是受支持的 shell：zsh、bash、fish 或 PowerShell（${shortcut} →“${profile}”）。`,
-    "chatRows.shellIntegration.terminalProfile": "终端：选择默认配置文件",
+    "chatRows.shellIntegration.warning": ({ timeout, profile }) =>
+        `命令已发送，但 ${appName} 未能获取完整结果。重试前请先检查命令是否已生效。如果终端启动较慢，可在 ${appName} 设置中增大“${timeout}”。如果你使用 Windows PowerShell 且已安装 PowerShell 7，可在“${profile}”中选择 PowerShell 7。`,
     "chatRows.shellIntegration.stillTrouble": "仍有问题？",
-    "chatRows.shellIntegration.repeatedIssues": "由于你反复遇到 shell 集成问题，建议切换到后台终端模式以获得更好的可靠性。",
+    "chatRows.shellIntegration.repeatedIssues": `${appName} 已多次无法获取完整的命令结果。重试前请先检查命令是否已生效。后续可切换到后台执行，不依赖 VS Code 的 Shell 集成。`,
     "chatRows.shellIntegration.backgroundEnabled": "后台终端已启用",
     "chatRows.shellIntegration.enableBackground": "启用后台终端（推荐）",
     "chatRows.summary.collapse": "收起摘要",
@@ -131,9 +131,9 @@ export const rowsZhCN = {
     "chatRows.kill.viewActivity": "查看命令活动",
     "chatRows.deferred.search": "正在等待本地工具结果。提供方会在下一次请求时执行此搜索。",
     "chatRows.deferred.fetch": "正在等待本地工具结果。提供方会在下一次请求时执行此抓取。",
-    "chatRows.webSearch.title.openPage": ({ ask }) => (ask ? "Dline 想要打开网页：" : "打开网页"),
-    "chatRows.webSearch.title.findInPage": ({ ask }) => (ask ? "Dline 想要在网页内搜索：" : "页内搜索"),
-    "chatRows.webSearch.title.search": ({ ask }) => (ask ? "Dline 想要搜索网络：" : "网络搜索"),
+    "chatRows.webSearch.title.openPage": ({ ask }) => (ask ? `${appName} 想要打开网页：` : "打开网页"),
+    "chatRows.webSearch.title.findInPage": ({ ask }) => (ask ? `${appName} 想要在网页内搜索：` : "页内搜索"),
+    "chatRows.webSearch.title.search": ({ ask }) => (ask ? `${appName} 想要搜索网络：` : "网络搜索"),
     "chatRows.webSearch.execution.hosted": "托管",
     "chatRows.webSearch.execution.dline": "本地",
     "chatRows.webSearch.deferred": "等待执行",
@@ -143,7 +143,7 @@ export const rowsZhCN = {
     "chatRows.webSearch.expandResults": "展开网页搜索结果",
     "chatRows.webSearch.hideResults": ({ count }) => `隐藏结果（${count}）`,
     "chatRows.webSearch.showResults": ({ count }) => `显示结果（${count}）`,
-    "chatRows.webFetch.title": ({ ask }) => (ask ? "Dline 想要抓取网页：" : "抓取网页"),
+    "chatRows.webFetch.title": ({ ask }) => (ask ? `${appName} 想要抓取网页：` : "抓取网页"),
     "chatRows.webFetch.expandRequest": "展开请求",
     "chatRows.webFetch.collapseRequest": "收起请求",
     "chatRows.webFetch.collapseContent": "收起已抓取的网页内容",
@@ -152,9 +152,9 @@ export const rowsZhCN = {
     "chatRows.webFetch.showLabel": "显示已抓取的内容",
     "chatRows.mcp.expandCall": "展开 MCP 调用",
     "chatRows.mcp.collapseCall": "收起 MCP 调用",
-    "chatRows.codeExecution.title.bash": ({ ask }) => (ask ? "Dline 想要在沙箱中运行命令：" : "沙箱命令"),
-    "chatRows.codeExecution.title.textEditor": ({ ask }) => (ask ? "Dline 想要编辑沙箱中的文件：" : "沙箱文件编辑"),
-    "chatRows.codeExecution.title.code": ({ ask }) => (ask ? "Dline 想要在沙箱中运行代码：" : "沙箱代码执行"),
+    "chatRows.codeExecution.title.bash": ({ ask }) => (ask ? `${appName} 想要在沙箱中运行命令：` : "沙箱命令"),
+    "chatRows.codeExecution.title.textEditor": ({ ask }) => (ask ? `${appName} 想要编辑沙箱中的文件：` : "沙箱文件编辑"),
+    "chatRows.codeExecution.title.code": ({ ask }) => (ask ? `${appName} 想要在沙箱中运行代码：` : "沙箱代码执行"),
     "chatRows.codeExecution.collapseOutput": "收起执行输出",
     "chatRows.codeExecution.expandOutput": "展开执行输出",
     "chatRows.codeExecution.hideOutput": "隐藏输出",
@@ -230,7 +230,7 @@ export const rowsZhCN = {
         ]
             .filter(Boolean)
             .join(" · "),
-    "chatRows.image.status.awaitingApproval": "Dline 想要生成图片",
+    "chatRows.image.status.awaitingApproval": `${appName} 想要生成图片`,
     "chatRows.image.status.queued": "图片生成已排队",
     "chatRows.image.status.started": "正在生成图片",
     "chatRows.image.status.preview": "图片预览",
@@ -297,10 +297,10 @@ export const rowsZhCN = {
     "chatRows.reportBug.environment.providerAndModel": "提供方 / 模型",
     "chatRows.reportBug.environment.operatingSystem": "操作系统",
     "chatRows.reportBug.environment.systemInfo": "系统信息",
-    "chatRows.reportBug.environment.version": "Dline 版本",
+    "chatRows.reportBug.environment.version": `${appName} 版本`,
     "chatRows.reportBug.telemetry": "为此问题临时共享高密度诊断信息",
     "chatRows.reportBug.telemetryNote": ({ supportCode }) =>
-        `支持代码 ${supportCode} 会被添加到问题表单中。如果取消勾选，Dline 将放弃此授权，并打开普通的 GitHub 问题表单，不进行诊断信息轮询。`,
+        `支持代码 ${supportCode} 会被添加到问题表单中。如果取消勾选，${appName} 将放弃此授权，并打开普通的 GitHub 问题表单，不进行诊断信息轮询。`,
     "chatRows.searchResults.multiWorkspace": ({ workspace }) => `工作区：${workspace}`,
     "chatRows.searchResults.expand": "展开搜索结果",
     "chatRows.searchResults.collapse": "收起搜索结果",

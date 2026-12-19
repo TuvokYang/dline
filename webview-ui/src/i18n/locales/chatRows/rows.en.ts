@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import type { FilesystemEntryKind, FilesystemOperationPresentation } from "@shared/filesystem-operation"
 
 const fileReasons = new Map([
@@ -21,7 +22,7 @@ const fileReasons = new Map([
 
 /** Product-owned copy of the chat tool rows, one entry per row kind. */
 export const rowsEn = {
-    "chatRows.header.dlineTrouble": "Dline is having trouble...",
+    "chatRows.header.dlineTrouble": `${appName} is having trouble...`,
     "chatRows.header.taskCompleted": "Task Completed",
     "chatRows.header.question": "Question",
     "chatRows.mcp.heading.pending": ({ server }: { server: string }) => `Request to use the ${server} MCP server:`,
@@ -35,26 +36,24 @@ export const rowsEn = {
     "chatRows.header.mcpDocs": "documentation",
     "chatRows.header.shellIntegrationUnavailable": "Shell Integration Unavailable",
     "chatRows.header.shellIntegrationIssues": "Shell integration issues",
-    "chatRows.header.readFile": ({ ask }: { ask: boolean }) => (ask ? "Dline wants to read this file:" : "Read file"),
+    "chatRows.header.readFile": ({ ask }: { ask: boolean }) => (ask ? `${appName} wants to read this file:` : "Read file"),
     "chatRows.header.listFilesTopLevel": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to view the top level files in this directory:" : "List top-level files",
+        ask ? `${appName} wants to view the top level files in this directory:` : "List top-level files",
     "chatRows.header.listFilesRecursive": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to recursively view all files in this directory:" : "List files recursively",
+        ask ? `${appName} wants to recursively view all files in this directory:` : "List files recursively",
     "chatRows.header.listCodeDefinitions": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to view code definitions in this directory:" : "List code definitions",
+        ask ? `${appName} wants to view code definitions in this directory:` : "List code definitions",
     "chatRows.header.searchFiles": ({ ask, regex }: { ask: boolean; regex: string }) =>
-        ask ? `Dline wants to search this directory for ${regex}:` : `Search files: ${regex}`,
+        ask ? `${appName} wants to search this directory for ${regex}:` : `Search files: ${regex}`,
     "chatRows.header.newTask": "New task",
     "chatRows.header.spawnTask": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to spawn an independent task:" : "Independent task",
+        ask ? `${appName} wants to spawn an independent task:` : "Independent task",
     "chatRows.header.condense": "Condense conversation",
     "chatRows.header.reportBug": "GitHub issue draft",
-    "chatRows.shellIntegration.warning": ({ profile, shortcut }: { profile: string; shortcut: string }) =>
-        `Dline may have trouble viewing the command's output. Please update VSCode (${shortcut} → "Update") and make sure you're using a supported shell: zsh, bash, fish, or PowerShell (${shortcut} → "${profile}").`,
-    "chatRows.shellIntegration.terminalProfile": "Terminal: Select Default Profile",
+    "chatRows.shellIntegration.warning": ({ timeout, profile }: { timeout: string; profile: string }) =>
+        `${appName} sent the command but could not capture the full result. Check its effects before retrying. If your shell starts slowly, increase “${timeout}” in ${appName} settings. If you use Windows PowerShell and have PowerShell 7 installed, try selecting it under “${profile}”.`,
     "chatRows.shellIntegration.stillTrouble": "Still having trouble?",
-    "chatRows.shellIntegration.repeatedIssues":
-        "Since you're experiencing repeated shell integration issues, we recommend switching to Background Terminal mode for better reliability.",
+    "chatRows.shellIntegration.repeatedIssues": `${appName} has repeatedly failed to capture command results. Check the last command before retrying. Background execution does not rely on VS Code shell integration.`,
     "chatRows.shellIntegration.backgroundEnabled": "Background Terminal Enabled",
     "chatRows.shellIntegration.enableBackground": "Enable Background Terminal (Recommended)",
     "chatRows.summary.collapse": "Collapse summary",
@@ -143,10 +142,11 @@ export const rowsEn = {
     "chatRows.kill.viewActivity": "View command activity",
     "chatRows.deferred.search": "Waiting for the local tool results. The provider runs this search with the next request.",
     "chatRows.deferred.fetch": "Waiting for the local tool results. The provider runs this fetch with the next request.",
-    "chatRows.webSearch.title.openPage": ({ ask }: { ask: boolean }) => (ask ? "Dline wants to open a page:" : "Open page"),
+    "chatRows.webSearch.title.openPage": ({ ask }: { ask: boolean }) => (ask ? `${appName} wants to open a page:` : "Open page"),
     "chatRows.webSearch.title.findInPage": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to search within a web page:" : "Find in page",
-    "chatRows.webSearch.title.search": ({ ask }: { ask: boolean }) => (ask ? "Dline wants to search the web:" : "Web search"),
+        ask ? `${appName} wants to search within a web page:` : "Find in page",
+    "chatRows.webSearch.title.search": ({ ask }: { ask: boolean }) =>
+        ask ? `${appName} wants to search the web:` : "Web search",
     "chatRows.webSearch.execution.hosted": "Hosted",
     "chatRows.webSearch.execution.dline": "Local",
     "chatRows.webSearch.deferred": "Deferred",
@@ -156,7 +156,7 @@ export const rowsEn = {
     "chatRows.webSearch.expandResults": "Expand web search results",
     "chatRows.webSearch.hideResults": ({ count }: { count: number }) => `Hide results (${count})`,
     "chatRows.webSearch.showResults": ({ count }: { count: number }) => `Show results (${count})`,
-    "chatRows.webFetch.title": ({ ask }: { ask: boolean }) => (ask ? "Dline wants to fetch a page:" : "Fetch page"),
+    "chatRows.webFetch.title": ({ ask }: { ask: boolean }) => (ask ? `${appName} wants to fetch a page:` : "Fetch page"),
     "chatRows.webFetch.expandRequest": "Expand request",
     "chatRows.webFetch.collapseRequest": "Collapse request",
     "chatRows.webFetch.collapseContent": "Collapse fetched web content",
@@ -166,11 +166,11 @@ export const rowsEn = {
     "chatRows.mcp.expandCall": "Expand MCP call",
     "chatRows.mcp.collapseCall": "Collapse MCP call",
     "chatRows.codeExecution.title.bash": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to run a command in the sandbox:" : "Sandbox command",
+        ask ? `${appName} wants to run a command in the sandbox:` : "Sandbox command",
     "chatRows.codeExecution.title.textEditor": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to edit a sandbox file:" : "Sandbox file edit",
+        ask ? `${appName} wants to edit a sandbox file:` : "Sandbox file edit",
     "chatRows.codeExecution.title.code": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to run code in the sandbox:" : "Sandbox code execution",
+        ask ? `${appName} wants to run code in the sandbox:` : "Sandbox code execution",
     "chatRows.codeExecution.collapseOutput": "Collapse execution output",
     "chatRows.codeExecution.expandOutput": "Expand execution output",
     "chatRows.codeExecution.hideOutput": "Hide output",
@@ -253,7 +253,7 @@ export const rowsEn = {
         ]
             .filter(Boolean)
             .join(" · "),
-    "chatRows.image.status.awaitingApproval": "Dline wants to generate an image",
+    "chatRows.image.status.awaitingApproval": `${appName} wants to generate an image`,
     "chatRows.image.status.queued": "Image generation queued",
     "chatRows.image.status.started": "Generating image",
     "chatRows.image.status.preview": "Image preview",
@@ -323,10 +323,10 @@ export const rowsEn = {
     "chatRows.reportBug.environment.providerAndModel": "Provider / model",
     "chatRows.reportBug.environment.operatingSystem": "Operating system",
     "chatRows.reportBug.environment.systemInfo": "System info",
-    "chatRows.reportBug.environment.version": "Dline version",
+    "chatRows.reportBug.environment.version": `${appName} version`,
     "chatRows.reportBug.telemetry": "Temporarily share high-density diagnostics for this issue",
     "chatRows.reportBug.telemetryNote": ({ supportCode }: { supportCode: string }) =>
-        `Support code ${supportCode} is added to the issue form. If unchecked, Dline discards this authorization and opens the normal GitHub issue form without diagnostic polling.`,
+        `Support code ${supportCode} is added to the issue form. If unchecked, ${appName} discards this authorization and opens the normal GitHub issue form without diagnostic polling.`,
     "chatRows.searchResults.multiWorkspace": ({ workspace }: { workspace: string }) => `Workspace: ${workspace}`,
     "chatRows.searchResults.expand": "Expand search results",
     "chatRows.searchResults.collapse": "Collapse search results",

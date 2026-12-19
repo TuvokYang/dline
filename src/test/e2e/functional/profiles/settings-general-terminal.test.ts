@@ -920,13 +920,8 @@ const gate = setInterval(() => {
                     expect(cancelLayout.rowCenterDelta).toBeLessThanOrEqual(1)
                     expect(cancelLayout.backgroundColor).not.toBe("rgba(0, 0, 0, 0)")
                     expect(cancelLayout.backgroundColor).not.toBe("transparent")
-                    const expectedCollapsedOutput = `${renderedText}→   COLUMN⌫`
-                    const activitySummary = activity.getByTestId("activity-output-summary")
-                    // The collapsed summary appears once the ANSI progress output arrives, which can
-                    // lag the activity creation by a few seconds on slow CI machines.
-                    await expect(activitySummary).toHaveText(expectedCollapsedOutput)
-                    expect(await activitySummary.textContent()).not.toContain("\u001b")
-                    expect(await activitySummary.textContent()).not.toContain(overwrittenProgress)
+                    await expect(activity.getByTestId("command-preview")).toHaveText(command)
+                    await expect(activity.getByTestId("activity-toggle")).not.toContainText(renderedText)
                     const activityScreenshotPath = testInfo.outputPath("activity-command-layout.png")
                     await activity.evaluate((element) =>
                         element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }),
@@ -943,10 +938,9 @@ const gate = setInterval(() => {
                         await runningStatus.evaluate((element) => element.parentElement?.click())
                     }
                     await expect(collapsedCommand).toBeVisible()
-                    const commandSummary = collapsedCommand.getByTestId("command-output-summary")
-                    await expect(commandSummary).toHaveText(expectedCollapsedOutput)
-                    expect(await commandSummary.textContent()).not.toContain("\u001b")
-                    expect(await commandSummary.textContent()).not.toContain(overwrittenProgress)
+                    await expect(collapsedCommand.getByTestId("command-preview")).toHaveText(command)
+                    await expect(collapsedCommand).not.toContainText(renderedText)
+                    await expect(collapsedCommand).not.toContainText(overwrittenProgress)
                     const commandScreenshotPath = testInfo.outputPath("collapsed-command-output.png")
                     await collapsedCommand.evaluate((element) =>
                         element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }),
@@ -965,7 +959,7 @@ const gate = setInterval(() => {
                     await expect(logLink).toBeVisible()
                     const logPath = (await logLink.getAttribute("title"))?.replace(/^Click to open:\s*/, "")
                     if (!logPath) throw new Error("Background Activity did not expose its log path")
-                    await expect(activity).toContainText(renderedText)
+                    await expect(activity.getByTestId("command-output-scroll")).toContainText(renderedText)
                     const activityText = await activity.textContent()
                     expect(activityText).toContain("→   COLUMN⌫")
                     expect(activityText).not.toContain("\u001b")

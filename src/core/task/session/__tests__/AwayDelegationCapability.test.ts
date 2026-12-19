@@ -4,6 +4,7 @@ import type { SystemPromptContext } from "@core/prompts/system-prompt"
 import type { FrozenSystemPromptCache } from "@core/storage/task-context-types"
 import { type ClineTool, DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it } from "vitest"
+import { TaskCommandDirectory } from "../TaskCommandDirectory"
 import { TaskProviderRequestFactory, type TaskProviderRequestFactoryOptions } from "../TaskProviderRequestFactory"
 
 // The frame must advertise delegation only when the request actually offers it,
@@ -12,6 +13,7 @@ async function frame(input: {
     native?: boolean
     offersTool?: boolean
     frozenEnabled: boolean
+    directory?: TaskCommandDirectory
     liveEnabled?: boolean
     profile?: PromptProfile
     nested?: boolean
@@ -56,6 +58,7 @@ async function frame(input: {
     } as FrozenSystemPromptCache
     const factory = new TaskProviderRequestFactory({
         taskId: "capability",
+        directory: input.directory,
         api: { current: () => api },
         settings: { mode: "act" },
         stateManager: { getGlobalSettingsKey: () => false, getCanonicalSettingsKey: () => false },
@@ -78,4 +81,22 @@ describe("Away delegation uses the frozen request capability", () => {
     ])("projects $expected for %j", async ({ expected, ...input }) => {
         expect((await frame(input)).delegationAvailable).toBe(expected)
     })
+})
+
+it("keeps the request prefix stable until the context changes and resets on reopening", async () => {
+    const directory = new TaskCommandDirectory("/first")
+    const input = { frozenEnabled: true, directory }
+    const first = (await frame(input)).systemPrompt
+    expect(first).toContain("/first")
+    directory.beginSelection()({ rootPath: "/other", worktree: { path: "/linked" } })
+    expect((await frame(input)).systemPrompt).toBe(first)
+    expect(directory.contextLocation.rootPath).toBe("/first")
+    directory.refreshContext()
+    const refreshed = (await frame(input)).systemPrompt
+    expect(refreshed).toContain("/linked")
+    expect(refreshed).toContain("/other")
+    expect(refreshed).not.toContain("/first")
+    directory.beginSelection()({ rootPath: "/later" })
+    expect((await frame(input)).systemPrompt).toBe(refreshed)
+    expect((await frame({ ...input, directory: new TaskCommandDirectory("/first") })).systemPrompt).toBe(first)
 })

@@ -12,7 +12,11 @@ import type { ProviderDraftEnvelope } from "../../../stores/payload/TaskPayloadE
 import type { HostedImageGenerationContext } from "../../../tools/HostedImageGenerationLifecycle"
 
 /** The kernel block plan fields a tool executor decides before the block is admitted. */
-export type PlannedProviderTool = Pick<ProviderTurnBlockPlan, "attempt" | "lanes" | "turnEnding" | "approval" | "disposition">
+export type PlannedProviderTool = Pick<ProviderTurnBlockPlan, "attempt" | "lanes" | "turnEnding" | "approval" | "disposition"> & {
+    /** The exact parameters sent to admission; the assistant history keeps the provider's original input. */
+    readonly executionInput?: ToolUse["params"]
+    readonly workingDirectory?: string
+}
 
 /**
  * Everything a provider request carries before its conversation.

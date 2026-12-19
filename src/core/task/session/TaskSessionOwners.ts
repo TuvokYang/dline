@@ -16,6 +16,7 @@ import type { TaskStateManager } from "../TaskStateManager"
 import type { DefaultToolHandlerState } from "../tools/state/ToolHandlerState"
 import type { PresentationIdSequence } from "./PresentationIdSequence"
 import type { TaskApiHandlerOwner } from "./TaskApiHandlerOwner"
+import type { TaskCommandDirectory } from "./TaskCommandDirectory"
 import type { TaskInteractionOwner } from "./TaskInteractionOwner"
 import type { TaskToolExecutionOwner } from "./TaskToolExecutionOwner"
 
@@ -39,6 +40,7 @@ export interface TaskSessionOwners {
     readonly interactions: TaskInteractionOwner
     readonly browser: BrowserSession
     readonly commands: CommandExecutor
+    readonly commandDirectory: TaskCommandDirectory
     /** Files this task incarnation modified; also the checkpoint staging scope. */
     readonly files: TaskFileTracker
     readonly checkpoints?: ICheckpointManager

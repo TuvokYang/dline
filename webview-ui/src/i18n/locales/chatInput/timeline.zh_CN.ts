@@ -1,11 +1,18 @@
+import { appName } from "@shared/brand/product"
 import type { UiResource } from "../../resource"
 import type { timelineEn } from "./timeline.en"
 
 export const timelineZhCN = {
+    "chatInput.location.workspace": "工作区",
+    "chatInput.location.loading": "正在加载工作树…",
+    "chatInput.location.saving": "正在切换工作目录…",
+    "chatInput.location.failed": "无法确认工作目录，请重新打开菜单后重试。",
+    "chatInput.location.worktree": "Git 工作树",
+    "chatInput.location.scope": "切换当前任务的工作区。",
     "chatInput.welcome.current": ({ label, branch }) => `${label}${branch}`,
     "chatInput.welcome.currentLabel": "当前：",
     "chatInput.welcome.detached": "分离的 HEAD",
-    "chatInput.welcome.worktrees": "查看和管理 Git 工作树，方便并行运行 Dline 任务。",
+    "chatInput.welcome.worktrees": `查看和管理 Git 工作树，方便并行运行 ${appName} 任务。`,
     "chatInput.timeline.collapseAll": "收起所有活动",
     "chatInput.timeline.expandAll": "展开所有活动",
     "chatInput.timeline.bottom": "滚动到底部",

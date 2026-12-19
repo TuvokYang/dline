@@ -1262,16 +1262,10 @@ export const ChatRowContent = memo(
                                     </span>
                                 </div>
                                 <div className="text-foreground opacity-80">
-                                    <ChatUiText
-                                        slots={{
-                                            profile: <code>{t("chatRows.shellIntegration.terminalProfile")}</code>,
-                                            shortcut: <code>CMD/CTRL + Shift + P</code>,
-                                        }}
-                                        text={t("chatRows.shellIntegration.warning", {
-                                            profile: "{profile}",
-                                            shortcut: "{shortcut}",
-                                        })}
-                                    />{" "}
+                                    {t("chatRows.shellIntegration.warning", {
+                                        timeout: t("settings.ui.terminal.integrationTimeout"),
+                                        profile: t("settings.ui.terminal.profile"),
+                                    })}{" "}
                                     <TargetLink className="px-1" href="https://github.com/TuvokYang/dline/issues">
                                         {t("chatRows.shellIntegration.stillTrouble")}
                                     </TargetLink>

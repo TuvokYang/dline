@@ -44,7 +44,13 @@ const dsml = (body: string) => `<｜DSML｜ calls> ${body} </｜DSML｜ calls>`
 const answer = (text: string) =>
     `<｜DSML｜ invoke name="qna_respond"> <｜DSML｜ parameter name="response" string="true">${text}</｜DSML｜ parameter> </｜DSML｜ invoke>`
 
-async function providerReply(text: string, nativeTools = false, modelId = "gateway/DEEPSEEK-v4", structured = false) {
+async function providerReply(
+    text: string,
+    nativeTools = false,
+    modelId = "gateway/DEEPSEEK-v4",
+    structured = false,
+    commandDirectory?: string,
+) {
     const providerId = "openrouter"
     const api = {
         getProviderId: () => providerId,
@@ -78,6 +84,12 @@ async function providerReply(text: string, nativeTools = false, modelId = "gatew
                 planTool: async (tool) => ({
                     attempt: "first",
                     lanes: ["test"],
+                    ...(commandDirectory
+                        ? {
+                              workingDirectory: commandDirectory,
+                              executionInput: { ...tool.params, workdirectory: commandDirectory },
+                          }
+                        : {}),
                     turnEnding: true,
                     approval: { kind: "manual", interactionId: tool.function_id, presentationRef: "test", actionRules: [] },
                 }),
@@ -96,6 +108,15 @@ async function providerReply(text: string, nativeTools = false, modelId = "gatew
 }
 
 describe("DeepSeek XML replies", () => {
+    it("keeps the admitted directory on the invocation and out of the assistant's original arguments", async () => {
+        const text = "<execute_command><command>echo ok</command><requires_approval>false</requires_approval></execute_command>"
+        const reply = await providerReply(text, false, "other", false, "/sample/linked")
+        expect(reply.blocks[0].invocation.workingDirectory).toBe("/sample/linked")
+        expect(reply.blocks[0].invocation.input).toMatchObject({ command: "echo ok", workdirectory: "/sample/linked" })
+        expect(reply.content).toMatchObject([{ type: "tool_use", input: { command: "echo ok" } }])
+        expect(reply.content?.[0]).not.toHaveProperty("input.workdirectory")
+    })
+
     it("preserves admission and history identities and never invents a native call", async () => {
         const text = dsml(answer("示例\n**Markdown** &#x662F;"))
         const final = await providerReply(text)

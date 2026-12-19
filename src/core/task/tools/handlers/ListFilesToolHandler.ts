@@ -64,18 +64,6 @@ export class ListFilesToolHandler implements IFullyManagedTool {
         }
         if (!relDirPath) throw new Error("Validated list-files path is missing")
 
-        // Check clineignore access before performing any IO.
-        // Increment the counter so repeated attempts at blocked paths
-        // accumulate toward the yolo-mode mistake limit.
-        const accessValidation = this.validator.checkClineIgnorePath(relDirPath)
-        if (!accessValidation.ok) {
-            config.taskState.consecutiveMistakeCount++
-            if (!config.isSubagentExecution) {
-                await config.callbacks.say("clineignore_error", relDirPath)
-            }
-            return formatResponse.toolError(formatResponse.clineIgnoreError(relDirPath))
-        }
-
         let absolutePath: string
         let displayPath: string
         let usedWorkspaceHint: boolean
@@ -87,6 +75,15 @@ export class ListFilesToolHandler implements IFullyManagedTool {
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error)
             return formatResponse.toolError(`Error listing files: ${errorMessage}`)
+        }
+
+        const accessValidation = this.validator.checkClineIgnorePath(relDirPath, absolutePath)
+        if (!accessValidation.ok) {
+            config.taskState.consecutiveMistakeCount++
+            if (!config.isSubagentExecution) {
+                await config.callbacks.say("clineignore_error", relDirPath)
+            }
+            return formatResponse.toolError(formatResponse.clineIgnoreError(relDirPath))
         }
 
         // Determine workspace context for telemetry

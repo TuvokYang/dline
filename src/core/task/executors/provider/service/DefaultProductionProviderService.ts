@@ -875,7 +875,8 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         const invocation: ToolInvocationEnvelope = {
             kind: "tool_invocation",
             toolName: tool.name,
-            input: tool.params,
+            input: planned.executionInput ?? tool.params,
+            ...(planned.workingDirectory ? { workingDirectory: planned.workingDirectory } : {}),
             functionId: tool.function_id,
             dlineTid: tool.dline_tid,
             presentationId: tool.ts,

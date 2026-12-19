@@ -305,7 +305,7 @@ describe("handler interaction matrix", () => {
         }
     })
 
-    it("reads the latest command timeout setting for each launch in the current task", async () => {
+    it("keeps long auto-approved commands silent and reads the latest timeout on each launch", async () => {
         let configuredTimeout = 1800
         const taskConfig = config({ actionId: "approve" })
         Object.assign(taskConfig, {
@@ -321,26 +321,30 @@ describe("handler interaction matrix", () => {
                 ignoreController: { validateDirectoryAccess: vi.fn(() => true), validateCommand: vi.fn(() => undefined) },
             },
             autoApprover: { shouldAutoApproveTool: vi.fn(() => [true, true]) },
-            autoApprovalSettings: { enableNotifications: false },
+            admissionOutcome: undefined,
+            autoApprovalSettings: { enableNotifications: true },
             isMultiRootEnabled: false,
         })
-        taskConfig.callbacks.executeCommandTool = vi.fn(async () => ({
-            userRejected: false,
-            result: "ok",
-            completed: true,
-            exitCode: 0,
-            signal: null,
-        }))
-
-        await new ExecuteCommandToolHandler().execute(
-            taskConfig,
-            block(DlineDefaultTool.BASH, { command: "echo first", requires_approval: "false" }),
-        )
-        configuredTimeout = 3600
-        await new ExecuteCommandToolHandler().execute(
-            taskConfig,
-            block(DlineDefaultTool.BASH, { command: "echo second", requires_approval: "false", synchronous: "true" }),
-        )
+        taskConfig.callbacks.executeCommandTool = vi.fn(async () => {
+            await vi.advanceTimersByTimeAsync(60_000)
+            return { userRejected: false, result: "ok", completed: true, exitCode: 0, signal: null }
+        })
+        vi.mocked(showSystemNotification).mockClear()
+        vi.useFakeTimers()
+        try {
+            await new ExecuteCommandToolHandler().execute(
+                taskConfig,
+                block(DlineDefaultTool.BASH, { command: "echo first", requires_approval: "false" }),
+            )
+            configuredTimeout = 3600
+            await new ExecuteCommandToolHandler().execute(
+                taskConfig,
+                block(DlineDefaultTool.BASH, { command: "echo second", requires_approval: "false", synchronous: "true" }),
+            )
+            expect(showSystemNotification).not.toHaveBeenCalled()
+        } finally {
+            vi.useRealTimers()
+        }
 
         expect(taskConfig.callbacks.executeCommandTool).toHaveBeenNthCalledWith(
             1,

@@ -6,7 +6,9 @@ import { OrchestratorController } from "@core/orchestrator/OrchestratorControlle
 import { ActiveTaskContext } from "@core/task/active-tasks/ActiveTaskContextProvider"
 import type { TaskSessionPorts } from "@core/task/composition/TaskSessionPorts"
 import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
+import { listWorktrees } from "@utils/git-worktree"
 import { HostProvider } from "@/hosts/host-provider"
+import { featureFlagsService } from "@/services/feature-flags"
 import { sendPartialMessageEvent } from "../../ui/subscribeToPartialMessage"
 import type { TaskOpening } from "../opened-task"
 
@@ -39,6 +41,19 @@ export class ControllerTaskSessionPorts implements TaskSessionPorts {
             getHostVersion: () => HostProvider.env.getHostVersion({}),
             getVisibleFiles: async () => (await HostProvider.window.getVisibleTabs({})).paths,
             getOpenTabs: async () => (await HostProvider.window.getOpenTabs({})).paths,
+            getWorktrees: async (root) => {
+                if (
+                    !controller.stateManager.getGlobalSettingsKey("worktreesEnabled") ||
+                    !featureFlagsService.getWorktreesEnabled()
+                ) {
+                    return []
+                }
+                const result = await listWorktrees(root)
+                if (result.error) return undefined
+                return result.worktrees
+                    .filter((tree) => !tree.isBare)
+                    .map((tree) => ({ path: tree.path, branch: tree.branch, commit: tree.commitHash }))
+            },
             captureActiveTasks: ({ currentCwd, excludeTaskId }) =>
                 activeTasks.capture({
                     controllers: OrchestratorController.getInstance().getActiveControllers(),

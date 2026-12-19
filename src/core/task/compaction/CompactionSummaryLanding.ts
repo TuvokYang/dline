@@ -79,11 +79,13 @@ export class PromptStateCompactionLanding implements CompactionLandingPort {
     constructor(
         private readonly prompt: { requestRefresh(reason: "post_compaction"): void },
         private readonly promptCache: { recordCompactionResult(success: boolean): void },
+        private readonly environment?: { reset(): void },
     ) {}
 
     async land(_input: CompactionLandingInput): Promise<void> {
         this.prompt.requestRefresh("post_compaction")
         this.promptCache.recordCompactionResult(true)
+        this.environment?.reset()
     }
 }
 

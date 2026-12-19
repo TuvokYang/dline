@@ -2,6 +2,7 @@ import type { SystemPromptContext } from "@core/prompts/system-prompt"
 import type { ClineRulesToggles } from "@shared/cline-rules"
 import type { UiMessage } from "@shared/ExtensionMessage"
 import type { CatalogConflict, InputSemanticCatalog } from "@shared/input-semantics/catalog"
+import type { WorktreeLocation } from "@shared/multi-root/types"
 import type { GetHostVersionResponse } from "@shared/proto/dline/host/env"
 import type { ActiveTasksSnapshot } from "../active-tasks/ActiveTaskContextProvider"
 import type { TaskCollaborationRuntime } from "../collaboration/TaskCollaborationRuntime"
@@ -35,6 +36,7 @@ export interface TaskEnvironmentHost {
     getHostVersion(): Promise<GetHostVersionResponse>
     getVisibleFiles(): Promise<readonly string[]>
     getOpenTabs(): Promise<readonly string[]>
+    getWorktrees?(root: string): Promise<readonly WorktreeLocation[] | undefined>
     captureActiveTasks(input: { readonly currentCwd: string; readonly excludeTaskId: string }): ActiveTasksSnapshot | undefined
     /** How many task surfaces this window has open; request diagnostics report it. */
     activeTaskCount(): number

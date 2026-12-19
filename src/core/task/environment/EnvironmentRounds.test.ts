@@ -1,0 +1,185 @@
+import path from "node:path"
+import { PromptProfile } from "@core/prompts/profiles/types"
+import { DEFAULT_ENVIRONMENT_RESET_INTERVAL } from "@shared/environment-reset"
+import { VcsType } from "@shared/multi-root/types"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ActiveTaskContext } from "../active-tasks/ActiveTaskContextProvider"
+import { CompositeCompactionLanding, PromptStateCompactionLanding } from "../compaction/CompactionSummaryLanding"
+import { TaskCommandDirectory } from "../session/TaskCommandDirectory"
+import { TaskEnvironmentOwner, type TaskEnvironmentOwnerOptions } from "../session/TaskEnvironmentOwner"
+
+vi.mock("@services/glob/list-files", () => ({ listTopLevelFilesSync: () => [[], false] }))
+vi.mock("@utils/tabFiltering", () => ({ filterExistingFiles: async (paths: string[]) => paths }))
+vi.mock("@core/context/context-management/context-window-utils", () => ({
+    getContextWindowInfo: () => ({ contextWindow: 128000 }),
+}))
+vi.mock("@shared/resolve-prompt-profile", () => ({ resolvePromptProfile: () => PromptProfile.Standard }))
+
+function fixture(interval: number) {
+    const cwd = path.resolve("app")
+    const other = path.resolve("other")
+    const linked = path.resolve("linked")
+    const directory = new TaskCommandDirectory(cwd)
+    const trees = [{ path: linked, branch: "feature" }]
+    const tabs = [path.join(cwd, "a.ts"), path.join(cwd, "b.ts")]
+    const task = { currentFocusChainChecklist: "# Plan\n- [ ] one\n- [ ] two", currentInProgressItemIndex: null }
+    const settings: Record<string, unknown> = { environmentResetInterval: interval, focusChainSettings: { enabled: true } }
+    const commands = [
+        { id: "job", functionId: "command-1", command: "sample", lineCount: 0, lastApiSentLineCount: 0, status: "running" },
+    ]
+    const edits: { seq: number; path: string }[] = []
+    const files = { readFileChanges: (after: number) => edits.filter((entry) => entry.seq > after) }
+    const peer = { taskId: "peer-1", summary: "Example", phase: "running", files }
+    const active = new ActiveTaskContext()
+    const received: string[] = []
+    const owner = new TaskEnvironmentOwner({
+        taskId: "task-1",
+        cwd,
+        directory,
+        settings: { mode: "act" },
+        host: {
+            getHostVersion: async () => ({ platform: "Test", clineVersion: "1.2.3" }),
+            getVisibleFiles: async () => [],
+            getOpenTabs: async () => [...tabs],
+            getWorktrees: async (root: string) => (root === other ? trees : []),
+            captureActiveTasks: () => active.capture({ currentCwd: cwd, controllers: [{ describeActiveTask: () => peer }] }),
+        },
+        stateManager: { getGlobalSettingsKey: (key: string) => settings[key], getGlobalStateKey: () => true },
+        workspaceManager: {
+            getRoots: () => [cwd, other].map((root) => ({ path: root, vcs: VcsType.Git })),
+            buildWorkspacesJson: async () => undefined,
+        },
+        api: { current: () => ({ getModel: () => ({ id: "test", info: {} }) }) },
+        messages: { clineMessages: [] },
+        ignoreController: { filterPaths: (paths: string[]) => paths },
+        toolState: task,
+        services: {
+            fileContextTracker: { peekRecentlyModifiedFiles: () => ({ files: [] }), acknowledgeRecentlyModifiedFiles: vi.fn() },
+        },
+        terminals: { getTerminals: () => [] },
+        subagents: { getSubagentJobManager: () => ({ listJobs: () => [] }) },
+        commands: {
+            listBackgroundCommands: () => commands,
+            markBackgroundCommandOutputSent: (counts: { lineCount: number }[]) => {
+                if (counts[0]) commands[0].lastApiSentLineCount = counts[0].lineCount
+            },
+        },
+        focusChain: { beginRequest: (id: string) => received.push(id), project: () => "" },
+    } as unknown as TaskEnvironmentOwnerOptions)
+    const signal = new AbortController().signal
+    const render = (turnId: string) => owner.render({ signal, turnId })
+    return { owner, directory, cwd, linked, other, trees, tabs, commands, task, peer, edits, received, signal, render }
+}
+
+describe("task environment across confirmed requests", () => {
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] })
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+    })
+
+    it("emits only changed entries, including removals, output and repeated peer edits", async () => {
+        const h = fixture(0)
+        const first = await h.render("one")
+        expect(first.text).toContain(`(${h.other})\n- ${h.linked}: feature`)
+        expect(first.text).toContain("command-1")
+        first.acknowledge?.()
+        expect((await h.render("idle")).text).toBe("")
+        h.tabs.shift()
+        h.tabs.push(path.join(h.cwd, "new.ts"))
+        h.edits.push({ seq: 1, path: "edit.ts" })
+        h.commands[0].lineCount++
+        h.task.currentFocusChainChecklist = "# Plan\n- [x] one\n- [ ] two"
+        const changed = await h.render("two")
+        expect(changed.text).toContain("Removed: a.ts")
+        expect(changed.text).toContain("new.ts")
+        expect(changed.text).not.toContain("b.ts")
+        expect(changed.text).toContain("edit.ts")
+        expect(changed.text).toContain("+1 line")
+        expect(changed.text).toContain("[x] one")
+        expect(changed.text).not.toContain("[ ] two")
+        changed.acknowledge?.()
+        expect((await h.render("idle2")).text).toBe("")
+        h.edits.push({ seq: 2, path: "edit.ts" })
+        h.trees.pop()
+        const next = await h.render("three")
+        expect(next.text).toContain("edit.ts")
+        expect(next.text).toContain(`Removed: ${h.linked}`)
+        expect(next.text).not.toContain("command-1")
+    })
+
+    it("does not consume the directory or counter on preview, retry or late receipt", async () => {
+        const h = fixture(2)
+        const initial = await h.render("one")
+        initial.acknowledge?.()
+        initial.acknowledge?.()
+        h.directory.beginSelection()({ rootPath: h.other, worktree: h.trees[0] })
+        const preview = await h.owner.preview({ signal: h.signal })
+        const dropped = await h.render("two")
+        expect(preview).toBe(dropped.text)
+        expect(dropped.text).not.toContain("command-1")
+        expect(dropped.text).toContain(h.linked)
+        const sent = await h.render("two")
+        expect(sent.workingDirectory).toBe(h.linked)
+        expect(sent.text).toBe(dropped.text)
+        sent.acknowledge?.()
+        dropped.acknowledge?.()
+        expect(h.received).toEqual(["one", "two"])
+        const reset = await h.render("three")
+        expect(reset.text).toContain("command-1")
+        expect(reset.text).toContain(h.linked)
+        reset.acknowledge?.()
+        expect((await h.render("four")).text).toBe("")
+    })
+
+    it.each([DEFAULT_ENVIRONMENT_RESET_INTERVAL, 1, 256])("respects the %i turn boundary", async (interval) => {
+        const h = fixture(interval)
+        ;(await h.render("initial")).acknowledge?.()
+        const turns = interval || 257
+        for (let turn = 1; turn <= turns; turn++) {
+            const round = await h.render(String(turn))
+            expect(round.text.includes("command-1")).toBe(turn === interval)
+            round.acknowledge?.()
+        }
+    })
+
+    it("reports context pressure once until it clears or a full refresh is due", async () => {
+        const h = fixture(0)
+        const initial = await h.render("first")
+        expect(initial.includeWarning?.("pressure")).toBe(true)
+        initial.acknowledge?.()
+        const unchanged = await h.render("same")
+        expect(unchanged.includeWarning?.("pressure")).toBe(false)
+        unchanged.acknowledge?.()
+        ;(await h.render("clear")).acknowledge?.()
+        expect((await h.render("again")).includeWarning?.("pressure")).toBe(true)
+    })
+
+    it("resets only on successful summary landing and fences the previous context", async () => {
+        const h = fixture(0)
+        ;(await h.render("one")).acknowledge?.()
+        h.directory.beginSelection()({ rootPath: h.other, worktree: h.trees[0] })
+        ;(await h.render("two")).acknowledge?.()
+        const stale = await h.render("old")
+        const landing = new PromptStateCompactionLanding(
+            { requestRefresh: vi.fn() },
+            { recordCompactionResult: vi.fn() },
+            h.owner,
+        )
+        const input = { summary: "short", compactionId: "compact", attempt: "a" }
+        const failed = new CompositeCompactionLanding([{ land: async () => Promise.reject(new Error("failed")) }, landing])
+        await expect(failed.land(input)).rejects.toThrow("failed")
+        expect((await h.render("retry")).text).toBe("")
+        expect(h.directory.contextLocation.rootPath).toBe(h.cwd)
+        await landing.land(input)
+        stale.acknowledge?.()
+        const refreshed = await h.render("new")
+        expect(h.directory.contextLocation.worktree?.path).toBe(h.linked)
+        expect(refreshed.text).toContain("command-1")
+        expect(refreshed.text).not.toContain("Current task working directory")
+        refreshed.acknowledge?.()
+        expect(h.received).toEqual(["one", "two", "new"])
+        expect((await h.render("delta")).text).toBe("")
+    })
+})

@@ -849,11 +849,14 @@ describe("ModelRegistry", () => {
                 for (const { id } of entries) {
                     const model = restored?.models[id]
                     expect(model, id).to.exist
-                    expect(model?.capabilities?.thinking, id).to.equal(undefined)
-                    expect(
-                        encode(id, model?.capabilities, { enableThinking: true, thinkingBudget: 4096, effort: "high" }).reasoning,
-                        id,
-                    ).to.equal(undefined)
+                    // A coarse listing cannot supply a mode, nor remove a stored mode.
+                    expect(discovered[id].capabilities?.thinking, id).to.equal(undefined)
+                    expect(model?.capabilities?.thinking, id).to.deep.equal(stale[id].capabilities.thinking)
+                    const preference = { enableThinking: true, thinkingBudget: 4096, effort: "high" }
+                    expect(encode(id, discovered[id].capabilities, preference).reasoning, id).to.equal(undefined)
+                    const restoredReasoning = encode(id, model?.capabilities, preference).reasoning
+                    if (id === entries[1].id) expect(restoredReasoning, id).to.equal(undefined)
+                    else expect(restoredReasoning, id).to.deep.equal({ max_tokens: 4096 })
                 }
                 const effective = buildEffectiveModelInfo(entries[0].id, restored?.models[entries[0].id], {
                     capabilities: { thinking: { supported: true, mode: "effort", effortLevels: ["high"] } },

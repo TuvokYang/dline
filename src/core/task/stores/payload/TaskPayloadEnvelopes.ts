@@ -125,6 +125,8 @@ export interface DialogPresentationEnvelope {
 
 export interface ProviderDraftEnvelope {
     readonly kind: "provider_draft"
+    /** The directory reported to the model for this draft, not a session preference. */
+    readonly workingDirectory?: string
     readonly admittedEntryIds: readonly string[]
     readonly inputPayloadRefs: readonly string[]
     /**
@@ -283,6 +285,7 @@ export interface ProviderBlockOutput {
 
 export interface ToolInvocationEnvelope {
     readonly kind: "tool_invocation"
+    readonly workingDirectory?: string
     readonly disposition?: "away_feedback_only"
     /** The original admission grant; execution must not retain a workspace grant after Away stops. */
     readonly awayCommandApproval?: "manual" | "workspace"

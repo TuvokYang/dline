@@ -6,7 +6,8 @@ import LightMarkdown from "./LightMarkdown"
 
 interface ChecklistRendererProps {
     text: string
-    scrollRef: React.RefObject<HTMLDivElement>
+    /** Only the live task header follows the latest change. Inline snapshots never scroll their parent. */
+    scrollRef?: React.RefObject<HTMLDivElement>
 }
 
 interface ChecklistItem {
@@ -78,7 +79,7 @@ const ChecklistRenderer: React.FC<ChecklistRendererProps> = ({ text, scrollRef }
 
     // Follow new progress in the shared scroll area, but do not interrupt manual scrolling.
     useEffect(() => {
-        const panel = scrollRef.current
+        const panel = scrollRef?.current
         if (!panel) return
         const onScroll = () => {
             lastScroll.current = performance.now()
@@ -88,9 +89,9 @@ const ChecklistRenderer: React.FC<ChecklistRendererProps> = ({ text, scrollRef }
     }, [scrollRef])
 
     useEffect(() => {
-        if (items.length < 10 || performance.now() - lastScroll.current < 1000) return
+        if (!scrollRef?.current || items.length < 10 || performance.now() - lastScroll.current < 1000) return
         latestItem.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
-    }, [completed, items.length])
+    }, [completed, items.length, scrollRef])
 
     if (items.length === 0) {
         // If no checklist items found, return the original text
@@ -109,7 +110,8 @@ const ChecklistRenderer: React.FC<ChecklistRendererProps> = ({ text, scrollRef }
                     {section.items.map((item, itemIdx) => {
                         return (
                             <div
-                                className="flex items-center gap-1.5 p-0.5"
+                                className="flex min-w-0 items-center gap-1.5 p-0.5"
+                                data-checked={item.checked}
                                 key={`checklist-item-${sectionIdx}-${itemIdx}`}
                                 ref={item === latest ? latestItem : undefined}>
                                 <span className={cn("text-sm shrink-0", item.checked ? "text-success" : "text-foreground")}>
@@ -117,7 +119,7 @@ const ChecklistRenderer: React.FC<ChecklistRendererProps> = ({ text, scrollRef }
                                 </span>
                                 <div
                                     className={cn(
-                                        "text-sm break-words flex-1 leading-5",
+                                        "text-sm min-w-0 wrap-anywhere flex-1 leading-5",
                                         item.checked
                                             ? "text-description group-hover/checklist:text-foreground"
                                             : "text-foreground",
