@@ -1,4 +1,7 @@
-import { estimateContextWindowCandidate } from "@core/context/context-management/context-window-projection"
+import {
+    estimateContextWindowCandidate,
+    estimateContextWindowCandidateBreakdown,
+} from "@core/context/context-management/context-window-projection"
 import type { UIMessage } from "@core/storage/UIMessage"
 import type { HistoryItem } from "@shared/HistoryItem"
 import type { ClineStorageMessage } from "@shared/messages/content"
@@ -34,6 +37,30 @@ it("publishes ordered history without awaiting directory traversal or counting a
     await handler.updateTaskHistory()
     handler.stopHistory()
     expect(published).toMatchObject([{ ts: 2, size: 123, task: "topic" }])
+})
+
+it("charges the image fallback for a truncated PNG even when its backing store contains a complete image", () => {
+    const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+    )
+    const estimate = (data: string) => {
+        const source = { type: "base64", media_type: "image/png", data }
+        return estimateContextWindowCandidateBreakdown({
+            systemPrompt: "system",
+            messages: [{ role: "user", content: [{ type: "image", source }] }],
+        }).imageTokens
+    }
+    expect(estimate(png.toString("base64"))).toBe(1)
+    // Model pooled decoding with a slice ending immediately before the dimensions.
+    const header = png.subarray(0, 16)
+    const encoded = header.toString("base64")
+    const decode = vi.spyOn(Buffer, "from").mockReturnValueOnce(header)
+    try {
+        expect(estimate(encoded)).toBe(1600)
+    } finally {
+        decode.mockRestore()
+    }
 })
 
 it.each([0, 1, 2, 3])("splits only the latest environment with %i durable messages", (n) => {
