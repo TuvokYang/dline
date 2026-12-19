@@ -7,6 +7,7 @@ import { DISABLED_WEB_SEARCH_ROUTING_PLAN } from "@core/prompts/__tests__/web-se
 import { PromptProfile } from "@core/prompts/profiles/types"
 import { SubagentProseStream } from "@core/task/tools/subagent/SubagentProseStream"
 import { parseNonNativeToolCalls } from "@core/task/tools/subagent/SubagentToolCallMessages"
+import { mockFetchForTesting, providerFetch } from "@shared/net"
 import { describe, expect, it, vi } from "vitest"
 import { DeepSeekStream, deepSeekMarkup } from "../DeepSeekMarkup"
 import { DefaultProductionProviderService } from "../DefaultProductionProviderService"
@@ -50,12 +51,14 @@ async function providerReply(
     modelId = "gateway/DEEPSEEK-v4",
     structured = false,
     commandDirectory?: string,
+    transport?: { send(): Promise<void>; onTransport(signal: AbortSignal): void },
 ) {
     const providerId = "openrouter"
     const api = {
         getProviderId: () => providerId,
         getModel: () => ({ id: modelId, info: {} }),
         createMessage: async function* () {
+            await transport?.send()
             for (const part of [text.slice(0, 2), text.slice(2, -1), text.slice(-1)]) yield { type: "text", text: part }
             if (structured) {
                 yield {
@@ -70,6 +73,7 @@ async function providerReply(
         requests: {
             prepare: async () => ({
                 api,
+                onTransport: transport?.onTransport,
                 systemPrompt: "sys",
                 nativeTools,
                 profile: PromptProfile.Standard,
@@ -106,6 +110,37 @@ async function providerReply(
     }
     throw new Error("Missing final reply")
 }
+
+it("notifies a lazy task after handing off to fetch, before any bytes and without telemetry", async () => {
+    const order: string[] = []
+    let release!: (response: Response) => void
+    const held = new Promise<Response>((resolve) => {
+        release = resolve
+    })
+    await mockFetchForTesting(
+        () => {
+            order.push("sent")
+            return held
+        },
+        async () => {
+            const reply = providerReply("answer", false, "other", false, undefined, {
+                send: async () => {
+                    order.push("lazy")
+                    await providerFetch("https://example.invalid/generate")
+                    order.push("response")
+                },
+                onTransport: () => order.push("handoff"),
+            })
+            try {
+                await vi.waitFor(() => expect(order).toEqual(["lazy", "sent", "handoff"]))
+            } finally {
+                release(new Response(null))
+            }
+            await reply
+            expect(order).toEqual(["lazy", "sent", "handoff", "response"])
+        },
+    )
+})
 
 describe("DeepSeek XML replies", () => {
     it("keeps the admitted directory on the invocation and out of the assistant's original arguments", async () => {

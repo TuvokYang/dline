@@ -1,4 +1,5 @@
 import { Logger } from "@/shared/services/Logger"
+import { preparePowerShell } from "./PowerShellStatus"
 import type { TerminalInfo } from "./VscodeTerminalRegistry"
 
 // Some hosts never close the integration stream. A best-effort session setting
@@ -10,6 +11,10 @@ export async function prepareHistory(info: TerminalInfo): Promise<void> {
     if (!command) return
     info.pendingHistorySetup = undefined
     const { terminal } = info
+    if (terminal.shellIntegration?.executeCommand) {
+        const initialization = preparePowerShell(terminal, command, HISTORY_TIMEOUT_MS)
+        if (initialization) return initialization
+    }
     try {
         if (!terminal.shellIntegration?.executeCommand) {
             terminal.sendText(command, true)

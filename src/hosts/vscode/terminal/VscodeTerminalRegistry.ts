@@ -1,9 +1,12 @@
 import * as vscode from "vscode"
 import { historySetup } from "@/integrations/terminal/shell-history"
+import { terminalName } from "@/integrations/terminal/terminal-name"
 import type { TerminalAcquisitionSource, TerminalLaunchConfiguration } from "@/integrations/terminal/types"
 import { ExtensionRegistryInfo } from "@/registry"
+import { powerShellStatus } from "./PowerShellStatus"
 
 export interface TerminalInfo {
+    readonly taskId?: string
     terminal: vscode.Terminal
     busy: boolean
     lastCommand: string
@@ -13,6 +16,7 @@ export interface TerminalInfo {
     lastActive: number
     pendingCwdChange?: string
     pendingHistorySetup?: string
+    commandOwner?: symbol
     cwdResolved?: {
         resolve: () => void
         reject: (error: Error) => void
@@ -35,15 +39,19 @@ export class TerminalRegistry {
         cwd?: string | vscode.Uri | undefined,
         shellPath?: string,
         launchConfiguration?: TerminalLaunchConfiguration,
+        taskId?: string,
     ): TerminalInfo {
-        const history = historySetup(shellPath ?? vscode.env.shell ?? "", launchConfiguration?.environment?.WSLENV)
+        const shell = shellPath ?? vscode.env.shell ?? ""
+        const history = historySetup(shell, launchConfiguration?.environment?.WSLENV)
+        const status = launchConfiguration?.profileId ? powerShellStatus(shell) : undefined
         const terminalOptions: vscode.TerminalOptions = {
             cwd,
-            name: ExtensionRegistryInfo.displayName,
+            name: terminalName(taskId),
             iconPath: new vscode.ThemeIcon(ExtensionRegistryInfo.productIconId),
             env: {
                 ...launchConfiguration?.environment,
                 ...history.environment,
+                ...status?.environment,
                 DLINE_ACTIVE: "true",
             },
         }
@@ -54,14 +62,16 @@ export class TerminalRegistry {
         }
 
         const terminal = vscode.window.createTerminal(terminalOptions)
+        status?.bind(terminal)
         TerminalRegistry.nextTerminalId++
         const newInfo: TerminalInfo = {
+            taskId,
             terminal,
             busy: false,
             lastCommand: "",
             id: TerminalRegistry.nextTerminalId,
             shellPath,
-            pendingHistorySetup: history.interactiveCommand,
+            pendingHistorySetup: status ? `${history.interactiveCommand}; ${status.setup}` : history.interactiveCommand,
             configurationId: launchConfiguration?.configurationId,
             lastActive: Date.now(),
         }

@@ -8,8 +8,8 @@ import { Logger } from "@/shared/services/Logger"
 import { arePathsEqual } from "@/utils/path"
 import type { TerminalInfo } from "./VscodeTerminalRegistry"
 
-/** Baseline capacity includes busy shells that will return to the same partition. */
-export const DEFAULT_TERMINAL_STANDBY_COUNT = 3
+/** A visible shell is created only for actual demand, then kept for reuse. */
+export const DEFAULT_TERMINAL_STANDBY_COUNT = 0
 
 /** Physical terminals and concurrent leases are different resources. */
 export function terminalLimits(cores = availableParallelism()) {
@@ -33,6 +33,8 @@ export type WarmAcquireFailureReason =
     | "retry_pending"
     /** Nothing is ready and nothing is warming, so waiting would be pointless. */
     | "none_ready"
+    /** Initialization may have run a startup script; retrying could replay it. */
+    | "initialization_failed"
     /** The partition is shutting down. */
     | "partition_draining"
     /** The pool itself has been disposed. */
@@ -43,8 +45,9 @@ export class WarmAcquireFailure extends Error {
     constructor(
         readonly reason: WarmAcquireFailureReason,
         message: string,
+        options?: ErrorOptions,
     ) {
-        super(message)
+        super(message, options)
         this.name = "WarmAcquireFailure"
     }
 }
@@ -99,6 +102,7 @@ export type VscodeTerminalPoolState = "warming" | "ready" | "leased" | "retiring
 export type VscodeTerminalReusePolicy = "reusable" | "consume"
 
 export interface VscodeTerminalPoolPreparation {
+    readonly taskId?: string
     readonly cwd: string
     readonly workspaceRoot: string
     readonly profileId: string
@@ -149,12 +153,14 @@ export interface VscodeTerminalPoolRuntime {
         cwd: string,
         shellPath: string | undefined,
         launchConfiguration: TerminalLaunchConfiguration | undefined,
+        taskId?: string,
     ): TerminalInfo
     prepareTerminal?(
         terminal: TerminalInfo,
         preparation: VscodeTerminalPoolPreparation,
         launchConfiguration: TerminalLaunchConfiguration,
     ): Promise<void>
+    initializeTerminal?(terminal: TerminalInfo, configuration: TerminalLaunchConfiguration, signal?: AbortSignal): Promise<void>
     prepareCwd?(terminal: TerminalInfo, cwd: string): Promise<void>
     disposeTerminal(terminal: TerminalInfo): void
     isTerminalClosed(terminal: TerminalInfo): boolean
@@ -174,6 +180,7 @@ interface PooledTerminal {
     readonly partition: TerminalPartition
     state: VscodeTerminalPoolState
     currentCwd: string
+    initialization?: TerminalLaunchConfiguration
     userCommandCount: number
     createdAt: number
     activeLeaseId?: string
@@ -187,6 +194,7 @@ interface TerminalPartition {
     draining: boolean
     lastActiveAt: number
     retryAttempt: number
+    failures: number
     retryTimer?: NodeJS.Timeout
     ensurePromise?: Promise<void>
     pendingAcquires: number
@@ -277,6 +285,7 @@ export class VscodeTerminalPool {
         return createHash("sha256")
             .update(
                 JSON.stringify({
+                    taskId: preparation.taskId,
                     workspaceRoot: path.resolve(preparation.workspaceRoot),
                     profileId: preparation.profileId,
                     shellPath: preparation.shellPath ?? "",
@@ -290,6 +299,7 @@ export class VscodeTerminalPool {
         return createHash("sha256")
             .update(
                 JSON.stringify({
+                    taskId: preparation.taskId,
                     workspaceRoot: path.resolve(preparation.workspaceRoot),
                     profileId: preparation.profileId,
                     shellPath: preparation.shellPath ?? "",
@@ -325,8 +335,10 @@ export class VscodeTerminalPool {
             }
             const snapshot = this.snapshot(partition)
             const hadFailure = results.some((result) => result.status === "rejected")
-            if (hadFailure) this.scheduleWarmRetry(partition)
-            else partition.retryAttempt = 0
+            if (hadFailure) {
+                partition.failures++
+                this.scheduleWarmRetry(partition)
+            } else partition.retryAttempt = 0
             this.notifyWaiters()
             Logger.debug(
                 `[TerminalPool] operation=ensureWarm partition=${partition.key} target=${this.targetStandby} durationMs=${Math.round(performance.now() - startedAt)} ready=${snapshot.ready} warming=${snapshot.warming}`,
@@ -342,7 +354,9 @@ export class VscodeTerminalPool {
         reusePolicy: VscodeTerminalReusePolicy,
         request: TerminalAcquisition,
     ): Promise<VscodeTerminalLease> {
-        return this.withTaskSlot(request, (pending) => this.acquireWarm(preparation, cwd, reusePolicy, pending))
+        // Shell state and scrollback belong to the creating task for the terminal's entire lifetime.
+        const owned = { ...preparation, taskId: request.taskId }
+        return this.withTaskSlot(request, (pending) => this.acquireWarm(owned, cwd, reusePolicy, pending))
     }
 
     private async acquireWarm(
@@ -353,12 +367,16 @@ export class VscodeTerminalPool {
     ): Promise<VscodeTerminalLease> {
         const startedAt = performance.now()
         const partition = this.getOrCreatePartition(preparation)
+        const failures = partition.failures
         let entry: PooledTerminal | undefined
         while (!entry) {
             this.checkRequest(request)
             if (partition.draining) throw new WarmAcquireFailure("partition_draining", "Terminal partition is draining")
             entry = this.selectReadyTerminal(partition, cwd, reusePolicy)
             if (entry) break
+            if (partition.failures !== failures && this.targetStandby === 0) {
+                throw new WarmAcquireFailure("none_ready", "Terminal activation failed")
+            }
             if (partition.retryTimer && !partition.ensurePromise) {
                 throw new WarmAcquireFailure("retry_pending", `Terminal warming retry pending: ${partition.key}`)
             }
@@ -366,6 +384,14 @@ export class VscodeTerminalPool {
             try {
                 const warming = this.snapshot(partition).warming
                 if (warming < partition.pendingAcquires && (warming > 0 || !partition.ensurePromise)) {
+                    // A one-shot request cannot use a previously leased idle shell.
+                    // Retire it rather than blocking the only slot after reuse is disabled.
+                    if (reusePolicy === "consume") {
+                        const used = [...partition.entries.values()].find(
+                            (item) => item.state === "ready" && !item.terminalInfo.busy && item.userCommandCount > 0,
+                        )
+                        if (used) this.disposeEntry(used)
+                    }
                     this.makeRoom(partition)
                     void this.ensureWarm(preparation)
                 }
@@ -376,14 +402,36 @@ export class VscodeTerminalPool {
                 } else {
                     throw new WarmAcquireFailure("none_ready", `No ready terminal available for partition ${partition.key}`)
                 }
+            } catch (error) {
+                // No background launch may outlive the last cancelled or timed-out waiter.
+                if (this.targetStandby === 0 && partition.pendingAcquires === 1) {
+                    partition.ensurePromise = undefined
+                    for (const candidate of partition.entries.values()) {
+                        if (candidate.state === "warming") this.disposeEntry(candidate)
+                    }
+                }
+                throw error
             } finally {
                 partition.pendingAcquires--
             }
         }
 
-        // Charge both the task and the selected shell before yielding to another waiter.
-        const sameCwd = arePathsEqual(entry.currentCwd, cwd)
         const lease = this.claim(request, entry.terminalInfo, reusePolicy, entry)
+        if (entry.initialization) {
+            // History isolation and startup belong to the first lease, not the shell activation timeout.
+            try {
+                await this.runtime.initializeTerminal?.(entry.terminalInfo, entry.initialization, request.signal)
+                entry.initialization = undefined
+                this.checkRequest(request)
+                if (!this.leases.has(lease.leaseId)) throw new Error("Terminal closed during initialization")
+                entry.currentCwd = entry.terminalInfo.terminal.shellIntegration?.cwd?.fsPath ?? entry.currentCwd
+            } catch (error) {
+                this.disposeEntry(entry)
+                request.signal.throwIfAborted()
+                throw new WarmAcquireFailure("initialization_failed", "Terminal initialization failed", { cause: error })
+            }
+        }
+        const sameCwd = arePathsEqual(entry.currentCwd, cwd)
         if (!sameCwd) {
             try {
                 await this.runtime.prepareCwd?.(entry.terminalInfo, cwd)
@@ -414,7 +462,7 @@ export class VscodeTerminalPool {
                 await this.waitForChange(pending, "capacity_reached")
                 this.checkRequest(pending)
             }
-            const terminal = this.runtime.createTerminal(cwd, shellPath, configuration)
+            const terminal = this.runtime.createTerminal(cwd, shellPath, configuration, pending.taskId)
             return this.claim(pending, terminal, "consume")
         })
     }
@@ -556,6 +604,7 @@ export class VscodeTerminalPool {
                 draining: false,
                 lastActiveAt: Date.now(),
                 retryAttempt: 0,
+                failures: 0,
                 pendingAcquires: 0,
             }
             this.partitions.set(key, partition)
@@ -570,7 +619,13 @@ export class VscodeTerminalPool {
         const startedAt = performance.now()
         const preparation = partition.preparation
         const launchConfiguration = preparation.createLaunchConfiguration()
-        const terminalInfo = this.runtime.createTerminal(preparation.cwd, preparation.shellPath, launchConfiguration)
+        const terminalInfo = this.runtime.createTerminal(
+            preparation.cwd,
+            preparation.shellPath,
+            launchConfiguration,
+            preparation.taskId,
+        )
+        Logger.debug(`[TerminalPool] operation=warm_start partition=${partition.key} terminalId=${terminalInfo.id}`)
         const entry: PooledTerminal = {
             terminalInfo,
             partitionKey: partition.key,
@@ -583,6 +638,9 @@ export class VscodeTerminalPool {
         partition.entries.set(terminalInfo.id, entry)
         try {
             await this.runtime.prepareTerminal?.(terminalInfo, preparation, launchConfiguration)
+            if (entry.state === "disposed") return
+            if (this.targetStandby > 0) await this.runtime.initializeTerminal?.(terminalInfo, launchConfiguration)
+            else if (this.runtime.initializeTerminal) entry.initialization = launchConfiguration
             if (this.disposed || partition.draining || this.runtime.isTerminalClosed(terminalInfo)) {
                 this.disposeEntry(entry)
                 return
@@ -596,6 +654,7 @@ export class VscodeTerminalPool {
                 `[TerminalPool] operation=warm partition=${partition.key} terminalId=${terminalInfo.id} state=ready durationMs=${Math.round(performance.now() - startedAt)}`,
             )
         } catch (error) {
+            if (!partition.entries.has(terminalInfo.id)) return
             await this.invalidateEntry(entry, error instanceof Error ? error.message : String(error))
             throw error
         }
@@ -700,7 +759,14 @@ export class VscodeTerminalPool {
                 (reusePolicy === "reusable" || entry.userCommandCount === 0) &&
                 !this.runtime.isTerminalClosed(entry.terminalInfo),
         )
-        return ready.find((candidate) => arePathsEqual(candidate.currentCwd, cwd)) ?? ready[0]
+        // A command may have changed directory since the last acquisition.
+        for (const candidate of ready) {
+            const observed = candidate.terminalInfo.terminal.shellIntegration?.cwd?.fsPath
+            if (observed) candidate.currentCwd = observed
+        }
+        const matching = ready.filter((candidate) => arePathsEqual(candidate.currentCwd, cwd))
+        const candidates = matching.length ? matching : ready
+        return candidates.find((candidate) => candidate.userCommandCount > 0) ?? candidates[0]
     }
 
     private checkRequest(request: TerminalAcquisition): void {

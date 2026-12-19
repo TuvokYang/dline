@@ -69,6 +69,35 @@ folderE2e(
 
                         await folderE2e.step("Keep blocked input in the Markdown queue overlay", async () => {
                             await input.fill(`## ${removedText}\n\n- E2E_PENDING_MARKDOWN_ITEM`)
+                            await input.press("ControlOrMeta+End")
+                            await input.evaluate((editor) => {
+                                editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+                                for (const code of ["Enter", "KeyS"]) {
+                                    const steer = code === "KeyS"
+                                    editor.dispatchEvent(
+                                        new KeyboardEvent("keydown", {
+                                            bubbles: true,
+                                            key: steer ? "s" : "Enter",
+                                            code,
+                                            ctrlKey: steer,
+                                            altKey: steer,
+                                            isComposing: true,
+                                        }),
+                                    )
+                                }
+                                editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "输入确认" }))
+                            })
+                            await expect(toggle).toHaveCount(0)
+                            await expect(input).toContainText("E2E_PENDING_MARKDOWN_ITEM输入确认")
+                            await input.evaluate((editor) => {
+                                const clipboardData = new DataTransfer()
+                                clipboardData.setData("text/plain", "E2E_LONG_PASTE".repeat(500))
+                                editor.dispatchEvent(
+                                    new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+                                )
+                            })
+                            await expect(input.locator('[data-composer-atom][data-status="ready"]')).toHaveCount(1)
+                            await expect(input).not.toContainText("E2E_LONG_PASTE")
                             await input.press("Enter")
                             await expect(toggle).toBeVisible()
                             await expect(toggle).toContainText("Queue 1")
@@ -78,7 +107,8 @@ folderE2e(
                             await toggle.click()
                             await expect(overlay).toBeVisible()
                             await expect(removedEntry.getByRole("heading", { name: removedText })).toBeVisible()
-                            await expect(removedEntry.getByRole("listitem")).toContainText("E2E_PENDING_MARKDOWN_ITEM")
+                            await expect(removedEntry.getByRole("listitem")).toContainText("E2E_PENDING_MARKDOWN_ITEM输入确认")
+                            await expect(removedEntry).not.toContainText("E2E_LONG_PASTE")
 
                             const layout = await overlay.evaluate((element) => {
                                 const styles = getComputedStyle(element)
@@ -139,13 +169,18 @@ folderE2e(
                             if (!delivered) throw new Error("Missing steering request after the ordinary tool round")
                             expect(delivered.contractError).toBeUndefined()
                             const body = JSON.stringify(delivered.requestBody)
-                            expect(body).toContain(steeringText)
-                            expect(body).toContain("sent by the user while work was in progress")
-                            expect(body).toContain("Keep the current task goal")
-                            expect(body).toContain("fold its request into that order")
-                            expect(body).toContain("only when the user explicitly asks you to")
+                            expect(body.split(steeringText)).toHaveLength(2)
+                            const batch = body.match(/<user_message description=\\"(.*?)\\">(.*?)<\/user_message>/g) ?? []
+                            const steering = batch.filter((part) => part.includes(steeringText))
+                            expect(steering).toHaveLength(1)
+                            expect(steering[0]).toContain("sent by the user while work was in progress")
+                            expect(steering[0]).toContain("continue the current task without interrupting it")
+                            expect(steering[0]).toContain("Queue new requests after existing work")
+                            expect(steering[0]).toContain("resume all other unfinished items in their original order")
+                            expect(steering[0]).toContain("replace the main task only on explicit request")
                             expect(body).not.toContain(retainedText)
                             expect(body).not.toContain(removedText)
+                            expect(body).not.toContain("E2E_LONG_PASTE")
 
                             const row = sidebar.getByTestId("queued-user-input")
                             await expect(row).toHaveCount(1)

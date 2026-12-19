@@ -40,6 +40,11 @@ export interface TaskApiHandlerRebuildOptions {
 export class TaskApiHandlerOwner {
     private handler: ApiHandler
     private readonly rebuiltListeners = new Set<ApiHandlerRebuiltListener>()
+    private resolvedId: string | undefined
+
+    get profileId(): string | undefined {
+        return this.resolvedId
+    }
     /** Rebuilds read the Catalog asynchronously; chaining them keeps the last request the one that wins. */
     private rebuilding: Promise<unknown> = Promise.resolve()
 
@@ -47,6 +52,7 @@ export class TaskApiHandlerOwner {
         const mode = this.options.settings.mode
         const resolution = resolveTaskApiProfile(this.configuration(), mode)
         this.handler = this.build(resolution, mode)
+        this.resolvedId = resolution.resolvedProfileId
         // A Profile renamed since the task last ran is resolved by its stable ID;
         // binding the current name now keeps History Resume on that Profile.
         this.adoptResolvedIdentity(resolution, mode)
@@ -104,6 +110,7 @@ export class TaskApiHandlerOwner {
         const previous = this.handler
         const next = credentialsError ? createUnavailableApiHandler(credentialsError) : this.build(resolution, mode)
         this.handler = next
+        this.resolvedId = resolution.resolvedProfileId
         if (options.abortPrevious) previous.abort?.()
         this.adoptResolvedIdentity(resolution, mode)
         this.notifyRebuilt(next)

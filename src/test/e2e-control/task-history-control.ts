@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel"
 import { promises as fs } from "node:fs"
 import * as path from "node:path"
 import { monitorEventLoopDelay } from "node:perf_hooks"
@@ -6,6 +7,7 @@ import vm from "node:vm"
 import chokidar, { type FSWatcher } from "chokidar"
 import type { Controller } from "@/core/controller"
 import { sendStatePatch, sendStateUpdate } from "@/core/controller/state/subscribeToState"
+import { openStoredUiMessageRows } from "@/core/storage/messages/openUiMessageRows"
 import type { ExtensionState } from "@/shared/ExtensionMessage"
 import type { HistoryItem } from "@/shared/HistoryItem"
 import { Logger } from "@/shared/services/Logger"
@@ -16,6 +18,7 @@ const RESPONSE_SUFFIX = ".response.json"
 
 export interface RuntimeHealthSample {
     capturedAtMs: number
+    monotonicMs: number
     eventLoopDelayMs: number
     samplingDurationMs: number
     heapUsedBytes: number
@@ -40,6 +43,8 @@ type SurfaceReplayAction = "capture-task-surface" | "replay-task-patch-on-home" 
 export type TaskHistoryControlRequestInput =
     | { action: "update-and-flush"; item: HistoryItem }
     | { action: "runtime-health"; collectGarbage?: boolean }
+    | { action: "arm-queue-load"; size: 0 | 200 | 6000 }
+    | { action: "queue-timing" }
     | { action: SurfaceReplayAction; expectedText?: string }
     | { action: "organization-start"; directory: string; endpoint: string }
     | { action: "organization-capture"; marker: string; privateMarker?: string }
@@ -52,6 +57,7 @@ export interface TaskHistoryControlResponse {
     success: boolean
     updateDurationMs?: number
     runtimeHealth?: RuntimeHealthSample
+    queueTiming?: { durableMs: number; peerMs: number; counts: number[] }
     surfaceRevision?: number
     taskPhase?: string
     taskTextFound?: boolean
@@ -111,6 +117,7 @@ async function captureRuntimeHealth(
     delay.reset()
     return {
         capturedAtMs: Date.now(),
+        monotonicMs: Number(process.hrtime.bigint() / 1_000_000n),
         eventLoopDelayMs,
         samplingDurationMs: Math.max(0, performance.now() - samplingAt),
         heapUsedBytes: memory.heapUsed,
@@ -141,8 +148,19 @@ export async function startTaskHistoryControl(
     let capturedTaskView: ExtensionState["taskViewState"]
     let replayHome: ExtensionState | undefined
     let organization: OrganizationTransport | undefined
+    let queueTiming: Promise<TaskHistoryControlResponse["queueTiming"]> | undefined
+    let releaseReaders: (() => Promise<void>) | undefined
     const delay = monitorEventLoopDelay({ resolution: 10 })
     delay.enable()
+    let searches = 0
+    const spawn = channel("dline.e2e.search.spawn")
+    const signalSearch = () => {
+        const name = `search-${++searches}${RESPONSE_SUFFIX}`
+        void fs.writeFile(path.join(controlDirectory, name), "1").catch((error) => {
+            Logger.error("[TaskHistoryE2EControl] Search signal failed", error)
+        })
+    }
+    if (process.env.DLINE_E2E_SEARCH_TIMING === "true") spawn.subscribe(signalSearch)
 
     const processRequest = async (requestPath: string): Promise<void> => {
         // The watcher reports every file in the directory, including the
@@ -211,6 +229,49 @@ export async function startTaskHistoryControl(
                     response = { id: request.id, success: true, surfaceRevision: stateRevision }
                     break
                 }
+                case "arm-queue-load": {
+                    const queue = controller.task?.inputQueue
+                    if (!queue || releaseReaders) throw new Error("Queue load requires an active, unarmed task")
+                    const size = request.size
+                    const readers: NonNullable<Awaited<ReturnType<typeof openStoredUiMessageRows>>>[] = []
+                    releaseReaders = async () => {
+                        await Promise.all(readers.map((reader) => reader.close()))
+                        releaseReaders = undefined
+                    }
+                    for (let index = 0; size && index < 3; index++) {
+                        const reader = await openStoredUiMessageRows(path.join(controlDirectory, "tasks", `peer-${index}`))
+                        if (!reader) throw new Error("Missing peer fixture")
+                        readers.push(reader)
+                    }
+                    // Inject contention at the same boundary on each run, never await peers in the input path.
+                    const mutate = queue.mutate
+                    queue.mutate = async (input) => {
+                        queue.mutate = mutate
+                        const start = performance.now()
+                        const peers = Promise.all(
+                            readers.map(async (reader) =>
+                                size === 6000
+                                    ? (await reader.query()).records.length
+                                    : (await reader.readRange(5800, 6000)).length,
+                            ),
+                        ).then((counts) => ({ counts, peerMs: performance.now() - start }))
+                        const result = mutate.call(queue, input)
+                        queueTiming = Promise.all([peers, result.then(() => performance.now() - start)]).then(
+                            ([metrics, durableMs]) => ({ ...metrics, durableMs }),
+                        )
+                        void queueTiming.catch(() => undefined) // Report the failure on queue-timing.
+                        return result
+                    }
+                    response = { id: request.id, success: true }
+                    break
+                }
+                case "queue-timing": {
+                    if (!queueTiming || !releaseReaders) throw new Error("Missing queue observation")
+                    response = { id: request.id, success: true, queueTiming: await queueTiming }
+                    await releaseReaders()
+                    queueTiming = undefined
+                    break
+                }
                 case "runtime-health": {
                     const runtimeHealth = await captureRuntimeHealth(delay, { collectGarbage: request.collectGarbage === true })
                     runtimeHealth.controlTiming = {
@@ -260,6 +321,8 @@ export async function startTaskHistoryControl(
     // request that was written before the watcher started.
     watcher = chokidar.watch(controlDirectory, {
         depth: 0,
+        // The client removes responses immediately; never race Windows opening a watch on one.
+        ignored: (file) => file.endsWith(RESPONSE_SUFFIX),
         ignoreInitial: false,
         awaitWriteFinish: { stabilityThreshold: 50, pollInterval: 10 },
     })
@@ -271,7 +334,9 @@ export async function startTaskHistoryControl(
             if (disposed) return
             disposed = true
             delay.disable()
+            spawn.unsubscribe(signalSearch)
             await watcher?.close()
+            await releaseReaders?.()
             await organization?.dispose()
         },
     }

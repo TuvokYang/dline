@@ -113,7 +113,7 @@ export const zhCN = {
         "设置 Dline 在执行命令前等待 Shell 集成激活的时间。如果遇到终端连接超时，请增大此值。",
     "settings.ui.terminal.reuse": "启用积极终端复用",
     "settings.ui.terminal.reuseHelp":
-        "启用时，Dline 会跨命令和工作目录复用健康的预热终端。禁用时，每条命令使用一个新的预热终端。",
+        "启用时，VS Code 终端按需创建一个健康终端，仅在同一任务内复用。后台执行保持三个待命进程。禁用时，每条命令启动一个新的 Shell。",
     "settings.ui.terminal.executionMode": "终端执行模式",
     "settings.ui.terminal.vscode": "VS Code 终端",
     "settings.ui.terminal.background": "后台执行",

@@ -100,7 +100,7 @@ async function configureShellEnvironmentFromChat(
         .poll(async () => (await sidebar.getByLabel("Workspace").inputValue()).toLowerCase())
         .toBe(workspaceDir.toLowerCase())
     await sidebar.getByLabel("Terminal Profile").selectOption("powershell-legacy")
-
+    await sidebar.getByRole("tab", { name: "Environment", exact: true }).click()
     await sidebar.getByRole("button", { name: "Add variable" }).click()
     await sidebar.getByLabel("Environment name 1").fill("DLINE_E2E_CONFIG")
     await sidebar.getByLabel("Environment value 1").fill(`${scope}-config`)
@@ -367,7 +367,9 @@ async function checkTerminalPersistence({ folderHost, server }: { folderHost: Fo
             exact: false,
         }),
     ).toBeVisible()
-    await expect(sidebar.getByText("When enabled, Dline reuses healthy prewarmed terminals", { exact: false })).toBeVisible()
+    await expect(
+        sidebar.getByText(/one healthy terminal on demand.*only within the same task.*three standby processes/),
+    ).toBeVisible()
     await expect(
         sidebar.getByText("Choose whether Dline runs commands in the VS Code terminal or a background process.", {
             exact: true,
@@ -574,7 +576,13 @@ folderE2e(
                     await sidebar.getByTestId("send-button").click()
                     await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible()
                     await sidebar.getByText("Approve", { exact: true }).click()
-                    await expect(sidebar.getByText("E2E_TERMINAL_OUTPUT_LIMIT_OK", { exact: false }).last()).toBeVisible()
+                    try {
+                        await expect(sidebar.getByText("E2E_TERMINAL_OUTPUT_LIMIT_OK", { exact: false }).last()).toBeVisible()
+                    } catch (error) {
+                        const output = E2ETestHelper.readDlineOutputIfPresent(userDataDir)
+                        console.error(output?.split(/\r?\n/).filter((line) => /\[Terminal(Pool|Perf|History)\]/.test(line)))
+                        throw error
+                    }
 
                     const continuation = server.getMockConsumptions("openai-compatible-chat")[1]
                     expect(continuation.contractError).toBeUndefined()
@@ -890,27 +898,31 @@ const gate = setInterval(() => {
                                 : 1
                         return {
                             iconHeight: iconRect.height,
+                            iconFont: getComputedStyle(icon).fontSize,
+                            labelFont: getComputedStyle(label).fontSize,
+                            scale,
                             expectedIconHeight: Number.parseFloat(getComputedStyle(label).fontSize) * scale,
                             centerDelta: Math.abs(iconRect.top + iconRect.height / 2 - (labelRect.top + labelRect.height / 2)),
                         }
                     })
-                    expect(Math.abs(timeoutLayout.iconHeight - timeoutLayout.expectedIconHeight)).toBeLessThanOrEqual(1)
+                    const iconDelta = Math.abs(timeoutLayout.iconHeight - timeoutLayout.expectedIconHeight)
+                    expect(iconDelta, JSON.stringify(timeoutLayout)).toBeLessThanOrEqual(1)
                     expect(timeoutLayout.centerDelta).toBeLessThanOrEqual(1)
                     const activityCancelButton = activity.getByRole("button", { name: "Cancel", exact: true })
+                    await expect(activityCancelButton).toHaveText("Cancel")
+                    await expect(activityCancelButton.locator("svg")).toBeVisible()
                     const cancelLayout = await activityCancelButton.evaluate((button) => {
                         const row = button.parentElement
-                        const textNode = Array.from(button.childNodes).find((node) => node.nodeType === Node.TEXT_NODE)
-                        if (!row || !textNode) throw new Error("Activity Cancel button is missing its row or text")
+                        const icon = button.querySelector("svg")
+                        if (!row || !icon) throw new Error("Compact Cancel button is missing its row or icon")
                         const buttonRect = button.getBoundingClientRect()
                         const rowRect = row.getBoundingClientRect()
-                        const textRange = document.createRange()
-                        textRange.selectNodeContents(textNode)
-                        const textRect = textRange.getBoundingClientRect()
+                        const iconRect = icon.getBoundingClientRect()
                         return {
                             backgroundColor: getComputedStyle(button).backgroundColor,
                             height: buttonRect.height,
                             horizontalCenterDelta: Math.abs(
-                                buttonRect.left + buttonRect.width / 2 - (textRect.left + textRect.width / 2),
+                                buttonRect.left + buttonRect.width / 2 - (iconRect.left + iconRect.width / 2),
                             ),
                             rowCenterDelta: Math.abs(buttonRect.top + buttonRect.height / 2 - (rowRect.top + rowRect.height / 2)),
                         }

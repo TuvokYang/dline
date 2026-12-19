@@ -117,7 +117,9 @@ export class UiMessageRow implements UiMessageRowValues {
             extra: column.json({ nullable: true, validate: isJsonObject }),
         },
         defaultOrder: [{ field: "ordinal", direction: "asc" }],
-        hydrate: (values) => new UiMessageRow(values),
+        // This entity has only data fields. Each decoder already owns a fresh,
+        // validated record; avoid copying every nullable column a second time.
+        hydrate: (values): UiMessageRow => values,
     })
 
     declare readonly ordinal: number
@@ -348,7 +350,7 @@ export function decodeUiMessage(row: UiMessageRow, attachments: readonly UiMessa
         const value = row[field]
         if (value !== null) message[field] = value
     }
-    for (const kind of ATTACHMENT_KINDS) {
+    for (const kind of attachments.length ? ATTACHMENT_KINDS : []) {
         const values = attachments
             .filter((attachment) => attachment.kind === kind)
             .sort((left, right) => left.position - right.position)

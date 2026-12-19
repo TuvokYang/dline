@@ -47,6 +47,7 @@ export interface ProviderRequestFrame {
     readonly profile: PromptProfile
     /** How the system prompt splits into the parts the context-window indicator shows; absent when unmeasured. */
     readonly systemPromptComposition?: SystemPromptComposition
+    readonly durableComposition?: import("@shared/context-window-indicator").DurableContextComposition
 }
 
 /**
@@ -64,9 +65,18 @@ export interface ProviderRequestScope {
 export interface ProviderRequestFramePort {
     /** A scope replaces the task's current handler and Mode for this frame only. */
     frame(signal: AbortSignal, scope?: ProviderRequestScope): Promise<ProviderRequestFrame>
+    /** Only ordinary admission may bind its preview to a committed draft. */
+    bindPreview?(
+        frame: ProviderRequestFrame,
+        round: { generation: number; commandId: string; planId: string },
+        draft: ProviderDraftEnvelope,
+        measuredCount: number,
+        environment?: string,
+    ): void
 }
 
 export interface PreparedProviderRequest extends ProviderRequestFrame {
+    readonly onTransport?: (attempt: AbortSignal) => void
     readonly messages: ClineStorageMessage[]
     readonly turnId: string
     /**

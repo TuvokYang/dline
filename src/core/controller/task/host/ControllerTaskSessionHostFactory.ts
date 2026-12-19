@@ -172,6 +172,7 @@ export class ControllerTaskSessionHostFactory implements TaskSessionHostFactory 
                 workspaceRoots: this.options.workspaceManager?.getRoots().map((root) => root.path) ?? [context.cwd],
                 terminalConfiguration,
                 windowsProcessTreeProvider: host.windowsProcessTreeProvider,
+                backgroundShellPool: host.backgroundShellPool,
             },
             commandCallbacks,
         )

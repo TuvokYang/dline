@@ -326,6 +326,13 @@ const metricsWorkerConfig = {
     splitting: false,
 }
 
+const historyWorkerConfig = {
+    ...baseConfig,
+    entryPoints: ["src/core/storage/messages/HistoryWorker.ts"],
+    outfile: `${destDir}/history-worker.js`,
+    splitting: false,
+}
+
 // E2E build script configuration
 const e2eBuildConfig = {
     ...baseConfig,
@@ -339,19 +346,20 @@ const e2eBuildConfig = {
 async function main() {
     const config = standalone ? standaloneConfig : e2eBuild ? e2eBuildConfig : extensionConfig
     const extensionCtx = await esbuild.context(config)
-    // Only the extension host loads the metrics writer; the standalone and E2E builds
-    // have no extension directory to load it from.
-    const workerCtx = standalone || e2eBuild ? undefined : await esbuild.context(metricsWorkerConfig)
-    if (watch) {
-        await extensionCtx.watch()
-        await workerCtx?.watch()
-    } else {
-        await extensionCtx.rebuild()
-        await extensionCtx.dispose()
-        if (workerCtx) {
-            await workerCtx.rebuild()
-            await workerCtx.dispose()
+    // Only the extension host resolves worker bundles next to its own entry point.
+    const configs = standalone || e2eBuild ? [] : [metricsWorkerConfig, historyWorkerConfig]
+    const contexts = [extensionCtx]
+    try {
+        for (const worker of configs) contexts.push(await esbuild.context(worker))
+        for (const context of contexts) {
+            if (watch) await context.watch()
+            else await context.rebuild()
         }
+    } catch (error) {
+        if (watch) await Promise.all(contexts.map((context) => context.dispose()))
+        throw error
+    } finally {
+        if (!watch) await Promise.all(contexts.map((context) => context.dispose()))
     }
 }
 

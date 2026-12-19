@@ -15,7 +15,7 @@ import {
     UI_MESSAGE_TIMESTAMP,
     type UiMessageRowStore,
 } from "./messages/UiMessageRowStore"
-import type { UiMessageRecord } from "./messages/UiMessageRows"
+import type { UiMessageRecord, UiMessageRow } from "./messages/UiMessageRows"
 import { UIMessageWindowReader } from "./UIMessageWindowReader"
 
 function subscriptionKey(databasePath: string): string {
@@ -35,9 +35,21 @@ export class UIMessage {
     private constructor(
         store: BufferedUnifyStore<UiMessage>,
         // The buffered store still owns closing these rows; this is only its committed read port.
-        private readonly rows: Pick<UiMessageRowStore, "readRange" | "findLastByTimestamp">,
+        private readonly rows: Pick<UiMessageRowStore, "readRange" | "findLastByTimestamp" | "sourceOrdinals">,
     ) {
         this.store = store
+    }
+
+    /** Maintenance of existing rows only. Never import or stage the rest of the conversation. */
+    static async settleCommands(taskId: string, targets: readonly UiMessageRow[], signal: AbortSignal): Promise<void> {
+        const layout = await resolveInstanceLayout({ taskId })
+        if (signal.aborted) return
+        const rows = await openUiMessageRows(layout.root, UI_MESSAGE_WRITER)
+        try {
+            if (!signal.aborted) await rows.settleCommands(targets, signal)
+        } finally {
+            await rows.close()
+        }
     }
 
     /** Opens the writable chat history of a task, importing a legacy file first. */
@@ -167,15 +179,14 @@ export class UIMessage {
 
     /** Clone only the outgoing rows, keeping their order and body, without staging or flushing anything. */
     async projectMessageSourceIndexes(messages: readonly UiMessage[]): Promise<UiMessage[]> {
-        return await Promise.all(
-            messages.map(async (message) => {
-                const projected = { ...message }
-                delete projected.messageIndex
-                const sourceIndex = await this.sourceIndexOfTimestamp(message.ts)
-                if (sourceIndex !== undefined) projected.messageIndex = sourceIndex
-                return projected
-            }),
-        )
+        const indexes = await this.rows.sourceOrdinals(messages.map((message) => message.ts))
+        return messages.map((message) => {
+            const projected = { ...message }
+            delete projected.messageIndex
+            const ordinal = indexes.get(message.ts)
+            if (ordinal !== undefined) projected.messageIndex = ordinal
+            return projected
+        })
     }
 
     // ── Low-level Write (delegated) ──

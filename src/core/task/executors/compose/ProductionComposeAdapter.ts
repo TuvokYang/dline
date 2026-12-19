@@ -167,6 +167,7 @@ export interface ComposeContextWindowGuardPort {
 }
 
 export interface ContextWindowCandidate {
+    readonly round?: { generation: number; commandId: string; planId: string }
     readonly signal: AbortSignal
     readonly environment?: string
     readonly afterCompaction?: () => Promise<string | undefined>
@@ -175,7 +176,7 @@ export interface ContextWindowCandidate {
 
 /** Whether the measured request may be drafted, and the environment it carries if so. */
 export type ContextWindowAdmission =
-    | { readonly kind: "ready"; readonly environment?: string }
+    | { readonly kind: "ready"; readonly environment?: string; bindDraft?: (draft: ProviderDraftEnvelope) => void }
     | { readonly kind: "withdrawn"; readonly reason: string }
     | { readonly kind: "failed"; readonly reason: string; readonly presentation?: string }
 
@@ -375,7 +376,7 @@ export class ProductionComposeAdapter implements ComposePort {
         }
     }
 
-    private async admitEnvironment(input: ComposeRoundInput) {
+    private async admitEnvironment(input: ComposeRoundInput, plan?: RoundMaterialPlan) {
         const { signal, turnId } = input
         let environment: RoundEnvironment | undefined
         const render = async () => {
@@ -384,6 +385,9 @@ export class ProductionComposeAdapter implements ComposePort {
         }
         const text = await render()
         const admission = (await this.options.contextWindowGuard?.admit({
+            ...(plan && input.composeCommandId && input.generation !== undefined
+                ? { round: { generation: input.generation, commandId: input.composeCommandId, planId: plan.id } }
+                : {}),
             signal,
             environment: text,
             afterCompaction: render,
@@ -442,7 +446,7 @@ export class ProductionComposeAdapter implements ComposePort {
                 retainedBatches,
                 entries.filter((entry) => entry.queue === undefined),
             )
-            const { environment, admission } = await this.admitEnvironment(input)
+            const { environment, admission } = await this.admitEnvironment(input, plan)
             if (admission.kind !== "ready") {
                 await this.materials.discard(plan)
                 return admission.kind === "withdrawn" ? { withdrawn: { reason: admission.reason } } : { failed: admission }
@@ -475,6 +479,7 @@ export class ProductionComposeAdapter implements ComposePort {
             )
             if (environmentWritten || environment?.text === "") environment?.acknowledge?.()
             const draft = decodeTaskPayload<ProviderDraftEnvelope>(await this.options.payloads.read(result.draftRef))
+            if (!input.signal.aborted) admission.bindDraft?.(draft)
             this.draftedThrough = draft.journalThrough
             return result
         } catch (error) {

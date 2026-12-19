@@ -14,7 +14,23 @@ export interface UnifyStoreAnd<TEntity extends object> {
     readonly predicates: readonly UnifyStorePredicate<TEntity>[]
 }
 
-export type UnifyStorePredicate<TEntity extends object> = UnifyStoreComparison<TEntity> | UnifyStoreAnd<TEntity>
+interface Membership<TEntity extends object> {
+    readonly type: "in"
+    readonly field: EntityFieldRef<TEntity, unknown>
+    readonly values: readonly unknown[]
+}
+
+export type UnifyStorePredicate<TEntity extends object> =
+    | UnifyStoreComparison<TEntity>
+    | UnifyStoreAnd<TEntity>
+    | Membership<TEntity>
+
+export function oneOf<TEntity extends object, TValue>(
+    field: EntityFieldRef<TEntity, TValue>,
+    values: readonly NoInfer<TValue>[],
+): Membership<TEntity> {
+    return { type: "in", field, values: [...values] }
+}
 
 export type UnifyStoreOrder<TEntity extends object> = EntityFieldOrder<TEntity>
 

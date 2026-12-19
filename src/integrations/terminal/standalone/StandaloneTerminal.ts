@@ -54,7 +54,7 @@ export class StandaloneTerminal implements ITerminal {
 
     constructor(options: StandaloneTerminalOptions = {}) {
         this.name = options.name || `Terminal ${Math.floor(Math.random() * 10000)}`
-        this.processId = Promise.resolve(Math.floor(Math.random() * 100000))
+        this.processId = Promise.resolve(undefined)
         this.creationOptions = options
         this.exitStatus = undefined
         this.state = { isInteractedWith: false }
@@ -88,9 +88,9 @@ export class StandaloneTerminal implements ITerminal {
         Logger.log(`[StandaloneTerminal] sendText: ${text}`)
 
         // If we have an active process, send input to it
-        if (this._process && !this._process.killed) {
+        if (this._process && !this._process.killed && this._process.stdin?.writable) {
             try {
-                this._process.stdin?.write(text + (addNewLine ? "\n" : ""))
+                this._process.stdin.write(text + (addNewLine ? "\n" : ""))
             } catch (error) {
                 Logger.error(`[StandaloneTerminal] Error sending text to process:`, error)
             }

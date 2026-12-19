@@ -75,6 +75,12 @@ export class SystemPromptCacheService {
     private latestPromptFreshness: PromptFreshnessSnapshot = { status: "unknown", changes: [], checkedAt: 0 }
     private pendingGetOrCreate?: Promise<FrozenSystemPromptCache>
     private cachedFreshnessInitialized = false
+    private validated?: FrozenSystemPromptCache
+
+    /** Valid only for this opening. Refresh publishes a replacement after its durable write. */
+    get current(): FrozenSystemPromptCache | undefined {
+        return this.validated
+    }
 
     /**
      * Create a system prompt cache service for one task.
@@ -155,8 +161,7 @@ export class SystemPromptCacheService {
     }
 
     private async reevaluateFreshnessLocked(input: GetOrCreatePromptInput): Promise<PromptFreshnessSnapshot> {
-        const context = await this.getContext(this.taskId)
-        const cached = context.systemPrompt?.frozen
+        const cached = this.validated ?? (await this.getContext(this.taskId)).systemPrompt?.frozen
         if (!cached) {
             this.latestPromptFreshness = {
                 status: "unknown",
@@ -214,6 +219,7 @@ export class SystemPromptCacheService {
                 frozen,
             },
         })
+        this.validated = frozen
         this.lastTools = built.tools
         this.latestPromptFreshness = comparePromptFreshness(freshnessBaseline, freshnessBaseline, {
             checkedAt: now,
@@ -225,8 +231,7 @@ export class SystemPromptCacheService {
 
     /** Load a valid frozen pair or rebuild and persist one complete replacement. */
     private async loadOrCreateLocked(input: GetOrCreatePromptInput): Promise<FrozenSystemPromptCache> {
-        const context = await this.getContext(this.taskId)
-        const cached = context.systemPrompt?.frozen
+        const cached = this.validated ?? (await this.getContext(this.taskId)).systemPrompt?.frozen
         if (cached) {
             const currentBuilder = {
                 ...this.getPromptBuilderInfo(input.promptContext, undefined),
@@ -249,6 +254,7 @@ export class SystemPromptCacheService {
             // A restored task checks its persisted baseline once. Later rounds are
             // O(1): workspace catalog revisions drive explicit freshness events.
             if (!this.cachedFreshnessInitialized) await this.updateFreshnessSnapshot(cached, input.promptContext)
+            this.validated = cached
             this.lastTools = cached.tools ?? undefined
             return cached
         }

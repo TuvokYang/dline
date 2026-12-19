@@ -1,9 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react"
 
 /** Reserve any partial line outside the scrollport without changing its flex allocation. */
-function fitLines(pane: HTMLElement, line: number) {
-    const inset = pane.clientTop
-    const available = pane.offsetHeight - 2 * inset
+function fitLines(pane: HTMLElement) {
+    const style = getComputedStyle(pane)
+    const line = Number.parseFloat(style.lineHeight)
+    const inset = Number.parseFloat(style.borderTopWidth)
+    // At fractional zoom, offsetHeight - 2 * clientTop can lose a pixel and
+    // turn a fitting pane into an overflowing one on every other resize.
+    const reserved = Math.round(Number.parseFloat(style.borderBottomWidth) - inset)
+    const available = pane.clientHeight + reserved
     const spare = available >= line && pane.scrollHeight > available ? available % line : 0
     const bottom = spare ? `${inset + spare}px` : ""
     if (pane.style.borderBottomWidth !== bottom) pane.style.borderBottomWidth = bottom
@@ -39,7 +44,7 @@ export function useOutputPages(output: string, { anchor, expanded, visible }: Pa
             if (Math.abs(target - el.scrollTop) >= 1) el.scrollTop = target
         }
         const sync = () => {
-            fitLines(el, Number.parseFloat(getComputedStyle(el).lineHeight))
+            fitLines(el)
             if (following.current) el.scrollTop = el.scrollHeight
             measure()
         }

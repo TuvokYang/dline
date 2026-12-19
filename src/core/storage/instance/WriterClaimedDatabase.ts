@@ -44,6 +44,7 @@ export function claimOnWrite(database: TransactionalUnifyStoreDatabase, claim: (
 function claimStore<TEntity extends object>(store: UnifyStore<TEntity>, claim: () => void): UnifyStore<TEntity> {
     return {
         query: (query) => store.query(query),
+        records: store.records?.bind(store),
         insert: async (records) => {
             claim()
             await store.insert(records)

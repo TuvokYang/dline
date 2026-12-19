@@ -19,6 +19,18 @@ import type { PreparedProviderRequest } from "./ProviderRequest"
  */
 export class TurnRequest {
     private through: JournalWatermark | undefined
+    private preparation?: AbortController
+
+    beginAttempt(): AbortController {
+        this.discardPreparation()
+        this.preparation = new AbortController()
+        return this.preparation
+    }
+
+    discardPreparation(): void {
+        this.preparation?.abort()
+        this.preparation = undefined
+    }
     /** Trace id of each deferred hosted call this turn resumes, by provider call id. */
     carriedServerToolTraceIds: ReadonlyMap<string, string> = new Map()
 
@@ -54,6 +66,7 @@ export class TurnRequest {
 
     /** Abandoning the stream also withdraws the turn's one-shot authority. */
     abandon(): void {
+        this.discardPreparation()
         this.current.api.abort?.()
         this.current.authority?.cancel()
     }

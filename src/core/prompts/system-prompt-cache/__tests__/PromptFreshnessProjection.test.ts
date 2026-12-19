@@ -42,11 +42,15 @@ const CAPABILITIES = {
 describe("PromptFreshnessProjection", () => {
     it("replaces a serial task cache once and resumes with the default parallel prompt and runtime", async () => {
         let stored: TaskContextCache = { schemaVersion: 1, taskId: "test", createdAt: 1, updatedAt: 1 }
+        let reads = 0
         const restore = () =>
             new SystemPromptCacheService({
                 taskId: stored.taskId,
                 deps: {
-                    getContext: async () => stored,
+                    getContext: async () => {
+                        reads++
+                        return stored
+                    },
                     saveContext: async (_, next) => {
                         stored = next
                     },
@@ -62,7 +66,14 @@ describe("PromptFreshnessProjection", () => {
         expect(updated.refreshReason).toBe("capability_change")
         expect(JSON.parse(updated.text)).toMatchObject({ transport: "xml", parallelTools: true })
         expect(resolveFrozenPromptRuntime(updated, promptContext).parallelToolsEnabled).toBe(true)
-        expect(await restore().getOrCreate({ promptContext })).toBe(updated)
+        const opened = restore()
+        const before = reads
+        for (let i = 0; i < 5; i++) expect(await opened.getOrCreate({ promptContext })).toBe(updated)
+        expect(reads - before).toBe(1)
+        const changed = { ...promptContext, localClineRulesFileInstructions: "new matching rule" }
+        expect((await opened.reevaluateFreshness({ promptContext: changed })).status).toBe("stale")
+        expect(await opened.getOrCreate({ promptContext: changed })).toBe(updated)
+        expect(await opened.refresh({ promptContext: changed, reason: "manual" })).not.toBe(updated)
     })
 
     it("reports fresh when the current projection matches the frozen baseline", () => {

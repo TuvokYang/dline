@@ -36,6 +36,7 @@ import { sendShowWebviewEvent } from "./core/controller/ui/subscribeToShowWebvie
 import { HookDiscoveryCache } from "./core/hooks/HookDiscoveryCache"
 import { currentGlobalMetricsRuntime } from "./core/metrics/GlobalMetricsRuntime"
 import { OrchestratorController } from "./core/orchestrator/OrchestratorController"
+import { installHistoryReaders } from "./core/storage/messages/openUiMessageRows"
 import {
     cleanupMcpMarketplaceCatalogFromGlobalState,
     cleanupOldApiKey,
@@ -64,6 +65,7 @@ import { VscodeWorkspaceTreeWatch } from "./hosts/vscode/VscodeWorkspaceTreeWatc
 import { exportVSCodeStorageToSharedFiles } from "./hosts/vscode/vscode-to-file-migration"
 import { watchWorkspaceGit } from "./hosts/vscode/WorkspaceGit"
 import { disposeAllWorkspaceAcpProcesses, startWorkspaceAcpProcessMaintenance } from "./integrations/acp"
+import { BackgroundShellPool } from "./integrations/terminal/standalone/BackgroundShellPool"
 import { ExtensionRegistryInfo } from "./registry"
 import { AuthService } from "./services/auth/AuthService"
 import { LogoutReason } from "./services/auth/types"
@@ -847,7 +849,10 @@ function setupHostProvider(context: ExtensionContext) {
     }
     const createDiffView = () => new VscodeDiffViewProvider()
     const createCommentReview = () => getVscodeCommentReviewController()
-    const terminalPool = new VscodeTerminalPool(new DefaultVscodeTerminalPoolRuntime())
+    // All panels in this host share one visible automation terminal. Standalone
+    // commands run in separate processes and never occupy this slot.
+    const terminalPool = new VscodeTerminalPool(new DefaultVscodeTerminalPoolRuntime(), { maxGlobalTerminals: 1 })
+    context.subscriptions.push(installHistoryReaders(path.join(__dirname, "history-worker.js")))
     context.subscriptions.push({ dispose: () => terminalPool.dispose() })
     const createTerminalManager = () => new VscodeTerminalManager(terminalPool)
     const windowsProcessTreeProvider =
@@ -882,6 +887,9 @@ function setupHostProvider(context: ExtensionContext) {
         windowsProcessTreeProvider,
         new VscodeWorkspaceTreeWatch(),
     )
+    const backgroundShellPool = new BackgroundShellPool()
+    HostProvider.get().backgroundShellPool = backgroundShellPool
+    context.subscriptions.push(backgroundShellPool)
     HostProvider.get().watchWorkspaceGit = watchWorkspaceGit
     if (vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName) {
         // A remote or virtual filesystem need not implement the desktop trash operation.

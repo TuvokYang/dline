@@ -16,6 +16,7 @@ export interface FramedRequestEstimate {
     readonly mediaTokens: number
     /** The framed input that was measured, so its parts can be measured apart. */
     readonly input: CompactionProviderInput
+    readonly durableComposition?: ProviderRequestFrame["durableComposition"]
     /** How the measured system prompt splits for display; kept beside the input, never estimated with it. */
     readonly systemPromptComposition?: SystemPromptComposition
 }
@@ -56,6 +57,7 @@ export function estimateFramedRequestWithFrame(
         apiFormat: frame.api.getSelectedApiFormat?.(),
         textBytes: breakdown.textBytes,
         mediaTokens: breakdown.imageTokens,
+        durableComposition: frame.durableComposition,
         input,
         ...(frame.systemPromptComposition ? { systemPromptComposition: frame.systemPromptComposition } : {}),
     }

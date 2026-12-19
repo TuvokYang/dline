@@ -154,9 +154,16 @@ export class ProviderJournalMessageMaterializer {
         return messages
     }
 
+    /** Only the current cold slice is prefetched. Attachment expansion stays sequential. */
+    async prefetch(refs: readonly string[]): Promise<Map<string, Uint8Array> | undefined> {
+        if (!this.payloads.readMany || refs.length < 2) return undefined
+        const bytes = await this.payloads.readMany(refs)
+        return new Map(refs.map((ref, index) => [ref, bytes[index]]))
+    }
+
     /** Read one payload once and render everything it contributes. */
-    async materializeEntry(payloadRef: string): Promise<MaterializedPayload> {
-        const payload = decodeTaskPayload<JournalPayload>(await this.payloads.read(payloadRef))
+    async materializeEntry(payloadRef: string, bytes?: Uint8Array): Promise<MaterializedPayload> {
+        const payload = decodeTaskPayload<JournalPayload>(bytes ?? (await this.payloads.read(payloadRef)))
         if (payload.kind === "round_material_input") {
             const inputRef = (payload as RoundMaterialInputEnvelope).inputRef
             const input = decodeTaskPayload<UserInputEnvelope | DialogDraftEnvelope>(await this.payloads.read(inputRef))

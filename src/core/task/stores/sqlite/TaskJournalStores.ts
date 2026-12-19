@@ -1,5 +1,6 @@
 import type { TransactionalUnifyStoreDatabase, UnifyStore } from "@core/storage/backend/api/UnifyStore"
-import { eq } from "@core/storage/backend/api/UnifyStoreQuery"
+import { queryRecords } from "@core/storage/backend/api/UnifyStore"
+import { and, desc, eq, gte, lt, oneOf } from "@core/storage/backend/api/UnifyStoreQuery"
 import type { Command } from "../../kernel"
 import type {
     BackgroundDeliveryLedger,
@@ -54,8 +55,22 @@ export class SqliteConversationJournal implements ConversationJournal {
     /** @throws when the stored sequence has a gap or repeats an operation. */
     static async open(store: UnifyStore<JournalEntryRow>): Promise<SqliteConversationJournal> {
         const journal = new SqliteConversationJournal(store)
-        const { records } = await store.query()
-        for (const row of records) journal.adopt(row.toEntry())
+        const field = JournalEntryRow.storage.fields.seq
+        // Pin an append-only prefix. Later commits belong to the next snapshot.
+        const [tail] = await queryRecords(store, { orderBy: [desc(field)], limit: 1 })
+        if (!tail) return journal
+        let next: number | undefined
+        do {
+            const through = lt(field, tail.seq + 1)
+            const records: JournalEntryRow[] = await queryRecords(store, {
+                where: next === undefined ? through : and(gte(field, next), through),
+                limit: 192,
+            })
+            if (!records.length) throw new Error("Journal tail changed during open")
+            for (const row of records) journal.adopt(row.toEntry())
+            next = journal.current.seq + 1
+            if (next <= tail.seq) await new Promise<void>((resolve) => setImmediate(resolve))
+        } while (next <= tail.seq)
         journal.ensureProjection()
         return journal
     }
@@ -341,11 +356,26 @@ export class SqliteTaskPayloadStore implements TaskPayloadStore {
         assertTaskPayloadRef(payloadRef)
         // A plain query, not a transaction: `BEGIN IMMEDIATE` would take the write lock and
         // make a window that only reads this task contend with its writer.
-        const {
-            records: [row],
-        } = await this.store.query({ where: eq(PayloadRow.storage.fields.ref, payloadRef), limit: 1 })
+        const [row] = await queryRecords(this.store, { where: eq(PayloadRow.storage.fields.ref, payloadRef), limit: 1 })
         if (!row) throw new Error(`TaskPayloadNotFound: ${payloadRef}`)
         return row.bytes
+    }
+
+    async readMany(refs: readonly string[]): Promise<Uint8Array[]> {
+        const result: Uint8Array[] = []
+        for (let start = 0; start < refs.length; start += 64) {
+            if (start) await new Promise<void>((resolve) => setImmediate(resolve))
+            const batch = refs.slice(start, start + 64)
+            for (const ref of batch) assertTaskPayloadRef(ref)
+            const rows = await queryRecords(this.store, { where: oneOf(PayloadRow.storage.fields.ref, batch) })
+            const indexed = new Map(rows.map((row) => [row.ref, row.bytes]))
+            for (const ref of batch) {
+                const bytes = indexed.get(ref)
+                if (!bytes) throw new Error(`TaskPayloadNotFound: ${ref}`)
+                result.push(bytes)
+            }
+        }
+        return result
     }
 }
 

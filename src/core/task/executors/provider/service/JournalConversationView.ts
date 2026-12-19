@@ -57,14 +57,23 @@ export class JournalConversationView implements ConversationHistoryReader {
             const projection = await this.journal.project(through)
             const visible = projection.visibleMessages.filter(hasPayload)
             const entries: ConversationViewEntry[] = []
-            // Sequential on purpose: a first render of a long history may read many
-            // attachments, and the order they are read in must not depend on timing.
-            // Yield periodically so a long first render cannot monopolise the
-            // extension host: the order stays sequential, only the event loop gets
-            // a chance to run the RPCs and file callbacks queued behind it.
-            for (const [index, entry] of visible.entries()) {
-                entries.push({ entry, ...(await this.render(entry.payloadRef)) })
-                if (index > 0 && index % 200 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+            // Fetch only cold immutable references. Keep attachment expansion and replay in journal order.
+            let yieldedAt = performance.now()
+            for (let start = 0; start < visible.length; start += 64) {
+                const batch = visible.slice(start, start + 64)
+                const missing = new Set(batch.map((entry) => entry.payloadRef).filter((ref) => !this.rendered.has(ref)))
+                const bytes = missing.size > 1 ? await this.materializer.prefetch?.([...missing]) : undefined
+                let size = 0
+                for (const entry of batch) {
+                    const value = bytes?.get(entry.payloadRef)
+                    size += value?.byteLength ?? 0
+                    entries.push({ entry, ...(await this.render(entry.payloadRef, value)) })
+                    if (size >= 262144 || performance.now() - yieldedAt >= 4 || entries.length % 192 === 0) {
+                        await new Promise<void>((resolve) => setImmediate(resolve))
+                        yieldedAt = performance.now()
+                        size = 0
+                    }
+                }
             }
             const superseded = new Set(entries.flatMap((item) => [...(item.supersededPayloadRefs ?? [])]))
             const canonical = entries.filter((item) => !superseded.has(item.entry.payloadRef))
@@ -161,10 +170,10 @@ export class JournalConversationView implements ConversationHistoryReader {
         return pending
     }
 
-    private render(payloadRef: string): Promise<MaterializedPayload> {
+    private render(payloadRef: string, bytes?: Uint8Array): Promise<MaterializedPayload> {
         const cached = this.rendered.get(payloadRef)
         if (cached) return cached
-        const pending = this.materializer.materializeEntry(payloadRef)
+        const pending = this.materializer.materializeEntry(payloadRef, bytes)
         this.rendered.set(payloadRef, pending)
         // A failed render is not remembered, so a transient read error does not stick.
         pending.catch(() => {

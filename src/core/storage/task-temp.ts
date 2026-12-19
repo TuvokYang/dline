@@ -209,13 +209,13 @@ export function isTaskTempPath(taskId: string, absolutePath: string): boolean {
  * Age alone never deletes a log, because an old chat row keeps a clickable path
  * to it. Only exceeding the budget does, and then the oldest logs go first.
  *
- * Runs while the task holds its lock and before this session writes new logs, so
- * an actively written file is never the prune target. Cleanup is best effort: a
+ * A live opening supplies its lease and start time to exclude new logs. Cleanup is best effort: a
  * file another process still owns is skipped rather than failing the caller.
  */
 export async function pruneTaskCommandLogs(
     taskId: string,
     policy: TaskCommandLogRetentionPolicy = DEFAULT_COMMAND_LOG_RETENTION,
+    lease?: { readonly before: number; readonly signal: AbortSignal },
 ): Promise<TaskTempPruneResult> {
     const directory = getTaskTempSectionDirectory(taskId, TaskTempSection.CommandLogs)
     const files = await readDirectoryEntries(directory)
@@ -223,7 +223,7 @@ export async function pruneTaskCommandLogs(
         return { deletedCount: 0, freedBytes: 0 }
     }
 
-    const fileInfos = await readFileInfos(directory, files)
+    const fileInfos = await readFileInfos(directory, files, lease?.signal)
     let totalSize = fileInfos.reduce((sum, file) => sum + file.size, 0)
     if (totalSize <= policy.maxTotalBytes) {
         return { deletedCount: 0, freedBytes: 0 }
@@ -233,7 +233,8 @@ export async function pruneTaskCommandLogs(
     let freedBytes = 0
     const oldestFirst = [...fileInfos].sort((left, right) => left.mtime - right.mtime)
     for (const fileInfo of oldestFirst) {
-        if (totalSize <= policy.maxTotalBytes) break
+        if (totalSize <= policy.maxTotalBytes || lease?.signal.aborted) break
+        if (lease && fileInfo.mtime >= lease.before) break
         if (await tryDelete(fileInfo.path)) {
             totalSize -= fileInfo.size
             deletedCount++
@@ -255,9 +256,10 @@ async function readDirectoryEntries(directory: string): Promise<string[]> {
     }
 }
 
-async function readFileInfos(directory: string, files: readonly string[]): Promise<TempFileInfo[]> {
+async function readFileInfos(directory: string, files: readonly string[], signal?: AbortSignal): Promise<TempFileInfo[]> {
     const fileInfos: TempFileInfo[] = []
     for (const file of files) {
+        if (signal?.aborted) break
         const filePath = path.join(directory, file)
         try {
             const stats = await fsPromises.stat(filePath)

@@ -126,4 +126,6 @@ export interface TaskPayloadStore {
     /** Stores `payload` and returns its reference; storing equal bytes again returns the same reference. */
     put(payload: Uint8Array): Promise<string>
     read(payloadRef: string): Promise<Uint8Array>
+    /** Read immutable payloads in input order, preserving duplicates and missing-reference failures. */
+    readMany?(refs: readonly string[]): Promise<Uint8Array[]>
 }

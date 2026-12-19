@@ -1,11 +1,13 @@
 import {
     type ContextWindowCandidateEstimator,
+    DEFAULT_TOKEN_PER_BYTE,
+    estimateContextValueBreakdown,
     estimateContextWindowCandidate,
+    estimateContextWindowCandidateBreakdown,
 } from "@core/context/context-management/context-window-projection"
 import type { SystemPromptComposition } from "@core/prompts/generators/system-prompt-composition"
 import { apportionTokens, type DurableContextComposition } from "@shared/context-window-indicator"
 import type { ClineStorageMessage } from "@shared/messages/content"
-import cloneDeep from "clone-deep"
 import type { CompactionProviderInput } from "./compaction/CompactionProviderInput"
 import { isMcpNativeTool } from "./tools/NativeToolAdmission"
 
@@ -41,6 +43,7 @@ export interface EstimateDurableCompositionInput extends ContextWindowCandidateE
 }
 
 export interface EstimateContextWindowIndicatorSegmentsInput extends ContextWindowCandidateEstimator {
+    measured?: { totalTokens: number; textBytes: number; imageTokens: number }
     providerInput: CompactionProviderInput
     /** Number of leading messages already represented by the durable segment. */
     durableMessageCount: number
@@ -57,24 +60,31 @@ export function estimateContextWindowIndicatorSegments(
     input: EstimateContextWindowIndicatorSegmentsInput,
 ): ContextWindowIndicatorSegments {
     const estimator = { providerId: input.providerId, modelId: input.modelId, tokenPerByte: input.tokenPerByte }
-    const totalTokens = estimateContextWindowCandidate(input.providerInput, estimator)
-    const messagesWithoutEnvironment = stripLatestEnvironmentDetails(input.providerInput.messages)
-    const withoutEnvironmentTokens = Math.min(
-        totalTokens,
-        estimateContextWindowCandidate({ ...input.providerInput, messages: messagesWithoutEnvironment }, estimator),
-    )
-    const environmentTokens = Math.max(0, totalTokens - withoutEnvironmentTokens)
-    const durableMessageCount = Math.max(0, Math.min(messagesWithoutEnvironment.length, Math.floor(input.durableMessageCount)))
-    const durableMessages = messagesWithoutEnvironment.slice(0, durableMessageCount)
-    let durableContextTokens = Math.min(
-        withoutEnvironmentTokens,
-        estimateContextWindowCandidate({ ...input.providerInput, messages: durableMessages }, estimator),
+    const measured = input.measured ?? estimateContextWindowCandidateBreakdown(input.providerInput, estimator)
+    const { messages } = input.providerInput
+    const { totalTokens, textBytes, imageTokens } = measured
+    const ratio =
+        input.tokenPerByte && Number.isFinite(input.tokenPerByte) && input.tokenPerByte > 0
+            ? input.tokenPerByte
+            : DEFAULT_TOKEN_PER_BYTE
+    const tokens = (bytes: number, media: number) => Math.max(1, Math.ceil(bytes * ratio) + media)
+    const environment = latestEnvironment(messages)
+    const withoutEnvironmentTokens = tokens(textBytes - environment.bytes, imageTokens)
+    const environmentTokens = totalTokens - withoutEnvironmentTokens
+    const durableMessageCount = Math.max(0, Math.min(messages.length, Math.floor(input.durableMessageCount)))
+    const tail = estimateContextValueBreakdown(messages.slice(durableMessageCount), estimator)
+    // Keep the array brackets. A nonempty prefix loses one more comma when the tail is removed.
+    const separator = durableMessageCount > 0 && durableMessageCount < messages.length ? 1 : 0
+    const retainedEnvironment = environment.index < durableMessageCount ? environment.bytes : 0
+    let durableContextTokens = tokens(
+        textBytes - (tail.textBytes - 2) - separator - retainedEnvironment,
+        imageTokens - tail.imageTokens,
     )
     let pendingSendTokens = Math.max(0, withoutEnvironmentTokens - durableContextTokens)
 
     // Rounding can collapse a very small pending message into the fixed request envelope.
     // Keep the pending phase observable by reclassifying one token without changing the frozen total.
-    if (pendingSendTokens === 0 && durableMessageCount < messagesWithoutEnvironment.length && durableContextTokens > 0) {
+    if (pendingSendTokens === 0 && durableMessageCount < messages.length && durableContextTokens > 0) {
         durableContextTokens--
         pendingSendTokens = 1
     }
@@ -176,19 +186,17 @@ export function projectAuthoritativeContextWindowIndicatorSegments(
     }
 }
 
-function stripLatestEnvironmentDetails(messages: readonly ClineStorageMessage[]): ClineStorageMessage[] {
-    const projected: ClineStorageMessage[] = cloneDeep(Array.from(messages))
-    for (let messageIndex = projected.length - 1; messageIndex >= 0; messageIndex--) {
-        const message = projected[messageIndex]
-        if (!message || !Array.isArray(message.content)) continue
-        for (let blockIndex = message.content.length - 1; blockIndex >= 0; blockIndex--) {
-            const block = message.content[blockIndex]
+function latestEnvironment(messages: readonly ClineStorageMessage[]) {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const content = messages[index].content
+        if (!Array.isArray(content)) continue
+        for (let blockIndex = content.length - 1; blockIndex >= 0; blockIndex--) {
+            const block = content[blockIndex]
             if (block?.type !== "text" || !ENVIRONMENT_DETAILS_PATTERN.test(block.text.trim())) continue
-            message.content.splice(blockIndex, 1)
-            return projected
+            return { index, bytes: Buffer.byteLength(JSON.stringify(block)) + (content.length > 1 ? 1 : 0) }
         }
     }
-    return projected
+    return { index: -1, bytes: 0 }
 }
 
 function normalizeTokens(value: number): number {

@@ -193,6 +193,15 @@ export class TaskActivityStore {
         return interruptedActivityIds
     }
 
+    /** Includes prior recovery commits whose command row may not have been patched before promotion. */
+    interruptedIds(): ReadonlySet<string> {
+        const result = new Set<string>()
+        for (const activity of this.activities.values()) {
+            if (activity.status === "interrupted") result.add(activity.activityId)
+        }
+        return result
+    }
+
     /** Finalize persisted in-flight work after the caller has acquired the task lock. */
     async recoverInterruptedActivities(): Promise<string[]> {
         await this.hydrate()

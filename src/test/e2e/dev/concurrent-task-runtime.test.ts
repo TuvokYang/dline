@@ -2,16 +2,15 @@ import { writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { createPanel, timings } from "@e2e/utils/latency"
 import { readExtensionHostRuntimeHealth } from "@e2e/utils/task-history-control-client"
-import { expect, type Frame, type Locator, type Page } from "@playwright/test"
+import { expect, type Frame, type Locator } from "@playwright/test"
 import type { RuntimeHealthSample } from "@/test/e2e-control/task-history-control"
 
 const TASK_COUNT = 4
 const ROUNDS = 24
 const START_GATE = "concurrent-runtime-start"
 const TARGET = "openai-compatible-chat"
-const TIMING_PATTERN =
-    /\[Task (\d+)\] API timing: request=(\d+), localPrepareMs=(\d+), upstreamTtfbMs=(\d+), streamMs=(\d+), totalMs=(\d+), activeTasks=(\d+)/g
 
 interface Surface {
     frame: Frame
@@ -30,50 +29,6 @@ function taskEnvelope(marker: string): string {
 function percentile(values: number[], ratio: number): number {
     const sorted = [...values].sort((left, right) => left - right)
     return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * ratio))] ?? 0
-}
-
-function timings(output: string) {
-    return Array.from(output.matchAll(TIMING_PATTERN), (match) => ({
-        taskId: match[1],
-        request: Number(match[2]),
-        localPrepareMs: Number(match[3]),
-        streamMs: Number(match[5]),
-        totalMs: Number(match[6]),
-        activeTasks: Number(match[7]),
-    }))
-}
-
-async function createPanel(page: Page, marker: string): Promise<Surface> {
-    const existing = new Set(page.frames())
-    await page.getByRole("button", { name: "New Task", exact: true }).click()
-    let frame: Frame | undefined
-    await expect
-        .poll(
-            async () => {
-                for (const candidate of page.frames()) {
-                    if (existing.has(candidate) || candidate.isDetached() || !candidate.url().startsWith("vscode-webview://"))
-                        continue
-                    if (await candidate.locator("#root").count()) {
-                        frame = candidate
-                        return true
-                    }
-                }
-                return false
-            },
-            { timeout: 30_000 },
-        )
-        .toBe(true)
-    if (!frame) throw new Error("The concurrent Task panel was not created")
-    await E2ETestHelper.dismissWhatsNewModal(frame)
-    const groups = page.locator(".editor-group-container")
-    const groupIndex = await groups.evaluateAll((elements) =>
-        elements.findIndex((element) => element.classList.contains("active")),
-    )
-    if (groupIndex < 0) throw new Error("The active editor group was not found")
-    const tabs = groups.nth(groupIndex).locator(".tabs-container > .tab")
-    const tabIndex = await tabs.evaluateAll((elements) => elements.findIndex((element) => element.classList.contains("active")))
-    if (tabIndex < 0) throw new Error("The active Task tab was not found")
-    return { frame, marker, tab: tabs.nth(tabIndex) }
 }
 
 async function selectProfile(frame: Frame): Promise<void> {
@@ -168,8 +123,9 @@ e2e(
                 const surface = index === 0 ? surfaces[0] : await createPanel(page, marker)
                 if (index > 0) surfaces.push(surface)
                 await selectProfile(surface.frame)
-                await surface.frame.getByTestId("chat-input").fill(taskInput(surface.marker))
-                await surface.frame.getByTestId("send-button").click()
+                const input = surface.frame.getByTestId("chat-input")
+                await input.fill(taskInput(surface.marker))
+                await input.press("Enter")
                 await expect
                     .poll(() => server.getMockConsumptions(TARGET).filter((entry) => entry.toolCallId?.endsWith("_0")).length, {
                         timeout: 30_000,

@@ -32,7 +32,7 @@ import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
 import { fileExistsAtPath } from "@/utils/fs"
 import { AgentConfigLoader } from "../task/tools/subagent/AgentConfigLoader"
-import { readTaskSettingsFromStorage, writeTaskSettingsToStorage } from "./disk"
+import { readTaskSettingsFromStorage } from "./disk"
 import { STATE_MANAGER_NOT_INITIALIZED } from "./error-messages"
 import { cleanupLegacyGlobalState } from "./globalstatecleanup"
 import {
@@ -62,6 +62,7 @@ import {
     type SettingsCommit,
     type SettingsSnapshot,
 } from "./settings/settings-types"
+import { TaskSettingsWriter } from "./settings/TaskSettingsWriter"
 import { openTaskHistory, TaskHistory } from "./TaskHistory"
 import { importLegacyTaskHistory } from "./task-history-import"
 import { readGlobalStateFromStorage, readSecretsFromStorage, readWorkspaceStateFromStorage } from "./utils/state-helpers"
@@ -155,7 +156,7 @@ export class StateManager {
     private pendingGlobalState = new Set<GlobalStateAndSettingsKey>()
     /** Pending settings keys to persist to settings.json */
     private pendingSettings = new Set<SettingsKey>()
-    private pendingTaskState = new Map<string, Set<SettingsKey>>()
+    private readonly taskWrites = new TaskSettingsWriter(this.taskStateCache)
     private pendingSecrets = new Set<SecretKey>()
     private pendingWorkspaceState = new Set<LocalStateKey>()
     private persistenceTimeout: NodeJS.Timeout | null = null
@@ -692,10 +693,7 @@ export class StateManager {
      */
     markTaskSettingDirty(taskId: string, key: SettingsKey): void {
         this.ensureMutationAllowed()
-        if (!this.pendingTaskState.has(taskId)) {
-            this.pendingTaskState.set(taskId, new Set())
-        }
-        this.pendingTaskState.get(taskId)?.add(key)
+        this.taskWrites.mark(taskId, [key])
         this.scheduleDebouncedPersistence()
     }
 
@@ -726,11 +724,7 @@ export class StateManager {
         const cache = this.getOrCreateTaskCache(taskId)
         cache[key] = value
 
-        // Add to pending persistence set and schedule debounced write
-        if (!this.pendingTaskState.has(taskId)) {
-            this.pendingTaskState.set(taskId, new Set())
-        }
-        this.pendingTaskState.get(taskId)?.add(key)
+        this.taskWrites.mark(taskId, [key])
         this.scheduleDebouncedPersistence()
     }
 
@@ -745,11 +739,7 @@ export class StateManager {
 
         const cache = this.getOrCreateTaskCache(taskId)
         delete cache[key]
-
-        if (!this.pendingTaskState.has(taskId)) {
-            this.pendingTaskState.set(taskId, new Set())
-        }
-        this.pendingTaskState.get(taskId)?.add(key)
+        this.taskWrites.mark(taskId, [key])
         this.scheduleDebouncedPersistence()
     }
 
@@ -766,13 +756,7 @@ export class StateManager {
         const cache = this.getOrCreateTaskCache(taskId)
         Object.assign(cache, updates)
 
-        // Then track the keys for persistence
-        if (!this.pendingTaskState.has(taskId)) {
-            this.pendingTaskState.set(taskId, new Set())
-        }
-        Object.keys(updates).forEach((key) => {
-            this.pendingTaskState.get(taskId)?.add(key as SettingsKey)
-        })
+        this.taskWrites.mark(taskId, Object.keys(updates) as SettingsKey[])
 
         // Schedule debounced persistence
         this.scheduleDebouncedPersistence()
@@ -819,41 +803,22 @@ export class StateManager {
      */
     private scheduleRemovedTaskSettingsCleanup(taskId: string, keys: readonly string[]): void {
         if (this.shuttingDown) return
-        let pending = this.pendingTaskState.get(taskId)
-        if (!pending) {
-            pending = new Set()
-            this.pendingTaskState.set(taskId, pending)
-        }
-        for (const key of keys) pending.add(key as SettingsKey)
+        this.taskWrites.mark(taskId, keys as readonly SettingsKey[])
         this.scheduleDebouncedPersistence()
     }
 
-    /**
-     * Clear task settings cache - ensures pending changes are persisted first
-     */
-    async clearTaskSettings(taskId?: string): Promise<void> {
-        // If there are pending task settings, persist them first
-        if (this.pendingTaskState.size > 0) {
-            try {
-                // Persist pending task state immediately
-                await this.persistTaskStateBatch(this.pendingTaskState)
-                // Clear pending set after successful persistence
-                this.pendingTaskState.clear()
-            } catch (error) {
-                Logger.error("[StateManager] Failed to persist task settings before clearing:", error)
-            }
-        }
+    /** Await the same writer as a full flush, without waiting on unrelated documents. */
+    flushTaskSettings(taskId: string): Promise<void> {
+        return this.taskWrites.flush(taskId)
+    }
 
-        // Clear the explicitly requested task. Legacy callers without an ID still
-        // target activeTaskId, but multi-controller callers must not depend on it.
-        const targetTaskId = taskId ?? this.activeTaskId
-        if (targetTaskId) {
-            this.taskStateCache.delete(targetTaskId)
-            if (this.activeTaskId === targetTaskId) {
-                this.activeTaskId = undefined
-            }
-        }
-        this.pendingTaskState.clear()
+    /** Leave both the cache and dirty keys available for teardown recovery on failure. */
+    async clearTaskSettings(taskId?: string): Promise<void> {
+        const target = taskId ?? this.activeTaskId
+        if (!target) return
+        while (this.taskWrites.has(target)) await this.flushTaskSettings(target)
+        this.taskStateCache.delete(target)
+        if (this.activeTaskId === target) this.activeTaskId = undefined
     }
 
     /**
@@ -1464,7 +1429,7 @@ export class StateManager {
         this.pendingSettings.clear()
         this.pendingSecrets.clear()
         this.pendingWorkspaceState.clear()
-        this.pendingTaskState.clear()
+        await this.taskWrites.dispose()
 
         this.settingsRepositoryUnsubscribe?.()
         this.settingsRepositoryUnsubscribe = undefined
@@ -1499,7 +1464,7 @@ export class StateManager {
             this.pendingSettings.size > 0 ||
             this.pendingSecrets.size > 0 ||
             this.pendingWorkspaceState.size > 0 ||
-            this.pendingTaskState.size > 0
+            this.taskWrites.size > 0
         )
     }
 
@@ -1511,15 +1476,7 @@ export class StateManager {
 
     private persistPendingState(flushCosts?: FlushStoreCosts): Promise<void> {
         const operation = this.persistenceQueue.then(async () => {
-            if (
-                this.pendingGlobalState.size === 0 &&
-                this.pendingSettings.size === 0 &&
-                this.pendingSecrets.size === 0 &&
-                this.pendingWorkspaceState.size === 0 &&
-                this.pendingTaskState.size === 0
-            ) {
-                return
-            }
+            if (!this.hasPendingState()) return
 
             // Swap the dirty collections before writing. Mutations created while this
             // batch is in flight land in fresh collections and cannot be cleared by it.
@@ -1527,12 +1484,10 @@ export class StateManager {
             const pendingSettings = this.pendingSettings
             const pendingSecrets = this.pendingSecrets
             const pendingWorkspaceState = this.pendingWorkspaceState
-            const pendingTaskState = this.pendingTaskState
             this.pendingGlobalState = new Set()
             this.pendingSettings = new Set()
             this.pendingSecrets = new Set()
             this.pendingWorkspaceState = new Set()
-            this.pendingTaskState = new Map()
 
             const batch = ++this.persistenceBatchSequence
             try {
@@ -1541,7 +1496,7 @@ export class StateManager {
                     this.timeStoreWrite(batch, "settings", this.persistSettingsBatch(pendingSettings), flushCosts),
                     this.timeStoreWrite(batch, "secrets", this.persistSecretsBatch(pendingSecrets), flushCosts),
                     this.timeStoreWrite(batch, "workspace", this.persistWorkspaceStateBatch(pendingWorkspaceState), flushCosts),
-                    this.timeStoreWrite(batch, "task", this.persistTaskStateBatch(pendingTaskState), flushCosts),
+                    this.timeStoreWrite(batch, "task", this.taskWrites.flushAll(), flushCosts),
                 ])
             } catch (error) {
                 // A partially successful batch is safe to retry because each store writes
@@ -1550,14 +1505,6 @@ export class StateManager {
                 for (const key of pendingSettings) this.pendingSettings.add(key)
                 for (const key of pendingSecrets) this.pendingSecrets.add(key)
                 for (const key of pendingWorkspaceState) this.pendingWorkspaceState.add(key)
-                for (const [taskId, keys] of pendingTaskState) {
-                    let currentKeys = this.pendingTaskState.get(taskId)
-                    if (!currentKeys) {
-                        currentKeys = new Set()
-                        this.pendingTaskState.set(taskId, currentKeys)
-                    }
-                    for (const key of keys) currentKeys.add(key)
-                }
                 throw error
             }
         })
@@ -1579,7 +1526,7 @@ export class StateManager {
             settings: this.pendingSettings.size,
             secrets: this.pendingSecrets.size,
             workspace: this.pendingWorkspaceState.size,
-            tasks: this.pendingTaskState.size,
+            tasks: this.taskWrites.size,
         }
         // Cancel any pending timeout
         if (this.persistenceTimeout) {
@@ -1721,29 +1668,6 @@ export class StateManager {
         if (Object.keys(regularEntries).length > 0) {
             await this.storage.globalStateBackingStore.setBatchAsync(regularEntries)
         }
-    }
-
-    /**
-     * Private method to batch persist task state keys with a single write operation
-     */
-    private async persistTaskStateBatch(pendingTaskStates: Map<string, Set<SettingsKey>>): Promise<void> {
-        if (pendingTaskStates.size === 0) {
-            return
-        }
-        // Persist each task's settings independently
-        await Promise.all(
-            Array.from(pendingTaskStates.entries()).map(([taskId, keys]) => {
-                if (keys.size === 0) {
-                    return Promise.resolve()
-                }
-                const taskCache = this.taskStateCache.get(taskId)
-                const settingsToWrite: Record<string, any> = {}
-                for (const key of keys) {
-                    settingsToWrite[key] = taskCache?.[key]
-                }
-                return writeTaskSettingsToStorage(taskId, settingsToWrite)
-            }),
-        )
     }
 
     /**

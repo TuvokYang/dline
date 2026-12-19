@@ -75,7 +75,7 @@ export function RunTiming({ kind, startedAt, finishedAt, timeoutSeconds, active 
                             : t(`chatRows.activity.${kind}TimeoutAria`, { timeout: limit })
                     }
                     testId={`${kind}-runtime-timeout`}>
-                    <AlarmClockIcon aria-hidden="true" className="size-[1em] shrink-0" />
+                    <AlarmClockIcon aria-hidden="true" className="size-[1em] shrink-0" style={{ fontSize: "inherit" }} />
                     <span className="leading-none">{limit}</span>
                 </TimeValue>
             )}

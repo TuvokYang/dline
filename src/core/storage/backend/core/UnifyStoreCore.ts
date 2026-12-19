@@ -23,6 +23,7 @@ export interface UnifyStoreCollectionDriverTransaction<TEntity extends object> e
 }
 
 export interface UnifyStoreDriver<TEntity extends object> {
+    records?(query: NormalizedUnifyStoreQuery<TEntity>): Promise<TEntity[]>
     query(query: NormalizedUnifyStoreQuery<TEntity>): Promise<UnifyStoreResult<TEntity>>
     insert(records: readonly TEntity[]): Promise<void>
     upsert(records: readonly TEntity[]): Promise<void>
@@ -44,6 +45,13 @@ export class UnifyStoreCore<TEntity extends object> implements UnifyStore<TEntit
         private readonly schema: EntitySchema<TEntity>,
         private readonly driver: UnifyStoreDriver<TEntity>,
     ) {}
+
+    records(query?: UnifyStoreQuery<TEntity>): Promise<TEntity[]> {
+        const normalized = normalizeUnifyStoreQuery(this.schema, query)
+        return this.enqueue(async () =>
+            this.driver.records ? this.driver.records(normalized) : (await this.driver.query(normalized)).records,
+        )
+    }
 
     query(query?: UnifyStoreQuery<TEntity>): Promise<UnifyStoreResult<TEntity>> {
         const normalized = normalizeUnifyStoreQuery(this.schema, query)

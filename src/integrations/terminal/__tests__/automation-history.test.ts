@@ -18,12 +18,23 @@ vi.mock("child_process", async (original) => ({ ...(await original<typeof import
 const capture = vi.hoisted(() => vi.fn(async () => ""))
 vi.mock("@/hosts/vscode/terminal/get-latest-output", () => ({ getLatestTerminalOutput: capture }))
 const createTerminal = vi.hoisted(() => vi.fn<(options: TerminalOptions) => unknown>())
+const tabs = vi.hoisted(() => [] as { name: string }[])
+const workbenchCommand = vi.hoisted(() => vi.fn())
 vi.mock("vscode", async () => {
     const api = await import("@/test/vscode-mock")
     return {
         ...api,
         env: { ...api.env, shell: "/bin/pwsh" },
-        window: { ...api.window, createTerminal, onDidCloseTerminal: () => ({ dispose() {} }) },
+        commands: { ...api.commands, executeCommand: workbenchCommand },
+        window: {
+            ...api.window,
+            createTerminal,
+            terminals: tabs,
+            get activeTerminal() {
+                return tabs[0]
+            },
+            onDidCloseTerminal: () => ({ dispose() {} }),
+        },
     }
 })
 
@@ -34,6 +45,8 @@ const pools: VscodeTerminalPool[] = []
 afterEach(() => {
     for (const pool of pools.splice(0)) pool.dispose()
     createTerminal.mockReset()
+    tabs.length = 0
+    workbenchCommand.mockClear()
     capture.mockReset()
     spawn.mockReset()
     vi.unstubAllEnvs()
@@ -50,8 +63,12 @@ function host() {
             },
         }
     })
-    const terminal = { processId: Promise.resolve(1), shellIntegration: { executeCommand }, dispose() {} }
-    createTerminal.mockReturnValue(terminal)
+    const terminal = { name: "", processId: Promise.resolve(1), shellIntegration: { executeCommand }, dispose() {} }
+    createTerminal.mockImplementation(({ name }) => {
+        const tab = { ...terminal, name: name ?? "" }
+        tabs.push(tab)
+        return tab
+    })
     const pool = new VscodeTerminalPool(new DefaultVscodeTerminalPoolRuntime(), { targetStandby: 1, maxGlobalTerminals: 1 })
     pools.push(pool)
     const manager = new VscodeTerminalManager(pool)
@@ -66,7 +83,7 @@ function host() {
         })
         return createTerminal.mock.calls[0][0]
     }
-    return { manager, warm, submissions, executeCommand, terminal }
+    return { manager, pool, warm, submissions, executeCommand, terminal }
 }
 
 describe("VS Code command recovery without shell integration", () => {
@@ -393,6 +410,44 @@ ${setup}
         await command
         expect(command.getCompletionDetails?.().exitCode).toBe(exitCode)
         expect(lines.filter(Boolean)).toEqual(output)
+    })
+
+    it("isolates task shells, command lists and output even with identical launch settings", async () => {
+        const { manager, pool } = host()
+        const other = new VscodeTerminalManager(pool)
+        const launch = { workspaceRoot: cwd, profileId: "default", environmentFingerprint: "fixture" }
+        const first = await manager.getOrCreateTerminal(cwd, launch, request)
+        await manager.runCommand(first, "work", { completionMarkerToken: "fixture" })
+        expect(manager.getTerminals(false)).toEqual([{ id: first.id, lastCommand: "work" }])
+        const second = await other.getOrCreateTerminal(cwd, launch, { ...request, taskId: "other" })
+        expect(second.id).not.toBe(first.id)
+        expect(second.terminal).not.toBe(first.terminal)
+        expect(first.terminal.name).toBe("Dline history")
+        expect(second.terminal.name).toBe("Dline other")
+        expect(other.getUnretrievedOutput(first.id)).toBe("")
+        expect(workbenchCommand).not.toHaveBeenCalled()
+        expect(manager.getTerminals(true)).toEqual([])
+        await other.runCommand(second, "work", { completionMarkerToken: "fixture" })
+        expect(manager.getTerminals(false)).toEqual([])
+        expect(other.getTerminals(false)).toEqual([{ id: second.id, lastCommand: "work" }])
+        expect(manager.getUnretrievedOutput(second.id)).toBe("")
+    })
+
+    it("replaces only the idle automation shell when a user terminal is active", async () => {
+        const { manager, pool } = host()
+        const launch = { workspaceRoot: cwd, profileId: "default", environmentFingerprint: "fixture" }
+        const first = await manager.getOrCreateTerminal(cwd, launch, request)
+        expect(createTerminal.mock.calls[0][0].name).toBe("Dline history")
+        await manager.runCommand(first, "work", { completionMarkerToken: "fixture" })
+        const user = { name: "user shell" }
+        tabs.unshift(user)
+        const other = new VscodeTerminalManager(pool)
+        const next = await other.getOrCreateTerminal(cwd, launch, { ...request, taskId: "next" })
+        expect(next.id).not.toBe(first.id)
+        expect(next.terminal.name).toBe("Dline next")
+        expect(user.name).toBe("user shell")
+        expect(workbenchCommand).not.toHaveBeenCalled()
+        await other.releaseUnused(next)
     })
 
     it("does not repeat preparation on a leased or reused shell", async () => {

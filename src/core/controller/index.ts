@@ -1063,7 +1063,7 @@ export class Controller {
 
     private configureTerminal(snapshot: GlobalConfigurationSnapshot): void {
         if (!this.task) return
-        const result = this.task.owners.commands.configure(snapshot.terminal)
+        const result = this.task.owners.commands.configure(snapshot.terminal, snapshot.executionMode)
         if (result.closedCount > 0) {
             HostProvider.window.showMessage({
                 type: ShowMessageType.INFORMATION,
@@ -1839,7 +1839,7 @@ export class Controller {
             )
             if (resolution.usedFallback || !resolution.resolvedProfileId || !resolution.resolvedProfile) return false
             settings.adoptResolvedProfileIdentity(mode, resolution.resolvedProfileId, resolution.resolvedProfile)
-            await this.stateManager.flushPendingState()
+            await this.stateManager.flushTaskSettings(taskId)
             return true
         } catch (error) {
             Logger.warn(`[History] Failed to bind ${taskId} to its resolved Profile:`, error)
@@ -2372,12 +2372,11 @@ export class Controller {
                         await session.owners.api.rebuild({ abortPrevious: true })
                         rebuilt = true
                         const flushStart = performance.now()
-                        // The switch is committed only once the binding is on disk, as dev
-                        // did: History Resume and other windows read the task settings file.
-                        await this.stateManager.flushPendingState()
+                        // History Resume and other windows must see this Task's durable binding.
+                        await this.stateManager.flushTaskSettings(session.taskId)
                         if (process.env.E2E_TEST === "true" && process.env.DLINE_E2E_SEARCH_TIMING === "true") {
                             Logger.debug(
-                                `[SwitchPerf] end=${Date.now()} rebuild=${flushStart - rebuildStart} flush=${performance.now() - flushStart}`,
+                                `[SwitchPerf] end=${process.hrtime.bigint() / 1_000_000n} rebuild=${flushStart - rebuildStart} flush=${performance.now() - flushStart}`,
                             )
                         }
                     } catch (error) {
@@ -2726,7 +2725,7 @@ export class Controller {
         for (const mode of modes) bindings[mode] = binding
         const previous = taskSettings.setProfileIdentityBindings(bindings, { clearRuntimeOverrides: true })
         try {
-            await this.stateManager.flushPendingState()
+            await this.stateManager.flushTaskSettings(display.taskId)
         } catch (error) {
             taskSettings.restoreProfileState(previous)
             return { status: "rejected", error: error instanceof Error ? error.message : String(error) }

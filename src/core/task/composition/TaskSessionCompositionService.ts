@@ -170,6 +170,7 @@ export interface TaskSessionMessageHost {
     readonly uiMessage: UIMessage
     readonly apiConversation: ApiConversation
     readonly taskIsFavorited?: boolean
+    readonly previousSize?: number
     readonly legacyConversationHistoryDeletedRange?: readonly [number, number]
     readonly updateTaskHistory: (historyItem: HistoryItem) => Promise<HistoryItem[]>
     readonly publishTaskHistoryClose?: () => void
@@ -291,6 +292,7 @@ export class TaskSessionCompositionService {
             taskId: options.taskId,
             ulid: taskIncarnationId,
             taskIsFavorited: options.messages.taskIsFavorited,
+            previousSize: options.messages.previousSize,
             updateTaskHistory: options.messages.updateTaskHistory,
             publishTaskHistoryClose: options.messages.publishTaskHistoryClose,
             metadata: toolState,
@@ -298,6 +300,7 @@ export class TaskSessionCompositionService {
             apiConversation: options.messages.apiConversation,
             conversation: conversationView,
         })
+        resources.add({ release: async () => messages.stopHistory() })
         const activityPersistence = new TaskActivityPersistence(options.taskId)
         resources.add({ release: () => activityPersistence.close() })
         const activities = new TaskActivityStore(options.taskId, activityPersistence)
@@ -834,6 +837,9 @@ export class TaskSessionCompositionService {
             : undefined
         const providerRequests = new TaskProviderRequestFactory({
             taskId: options.taskId,
+            taskIncarnationId,
+            generation: () => readState().generation,
+            recheck: (frame, messages) => contextWindowGuard.recheck(frame, messages),
             directory: commandDirectory,
             stateManager: options.stateManager,
             settings,
@@ -1339,8 +1345,8 @@ export class TaskSessionCompositionService {
  */
 async function settleOrphanedActivities(activities: TaskActivityStore, messages: CommandRowSurface): Promise<void> {
     try {
-        const interrupted = new Set(await activities.recoverInterruptedActivities())
-        await settleInterruptedCommandRows(messages, interrupted)
+        await activities.recoverInterruptedActivities()
+        await settleInterruptedCommandRows(messages, activities.interruptedIds())
     } catch (error) {
         Logger.warn(
             `[TaskSessionComposition] ${activities.taskId}: could not settle orphaned activities: ${error instanceof Error ? error.message : String(error)}`,

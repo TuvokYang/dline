@@ -13,6 +13,7 @@ export async function setTerminalExecutionMode(controller: Controller, request: 
 
     // Update the global state
     controller.stateManager.setGlobalState("vscodeTerminalExecutionMode", newMode)
+    await controller.configureGlobalComponents()
 
     // Post updated state to webview
     await controller.postStateToWebview()

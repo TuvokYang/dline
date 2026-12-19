@@ -56,6 +56,7 @@ export class HostProvider {
     createCommentReviewController: CommentReviewControllerCreator
     createTerminalManager: TerminalManagerCreator
     windowsProcessTreeProvider: WindowsProcessTreeProvider | undefined
+    backgroundShellPool?: import("@integrations/terminal/standalone/BackgroundShellPool").BackgroundShellPool
     /**
      * The editor's recursive watch of its open folders. Absent on hosts without
      * one; workspace watches then fall back to watching each path directly.

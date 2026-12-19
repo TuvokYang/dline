@@ -14,6 +14,7 @@ import { isDeterministicToolPairingError } from "@core/context/context-managemen
 import { checkContextWindowExceededError } from "@core/context/context-management/context-error-handling"
 import type { ClineAssistantContent, ClineAssistantToolUseBlock, ClineStorageMessage } from "@shared/messages/content"
 import { splitResumedHostedResults } from "@shared/messages/hosted-tool-deferral"
+import { withProviderHandoff } from "@shared/provider-attempt-observer"
 import { Logger } from "@shared/services/Logger"
 import { isTurnEndingToolName, orderTurnEndingContentBlocks } from "../../../assistant-message-order"
 import { isRetryableProviderError } from "../../../auto-retry"
@@ -346,6 +347,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                     streamCompletedAtMs = performance.now()
                     break
                 } catch (error) {
+                    turn.discardPreparation()
                     if (input.signal.aborted) throw error
                     // A provider can refuse a request for length after its first chunk too.
                     const overflow =
@@ -685,30 +687,46 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             const request = turn.request
             let iterator: AsyncIterator<ApiStreamChunk> | undefined
             let failure: unknown
+            const attempt = turn.beginAttempt()
+            let handedOff = false
+            const notify = () => {
+                if (handedOff || !request.onTransport || signal.aborted || attempt.signal.aborted) return
+                handedOff = true
+                try {
+                    request.onTransport(AbortSignal.any([attempt.signal, signal]))
+                } catch {
+                    Logger.debug("[provider] Skipped idle preparation after transport handoff")
+                }
+            }
             try {
                 clock.providerRequestStartedAtMs = performance.now()
                 clock.firstContentAtMs = undefined
-                const apiStream = request.api.createMessage(request.systemPrompt, messages, request.tools, {
-                    ...request.options,
-                    telemetryRole: "task",
-                    telemetryRequestId: request.turnId,
-                    telemetryAttempt: budget.attempts,
-                })
+                const apiStream = withProviderHandoff(notify, () =>
+                    request.api.createMessage(request.systemPrompt, messages, request.tools, {
+                        ...request.options,
+                        telemetryRole: "task",
+                        telemetryRequestId: request.turnId,
+                        telemetryAttempt: budget.attempts,
+                    }),
+                )
                 const normalizer = createStreamNormalizer(this.identities, {
                     carriedServerToolTraceId: (functionId) => turn.carriedServerToolTraceIds.get(functionId),
                 })
                 // Detached on abort: a transport that cannot abort a pending read must not
                 // hold Cancel until the provider decides to end the stream.
                 iterator = detachOnAbort(normalizeApiStream(apiStream, normalizer), signal)[Symbol.asyncIterator]()
-                const first = await iterator.next()
+                const reading = iterator
+                const first = await withProviderHandoff(notify, () => reading.next())
                 if (!first.done) {
                     clock.firstChunkAtMs = performance.now()
+                    notify()
                     return continueFrom(first.value, iterator)
                 }
                 failure = new Error("API stream ended without producing any content")
             } catch (error) {
                 failure = error
             }
+            turn.discardPreparation()
             await closeQuietly(iterator)
             if (signal.aborted) return undefined
             if (turn.stale && quota.resetAttempt !== "final") {

@@ -9,13 +9,26 @@ export interface CompiledSqliteQuery {
     readonly bindings: readonly SQLInputValue[]
 }
 
+// Only immutable schema identifiers are shared. Predicates and bindings are always request-local.
+const identifiers = new WeakMap<object, { columns: string; table: string }>()
+
+function queryIdentifiers<TEntity extends object>(schema: EntitySchema<TEntity>) {
+    const cached = identifiers.get(schema)
+    if (cached) return cached
+    const names = {
+        columns: schema.columnEntries.map(({ name }) => quoteIdentifier(name)).join(", "),
+        table: quoteIdentifier(physicalTableName(schema.schemaId)),
+    }
+    identifiers.set(schema, names)
+    return names
+}
+
 export function compileSqliteQuery<TEntity extends object>(
     schema: EntitySchema<TEntity>,
     query: NormalizedUnifyStoreQuery<TEntity>,
 ): CompiledSqliteQuery {
     const bindings: SQLInputValue[] = []
-    const columns = schema.columnEntries.map(({ name }) => quoteIdentifier(name)).join(", ")
-    const table = quoteIdentifier(physicalTableName(schema.schemaId))
+    const { columns, table } = queryIdentifiers(schema)
     const where = query.where ? compilePredicate(schema, query.where, bindings) : undefined
     let sql: string
 
@@ -57,6 +70,12 @@ function compilePredicate<TEntity extends object>(
     }
 
     const field = quoteField(schema, predicate.field.schemaId, predicate.field.name)
+    if (predicate.type === "in") {
+        const values = predicate.values.filter((value) => value !== null)
+        for (const value of values) bindings.push(encodeSqliteValue(predicate.field.kind, value))
+        const matched = values.length ? `${field} IN (${values.map(() => "?").join(", ")})` : "0 = 1"
+        return values.length === predicate.values.length ? matched : `(${matched} OR ${field} IS NULL)`
+    }
     if (predicate.value === null) {
         if (predicate.operator === "eq") return `${field} IS NULL`
         return predicate.operator === "gte" ? "1 = 1" : "0 = 1"

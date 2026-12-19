@@ -8,6 +8,7 @@ import type { CommandExecutionMode, CommandStatus } from "@shared/ExtensionMessa
 import type { ClineToolResponseContent } from "@shared/messages"
 import type { EventEmitter } from "events"
 import type { WindowsProcessTreeProvider } from "./process-tree"
+import type { BackgroundShellPool } from "./standalone/BackgroundShellPool"
 
 // =============================================================================
 // Terminal Process Types
@@ -24,6 +25,8 @@ export interface TerminalCompletionDetails {
 }
 
 export interface TerminalCommandExecutionOptions {
+    /** Only sendText on a one-shot shell needs a scrollback boundary. */
+    fallback?: () => { token: string; command: string }
     /** Token emitted by the wrapped command to identify its own completion marker. */
     completionMarkerToken?: string
 }
@@ -112,6 +115,8 @@ export interface ITerminalProcess extends EventEmitter<TerminalProcessEvents> {
  * Represents a terminal instance with its metadata and state.
  */
 export interface TerminalInfo {
+    /** Reusable terminals never move between task identities. */
+    readonly taskId?: string
     /** Unique identifier for the terminal */
     id: number
     /** The underlying terminal instance */
@@ -295,6 +300,7 @@ export interface ITerminalManager {
  * Options for creating a standalone terminal.
  */
 export interface StandaloneTerminalOptions {
+    readonly taskId?: string
     /** Terminal name */
     name?: string
     /** Working directory */
@@ -568,6 +574,7 @@ export interface CommandExecutorConfig {
     terminalConfiguration: TerminalManagerConfiguration
     /** Host-owned Windows process discovery for hidden child-process commands. */
     windowsProcessTreeProvider?: WindowsProcessTreeProvider
+    backgroundShellPool?: BackgroundShellPool
 }
 
 /** Alias for backwards compatibility */

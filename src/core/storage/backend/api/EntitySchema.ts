@@ -88,6 +88,8 @@ export interface EntitySchema<TEntity extends object> {
     readonly fingerprint: string
     dehydrate(entity: TEntity): EntityValues<TEntity>
     hydrate(values: EntityValues<TEntity>): TEntity
+    /** Array rows must use columnEntries order. Decode and validate each persisted field in one pass. */
+    decodeRow(row: Record<string, unknown> | unknown[], decode: (kind: EntityFieldKind, value: unknown) => unknown): TEntity
 }
 
 export interface StoredEntityClass<TEntity extends object> {
@@ -212,6 +214,9 @@ export function defineEntity<TEntity extends object>() {
             defaultOrder: defaultOrder.map((order) => ({ field: order.field.name, direction: order.direction })),
         })
 
+        const emptyRow = Object.fromEntries(columnEntries.map(({ name }) => [name, null]))
+        // Prevalidate the template's nulls once. Missing fields (undefined) still go through validation.
+        const acceptsNull = columnEntries.map(({ column }) => column.nullable && column.validate(null))
         return Object.freeze({
             schemaId: definition.schemaId,
             version: definition.version,
@@ -223,13 +228,26 @@ export function defineEntity<TEntity extends object>() {
             columnEntries,
             fingerprint,
             dehydrate(entity: TEntity): EntityValues<TEntity> {
-                const values: Partial<EntityValues<TEntity>> = {}
+                const values: Record<string, unknown> = { ...emptyRow }
                 for (const { name, column: entityColumn } of columnEntries) {
                     const value = entity[name]
                     if (!entityColumn.validate(value)) throw new Error(`Invalid value for ${definition.schemaId}.${name}`)
-                    Object.assign(values, { [name]: value })
+                    values[name] = value
                 }
                 return values as EntityValues<TEntity>
+            },
+            decodeRow(row: Record<string, unknown> | unknown[], decode: (kind: EntityFieldKind, value: unknown) => unknown) {
+                const values: Record<string, unknown> = { ...emptyRow }
+                const positional = Array.isArray(row)
+                for (let i = 0; i < columnEntries.length; i++) {
+                    const raw = positional ? row[i] : row[columnEntries[i].name]
+                    if (raw === null && acceptsNull[i]) continue
+                    const { name, column } = columnEntries[i]
+                    const value = decode(column.kind, raw)
+                    if (!column.validate(value)) throw new Error(`Invalid persisted value for ${definition.schemaId}.${name}`)
+                    values[name] = value
+                }
+                return definition.hydrate(values as EntityValues<TEntity>)
             },
             hydrate(values: EntityValues<TEntity>): TEntity {
                 for (const { name, column: entityColumn } of columnEntries) {

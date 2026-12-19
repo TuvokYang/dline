@@ -31,6 +31,8 @@ import type {
     TerminalOutputStream,
     TerminalProcessEvents,
 } from "../types"
+import type { BackgroundShellPool } from "./BackgroundShellPool"
+import type { ShellLaunch } from "./ShellStandby"
 
 type StandaloneOutputStream = Exclude<TerminalOutputStream, "combined">
 
@@ -260,11 +262,21 @@ export class StandaloneTerminalProcess extends EventEmitter<TerminalProcessEvent
      * @param terminal The terminal instance to run in
      * @param command The command to execute
      */
-    async run(terminal: ITerminal, command: string): Promise<void> {
-        // Get shell and working directory from terminal
-        const shell = (terminal as any)._shellPath || this.getDefaultShell()
-        const cwd = (terminal as any)._cwd || process.cwd()
-        const environmentOverrides = ((terminal as any)._environment ?? {}) as Readonly<Record<string, string | null>>
+    async run(
+        terminal: ITerminal,
+        command: string,
+        take?: (launch: ShellLaunch) => ReturnType<BackgroundShellPool["take"]>,
+    ): Promise<void> {
+        const target = terminal as ITerminal & {
+            _shellPath?: string
+            _cwd?: string
+            _environment?: Readonly<Record<string, string | null>>
+            _process?: ChildProcess
+            _processId?: number
+        }
+        const shell = target._shellPath || this.getDefaultShell()
+        const cwd = target._cwd || process.cwd()
+        const environmentOverrides = target._environment ?? {}
 
         // Prepare command for execution
         const shellArgs = this.getShellArgs(shell, command)
@@ -297,8 +309,11 @@ export class StandaloneTerminalProcess extends EventEmitter<TerminalProcessEvent
                 },
             }
 
-            // Enable the shell option for "cmd.exe" to prevent double quotes from being over escaped
-            if (shell.toLowerCase().includes("cmd")) {
+            const useCmd = shell.toLowerCase().includes("cmd")
+            const standby = take?.({ shell, args: shellArgs, cwd, env: shellOptions.env, useCmd })
+            if (standby) {
+                this.childProcess = standby.child
+            } else if (useCmd) {
                 shellOptions.shell = true
 
                 // Spawn the process with special handling for "cmd.exe"
@@ -311,9 +326,6 @@ export class StandaloneTerminalProcess extends EventEmitter<TerminalProcessEvent
                     detached: process.platform !== "win32",
                 })
             }
-            this.resolveStarted?.(Date.now())
-            this.resolveStarted = undefined
-
             // Track process state
             let didEmitEmptyLine = false
 
@@ -373,9 +385,20 @@ export class StandaloneTerminalProcess extends EventEmitter<TerminalProcessEvent
                 this.emit("error", error)
             })
 
-            // Update terminal's process reference
-            ;(terminal as any)._process = this.childProcess
-            ;(terminal as any)._processId = this.childProcess.pid
+            target._process = this.childProcess
+            target._processId = this.childProcess.pid
+            target.processId = Promise.resolve(this.childProcess.pid)
+            if (standby) {
+                // Bind output, cancellation and completion before the only command write.
+                // A broken pipe after this point must not cause a second execution.
+                const { child, frame } = standby
+                child.stdin.once("error", (error) => {
+                    if (!this.isCompleted) child.emit("error", error)
+                })
+                child.stdin.end(frame)
+            }
+            this.resolveStarted?.(Date.now())
+            this.resolveStarted = undefined
         } catch (error) {
             this.emit("error", error)
         }

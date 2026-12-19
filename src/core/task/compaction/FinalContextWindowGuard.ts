@@ -146,7 +146,15 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
         }
         this.admitted = this.admission(measured)
         this.log(measured)
-        return { kind: "ready", ...(environment === undefined ? {} : { environment }) }
+        const round = input.round
+        const count = measured.estimate.input.messages.length
+        return {
+            kind: "ready",
+            ...(environment === undefined ? {} : { environment }),
+            ...(round && {
+                bindDraft: (draft) => this.options.frames.bindPreview?.(frame, round, draft, count, environment),
+            }),
+        }
     }
 
     private async measure(frame: ProviderRequestFrame, environment: string | undefined): Promise<Measurement> {
@@ -162,6 +170,21 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
         const history = await this.options.conversation.messages()
         const messages: ClineStorageMessage[] =
             environment === undefined ? history : [...history, { role: "user", content: [{ type: "text", text: environment }] }]
+        return this.project(frame, messages, history)
+    }
+
+    /** A durable draft cannot be rewritten. Refuse an oversized replacement before transport. */
+    recheck(frame: ProviderRequestFrame, messages: ClineStorageMessage[]): void {
+        const measured = this.project(frame, messages, messages)
+        if (measured.projection.projectedUsageTokens > measured.estimate.contextWindow) {
+            throw new RangeError(
+                `Prepared request exceeds the current context window (${measured.estimate.contextWindow} tokens)`,
+            )
+        }
+        this.admitted = this.admission(measured)
+    }
+
+    private project(frame: ProviderRequestFrame, messages: ClineStorageMessage[], history: ClineStorageMessage[]): Measurement {
         const estimate = estimateFramedRequestWithFrame(frame, messages)
         const requestInfos = this.options.requestPressures()
         // The last measured request is the provider's exact count; only what was
@@ -207,12 +230,14 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
 
     private openAdmittedRequest(measured: Measurement): ContextWindowRequestOpening {
         const { estimate, projection } = measured
-        const durableComposition = estimateDurableComposition({
-            providerInput: estimate.input,
-            systemPromptComposition: estimate.systemPromptComposition,
-            providerId: estimate.providerId,
-            modelId: estimate.modelId,
-        })
+        const durableComposition =
+            estimate.durableComposition ??
+            estimateDurableComposition({
+                providerInput: estimate.input,
+                systemPromptComposition: estimate.systemPromptComposition,
+                providerId: estimate.providerId,
+                modelId: estimate.modelId,
+            })
         return {
             estimatedTokens: estimate.tokens,
             estimatedTextBytes: estimate.textBytes,
@@ -222,6 +247,7 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
             apiFormat: estimate.apiFormat,
             projectedUsageTokens: projection.projectedUsageTokens,
             segments: estimateContextWindowIndicatorSegments({
+                measured: { totalTokens: estimate.tokens, textBytes: estimate.textBytes, imageTokens: estimate.mediaTokens },
                 providerInput: estimate.input,
                 durableMessageCount: measured.sentMessageCount,
                 providerId: estimate.providerId,

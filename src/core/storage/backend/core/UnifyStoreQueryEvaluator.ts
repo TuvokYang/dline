@@ -106,7 +106,8 @@ function validatePredicate<TEntity extends object>(schema: EntitySchema<TEntity>
     }
     validateField(schema, predicate.field)
     const column = schema.columns[predicate.field.name]
-    if (!column.validate(predicate.value)) {
+    const values = predicate.type === "in" ? predicate.values : [predicate.value]
+    if (values.some((value) => !column.validate(value))) {
         throw new Error(`Invalid query value for ${schema.schemaId}.${predicate.field.name}`)
     }
 }
@@ -131,6 +132,7 @@ function evaluatePredicate<TEntity extends object>(
 ): boolean {
     if (predicate.type === "and") return predicate.predicates.every((child) => evaluatePredicate(child, values))
     const left = values[predicate.field.name]
+    if (predicate.type === "in") return predicate.values.some((value) => valuesEqual(left, value))
     if (predicate.operator === "eq") return valuesEqual(left, predicate.value)
     const comparison = compareValues(left, predicate.value)
     return predicate.operator === "gte" ? comparison >= 0 : comparison < 0

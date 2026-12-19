@@ -165,6 +165,14 @@ class IndexedDriver<TEntity extends object> implements UnifyStoreDriver<TEntity>
         private readonly assertDatabaseOpen: () => void,
     ) {}
 
+    async records(query: NormalizedUnifyStoreQuery<TEntity>): Promise<TEntity[]> {
+        this.assertOpen()
+        return this.engine.read(async (view) => {
+            const index = await view.index(this.schema)
+            return hydrateAll(this.schema, evaluateUnifyStoreValues(index.rows, query))
+        })
+    }
+
     async query(query: NormalizedUnifyStoreQuery<TEntity>): Promise<UnifyStoreResult<TEntity>> {
         this.assertOpen()
         return await this.engine.read(async (view) => {

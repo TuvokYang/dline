@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { prioritizeInput } from "@core/IdlePreparation"
 import { submittedInputRow } from "@shared/input-semantics/submitted-input"
 import { Logger } from "@shared/services/Logger"
 import { hasTransitionDraftContent } from "@shared/TransitionDraft"
@@ -56,7 +57,11 @@ export class CanonicalInputQueueApplication implements InputQueueApplicationPort
         private readonly consumedRows?: ConsumedInputRowPort,
     ) {}
 
-    async mutate(mutation: CanonicalInputQueueMutation): Promise<CanonicalInputQueueMutationResult> {
+    mutate(mutation: CanonicalInputQueueMutation): Promise<CanonicalInputQueueMutationResult> {
+        return prioritizeInput(() => this.applyMutation(mutation))
+    }
+
+    private async applyMutation(mutation: CanonicalInputQueueMutation): Promise<CanonicalInputQueueMutationResult> {
         let event
         let success = "ok"
 

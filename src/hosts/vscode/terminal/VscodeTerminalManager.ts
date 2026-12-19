@@ -221,6 +221,8 @@ export class VscodeTerminalManager implements ITerminalManager {
         return arePathsEqual(currentCwd, targetCwd)
     }
 
+    private readonly commandOwner = Symbol("terminal manager")
+
     runCommand(
         terminalInfo: ITerminalInfo,
         command: string,
@@ -253,6 +255,7 @@ export class VscodeTerminalManager implements ITerminalManager {
 
         vscodeTerminalInfo.busy = true
         vscodeTerminalInfo.lastCommand = command
+        vscodeTerminalInfo.commandOwner = this.commandOwner
         const process = new VscodeTerminalProcess()
         this.processes.set(vscodeTerminalInfo.id, process)
         this.processesByTerminal.set(vscodeTerminalInfo.terminal, process)
@@ -395,7 +398,12 @@ export class VscodeTerminalManager implements ITerminalManager {
                     request.signal.throwIfAborted()
                     const reason = classifyWarmAcquireFailure(error)
                     recordDiagnostic(DiagnosticDomain.Terminal, "warm_pool_miss", DiagnosticOutcome.Degraded, { reason })
-                    if (reason === "capacity_reached" || reason === "pool_disposed" || reason === "partition_draining") {
+                    if (
+                        reason === "capacity_reached" ||
+                        reason === "pool_disposed" ||
+                        reason === "partition_draining" ||
+                        reason === "initialization_failed"
+                    ) {
                         throw error
                     }
                     Logger.warn("[TerminalPool] operation=fallback reason=warm_acquire_failed")
@@ -415,7 +423,9 @@ export class VscodeTerminalManager implements ITerminalManager {
             }
         }
 
-        const terminals = TerminalRegistry.getAllTerminals()
+        const terminals = TerminalRegistry.getAllTerminals().filter(
+            (entry) => entry.taskId === request?.taskId && (request !== undefined || this.terminalIds.has(entry.id)),
+        )
         const expectedConfigurationId = launchConfiguration?.configurationId
 
         // Find available terminal from our pool first (created for this task).
@@ -501,7 +511,7 @@ export class VscodeTerminalManager implements ITerminalManager {
         }
 
         // If all terminals are busy or don't match shell profile, create a new one with the configured shell
-        const newTerminalInfo = TerminalRegistry.createTerminal(cwd, expectedShellPath, launchConfiguration)
+        const newTerminalInfo = TerminalRegistry.createTerminal(cwd, expectedShellPath, launchConfiguration, request?.taskId)
         this.terminalIds.add(newTerminalInfo.id)
         newTerminalInfo.acquisitionSource = "cold_start"
         await this.initializeTerminal(newTerminalInfo, launchConfiguration)
@@ -538,15 +548,18 @@ export class VscodeTerminalManager implements ITerminalManager {
         await this.releaseLease(terminal.id, true)
     }
 
-    async ensureWarm(cwd: string, launchConfiguration?: TerminalLaunchConfiguration): Promise<void> {
+    async ensureWarm(cwd: string, launchConfiguration?: TerminalLaunchConfiguration, taskId?: string): Promise<void> {
         const preparation = this.createPoolPreparation(cwd, launchConfiguration)
-        if (this.pool && preparation) await this.pool.ensureWarm(preparation)
+        if (this.pool && preparation) await this.pool.ensureWarm({ ...preparation, taskId })
     }
 
     getTerminals(busy: boolean): { id: number; lastCommand: string }[] {
         return Array.from(this.terminalIds)
             .map((id) => TerminalRegistry.getTerminal(id))
-            .filter((t): t is TerminalInfo => t !== undefined && t.busy === busy)
+            .filter(
+                (t): t is TerminalInfo =>
+                    t !== undefined && t.busy === busy && (!this.pool || t.commandOwner === this.commandOwner),
+            )
             .map((t) => ({ id: t.id, lastCommand: t.lastCommand }))
     }
 

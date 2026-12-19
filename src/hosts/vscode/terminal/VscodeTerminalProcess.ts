@@ -23,6 +23,7 @@ import type {
     TerminalProcessEvents,
 } from "@/integrations/terminal/types"
 import { Logger } from "@/shared/services/Logger"
+import { matchesLine, statusFor } from "./PowerShellStatus"
 
 const FALLBACK_CAPTURE_DELAY_MS = 3_000
 const MARKER_SNAPSHOT_TIMEOUT_MS = 5_000
@@ -77,6 +78,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
     private terminalEndSignal!: Promise<void>
     private resolveTerminalEndSignal: (() => void) | undefined
     private activeExecution: unknown
+    private pendingLine?: { line: string; resolve: (reader?: AsyncIterator<string>) => void }
     private readonly observedExecutions = new Set<unknown>()
     private supplementalReaderCount = 0
     private readonly executionStateWaiters = new Set<() => void>()
@@ -154,12 +156,15 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         }
 
         if (terminal.shellIntegration?.executeCommand) {
-            // Track that we're using shell integration
-            const execution = terminal.shellIntegration.executeCommand(command)
-            this.activeExecution = execution
-            this.observedExecutions.add(execution)
-            const streamIterator = execution.read()[Symbol.asyncIterator]()
-            // todo: need to handle errors
+            const status = options.fallback ? statusFor(terminal, command) : undefined
+            const submitted = status?.command ?? command
+            const streamIterator = status?.firstLine
+                ? await this.startPowerShellLine(terminal, submitted)
+                : this.readExecution(terminal.shellIntegration.executeCommand(submitted))
+            if (!streamIterator) {
+                this.complete()
+                return
+            }
             let isFirstChunk = true
             let didOutputNonCommand = false
 
@@ -182,18 +187,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
                 if (next.result.done) break
                 let data = next.result.value
                 await this.waitForOutputCapacity()
-                // Parse shell integration completion markers when present.
-                // Sequence format: ]633;D;<exitCode>
-                const completionMatches = [...data.matchAll(/\]633;D(?:;(-?\d+))?/g)]
-                const latestCompletionMatch = completionMatches[completionMatches.length - 1]
-                if (!this.completionMarkerToken && latestCompletionMatch?.[1] !== undefined) {
-                    const parsedExitCode = Number.parseInt(latestCompletionMatch[1], 10)
-                    if (Number.isInteger(parsedExitCode)) {
-                        this.exitCode = parsedExitCode
-                        this.completionVerified = true
-                    }
-                }
-
+                // Stream bytes are user output, not authority for the execution's exit status.
                 if (isFirstChunk) {
                     data = this.sanitizeFirstChunk(data)
                     if (this.isLeadingInterruptArtifact(data)) continue
@@ -205,7 +199,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
                 if (!didOutputNonCommand) {
                     const lines = data.split("\n")
                     for (let i = 0; i < lines.length; i++) {
-                        if (lines[i].trim() === command.trim()) {
+                        if (lines[i].trim() === submitted.trim()) {
                             lines.splice(i, 1)
                             i-- // Adjust index after removal
                         } else {
@@ -243,7 +237,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
                     : Boolean(recoveredOutput) && !capturedOutput.includes(recoveredOutput)
 
             // the command process is finished, let's check the output to see if we need to use the terminal capture fallback
-            if (needsTerminalContents && !this.terminalDisposed) {
+            if (this.completionMarkerToken && needsTerminalContents && !this.terminalDisposed) {
                 telemetryService.captureTerminalOutputFailure(TerminalOutputFailureReason.TIMEOUT, "vscode")
                 const terminalSnapshot = await returnCurrentTerminalContents(recoveredOutput)
                 if (terminalSnapshot?.trim()) {
@@ -266,10 +260,19 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
             // Give the authoritative terminal-end event a bounded opportunity to
             // publish its exit code before finalizing the command lifecycle.
             await this.waitForCompletionDetails()
+            if (status) {
+                const code = await status.read()
+                if (code !== undefined && !this.signal && !this.terminalDisposed) {
+                    this.exitCode = code
+                    this.completionVerified = true
+                }
+            }
             this.complete()
         } else {
             telemetryService.captureTerminalOutputFailure(TerminalOutputFailureReason.NO_SHELL_INTEGRATION, "vscode")
-            terminal.sendText(command, true)
+            const fallback = options.fallback?.()
+            if (fallback) this.completionMarkerToken = fallback.token
+            terminal.sendText(fallback?.command ?? command, true)
             await this.waitForExecutionStateChange(FALLBACK_CAPTURE_DELAY_MS)
             if (this.completionEmitted) return
 
@@ -287,6 +290,27 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         }
     }
 
+    private readExecution(execution: ShellExecutionLike): AsyncIterator<string> {
+        this.activeExecution = execution
+        this.observedExecutions.add(execution)
+        return execution.read()[Symbol.asyncIterator]()
+    }
+
+    /** A new PowerShell has already acknowledged setup, but executeCommand can still stall on its first prompt. */
+    private async startPowerShellLine(terminal: vscode.Terminal, line: string): Promise<AsyncIterator<string> | undefined> {
+        let timer: NodeJS.Timeout | undefined
+        try {
+            return await new Promise<AsyncIterator<string> | undefined>((resolve, reject) => {
+                this.pendingLine = { line, resolve }
+                timer = setTimeout(() => reject(new Error("PowerShell did not acknowledge the submitted line")), 2_000)
+                terminal.sendText(line, true)
+            })
+        } finally {
+            clearTimeout(timer)
+            this.pendingLine = undefined
+        }
+    }
+
     /** Raw scrollback is not command output. Require both the wrapper echo and its exact exit marker. */
     private async recoverFallbackOutput(): Promise<boolean> {
         await this.adoptMarkerFromTerminalBuffer("send_text", "buffer")
@@ -300,6 +324,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
     }
 
     private sanitizeFirstChunk(data: string): string {
+        if (!this.completionMarkerToken) return data.replace(/\x1b\]633;[^\x07]*\x07/g, "")
         // A short command's first read can start after OSC 633;C and already contain OSC 633;D.
         // Do not trim past its output. The ordinary line reader still verifies the exact marker.
         const end = data.indexOf("\x1b]633;D")
@@ -371,7 +396,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
                 return true
             }
             this.buffer = this.buffer.slice(lineEndIndex + 1)
-            if (containsInternalCommandExitMarker(line)) continue
+            if (this.completionMarkerToken && containsInternalCommandExitMarker(line)) continue
             this.emit("line", line, "combined")
         }
         return false
@@ -384,7 +409,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
             if (internalExitCode !== undefined) {
                 this.exitCode = internalExitCode
                 this.completionVerified = true
-            } else if (remainingBuffer && !containsInternalCommandExitMarker(remainingBuffer)) {
+            } else if (remainingBuffer && !(this.completionMarkerToken && containsInternalCommandExitMarker(remainingBuffer))) {
                 this.emit("line", remainingBuffer, "combined")
             }
             this.buffer = ""
@@ -419,6 +444,12 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 
     /** Observe shell executions split by VS Code from the submitted command wrapper. */
     observeShellExecution(execution: unknown): void {
+        const pending = this.pendingLine
+        if (pending && isShellExecutionLike(execution) && matchesLine(execution, pending.line)) {
+            this.pendingLine = undefined
+            pending.resolve(this.readExecution(execution))
+            return
+        }
         if (!this.completionMarkerToken || this.completionEmitted || !isShellExecutionLike(execution)) return
         if (this.observedExecutions.has(execution)) return
         this.observedExecutions.add(execution)
@@ -451,6 +482,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
     /** End a pending read when the owning terminal is closed. */
     notifyTerminalClosed(): void {
         if (this.completionEmitted) return
+        this.pendingLine?.resolve()
         this.terminalDisposed = true
         if (this.hotTimer) {
             clearTimeout(this.hotTimer)
@@ -712,6 +744,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         if (this.terminationPromise) return this.terminationPromise
 
         this.signal = "SIGINT"
+        this.pendingLine?.resolve()
         this.resumeOutput()
         if (!this.terminal) {
             this.cancelledBeforeRun = true
@@ -759,7 +792,8 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
      * @returns The unretrieved output (truncated if necessary)
      */
     getUnretrievedOutput(): string {
-        const unretrieved = removeInternalCommandExitMarkers(this.fullOutput.slice(this.lastRetrievedIndex))
+        const tail = this.fullOutput.slice(this.lastRetrievedIndex)
+        const unretrieved = this.completionMarkerToken ? removeInternalCommandExitMarkers(tail) : tail
         this.lastRetrievedIndex = this.fullOutput.length
 
         // Truncate if too many lines to prevent context overflow

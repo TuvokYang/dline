@@ -131,7 +131,7 @@ export const CommandOutputContent = memo(
         return (
             <div
                 className="tool-result command-result relative flex w-full flex-col bg-editor-background"
-                data-testid={presentation === "activity" ? "activity-command-output" : undefined}>
+                data-testid={presentation === "activity" ? "activity-command-output" : "command-output"}>
                 <div
                     aria-label={t("chatRows.common.output")}
                     className={cn(

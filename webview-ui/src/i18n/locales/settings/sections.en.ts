@@ -120,7 +120,7 @@ export const en = {
         "Set how long Dline waits for shell integration to activate before executing commands. Increase this value if you experience terminal connection timeouts.",
     "settings.ui.terminal.reuse": "Enable aggressive terminal reuse",
     "settings.ui.terminal.reuseHelp":
-        "When enabled, Dline reuses healthy prewarmed terminals across commands and working directories. When disabled, each command consumes a fresh prewarmed terminal.",
+        "When enabled, VS Code Terminal creates one healthy terminal on demand and reuses it only within the same task. Background Exec keeps three standby processes. When disabled, each command starts a new shell.",
     "settings.ui.terminal.executionMode": "Terminal Execution Mode",
     "settings.ui.terminal.vscode": "VS Code Terminal",
     "settings.ui.terminal.background": "Background Exec",

@@ -159,7 +159,7 @@ export async function updateTaskSettings(controller: Controller, request: Update
         }
 
         // RPC success is a durable boundary: publish and rebuild only after task settings reach disk.
-        await controller.stateManager.flushPendingState()
+        await controller.stateManager.flushTaskSettings(taskId)
 
         // Rebuild the active task's API handler exactly once when its runtime configuration changed.
         if (shouldRebuild && controller.task && controller.task.taskId === taskId) {

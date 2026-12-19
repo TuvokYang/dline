@@ -195,7 +195,8 @@ folderE2e(
             const expandedCommandRow = sidebar.getByTestId("command-card").last()
             const outputScroll = expandedCommandRow.getByTestId("command-output-scroll")
             await expect(outputScroll).toBeVisible()
-            await expect(expandedCommandRow.getByTestId("expand-handle")).toBeVisible()
+            const outputToggle = expandedCommandRow.getByTestId("command-output").getByTestId("expand-handle")
+            await expect(outputToggle).toBeVisible()
 
             const collapsedMetrics = await outputScroll.evaluate((element) => ({
                 className: element.className,
@@ -209,7 +210,8 @@ folderE2e(
             expect(collapsedMetrics.overflowY).toBe("auto")
             expect(collapsedMetrics.scrollHeight).toBeGreaterThan(collapsedMetrics.clientHeight)
 
-            await expandedCommandRow.getByTestId("expand-handle").click()
+            await outputToggle.click()
+            await expect(outputToggle).toHaveAttribute("aria-expanded", "true")
             await expect
                 .poll(() => outputScroll.evaluate((element) => Number.parseFloat(getComputedStyle(element).maxHeight)))
                 .toBeGreaterThan(120)

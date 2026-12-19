@@ -52,6 +52,32 @@ describe("SQLite task journal stores", () => {
         await rm(documentsRoot, { recursive: true, force: true })
     })
 
+    it.each([
+        "sqlite",
+        "jsonl",
+    ])("preserves replay order, duplicate refs and missing payload errors across %s batches", async (backend) => {
+        vi.stubEnv("DLINE_INSTANCE_STORAGE_BACKEND", backend)
+        const first = await openStores("batch-journal")
+        const a = await first.stores.payloads.put(encoder.encode("alpha"))
+        const b = await first.stores.payloads.put(encoder.encode("beta"))
+        const refs = Array.from({ length: 199 }, (_, i) => (i % 3 ? a : b))
+        for (const [i, payloadRef] of refs.entries()) {
+            await first.stores.journal.append({ operationId: `step:${i}`, payloadRef, source: "system" })
+        }
+        await first.storage.close()
+        const { storage, stores } = await openStores("batch-journal")
+        try {
+            const projection = await stores.journal.project({ seq: 197 })
+            expect(projection.visibleMessages.map((row) => row.payloadRef)).toEqual(refs.slice(0, 197))
+            const result = await stores.payloads.readMany(refs)
+            expect(result.map((bytes) => decoder.decode(bytes))).toEqual(refs.map((ref) => (ref === a ? "alpha" : "beta")))
+            await expect(stores.payloads.readMany([...refs, `sha256:${"0".repeat(64)}`])).rejects.toThrow("TaskPayloadNotFound")
+            await expect(stores.payloads.readMany([a, "invalid"])).rejects.toThrow("InvalidTaskPayloadRef")
+        } finally {
+            await storage.close()
+        }
+    })
+
     it("reloads the journal exactly as it was written, with contiguous sequence numbers", async () => {
         const first = await openStores("task-journal")
         const { journal } = first.stores

@@ -53,6 +53,7 @@ function isSameOrInside(candidate: string, root: string): boolean {
  */
 export class InstanceStorage {
     private readonly databases = new Map<InstanceDatabase, OpenedDatabase>()
+    private readonly readers = new Set<Promise<unknown>>()
     private closePromise: Promise<void> | undefined
 
     constructor(readonly layout: InstanceLayout) {}
@@ -101,6 +102,18 @@ export class InstanceStorage {
         writerByDatabase.set(key, { storage: this, writer })
     }
 
+    /** Join auxiliary read-only handles before closing this instance or deleting its files. */
+    async withReader<T>(read: () => Promise<T>): Promise<T> {
+        if (this.closePromise) throw new Error("Instance storage is closed")
+        const pending = read()
+        this.readers.add(pending)
+        try {
+            return await pending
+        } finally {
+            this.readers.delete(pending)
+        }
+    }
+
     /** Closes every database this instance opened and releases their writer claims. */
     close(): Promise<void> {
         this.closePromise ??= this.closeDatabases()
@@ -108,13 +121,14 @@ export class InstanceStorage {
     }
 
     private async closeDatabases(): Promise<void> {
-        openStorages.delete(this)
+        if (this.readers.size) await Promise.allSettled(this.readers)
         const opened = [...this.databases.values()]
         this.databases.clear()
         const results = await Promise.allSettled(opened.map(({ database }) => database.close()))
         for (const { key } of opened) {
             if (writerByDatabase.get(key)?.storage === this) writerByDatabase.delete(key)
         }
+        openStorages.delete(this)
         const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
         if (failure) throw failure.reason
     }

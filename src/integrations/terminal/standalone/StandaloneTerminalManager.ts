@@ -21,6 +21,7 @@ import { DEFAULT_TERMINAL_OUTPUT_LINE_LIMIT, LOG_STREAM_FINALIZE_TIMEOUT_MS } fr
 import { flushTerminalOutputStream, writeTerminalOutputFrame, writeTerminalOutputText } from "../output-stream"
 import type { WindowsProcessTreeProvider } from "../process-tree"
 import { TerminalOutputFrameScheduler } from "../TerminalOutputFrameScheduler"
+import { terminalName } from "../terminal-name"
 import type {
     BackgroundCommand,
     BackgroundCommandScope,
@@ -28,6 +29,7 @@ import type {
     CommandCancellationOwner,
     CommandOrigin,
     ITerminalManager,
+    TerminalAcquisition,
     TerminalInfo,
     TerminalLaunchConfiguration,
     TerminalManagerConfiguration,
@@ -36,6 +38,8 @@ import type {
     TerminalOutputStream,
     TerminalProcessResultPromise,
 } from "../types"
+import type { BackgroundShellPool } from "./BackgroundShellPool"
+import { StandaloneTerminal } from "./StandaloneTerminal"
 import { StandaloneTerminalProcess } from "./StandaloneTerminalProcess"
 import { StandaloneTerminalRegistry } from "./StandaloneTerminalRegistry"
 
@@ -96,7 +100,26 @@ async function settleWithinBudget(operation: Promise<unknown>, budgetMs: number)
  * Implements ITerminalManager for compatibility with the Task class.
  */
 export class StandaloneTerminalManager implements ITerminalManager {
-    constructor(private readonly windowsProcessTreeProvider?: WindowsProcessTreeProvider) {}
+    private readonly owner = Symbol("background exec")
+    private backgroundMode = false
+
+    constructor(
+        private readonly windowsProcessTreeProvider?: WindowsProcessTreeProvider,
+        private readonly pool?: BackgroundShellPool,
+    ) {}
+
+    setBackgroundMode(enabled: boolean): void {
+        this.backgroundMode = enabled
+        this.updateStandby()
+    }
+
+    private updateStandby(): void {
+        this.pool?.configure(
+            this.owner,
+            this.getConfiguredShellPath(this.defaultTerminalProfile),
+            !this.disposal && this.backgroundMode && this.terminalReuseEnabled,
+        )
+    }
 
     /** Registry for tracking terminals */
     private registry: StandaloneTerminalRegistry = new StandaloneTerminalRegistry()
@@ -161,6 +184,7 @@ export class StandaloneTerminalManager implements ITerminalManager {
      * @returns A promise-like object that emits events and resolves on completion
      */
     runCommand(terminalInfo: TerminalInfo, command: string): TerminalProcessResultPromise {
+        if (this.disposal) throw new Error("Terminal manager is closed")
         terminalInfo.busy = true
         terminalInfo.lastCommand = command
 
@@ -181,8 +205,11 @@ export class StandaloneTerminalManager implements ITerminalManager {
             process.once("error", (error: Error) => reject(error))
         })
 
-        // Run the command immediately (no shell integration wait needed)
-        process.run(terminalInfo.terminal, command)
+        void process.run(terminalInfo.terminal, command, (launch) => {
+            const standby = this.pool?.take(this.owner, launch)
+            terminalInfo.acquisitionSource = standby ? "warm_pool" : "cold_start"
+            return standby
+        })
 
         // Return merged promise/process object
         return mergePromise(process, promise)
@@ -193,61 +220,49 @@ export class StandaloneTerminalManager implements ITerminalManager {
      * @param cwd The working directory for the terminal
      * @returns The terminal info for an available terminal
      */
-    async getOrCreateTerminal(cwd: string, launchConfiguration?: TerminalLaunchConfiguration): Promise<TerminalInfo> {
-        const terminals = this.registry.getAllTerminals()
-        const expectedShellPath = this.getConfiguredShellPath(this.defaultTerminalProfile)
-        const expectedConfigurationId = launchConfiguration?.configurationId
-
-        // Find available terminal with matching CWD
-        const matchingTerminal = terminals.find((t) => {
-            if (t.busy) {
-                return false
-            }
-            return (
-                (t.terminal as any)._cwd === cwd &&
-                t.shellPath === expectedShellPath &&
-                t.configurationId === expectedConfigurationId
-            )
+    async getOrCreateTerminal(
+        cwd: string,
+        launchConfiguration?: TerminalLaunchConfiguration,
+        request?: TerminalAcquisition,
+    ): Promise<TerminalInfo> {
+        request?.signal.throwIfAborted()
+        if (this.disposal) throw new Error("Terminal manager is closed")
+        const shellPath = this.getConfiguredShellPath(this.defaultTerminalProfile)
+        const configurationId = launchConfiguration?.configurationId
+        const environment = launchConfiguration?.environment ?? {}
+        const available = this.registry.getAllTerminals().filter((entry) => {
+            if (entry.taskId !== request?.taskId || !this.terminalReuseEnabled) return false
+            if (entry.busy || entry.shellPath !== shellPath || entry.configurationId !== configurationId) return false
+            return entry.terminal instanceof StandaloneTerminal
         })
-
-        if (matchingTerminal) {
-            this.terminalIds.add(matchingTerminal.id)
-            // This host has no warm pool, so an acquisition is either a reuse or
-            // a full shell start. Reporting the same dimension as the VS Code
-            // host keeps one acquisition metric readable across both.
-            matchingTerminal.acquisitionSource = "registry_reuse"
-            return matchingTerminal
+        const reused = available.find((entry) => entry.terminal.shellIntegration?.cwd?.fsPath === cwd) ?? available[0]
+        const info =
+            reused ??
+            this.registry.createTerminal({
+                cwd,
+                taskId: request?.taskId,
+                name: terminalName(request?.taskId),
+                shellPath,
+                environment,
+                configurationId,
+            })
+        // Reserve the logical terminal before yielding. Each actual shell receives
+        // cwd and environment at dispatch; a separate cd process cannot set either.
+        info.busy = true
+        if (info.terminal instanceof StandaloneTerminal) {
+            info.terminal._cwd = cwd
+            info.terminal.shellIntegration.cwd.fsPath = cwd
+            info.terminal._environment = environment
+            info.terminal.processId = Promise.resolve(undefined)
+            info.terminal._processId = null
         }
+        this.terminalIds.add(info.id)
+        info.acquisitionSource = reused ? "registry_reuse" : "cold_start"
+        return info
+    }
 
-        // Find any available terminal if reuse is enabled
-        if (this.terminalReuseEnabled) {
-            const availableTerminal = terminals.find(
-                (t) => !t.busy && t.shellPath === expectedShellPath && t.configurationId === expectedConfigurationId,
-            )
-            if (availableTerminal) {
-                // Change directory
-                await this.runCommand(availableTerminal, `cd "${cwd}"`)
-                ;(availableTerminal.terminal as any)._cwd = cwd
-                if (availableTerminal.terminal.shellIntegration?.cwd) {
-                    availableTerminal.terminal.shellIntegration.cwd.fsPath = cwd
-                }
-                this.terminalIds.add(availableTerminal.id)
-                availableTerminal.acquisitionSource = "registry_reuse"
-                return availableTerminal
-            }
-        }
-
-        // Create new terminal
-        const newTerminalInfo = this.registry.createTerminal({
-            cwd: cwd,
-            name: `Dline Terminal ${this.registry.size + 1}`,
-            shellPath: expectedShellPath,
-            environment: launchConfiguration?.environment,
-            configurationId: expectedConfigurationId,
-        })
-        this.terminalIds.add(newTerminalInfo.id)
-        newTerminalInfo.acquisitionSource = "cold_start"
-        return newTerminalInfo
+    async releaseUnused(terminal: TerminalInfo): Promise<void> {
+        terminal.busy = false
     }
 
     /**
@@ -337,6 +352,7 @@ export class StandaloneTerminalManager implements ITerminalManager {
     }
 
     private async performDisposal(): Promise<void> {
+        const releaseStandby = this.pool?.release(this.owner)
         const terminations = [...this.processes.values()]
             .filter((process) => process?.terminate)
             .map((process) => Promise.resolve(process.terminate?.()))
@@ -352,7 +368,7 @@ export class StandaloneTerminalManager implements ITerminalManager {
 
         this.registry.clear()
 
-        const results = await Promise.allSettled([this.disposeBackgroundCommands(), ...terminations])
+        const results = await Promise.allSettled([releaseStandby, this.disposeBackgroundCommands(), ...terminations])
         for (const result of results) {
             if (result.status === "rejected") {
                 const reason = result.reason
@@ -367,7 +383,9 @@ export class StandaloneTerminalManager implements ITerminalManager {
         this.shellIntegrationTimeout = configuration.shellIntegrationTimeout
         this.terminalReuseEnabled = configuration.terminalReuseEnabled
         this.terminalOutputLineLimit = configuration.terminalOutputLineLimit
-        return this.configureDefaultTerminalProfile(configuration.defaultTerminalProfile)
+        const result = this.configureDefaultTerminalProfile(configuration.defaultTerminalProfile)
+        this.updateStandby()
+        return result
     }
 
     getConfiguration(): TerminalManagerConfiguration {

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
+import { expectRefill, expectStandby } from "@e2e/utils/background-pool"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { subagentCardByTask, subagentCardOpenControl } from "@e2e/utils/subagent-card"
 import {
@@ -39,10 +40,6 @@ const TERMINAL_CAPTURE_MARKER = "WORK_VSCODE_TERMINAL_CAPTURE"
 const TERMINAL_REUSE_MARKER = "WORK_VSCODE_TERMINAL_REUSE"
 const FOREGROUND_COMMAND = `node -e "console.log('WORK_FOREGROUND_COMMAND_START'); console.log('WORK_FOREGROUND_COMMAND_END')"`
 const BACKGROUND_COMMAND = `node -e "console.log('WORK_BACKGROUND_COMMAND_START'); setTimeout(()=>console.log('WORK_BACKGROUND_COMMAND_END'),30000)"`
-/** Covers the pool's 60 s minimum warm-up budget plus one retry of a slow shell start. */
-const WARM_TERMINAL_READY_TIMEOUT_MS = 90_000
-const WARM_POOL_READY =
-    /\[TerminalPool\] operation=ensureWarm partition=[a-f0-9]+ target=([1-9]\d*) durationMs=\d+ ready=\1 warming=0\b/
 
 interface TerminalPoolEvent {
     readonly index: number
@@ -532,14 +529,8 @@ e2e(
             await sendWorkMessage(sidebar, TASK_TEXT)
             taskStarted = true
             await expect(sidebar.getByText("WORK_DAILY_BACKGROUND_READY", { exact: true })).toBeVisible({ timeout: 60_000 })
-            // Wait for the entire initial pool: a slower, earlier-created shell can otherwise take
-            // precedence between the two commands and look like a replacement after the first lease.
-            await expect
-                .poll(async () => WARM_POOL_READY.test(await E2ETestHelper.readDlineOutput(userDataDir)), {
-                    timeout: WARM_TERMINAL_READY_TIMEOUT_MS,
-                })
-                .toBe(true)
-
+            // Before the first command there must not be a visible standby shell.
+            expect(await E2ETestHelper.readDlineOutput(userDataDir)).not.toContain("[TerminalPool] operation=warm_start")
             await sendWorkMessage(sidebar, TERMINAL_CAPTURE_REQUEST)
             await expectWorkMessageVisible(sidebar, "WORK_VSCODE_TERMINAL_CAPTURE_OK", { timeout: 60_000 })
             await sendWorkMessage(sidebar, TERMINAL_REUSE_REQUEST)
@@ -559,6 +550,9 @@ e2e(
                 .toBe(true)
             const terminalAcquires = parseTerminalEvents(terminalOutput, "acquire").slice(-2)
             expect(terminalAcquires).toHaveLength(2)
+            expect(parseTerminalEvents(terminalOutput, "warm").map((event) => event.terminalId)).toEqual([
+                terminalAcquires[0].terminalId,
+            ])
             expect(new Set(terminalAcquires.map((event) => event.terminalId)).size).toBe(1)
             expect(
                 parseTerminalEvents(terminalOutput, "warm").filter((event) => event.index > terminalAcquires[0].index),
@@ -566,7 +560,9 @@ e2e(
             ).toEqual([])
             expect(terminalOutput).not.toContain("[TerminalPool] operation=fallback")
             expect(terminalOutput).not.toContain("[TerminalPerf] phase=capability_failure")
+            expect(terminalOutput).not.toContain("[BackgroundPool] operation=ready")
             await switchToBackgroundExec(page, sidebar)
+            const standby = await expectStandby(userDataDir)
 
             await sendWorkMessage(sidebar, FOREGROUND_COMMAND_REQUEST)
             await expect(sidebar.getByText("WORK_FOREGROUND_COMMAND_OK", { exact: true })).toBeVisible({ timeout: 60_000 })
@@ -574,6 +570,7 @@ e2e(
             await expect(foregroundCard.getByTestId("command-execution-mode")).toHaveText("Foreground")
             await foregroundCard.getByRole("button", { name: FOREGROUND_COMMAND, exact: true }).click()
             await expect(foregroundCard.getByTestId("command-output-scroll")).toContainText("WORK_FOREGROUND_COMMAND_END")
+            await expectRefill(userDataDir, standby)
 
             await sendWorkMessage(sidebar, HANDOFF_COMMAND_REQUEST)
             const footer = sidebar.getByRole("contentinfo")

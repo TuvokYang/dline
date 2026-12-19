@@ -927,13 +927,22 @@ export async function getApiProfiles(controller: Controller, _request: EmptyRequ
             // read serves the hydrated in-memory Catalog without waking the watcher.
             if (await cleanRewriteApiProfiles(raw, profiles)) registryModelInfoRepairedPaths.add(filePath)
         }
-        // Flush any pending globalState writes before ensureProfileDefaults
-        // reads planModeProfile/actModeProfile, so it sees the latest values
-        // and doesn't incorrectly reset to the provider default.
-        stageStartedAt = performance.now()
-        await controller.stateManager.flushPendingState()
-        const firstFlushMs = Math.round(performance.now() - stageStartedAt)
-        const defaultsChanged = ensureProfileDefaults(controller, profiles)
+        // Settings mutations update the cache synchronously. A read with both
+        // bindings intact has no write to order against unrelated pending state.
+        const config = controller.stateManager.getGlobalApiConfiguration()
+        const matches = (id?: string, name?: string) => !!id && profiles.some((entry) => entry.id === id && entry.name === name)
+        let firstFlushMs = 0
+        let defaultsChanged = false
+        if (
+            !matches(config.planModeProfileId, config.planModeProfile) ||
+            !matches(config.actModeProfileId, config.actModeProfile)
+        ) {
+            // Re-read the defaults after the barrier before making any repair.
+            stageStartedAt = performance.now()
+            await controller.stateManager.flushPendingState()
+            firstFlushMs = Math.round(performance.now() - stageStartedAt)
+            defaultsChanged = ensureProfileDefaults(controller, profiles)
+        }
         // Only post state to webview if defaults actually changed (Bug fix:
         // posting on every read causes excessive webview re-renders and
         // contributes to updateApiProfiles call storms).

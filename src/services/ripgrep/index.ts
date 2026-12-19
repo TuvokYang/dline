@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel"
 import type { IgnoreController } from "@core/ignore/IgnoreController"
 import * as childProcess from "child_process"
 import * as path from "path"
@@ -164,7 +165,15 @@ async function execRipgrep(args: string[], scope: RipgrepBudgetScope, signal: Ab
 
 function runRipgrep(binPath: string, args: string[], signal: AbortSignal): Promise<string> {
     return new Promise((resolve, reject) => {
+        const tracing = process.env.E2E_TEST === "true" && process.env.DLINE_E2E_SEARCH_TIMING === "true"
         const rgProcess = childProcess.spawn(binPath, args)
+        let started = 0
+        if (tracing) {
+            rgProcess.once("spawn", () => {
+                started = Number(process.hrtime.bigint() / 1_000_000n)
+                channel("dline.e2e.search.spawn").publish(started)
+            })
+        }
         const rl = readline.createInterface({
             input: rgProcess.stdout,
             crlfDelay: Number.POSITIVE_INFINITY,
@@ -189,6 +198,10 @@ function runRipgrep(binPath: string, args: string[], signal: AbortSignal): Promi
             settled = true
             cleanup()
             rl.close()
+            if (tracing) {
+                const end = process.hrtime.bigint() / 1_000_000n
+                Logger.debug(`[SearchPerf] start=${started} end=${end} lines=${lineCount}`)
+            }
             if (error) reject(error)
             else resolve(output)
         }
@@ -308,6 +321,7 @@ export async function regexSearchFiles(
         clearTimeout(timeout)
         await ignoreFile?.dispose()
     }
+    const parseStart = performance.now()
     const results: SearchResult[] = []
     let currentResult: Partial<SearchResult> | null = null
 
@@ -351,15 +365,28 @@ export async function regexSearchFiles(
     // A deliberate descent checks the agent rules alone: the combined scan rules
     // exclude the named directory itself, so applying them here would discard
     // every match the caller just asked for.
-    const filteredResults = ignoreController
-        ? results.filter((result) =>
-              deliberateDescent && describeExclusion
-                  ? describeExclusion(result.filePath) !== "agent-restricted"
-                  : ignoreController.validateAccess(result.filePath, "scan"),
-          )
-        : results
+    const filterStart = performance.now()
+    const filteredResults: SearchResult[] = []
+    for (const result of results) {
+        const allowed =
+            !ignoreController ||
+            (deliberateDescent && describeExclusion
+                ? describeExclusion(result.filePath) !== "agent-restricted"
+                : ignoreController.validateAccess(result.filePath, "scan"))
+        if (!allowed) continue
+        filteredResults.push(result)
+        // The formatter reports a lower bound and consumes only this many allowed matches.
+        if (filteredResults.length === MAX_RESULTS) break
+    }
 
-    return formatResults(filteredResults, cwd, deliberateDescent ? directoryPath : undefined)
+    const formatStart = performance.now()
+    const formatted = formatResults(filteredResults, cwd, deliberateDescent ? directoryPath : undefined)
+    if (process.env.E2E_TEST === "true" && process.env.DLINE_E2E_SEARCH_TIMING === "true") {
+        Logger.debug(
+            `[SearchPerf] hits=${results.length} parse=${filterStart - parseStart} filter=${formatStart - filterStart} format=${performance.now() - formatStart}`,
+        )
+    }
+    return formatted
 }
 
 const MAX_RIPGREP_MB = 0.25
