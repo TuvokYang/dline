@@ -350,6 +350,41 @@ ${setup}
         expect(submissions).not.toContain(command)
     })
 
+    it("delivers short Bash output when the command line is finalized only at execution end", async () => {
+        const { manager, terminal } = host()
+        manager.configure({
+            ...manager.getConfiguration(),
+            defaultTerminalProfile: process.platform === "win32" ? "git-bash" : "bash",
+        })
+        const tab = { ...terminal, sendText: vi.fn() }
+        createTerminal.mockReturnValue(tab)
+        const info = await manager.getOrCreateTerminal(cwd, undefined, request)
+        const command = `node -e "console.log('first'); console.log('last')"`
+        const result = manager.runCommand(info, command)
+        const lines: string[] = []
+        result.on("line", (line) => lines.push(line))
+        await result.started
+        let ended = false
+        const execution = {
+            commandLine: { value: "" },
+            read() {
+                const available = !ended
+                return (async function* () {
+                    if (available) yield "first\r\nlast\r\n"
+                })()
+            },
+        }
+        shellEvents.emit("start", { terminal: tab, execution })
+        expect(lines).toEqual([])
+        ended = true
+        execution.commandLine.value = command
+        shellEvents.emit("end", { terminal: tab, execution, exitCode: 0 })
+        await expect(result).resolves.toBeUndefined()
+        expect(lines.filter(Boolean)).toEqual(["first", "last"])
+        expect(result.getCompletionDetails?.().exitCode).toBe(0)
+        expect(tab.sendText).toHaveBeenCalledOnce()
+    })
+
     const bash = process.platform === "win32" ? process.env.DLINE_TEST_BASH : "/bin/bash"
     it.runIf(bash)("reports each full Bash command to shell integration but retains none at the prompt", async () => {
         const { warm, submissions } = host()

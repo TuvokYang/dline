@@ -36,7 +36,14 @@ const MARKER_SNAPSHOT_INITIAL_POLL_MS = 250
 const MARKER_SNAPSHOT_MAX_POLL_MS = 1_000
 
 interface ShellExecutionLike {
+    readonly commandLine?: { readonly value: string }
     read(): AsyncIterable<string>
+}
+
+interface PendingLine {
+    line: string
+    resolve: (reader?: AsyncIterator<string>) => void
+    candidate?: { execution: ShellExecutionLike; reader: AsyncIterator<string> }
 }
 
 function isShellExecutionLike(value: unknown): value is ShellExecutionLike {
@@ -78,7 +85,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
     private terminalEndSignal!: Promise<void>
     private resolveTerminalEndSignal: (() => void) | undefined
     private activeExecution: unknown
-    private pendingLine?: { line: string; resolve: (reader?: AsyncIterator<string>) => void }
+    private pendingLine?: PendingLine
     private readonly observedExecutions = new Set<unknown>()
     private supplementalReaderCount = 0
     private readonly executionStateWaiters = new Set<() => void>()
@@ -297,10 +304,13 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         }
     }
 
-    private readExecution(execution: ShellExecutionLike): AsyncIterator<string> {
+    private readExecution(
+        execution: ShellExecutionLike,
+        reader = execution.read()[Symbol.asyncIterator](),
+    ): AsyncIterator<string> {
         this.activeExecution = execution
         this.observedExecutions.add(execution)
-        return execution.read()[Symbol.asyncIterator]()
+        return reader
     }
 
     /** Bind to the actual start event when executeCommand can return an orphaned execution. Never resubmit. */
@@ -314,8 +324,17 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
             })
         } finally {
             clearTimeout(timer)
+            this.discardCandidate()
             this.pendingLine = undefined
         }
+    }
+
+    private discardCandidate(): void {
+        const pending = this.pendingLine
+        if (!pending?.candidate) return
+        const { reader } = pending.candidate
+        pending.candidate = undefined
+        void reader.return?.().catch(() => Logger.debug("[TerminalProcess] Unmatched stream already closed"))
     }
 
     /** Raw scrollback is not command output. Require both the wrapper echo and its exact exit marker. */
@@ -436,6 +455,20 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
 
     /** Accept completion metadata only from an execution observed after this command started. */
     acceptCompletionDetails(execution: unknown, details: TerminalCompletionDetails): boolean {
+        const pending = this.pendingLine
+        if (pending?.candidate && pending.candidate.execution === execution) {
+            if (!matchesLine(execution, pending.line)) {
+                const length = pending.candidate.execution.commandLine?.value?.length ?? 0
+                Logger.debug(`[TerminalProcess] Unmatched end: submitted=${pending.line.length} reported=${length}`)
+                this.discardCandidate()
+                return false
+            }
+            // VS Code has flushed this stream. Drain its queued output before signaling completion.
+            const candidate = pending.candidate
+            this.pendingLine = undefined
+            pending.resolve(this.readExecution(candidate.execution, candidate.reader))
+            return this.applyCompletionDetails(details, "drain")
+        }
         if (this.completionMarkerToken) {
             // VS Code can bind the shell's report to an execution other than the one it returned,
             // leaving that stream open forever, or end one split part of the wrapper. Any end on
@@ -452,9 +485,17 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
     /** Observe shell executions split by VS Code from the submitted command wrapper. */
     observeShellExecution(execution: unknown): void {
         const pending = this.pendingLine
-        if (pending && isShellExecutionLike(execution) && matchesLine(execution, pending.line)) {
-            this.pendingLine = undefined
-            pending.resolve(this.readExecution(execution))
+        if (pending && isShellExecutionLike(execution)) {
+            this.discardCandidate()
+            if (matchesLine(execution, pending.line)) {
+                this.pendingLine = undefined
+                pending.resolve(this.readExecution(execution))
+            } else {
+                // A start can carry provisional text. Subscribe now, but expose nothing until an exact match.
+                const length = execution.commandLine?.value?.length ?? 0
+                Logger.debug(`[TerminalProcess] Unmatched start: submitted=${pending.line.length} reported=${length}`)
+                pending.candidate = { execution, reader: execution.read()[Symbol.asyncIterator]() }
+            }
             return
         }
         if (!this.completionMarkerToken || this.completionEmitted || !isShellExecutionLike(execution)) return
@@ -501,7 +542,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         this.completionDetailsWaiter?.()
     }
 
-    private applyCompletionDetails(details: TerminalCompletionDetails): boolean {
+    private applyCompletionDetails(details: TerminalCompletionDetails, stream: "stop" | "drain" = "stop"): boolean {
         const exitCode = details.exitCode
         const signal = details.signal
         const hasExitCode = typeof exitCode === "number"
@@ -512,7 +553,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         if (hasSignal) this.signal = signal
         this.completionDetailsReceived = true
         this.completionVerified = true
-        this.signalTerminalEnd()
+        if (stream === "stop") this.signalTerminalEnd()
         this.completionDetailsWaiter?.()
         return true
     }
