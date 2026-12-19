@@ -806,7 +806,11 @@ describe("CheckpointTracker with tracked files in an unborn user repository", ()
             const shadowGit = simpleGit(path.dirname(await getShadowGitPath(hashWorkingDir(sandbox.workspacePath))))
             const taskStartHash = (await shadowGit.revparse(["HEAD"])).trim()
 
+            // Model a filesystem where Git sees identical metadata for both equal-size writes.
+            await shadowGit.raw(["config", "--local", "core.trustctime", "false"])
+            const timestamp = new Date("2020-01-01T00:00:00Z")
             await fs.writeFile(sandbox.staleFile, "written while nothing watched")
+            await fs.utimes(sandbox.staleFile, timestamp, timestamp)
             taskFiles.markWorkspaceScanRequired({ attributeToTask: false })
             const scanHash = await tracker.commit()
 
@@ -815,6 +819,7 @@ describe("CheckpointTracker with tracked files in an unborn user repository", ()
             expect(await tracker.getTaskDiffCount(taskStartHash, scanHash)).toBe(0)
 
             await fs.writeFile(sandbox.staleFile, "written again while unwatched")
+            await fs.utimes(sandbox.staleFile, timestamp, timestamp)
             taskFiles.trackModification(sandbox.trackedFile)
             await fs.writeFile(sandbox.trackedFile, "task change")
             taskFiles.markWorkspaceScanRequired({ attributeToTask: false })

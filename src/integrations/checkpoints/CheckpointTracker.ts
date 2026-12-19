@@ -625,8 +625,12 @@ class CheckpointTracker {
         // Read before staging: a newer change to an offered file still belongs to the next checkpoint.
         const watermark = this.taskFileTracker?.pendingWatermark()
         const requiresScan = options.forceWorkspaceScan || (this.taskFileTracker?.isWorkspaceScanRequired() ?? false)
-        const revision = await runCheckpointCommit(this.shadowGitPath, this.cwd, (git) =>
-            this.stageCheckpoint(git, files, options, requiresScan),
+        const attributeScan = options.attributeScanToTask ?? this.taskFileTracker?.isScanAttributedToTask() ?? true
+        const scan = requiresScan ? (attributeScan ? "task" : "observed") : "none"
+        // Without a watcher, equal-size edits can go unnoticed even by the scan's change preflight.
+        const indexMode = scan === "observed" ? "fresh" : "cached"
+        const revision = await runCheckpointCommit(this.shadowGitPath, this.cwd, indexMode, (git) =>
+            this.stageCheckpoint(git, files, options.observedFiles ?? [], scan),
         )
         if (revision && watermark !== undefined) {
             this.taskFileTracker?.settlePending([...files, ...(options.observedFiles ?? [])], watermark)
@@ -638,18 +642,15 @@ class CheckpointTracker {
     private async stageCheckpoint(
         git: SimpleGit,
         files: string[],
-        options: CheckpointCommitOptions,
-        requiresWorkspaceScan: boolean,
+        observedFiles: readonly string[],
+        scan: "none" | "task" | "observed",
     ): Promise<boolean> {
-        const attributeScan = options.attributeScanToTask ?? this.taskFileTracker?.isScanAttributedToTask() ?? true
-        const observedFiles = options.observedFiles ?? []
-
         // The subject of the last commit, which holds whatever the branches below left staged.
         let finalMessage = this.getTaskCheckpointCommitMessage()
-        if (requiresWorkspaceScan) {
+        if (scan !== "none") {
             const hasWorkspaceChanges = await this.gitOperations.hasWorkspaceChanges(git, this.taskId)
             if (!hasWorkspaceChanges) return true
-            if (!attributeScan) {
+            if (scan === "observed") {
                 // The scan may find anyone's changes. The files this task edited are
                 // committed first under its own subject, and the rest goes apart.
                 if (files.length > 0 && !(await this.commitPaths(git, files, this.getTaskCheckpointCommitMessage()))) {

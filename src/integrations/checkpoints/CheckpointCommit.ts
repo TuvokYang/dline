@@ -22,6 +22,7 @@ export function isGitTimeout(error: unknown): boolean {
 export async function runCheckpointCommit(
     shadow: string,
     workspace: string,
+    indexMode: "cached" | "fresh",
     stage: (git: SimpleGit) => Promise<boolean>,
 ): Promise<string | undefined> {
     const options = {
@@ -53,11 +54,13 @@ export async function runCheckpointCommit(
     const staged = path.join(attempt, "index")
     try {
         await fs.writeFile(path.join(attempt, "HEAD"), `${base}\n`)
-        // Keep the stat cache for workspace scans, but never inherit staged paths from a previous attempt.
-        try {
-            await fs.copyFile(index, staged)
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+        // read-tree preserves matching stat entries. Start without them when metadata cannot identify edits.
+        if (indexMode === "cached") {
+            try {
+                await fs.copyFile(index, staged)
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+            }
         }
         git.env({ ...env, GIT_DIR: attempt, GIT_INDEX_FILE: staged })
         await git.raw(["read-tree", "--reset", "HEAD"])
