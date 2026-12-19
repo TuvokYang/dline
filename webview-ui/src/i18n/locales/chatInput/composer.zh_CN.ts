@@ -149,7 +149,7 @@ export const composerZhCN = {
     "chatInput.auto.group.feature": "功能操作",
     "chatInput.auto.docs": "文档",
     "chatInput.auto.notifications": "启用通知",
-    "chatInput.auto.notificationLocation": "通知位置：系统桌面",
+    "chatInput.auto.notificationLocation": "在 Dline 中快速处理授权和追问，后台优先尝试桌面通知。",
     "chatInput.auto.readFiles.label": "读取项目文件",
     "chatInput.auto.readFiles.short": "读取",
     "chatInput.auto.readFilesExternally.label": "读取所有文件",

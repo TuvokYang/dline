@@ -1,7 +1,7 @@
 import { cn } from "@heroui/react"
-import { parseFocusChainItem } from "@shared/focus-chain-utils"
 import { CheckIcon, CircleIcon } from "lucide-react"
 import React, { useEffect, useRef } from "react"
+import { checklistSections } from "./checklistSections"
 import LightMarkdown from "./LightMarkdown"
 
 interface ChecklistRendererProps {
@@ -10,68 +10,11 @@ interface ChecklistRendererProps {
     scrollRef?: React.RefObject<HTMLDivElement>
 }
 
-interface ChecklistItem {
-    checked: boolean
-    text: string
-}
-
-interface ChecklistSection {
-    heading: string | null
-    items: ChecklistItem[]
-}
-
 const ChecklistRenderer: React.FC<ChecklistRendererProps> = ({ text, scrollRef }) => {
     const latestItem = useRef<HTMLDivElement>(null)
     const lastScroll = useRef(Number.NEGATIVE_INFINITY)
 
-    const parseChecklistSections = (text: string): ChecklistSection[] => {
-        const lines = text.split("\n")
-        const sections: ChecklistSection[] = []
-        let currentHeading: string | null = null
-        let currentItems: ChecklistItem[] = []
-
-        for (const line of lines) {
-            const trimmedLine = line.trim()
-            if (!trimmedLine) {
-                continue
-            }
-
-            // Match ## headings as section titles
-            if (trimmedLine.startsWith("## ")) {
-                // Save previous section if it has items
-                if (currentItems.length > 0) {
-                    sections.push({ heading: currentHeading, items: [...currentItems] })
-                }
-                currentHeading = trimmedLine.replace(/^##\s+/, "")
-                currentItems = []
-                continue
-            }
-
-            // Match # headings as main title
-            if (trimmedLine.startsWith("# ")) {
-                if (currentItems.length > 0) {
-                    sections.push({ heading: currentHeading, items: [...currentItems] })
-                }
-                currentHeading = trimmedLine.replace(/^#\s+/, "")
-                currentItems = []
-                continue
-            }
-
-            const parsed = parseFocusChainItem(trimmedLine)
-            if (parsed) {
-                currentItems.push({ checked: parsed.checked, text: parsed.text })
-            }
-        }
-
-        // Save last section
-        if (currentItems.length > 0) {
-            sections.push({ heading: currentHeading, items: [...currentItems] })
-        }
-
-        return sections
-    }
-
-    const sections = parseChecklistSections(text)
+    const sections = checklistSections(text)
 
     const items = sections.flatMap((section) => section.items)
     const completed = items.reduce((last, item, index) => (item.checked ? index : last), -1)

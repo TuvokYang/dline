@@ -165,7 +165,8 @@ export const composerEn = {
     "chatInput.auto.group.feature": "Feature operations",
     "chatInput.auto.docs": "Docs",
     "chatInput.auto.notifications": "Enable notifications",
-    "chatInput.auto.notificationLocation": "Notification location: Desktop",
+    "chatInput.auto.notificationLocation":
+        "Review requests in Dline. In the background, desktop notifications are used when available.",
     "chatInput.auto.readFiles.label": "Read project files",
     "chatInput.auto.readFiles.short": "Read",
     "chatInput.auto.readFilesExternally.label": "Read all files",

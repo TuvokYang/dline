@@ -8,6 +8,7 @@ import { AutoApprovalSettings } from "./AutoApprovalSettings"
 import { ApiConfiguration } from "./api"
 import { BrowserSettings } from "./BrowserSettings"
 import type { ChatInputSendShortcut } from "./ChatInputSendShortcut"
+import type { ResultInterval } from "./chat/resultInterval"
 import { ClineRulesToggles } from "./cline-rules"
 import type { CodeExecutionPresentationV1 } from "./code-execution-tools"
 import type { CompactionFailureKind } from "./context-compaction-failure"
@@ -469,6 +470,8 @@ export interface UiMessage {
      * original result text, which would drop any marker appended to it.
      */
     completionHasChanges?: boolean
+    /** Transport-only usage from the task's settled transcript, not a second durable total. */
+    resultInterval?: ResultInterval
     isOperationOutsideWorkspace?: boolean
     conversationHistoryIndex?: number
     /**

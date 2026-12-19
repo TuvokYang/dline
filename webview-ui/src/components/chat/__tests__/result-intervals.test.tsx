@@ -1,11 +1,16 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
-import { GetTaskRateMetricsResponse, TaskRateUsageQuality } from "@shared/proto/dline/task"
-import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
+import {
+    GetResultIntervalResponse,
+    GetTaskRateMetricsResponse,
+    TaskRateMetricsResolution,
+    TaskRateUsageQuality,
+} from "@shared/proto/dline/task"
+import { convertClineMessageToProto, convertProtoToClineMessage } from "@shared/proto-conversions/cline-message"
 import { act, renderHook, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useResultStats } from "../chat-view/hooks/useResultStats"
 
-const rpc = vi.hoisted(() => ({ fetchMessage: vi.fn(), getTaskRateMetrics: vi.fn() }))
+const rpc = vi.hoisted(() => ({ getResultInterval: vi.fn(), getTaskRateMetrics: vi.fn() }))
 vi.mock("@/services/grpc-client", () => ({ TaskServiceClient: rpc }))
 vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => state }))
 
@@ -24,6 +29,7 @@ function measurement(duration: number, tokensOut: number) {
     return {
         providerDurationMs: duration,
         providerRoundCount: 1,
+        requestCount: 1,
         outputTokens: tokensOut,
         inputTokens: 25,
         usageAvailable: true,
@@ -34,7 +40,7 @@ function measurement(duration: number, tokensOut: number) {
 beforeEach(() => {
     state.taskViewState = { taskId: "task", taskInstanceId: "opening" }
     state.firstItemIndex = 0
-    rpc.fetchMessage.mockReset()
+    rpc.getResultInterval.mockReset()
     rpc.getTaskRateMetrics.mockReset().mockResolvedValue(GetTaskRateMetricsResponse.create(state.taskViewState))
 })
 
@@ -77,7 +83,11 @@ describe("result intervals in the chat history", () => {
             outputTokens: 100,
             cacheHitRate: 0.4,
         })
-        expect(rpc.getTaskRateMetrics.mock.calls[0][0]).toMatchObject({ startMs: 5001, endMs: 35001 })
+        expect(rpc.getTaskRateMetrics.mock.calls[0][0]).toMatchObject({
+            startMs: 5001,
+            endMs: 35001,
+            resolution: TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_RESULT,
+        })
         rerender(done)
         expect(result.current).toMatchObject({ startedAt: 35000, rounds: 1, inputTokens: 50, cacheHitRate: 0, toolCalls: 1 })
         expect(result.current?.toolUsage).toEqual([{ tool: "attempt_completion", count: 1 }])
@@ -90,11 +100,19 @@ describe("result intervals in the chat history", () => {
     it("reads through the message window and fills a missing request without counting subagent usage twice", async () => {
         state.firstItemIndex = 2
         state.clineMessages = [{ ts: 32000, type: "say", say: "subagent_usage", text: '{"tokensIn":5,"tokensOut":4}' }, report]
-        rpc.fetchMessage.mockResolvedValue({
-            ...state.taskViewState,
-            startIndex: 0,
-            messages: [plan, send(9000, {})].map(convertClineMessageToProto),
-        })
+        rpc.getResultInterval.mockResolvedValue(
+            GetResultIntervalResponse.create({
+                ...state.taskViewState,
+                interval: {
+                    startedAt: 5000,
+                    endedAt: report.ts,
+                    rounds: 1,
+                    incomplete: true,
+                    requests: {},
+                    additional: { inputTokens: 5, outputTokens: 4 },
+                },
+            }),
+        )
         rpc.getTaskRateMetrics.mockResolvedValue(
             GetTaskRateMetricsResponse.create({ ...state.taskViewState, points: [measurement(2000, 100)] }),
         )
@@ -102,6 +120,65 @@ describe("result intervals in the chat history", () => {
         expect(result.current).toBeUndefined()
         await waitFor(() => expect(result.current?.tps).toBe(50))
         expect(result.current).toMatchObject({ startedAt: 5000, inputTokens: 30, outputTokens: 104, rounds: 1 })
+    })
+
+    it("shows totals on the final frame and resolves a reopened history once even if the visible page moves", async () => {
+        const interval = {
+            startedAt: 5000,
+            endedAt: done.ts,
+            rounds: 1,
+            requests: { inputTokens: 100, outputTokens: 30, cacheReads: 70 },
+            additional: {},
+            toolCalls: 1,
+            toolUsage: [{ tool: "attempt_completion", count: 1 }],
+            compactions: 0,
+            incomplete: false,
+        }
+        const row = convertProtoToClineMessage(convertClineMessageToProto({ ...done, resultInterval: interval }))
+        state.firstItemIndex = 840
+        state.clineMessages = [row]
+        const { result, rerender } = renderHook(useResultStats, { initialProps: row })
+        const expected = { inputTokens: 100, outputTokens: 30, cacheHitRate: 0.7 }
+        expect(result.current).toMatchObject(expected)
+        expect(rpc.getResultInterval).not.toHaveBeenCalled()
+        const history = Promise.withResolvers<GetResultIntervalResponse>()
+        rpc.getResultInterval.mockReturnValueOnce(history.promise)
+        state.taskViewState = { taskId: "task", taskInstanceId: "history" }
+        state.clineMessages = [done]
+        rerender(done)
+        expect(result.current).toBeUndefined()
+        state.firstItemIndex = 640
+        rerender(done)
+        await act(async () => history.resolve(GetResultIntervalResponse.create({ ...state.taskViewState, interval })))
+        expect(result.current).toMatchObject(expected)
+        expect(rpc.getResultInterval).toHaveBeenCalledTimes(1)
+        expect(rpc.getResultInterval.mock.calls[0][0]).toMatchObject({ ...state.taskViewState, resultTs: done.ts })
+    })
+
+    it.each([
+        { name: "all attempts", requests: 2, duration: 4000, output: 100, tps: 25 },
+        { name: "a missing request masked by retries", requests: 1, duration: 4000, output: 100, tps: undefined },
+        { name: "zero duration", requests: 2, duration: 0, output: 100, tps: undefined },
+        { name: "unrelated output", requests: 2, duration: 4000, output: 120, tps: undefined },
+    ])("uses only matching measured main-task output: $name", async ({ requests, duration, output, tps }) => {
+        state.clineMessages = [
+            plan,
+            send(7000, { tokensIn: 10, tokensOut: 30 }),
+            { ts: 8500, type: "say", say: "subagent_usage", text: '{"tokensOut":20}' },
+            send(39000, { tokensIn: 20, tokensOut: 70 }),
+            done,
+        ]
+        const response = GetTaskRateMetricsResponse.create({
+            ...state.taskViewState,
+            points: [{ ...measurement(duration, output), requestCount: requests, providerRoundCount: 3 }],
+        })
+        const pending = Promise.withResolvers<GetTaskRateMetricsResponse>()
+        rpc.getTaskRateMetrics.mockReturnValueOnce(pending.promise)
+        const { result } = renderHook(() => useResultStats(done))
+        expect(result.current?.outputTokens).toBe(120)
+        await act(async () => pending.resolve(response))
+        expect(result.current?.tps).toBe(tps)
+        expect(result.current?.outputTokens).toBe(120)
     })
 
     it("never carries a late rate into a reopened task or substitutes elapsed time for missing metrics", async () => {

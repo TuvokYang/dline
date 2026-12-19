@@ -6,6 +6,7 @@ import { HydrationFailed, HydrationPending } from "./components/common/Hydration
 import HistoryView from "./components/history/HistoryView"
 import McpView from "./components/mcp/configuration/McpConfigurationView"
 import OnboardingView from "./components/onboarding/OnboardingView"
+import { QuickReviewNotices } from "./components/quick-review/QuickReviewNotices"
 import SettingsView from "./components/settings/SettingsView"
 import WorktreesView from "./components/worktrees/WorktreesView"
 import { announceWebviewMounted } from "./config/platform.config"
@@ -104,6 +105,7 @@ const App = () => {
     return (
         <Providers>
             <AppContent />
+            <QuickReviewNotices />
         </Providers>
     )
 }

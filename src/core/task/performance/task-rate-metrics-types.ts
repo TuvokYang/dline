@@ -1,7 +1,7 @@
 import type { ApiRateMetricsResolution, ApiRateTokenQuality } from "./api-rate-metrics-types"
 import type { ApiRequestRoundStatus, ApiRequestRoundUsageQuality } from "./api-request-round-types"
 
-export type TaskRateMetricsResolution = "round" | ApiRateMetricsResolution
+export type TaskRateMetricsResolution = "result" | "round" | ApiRateMetricsResolution
 export type TaskRateRpmBasis = "execution_duration" | "provider_duration" | "legacy_active_seconds" | "unavailable"
 export type TaskRateUsageQuality = ApiRequestRoundUsageQuality | "mixed"
 

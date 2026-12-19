@@ -113,15 +113,6 @@ export class AttemptCompletionHandler implements IToolHandler, IPartialBlockHand
             throw error
         }
 
-        // Show notification if enabled
-        if (config.autoApprovalSettings.enableNotifications) {
-            showSystemNotification({
-                target: { taskId: config.taskId, messageTs: block.ts },
-                subtitle: getPrompt("toolHandlers", "attemptCompletionNotificationSubtitle"),
-                message: result.replace(/\n/g, " "),
-            })
-        }
-
         return this.commitAndPresentCompletion(config, block)
     }
 
@@ -168,6 +159,16 @@ export class AttemptCompletionHandler implements IToolHandler, IPartialBlockHand
                 )
             },
         })
+
+        // Target the published row, not a preview that can still be rejected or replaced.
+        if (config.autoApprovalSettings.enableNotifications) {
+            showSystemNotification({
+                kind: "completion",
+                target: { taskId: config.taskId, messageTs: commit.completionMessageTs ?? block.ts },
+                subtitle: getPrompt("toolHandlers", "attemptCompletionNotificationSubtitle"),
+                message: result.replace(/\n/g, " "),
+            })
+        }
 
         // The dialog opens while the completion settles, so input queued for it is
         // delivered at once; the round its answer starts waits for the settlement.

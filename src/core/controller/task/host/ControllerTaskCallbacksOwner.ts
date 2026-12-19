@@ -22,11 +22,11 @@ import { writeCommandRowFacts } from "@shared/commandRow"
 import type { UiAsk, UiMessage, UiSay } from "@shared/ExtensionMessage"
 import { type SubmittedInputRow, submittedRowFields } from "@shared/input-semantics/submitted-input"
 import type { ClineContent } from "@shared/messages/content"
-import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
 import { Logger } from "@shared/services/Logger"
 import type { DlineDefaultTool } from "@shared/tools"
 import type { ClineAskResponse } from "@shared/WebviewMessage"
 import { sendPartialMessageEvent } from "../../ui/subscribeToPartialMessage"
+import { liveMessage } from "../getResultInterval"
 
 export interface ControllerTaskCallbacksOwnerOptions {
     readonly controller: Controller
@@ -232,13 +232,12 @@ export class ControllerTaskCallbacksOwner {
     /** Deliver one in-memory row to the active surface without making delivery its durability boundary. */
     private async publishRow(row: UiMessage, description: string): Promise<void> {
         const opening = { taskId: this.options.taskId, taskInstanceId: this.options.taskInstanceId }
-        await sendPartialMessageEvent(this.options.controller, convertClineMessageToProto(row), opening).catch(
-            (error: unknown) => {
-                Logger.warn(
-                    `[Task ${this.options.taskId}] Could not publish ${description}: ${error instanceof Error ? error.message : String(error)}`,
-                )
-            },
-        )
+        const { controller } = this.options
+        await sendPartialMessageEvent(controller, liveMessage(controller, opening, row), opening).catch((error: unknown) => {
+            Logger.warn(
+                `[Task ${this.options.taskId}] Could not publish ${description}: ${error instanceof Error ? error.message : String(error)}`,
+            )
+        })
     }
 
     /**

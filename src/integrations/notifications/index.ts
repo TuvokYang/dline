@@ -5,6 +5,7 @@ import { HostProvider } from "@/hosts/host-provider"
 import { Logger } from "@/shared/services/Logger"
 
 interface NotificationOptions {
+    kind?: "followup" | "completion"
     target?: TaskFocusTarget
     title?: string
     subtitle?: string
@@ -147,6 +148,19 @@ export async function showSystemNotification(options: NotificationOptions): Prom
 
         if (!message) {
             throw new Error("Message is required")
+        }
+
+        const notices = HostProvider.isInitialized() ? HostProvider.get().taskNotices : undefined
+        // Interactive questions are announced from the durable dialog, not the handler's preview.
+        if (notices && options.kind === "followup") return
+        if (notices?.host.remote) {
+            const zh = notices.host.language() === "zh-CN"
+            if (options.target) {
+                notices.publish(options.target, zh ? "Dline：任务已完成" : "Dline: Task completed", zh ? "查看任务" : "View task")
+            } else {
+                await notices.host.prompt(zh ? "Dline：等待授权" : "Dline: Approval required", zh ? "确定" : "OK")
+            }
+            return
         }
 
         const normalizedOptions = {

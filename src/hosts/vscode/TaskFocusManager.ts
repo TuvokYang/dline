@@ -41,7 +41,8 @@ export class TaskFocusManager {
         return true
     }
 
-    private async focus(target: TaskFocusTarget): Promise<void> {
+    /** Only use targets resolved by this window, never a task id supplied by a Webview. */
+    async focus(target: TaskFocusTarget): Promise<void> {
         const generation = ++this.generation
         const { taskId } = target
         const provider = this.findTask(taskId) ?? (await this.openHistory(taskId))

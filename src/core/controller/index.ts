@@ -151,6 +151,7 @@ import { cleanupStateSubscriptions, sendAccountUsageUpdate, sendStatePatch, send
 import { projectTaskHistory } from "./state/taskHistoryProjection"
 import { awaitDispatchableDialog, resolveCompatibleHistoryAction } from "./task/awaitDispatchableDialog"
 import { composeBackgroundHandoffAvailability } from "./task/BackgroundHandoffAvailability"
+import { DialogNotices } from "./task/DialogNotices"
 import { describeDialogState, describeDispatch } from "./task/describeInteractionDispatch"
 import { dispatchInteraction } from "./task/dispatchInteraction"
 import { HistoryDisplaySession } from "./task/HistoryDisplaySession"
@@ -622,7 +623,8 @@ export class Controller {
     private lockPollGeneration = 0
     private readonly lockTakeoverTimers = new Set<NodeJS.Timeout>()
     // Replaced on every heartbeat start, so a tick from an earlier lease cannot act
-    private lockHeartbeatLease?: { readonly taskId: string }
+    private lockHeartbeatLease?: { readonly taskId: string; readonly maintenance: AbortController }
+    private pruningLogs?: Promise<void>
     private lockHeartbeatPending?: Promise<void>
     // Whether the current task has an active lock
     private taskLockAcquired = false
@@ -1314,6 +1316,7 @@ export class Controller {
     detachUi(): void {
         if (this.uiDetached) return
         this.uiDetached = true
+        if (HostProvider.isInitialized()) HostProvider.get().taskNotices?.detach(this)
         stopAutomaticModelRefresh(this)
         this.clearPendingStatePost()
         this.stopAccountUsagePolling()
@@ -1525,7 +1528,6 @@ export class Controller {
                 Logger.debug(`[Task ${taskId}] Task lock acquired`)
                 this.trajectoryAdmission.admit(taskId)
                 this.startLockHeartbeat(taskId)
-                await this.pruneOwnedCommandLogs(taskId)
                 // Holding the lock means no other window writes here, so stale temp files are a crashed writer's.
                 void cleanupStaleTaskTempFiles(taskId).catch((error) =>
                     Logger.warn(`[Task ${taskId}] Stale temp file cleanup failed:`, error),
@@ -1577,9 +1579,13 @@ export class Controller {
             logInitStage("message_stores_open", taskId)
 
             const terminalExecutionMode = vscodeTerminalExecutionMode ?? "vscodeTerminal"
+            let notices: DialogNotices | undefined
             const taskView = new KernelTaskViewPort({
                 // CommitPipeline invokes this only after the canonical state is durable.
-                publishCommitted: async () => this.postTaskViewPatchToWebview({ syncInputQueue: true }),
+                publishCommitted: async (view) => {
+                    notices?.committed(view)
+                    await this.postTaskViewPatchToWebview({ syncInputQueue: true })
+                },
                 // Streaming projections are superseded by the newest projection in
                 // the same microtask instead of rebuilding the full ExtensionState.
                 publishTransient: () => this.scheduleTaskViewPatch(),
@@ -1611,6 +1617,7 @@ export class Controller {
                     uiMessage,
                     apiConversation,
                     taskIsFavorited: historyItem?.isFavorited,
+                    previousSize: historyItem?.size,
                     legacyConversationHistoryDeletedRange: historyItem?.conversationHistoryDeletedRange,
                     updateTaskHistory: (item) => workspaceHistoryManager.publishMetadata(item, workspaceHistorySession),
                     publishTaskHistoryClose: () => workspaceHistoryManager.closeTask(workspaceHistorySession),
@@ -1649,6 +1656,8 @@ export class Controller {
                     ? readHistoryContextWindowIndicator(historyItem.contextWindowIndicator, taskId)
                     : undefined,
             })
+            const delivery = HostProvider.isInitialized() ? HostProvider.get().taskNotices : undefined
+            if (delivery) notices = new DialogNotices(this, this.task, delivery)
         } catch (error) {
             await this.rollbackUnownedOpening(taskId, () => workspaceHistoryManager.closeTask(workspaceHistorySession))
             throw error
@@ -1902,7 +1911,9 @@ export class Controller {
                     await Promise.all(rows.map((row) => sendPartialMessageEvent(this, convertClineMessageToProto(row), session)))
                     await this.postStateToWebview()
                 }
-                const [owned] = await Promise.all([ownerless, session.load({ ownerless, onMaintained })])
+                const stillOwnerless = async () =>
+                    this.historyDisplaySession === session && !(await this.lockService.checkTaskLock(session.taskId)).isLocked
+                const [owned] = await Promise.all([ownerless, session.load({ ownerless, stillOwnerless, onMaintained })])
                 if (this.historyDisplaySession !== session || owned) return
                 // The surface no longer owns the lock a previous task held, so an
                 // unlock must take the task over rather than find it already owned.
@@ -2051,13 +2062,16 @@ export class Controller {
      * Bound the task's retained command logs once its lock is held.
      *
      * Chat rows and Activities keep clickable paths into this directory, so the
-     * budget is enforced before the session writes new logs and never on a task
+     * budget applies only to logs older than this lease and never on a task
      * another window owns. Failure is reported and ignored: losing the prune is
      * not a reason to fail task startup.
      */
-    private async pruneOwnedCommandLogs(taskId: string): Promise<void> {
+    private async pruneOwnedCommandLogs(taskId: string, signal: AbortSignal): Promise<void> {
+        const before = Date.now()
         try {
-            const result = await pruneTaskCommandLogs(taskId)
+            await new Promise<void>((resolve) => setImmediate(resolve))
+            if (signal.aborted) return
+            const result = await pruneTaskCommandLogs(taskId, undefined, { before, signal })
             if (result.deletedCount > 0) {
                 Logger.info(
                     `[Task ${taskId}] Pruned command logs: deleted=${result.deletedCount} freedBytes=${result.freedBytes}`,
@@ -2353,12 +2367,19 @@ export class Controller {
                         { clearRuntimeOverrides: true },
                     )
                     let rebuilt = false
+                    const rebuildStart = performance.now()
                     try {
                         await session.owners.api.rebuild({ abortPrevious: true })
                         rebuilt = true
+                        const flushStart = performance.now()
                         // The switch is committed only once the binding is on disk, as dev
                         // did: History Resume and other windows read the task settings file.
                         await this.stateManager.flushPendingState()
+                        if (process.env.E2E_TEST === "true" && process.env.DLINE_E2E_SEARCH_TIMING === "true") {
+                            Logger.debug(
+                                `[SwitchPerf] end=${Date.now()} rebuild=${flushStart - rebuildStart} flush=${performance.now() - flushStart}`,
+                            )
+                        }
                     } catch (error) {
                         // Neither the handler nor the bindings may claim a switch that did not commit.
                         session.owners.settings.restoreProfileState(previous)
@@ -4078,8 +4099,9 @@ export class Controller {
      */
     private startLockHeartbeat(taskId: string): void {
         if (this.lockHeartbeatTimer) clearInterval(this.lockHeartbeatTimer)
-        const lease = { taskId }
+        const lease = { taskId, maintenance: new AbortController() }
         this.lockHeartbeatLease = lease
+        this.pruningLogs = this.pruneOwnedCommandLogs(taskId, lease.maintenance.signal)
         this.lockHeartbeatTimer = setInterval(() => {
             if (this.lockHeartbeatLease !== lease || this.lockHeartbeatPending) return
             const pending = this.lockService
@@ -4088,10 +4110,12 @@ export class Controller {
                     const opening = this.currentOpening()
                     if (held || this.lockHeartbeatLease !== lease || opening?.taskId !== taskId) return
                     // Another instance owns the lock now, so this opening must stop writing.
+                    lease.maintenance.abort()
                     Logger.warn(`[Lock] Ownership lost for task ${taskId}`)
                     // Before close is even queued: it may wait behind other lifecycle work.
                     this.trajectoryAdmission.revoke()
                     this.task?.assembly.runtime.ownershipLost()
+                    if (HostProvider.isInitialized()) HostProvider.get().taskNotices?.release(this)
                     void this.clearTask({ expectedOpening: opening, closeReason: "lock_lost" }).catch((error) =>
                         Logger.error("[Lock] Failed to close lock-lost task:", error),
                     )
@@ -4107,10 +4131,12 @@ export class Controller {
     /** Stop the heartbeat for this task and drain an in-flight touch before the lock is released. */
     private async stopLockHeartbeat(taskId: string): Promise<void> {
         if (this.lockHeartbeatLease?.taskId !== taskId) return
+        this.lockHeartbeatLease.maintenance.abort()
         this.lockHeartbeatLease = undefined
         if (this.lockHeartbeatTimer) clearInterval(this.lockHeartbeatTimer)
         this.lockHeartbeatTimer = undefined
-        await this.lockHeartbeatPending
+        await Promise.all([this.lockHeartbeatPending, this.pruningLogs])
+        this.pruningLogs = undefined
     }
 
     private async releaseOwnedTaskLock(taskId: string): Promise<void> {
@@ -4258,6 +4284,7 @@ export class Controller {
         // remaining step is durability work that no longer has a visible effect.
         task?.beginClose()
         task?.owners.prompt.beginDispose()
+        if (HostProvider.isInitialized()) HostProvider.get().taskNotices?.release(this)
         this.task = undefined
         this.syncTaskMcp()
         this.historyDisplaySession = undefined

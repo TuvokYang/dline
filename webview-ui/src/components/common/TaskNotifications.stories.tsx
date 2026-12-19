@@ -1,18 +1,9 @@
-import { DLINE_MARK_PATH, DLINE_MARK_VIEW_BOX } from "@shared/brand/dlineMarkPaths"
 import type { Meta, StoryObj } from "@storybook/react-vite"
-import {
-    CircleAlert,
-    CircleCheck,
-    FileText,
-    Folder,
-    ListChecks,
-    MessageCircleQuestion,
-    MessageSquareText,
-    Shield,
-    X,
-} from "lucide-react"
+import { CircleAlert, CircleCheck, FileText, ListChecks, MessageCircleQuestion, MessageSquareText, Shield, X } from "lucide-react"
 import { type CSSProperties, type ReactElement, useState } from "react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { notificationDesktop as desktop } from "@/config/storybook/notificationDesktop"
+import { NotificationBrand } from "./NotificationBrand"
 
 // Design study only: Windows owns the native toast surface and its controls.
 const states = {
@@ -99,14 +90,6 @@ const interactions: Sample[] = [
 const inline: CSSProperties = { display: "flex", alignItems: "center", gap: 6, minWidth: 0 }
 const singleLine: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }
 
-// The curves cross the cards so the blur is visible independently of the glass tint.
-const wallpaper = [
-    "radial-gradient(ellipse 75% 105% at 108% 125%, #7b91ec 28%, #bcbdfb 63%, #f2eaff 64%, transparent 75%)",
-    "radial-gradient(ellipse 88% 115% at -8% -28%, #b9ecfb 40%, #77b5fa 70%, #d1eeff 70.5%, transparent 86%)",
-    "radial-gradient(ellipse 65% 120% at 14% 135%, #6eaff6 28%, #7cdbde 58%, #d2f8ff 59%, transparent 79%)",
-    "linear-gradient(116deg, #b6e6ff, #9caef5 52%, #efdcff 85%)",
-].join(",")
-
 const glass: CSSProperties = {
     minWidth: 0,
     background: "linear-gradient(120deg, rgb(255 255 255 / 60%), rgb(247 252 255 / 35%))",
@@ -114,15 +97,6 @@ const glass: CSSProperties = {
     border: "1px solid rgb(255 255 255 / 62%)",
     borderRadius: 14,
     boxShadow: "inset 0 1px 0 #ffffff70, 0 8px 24px #243b771a, 0 2px 5px #3248850a",
-}
-
-function AppIcon() {
-    return (
-        <svg aria-hidden="true" height="20" style={{ flexShrink: 0 }} viewBox={DLINE_MARK_VIEW_BOX} width="20">
-            <rect fill="#2266ce" height="32" rx="8" width="32" />
-            <path d={DLINE_MARK_PATH} fill="white" transform="translate(4 4) scale(.75)" />
-        </svg>
-    )
 }
 
 function NotificationStatus({ state }: Pick<Sample, "state">) {
@@ -184,11 +158,7 @@ function Notification({ sample, compact, actions }: NotificationProps) {
                 </NotificationHint>
             )}
             <div style={{ ...inline, fontSize: 12, color: "#364962" }}>
-                <AppIcon />
-                <span style={{ fontWeight: 600, color: "#26364b" }}>Dline</span>
-                <span aria-hidden="true">·</span>
-                <Folder aria-hidden="true" size={13} style={{ flexShrink: 0 }} />
-                <span style={singleLine}>{sample.workspace}</span>
+                <NotificationBrand workspace={sample.workspace} />
                 {actions ? (
                     <button
                         aria-label="关闭通知"
@@ -210,13 +180,6 @@ function Notification({ sample, compact, actions }: NotificationProps) {
             <div style={{ ...singleLine, marginTop: 3, fontSize: 13, color: "#273951" }}>{summary}</div>
         </article>
     )
-}
-
-const desktop: CSSProperties = {
-    background: wallpaper,
-    color: "#17263b",
-    fontFamily: '"Segoe UI", "Microsoft YaHei UI", sans-serif',
-    lineHeight: 1.45,
 }
 
 function TaskNotifications({ examples }: { examples: Sample[] }) {

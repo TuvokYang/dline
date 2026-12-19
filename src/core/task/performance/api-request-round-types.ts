@@ -45,6 +45,8 @@ export interface ApiRequestRoundRangeQuery {
 }
 
 export interface ApiRequestRoundRangeSnapshotQuery {
+    /** Charts use completion time. A streamed result can precede its own send's completion. */
+    readonly timeBasis?: "started" | "completed"
     readonly startMs: number
     readonly endMs: number
     readonly pageSize: number

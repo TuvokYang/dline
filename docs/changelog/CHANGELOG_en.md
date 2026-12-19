@@ -12,7 +12,8 @@
 - Explicit deletes request the system trash without falling back to permanent deletion.
 - File operations expand while running and collapse on completion by default, with file links and deleted item types in results.
 - Activity summaries count calls and failures by file operation and list checklist changes separately.
-- Plan, report, and completion cards show timing, usage, and tool calls for each stage.
+- Local and remote tasks support approving, rejecting, or selecting a reply with an optional note in the current Dline view, with local desktop notifications attempted first in the background.
+- Finalized plan, report, and completion cards show each stage's timing, usage, cache hit rate, and tool calls, with TPS based on measured main-task generation time.
 - Checklists retain start and end times after archival and reopening.
 - Profiles can select persistent reasoning for supported models, with Codex options based on the selected account's model capabilities.
 

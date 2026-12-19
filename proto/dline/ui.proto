@@ -394,6 +394,31 @@ message ClineMessage {
   optional bool command_asks_approval = 46;
   // Projection-only committed source ordinal; absent on transient or unindexed rows.
   optional int64 message_index = 47;
+  // Transport-only summary on a finalized result, never part of the stored transcript.
+  optional ResultIntervalSummary result_interval = 48;
+}
+
+message ResultIntervalSummary {
+  message Usage {
+    optional int64 input_tokens = 1;
+    optional int64 output_tokens = 2;
+    optional int64 cache_reads = 3;
+    optional int64 cache_writes = 4;
+  }
+  message ToolCount {
+    string tool = 1;
+    uint32 count = 2;
+  }
+  int64 started_at = 1;
+  int64 ended_at = 2;
+  optional int64 work_ms = 3;
+  uint32 rounds = 4;
+  uint32 tool_calls = 5;
+  repeated ToolCount tool_usage = 6;
+  uint32 compactions = 7;
+  Usage requests = 8;
+  Usage additional = 9;
+  bool incomplete = 10;
 }
 
 message ShowWebviewEvent {
@@ -415,8 +440,69 @@ message AddToInputEvent {
   string selection = 3;
 }
 
+// A transient notification belongs to one VS Code window. Only the host resolves
+// the opaque id to the original task opening, dialog and allowed actions.
+message TaskNotice {
+  string id = 1;
+  enum Mode {
+    NONE = 0;
+    DESKTOP = 1;
+    CARD = 2;
+    WITHDRAW = 3;
+    RESOLVED = 4;
+    EXPIRED = 5;
+  }
+  Mode mode = 2;
+  string title = 3;
+  string body = 4;
+  optional TaskNoticeCard card = 5;
+  int64 expires_at = 6;
+}
+
+message TaskNoticeCard {
+  string task_id = 1;
+  string task_title = 2;
+  string workspace = 3;
+  optional string remote = 4;
+  optional string checklist = 5;
+  optional string question = 6;
+  repeated string options = 7;
+  optional string command = 8;
+  optional string directory = 9;
+  optional string reason = 10;
+  optional string tool = 11;
+  optional string detail = 12;
+}
+
+message TaskNoticeRequest {
+  string id = 1;
+  enum Action {
+    NONE = 0;
+    SHOWN = 1;
+    UNAVAILABLE = 2;
+    OPEN = 3;
+    FOCUS = 4;
+    DISMISS = 5;
+    APPROVE = 6;
+    REJECT = 7;
+    REPLY = 8;
+    RECEIVED = 9;
+  }
+  Action action = 2;
+  optional uint32 option = 3;
+  optional string text = 4;
+}
+
+message TaskNoticeResult {
+  bool accepted = 1;
+  string result = 2;
+}
+
 // UiService provides methods for managing UI interactions
 service UiService {
+  rpc subscribeToTaskNotices(EmptyRequest) returns (stream TaskNotice);
+  rpc actOnTaskNotice(TaskNoticeRequest) returns (TaskNoticeResult);
+
   // Scrolls to a specific settings section in the settings view
   rpc scrollToSettings(StringRequest) returns (KeyValuePair);
 

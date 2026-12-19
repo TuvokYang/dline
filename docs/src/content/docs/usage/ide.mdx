@@ -80,8 +80,8 @@ Assistant replies and folded activity summaries appear on the left. User message
 
 - Both timestamps show the local date and time down to seconds. Work time runs from the first request of each turn to the end of that turn, excluding waits between turns.
 - Rounds count model requests. The tool count includes the call that produced the current card. Hover over the tool count or focus it with the keyboard to see the tools used in that interval, most frequent first.
-- Input tokens include cache reads and writes. The cache hit rate is the share of total input read from cache. Hover over input and output for details.
-- TPS measures the main task model's output tokens per second of generation. `~` marks estimates and `—` means the value is unavailable.
+- Input, output, and cache hits can appear as soon as the card is final, before generation timing loads. Input includes cache reads and writes. The hit rate is the share of total input read from cache. Hover over input and output for details.
+- TPS divides the main task's output tokens by the measured generation time, including retries but excluding tools, subagents, and time waiting for you. A request belongs to the interval in which it started, even if the card preview appeared before generation ended. `~` marks estimates. Missing or mismatched timing leaves TPS unavailable (`—`), including in history.
 
 Activity summaries count to-do changes separately. Expand a change to review its reason and checklist. When a file path in a reply appears as a link, click the text to open it in the editor.
 

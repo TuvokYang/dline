@@ -52,6 +52,7 @@ import {
     getVscodeCommentReviewController,
 } from "./hosts/vscode/review/VscodeCommentReviewController"
 import { TaskFocusManager } from "./hosts/vscode/TaskFocusManager"
+import { createTaskNotices } from "./hosts/vscode/TaskNotices"
 import { VscodeTerminalManager } from "./hosts/vscode/terminal/VscodeTerminalManager"
 import { VscodeTerminalPool } from "./hosts/vscode/terminal/VscodeTerminalPool"
 import { DefaultVscodeTerminalPoolRuntime } from "./hosts/vscode/terminal/VscodeTerminalPoolRuntime"
@@ -101,6 +102,10 @@ export async function activate(context: vscode.ExtensionContext) {
         }
     }
     setupHostProvider(context)
+    const taskFocus = new TaskFocusManager(context.extension.id)
+    const taskNotices = createTaskNotices(context, taskFocus)
+    HostProvider.get().taskNotices = taskNotices
+    context.subscriptions.push(taskFocus, taskNotices)
     if (IS_DEV && !IS_E2E && DEV_WORKSPACE_FOLDER) {
         registerExtensionReloadWatcher(context, DEV_WORKSPACE_FOLDER)
     }
@@ -299,8 +304,6 @@ export async function activate(context: vscode.ExtensionContext) {
     })()
     context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(DIFF_VIEW_URI_SCHEME, diffContentProvider))
 
-    const taskFocus = new TaskFocusManager(context.extension.id)
-    context.subscriptions.push(taskFocus)
     if (vscode.env.uiKind === vscode.UIKind.Desktop) {
         HostProvider.get().taskNotificationUri = (target) => taskFocus.createLink(target)
     }

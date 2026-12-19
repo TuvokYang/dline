@@ -101,6 +101,8 @@ export async function getTaskRateMetrics(
 
 function toDomainResolution(resolution: TaskRateMetricsResolution): DomainResolution {
     switch (resolution) {
+        case TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_RESULT:
+            return "result"
         case TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_ROUND:
             return "round"
         case TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_MINUTE:

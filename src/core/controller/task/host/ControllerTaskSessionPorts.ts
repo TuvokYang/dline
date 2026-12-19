@@ -5,11 +5,11 @@ import { inputSemanticCatalogService } from "@core/controller/slash/input-semant
 import { OrchestratorController } from "@core/orchestrator/OrchestratorController"
 import { ActiveTaskContext } from "@core/task/active-tasks/ActiveTaskContextProvider"
 import type { TaskSessionPorts } from "@core/task/composition/TaskSessionPorts"
-import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
 import { listWorktrees } from "@utils/git-worktree"
 import { HostProvider } from "@/hosts/host-provider"
 import { featureFlagsService } from "@/services/feature-flags"
 import { sendPartialMessageEvent } from "../../ui/subscribeToPartialMessage"
+import { liveMessage } from "../getResultInterval"
 import type { TaskOpening } from "../opened-task"
 
 /**
@@ -63,7 +63,7 @@ export class ControllerTaskSessionPorts implements TaskSessionPorts {
             activeTaskCount: () => OrchestratorController.getInstance().getControllerCount(),
         }
         this.presentation = {
-            publish: (row) => sendPartialMessageEvent(controller, convertClineMessageToProto(row), opening),
+            publish: (row) => sendPartialMessageEvent(controller, liveMessage(controller, opening, row), opening),
         }
         this.semanticCatalog = {
             current: () => semanticCatalog.current(),

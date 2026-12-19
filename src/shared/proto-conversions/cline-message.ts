@@ -1,3 +1,4 @@
+import type { ResultInterval } from "@shared/chat/resultInterval"
 import {
     UiAsk as AppClineAsk,
     UiMessage as AppClineMessage,
@@ -19,6 +20,7 @@ import {
     type ImageGenerationPresentation as ProtoImageGenerationPresentation,
     ClineSay as ProtoSay,
     type SubmittedInput as ProtoSubmittedInput,
+    type ResultIntervalSummary,
 } from "@shared/proto/dline/ui"
 import { fromProtoSemanticResourceRef, toProtoSemanticResourceRef } from "@shared/proto-conversions/input-semantics/document"
 
@@ -293,6 +295,15 @@ function convertImageGenerationToProto(
     }
 }
 
+export function toResultSummary(interval: ResultInterval): ResultIntervalSummary {
+    return { ...interval, toolUsage: [...interval.toolUsage] }
+}
+
+export function fromResultSummary(summary?: ResultIntervalSummary): ResultInterval | undefined {
+    if (!summary?.requests || !summary.additional) return undefined
+    return { ...summary, requests: summary.requests, additional: summary.additional }
+}
+
 /**
  * Convert application UiMessage to proto UiMessage
  */
@@ -326,6 +337,7 @@ export function convertClineMessageToProto(message: AppClineMessage): ProtoCline
         checkpointWorkspaceRoots: message.checkpointWorkspaceRoots ?? [],
         isCheckpointCheckedOut: message.isCheckpointCheckedOut ?? false,
         completionHasChanges: message.completionHasChanges ?? false,
+        resultInterval: message.resultInterval && toResultSummary(message.resultInterval),
         isOperationOutsideWorkspace: message.isOperationOutsideWorkspace ?? false,
         conversationHistoryIndex: message.conversationHistoryIndex ?? 0,
         conversationHistoryDeletedRange: message.conversationHistoryDeletedRange
@@ -388,6 +400,9 @@ export function convertProtoToClineMessage(protoMessage: ProtoClineMessage): App
         type: protoMessage.type === ClineMessageType.ASK ? "ask" : "say",
     }
 
+    if (protoMessage.resultInterval?.endedAt === message.ts) {
+        message.resultInterval = fromResultSummary(protoMessage.resultInterval)
+    }
     if (protoMessage.messageIndex !== undefined) {
         message.messageIndex = protoMessage.messageIndex
     }

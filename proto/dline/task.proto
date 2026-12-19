@@ -58,6 +58,8 @@ service TaskService {
   rpc explainChanges(ExplainChangesRequest) returns (Empty);
   // Fetches messages for virtual scrolling
   rpc fetchMessage(FetchMessageRequest) returns (FetchMessageResponse);
+  // Summarize an interval whose opening boundary is outside the visible page.
+  rpc getResultInterval(GetResultIntervalRequest) returns (GetResultIntervalResponse);
   // Opens an existing task in a new Editor Tab window
   rpc openTaskInNewWindow(StringRequest) returns (Empty);
   // Opens a saved UI preview in an editor tab without opening another Task.
@@ -155,6 +157,8 @@ enum TaskRateMetricsResolution {
   TASK_RATE_METRICS_RESOLUTION_HOUR = 2;
   TASK_RATE_METRICS_RESOLUTION_DAY = 3;
   TASK_RATE_METRICS_RESOLUTION_ROUND = 4;
+  // One main-task aggregate by send start, with logical requests distinct from attempts.
+  TASK_RATE_METRICS_RESOLUTION_RESULT = 5;
 }
 
 enum TaskRateTokenQuality {
@@ -186,6 +190,18 @@ enum TaskRateRoundStatus {
   TASK_RATE_ROUND_STATUS_FAILED = 2;
   TASK_RATE_ROUND_STATUS_CANCELLED = 3;
   TASK_RATE_ROUND_STATUS_ABORTED = 4;
+}
+
+message GetResultIntervalRequest {
+  string task_id = 1;
+  string task_instance_id = 2;
+  int64 result_ts = 3;
+}
+
+message GetResultIntervalResponse {
+  string task_id = 1;
+  string task_instance_id = 2;
+  optional ResultIntervalSummary interval = 3;
 }
 
 message GetTaskRateMetricsRequest {

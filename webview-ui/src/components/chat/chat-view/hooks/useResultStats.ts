@@ -1,84 +1,41 @@
-import type { TaskViewState, UiMessage } from "@shared/ExtensionMessage"
-import { GetTaskRateMetricsRequest, TaskRateMetricsResolution } from "@shared/proto/dline/task"
-import { convertProtoToClineMessage } from "@shared/proto-conversions/cline-message"
+import { type ResultInterval, resultInterval } from "@shared/chat/resultInterval"
+import type { UiMessage } from "@shared/ExtensionMessage"
+import { GetResultIntervalRequest, GetTaskRateMetricsRequest, TaskRateMetricsResolution } from "@shared/proto/dline/task"
+import { fromResultSummary } from "@shared/proto-conversions/cline-message"
 import { useEffect, useMemo, useState } from "react"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { TaskServiceClient } from "@/services/grpc-client"
-import { fetchTaskMessages } from "@/services/task-messages"
-import {
-    isResultStart,
-    providerMetrics,
-    type ResultMetrics,
-    resultFigures,
-    resultIndex,
-    resultStartIndex,
-    summarizeResult,
-} from "../utils/resultCardStats"
-
-const PAGE_SIZE = 200
-
-type Opening = Pick<TaskViewState, "taskId" | "taskInstanceId">
-
-async function loadPrecedingRows(opening: Opening, before: number, isCurrent: () => boolean): Promise<UiMessage[] | undefined> {
-    const pages: UiMessage[][] = []
-    while (before > 0 && isCurrent()) {
-        const start = Math.max(0, before - PAGE_SIZE)
-        const count = before - start
-        const page = await fetchTaskMessages(opening, start, count)
-        if (!isCurrent() || Number(page.startIndex) !== start || page.messages.length !== count) return undefined
-        const rows = page.messages.map(convertProtoToClineMessage)
-        const anchor = resultStartIndex(rows, rows.length)
-        pages.push(anchor === -1 ? rows : rows.slice(anchor))
-        if (anchor !== -1) break
-        before = start
-    }
-    return isCurrent() ? pages.reverse().flat() : undefined
-}
+import { providerMetrics, type ResultMetrics, resultFigures } from "../utils/resultCardStats"
 
 export function useResultStats(result: UiMessage) {
-    const { clineMessages, firstItemIndex, messageIndexSpace, messageWindowRevision, taskViewState, taskTitleMessage } =
-        useExtensionState()
-    const { ts } = result
-    const window = useMemo(() => {
-        const end = resultIndex(clineMessages, ts)
-        return { start: resultStartIndex(clineMessages, end), end }
-    }, [clineMessages, ts])
+    const { clineMessages, firstItemIndex, messageIndexSpace, taskViewState, taskTitleMessage } = useExtensionState()
+    const { ts, resultInterval: pushed } = result
     const { taskId, taskInstanceId } = taskViewState ?? {}
-    const needsPrefix = window.start === -1 && window.end >= 0 && firstItemIndex > 0
-    const key = JSON.stringify([taskId, taskInstanceId, ts, firstItemIndex, messageIndexSpace, messageWindowRevision])
-    const [prefix, setPrefix] = useState<{ key: string; rows: UiMessage[] }>()
-
+    const taskStart = firstItemIndex === 0 ? taskTitleMessage?.ts : undefined
+    const local = useMemo(() => pushed ?? resultInterval(clineMessages, ts, taskStart), [clineMessages, pushed, taskStart, ts])
+    // Moving the visible page or publishing a checkpoint does not change a settled result's identity.
+    const key = JSON.stringify([taskId, taskInstanceId, messageIndexSpace, ts])
+    const [loaded, setLoaded] = useState<{ key: string; interval: ResultInterval }>()
+    const cached = loaded?.key === key ? loaded.interval : undefined
+    const needsSummary = !cached && !local && firstItemIndex > 0
     useEffect(() => {
-        if (!needsPrefix || !taskId || !taskInstanceId) return
+        if (!needsSummary || !taskId || !taskInstanceId) return
         let current = true
-        void loadPrecedingRows({ taskId, taskInstanceId }, firstItemIndex, () => current)
-            .then((rows) => {
-                if (current && rows) setPrefix({ key, rows })
+        void TaskServiceClient.getResultInterval(GetResultIntervalRequest.create({ taskId, taskInstanceId, resultTs: ts }))
+            .then((data) => {
+                if (!current || data.taskId !== taskId || data.taskInstanceId !== taskInstanceId) return
+                const interval = fromResultSummary(data.interval)
+                if (interval?.endedAt === ts) setLoaded({ key, interval })
             })
             .catch(() => {
-                // A closed opening or failed history read leaves the interval unavailable.
+                // The opening may have closed. Never display a partial page as the whole interval.
             })
         return () => {
             current = false
         }
-    }, [firstItemIndex, key, needsPrefix, taskId, taskInstanceId])
+    }, [key, needsSummary, taskId, taskInstanceId, ts])
 
-    const interval = useMemo(() => {
-        if (window.end < 0) return undefined
-        if (window.start >= 0) {
-            return summarizeResult(clineMessages[window.start].ts, result, clineMessages.slice(window.start + 1, window.end))
-        }
-        const earlier = needsPrefix ? (prefix?.key === key ? prefix.rows : undefined) : []
-        if (!earlier) return undefined
-        const first = earlier[0]
-        const anchor = first && isResultStart(first) ? first : taskTitleMessage
-        if (!anchor) return undefined
-        return summarizeResult(anchor.ts, result, [
-            ...earlier.slice(first === anchor ? 1 : 0),
-            ...clineMessages.slice(0, window.end),
-        ])
-    }, [clineMessages, key, needsPrefix, prefix, result, taskTitleMessage, window])
-
+    const interval = local ?? cached
     const startedAt = interval?.startedAt
     const rounds = interval?.rounds
     const rangeKey = JSON.stringify([taskId, taskInstanceId, messageIndexSpace, startedAt, ts, rounds])
@@ -86,15 +43,14 @@ export function useResultStats(result: UiMessage) {
     useEffect(() => {
         if (!taskId || !taskInstanceId || !rounds || startedAt === undefined || startedAt >= ts) return
         let current = true
-        // The RPC filters the exact half-open interval before bucketing. Adjacent cards never share a send.
+        // The final send can finish after the preview took its timestamp. Attribute by send start.
         void TaskServiceClient.getTaskRateMetrics(
             GetTaskRateMetricsRequest.create({
                 taskId,
                 taskInstanceId,
-                resolution: TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_DAY,
+                resolution: TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_RESULT,
                 startMs: startedAt + 1,
                 endMs: ts + 1,
-                maxPoints: 512,
             }),
         )
             .then((data) => {

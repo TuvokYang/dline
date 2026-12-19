@@ -111,6 +111,11 @@ export class TaskApiRequestRoundRepository implements ApiRequestRoundRepository 
         await this.initialize()
         await this.waitForWrites()
         const fields = ApiRequestRoundEntity.storage.fields
+        // Completion is indexed and never precedes the start, even for a send crossing the result boundary.
+        const range =
+            query.timeBasis === "started"
+                ? and(gte(fields.startedAtMs, query.startMs), lt(fields.startedAtMs, query.endMs))
+                : lt(fields.completedAtMs, query.endMs)
         // Read the newest physical rows first, then select the latest revision of
         // each round from that bounded slice. Ranking inside the same query lets
         // SQLite materialize the whole window before applying LIMIT, so the bound
@@ -122,17 +127,16 @@ export class TaskApiRequestRoundRepository implements ApiRequestRoundRepository 
             keyOf: ({ roundId }) => roundId,
             fetch: async (limit) => {
                 const result = await this.requireCollection().query({
-                    where: and(
-                        eq(fields.taskId, this.options.taskId),
-                        gte(fields.completedAtMs, query.startMs),
-                        lt(fields.completedAtMs, query.endMs),
-                    ),
+                    where: and(eq(fields.taskId, this.options.taskId), gte(fields.completedAtMs, query.startMs), range),
                     orderBy: [desc(fields.completedAtMs), desc(fields.revision)],
                     limit,
                 })
                 return result.records.map(fromApiRequestRoundEntity)
             },
         })
+        if (query.timeBasis === "started" && !scan.reachedWindowStart) {
+            throw new Error("Result interval exceeds the measured round scan limit")
+        }
         const rounds = selectLatestRevisions(scan.rows)
         const target = query.maxRounds ?? DEFAULT_RANGE_MAX_ROUNDS
         return rounds.length > target ? rounds.slice(-target) : rounds
