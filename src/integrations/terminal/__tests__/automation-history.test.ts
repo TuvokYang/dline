@@ -20,6 +20,11 @@ vi.mock("@/hosts/vscode/terminal/get-latest-output", () => ({ getLatestTerminalO
 const createTerminal = vi.hoisted(() => vi.fn<(options: TerminalOptions) => unknown>())
 const tabs = vi.hoisted(() => [] as { name: string }[])
 const workbenchCommand = vi.hoisted(() => vi.fn())
+const shellEvents = new EventEmitter()
+function subscribe(event: string, listener: (entry: unknown) => void) {
+    shellEvents.on(event, listener)
+    return { dispose: () => shellEvents.off(event, listener) }
+}
 vi.mock("vscode", async () => {
     const api = await import("@/test/vscode-mock")
     return {
@@ -34,6 +39,8 @@ vi.mock("vscode", async () => {
                 return tabs[0]
             },
             onDidCloseTerminal: () => ({ dispose() {} }),
+            onDidStartTerminalShellExecution: (listener: (entry: unknown) => void) => subscribe("start", listener),
+            onDidEndTerminalShellExecution: (listener: (entry: unknown) => void) => subscribe("end", listener),
         },
     }
 })
@@ -303,6 +310,44 @@ ${setup}
         expect(options.env).toMatchObject({ HISTFILE: "/dev/null", TOOLCHAIN: "configured" })
         expect(submissions).toEqual([expect.stringMatching(setup), "startup"])
         expect(process.env.HISTFILE).toBe("inherited")
+    })
+
+    it("captures only the matching Bash execution when the host omits the first input column", async () => {
+        const { manager, terminal, submissions } = host()
+        manager.configure({
+            ...manager.getConfiguration(),
+            defaultTerminalProfile: process.platform === "win32" ? "git-bash" : "bash",
+        })
+        const sent: string[] = []
+        const tab = { ...terminal, sendText: (line: string) => sent.push(line) }
+        createTerminal.mockReturnValue(tab)
+        const info = await manager.getOrCreateTerminal(cwd, undefined, request)
+        const command = "printf visible; (exit 7)"
+        const running = manager.runCommand(info, command)
+        const lines: string[] = []
+        running.on("line", (line) => lines.push(line))
+        await running.started
+        expect(sent).toHaveLength(1)
+        const previous = {
+            commandLine: { value: command.slice(1) },
+            async *read() {
+                yield "wrong\r\n"
+            },
+        }
+        shellEvents.emit("start", { terminal: tab, execution: previous })
+        const execution = {
+            commandLine: { value: sent[0].slice(1) },
+            async *read() {
+                yield "visible\r\n"
+                shellEvents.emit("end", { terminal: tab, execution, exitCode: 7 })
+            },
+        }
+        shellEvents.emit("start", { terminal: tab, execution })
+        shellEvents.emit("end", { terminal: tab, execution: previous, exitCode: 0 })
+        await running
+        expect(lines.filter(Boolean)).toEqual(["visible"])
+        expect(running.getCompletionDetails?.().exitCode).toBe(7)
+        expect(submissions).not.toContain(command)
     })
 
     const bash = process.platform === "win32" ? process.env.DLINE_TEST_BASH : "/bin/bash"

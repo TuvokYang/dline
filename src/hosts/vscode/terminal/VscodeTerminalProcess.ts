@@ -93,7 +93,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
     private outputCapacityGate: Promise<void> | undefined
     private releaseOutputCapacityGate: (() => void) | undefined
 
-    constructor() {
+    constructor(private readonly shellPath = "") {
         super()
         this.started = new Promise<number>((resolve) => {
             this.resolveStarted = resolve
@@ -158,9 +158,16 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         if (terminal.shellIntegration?.executeCommand) {
             const status = options.fallback ? statusFor(terminal, command) : undefined
             const submitted = status?.command ?? command
-            const streamIterator = status?.firstLine
-                ? await this.startPowerShellLine(terminal, submitted)
-                : this.readExecution(terminal.shellIntegration.executeCommand(submitted))
+            const bashLine =
+                !this.completionMarkerToken &&
+                /(?:^|[\\/])bash(?:\.exe)?$/i.test(this.shellPath) &&
+                !/[\r\n]/.test(submitted) &&
+                !!(vscode.window as vscode.Window).onDidStartTerminalShellExecution
+            // Bash may consume the first column when reporting the line. Pad the input, never relax matching.
+            const streamIterator =
+                status?.firstLine || bashLine
+                    ? await this.startLine(terminal, bashLine ? ` ${submitted}` : submitted)
+                    : this.readExecution(terminal.shellIntegration.executeCommand(submitted))
             if (!streamIterator) {
                 this.complete()
                 return
@@ -296,13 +303,13 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         return execution.read()[Symbol.asyncIterator]()
     }
 
-    /** A new PowerShell has already acknowledged setup, but executeCommand can still stall on its first prompt. */
-    private async startPowerShellLine(terminal: vscode.Terminal, line: string): Promise<AsyncIterator<string> | undefined> {
+    /** Bind to the actual start event when executeCommand can return an orphaned execution. Never resubmit. */
+    private async startLine(terminal: vscode.Terminal, line: string): Promise<AsyncIterator<string> | undefined> {
         let timer: NodeJS.Timeout | undefined
         try {
             return await new Promise<AsyncIterator<string> | undefined>((resolve, reject) => {
-                this.pendingLine = { line, resolve }
-                timer = setTimeout(() => reject(new Error("PowerShell did not acknowledge the submitted line")), 2_000)
+                this.pendingLine = { line: line.trim(), resolve }
+                timer = setTimeout(() => reject(new Error("Shell did not acknowledge the submitted line")), 2_000)
                 terminal.sendText(line, true)
             })
         } finally {

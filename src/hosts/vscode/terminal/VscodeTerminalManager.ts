@@ -256,7 +256,7 @@ export class VscodeTerminalManager implements ITerminalManager {
         vscodeTerminalInfo.busy = true
         vscodeTerminalInfo.lastCommand = command
         vscodeTerminalInfo.commandOwner = this.commandOwner
-        const process = new VscodeTerminalProcess()
+        const process = new VscodeTerminalProcess(vscodeTerminalInfo.shellPath ?? vscode.env.shell)
         this.processes.set(vscodeTerminalInfo.id, process)
         this.processesByTerminal.set(vscodeTerminalInfo.terminal, process)
         this.pool?.registerProcess(vscodeTerminalInfo, process)
