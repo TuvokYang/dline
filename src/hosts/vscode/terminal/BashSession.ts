@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto"
-import { unlink } from "node:fs/promises"
 import { posix } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { DlineRuntimeFileManager } from "@services/runtime-files"
-import pWaitFor from "p-wait-for"
-import { type Terminal, type Window, window } from "vscode"
+import type { Terminal } from "vscode"
+import { consumeProof, runShellSetup } from "./ShellSetup"
 
 const sessions = new WeakMap<Terminal, { root: string; stream: string; sequence: number }>()
 
@@ -41,26 +40,7 @@ export function bashSession(shell: string) {
 export function prepareBash(terminal: Terminal, command: string, timeout: number): Promise<void> | undefined {
     const session = sessions.get(terminal)
     if (!session) return undefined
-    return initialize(terminal, command, `${session.root}.0.log`, timeout)
-}
-
-async function initialize(terminal: Terminal, command: string, path: string, timeout: number): Promise<void> {
-    let ended = false
-    const subscription = (window as Window).onDidEndTerminalShellExecution?.((event) => {
-        if (event.terminal === terminal) ended = true
-    })
-    try {
-        terminal.sendText(`${command}; Dline 0`, true)
-        await pWaitFor(
-            () => {
-                if (terminal.exitStatus) throw new Error("Bash closed during initialization")
-                return (!subscription || ended) && consume(path)
-            },
-            { interval: 25, timeout },
-        )
-    } finally {
-        subscription?.dispose()
-    }
+    return runShellSetup(terminal, `${command}; Dline 0`, `${session.root}.0.log`, timeout)
 }
 
 export function bashSubmission(terminal: Terminal, command: string): BashSubmission | undefined {
@@ -106,17 +86,7 @@ export async function readBashOutput(reader: AsyncIterator<string>, frame: strin
 /** Only the current submission may consume its acknowledgment; the owner bounds the wait. */
 export async function confirmBash(path: string, active: () => boolean): Promise<void> {
     while (active()) {
-        if (await consume(path)) return
+        if (await consumeProof(path)) return
         await delay(25)
-    }
-}
-
-async function consume(path: string): Promise<boolean> {
-    try {
-        await unlink(path)
-        return true
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-        return false
     }
 }

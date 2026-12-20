@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { existsSync } from "node:fs"
+import { existsSync, rmSync, writeFileSync } from "node:fs"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { TerminalOptions } from "vscode"
@@ -312,6 +312,34 @@ ${setup}
         expect(options.env).toMatchObject({ HISTFILE: "/dev/null", TOOLCHAIN: "configured" })
         expect(submissions).toEqual([expect.stringMatching(setup), "startup"])
         expect(process.env.HISTFILE).toBe("inherited")
+    })
+
+    it.runIf(process.platform === "win32")("accepts a wrapped PowerShell setup only after the owning terminal ends", async () => {
+        const { manager, terminal } = host()
+        const profileId = "powershell-legacy"
+        const launch = { workspaceRoot: cwd, profileId, environmentFingerprint: "wrapped-setup" }
+        manager.configure({ ...manager.getConfiguration(), defaultTerminalProfile: profileId })
+        let root = ""
+        const tab = {
+            ...terminal,
+            sendText(line: string) {
+                root = createTerminal.mock.calls[0][0].env!.DLINE_STATUS_ROOT!
+                writeFileSync(root, "", { flag: "wx" })
+                shellEvents.emit("end", { terminal, execution: { commandLine: { value: line } }, exitCode: 0 })
+            },
+        }
+        createTerminal.mockReturnValue(tab)
+        const acquired = manager.getOrCreateTerminal(cwd, launch, request)
+        try {
+            await vi.waitFor(() => expect(root).toBeTruthy())
+            expect(existsSync(root)).toBe(true)
+            shellEvents.emit("end", { terminal: tab, execution: { commandLine: { value: "" } }, exitCode: 0 })
+            await acquired
+            expect(existsSync(root)).toBe(false)
+            expect(createTerminal).toHaveBeenCalledOnce()
+        } finally {
+            if (root) rmSync(root, { force: true })
+        }
     })
 
     it("captures only the matching Bash execution when the host omits the first input column", async () => {
