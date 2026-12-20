@@ -227,19 +227,18 @@ async function revealAndClickInChat(sidebar: Frame, control: Locator): Promise<v
 async function revisitBackgroundCard(sidebar: Frame, card: Locator): Promise<void> {
     const scroller = sidebar.locator('[data-virtuoso-scroller="true"]')
     const { mouse } = sidebar.page()
-    await expect
-        .poll(
-            async () => {
-                if (await card.isVisible()) return true
-                const list = await scroller.boundingBox()
-                if (!list) return false
-                await mouse.move(list.x + SCROLLER_GUTTER_PX, list.y + list.height - REVEAL_MARGIN_PX)
-                await mouse.wheel(0, -Math.max(1, list.height - STICKY_USER_MESSAGE_CLEARANCE_PX - REVEAL_MARGIN_PX))
-                return false
-            },
-            { timeout: 60_000, intervals: [REVEAL_SETTLE_MS], message: "Find the background launch card in Work" },
-        )
-        .toBe(true)
+    const name = card.getByTestId("subagent-name")
+    await expect(async () => {
+        // A virtual row can be mounted outside the viewport and disappear when the tail settles.
+        if (!(await name.isVisible())) {
+            const list = await scroller.boundingBox()
+            if (!list) throw new Error("The chat list has no layout box")
+            await mouse.move(list.x + SCROLLER_GUTTER_PX, list.y + list.height - REVEAL_MARGIN_PX)
+            await mouse.wheel(0, -Math.max(1, list.height - STICKY_USER_MESSAGE_CLEARANCE_PX - REVEAL_MARGIN_PX))
+            expect(await name.isVisible()).toBe(true)
+        }
+        await revealInChat(sidebar, name)
+    }).toPass({ timeout: 60_000, intervals: [REVEAL_SETTLE_MS] })
 }
 
 async function expectCompletedSubagentCard(
@@ -636,6 +635,7 @@ e2e(
             await sendWorkMessage(sidebar, COLLECT_SUBAGENT_INPUT)
             await expectWorkMessageVisible(sidebar, COMPLETE, { exact: false, timeout: 60_000 })
             await revisitBackgroundCard(sidebar, backgroundCard)
+            await expect(backgroundCard.getByTestId("subagent-name")).toBeInViewport({ ratio: 1 })
             await expectCompletedSubagentCard(
                 sidebar,
                 BACKGROUND_CHILD_TASK,
