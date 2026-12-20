@@ -1,7 +1,7 @@
-import { withChecklistTiming } from "@shared/focus-chain-utils"
+import { type FocusChainTiming, withChecklistTiming } from "@shared/focus-chain-utils"
 import { VcsType } from "@shared/multi-root/types"
 import { CommandDirectoryResponse } from "@shared/proto/dline/worktree"
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 import { TOOLTIP_OPEN_DELAY_MS } from "@/components/ui/tooltip"
@@ -13,7 +13,12 @@ import { WorkspaceIndicator } from "../input/WorkspaceIndicator"
 import { FocusChain } from "../task-header/FocusChain"
 import { TaskRateMetrics } from "../task-header/rate-metrics/TaskRateMetrics"
 
-const state = vi.hoisted(() => ({ focusChainHistory: "", primaryRootIndex: 0, workspaceRoots: [] as { path: string }[] }))
+const state = vi.hoisted(() => ({
+    focusChainHistory: "",
+    focusChainTiming: undefined as FocusChainTiming | undefined,
+    primaryRootIndex: 0,
+    workspaceRoots: [] as { path: string }[],
+}))
 vi.mock("@/hooks/useAutoApproveActions", () => ({ useAutoApproveActions: () => ({ isChecked: () => false }) }))
 vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => state }))
 
@@ -201,6 +206,26 @@ it("opens the queue without a tooltip and keeps deliberate focus and hover hints
     expect(pause).not.toHaveBeenCalled()
     await user.click(reopened)
     expect(pause).toHaveBeenCalledWith("one", true)
+})
+
+it("ticks the selected item, then freezes the total when the checklist finishes", () => {
+    vi.useFakeTimers()
+    try {
+        const run = { elapsedMs: 60000, lastCompletionMs: 0, current: 1, itemMs: [50000, 10000] }
+        state.focusChainTiming = { run: { ...run, activeSince: Date.now() } }
+        const view = render(<FocusChain lastProgressMessageText={"- [ ] First\n- [ ] Second"} />)
+        expect(screen.getByRole("button")).toHaveTextContent("Second")
+        act(() => vi.advanceTimersByTime(2000))
+        expect(screen.getByLabelText("Item runtime 12s")).toBeVisible()
+        state.focusChainTiming = { run: { ...run, current: null, elapsedMs: 62000, itemMs: [50000, 12000] } }
+        view.rerender(<FocusChain lastProgressMessageText={"- [x] First\n- [x] Second"} />)
+        act(() => vi.advanceTimersByTime(10000))
+        expect(screen.getByLabelText("Checklist runtime 1m 2s")).toBeVisible()
+        view.unmount()
+    } finally {
+        state.focusChainTiming = undefined
+        vi.useRealTimers()
+    }
 })
 
 it(`shows archived checklist times in ${Intl.DateTimeFormat().resolvedOptions().timeZone}`, async () => {

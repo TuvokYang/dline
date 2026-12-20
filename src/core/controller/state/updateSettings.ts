@@ -13,6 +13,7 @@ import {
     isValidEnvironmentResetInterval,
     MAX_ENVIRONMENT_RESET_INTERVAL,
 } from "@shared/environment-reset"
+import { focusPatch, focusSettings } from "@shared/FocusChainSettings"
 import { Empty } from "@shared/proto/dline/common"
 import { PlanActMode, McpDisplayMode as ProtoMcpDisplayMode, UpdateSettingsRequest } from "@shared/proto/dline/state"
 import type { Settings, SettingsKey } from "@shared/storage/state-keys"
@@ -77,6 +78,8 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             throw new Error(`Unsupported local web search engine: ${localWebSearchEngine}`)
         }
 
+        const focus = request.focusChainPatch ?? request.focusChainSettings
+        const focusEdit = focus && focusPatch(focus)
         const { environmentResetInterval } = request
         if (environmentResetInterval !== undefined && !isValidEnvironmentResetInterval(environmentResetInterval)) {
             throw new Error(
@@ -436,24 +439,13 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             controller.stateManager.setGlobalState("environmentResetInterval", environmentResetInterval)
         }
 
-        // Update focus chain settings
-        if (request.focusChainSettings !== undefined) {
-            {
-                const currentSettings = controller.stateManager.getGlobalSettingsKey("focusChainSettings")
-                const wasEnabled = currentSettings?.enabled ?? false
-                const isEnabled = request.focusChainSettings.enabled
-
-                const focusChainSettings = {
-                    enabled: isEnabled,
-                    remindClineInterval: request.focusChainSettings.remindClineInterval,
-                }
-                controller.stateManager.setGlobalState("focusChainSettings", focusChainSettings)
-
-                // Capture telemetry when setting changes
-                if (wasEnabled !== isEnabled) {
-                    telemetryService.captureFocusChainToggle(isEnabled)
-                }
-            }
+        if (focusEdit && Object.keys(focusEdit).length) {
+            let toggled = false
+            const saved = await controller.stateManager.mutateGlobalSettingsKey("focusChainSettings", (latest) => {
+                toggled = focusEdit.enabled !== undefined && latest.enabled !== focusEdit.enabled
+                return { ...focusSettings(latest), ...focusEdit }
+            })
+            if (toggled) telemetryService.captureFocusChainToggle(saved.enabled)
         }
 
         // Update custom prompt choice
@@ -644,7 +636,7 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         // `onSyncExternalChange` only covers commits observed from another
         // process, so a local RPC would otherwise never invalidate.
         const publishStartedAt = performance.now()
-        if (controller.task && settingsAffectPromptFreshness(fields as SettingsKey[])) {
+        if (controller.task && (focusEdit?.enabled !== undefined || settingsAffectPromptFreshness(fields as SettingsKey[]))) {
             await controller.task.owners.prompt.flush("settings")
         } else {
             await controller.postStateToWebview()

@@ -71,8 +71,15 @@ export const en = {
     "settings.ui.context.compact": "Auto Compact",
     "settings.ui.context.compactHelp": "Automatically compress conversation history.",
     "settings.ui.context.focus": "Focus Chain",
-    "settings.ui.context.focusHelp": "Maintain context focus across interactions",
-    "settings.ui.context.reminder": "Reminder Interval (1-10)",
+    "settings.ui.context.focusHelp":
+        "Track TODOs. The next model request includes a reminder when the regular interval or either no-progress threshold is reached, whichever comes first.",
+    "settings.ui.context.reminder": "Regular reminder interval (rounds)",
+    "settings.ui.context.progressRounds": "Rounds without a new completion",
+    "settings.ui.context.progressMinutes": "Minutes without a new completion",
+    "settings.ui.context.slowItemMinutes": "Long-running item (minutes)",
+    "settings.ui.context.slowHelp":
+        "Ask the model to check for delays, report and adjust if needed, and keep working without pausing.",
+    "settings.ui.context.focusInvalid": ({ max }: { max: number }) => `Enter a whole number from 1 to ${max}.`,
     "settings.ui.context.saveError": "Could not save this Context Manager setting. Try again.",
     "settings.ui.context.reset.label": "Environment reset interval",
     "settings.ui.context.reset.description": ({ max }: { max: number }) =>

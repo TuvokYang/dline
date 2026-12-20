@@ -74,6 +74,7 @@ export class ControllerTaskSessionHostFactory implements TaskSessionHostFactory 
             nextPresentationId: context.nextPresentationId,
             api: context.api,
             toolState: context.toolState,
+            canWrite: context.canWrite,
             createBrowser: browserFactory,
             ...(context.observeChecklist === undefined ? {} : { observeChecklist: context.observeChecklist }),
         })

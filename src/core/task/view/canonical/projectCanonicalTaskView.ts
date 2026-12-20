@@ -44,7 +44,7 @@ function hasAwaitingDialog(state: Readonly<TaskState>): boolean {
     )
 }
 
-function projectActivity(state: Readonly<TaskState>, terminal: CanonicalTaskTerminal): CanonicalTaskActivity {
+export function projectActivity(state: Readonly<TaskState>, terminal = projectTerminal(state)): CanonicalTaskActivity {
     if (state.halt.status === "stopping") return "halting"
     if (hasAwaitingDialog(state)) return "waiting_for_dialog"
     if (terminal !== "active") return "terminal"

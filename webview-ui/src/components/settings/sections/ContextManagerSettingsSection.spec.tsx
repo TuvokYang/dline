@@ -75,25 +75,73 @@ describe("ContextManagerSettingsSection", () => {
 
         fireEvent.click(screen.getByRole("switch", { name: "Focus Chain" }))
         await waitFor(() =>
-            expect(mocks.updateSettings).toHaveBeenCalledWith(
-                expect.objectContaining({ focusChainSettings: { enabled: true, remindClineInterval: 6 } }),
-            ),
+            expect(mocks.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ focusChainPatch: { enabled: true } })),
         )
     })
 
     it("adjusts the reminder interval without dropping the focus chain toggle", async () => {
         mocks.state = { ...baseState, focusChainSettings: { enabled: true, remindClineInterval: 6 } }
         render(view("en"))
-        const interval = screen.getByRole("slider", { name: "Reminder Interval (1-10)" })
+        const interval = screen.getByRole("slider", { name: "Regular reminder interval (rounds)" })
         expect(interval).toHaveAttribute("aria-valuenow", "6")
 
         fireEvent.keyDown(interval, { key: "ArrowRight" })
 
         await waitFor(() =>
             expect(mocks.updateSettings).toHaveBeenCalledWith(
-                expect.objectContaining({ focusChainSettings: { enabled: true, remindClineInterval: 7 } }),
+                expect.objectContaining({ focusChainPatch: { remindClineInterval: 7 } }),
             ),
         )
+    })
+
+    it("defaults older lists and preserves newer timer edits across delayed acknowledgements", async () => {
+        mocks.state = { ...baseState, focusChainSettings: { enabled: true, remindClineInterval: 7 } }
+        let finish!: () => void
+        mocks.updateSettings.mockReturnValueOnce(
+            new Promise<void>((resolve) => {
+                finish = resolve
+            }),
+        )
+        const rendered = render(view("en"))
+        expect(screen.getByRole("spinbutton", { name: "Rounds without a new completion" })).toHaveValue(3)
+        expect(screen.getByRole("spinbutton", { name: "Minutes without a new completion" })).toHaveValue(5)
+        const field = screen.getByRole("spinbutton", { name: "Long-running item (minutes)" })
+        expect(field).toHaveValue(30)
+        fireEvent.change(field, { target: { value: "12" } })
+        fireEvent.blur(field)
+        await waitFor(() =>
+            expect(mocks.updateSettings).toHaveBeenCalledWith(
+                expect.objectContaining({ focusChainPatch: { slowItemMinutes: 12 } }),
+            ),
+        )
+        fireEvent.change(field, { target: { value: "45" } })
+        finish()
+        mocks.state = { ...baseState, focusChainSettings: { enabled: true, remindClineInterval: 7, slowItemMinutes: 12 } }
+        rendered.rerender(view("zh-CN"))
+        expect(screen.getByRole("spinbutton", { name: "单项运行提醒（分钟）" })).toHaveValue(45)
+        fireEvent.blur(field)
+        await waitFor(() =>
+            expect(mocks.updateSettings).toHaveBeenLastCalledWith(
+                expect.objectContaining({ focusChainPatch: { slowItemMinutes: 45 } }),
+            ),
+        )
+    })
+
+    it("keeps a rejected minute value for retry and never submits zero", async () => {
+        mocks.state = { ...baseState, focusChainSettings: { enabled: true, remindClineInterval: 6 } }
+        mocks.updateSettings.mockRejectedValueOnce(new Error("write failed"))
+        render(view("en"))
+        const field = screen.getByRole("spinbutton", { name: "Minutes without a new completion" })
+        fireEvent.change(field, { target: { value: "0" } })
+        fireEvent.blur(field)
+        expect(field).toHaveAttribute("aria-invalid", "true")
+        expect(mocks.updateSettings).not.toHaveBeenCalled()
+        fireEvent.change(field, { target: { value: "7" } })
+        fireEvent.blur(field)
+        await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not save"))
+        expect(field).toHaveValue(7)
+        fireEvent.blur(field)
+        await waitFor(() => expect(mocks.updateSettings).toHaveBeenCalledTimes(2))
     })
 
     it("shows the declared cadence when an older state payload carries no value", () => {

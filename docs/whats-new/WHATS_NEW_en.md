@@ -16,6 +16,11 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
   number of items. Unit tests enforce both.
 -->
 
+## Unreleased
+
+- **Track checklist time** for the whole list and each item. The clock pauses while the task waits for your reply.
+- **Set progress reminders** by round or active time and prompt the model to check for delays on long-running items.
+
 ## 0.15.0
 
 - **Wait less across tasks**: send messages, switch Profiles, and reopen long chats faster while other tasks run.

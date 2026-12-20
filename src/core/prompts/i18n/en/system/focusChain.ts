@@ -34,6 +34,10 @@ If the task changes, update immediately. Use \`change_todo_list\` for structural
     progressUpdateWhenSupported:
         "# TODO LIST UPDATE: When the current work or completion state changes, you MUST send the exact update on the next tool that supports task_progress. Do not wait for a reminder. Tools without this parameter remain valid.",
 
+    progressCheck: `<focus_chain_reminder kind="progress">Check for verified outcomes that are not yet marked complete. Strongly prefer including the exact task_progress update with your next tool call that supports it. If nothing changed, omit the parameter and continue working. Never mark unfinished work complete just to satisfy this reminder.</focus_chain_reminder>`,
+
+    slowItem: `<focus_chain_reminder kind="slow_item">@MINUTES@-minute check-in on the current TODO: Is progress on track? If so, skip the report and keep moving. If progress has slowed, use phase_report to briefly explain the cause and your next step. If a self-imposed requirement is causing the delay, drop it, revisit the user's earlier requests and project conventions, and choose a faster approach. Continue working in the same turn.</focus_chain_reminder>`,
+
     reminder: `
 Use \`task_progress\` only when completion state or the current work changes:
 - Report newly completed items as exact \`- [x]\` lines from the stored list.

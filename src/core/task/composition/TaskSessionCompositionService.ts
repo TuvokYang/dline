@@ -105,6 +105,7 @@ import { TaskStateManager } from "../TaskStateManager"
 import { withTerminateTimeout } from "../TaskTerminateTimeout"
 import { DefaultToolHandlerState } from "../tools/state/ToolHandlerState"
 import { ToolValidator } from "../tools/ToolValidator"
+import { projectActivity } from "../view/canonical/projectCanonicalTaskView"
 import type { TaskSessionHostFactory } from "./TaskSessionHostFactory"
 import type { TaskSessionPorts } from "./TaskSessionPorts"
 import { importTaskUpgrade, taskUpgradeImportPending } from "./TaskUpgradeImport"
@@ -643,6 +644,7 @@ export class TaskSessionCompositionService {
             interactions,
             nextPresentationId,
             readState,
+            canWrite: () => session?.writable ?? options.collaboration.writable,
             // The checklist a task accepts here is the authoritative TODO history,
             // so usage observes it at the source instead of re-reading tool args.
             observeChecklist: (changes) => performance.observeChecklist(changes),
@@ -907,6 +909,7 @@ export class TaskSessionCompositionService {
             promptCache,
             toolState,
             toolExecution,
+            focusChain: tool.focusChain,
             previews,
             interactions,
             browser: tool.browser,
@@ -1002,6 +1005,7 @@ export class TaskSessionCompositionService {
                     // Applied first and synchronously, so the view it informs never
                     // delays the figure and a failing view cannot skip it.
                     contextUsage.committed(state)
+                    tool.focusChain?.setWorking?.(projectActivity(state) === "working")
                     // Opening may commit before the session is returned. Later notifications use its latest state.
                     toolExecution.progress.synchronize(session?.state() ?? state)
                     compaction.committed(state)

@@ -4,6 +4,7 @@ import {
     isFocusChainItem,
     parseFocusChainItem,
     readChecklistTiming,
+    sampleChecklist,
     withChecklistTiming,
 } from "@shared/focus-chain-utils"
 import { writeFileAtomic } from "@shared/storage/atomic-file"
@@ -47,6 +48,9 @@ export async function readChecklistDocument(taskId: string) {
         const checklist = extractFocusChainListFromText(markdown)
         const timing = readChecklistTiming(markdown)
         if (timing && (!checklist || !isAllItemsCompleted(checklist))) timing.endedAt = undefined
+        if (timing?.run && (!checklist || timing.run.itemMs.length !== extractFocusChainItemsFromText(checklist).length)) {
+            delete timing.run
+        }
         return { checklist, timing, file, markdown }
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
@@ -55,10 +59,14 @@ export async function readChecklistDocument(taskId: string) {
 }
 
 /** Preserve editor-owned text and ignore our own watcher echo. */
-export async function stampChecklistEdit(document: Awaited<ReturnType<typeof readChecklistDocument>>, timing: FocusChainTiming) {
+export async function stampChecklistEdit(
+    document: Awaited<ReturnType<typeof readChecklistDocument>>,
+    timing: FocusChainTiming,
+    canWrite: () => boolean,
+) {
     const { file, markdown } = document
     const updated = withChecklistTiming(markdown, timing)
-    if (updated === markdown || (await fs.readFile(file, "utf8")) !== markdown) return
+    if (updated === markdown || (await fs.readFile(file, "utf8")) !== markdown || !canWrite()) return
     await writeFileAtomic(file, updated)
 }
 
@@ -67,10 +75,44 @@ export function checklistTiming(
     timing: FocusChainTiming | undefined,
     next: string,
     now: number,
+    currentItem: number | null = null,
+    working = false,
 ): FocusChainTiming {
     const startedAt = previous && hasValidTodoItem(previous) ? timing?.startedAt : now
     const endedAt = isAllItemsCompleted(next) ? (timing?.endedAt ?? now) : undefined
-    return { startedAt, endedAt }
+    if (!working && !timing?.run) return { startedAt, endedAt }
+    const prior = timing?.run && sampleChecklist(timing.run, now)
+    const old = previous ? extractFocusChainItemsFromText(previous) : []
+    const items = extractFocusChainItemsFromText(next)
+    const first = items.findIndex((item) => !isCompletedFocusChainItem(item))
+    const current = getUncheckedFocusChainItemAtIndex(next, currentItem) ? currentItem : first < 0 ? null : first
+    // A manual edit can reorder entries. Match equal labels in occurrence order, never by heading line.
+    const indices = new Map<string, number[]>()
+    const label = (line: string) => parseFocusChainItem(line)?.text ?? line
+    old.forEach((line, index) => {
+        const key = label(line)
+        const group = indices.get(key) ?? []
+        group.push(index)
+        indices.set(key, group)
+    })
+    let completed = false
+    const itemMs = items.map((item) => {
+        const index = indices.get(label(item))?.shift()
+        if (isCompletedFocusChainItem(item) && (index === undefined || !isCompletedFocusChainItem(old[index]))) completed = true
+        return index === undefined ? 0 : (prior?.itemMs[index] ?? 0)
+    })
+    const elapsedMs = prior?.elapsedMs ?? 0
+    return {
+        startedAt,
+        endedAt,
+        run: {
+            elapsedMs,
+            lastCompletionMs: completed ? elapsedMs : (prior?.lastCompletionMs ?? 0),
+            itemMs,
+            current,
+            activeSince: working && current !== null ? now : undefined,
+        },
+    }
 }
 
 /**

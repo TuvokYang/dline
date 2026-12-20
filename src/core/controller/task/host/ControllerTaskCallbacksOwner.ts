@@ -40,6 +40,7 @@ export interface ControllerTaskCallbacksOwnerOptions {
     readonly nextPresentationId: PresentationIdSequence
     readonly api: TaskApiHandlerOwner
     readonly toolState: DefaultToolHandlerState
+    readonly canWrite: () => boolean
     readonly createBrowser: () => BrowserSession
     /**
      * Receive accepted checklist changes, so usage can count item-level TODO work.
@@ -122,6 +123,7 @@ export class ControllerTaskCallbacksOwner {
             postStateToWebview: () => options.controller.postStateToWebview({ immediate: true }),
             say: (...args) => this.say(...args),
             focusChainSettings: options.stateManager.getGlobalSettingsKey("focusChainSettings"),
+            canWrite: options.canWrite,
             requestsSinceProgress: () => {
                 const rows = options.messages.clineMessages
                 let lastProgress = rows.length - 1
@@ -138,6 +140,8 @@ export class ControllerTaskCallbacksOwner {
         })
         this.focusChainInstructions = {
             ready: () => this.focusChain.ready(),
+            setWorking: (working) => this.focusChain.setWorking(working),
+            stopClock: () => this.focusChain.stopClock(),
             beginRequest: (requestId) => this.focusChain.beginRequest(requestId),
             project: (projectionOptions) => this.focusChain.projectInstructions(projectionOptions),
         }
@@ -271,7 +275,7 @@ export class ControllerTaskCallbacksOwner {
     }
 
     async dispose(): Promise<void> {
-        this.focusChain.dispose()
+        await this.focusChain.dispose()
         await this.browser.dispose()
     }
 

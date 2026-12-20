@@ -1,12 +1,15 @@
 import path from "node:path"
 import { PromptProfile } from "@core/prompts/profiles/types"
 import { DEFAULT_ENVIRONMENT_RESET_INTERVAL } from "@shared/environment-reset"
+import { DEFAULT_FOCUS_CHAIN_SETTINGS, type FocusChainSettings } from "@shared/FocusChainSettings"
 import { VcsType } from "@shared/multi-root/types"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ActiveTaskContext } from "../active-tasks/ActiveTaskContextProvider"
 import { CompositeCompactionLanding, PromptStateCompactionLanding } from "../compaction/CompactionSummaryLanding"
+import { type FocusChainInstructionPort, FocusChainManager } from "../focus-chain"
 import { TaskCommandDirectory } from "../session/TaskCommandDirectory"
 import { TaskEnvironmentOwner, type TaskEnvironmentOwnerOptions } from "../session/TaskEnvironmentOwner"
+import { DefaultToolHandlerState } from "../tools/state/ToolHandlerState"
 
 vi.mock("@services/glob/list-files", () => ({ listTopLevelFilesSync: () => [[], false] }))
 vi.mock("@utils/tabFiltering", () => ({ filterExistingFiles: async (paths: string[]) => paths }))
@@ -15,15 +18,31 @@ vi.mock("@core/context/context-management/context-window-utils", () => ({
 }))
 vi.mock("@shared/resolve-prompt-profile", () => ({ resolvePromptProfile: () => PromptProfile.Standard }))
 
-function fixture(interval: number) {
+function fixture(interval: number, focus?: FocusChainSettings) {
     const cwd = path.resolve("app")
     const other = path.resolve("other")
     const linked = path.resolve("linked")
     const directory = new TaskCommandDirectory(cwd)
     const trees = [{ path: linked, branch: "feature" }]
     const tabs = [path.join(cwd, "a.ts"), path.join(cwd, "b.ts")]
-    const task = { currentFocusChainChecklist: "# Plan\n- [ ] one\n- [ ] two", currentInProgressItemIndex: null }
-    const settings: Record<string, unknown> = { environmentResetInterval: interval, focusChainSettings: { enabled: true } }
+    const task = new DefaultToolHandlerState()
+    task.currentFocusChainChecklist = "# Plan\n- [ ] one\n- [ ] two"
+    const settings: Record<string, unknown> = {
+        environmentResetInterval: interval,
+        focusChainSettings: focus ?? { enabled: true },
+    }
+    const stateManager = { getGlobalSettingsKey: (key: string) => settings[key], getGlobalStateKey: () => true }
+    const manager =
+        focus &&
+        new FocusChainManager({
+            taskId: "task-1",
+            taskState: task,
+            getMode: () => "act",
+            stateManager: stateManager as unknown as TaskEnvironmentOwnerOptions["stateManager"],
+            focusChainSettings: focus,
+            postStateToWebview: async () => {},
+            say: async () => undefined,
+        })
     const commands = [
         { id: "job", functionId: "command-1", command: "sample", lineCount: 0, lastApiSentLineCount: 0, status: "running" },
     ]
@@ -32,6 +51,13 @@ function fixture(interval: number) {
     const peer = { taskId: "peer-1", summary: "Example", phase: "running", files }
     const active = new ActiveTaskContext()
     const received: string[] = []
+    const focusChain: FocusChainInstructionPort = {
+        beginRequest: (id) => {
+            if (id) received.push(id)
+            manager?.beginRequest(id)
+        },
+        project: (options) => manager?.projectInstructions(options) ?? "",
+    }
     const owner = new TaskEnvironmentOwner({
         taskId: "task-1",
         cwd,
@@ -44,7 +70,7 @@ function fixture(interval: number) {
             getWorktrees: async (root: string) => (root === other ? trees : []),
             captureActiveTasks: () => active.capture({ currentCwd: cwd, controllers: [{ describeActiveTask: () => peer }] }),
         },
-        stateManager: { getGlobalSettingsKey: (key: string) => settings[key], getGlobalStateKey: () => true },
+        stateManager,
         workspaceManager: {
             getRoots: () => [cwd, other].map((root) => ({ path: root, vcs: VcsType.Git })),
             buildWorkspacesJson: async () => undefined,
@@ -64,7 +90,7 @@ function fixture(interval: number) {
                 if (counts[0]) commands[0].lastApiSentLineCount = counts[0].lineCount
             },
         },
-        focusChain: { beginRequest: (id: string) => received.push(id), project: () => "" },
+        focusChain,
     } as unknown as TaskEnvironmentOwnerOptions)
     const signal = new AbortController().signal
     const render = (turnId: string) => owner.render({ signal, turnId })
@@ -131,6 +157,49 @@ describe("task environment across confirmed requests", () => {
         expect(reset.text).toContain(h.linked)
         reset.acknowledge?.()
         expect((await h.render("four")).text).toBe("")
+    })
+
+    it("delivers TODO reminders on confirmed rounds without consuming them on preview or retry", async () => {
+        const focus = { ...DEFAULT_FOCUS_CHAIN_SETTINGS, remindClineInterval: 10 }
+        const h = fixture(0, focus)
+        const start = Date.now()
+        h.task.currentInProgressItemIndex = 1
+        h.task.focusChainTiming = {
+            run: { elapsedMs: 0, lastCompletionMs: 0, current: 1, itemMs: [0, 0], activeSince: start },
+        }
+        for (const id of ["one", "two", "three"]) {
+            const round = await h.render(id)
+            expect(round.text).not.toContain("<focus_chain_reminder")
+            round.acknowledge?.()
+        }
+        const fourth = await h.render("four")
+        expect(fourth.text).toContain("task_progress")
+        expect(fourth.text).not.toContain("phase_report")
+        fourth.acknowledge?.()
+        vi.setSystemTime(start + 30 * 60_000)
+        const preview = await h.owner.preview({ signal: h.signal })
+        expect(preview).toContain("phase_report")
+        const dropped = await h.render("five")
+        const retry = await h.render("five")
+        expect(dropped.text).toBe(preview)
+        expect(retry.text).toBe(preview)
+        retry.acknowledge?.()
+        dropped.acknowledge?.()
+        expect(h.task.apiRequestCount).toBe(5)
+        expect((await h.render("six")).text).not.toContain("<focus_chain_reminder")
+        expect(h.task.blockNextToolCalls).toBe(false)
+        h.task.todoListWasUpdatedByUser = true
+        const edited = await h.render("edit")
+        expect(edited.text).toContain("task_progress")
+        expect(h.task.todoListWasUpdatedByUser).toBe(true)
+        edited.acknowledge?.()
+        expect((await h.render("after-edit")).text).not.toContain("<focus_chain_reminder")
+        focus.enabled = false
+        vi.setSystemTime(start + 60 * 60_000)
+        const disabled = await h.render("disabled")
+        expect(disabled.text).not.toContain("phase_report")
+        disabled.acknowledge?.()
+        expect(h.task.apiRequestCount).toBe(6)
     })
 
     it.each([DEFAULT_ENVIRONMENT_RESET_INTERVAL, 1, 256])("respects the %i turn boundary", async (interval) => {

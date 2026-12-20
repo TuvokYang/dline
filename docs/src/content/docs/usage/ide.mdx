@@ -72,6 +72,17 @@ When automatic compaction has failed and **Retry** cannot recover the task, a **
 
 Banners may appear under the header, for example when prompt-cache hit rates stay low, when checkpoints fail (**Retry Checkpoints** / **Disable Checkpoints**), or when another window holds the task lock (**Unlock**).
 
+### TODO timers and reminders
+
+The collapsed checklist shows the current item and its accumulated work time. Expand it to see total work time and the time recorded for each item. If no item is selected, the timer starts on the first unchecked item. Switching back to an item resumes its timer. Time spent waiting for your reply or with the task closed does not count. Dline does not estimate missing time for older checklists.
+
+Adjust these defaults in **Settings → Context Manager → Focus Chain**:
+
+- **Progress reminders**: The regular interval is 6 rounds. A reminder is also due after 3 rounds or 5 active minutes without a newly checked item. Whichever comes first, the next model request asks the model to review the list and include any changes in its next tool call that supports `task_progress`. For example, after 3 rounds without a new completion, the reminder arrives in round 4.
+- **Long-running items**: After 30 active minutes on one item, the model is prompted to check its progress. If work is on track, it should keep going. If work has slowed, it should briefly explain why and what comes next in a phase report. If an unfounded requirement it added caused the delay, it should drop that requirement, revisit your earlier requests and project conventions, and take a faster approach.
+
+Reminders travel with model requests in the Standard prompt profile. They do not start extra requests, interrupt running tools, or require a reply from you.
+
 ### Conversation messages
 
 Assistant replies and folded activity summaries appear on the left. User messages, queued inputs, and steering messages have a pale blue background and appear on the right in the conversation. Short messages align right and wrapped text aligns left. Select the gray summary at the top to jump back to the original message. Click a past message to edit it; the editor resizes as you type.

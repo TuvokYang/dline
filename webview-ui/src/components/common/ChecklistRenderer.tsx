@@ -6,11 +6,12 @@ import LightMarkdown from "./LightMarkdown"
 
 interface ChecklistRendererProps {
     text: string
+    renderTime?: (item: number) => React.ReactNode
     /** Only the live task header follows the latest change. Inline snapshots never scroll their parent. */
     scrollRef?: React.RefObject<HTMLDivElement>
 }
 
-const ChecklistRenderer: React.FC<ChecklistRendererProps> = ({ text, scrollRef }) => {
+const ChecklistRenderer: React.FC<ChecklistRendererProps> = ({ text, scrollRef, renderTime }) => {
     const latestItem = useRef<HTMLDivElement>(null)
     const lastScroll = useRef(Number.NEGATIVE_INFINITY)
 
@@ -19,6 +20,7 @@ const ChecklistRenderer: React.FC<ChecklistRendererProps> = ({ text, scrollRef }
     const items = sections.flatMap((section) => section.items)
     const completed = items.reduce((last, item, index) => (item.checked ? index : last), -1)
     const latest = items[completed]
+    const indices = renderTime && new Map(items.map((item, index) => [item, index]))
 
     // Follow new progress in the shared scroll area, but do not interrupt manual scrolling.
     useEffect(() => {
@@ -69,6 +71,7 @@ const ChecklistRenderer: React.FC<ChecklistRendererProps> = ({ text, scrollRef }
                                     )}>
                                     <LightMarkdown compact text={item.text} />
                                 </div>
+                                {indices && renderTime(indices.get(item)!)}
                             </div>
                         )
                     })}

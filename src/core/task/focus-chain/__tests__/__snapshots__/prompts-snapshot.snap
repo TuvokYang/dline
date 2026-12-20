@@ -86,6 +86,9 @@ Use `task_progress` only when completion state or the current work changes:
 - Omit `task_progress` when neither completion state nor current work changed.
 - Complete items in strict order. When the task changes, you MUST reconcile the list immediately. If scope or order requires a structural change, request approval with `change_todo_list` before the changed work. Preserve valid completions and pending outcomes.
 
+### progressCheck
+<focus_chain_reminder kind="progress">Check for verified outcomes that are not yet marked complete. Strongly prefer including the exact task_progress update with your next tool call that supports it. If nothing changed, omit the parameter and continue working. Never mark unfinished work complete just to satisfy this reminder.</focus_chain_reminder>
+
 ### recommended
 # TODO LIST RECOMMENDED
 
@@ -131,6 +134,9 @@ To change the order, use change_todo_list to get user authorization. Continue re
 
 ### skipOrderWarning
 TODO list warning. You marked a later item complete while an earlier item remains unchecked. The update was accepted once; the next order violation will be rejected. Use `change_todo_list` with user approval if the order must change.
+
+### slowItem
+<focus_chain_reminder kind="slow_item">30-minute check-in on the current TODO: Is progress on track? If so, skip the report and keep moving. If progress has slowed, use phase_report to briefly explain the cause and your next step. If a self-imposed requirement is causing the delay, drop it, revisit the user's earlier requests and project conventions, and choose a faster approach. Continue working in the same turn.</focus_chain_reminder>
 
 ### tamperingRejected
 TODO list update rejected. The submitted `task_progress` changes the stored list structure while unchecked items remain. Continue from the stored TODO list and report only exact existing items whose completion state or current-work selection changed. Use `change_todo_list` with user approval to change the structure.

@@ -1130,9 +1130,8 @@ export class StateManager {
         if (this.sessionOverrideCache[key] !== undefined) {
             return this.sessionOverrideCache[key] as Settings[K]
         }
-        // Auto-Approve is a live global permission. A historical Task snapshot must
-        // never shadow changes made from this or another running VS Code instance.
-        if (key === "autoApprovalSettings") {
+        // Live global permissions and reminder settings must not be shadowed by an older task snapshot.
+        if (key === "autoApprovalSettings" || key === "focusChainSettings") {
             return this.getCanonicalSettingsKey(key)
         }
         // Look up the active task's cache to support per-task settings isolation

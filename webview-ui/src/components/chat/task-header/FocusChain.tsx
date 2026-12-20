@@ -1,14 +1,17 @@
 import { cn } from "@heroui/react"
 import {
+    type ChecklistRun,
     type FocusChainTiming,
     isCompletedFocusChainItem,
     isFocusChainItem,
+    readChecklistRun,
     readChecklistTiming,
 } from "@shared/focus-chain-utils"
 import { StringRequest } from "@shared/proto/dline/common"
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ListTodoIcon, XIcon } from "lucide-react"
 import React, { memo, useCallback, useMemo, useState } from "react"
 import { useFooterInset } from "@/components/chat/chat-view/components/layout/ChatLayout"
+import { formatElapsedDuration } from "@/components/chat/chat-view/utils/attemptElapsed"
 import ChecklistRenderer from "@/components/common/ChecklistRenderer"
 import LightMarkdown from "@/components/common/LightMarkdown"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -53,12 +56,36 @@ const extractMainTitle = (text: string): string | null => {
 
 const COUNT_CLASS = "shrink-0 rounded-full bg-foreground/10 px-2 text-sm text-foreground tabular-nums"
 
+/** Only the running duration ticks. The transcript and checklist are not redrawn every second. */
+function TodoElapsed({ run, item }: { run: ChecklistRun; item?: number }) {
+    const { t } = useUiTranslation()
+    const since = item === undefined || item === run.current ? run.activeSince : undefined
+    const [now, setNow] = useState(Date.now)
+    React.useEffect(() => {
+        if (since === undefined) return
+        setNow(Date.now())
+        const timer = window.setInterval(() => setNow(Date.now()), 1000)
+        return () => window.clearInterval(timer)
+    }, [since])
+    const base = item === undefined ? run.elapsedMs : run.itemMs[item]
+    if (base === undefined || (item !== undefined && item !== run.current && base === 0)) return null
+    const ms = base + (since === undefined ? 0 : Math.max(0, now - since))
+    const duration = formatElapsedDuration(ms)
+    const label = t(item === undefined ? "chatInput.focus.runtime" : "chatInput.focus.itemTime", { duration })
+    return (
+        <time aria-label={label} className="shrink-0 text-[11px] tabular-nums" dateTime={`PT${Math.floor(ms / 1000)}S`}>
+            {item === undefined ? label : duration}
+        </time>
+    )
+}
+
 // Optimized header component with minimal re-renders
 const ToDoListHeader = memo<{
     todoInfo: TodoInfo
     isExpanded: boolean
     displayText: string
-}>(({ todoInfo, isExpanded, displayText }) => {
+    run?: ChecklistRun
+}>(({ todoInfo, isExpanded, displayText, run }) => {
     const { totalCount, completedCount, progressPercentage } = todoInfo
     const isCompleted = completedCount === totalCount
 
@@ -71,6 +98,7 @@ const ToDoListHeader = memo<{
             <div className="header-text min-w-0 flex-1 truncate text-sm">
                 <LightMarkdown compact text={displayText} />
             </div>
+            {run && <TodoElapsed item={run.current ?? undefined} run={run} />}
             {isExpanded ? (
                 <ChevronDownIcon className="shrink-0" size={14} />
             ) : (
@@ -218,6 +246,11 @@ const parseHistoryContent = (historyText: string): { entries: HistoryEntry[] } =
             continue
         }
 
+        if (trimmed.startsWith("<!-- dline-todo-run:") && currentEntry.timing) {
+            currentEntry.timing.run = readChecklistRun(trimmed)
+            continue
+        }
+
         // # Title (skip file header)
         if (trimmed.startsWith("# ") && !trimmed.startsWith("## ") && !trimmed.includes("Focus Chain List")) {
             if (!currentEntry.mainTitle) {
@@ -258,11 +291,12 @@ function ChecklistTimes({ timing, legacyEnd }: { timing?: FocusChainTiming | nul
     const { t } = useUiTranslation()
     const start = timing?.startedAt == null ? undefined : localDateTime(new Date(timing.startedAt))
     const end = timing?.endedAt == null ? localHistoryEnd(legacyEnd) : localDateTime(new Date(timing.endedAt))
-    if (!start && !end) return null
+    if (!start && !end && !timing?.run) return null
     return (
         <div className="mb-1 flex flex-wrap gap-x-2 text-[11px] tabular-nums" data-testid="checklist-times">
             {start && <time>{t("chatInput.focus.started", { date: start })}</time>}
             {end && <time>{t("chatInput.focus.ended", { date: end })}</time>}
+            {timing?.run && <TodoElapsed run={timing.run} />}
         </div>
     )
 }
@@ -360,9 +394,17 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
 
         const isCompleted = todoInfo.completedCount === todoInfo.totalCount
         const hasHistory = historyEntries.length > 0
+        const run = focusChainTiming?.run
+        const focused =
+            run?.current == null
+                ? undefined
+                : lastProgressMessageText
+                      ?.split("\n")
+                      .map((line) => line.trim())
+                      .filter(isFocusChainItem)[run.current]
         const displayText = isCompleted
             ? t("chatInput.focus.completed")
-            : todoInfo.currentTodo?.text || t("chatInput.focus.todoList")
+            : focused?.slice(5).trim() || todoInfo.currentTodo?.text || t("chatInput.focus.todoList")
 
         return (
             <Popover onOpenChange={setIsExpanded} open={isExpanded}>
@@ -385,7 +427,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                                 }}
                                 role="button"
                                 tabIndex={0}>
-                                <ToDoListHeader displayText={displayText} isExpanded={isExpanded} todoInfo={todoInfo} />
+                                <ToDoListHeader displayText={displayText} isExpanded={isExpanded} run={run} todoInfo={todoInfo} />
                             </div>
                         </PopoverTrigger>
                     </TooltipTrigger>
@@ -422,7 +464,11 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                                 </div>
                             )}
                             <ChecklistTimes timing={focusChainTiming} />
-                            <ChecklistRenderer scrollRef={scrollRef} text={lastProgressMessageText!} />
+                            <ChecklistRenderer
+                                renderTime={run && ((index) => <TodoElapsed item={index} run={run} />)}
+                                scrollRef={scrollRef}
+                                text={lastProgressMessageText!}
+                            />
                             {isCompleted && (
                                 <div className="mt-2 text-xs font-semibold text-muted-foreground">
                                     {t("chatInput.focus.newSteps")}

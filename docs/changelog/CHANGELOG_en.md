@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.15.0]
+## [Unreleased]
 
 ### Added
 - Choose a workspace folder or Git worktree in the composer for the current task without changing other tasks’ working directories.
@@ -42,7 +42,8 @@
 - Narrow sidebars prioritize input, output, and cache hit rate, keep the toolbar on one line, and fit menus to the composer.
 - The context bar renames “Durable” to “Cache prefix” and shows percentages in the details and compaction dialog.
 - Follow-up questions offer 2–5 choices, accept typed answers, and include all choices when copied.
-- Checklists retain start and end times after archival and reopening.
+- Checklists show total and per-item work time, pause timing while waiting for a reply, and retain start and end times after archival and reopening.
+- Focus Chain can remind the model to review progress by round or active time and check for delays on long-running items without pausing the task.
 
 ### Fixed
 - Output card borders and scroll positions no longer jump repeatedly as consecutive commands finish.

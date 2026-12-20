@@ -7,6 +7,7 @@ import type { TaskActivityStore } from "../activity/TaskActivityStore"
 import type { CompactionRecoveryPort } from "../compaction/CompactionRecovery"
 import type { CompactionRequestScopes } from "../compaction/CompactionRequestScopes"
 import type { ProviderRetryGate } from "../executors/provider/service/ProviderRetryGate"
+import type { FocusChainInstructionPort } from "../focus-chain"
 import type { MessageStateHandler } from "../message-state"
 import type { ApiRateSnapshot } from "../performance/api-rate-tracker"
 import type { TaskRateMetricsQuery, TaskRateMetricsQueryResult } from "../performance/task-rate-metrics-types"
@@ -36,6 +37,7 @@ export interface TaskSessionOwners {
     readonly promptCache: PromptCacheHealthTracker
     readonly toolState: DefaultToolHandlerState
     readonly toolExecution: TaskToolExecutionOwner
+    readonly focusChain?: Pick<FocusChainInstructionPort, "stopClock">
     readonly previews?: PreviewService
     readonly interactions: TaskInteractionOwner
     readonly browser: BrowserSession

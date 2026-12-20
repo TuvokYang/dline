@@ -14,6 +14,8 @@ export const headerEn = {
     "chatInput.focus.completed": "All tasks have been completed!",
     "chatInput.focus.started": ({ date }: { date: string }) => `Started ${date}`,
     "chatInput.focus.ended": ({ date }: { date: string }) => `Ended ${date}`,
+    "chatInput.focus.runtime": ({ duration }: { duration: string }) => `Checklist runtime ${duration}`,
+    "chatInput.focus.itemTime": ({ duration }: { duration: string }) => `Item runtime ${duration}`,
     "chatInput.focus.todoList": "To-Do list",
     "chatInput.focus.newSteps": "New steps will be generated if you continue the task",
     "chatInput.focus.placeholder": "TODOs",

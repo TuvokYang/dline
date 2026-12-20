@@ -1,18 +1,13 @@
-import { useCallback, useState } from "react"
+import { useState } from "react"
 import { Switch } from "@/components/ui/switch"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import AutoCondenseSettings from "../AutoCondenseSettings"
 import EnvironmentResetIntervalSetting from "../EnvironmentResetIntervalSetting"
+import { FocusIntervals } from "../FocusIntervals"
 import { ProfileField, ProfileForm } from "../profile-ui"
 import Section from "../Section"
-import SettingsSlider from "../SettingsSlider"
 import { updateSetting } from "../utils/settingsHandlers"
-
-/** Reminder cadence the Focus Chain slider showed before it moved here. */
-const DEFAULT_REMINDER_INTERVAL = 6
-const MAX_REMINDER_INTERVAL = 10
-const MIN_REMINDER_INTERVAL = 1
 
 interface ContextToggleProps {
     id: string
@@ -77,13 +72,6 @@ const ContextManagerSettingsSection = ({ renderSectionHeader }: ContextManagerSe
     const { t } = useUiTranslation()
     const { useAutoCondense, focusChainSettings } = useExtensionState()
 
-    const handleFocusChainIntervalChange = useCallback(
-        (value: number) => {
-            updateSetting("focusChainSettings", { ...focusChainSettings, remindClineInterval: value })
-        },
-        [focusChainSettings],
-    )
-
     const focusChainEnabled = focusChainSettings?.enabled === true
 
     return (
@@ -109,20 +97,10 @@ const ContextManagerSettingsSection = ({ renderSectionHeader }: ContextManagerSe
                             description={t("settings.ui.context.focusHelp")}
                             id="focus-chain"
                             label={t("settings.ui.context.focus")}
-                            onChange={(next) => updateSetting("focusChainSettings", { ...focusChainSettings, enabled: next })}
+                            onChange={(next) => updateSetting("focusChainPatch", { enabled: next })}
                             saveError={t("settings.ui.context.saveError")}
                         />
-                        {focusChainEnabled && (
-                            <SettingsSlider
-                                label={t("settings.ui.context.reminder")}
-                                max={MAX_REMINDER_INTERVAL}
-                                min={MIN_REMINDER_INTERVAL}
-                                onChange={handleFocusChainIntervalChange}
-                                step={1}
-                                value={focusChainSettings?.remindClineInterval || DEFAULT_REMINDER_INTERVAL}
-                                valueWidth="w-6"
-                            />
-                        )}
+                        {focusChainEnabled && <FocusIntervals settings={focusChainSettings} />}
                     </div>
 
                     <EnvironmentResetIntervalSetting />

@@ -1,7 +1,7 @@
 import * as path from "node:path"
 import { getPrompt } from "@core/prompts/i18n"
-import { FocusChainSettings } from "@shared/FocusChainSettings"
-import { type FocusChainTiming, withChecklistTiming } from "@shared/focus-chain-utils"
+import { type FocusChainSettings, focusSettings } from "@shared/FocusChainSettings"
+import { type FocusChainTiming, sampleChecklist, withChecklistTiming } from "@shared/focus-chain-utils"
 import { writeFileAtomic } from "@shared/storage/atomic-file"
 import * as chokidar from "chokidar"
 import * as fs from "fs/promises"
@@ -13,6 +13,7 @@ import { ensureTaskDirectoryExists } from "../../storage/disk"
 import { StateManager } from "../../storage/StateManager"
 import { type ChecklistChange, type ChecklistReport, diffChecklist, parseChecklist } from "../telemetry/ChecklistDiff"
 import type { ToolConversationState } from "../tools/state/ToolHandlerState"
+import { ChecklistReminders } from "./ChecklistReminders"
 import { type ChecklistUpdateDecision, evaluateChecklistUpdate } from "./ChecklistUpdate"
 import {
     appendToFocusChainHistory,
@@ -42,6 +43,8 @@ export interface FocusChainProjectionOptions {
 
 export interface FocusChainInstructionPort {
     ready?(): Promise<void>
+    setWorking?(working: boolean): void
+    stopClock?(): void
     beginRequest(requestId?: string): void
     project(options?: FocusChainProjectionOptions): string
 }
@@ -72,6 +75,7 @@ export interface FocusChainDependencies {
     postStateToWebview: () => Promise<void>
     say: (type: UiSay, text?: string, images?: string[], files?: string[], partial?: boolean) => Promise<number | undefined>
     focusChainSettings: FocusChainSettings
+    canWrite?: () => boolean
     /** Count real request rows after the last committed progress row when reopening. */
     requestsSinceProgress?: () => number
     /**
@@ -115,8 +119,11 @@ export class FocusChainManager {
     private disposed = false
     private loading?: Promise<void>
     private mutationTail: Promise<void> = Promise.resolve()
+    private readonly reminders = new ChecklistReminders()
     private completedRequests: number | undefined
     private lastRequestId: string | undefined
+    private clock: "running" | "paused" | "closed" = "paused"
+    private readonly canWrite: () => boolean
     private readonly requestsSinceProgress?: () => number
     private readonly onChecklistChanged?: () => void
 
@@ -128,6 +135,7 @@ export class FocusChainManager {
         this.postStateToWebview = dependencies.postStateToWebview
         this.say = dependencies.say
         this.focusChainSettings = dependencies.focusChainSettings
+        this.canWrite = dependencies.canWrite ?? (() => true)
         this.observeUsageChecklist = dependencies.observeChecklist
         this.requestsSinceProgress = dependencies.requestsSinceProgress
         this.onChecklistChanged = dependencies.onChecklistChanged
@@ -215,19 +223,17 @@ export class FocusChainManager {
                 if (previous === checklist || (previous && checklist && isEquivalentFocusChainList(previous, checklist))) return
                 const timing =
                     checklist && hasValidTodoItem(checklist)
-                        ? checklistTiming(previous, this.taskState.focusChainTiming, checklist, Date.now())
+                        ? checklistTiming(previous, this.taskState.focusChainTiming, checklist, Date.now(), null, this.measuring)
                         : undefined
-                if (timing) {
-                    await stampChecklistEdit(document, timing).catch((error) => {
+                if (timing && this.canWrite()) {
+                    await stampChecklistEdit(document, timing, this.canWrite).catch((error) => {
                         Logger.warn(`[Task ${this.taskId}] Checklist time could not be saved:`, error)
                     })
                 }
+                this.trackCompletions(previous, checklist)
                 this.taskState.focusChainTiming = timing
                 this.taskState.currentFocusChainChecklist = checklist
-                this.taskState.currentInProgressItemIndex =
-                    checklist && getUncheckedFocusChainItemAtIndex(checklist, this.taskState.currentInProgressItemIndex) !== null
-                        ? this.taskState.currentInProgressItemIndex
-                        : null
+                this.taskState.currentInProgressItemIndex = timing?.run?.current ?? null
                 if (!checklist || !isAllItemsCompleted(checklist)) this.completedRequests = undefined
                 else if (!previous || !isAllItemsCompleted(previous)) this.completedRequests = 0
                 this.taskState.todoListWasUpdatedByUser = true
@@ -321,6 +327,40 @@ export class FocusChainManager {
         return FocusChainPrompts.apiRequestCount(requestCount)
     }
 
+    private get measuring(): boolean {
+        return this.clock === "running"
+    }
+
+    /** Freeze at detach, before asynchronous shutdown. Late commits cannot restart this clock. */
+    public stopClock(): void {
+        this.setWorking(false)
+        this.clock = "closed"
+    }
+
+    /** Sample only on activity edges. No periodic host writes and no time charged to a closed session. */
+    public setWorking(working: boolean): void {
+        if (this.clock === "closed") return
+        const measuring = working && this.currentSettings().enabled === true && this.canWrite()
+        if (measuring === this.measuring) return
+        this.clock = measuring ? "running" : "paused"
+        const now = Date.now()
+        void this.enqueueMutation(async () => {
+            const checklist = this.taskState.currentFocusChainChecklist
+            if (!checklist || !hasValidTodoItem(checklist) || isAllItemsCompleted(checklist)) return
+            const prior = this.taskState.focusChainTiming
+            if (!measuring && prior?.run?.activeSince === undefined) return
+            const timing = checklistTiming(checklist, prior, checklist, now, this.taskState.currentInProgressItemIndex, measuring)
+            this.taskState.focusChainTiming = timing
+            this.taskState.currentInProgressItemIndex = timing.run?.current ?? null
+            if (this.clock !== "closed") void this.publishState()
+            if (measuring || !this.canWrite()) return
+            const document = await readChecklistDocument(this.taskId)
+            if (document.checklist && isEquivalentFocusChainList(checklist, document.checklist)) {
+                await stampChecklistEdit(document, timing, this.canWrite)
+            }
+        }).catch((error: unknown) => Logger.warn(`[Task ${this.taskId}] Could not record checklist runtime:`, error))
+    }
+
     /** Count one real provider request; previews never call this boundary. */
     public beginRequest(requestId?: string): void {
         if (this.currentSettings().enabled !== true) return
@@ -328,12 +368,38 @@ export class FocusChainManager {
         this.lastRequestId = requestId
         this.taskState.apiRequestCount += 1
         this.taskState.apiRequestsSinceLastTodoUpdate += 1
+        this.reminders.beginRequest()
         if (this.completedRequests !== undefined) this.completedRequests += 1
     }
 
     /** Project reminder text only when the configured cadence or another trigger requires it. */
     public projectInstructions(options: FocusChainProjectionOptions = {}): string {
-        return this.shouldIncludeFocusChainInstructions(options) ? this.generateFocusChainInstructions(options) : ""
+        if (!this.shouldIncludeFocusChainInstructions(options)) return ""
+        const checklist = this.taskState.currentFocusChainChecklist
+        if (this.taskState.focusChainRejectionMessage) return this.generateFocusChainInstructions(options)
+        const run = this.taskState.focusChainTiming?.run
+        const { slowItemMinutes } = focusSettings(this.currentSettings())
+        const active = !!checklist && !isAllItemsCompleted(checklist)
+        const review = active && this.reminders.reviewDue(run, slowItemMinutes)
+        // Keep a check-in short, but never suppress a pending user edit.
+        const guidance = review && !this.taskState.todoListWasUpdatedByUser ? "" : this.generateFocusChainInstructions(options)
+        if (!options.preview) {
+            this.taskState.todoListWasUpdatedByUser = false
+            if (active) this.reminders.acknowledge(run, review)
+        }
+        if (!active) return guidance
+        return [guidance, FocusChainPrompts.progressCheck, review && FocusChainPrompts.slowItem(slowItemMinutes)]
+            .filter(Boolean)
+            .join("\n")
+    }
+
+    private trackCompletions(previous: string | null, next: string | null): void {
+        if (!next || !previous || isAllItemsCompleted(previous)) {
+            this.reminders.newList()
+            return
+        }
+        const before = parseFocusChainListCounts(previous)
+        if (parseFocusChainListCounts(next).completedItems > before.completedItems) this.reminders.reset()
     }
 
     /**
@@ -449,8 +515,21 @@ export class FocusChainManager {
                         : null
             }
             const loaded = this.taskState.currentFocusChainChecklist
-            if (loaded && checklist && isEquivalentFocusChainList(loaded, checklist)) this.taskState.focusChainTiming = timing
-            if (loaded && isAllItemsCompleted(loaded)) this.completedRequests = this.requestsSinceProgress?.() ?? 0
+            if (loaded && checklist && isEquivalentFocusChainList(loaded, checklist)) {
+                const current = timing?.run?.current ?? this.taskState.currentInProgressItemIndex
+                const restored =
+                    this.measuring && !isAllItemsCompleted(loaded)
+                        ? checklistTiming(loaded, timing, loaded, Date.now(), current, true)
+                        : timing
+                this.taskState.focusChainTiming = restored
+                if (restored?.run) this.taskState.currentInProgressItemIndex = restored.run.current
+            }
+            if (loaded) {
+                const rounds = this.requestsSinceProgress?.() ?? 0
+                this.taskState.apiRequestsSinceLastTodoUpdate = rounds
+                this.reminders.newList(rounds)
+                if (isAllItemsCompleted(loaded)) this.completedRequests = rounds
+            }
             if (loaded) this.lastObservedChecklist = parseChecklist(loaded)
             if (!this.taskState.focusChainHistory && history) this.taskState.focusChainHistory = history
             if (checklist || history) await this.publishState()
@@ -484,6 +563,8 @@ export class FocusChainManager {
             decision.archive ? undefined : priorTiming,
             decision.checklist,
             now,
+            decision.currentItem,
+            this.measuring,
         )
         try {
             await this.writeFocusChainToDisk(decision.checklist, timing)
@@ -499,6 +580,7 @@ export class FocusChainManager {
                 await appendToFocusChainHistory(taskDir, this.taskId, decision.archive, {
                     startedAt: priorTiming?.startedAt,
                     endedAt: priorTiming?.endedAt ?? now,
+                    run: priorTiming?.run && { ...sampleChecklist(priorTiming.run, now), current: null },
                 })
                 this.taskState.focusChainHistory = await this.readFocusChainHistory()
             } catch (error) {
@@ -506,9 +588,10 @@ export class FocusChainManager {
                 await this.say("error", FocusChainDiagnostics.archiveFailed)
             }
         }
+        this.trackCompletions(decision.archive ? null : previous, decision.checklist)
         this.taskState.focusChainTiming = timing
         this.taskState.currentFocusChainChecklist = decision.checklist
-        this.taskState.currentInProgressItemIndex = decision.currentItem
+        this.taskState.currentInProgressItemIndex = timing.run?.current ?? decision.currentItem
         if (!isAllItemsCompleted(decision.checklist)) this.completedRequests = undefined
         else if (!previous || !isAllItemsCompleted(previous)) this.completedRequests = 0
         this.taskState.apiRequestsSinceLastTodoUpdate = 0
@@ -621,12 +704,18 @@ export class FocusChainManager {
         // Include when user had edited the list manually
         const userUpdatedList = this.taskState.todoListWasUpdatedByUser
         // Include when reaching the reminder interval, configured by settings
-        const interval = Math.max(1, settings.remindClineInterval)
+        const cadence = focusSettings(settings)
+        const interval = cadence.remindClineInterval
         const increment = options.nextRequest ? 1 : 0
         const completedRound = this.completedRequests === undefined ? undefined : this.completedRequests + increment
+        const round = this.taskState.apiRequestsSinceLastTodoUpdate + increment
+        const run = this.taskState.focusChainTiming?.run
         const reachedReminderInterval =
             completedRound === undefined
-                ? this.taskState.apiRequestsSinceLastTodoUpdate + increment >= interval
+                ? (round > 0 && round % interval === 0) ||
+                  (Boolean(this.taskState.currentFocusChainChecklist) &&
+                      (this.reminders.due(cadence, run, Boolean(options.nextRequest)) ||
+                          this.reminders.reviewDue(run, cadence.slowItemMinutes)))
                 : completedRound === 1 || completedRound === 2 || (completedRound > 2 && (completedRound - 2) % interval === 0)
         // Include on first API request if list does not exist
         const isFirstApiRequest = this.taskState.apiRequestCount + increment === 1 && !this.taskState.currentFocusChainChecklist
@@ -710,7 +799,8 @@ export class FocusChainManager {
         })
     }
 
-    public dispose() {
+    public async dispose() {
+        this.stopClock()
         this.disposed = true
         if (this.fileUpdateDebounceTimer) {
             clearTimeout(this.fileUpdateDebounceTimer)
@@ -718,8 +808,9 @@ export class FocusChainManager {
         }
 
         if (this.focusChainFileWatcher) {
-            this.focusChainFileWatcher.close()
+            await this.focusChainFileWatcher.close()
             this.focusChainFileWatcher = undefined
         }
+        await this.mutationTail
     }
 }

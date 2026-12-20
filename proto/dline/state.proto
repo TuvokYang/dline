@@ -585,6 +585,8 @@ message UpdateSettingsRequest {
   optional bool speech_input_enabled = 74;
   optional string speech_profile_id = 75;
   optional int32 environment_reset_interval = 76;
+  // Sparse edits preserve other windows' changes; field 17 remains a legacy full value.
+  optional FocusChainPatch focus_chain_patch = 77;
 }
 
 message UpdateTerminalConnectionTimeoutRequest {
@@ -594,6 +596,17 @@ message UpdateTerminalConnectionTimeoutRequest {
 message FocusChainSettings {
   bool enabled = 1;
   int32 remind_cline_interval = 2;
+  optional int32 progress_rounds = 3;
+  optional int32 progress_minutes = 4;
+  optional int32 slow_item_minutes = 5;
+}
+
+message FocusChainPatch {
+  optional bool enabled = 1;
+  optional int32 remind_cline_interval = 2;
+  optional int32 progress_rounds = 3;
+  optional int32 progress_minutes = 4;
+  optional int32 slow_item_minutes = 5;
 }
 
 message UpdateTerminalConnectionTimeoutResponse {

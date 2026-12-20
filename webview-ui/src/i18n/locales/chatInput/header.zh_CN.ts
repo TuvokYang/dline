@@ -16,6 +16,8 @@ export const headerZhCN = {
     "chatInput.focus.completed": "所有任务均已完成！",
     "chatInput.focus.started": ({ date }) => `开始 ${date}`,
     "chatInput.focus.ended": ({ date }) => `结束 ${date}`,
+    "chatInput.focus.runtime": ({ duration }) => `清单运行 ${duration}`,
+    "chatInput.focus.itemTime": ({ duration }) => `单项运行 ${duration}`,
     "chatInput.focus.todoList": "待办列表",
     "chatInput.focus.newSteps": "继续任务时将生成新的步骤",
     "chatInput.focus.placeholder": "待办事项",
