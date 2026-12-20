@@ -1,11 +1,9 @@
 import { execFileSync } from "node:child_process"
-import { appendFileSync } from "node:fs"
+import { appendFileSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { setTimeout } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
 import { assertChannelVersion } from "../release-version-policy.mjs"
 
-const MAIN_WORKFLOW = ".github/workflows/test-main.yml"
 const SHA = /^[0-9a-f]{40}$/
 const REQUIRED_CHECKS = [
     "TypeScript",
@@ -22,26 +20,6 @@ export function assertTagHead({ tag, sha, main, tagged }) {
         throw new Error("The production tag and current main head must equal the validated commit.")
 }
 
-export function resolveMainGate(runs, { repository, sha }) {
-    if (!SHA.test(sha ?? "")) throw new Error("A full commit SHA is required.")
-    const latest = runs
-        .filter(
-            (run) =>
-                run.path === MAIN_WORKFLOW &&
-                run.event === "push" &&
-                run.head_branch === "main" &&
-                run.head_sha === sha &&
-                run.head_repository?.full_name === repository,
-        )
-        .sort((left, right) => right.id - left.id)[0]
-    if (!latest || latest.status !== "completed") return { status: "waiting" }
-    if (latest.conclusion !== "success")
-        throw new Error(`Main Tests ${latest.id} ended with ${latest.conclusion}; production is blocked.`)
-    if (!Number.isSafeInteger(latest.id) || latest.id < 1 || !Number.isSafeInteger(latest.run_attempt) || latest.run_attempt < 1)
-        throw new Error("Main Tests identity is invalid.")
-    return { status: "ready", id: latest.id, attempt: latest.run_attempt }
-}
-
 export function assertMainChecks(jobs) {
     for (const check of REQUIRED_CHECKS) {
         const matches = jobs.filter((job) => job.name === check || job.name.endsWith(`/ ${check}`))
@@ -50,16 +28,30 @@ export function assertMainChecks(jobs) {
     }
 }
 
-export async function awaitMainGate(context, ports, attempts = 120) {
-    for (let attempt = 0; attempt < attempts; attempt++) {
-        const gate = resolveMainGate(await ports.listRuns(), context)
-        if (gate.status === "ready") {
-            assertMainChecks(await ports.listJobs(gate))
-            return gate
-        }
-        if (attempt + 1 < attempts) await ports.pause()
+/** Revalidate the checkout and both live refs before admitting checks or packages. */
+export function verifyProduction(env, stage, { version, head, request }) {
+    const { GITHUB_REPOSITORY: repository, GITHUB_REF_NAME: tag, GITHUB_SHA: sha } = env
+    if (
+        !/^[\w.-]+\/[\w.-]+$/.test(repository ?? "") ||
+        env.GITHUB_EVENT_NAME !== "push" ||
+        env.GITHUB_REF !== `refs/tags/${tag}` ||
+        !["tag", "checks"].includes(stage)
+    )
+        throw new Error("Production validation requires this repository's exact tag push.")
+    if (tag !== `v${version}` || head !== sha) throw new Error("Checkout or package version differs from the tag push.")
+    assertTagHead({
+        tag,
+        sha,
+        main: request(repository, "git/ref/heads/main")[0].object.sha,
+        tagged: request(repository, `commits/${encodeURIComponent(tag)}`)[0].sha,
+    })
+    if (stage === "checks") {
+        const { GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt } = env
+        if (!/^[1-9]\d*$/.test(id) || !/^[1-9]\d*$/.test(attempt)) throw new Error("Invalid tag test run identity.")
+        const pages = request(repository, `actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`)
+        assertMainChecks(pages.flatMap((page) => page.jobs))
     }
-    throw new Error("Timed out waiting for the existing Main Tests run; no replacement tests were started.")
+    return { tag, version, sha }
 }
 
 function github(repository, endpoint) {
@@ -73,41 +65,17 @@ function github(repository, endpoint) {
     )
 }
 
-async function main(env) {
-    const repository = env.GITHUB_REPOSITORY
-    if (
-        !/^[\w.-]+\/[\w.-]+$/.test(repository ?? "") ||
-        env.GITHUB_EVENT_NAME !== "push" ||
-        env.GITHUB_REF !== `refs/tags/${env.RELEASE_TAG}`
-    )
-        throw new Error("Production validation requires this repository's exact tag push.")
-    const context = { repository, sha: env.COMMIT_SHA }
-    const verify = () =>
-        assertTagHead({
-            tag: env.RELEASE_TAG,
-            sha: context.sha,
-            main: github(repository, "git/ref/heads/main")[0].object.sha,
-            tagged: github(repository, `commits/${encodeURIComponent(env.RELEASE_TAG)}`)[0].sha,
-        })
-    verify()
-    const gate = await awaitMainGate(context, {
-        listRuns: () =>
-            github(
-                repository,
-                `actions/workflows/test-main.yml/runs?branch=main&event=push&head_sha=${context.sha}&per_page=100`,
-            ).flatMap((page) => page.workflow_runs),
-        listJobs: ({ id, attempt }) =>
-            github(repository, `actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`).flatMap((page) => page.jobs),
-        pause: () => setTimeout(30_000),
-    })
-    verify()
-    appendFileSync(env.GITHUB_OUTPUT, `tests_run_id=${gate.id}\n`)
-    console.log(`Reusing Main Tests ${gate.id}, attempt ${gate.attempt}, for ${context.sha}. No checks were restarted.`)
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-    main(process.env).catch((error) => {
+    try {
+        const { tag, version, sha } = verifyProduction(process.env, process.argv[2], {
+            version: JSON.parse(readFileSync("package.json", "utf8")).version,
+            head: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+            request: github,
+        })
+        appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\nversion=${version}\ncommit_sha=${sha}\n`)
+        console.log(`Verified ${process.argv[2]} for ${tag} at ${sha}.`)
+    } catch (error) {
         console.error(error.message)
         process.exitCode = 1
-    })
+    }
 }

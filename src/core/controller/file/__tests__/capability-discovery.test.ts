@@ -11,8 +11,10 @@ import { capabilityResourceId } from "@core/storage/settings/capability-resource
 import { createSessionFixture } from "@core/task/session/__fixtures__/active-task-session"
 import { EmptyRequest } from "@shared/proto/dline/common"
 import { ShellEnvironmentProfileRequest } from "@shared/proto/dline/file"
+import { writeFileAtomic } from "@shared/storage/atomic-file"
 import { createTaskCapabilityToggles, serializeTaskCapabilityToggles } from "@shared/TaskCapabilityToggles"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { watchPaths } from "@/services/file-watch/watchPaths"
 import { CapabilityPanel } from "../CapabilityPanel"
 import { getShellEnvironmentProfile } from "../getShellEnvironmentProfile"
 import { refreshSkills } from "../refreshSkills"
@@ -45,12 +47,20 @@ vi.mock("@/hosts/host-provider", () => ({
     HostProvider: { workspace: { getWorkspacePaths: async () => ({ paths: [fixture.root] }) } },
 }))
 vi.mock("@/services/file-watch/watchPaths", () => ({
-    watchPaths: (paths: string[]) => {
+    watchPaths: vi.fn((paths: string[], options: { ignored?: (file: string) => boolean }) => {
         const events = Object.assign(new EventEmitter(), { close: async () => events.removeAllListeners() })
         for (const file of paths) fixture.watchers.set(file, events)
+        const config = path.join(fixture.root, ".agents", "bashrc.yml")
+        if (
+            paths.includes(fixture.root) &&
+            !options.ignored?.(config) &&
+            options.ignored?.(path.join(fixture.root, "README.md"))
+        ) {
+            fixture.watchers.set(config, events)
+        }
         queueMicrotask(() => events.emit("ready"))
         return events
-    },
+    }),
 }))
 
 const catalog = getWorkspaceCapabilityCatalogRegistry()
@@ -168,6 +178,34 @@ describe("workspace capability discovery across the panel, prompt and composer",
         expect(panel.snapshot()?.shellRevision).toBeGreaterThan(0)
         expect((await getShellEnvironmentProfile(controller, request)).sourceContent).toMatch(/change on disk/)
         expect(reads.mock.calls.map(([name]) => name)).toEqual([skill, added, shell])
+    })
+
+    it("refreshes the shell profile after first creation, atomic replacement and an external edit", async () => {
+        await fs.rename(path.dirname(shell), path.join(fixture.root, "initial"))
+        const real = await vi.importActual<typeof import("@/services/file-watch/watchPaths")>("@/services/file-watch/watchPaths")
+        let ready!: Promise<void>
+        // Use the same filesystem backend as a host that supplies no workspace tree events.
+        vi.mocked(watchPaths).mockImplementationOnce((paths, options) => {
+            const watcher = real.watchPaths(paths, options, { host: { roots: () => [], watchTree: vi.fn() } })
+            ready = new Promise<void>((resolve) => watcher.once("ready", resolve))
+            return watcher
+        })
+        panel.start()
+        await panel.readSources()
+        await ready
+        const request = ShellEnvironmentProfileRequest.create({ workspacePath: fixture.root, profile: "default" })
+        const source = async () => (await getShellEnvironmentProfile(controller, request)).sourceContent
+        expect(await source()).toBe("")
+        await fs.mkdir(path.dirname(shell), { recursive: true })
+        const first = "version: 1\n# initial\n"
+        await writeFileAtomic(shell, first)
+        await vi.waitFor(async () => expect(await source()).toBe(first), { timeout: 3000 })
+        const revision = panel.snapshot()!.shellRevision
+        await writeFileAtomic(shell, "version: 1\n# conda activate dline\n")
+        const edited = "version: 1\n# conda activate base\n"
+        await fs.writeFile(shell, edited)
+        await vi.waitFor(async () => expect(await source()).toBe(edited), { timeout: 3000 })
+        expect(panel.snapshot()!.shellRevision).toBeGreaterThan(revision)
     })
 
     it("retains task exclusions while adding newly discovered commands without rewriting the task", async () => {

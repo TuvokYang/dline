@@ -257,7 +257,9 @@ async function checkLayout(chat: FloatingChat, testInfo: TestInfo) {
         await expectDisjoint(chat, testInfo, `layout-${height}-expanded`)
         await foldButton(sidebar).click()
     }
-    await page.setViewportSize({ width: 1200, height: 600 })
+    // Host chrome varies by platform. Exercise the side-by-side controls with a short message area.
+    const listHeight = await scroller.evaluate((element) => element.getBoundingClientRect().height)
+    await page.setViewportSize({ width: 1200, height: Math.round(780 - listHeight + 125) })
     await scroller.hover({ position: { x: 2, y: 60 } })
     await page.mouse.wheel(0, -40)
     const railScroller = rail.rail.locator(":scope > div")

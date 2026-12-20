@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import yaml from "js-yaml"
+import { POLL_MINUTES } from "./production-gate.mjs"
 import { hasTestedPackages, isReusedTestRun, resolveTestExecution } from "./workflow-policy.mjs"
 
 const before = "a".repeat(40)
@@ -139,7 +140,7 @@ test("failed provenance retrieval fails the gate rather than skipping tests", as
     await assert.rejects(resolveTestExecution(push, ports), /API unavailable/)
 })
 
-test("main always owns its base checks rather than inheriting a dev package gate", async () => {
+test("the dev reuse policy never accepts a main branch ref", async () => {
     const ports = fixture({ current: { tree, parents: [main] } })
     assert.equal((await resolveTestExecution({ ...push, ref: "refs/heads/main", before: main }, ports)).run_tests, "true")
     assert.deepEqual(ports.requests, [])
@@ -173,31 +174,49 @@ test("only a successful reuse-only gate suppresses duplicate Insiders publicatio
 
 const workflow = (name) => yaml.load(readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8"))
 
-test("dev and main have separate entrances and only a production tag schedules main E2E", () => {
+test("no branch push or PR starts Main Tests or Publish Production", () => {
+    for (const name of ["test-main", "release"]) assert.deepEqual(workflow(name).on, { push: { tags: ["v*"] } })
+})
+
+test("dev checks and documentation retain their entrances without targeting main", () => {
     const dev = workflow("test")
     assert.deepEqual(dev.on.push.branches, ["dev"])
     assert.deepEqual(dev.on.pull_request.branches, ["dev"])
     assert.equal(dev.jobs.checks.uses, "./.github/workflows/checks.yml")
+    assert.deepEqual(workflow("docs-pages").on.push.branches, ["dev"])
+    const docs = workflow("docs-check")
+    assert.deepEqual(docs.on.pull_request.branches, ["dev"])
+    assert.ok(Object.hasOwn(docs.on, "workflow_dispatch"))
+})
+
+test("a verified tag runs every source check in sequence before either publisher packages", () => {
     const main = workflow("test-main")
-    assert.deepEqual(main.on.push.branches, ["main"])
-    assert.deepEqual(main.on.pull_request.branches, ["main"])
-    assert.deepEqual(main.on.push.tags, ["v*"])
-    assert.equal(main.jobs.checks.if, "!startsWith(github.ref, 'refs/tags/')")
-    assert.equal(main.jobs["verify-tag"].if, "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')")
-    assert.equal(main.jobs.checks.uses, dev.jobs.checks.uses)
+    assert.equal(main.jobs.checks.needs, "verify-tag")
+    assert.equal(main.jobs.checks.uses, workflow("test").jobs.checks.uses)
+    assert.equal(main.jobs["verify-checks"].needs, "checks")
     const checks = workflow("checks")
     assert.deepEqual(Object.keys(checks.on), ["workflow_call"])
-    assert.deepEqual(Object.keys(checks.jobs), ["typecheck", "biome", "smoke", "vitest"])
-    const release = workflow("release")
-    assert.deepEqual(Object.keys(release.on), ["push"])
-    assert.deepEqual(release.on.push.tags, ["v*"])
-    assert.deepEqual(Object.keys(release.jobs), ["verify-tests", "publish"])
+    const sequence = ["typecheck", "biome", "smoke", "vitest"]
+    assert.deepEqual(Object.keys(checks.jobs), sequence)
+    for (const [i, id] of sequence.entries()) assert.equal(checks.jobs[id].needs, sequence[i - 1])
+    const projects = checks.jobs.vitest.strategy.matrix.include.map(({ project }) => project).sort()
+    assert.deepEqual(projects, ["backend", "backend-core", "backend-prompts", "backend-task", "webview"])
+    for (const job of [...Object.values(checks.jobs), ...Object.values(main.jobs)]) {
+        assert.equal(job.if, undefined)
+        assert.equal(job["continue-on-error"], undefined)
+    }
     for (const job of ["package", "package-marketplace"]) {
+        assert.equal(main.jobs[job].needs, "verify-checks")
         assert.equal(main.jobs[job].uses, "./.github/workflows/package.yml")
-        assert.equal(main.jobs[job].needs, "verify-tag")
         assert.equal(main.jobs[job].with.profile, "release")
         assert.equal(main.jobs[job].with.channel, "production")
     }
+})
+
+test("publication consumes only the successful tag run's tested packages and evidence", () => {
+    const main = workflow("test-main")
+    const release = workflow("release")
+    assert.deepEqual(Object.keys(release.jobs), ["verify-tests", "publish"])
     assert.deepEqual(main.jobs["functional-e2e"].needs, ["verify-tag", "package", "package-marketplace", "e2e"])
     assert.deepEqual(main.jobs.evidence.needs, ["verify-tag", "package", "package-marketplace", "e2e", "functional-e2e"])
     assert.equal(release.jobs.publish.needs, "verify-tests")
@@ -266,9 +285,18 @@ test("the publication watcher outlasts the configured production test stages", (
     const packageJob = workflow("package").jobs["package-release"]
     const work = workflow("e2e").jobs
     const smokeMinutes = Math.max(work["smoke-open-vsx"]["timeout-minutes"], work["smoke-marketplace"]["timeout-minutes"])
-    const serialStages = [main["verify-tag"], packageJob, work["work-daily"], main["functional-e2e"], main.evidence]
+    const serialStages = [
+        main["verify-tag"],
+        ...Object.values(workflow("checks").jobs),
+        main["verify-checks"],
+        packageJob,
+        work["work-daily"],
+        main["functional-e2e"],
+        main.evidence,
+    ]
     const testMinutes = smokeMinutes + serialStages.reduce((total, job) => total + job["timeout-minutes"], 0)
-    assert.ok(workflow("release").jobs["verify-tests"]["timeout-minutes"] > testMinutes)
+    assert.ok(POLL_MINUTES > testMinutes)
+    assert.ok(workflow("release").jobs["verify-tests"]["timeout-minutes"] > POLL_MINUTES)
 })
 
 test("normal successful dev Tests still automatically publish their tested Insiders artifacts", () => {

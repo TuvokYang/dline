@@ -87,8 +87,9 @@ async function returnToWelcome(sidebar: Frame, input: Locator): Promise<void> {
     await expect(input).toBeEnabled()
 }
 
-function capabilityRow(sidebar: Frame, name: string): Locator {
-    return sidebar.getByText(name, { exact: true }).locator("xpath=ancestor::div[contains(@class, 'mb-2.5')][1]")
+function capabilitySwitch(sidebar: Frame, name: string): Locator {
+    const label = name === SUBAGENT_NAME ? `Enable subagent ${name}` : `Enable ${name}`
+    return sidebar.getByRole("switch", { name: label, exact: true })
 }
 
 function taskResourceId(filePath: string): string {
@@ -98,7 +99,7 @@ function taskResourceId(filePath: string): string {
 }
 
 async function expectToggle(sidebar: Frame, name: string, enabled: boolean): Promise<Locator> {
-    const toggle = capabilityRow(sidebar, name).getByRole("switch")
+    const toggle = capabilitySwitch(sidebar, name)
     await expect(toggle).toHaveCount(1)
     await expect(toggle).toHaveAttribute("data-state", enabled ? "checked" : "unchecked")
     return toggle
@@ -251,11 +252,11 @@ e2e(
 
         const promptFiles = await createPromptCapabilities(workspaceDir)
         await selectCapabilityTab(sidebar, "Workflows")
-        await expect(capabilityRow(sidebar, `${WORKFLOW_NAME}.md`)).toBeVisible()
+        await expect(capabilitySwitch(sidebar, `${WORKFLOW_NAME}.md`)).toBeVisible()
         await selectCapabilityTab(sidebar, "Skills")
-        await expect(capabilityRow(sidebar, SKILL_NAME)).toBeVisible()
+        await expect(capabilitySwitch(sidebar, SKILL_NAME)).toBeVisible()
         await selectCapabilityTab(sidebar, "Subagents")
-        await expect(capabilityRow(sidebar, SUBAGENT_NAME)).toBeVisible()
+        await expect(capabilitySwitch(sidebar, SUBAGENT_NAME)).toBeVisible()
 
         await selectCapabilityTab(sidebar, "Workflows")
         await setToggle(sidebar, `${WORKFLOW_NAME}.md`, false)
@@ -268,7 +269,7 @@ e2e(
         await openMcpModal(sidebar)
         await expect(sidebar.getByText(MCP_NAME, { exact: true })).toHaveCount(0)
         const mcp = await createMcpCapability(workspaceDir)
-        await expect(capabilityRow(sidebar, MCP_NAME)).toBeVisible()
+        await expect(capabilitySwitch(sidebar, MCP_NAME)).toBeVisible()
         await setToggle(sidebar, MCP_NAME, false)
         await closeMcpModal(sidebar)
 

@@ -101,7 +101,14 @@ function useActivityStatusLabel(): (status: string) => string {
     }
 }
 
-function ActivityToggle({ activity, expanded, onToggle }: { activity: TaskActivity; expanded: boolean; onToggle: () => void }) {
+interface ActivityToggleProps {
+    activity: TaskActivity
+    expanded: boolean
+    environment?: string
+    onToggle: () => void
+}
+
+function ActivityToggle({ activity, expanded, environment, onToggle }: ActivityToggleProps) {
     const statusLabel = useActivityStatusLabel()
     const label = statusLabel(activity.status)
     const labels = Object.keys(STATUS_LABEL_KEYS).map(statusLabel)
@@ -112,7 +119,7 @@ function ActivityToggle({ activity, expanded, onToggle }: { activity: TaskActivi
                 activity
                 background={background}
                 command={activity.detail || activity.title}
-                environment={getCommandEnvironmentLabel(activity.output)}
+                environment={environment}
                 expanded={expanded}
                 label={label}
                 labels={labels}
@@ -311,6 +318,8 @@ export function TaskActivityPanel({
                     const isExpanded = expanded[activity.activityId] === true
                     const isActive = ACTIVE_STATUSES.has(activity.status)
                     const isSubagent = activity.kind === "subagent"
+                    const environment = activity.kind === "command" ? getCommandEnvironmentLabel(activity.output) : undefined
+                    const compact = activity.kind === "command" && !isExpanded && !environment
                     const subagentPresentation = isSubagent
                         ? buildSubagentActivityPresentation(activity.events, activity.currentAttempt)
                         : undefined
@@ -331,12 +340,13 @@ export function TaskActivityPanel({
                                 className={cn(
                                     toolHeader,
                                     "shrink-0 items-start",
-                                    activity.kind === "command" && !isExpanded ? foldedCommandHeader : timedHeader,
+                                    compact ? foldedCommandHeader : timedHeader,
                                     isExpanded && "bg-foreground/5",
                                 )}
                                 data-testid="activity-header">
                                 <ActivityToggle
                                     activity={activity}
+                                    environment={environment}
                                     expanded={isExpanded}
                                     onToggle={() => setExpanded((value) => ({ ...value, [activity.activityId]: !isExpanded }))}
                                 />

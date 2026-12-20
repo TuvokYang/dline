@@ -181,9 +181,9 @@ Never move or replace an existing tag without explicit user authorization and an
 
 Pushing `vX.Y.Z` starts independent Main Tests (`test-main.yml`) and Publish Production (`release.yml`) runs. Tests belong to Main Tests; publication only consumes their successful evidence and original artifacts:
 
-1. Main Tests `verify-tag` checks the exact tag format, package version and current `main` head, then reuses the successful same-SHA ordinary main source run. It waits within a bounded timeout and rejects failed or missing checks instead of dispatching replacements. Ordinary main pushes and main-targeted PRs still run source checks only.
-2. Main Tests `package` and `package-marketplace` each build one final production VSIX through `package.yml`, followed by their own `e2e` and `e2e-marketplace`: one Linux work smoke, then all four daily workflows on Linux, macOS and Windows.
-3. Main Tests `functional-e2e` runs the six folders against both original packages only after both work gates pass, four jobs at a time in three serial batches.
+1. Ordinary `main` pushes and PRs targeting `main` trigger no Actions. Do not wait for a branch run. On the production tag, Main Tests `verify-tag` validates the exact tag, package version and current `main` head. Shared `checks.yml` runs in the tag workflow. `verify-checks` rechecks the head and requires TypeScript, Biome, Smoke and all five Vitest projects to have succeeded in this run.
+2. Only then do `package` and `package-marketplace` each build one final production VSIX through `package.yml`. The shared `e2e` gate runs one Linux Work smoke per package, then all four daily workflows on Linux, macOS and Windows, testing both packages in each shard.
+3. Main Tests `functional-e2e` runs the six folders against both original packages in one matrix after Work succeeds. `evidence` records both hashes for the successful tag run and attempt.
 4. Publish Production `verify-tests` waits for that exact successful tag Main Tests run, validates its evidence, downloads both packages from its run ID and checks their SHA-256. It stages those unchanged bytes for the publisher; it does not build packages, call tests or run E2E.
 5. Publish Production `publish` calls `publish-production-release.yml`, publishes the default-publisher VSIX to the stable GitHub Release, and passes both verified original packages and their own hashes to `publish-vsix-registries.yml`. Missing, failed, cancelled or mismatched test evidence blocks publication. No tested VSIX is rebuilt.
 

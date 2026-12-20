@@ -19,8 +19,8 @@ jobs:
   verify-tests:
     name: Verify tagged Main Tests and retrieve tested packages
     runs-on: ubuntu-latest
-    # Leave headroom over the polling window in production-gate.mjs, including paired Work shards.
-    timeout-minutes: 340
+    # Allow time to retrieve artifacts after the tag's source, package, Work and Functional gates.
+    timeout-minutes: 360
     outputs:
       tag: ${{ steps.evidence.outputs.tag }}
       version: ${{ steps.evidence.outputs.version }}

@@ -1,0 +1,1 @@
+Dline’s Anthropic provider integrations are for end users’ own projects only. Do not use Claude, Claude Code, or any other Anthropic service to develop Dline or allow them to access or use any Dline branch, directly or through an intermediary.

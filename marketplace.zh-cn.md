@@ -124,8 +124,8 @@ Dline 的**用量上报**和**错误上报**是两个独立选项，当前默认
 - 隐私条款与请求限制：[Dline 隐私政策](https://docs.dline.cc/zh-cn/privacy/)
 - 文档：[docs.dline.cc](https://docs.dline.cc/zh-cn/)
 
-## 开源与许可
+## 署名与许可
 
 Dline 基于 Apache-2.0 许可的 [Cline](https://github.com/cline/cline) 项目独立维护，保留适用的版权、许可和署名声明。Dline 不是 Cline 的官方版本，与 Cline 不存在官方隶属或背书关系。
 
-[Apache License 2.0](LICENSE)
+Dline 的独立改动采用 [Apache 2.0-NC](LICENSE)，这一修改版在第 10 条加入了 No Claude 排除条款。Cline 原有代码保留其 [Apache 2.0 许可证和版权声明](LICENSES/Cline-Apache-2.0.txt)。

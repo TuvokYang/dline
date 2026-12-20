@@ -16,6 +16,7 @@ import {
     waitForNewTaskId,
     waitForTaskRelease,
 } from "@e2e/utils/task-instance-store"
+import { setAutoApproveAction as toggleApproval } from "@e2e/utils/task-tool-fixture"
 import { prepareWebFetchBrowser, webFetchE2e } from "@e2e/utils/web-fetch-browser-fixture"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import type { UiSayTool } from "@shared/ExtensionMessage"
@@ -294,15 +295,7 @@ async function reopenTask(sidebar: Frame, taskText: string): Promise<void> {
 }
 
 async function setAutoApproveAction(sidebar: Frame, label: string, enabled: boolean, dlineDir?: string): Promise<void> {
-    await sidebar.getByLabel("Open auto-approve settings").click()
-    const checkbox = sidebar.locator("vscode-checkbox").filter({ hasText: label })
-    await expect(checkbox).toHaveCount(1)
-    const isChecked = () => checkbox.evaluate((element) => Boolean((element as HTMLInputElement).checked))
-    if ((await isChecked()) !== enabled) {
-        await sidebar.getByText(label, { exact: true }).click()
-    }
-    await expect.poll(isChecked).toBe(enabled)
-    await sidebar.getByLabel("Close auto-approve settings").click()
+    await toggleApproval(sidebar, label, enabled)
 
     if (dlineDir) {
         const actionKey = label === "Use Web" ? "useWeb" : label === "Use the browser" ? "useBrowser" : undefined
@@ -320,30 +313,28 @@ async function setAutoApproveAction(sidebar: Frame, label: string, enabled: bool
     }
 }
 
-/**
- * Assert the 40vh height budget of a tool card region.
- *
- * The bounded element differs per card: the Web Fetch card keeps its toggle
- * bar outside and bounds only the expanded results region, which scrolls,
- * while the Web Search card caps itself and lets its results region scroll.
- * Only the height budget is shared, so that is what this checks.
- */
-async function expect40VhCard(card: Locator, shouldScroll = false): Promise<void> {
-    await expect(card).toBeVisible()
-    const metrics = await card.evaluate((element) => ({
-        className: element.className,
-        maxHeight: getComputedStyle(element).maxHeight,
-        overflowY: getComputedStyle(element).overflowY,
-        clientHeight: element.clientHeight,
-        scrollHeight: element.scrollHeight,
-        viewportHeight: window.innerHeight,
-    }))
-    expect(["auto", "hidden"]).toContain(metrics.overflowY)
-    expect(metrics.clientHeight).toBeLessThanOrEqual(metrics.viewportHeight * 0.4 + 1)
-    if (shouldScroll && metrics.overflowY === "auto") {
-        expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight)
+function webApproval(sidebar: Frame, kind: "search" | "fetch") {
+    const name = kind === "search" ? "Dline wants to search the web:" : "Dline wants to fetch a page:"
+    return sidebar.getByRole("contentinfo").getByRole("button", { name, exact: true })
+}
+
+async function expectWebLayout(card: Locator, results: Locator, long = false): Promise<void> {
+    await expect(results).toBeVisible()
+    const area = await card.evaluate((element) => {
+        const scroller = element.closest('[data-virtuoso-scroller="true"]')
+        if (!scroller) throw new Error("Web card is outside the message area")
+        return { height: scroller.getBoundingClientRect().height, card: element.getBoundingClientRect().height }
+    })
+    expect(area.card).toBeLessThanOrEqual(area.height * 0.8 + 0.5)
+    await expect(results).toHaveCSS("overflow-y", "auto")
+    if (long) {
+        const position = await results.evaluate((element) => {
+            element.scrollTop = element.scrollHeight
+            return { top: element.scrollTop, remaining: element.scrollHeight - element.clientHeight - element.scrollTop }
+        })
+        expect(position.top).toBeGreaterThan(0)
+        expect(position.remaining).toBeLessThanOrEqual(1)
     }
-    expect(Number.parseFloat(metrics.maxHeight)).toBeCloseTo(metrics.viewportHeight * 0.4, 0)
 }
 
 function searchMechanisms(consumption: MockApiConsumption): SearchMechanisms {
@@ -384,10 +375,12 @@ async function expectHostedLifecycle(
     query: string,
     result: { title: string; url: string; snippet?: string },
 ): Promise<Locator> {
-    await expect(sidebar.getByText("Dline searched the web for:", { exact: true })).toBeVisible()
     const card = sidebar.getByTestId("web-search-card").filter({ hasText: query })
     await expect(card).toHaveCount(1)
-    await expect(card.getByText(query, { exact: true })).toBeVisible()
+    await expect(card).toHaveAttribute("data-status", "completed")
+    await expect(card.getByRole("button", { name: "Web search", exact: true })).toBeVisible()
+    await expect(card.getByText(/\(Hosted\)$/)).toBeVisible()
+    await expect(card.getByTestId("web-search-request").getByText(query, { exact: true })).toBeVisible()
     const toggle = card.getByTestId("web-search-details-toggle")
     await expect(toggle).toHaveAttribute("aria-expanded", "false")
     await expect(card.getByTestId("web-search-results")).toHaveCount(0)
@@ -399,7 +392,7 @@ async function expectHostedLifecycle(
     if (result.snippet) {
         await expect(card.getByText(result.snippet, { exact: true })).toBeVisible()
     }
-    await expect40VhCard(card)
+    await expectWebLayout(card, card.getByTestId("web-search-results"))
     return card
 }
 
@@ -583,7 +576,7 @@ const hostedFirstAnswerStep = step("Hosted Web Search answers the first turn wit
     const approveButton = sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })
     await expect.poll(() => server.getMockConsumptions("openai-compatible-responses").length).toBe(1)
     await expect(approveButton).toHaveCount(0)
-    await expect(sidebar.getByText("Dline wants to search the web for:", { exact: true })).toHaveCount(0)
+    await expect(webApproval(sidebar, "search")).toHaveCount(0)
     expect(server.getSearxngSearchRequests()).toHaveLength(0)
     const [firstRequest] = server.getMockConsumptions("openai-compatible-responses")
     expect(firstRequest).toBeDefined()
@@ -747,9 +740,9 @@ const multiHostedActionStep = step(
         await expect(searchCard).toHaveCount(1)
         await expect(searchCard.getByText(secondQuery, { exact: true })).toBeVisible()
         await expect(openPageCard).toHaveCount(1)
-        await expect(openPageCard.getByText("Dline opened a web page:", { exact: true })).toBeVisible()
+        await expect(openPageCard.getByRole("button", { name: "Open page", exact: true })).toBeVisible()
         await expect(findPageCard).toHaveCount(1)
-        await expect(findPageCard.getByText("Dline searched within a web page:", { exact: true })).toBeVisible()
+        await expect(findPageCard.getByRole("button", { name: "Find in page", exact: true })).toBeVisible()
         await expect(findPageCard.getByText(findPageUrl, { exact: true })).toBeVisible()
 
         const searchToggle = searchCard.getByTestId("web-search-details-toggle")
@@ -783,8 +776,8 @@ const multiHostedActionStep = step(
         const restoredOpenPageCard = sidebar.getByTestId("web-search-card").filter({ hasText: openPageUrl })
         const restoredFindPageCard = sidebar.getByTestId("web-search-card").filter({ hasText: findPattern })
         await expect(restoredSearchCard).toHaveCount(1)
-        await expect(restoredOpenPageCard.getByText("Dline opened a web page:", { exact: true })).toBeVisible()
-        await expect(restoredFindPageCard.getByText("Dline searched within a web page:", { exact: true })).toBeVisible()
+        await expect(restoredOpenPageCard.getByRole("button", { name: "Open page", exact: true })).toBeVisible()
+        await expect(restoredFindPageCard.getByRole("button", { name: "Find in page", exact: true })).toBeVisible()
         const restoredToggle = restoredSearchCard.getByTestId("web-search-details-toggle")
         await expect(restoredToggle).toHaveText("Show results (3)")
         await restoredToggle.click()
@@ -823,13 +816,13 @@ const hostedRoutingFailureStep = step(
         await sendTask(sidebar, "Use OpenAI hosted search, recover locally if the provider returns a function call, then finish.")
         // One call keeps one card: the local search that answers it also says why it ran.
         const fallbackCard = sidebar.getByTestId("web-search-card").filter({ hasText: query })
-        await expect(fallbackCard.getByText("SearXNG (Dline)", { exact: true })).toBeVisible()
+        await expect(fallbackCard.getByText("SearXNG (Local)", { exact: true })).toBeVisible()
         await expect(fallbackCard).toHaveCount(1)
         await expect(fallbackCard.getByTestId("web-search-notice")).toHaveText(
             "OpenAI hosted Web Search returned a local web_search function call instead of a hosted search event; falling back to Dline local Web Search.",
         )
         await expect(sidebar.getByText("OpenAI Web Search (Hosted)", { exact: true })).toHaveCount(0)
-        await expect(sidebar.getByText("Dline wants to search the web for:", { exact: true })).toHaveCount(0)
+        await expect(webApproval(sidebar, "search")).toHaveCount(0)
         await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
         const fallbackToggle = fallbackCard.getByTestId("web-search-details-toggle")
         await expect(fallbackToggle).toHaveAttribute("aria-expanded", "false")
@@ -890,8 +883,8 @@ function webFetchWithoutLoginStep(testCase: WebFetchLoginCase): StepFactory {
             await expect(sidebar.getByTestId("web-fetch-card").filter({ hasText: url })).toBeVisible()
             await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
         } else {
-            await expect(sidebar.getByText("Dline wants to fetch content from this URL:", { exact: true })).toBeVisible()
-            await sidebar.getByText("Approve", { exact: true }).click()
+            await expect(webApproval(sidebar, "fetch")).toBeVisible()
+            await sidebar.getByRole("contentinfo").getByText("Approve", { exact: true }).click()
         }
         const fetchCard = sidebar.getByTestId("web-fetch-card").filter({ hasText: url })
         await expect(fetchCard).toHaveCount(1)
@@ -903,7 +896,7 @@ function webFetchWithoutLoginStep(testCase: WebFetchLoginCase): StepFactory {
         const fetchResults = fetchCard.getByTestId("web-fetch-results")
         await expect(fetchResults).toContainText("E2E\\_WEB\\_FETCH\\_PAGE\\_CONTENT\\_00")
         await expect(fetchResults).toContainText("E2E\\_WEB\\_FETCH\\_PAGE\\_CONTENT\\_31")
-        await expect40VhCard(fetchResults, true)
+        await expectWebLayout(fetchCard, fetchResults, true)
         await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
         const consumptions = server.getMockConsumptions(testCase.target)
@@ -1040,7 +1033,7 @@ const forceLocalApprovalStep = step("Force Local requires approval when local Us
     await sendTask(sidebar, "Require explicit local Web Search approval in normal mode.")
     const taskId = await waitForNewTaskId(dlineDocsDir, tasksBefore)
 
-    await expect(sidebar.getByText("Dline wants to search the web for:", { exact: true })).toBeVisible()
+    await expect(webApproval(sidebar, "search")).toBeVisible()
     await expect(sidebar.getByRole("contentinfo").getByText("Approve", { exact: true })).toBeVisible()
     const consumptions = server.getMockConsumptions("openai-compatible-responses")
     expect(consumptions).toHaveLength(1)
@@ -1194,7 +1187,7 @@ const manualWebFetchTerminalStep = step(
 
         await setAutoApproveAction(sidebar, "Use Web", false)
         await sendTask(sidebar, "Run an OpenAI Responses local Web Fetch after explicit approval.")
-        await expect(sidebar.getByText("Dline wants to fetch content from this URL:", { exact: true })).toBeVisible()
+        await expect(webApproval(sidebar, "fetch")).toBeVisible()
         await sidebar.getByRole("contentinfo").getByText("Approve", { exact: true }).click()
 
         const fetchCard = sidebar.getByTestId("web-fetch-card").filter({ hasText: url })
@@ -1654,7 +1647,7 @@ const versionedWebSearchStep = step(
         expect(searchMechanisms(firstRequest).hosted).toEqual([
             { type: "web_search_20260318", name: "web_search", allowed_callers: ["direct"] },
         ])
-        await expect(sidebar.getByText("Dline searched the web for:", { exact: true })).toHaveCount(0)
+        await expect(webApproval(sidebar, "search")).toHaveCount(0)
         await expect(sidebar.getByTestId("web-search-card")).toHaveCount(0)
         expect(server.getSearxngSearchRequests()).toHaveLength(0)
 
@@ -1685,7 +1678,7 @@ const orphanHostedResultStep = step("Anthropic ignores an orphan hosted Web Sear
     const taskId = await startHostedTask(journey, "Finish without executing web search.")
     await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
 
-    await expect(sidebar.getByText("Dline searched the web for:", { exact: true })).toHaveCount(0)
+    await expect(webApproval(sidebar, "search")).toHaveCount(0)
     await expect(sidebar.getByTestId("web-search-card")).toHaveCount(0)
     expect(server.getSearxngSearchRequests()).toHaveLength(0)
 
@@ -1816,12 +1809,12 @@ const localFallbackStep = step("Auto falls back to local Web Search and returns 
     await setAutoApproveAction(sidebar, "Use Web", false)
     const tasksBefore = await snapshotTaskIds(dlineDocsDir)
     await sendTask(sidebar, "Search locally when hosted search is unavailable, then finish.")
-    await expect(sidebar.getByText("Dline wants to search the web for:", { exact: true })).toBeVisible()
-    await sidebar.getByText("Approve", { exact: true }).click()
+    await expect(webApproval(sidebar, "search")).toBeVisible()
+    await sidebar.getByRole("contentinfo").getByText("Approve", { exact: true }).click()
     await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
     const searchCard = sidebar.getByTestId("web-search-card").filter({ hasText: query })
     await expect(searchCard).toHaveCount(1)
-    await expect(searchCard.getByText("SearXNG (Dline)", { exact: true })).toBeVisible()
+    await expect(searchCard.getByText("SearXNG (Local)", { exact: true })).toBeVisible()
     const searchToggle = searchCard.getByTestId("web-search-details-toggle")
     await expect(searchToggle).toHaveAttribute("aria-expanded", "false")
     await expect(searchCard.getByTestId("web-search-results")).toHaveCount(0)
@@ -1830,7 +1823,7 @@ const localFallbackStep = step("Auto falls back to local Web Search and returns 
     await expect(searchToggle).toHaveAttribute("aria-expanded", "true")
     await expect(searchCard.getByText(resultMarker, { exact: true })).toBeVisible()
     await expect(searchCard.getByText("https://example.test/dline-local-search", { exact: true })).toBeVisible()
-    await expect40VhCard(searchCard, true)
+    await expectWebLayout(searchCard, searchCard.getByTestId("web-search-results"), true)
 
     const consumptions = server.getMockConsumptions("openai-compatible-chat")
     expect(consumptions).toHaveLength(2)

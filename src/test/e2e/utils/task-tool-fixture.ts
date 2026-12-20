@@ -2,7 +2,10 @@ import { expect, type Frame } from "@playwright/test"
 import { responseTimeout } from "./response-timeout"
 
 export async function setAutoApproveAction(sidebar: Frame, label: string, enabled: boolean): Promise<void> {
-    await sidebar.getByLabel("Open auto-approve settings").click()
+    // Closing the model picker restores focus to its trigger, whose tooltip can cover this button.
+    const open = sidebar.getByRole("button", { name: "Open auto-approve settings", exact: true })
+    await open.focus()
+    await open.click()
     const checkbox = sidebar.locator("vscode-checkbox").filter({ hasText: label })
     await expect(checkbox).toHaveCount(1)
     const isChecked = () => checkbox.evaluate((element) => Boolean((element as HTMLInputElement).checked))

@@ -27,6 +27,7 @@ export function CommandToggle({
     onToggle,
 }: CommandToggleProps) {
     const { t } = useUiTranslation()
+    const wrapMetadata = expanded || Boolean(environment)
     return (
         <button
             aria-expanded={expanded}
@@ -36,7 +37,7 @@ export function CommandToggle({
             onClick={onToggle}
             type="button">
             <span
-                className={cn("flex min-h-6 min-w-0 items-center gap-1", expanded && "flex-wrap gap-y-0")}
+                className={cn("flex min-h-6 min-w-0 items-center gap-1", wrapMetadata && "flex-wrap gap-y-0")}
                 data-testid={activity ? "activity-metadata" : undefined}>
                 <TerminalIcon
                     aria-hidden="true"
@@ -45,9 +46,12 @@ export function CommandToggle({
                 />
                 <ToolStatusIcon status={status} testId={activity ? undefined : "command-status-icon"} />
                 <StatusLabel label={label} labels={labels} status={status} />
-                {expanded && <span aria-hidden="true" className="basis-full @min-[25rem]:hidden" />}
+                {wrapMetadata && <span aria-hidden="true" className="basis-full @min-[25rem]:hidden" />}
                 <span
-                    className={cn("inline-flex max-w-full items-center gap-1", environment ? "min-w-0 max-w-[45%]" : "shrink-0")}
+                    className={cn(
+                        "inline-flex max-w-full items-center gap-1",
+                        environment ? "min-w-0 max-w-[45%] @max-[25rem]:max-w-[75%]" : "shrink-0",
+                    )}
                     data-testid={activity ? "activity-environment-mode" : undefined}>
                     {environment && (
                         <span

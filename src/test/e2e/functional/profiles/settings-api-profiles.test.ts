@@ -446,6 +446,7 @@ folderE2e(
             const keys = await readJson<Record<string, { apiKey?: string }>>(apiKeysPath)
             return !Object.hasOwn(keys, profileId)
         })
+        await folderHost.expectNoNewDlineErrors()
     },
 )
 

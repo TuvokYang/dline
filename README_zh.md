@@ -198,4 +198,4 @@ Dline 基于 Apache-2.0 许可的 [Cline](https://github.com/cline/cline) 项目
 
 ## License
 
-[Apache 2.0](LICENSE)
+Dline 的独立改动采用 [Apache 2.0-NC](LICENSE)，这一修改版在第 10 条加入了 No Claude 排除条款。Cline 原有代码保留其 [Apache 2.0 许可证和版权声明](LICENSES/Cline-Apache-2.0.txt)。

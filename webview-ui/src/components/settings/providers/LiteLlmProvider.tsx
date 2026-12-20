@@ -23,7 +23,10 @@ export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate }
     const remote = remoteConfigSettings as any
     const { modelRefresh } = useModelRefresh({
         openKey: showModelOptions ? profile.id : undefined,
-        load: refreshLiteLlmModels,
+        load: async (force) => {
+            // A newly selected provider opens before its credentials have been entered.
+            if (force || profile.apiKey?.trim() || remote?.configuredApiKeys?.litellm) await refreshLiteLlmModels(force)
+        },
         ttlMs: 0,
     })
     const modelInfo = resolveProfileModelInfo(profile, { models: liteLlmModels ?? {}, defaultModelId: "" })

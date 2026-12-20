@@ -124,8 +124,8 @@ See the [Privacy Policy](https://docs.dline.cc/privacy/) for data categories, pu
 - Privacy terms and request limitations: [Dline Privacy Policy](https://docs.dline.cc/privacy/)
 - Documentation: [docs.dline.cc](https://docs.dline.cc/)
 
-## Open Source and License
+## Attribution and License
 
 Dline is independently maintained and based on the Apache-2.0 licensed [Cline](https://github.com/cline/cline) project. It retains applicable copyright, license, and attribution notices. Dline is not an official Cline release and is not affiliated with or endorsed by Cline.
 
-[Apache License 2.0](LICENSE)
+Dline-specific changes use [Apache 2.0-NC](LICENSE), a modified license with a No Claude exclusion in Section 10. The original Cline code retains its [Apache 2.0 license and copyright notice](LICENSES/Cline-Apache-2.0.txt).
