@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
+import { once } from "node:events"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { type IncomingHttpHeaders, request } from "node:http"
+import { type IncomingHttpHeaders, request, Server } from "node:http"
 import os from "node:os"
 import path from "node:path"
 import type { Controller } from "@core/controller"
@@ -146,12 +147,28 @@ describe("desktop playback of approved workspace videos", () => {
         await expect(probe(url)).rejects.toMatchObject({ code: "ECONNREFUSED" })
     })
 
+    async function watchPlayback() {
+        const listen = vi.spyOn(Server.prototype, "listen")
+        try {
+            const url = await play()
+            const [server] = listen.mock.contexts
+            if (!(server instanceof Server)) throw new Error("Expected a playback server")
+            expect(server.address()).toMatchObject({ port: Number(new URL(url).port) })
+            return { url, server, closed: once(server, "close") }
+        } finally {
+            listen.mockRestore()
+        }
+    }
+
     it.each(["release", "reload", "dispose", "closing"])("stops accepting connections on %s", async (action) => {
-        const url = await play()
+        const { url, server, closed } = await watchPlayback()
         if (action === "release") channel.handle({ type: "dlineReleaseVideo", requestId: open.requestId })
         if (action === "reload") channel.handle({ type: "webviewReady" })
         if (action === "dispose") channel.dispose()
         if (action === "closing") previews.stopWriting()
+        // Revocation is synchronous; probe the port only after the listener has finished closing.
+        expect(server.listening).toBe(false)
+        await closed
         await expect(probe(url)).rejects.toMatchObject({ code: "ECONNREFUSED" })
     })
 
