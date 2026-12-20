@@ -478,14 +478,16 @@ ${setup}
             env: { ...process.env, ...options.env, HOME: process.env.DLINE_DIR, INPUTRC: "/dev/null", PS1: "" },
             timeout: 5_000,
         })
-        // VS Code reads the last history line at execution start; BASH_COMMAND alone loses the second half.
-        const first = "report; (exit 7)"
+        // The host arms its DEBUG hook in PROMPT_COMMAND and samples history only at the next command's start.
+        const first = `report '${"0123456789".repeat(14)}'; (exit 7)`
         const second = "report; (exit 0)"
         child.child.stdin?.end(
             [
                 "HISTCONTROL=ignoreboth; __vsc_history_verify=0; exec 3>&1",
-                `report() { if [[ $__vsc_history_verify == 1 ]]; then builtin history 1; else echo partial; fi; }`,
-                `PROMPT_COMMAND='echo status:$?'; PS1='$(echo prompt:$HISTFILE:$(builtin history 1) >&3)'`,
+                `report() { if [[ $__vsc_history_verify == 1 ]]; then echo "$captured"; else echo partial; fi; }`,
+                `prompt() { echo status:$?; armed=1; }`,
+                `capture() { if [[ $armed == 1 ]]; then armed=0; captured=$(builtin history 1); fi; }`,
+                `trap capture DEBUG; PROMPT_COMMAND=prompt; PS1='$(echo prompt:$HISTFILE:$(builtin history 1) >&3)'`,
                 submissions[0],
                 first,
                 second,

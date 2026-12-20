@@ -13,11 +13,13 @@ const POWERSHELL_HISTORY = [
 
 // VS Code's Bash hook pairs executions by the full history line. Disabling history leaves it
 // reporting the setup command, while BASH_COMMAND reports only part of a compound command.
-// Keep the current line in memory only and clear it after the hook has reported the exit code.
+// Clear the in-memory line before the prompt hook re-arms DEBUG. A command after that hook
+// would trigger pre-execution for the previous line. Preserve the status the hook must report.
 const BASH_HISTORY = [
     "if export HISTFILE=/dev/null && [[ ${__vsc_history_verify-} == [01] ]]; then",
     "unset HISTCONTROL HISTIGNORE HISTTIMEFORMAT; HISTSIZE=1; __vsc_history_verify=1;",
-    "PROMPT_COMMAND+=$'\\nbuiltin history -c'; set -o history;",
+    '__dline_clear() { local last=$?; builtin history -c; return "$last"; };',
+    'PROMPT_COMMAND="__dline_clear; ${PROMPT_COMMAND-}"; set -o history;',
     "else set +o history; fi",
 ].join(" ")
 
