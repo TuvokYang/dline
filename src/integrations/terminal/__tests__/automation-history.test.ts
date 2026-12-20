@@ -420,7 +420,7 @@ ${setup}
         const launch = { workspaceRoot: cwd, profileId, environmentFingerprint: "wrapped" }
         const command = `printf '%s\\n' '${"123456789".repeat(12)}'; (exit 7)`
         let previous: unknown
-        for (const width of [60, 86]) {
+        for (const width of [60, 86, 0]) {
             const info = await manager.getOrCreateTerminal(cwd, launch, request)
             const result = manager.runCommand(info, command)
             const lines: string[] = []
@@ -434,7 +434,7 @@ ${setup}
             const root = createTerminal.mock.calls[0][0].env?.DLINE_BASH_SESSION
             expect(root).toBeTruthy()
             const unrelated = {
-                commandLine: { value: "exit 7" },
+                commandLine: { value: width === 60 ? line : "exit 7" },
                 async *read() {
                     yield "unrelated\r\n"
                 },
@@ -454,8 +454,10 @@ ${setup}
                 commandLine: { value: width === 60 ? line.slice(-width) : line.trim().slice(0, width) },
                 async *read() {
                     const { stdout } = await output
-                    yield stdout.slice(0, 8)
-                    yield stdout.slice(8)
+                    const data = width ? stdout : stdout.replace("\x07", "\x1b\\")
+                    yield `stale prompt\r\n${data.slice(0, 8)}`
+                    yield data.slice(8, -20)
+                    yield data.slice(-20)
                 },
             }
             shellEvents.emit("start", { terminal: tab, execution })
@@ -466,7 +468,7 @@ ${setup}
             expect(lines.filter(Boolean)).toEqual(["123456789".repeat(12)])
             expect(result.getCompletionDetails?.().exitCode).toBe(7)
         }
-        expect(sent).toHaveLength(2)
+        expect(sent).toHaveLength(3)
         expect(createTerminal).toHaveBeenCalledOnce()
     })
 

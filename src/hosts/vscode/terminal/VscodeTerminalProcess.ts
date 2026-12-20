@@ -23,7 +23,7 @@ import type {
     TerminalProcessEvents,
 } from "@/integrations/terminal/types"
 import { Logger } from "@/shared/services/Logger"
-import { bashSubmission, claimBash, confirmBash } from "./BashSession"
+import { type BashSubmission, bashSubmission, confirmBash, readBashOutput } from "./BashSession"
 import { matchesLine, statusFor } from "./PowerShellStatus"
 
 const FALLBACK_CAPTURE_DELAY_MS = 3_000
@@ -41,11 +41,19 @@ interface ShellExecutionLike {
     read(): AsyncIterable<string>
 }
 
+interface LineCandidate {
+    execution: ShellExecutionLike
+    reader: AsyncIterator<string>
+    output?: AsyncIterator<string>
+    end?: TerminalCompletionDetails
+}
+
 interface PendingLine {
     line: string
     resolve: (reader?: AsyncIterator<string>) => void
-    bash?: "waiting" | "confirmed"
-    candidate?: { execution: ShellExecutionLike; reader: AsyncIterator<string>; end?: TerminalCompletionDetails }
+    reject: (error: unknown) => void
+    bash?: { frame: string; confirmed: boolean }
+    candidate?: LineCandidate
 }
 
 function isShellExecutionLike(value: unknown): value is ShellExecutionLike {
@@ -177,7 +185,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
             const sent = bash?.line ?? submitted
             const streamIterator =
                 status?.firstLine || bashLine
-                    ? await this.startLine(terminal, bashLine ? ` ${sent}` : sent, bash?.proof)
+                    ? await this.startLine(terminal, bashLine ? ` ${sent}` : sent, bash)
                     : this.readExecution(terminal.shellIntegration.executeCommand(submitted))
             if (!streamIterator) {
                 this.complete()
@@ -318,18 +326,23 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
     }
 
     /** Bind to the actual start event when executeCommand can return an orphaned execution. Never resubmit. */
-    private async startLine(terminal: vscode.Terminal, line: string, proof?: string): Promise<AsyncIterator<string> | undefined> {
+    private async startLine(
+        terminal: vscode.Terminal,
+        line: string,
+        bash?: BashSubmission,
+    ): Promise<AsyncIterator<string> | undefined> {
         let timer: NodeJS.Timeout | undefined
         try {
             return await new Promise<AsyncIterator<string> | undefined>((resolve, reject) => {
-                const pending: PendingLine = { line: line.trim(), resolve }
+                const pending: PendingLine = { line: line.trim(), resolve, reject }
                 this.pendingLine = pending
                 timer = setTimeout(() => reject(new Error("Shell did not acknowledge the submitted line")), 2_000)
-                if (proof) {
-                    pending.bash = "waiting"
-                    void confirmBash(proof, () => pending === this.pendingLine)
+                if (bash) {
+                    const acknowledgment = { frame: bash.frame, confirmed: false }
+                    pending.bash = acknowledgment
+                    void confirmBash(bash.proof, () => pending === this.pendingLine)
                         .then(() => {
-                            pending.bash = "confirmed"
+                            acknowledgment.confirmed = true
                             this.bindBash(pending)
                         })
                         .catch(reject)
@@ -343,17 +356,28 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         }
     }
 
+    private observeBash(pending: PendingLine, execution: ShellExecutionLike, frame: string): void {
+        const candidate: LineCandidate = { execution, reader: execution.read()[Symbol.asyncIterator]() }
+        pending.candidate = candidate
+        const active = () => pending === this.pendingLine && candidate === pending.candidate
+        void readBashOutput(candidate.reader, frame, active)
+            .then((output) => {
+                if (!active()) return
+                if (!output) return this.discardCandidate()
+                candidate.output = output
+                this.bindBash(pending)
+            })
+            .catch((error) => {
+                if (active()) pending.reject(error)
+            })
+    }
+
     private bindBash(pending: PendingLine): void {
-        if (pending !== this.pendingLine || pending.bash !== "confirmed" || this.signal || this.terminalDisposed) return
+        if (pending !== this.pendingLine || !pending.bash?.confirmed || this.signal || this.terminalDisposed) return
         const candidate = pending.candidate
-        if (!candidate) return
-        const reported = candidate.execution.commandLine?.value?.trim()
-        if (!claimBash(candidate.execution, pending.line, reported)) {
-            if (candidate.end) this.discardCandidate()
-            return
-        }
+        if (!candidate?.output) return
         this.pendingLine = undefined
-        pending.resolve(this.readExecution(candidate.execution, candidate.reader))
+        pending.resolve(this.readExecution(candidate.execution, candidate.output))
         if (candidate.end) this.applyCompletionDetails(candidate.end, "drain")
     }
 
@@ -522,9 +546,7 @@ export class VscodeTerminalProcess extends EventEmitter<TerminalProcessEvents> i
         if (pending && isShellExecutionLike(execution)) {
             this.discardCandidate()
             if (pending.bash) {
-                pending.candidate = { execution, reader: execution.read()[Symbol.asyncIterator]() }
-                // Let a same-turn end attach its final command line and queued output first.
-                queueMicrotask(() => this.bindBash(pending))
+                this.observeBash(pending, execution, pending.bash.frame)
             } else if (matchesLine(execution, pending.line)) {
                 this.pendingLine = undefined
                 pending.resolve(this.readExecution(execution))
