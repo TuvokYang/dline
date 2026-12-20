@@ -1,6 +1,6 @@
 // type that represents json data that is sent from extension to webview, called ExtensionMessage and has 'type' enum which can be 'plusButtonClicked' or 'settingsButtonClicked' or 'hello'
 
-import { WorkspaceRoot } from "@shared/multi-root/types"
+import type { CommandLocation, WorkspaceLocation } from "@shared/multi-root/types"
 import { RemoteConfigFields } from "@shared/storage/state-keys"
 import type { Environment } from "../config"
 import type { AggressiveRenderingSetting } from "./AggressiveRendering"
@@ -8,12 +8,14 @@ import { AutoApprovalSettings } from "./AutoApprovalSettings"
 import { ApiConfiguration } from "./api"
 import { BrowserSettings } from "./BrowserSettings"
 import type { ChatInputSendShortcut } from "./ChatInputSendShortcut"
+import type { ResultInterval } from "./chat/resultInterval"
 import { ClineRulesToggles } from "./cline-rules"
 import type { CodeExecutionPresentationV1 } from "./code-execution-tools"
 import type { CompactionFailureKind } from "./context-compaction-failure"
 import type { ContextWindowIndicatorSnapshot } from "./context-window-indicator"
 import { DlineFeatureSettings } from "./DlineFeatureSettings"
 import { FocusChainSettings } from "./FocusChainSettings"
+import type { FocusChainTiming } from "./focus-chain-utils"
 import { HistoryItem } from "./HistoryItem"
 import type { QueuedInputEntry } from "./InputQueue"
 import type { ImageGenerationPresentationV1 } from "./image-generation"
@@ -25,6 +27,13 @@ import type { ModeSwitchSnapshot } from "./mode-switch"
 import type { PromptCacheHealthSnapshot } from "./PromptCacheHealth"
 import type { PromptFreshnessSnapshot } from "./PromptFreshness"
 import type { ProfileSwitchSnapshot } from "./profile-switch"
+import type {
+    HooksToggles,
+    RefreshedSkills,
+    RefreshedSubagents,
+    SubagentCapabilitiesResponse,
+    ToolGroup,
+} from "./proto/dline/file"
 import { OnboardingModelGroup } from "./proto/dline/state"
 import type { TaskLockStatus } from "./proto/dline/task"
 import { Mode } from "./storage/types"
@@ -68,7 +77,21 @@ export const COMMAND_CANCEL_TOKEN = "__cline_command_cancel__"
 /** Canonical lifecycle status for a command timeline message. */
 export type CommandStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "skipped" | "interrupted"
 
+/** A notification addresses a task and its stable message timestamp, never a page offset. */
+export interface TaskFocusTarget {
+    readonly taskId: string
+    readonly messageTs?: number
+}
+
+/** Each click is delivered to exactly one opening, even when it repeats the same target. */
+export interface TaskFocusRequest extends TaskFocusTarget {
+    readonly taskInstanceId: string
+    readonly requestId: string
+}
+
 export interface ExtensionState {
+    /** Transient navigation intent; not a task command or a persisted setting. */
+    taskFocus?: TaskFocusRequest
     /** Monotonic revision used to reject stale asynchronous state snapshots. */
     stateRevision: number
     /** Current task-local mode-switch transaction state. */
@@ -106,6 +129,7 @@ export interface ExtensionState {
     firstItemIndex?: number
     currentTaskItem?: HistoryItem
     currentFocusChainChecklist?: string | null
+    focusChainTiming?: FocusChainTiming | null
     focusChainHistory?: string | null
     /**
      * Set when this payload was reduced because it exceeded the size a state
@@ -163,10 +187,14 @@ export interface ExtensionState {
     autoCondenseMinReserveTokens?: number
     autoCondenseMaxReserveTokens?: number
     autoCondenseMaxContextTokens?: number
+    /** Turns between periodic full environment rebuilds; 0 stops the periodic rebuild. */
+    environmentResetInterval?: number
     subagentsEnabled?: boolean
     mcpEnabled?: boolean
     mcpToolsOnDemandEnabled?: boolean
     imageGenerationEnabled?: boolean
+    speechInputEnabled?: boolean
+    speechProfileId?: string
     clineWebToolsEnabled?: boolean
     localWebSearchEngine?: LocalSearchEngineId
     searxngSearchUrl?: string
@@ -189,26 +217,28 @@ export interface ExtensionState {
     /** Process-local revision incremented after each local or externally observed Profile Catalog commit. */
     profileCatalogRevision: number
     // NEW: Add workspace information
-    workspaceRoots: WorkspaceRoot[]
+    workspaceRoots: WorkspaceLocation[]
+    commandDirectory?: CommandLocation & { taskId: string; taskInstanceId: string }
     primaryRootIndex: number
     isMultiRootWorkspace: boolean
     multiRootSetting: DlineFeatureSettings
     hooksEnabled?: boolean
     remoteConfigSettings?: Partial<RemoteConfigFields>
+    /** Display metadata only. Shell values remain on the workspace-validated profile RPC. */
+    capabilityFiles?: RefreshedSkills &
+        RefreshedSubagents & {
+            revision: number
+            hooks?: HooksToggles
+            shellRevision: number
+            candidates?: SubagentCapabilitiesResponse
+            tools?: ToolGroup[]
+        }
     globalSkillsToggles?: Record<string, boolean>
     localSkillsToggles?: Record<string, boolean>
     remoteSkillsToggles?: Record<string, boolean>
     /** Task-local capability snapshot used for prompt construction and refresh. */
     taskCapabilityToggles?: TaskCapabilityToggles
-    nativeToolCallSetting?: boolean
-    enableParallelToolCalling?: boolean
-    /**
-     * Configured tool-call concurrency ceiling, already clamped to its range.
-     *
-     * The parallel-tool-calling toggle is applied at execution time rather than
-     * here, so that switching the feature off does not overwrite the ceiling the
-     * user chose and force them to re-enter it.
-     */
+    /** Configured tool-call concurrency ceiling, already clamped to its range. */
     maxParallelToolCalls?: number
     /** Configured subagent concurrency ceiling, already clamped to its range. */
     maxParallelSubagents?: number
@@ -440,6 +470,8 @@ export interface UiMessage {
      * original result text, which would drop any marker appended to it.
      */
     completionHasChanges?: boolean
+    /** Transport-only usage from the task's settled transcript, not a second durable total. */
+    resultInterval?: ResultInterval
     isOperationOutsideWorkspace?: boolean
     conversationHistoryIndex?: number
     /**
@@ -706,6 +738,8 @@ export interface TaskViewState {
 }
 
 export interface UiSayTool {
+    filesystemOperation?: import("./filesystem-operation").FilesystemOperationPresentation
+    uiPreview?: import("./ui-preview").UiPreviewMessage
     tool:
         | "editedExistingFile"
         | "newFileCreated"
@@ -729,6 +763,8 @@ export interface UiSayTool {
         | "actModeRespond"
         | "killCommand"
         | "generateImage"
+        | "filesystemOperation"
+        | "uiPreview"
         /** A tool without a dedicated presentation; its approval shows a neutral card. */
         | "genericTool"
     path?: string

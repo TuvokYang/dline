@@ -17,8 +17,8 @@ const CLINE_PROVIDER_ID = "cline"
  * and the OpenRouter branch are gone: the provider publishes its own catalog and
  * that is the only correct source for it.
  */
-export async function refreshClineModels(_controller: Controller): Promise<Record<string, ModelInfo>> {
-    const models = await discoverProviderModels(CLINE_PROVIDER_ID, undefined, { persist: true })
+export async function refreshClineModels(_controller: Controller, forceRefresh = false): Promise<Record<string, ModelInfo>> {
+    const models = await discoverProviderModels(CLINE_PROVIDER_ID, undefined, { persist: true, forceRefresh })
     if (Object.keys(models).length > 0) {
         return models
     }

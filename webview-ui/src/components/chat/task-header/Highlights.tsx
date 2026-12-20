@@ -1,5 +1,6 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
-import { LinkedResourceChip } from "@/components/common/ResourceChip"
+import { normalizeSubmittedInputs } from "@shared/input-semantics/submitted-input"
+import { ResourceChip, sentResourceNode } from "@/components/common/ResourceChip"
 import { SubmittedEntity } from "@/components/common/SubmittedEntity"
 import {
     resourceNameOfSegment,
@@ -14,7 +15,9 @@ function renderSegment(segment: SemanticHighlightSegment, index: number, withSha
     }
     const key = `${segment.role}-${index}`
     if (segment.role === "resource") {
-        return <LinkedResourceChip displayName={resourceNameOfSegment(segment.text)} entityKey={String(index)} key={key} />
+        // Header navigation owns the click. A static chip still needs the verified reference for its image.
+        const node = sentResourceNode(String(index), resourceNameOfSegment(segment.text), segment.resource)
+        return <ResourceChip key={key} node={node} resource={segment.resource} />
     }
     return <SubmittedEntity key={key} role={segment.role} text={segment.text} withShadow={withShadow} />
 }
@@ -32,7 +35,7 @@ export function highlightSubmittedMessage(
 ): (string | JSX.Element)[] | string | undefined {
     const text = message?.text
     if (!text) return text
-    const segments = segmentSubmittedInputs(message?.submittedInputs)
+    const segments = segmentSubmittedInputs(normalizeSubmittedInputs(message?.submittedInputs, text))
     if (!segments?.some((segment) => segment.active && segment.role !== "text")) return text
     return segments.map((segment, index) => renderSegment(segment, index, withShadow))
 }

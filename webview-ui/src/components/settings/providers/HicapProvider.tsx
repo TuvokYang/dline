@@ -5,6 +5,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
 
@@ -17,11 +18,13 @@ interface HicapProviderProps {
 
 export const HicapProvider = ({ showModelOptions, isPopup, profile, onUpdate }: HicapProviderProps) => {
     const { t } = useUiTranslation()
-    const { models, defaultModelId } = useProviderModels("hicap")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("hicap", {
+        openKey: showModelOptions ? profile.id : undefined,
+    })
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(v) => onUpdate({ apiKey: v })}
@@ -46,11 +49,12 @@ export const HicapProvider = ({ showModelOptions, isPopup, profile, onUpdate }: 
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

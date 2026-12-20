@@ -1,8 +1,73 @@
-import type { ApiProfile } from "@shared/proto/dline/profile"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { ApiProfile, type ProfileFieldEdit, UpdateApiProfilesRequest } from "@shared/proto/dline/profile"
 import { describe, expect, it } from "vitest"
-import { mergeProfileCatalog } from "../ProfileCatalogRepository"
+import { applyCatalogMutation, mergeProfileCatalog, ProfileCatalogRepository } from "../ProfileCatalogRepository"
 
 const profile = (id: string, name: string, modelId: string): ApiProfile => ({ id, name, modelId, enabled: true }) as ApiProfile
+
+function applyWireEdit(latest: ApiProfile[], profiles: ApiProfile[], edit: Partial<ProfileFieldEdit>): ApiProfile[] {
+    const request = UpdateApiProfilesRequest.create({ profiles, mutation: { update: edit } })
+    const decoded = UpdateApiProfilesRequest.decode(UpdateApiProfilesRequest.encode(request).finish())
+    if (!decoded.mutation) throw new Error("Expected explicit Profile mutation on the wire")
+    return applyCatalogMutation(latest, decoded.profiles, decoded.mutation)
+}
+
+describe("explicit Profile Catalog writes", () => {
+    const speechProfile = { ...profile("a", "DeepSeek", "deepseek-chat"), provider: "deepseek", usedFor: ["act"] }
+    const otherProfile = { ...speechProfile, id: "b", name: "Other" }
+
+    it("keeps a committed speech checkbox when an older window renames another or the same Profile", async () => {
+        const baseline = [speechProfile, otherProfile].map((entry) => ApiProfile.create(entry))
+        const temp = path.resolve("tmp")
+        await mkdir(temp, { recursive: true })
+        const directory = await mkdtemp(path.join(temp, "profile-mutation-"))
+        const filePath = path.join(directory, "api_profiles.json")
+        const read = async () => (JSON.parse(await readFile(filePath, "utf8")) as unknown[]).map(ApiProfile.fromJSON)
+        const write = (profiles: ApiProfile[]) => writeFile(filePath, JSON.stringify(profiles.map(ApiProfile.toJSON)), "utf8")
+        const options = { filePath, read, write, watch: false }
+        const first = new ProfileCatalogRepository(options)
+        const second = new ProfileCatalogRepository(options)
+        try {
+            await write(baseline)
+            const displayed = await second.initialize()
+            await first.transact((latest) =>
+                applyWireEdit(latest, baseline, { profileId: "a", expectedProvider: "deepseek", addUses: ["speech"] }),
+            )
+            for (const id of ["b", "a"]) {
+                const stale = displayed.map((entry) => (entry.id === id ? { ...entry, name: `Renamed ${id}` } : entry))
+                await second.transact((latest) =>
+                    applyWireEdit(latest, stale, { profileId: id, expectedProvider: "deepseek", fields: ["name"] }),
+                )
+                expect((await read())[0].usedFor).toEqual(["act", "speech"])
+            }
+            expect((await read()).map(({ name }) => name)).toEqual(["Renamed a", "Renamed b"])
+        } finally {
+            await Promise.all([first.dispose(), second.dispose()])
+            await rm(directory, { recursive: true, force: true })
+        }
+    })
+
+    it("removes only the requested use and preserves a concurrent checkbox and text edit", () => {
+        const latest = [{ ...speechProfile, name: "New label", usedFor: ["act", "speech", "plan"] }]
+        const committed = applyWireEdit(latest, [speechProfile], {
+            profileId: "a",
+            expectedProvider: "deepseek",
+            removeUses: ["speech"],
+        })
+        expect(committed).toMatchObject([{ name: "New label", usedFor: ["act", "plan"] }])
+    })
+
+    it("does not restore a Profile removed by another window", () => {
+        expect(() =>
+            applyWireEdit([otherProfile], [speechProfile, otherProfile], {
+                profileId: "a",
+                expectedProvider: "deepseek",
+                addUses: ["speech"],
+            }),
+        ).toThrow(/removed/)
+    })
+})
 
 describe("mergeProfileCatalog", () => {
     it("preserves a different Profile committed after the client baseline", () => {

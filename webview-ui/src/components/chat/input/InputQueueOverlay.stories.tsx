@@ -50,6 +50,9 @@ function ChatBottom() {
                 onEdit={noop}
                 onRemove={noop}
                 onReorder={noop}
+                onSetPaused={(id, paused) =>
+                    setEntries((current) => current.map((entry) => (entry.id === id ? { ...entry, paused } : entry)))
+                }
                 onToggleMode={toggleMode}
             />
             <div className="mx-3.5 mb-3 h-20 rounded border border-(--vscode-input-border,transparent) bg-(--vscode-input-background)" />

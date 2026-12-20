@@ -6,11 +6,12 @@ import type { Controller } from "../index"
 
 /**
  * Forgets the values saved for an MCP server's `${env:...}` references in its own
- * scope and reconnects it; a value that is still missing is asked for again.
+ * scope, then reconnects only when the server's connection is enabled.
  */
 export async function clearMcpServerVariables(controller: Controller, request: StringRequest): Promise<McpServers> {
     try {
-        await controller.mcpHub?.clearSavedVariablesRPC(request.value)
+        const server = controller.mcpHub.getAllServersForOwner(controller.mcpOwnerId).find(({ name }) => name === request.value)
+        if (server) await controller.mcpHub?.clearSavedVariablesRPC(request.value, server.disabled !== true)
         const mcpServers = await controller.getLatestMcpServersForOwner()
         return McpServers.create({ mcpServers: convertMcpServersToProtoMcpServers(mcpServers) })
     } catch (error) {

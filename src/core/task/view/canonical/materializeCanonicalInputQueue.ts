@@ -17,6 +17,7 @@ export interface CanonicalInputQueueEntry<TSemanticInput> {
     readonly semanticInput?: TSemanticInput
     readonly mode: "queued" | "steering"
     readonly editing: boolean
+    readonly paused?: boolean
     readonly sequence: number
 }
 
@@ -52,6 +53,7 @@ export function projectCanonicalInputQueue<TSemanticInput>(
             ...(payload.semanticInput ? { semanticInput: payload.semanticInput } : {}),
             mode: entry.mode,
             editing: entry.queue?.editing ?? false,
+            ...(entry.queue?.paused ? { paused: true } : {}),
             sequence: entry.sequence,
         }
     })

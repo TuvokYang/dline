@@ -164,10 +164,13 @@ export function PricingEditor({
                     </Select>
                 </ProfileField>
             )}
-            <ProfileField htmlFor={readOnly ? undefined : `${id}-currency`} label={t("settings.ui.currency")}>
-                {readOnly ? (
-                    <span className="text-xs">{t("settings.ui.currencyPerMillion", { currency })}</span>
-                ) : (
+            {readOnly ? (
+                <dl className="m-0 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+                    <dt className="font-medium text-foreground">{t("settings.ui.currency")}</dt>
+                    <dd className="m-0">{t("settings.ui.currencyPerMillion", { currency })}</dd>
+                </dl>
+            ) : (
+                <ProfileField htmlFor={`${id}-currency`} label={t("settings.ui.currency")}>
                     <Select onValueChange={(value) => publish({ ...current.current, currency: value })} value={currency}>
                         <SelectTrigger className="min-h-7 w-full" id={`${id}-currency`}>
                             <SelectValue />
@@ -178,8 +181,8 @@ export function PricingEditor({
                             ))}
                         </SelectContent>
                     </Select>
-                )}
-            </ProfileField>
+                </ProfileField>
+            )}
             {shape === "flat" && (
                 <>
                     <PriceSetFields

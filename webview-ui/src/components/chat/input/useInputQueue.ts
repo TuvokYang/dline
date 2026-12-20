@@ -33,6 +33,7 @@ export interface InputQueueController {
     /** Adds the draft and preserves the backend refusal code so the composer can explain why a send did not land. */
     enqueueWithOutcome: (draft: InputQueueDraft, mode: InputQueuePanelMode) => Promise<InputQueueMutationOutcome>
     toggleMode: (id: string) => void
+    setPaused: (id: string, paused: boolean) => void
     beginEdit: (id: string) => void
     /** Resolves false when the task refused the edit or could not be reached. */
     commitEdit: (id: string, draft: InputQueueDraft) => Promise<boolean>
@@ -92,6 +93,7 @@ export function useInputQueue(taskId: string | undefined): InputQueueController 
                 ...(entry.semanticInput === undefined ? {} : { semanticInput: entry.semanticInput }),
                 mode: entry.mode,
                 editing: entry.editing,
+                paused: entry.paused,
             })),
         [inputQueue],
     )
@@ -115,6 +117,10 @@ export function useInputQueue(taskId: string | undefined): InputQueueController 
         ),
         enqueueWithOutcome,
         toggleMode: useCallback((entryId: string) => void mutateOutcome({ toggleMode: { entryId } }), [mutateOutcome]),
+        setPaused: useCallback(
+            (entryId: string, paused: boolean) => void mutateOutcome({ setPaused: { entryId, paused } }),
+            [mutateOutcome],
+        ),
         beginEdit: useCallback((entryId: string) => void mutateOutcome({ beginEdit: { entryId } }), [mutateOutcome]),
         commitEdit: useCallback(
             (entryId: string, draft: InputQueueDraft) =>

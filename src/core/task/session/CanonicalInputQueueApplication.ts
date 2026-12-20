@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { prioritizeInput } from "@core/IdlePreparation"
 import { submittedInputRow } from "@shared/input-semantics/submitted-input"
 import { Logger } from "@shared/services/Logger"
 import { hasTransitionDraftContent } from "@shared/TransitionDraft"
@@ -34,6 +35,7 @@ export const QUEUE_COMMAND_PERFORMED = "command_performed"
 
 function refusalOf(mutation: CanonicalInputQueueMutation, reason: RejectReason | RuntimeRejection["reason"]): string {
     if (reason === "read_only") return "task_read_only"
+    if (reason === "persist_failed") return "persist_failed"
     if (reason === "capacity_exceeded") return "queue_full"
     if (reason === "generation_mismatch") return "stale_generation"
     if (mutation.kind === "enqueue" && reason === "phase_invalid") return "input_held"
@@ -55,7 +57,11 @@ export class CanonicalInputQueueApplication implements InputQueueApplicationPort
         private readonly consumedRows?: ConsumedInputRowPort,
     ) {}
 
-    async mutate(mutation: CanonicalInputQueueMutation): Promise<CanonicalInputQueueMutationResult> {
+    mutate(mutation: CanonicalInputQueueMutation): Promise<CanonicalInputQueueMutationResult> {
+        return prioritizeInput(() => this.applyMutation(mutation))
+    }
+
+    private async applyMutation(mutation: CanonicalInputQueueMutation): Promise<CanonicalInputQueueMutationResult> {
         let event
         let success = "ok"
 
@@ -86,6 +92,14 @@ export class CanonicalInputQueueApplication implements InputQueueApplicationPort
                     type: "input_queue.mode_toggled" as const,
                     generation: this.runtime.getState().generation,
                     entryId: mutation.entryId,
+                }
+                break
+            case "set_paused":
+                event = {
+                    type: "input_queue.pause_set" as const,
+                    generation: this.runtime.getState().generation,
+                    entryId: mutation.entryId,
+                    paused: mutation.paused,
                 }
                 break
             case "reorder":

@@ -46,6 +46,7 @@ export const sidebar = [
                         items: [
                             "provider-config/deepseek",
                             "provider-config/openai",
+                            "provider-config/azure-openai",
                             "provider-config/anthropic",
                             "provider-config/openrouter",
                             "provider-config/opencode",

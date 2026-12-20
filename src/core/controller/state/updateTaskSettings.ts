@@ -51,7 +51,10 @@ export async function updateTaskSettings(controller: Controller, request: Update
             ([key, value]) => value !== undefined && TASK_RUNTIME_OVERRIDE_KEYS.has(key),
         )
         const taskRuntimeOverrideUpdate = hasTaskRuntimeOverrideUpdate
-            ? prepareTaskRuntimeOverrideUpdate(request.settings, controller.stateManager.getApiConfigurationForTask(taskId))
+            ? prepareTaskRuntimeOverrideUpdate(
+                  request.settings,
+                  controller.stateManager.resolveApiConfiguration(taskId).configuration,
+              )
             : { mutations: [], changed: false }
         const { autoApprovalSettings, planModeProfile, actModeProfile, mode, customPrompt, browserSettings, ...simpleSettings } =
             request.settings
@@ -97,8 +100,7 @@ export async function updateTaskSettings(controller: Controller, request: Update
 
         if (mode !== undefined) {
             const converted = convertPlanActMode(mode)
-            const currentMode = controller.stateManager.getGlobalSettingsKey("mode")
-            if (converted !== currentMode) {
+            if (converted !== controller.stateManager.getSettingsKeyForTask("mode", taskId)) {
                 controller.stateManager.setTaskSettings(taskId, "mode", converted)
             }
         }
@@ -157,7 +159,7 @@ export async function updateTaskSettings(controller: Controller, request: Update
         }
 
         // RPC success is a durable boundary: publish and rebuild only after task settings reach disk.
-        await controller.stateManager.flushPendingState()
+        await controller.stateManager.flushTaskSettings(taskId)
 
         // Rebuild the active task's API handler exactly once when its runtime configuration changed.
         if (shouldRebuild && controller.task && controller.task.taskId === taskId) {
@@ -174,7 +176,9 @@ export async function updateTaskSettings(controller: Controller, request: Update
             }
         }
         if (taskCapabilityTogglesChanged && controller.task && controller.task.taskId === taskId) {
+            controller.syncTaskMcp()
             await controller.task.owners.prompt.flush("task_capability_toggle")
+            controller.capabilityPanel?.preferencesChanged()
             promptFreshnessPublished = true
         }
     }

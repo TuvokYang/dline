@@ -1,5 +1,5 @@
 import { PromptProfile } from "@core/prompts/profiles/types"
-import type { SystemPromptContext } from "@core/prompts/system-prompt"
+import { allowsParallelTools, type SystemPromptContext } from "@core/prompts/system-prompt/context"
 import type {
     PromptFreshnessBaseline,
     PromptFreshnessChange,
@@ -20,7 +20,6 @@ const EMPTY_CAPABILITY_HASH = hashPromptContent("[]")
 const PROMPT_FRESHNESS_SETTINGS_KEYS = new Set<SettingsKey>([
     "browserSettings",
     "clineWebToolsEnabled",
-    "enableParallelToolCalling",
     "focusChainSettings",
     "imageGenerationEnabled",
     "lazyTeammateModeEnabled",
@@ -97,7 +96,7 @@ export function buildPromptFreshnessBaseline(
         modelId: context.providerInfo.model.id,
         promptProfile: context.promptProfile,
         transport: context.enableNativeToolCalls === true ? "native" : "xml",
-        parallelToolsEnabled: context.enableParallelToolCalling === true,
+        parallelToolsEnabled: allowsParallelTools(context),
         imageGenerationAvailable: context.imageGenerationAvailable === true,
         imageModelId: context.imageModelId ?? "",
         browserEnabled,

@@ -5,6 +5,19 @@ export const GPT_IMAGE_2_5_MODEL_ID = "gpt-image-2.5"
 /** @deprecated Stored-profile compatibility only; new configuration uses a real model ID plus ImageGenerationSource. */
 export const GPT_IMAGE_2_SUBSCRIPTION_MODEL_ID = "gpt-image-2-sub"
 
+/** OpenAI image generation models are not conversation models, including aliases and snapshots. */
+export function isOpenAIImageModelId(modelId: string): boolean {
+    return /^(?:gpt-image-|dall-e-|chatgpt-image-latest$)/i.test(modelId)
+}
+
+/** Real image IDs selectable for a GPT Subscription profile, not legacy aliases. */
+export function isGptSubscriptionImageModelId(modelId: string): boolean {
+    return (
+        /^(?:gpt-image-[\w.-]+|chatgpt-image-latest)$/i.test(modelId) &&
+        modelId.toLowerCase() !== GPT_IMAGE_2_SUBSCRIPTION_MODEL_ID
+    )
+}
+
 export type ImageGenerationPresentationStatus =
     | "awaiting_approval"
     | "queued"

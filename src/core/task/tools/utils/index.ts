@@ -8,7 +8,7 @@ export { ToolResultUtils } from "./ToolResultUtils"
 
 export function getTaskCompletionTelemetry(config: TaskConfig) {
     const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
-    const apiConfig = config.services.stateManager.getApiConfiguration()
+    const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
 
     const provider = resolveProvider(apiConfig, currentMode)
     const model = config.api.getModel()

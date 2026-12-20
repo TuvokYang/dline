@@ -1,4 +1,5 @@
 import * as path from "path"
+import type { EnvironmentItem } from "../environment/EnvironmentManager"
 
 const SUMMARY_LIMIT = 128
 const MAX_EDITED_FILES = 50
@@ -17,6 +18,7 @@ interface ActiveTaskFiles {
 
 export interface ActiveTasksSnapshot {
     readonly text: string
+    readonly entries: readonly EnvironmentItem[]
     acknowledge(): void
 }
 
@@ -43,27 +45,32 @@ export class ActiveTaskContext {
             .filter((task) => task.taskId !== options.excludeTaskId)
         if (tasks.length === 0) return undefined
 
-        const lines = ["# Active Tasks"]
+        const entries: EnvironmentItem[] = []
         const changes = new Map<ActiveTaskFiles, number>()
         for (const task of tasks) {
+            const lines: string[] = []
             lines.push(`- id: ${task.taskId}`)
             lines.push(`  summary: ${truncateSummary(task.summary)}`)
             lines.push(`  phase: ${task.phase}`)
             const edits = task.files.readFileChanges(this.delivered.get(task.files) ?? 0)
             const shown = edits.slice(0, MAX_EDITED_FILES)
             const last = shown.at(-1)
-            if (!last) continue
-            appendEditedFiles(
-                lines,
-                shown.map((edit) => edit.path),
-                edits.length - shown.length,
-                options.currentCwd,
-            )
-            changes.set(task.files, last.seq)
+            const state = lines.join("\n")
+            if (last) {
+                appendEditedFiles(
+                    lines,
+                    shown.map((edit) => edit.path),
+                    edits.length - shown.length,
+                    options.currentCwd,
+                )
+                changes.set(task.files, last.seq)
+            }
+            entries.push({ id: task.taskId, text: lines.join("\n"), state, event: !!last })
         }
 
         return {
-            text: lines.join("\n"),
+            entries,
+            text: ["# Active Tasks", ...entries.map((entry) => entry.text)].join("\n"),
             acknowledge: () => {
                 for (const [files, seq] of changes) {
                     this.delivered.set(files, Math.max(seq, this.delivered.get(files) ?? 0))

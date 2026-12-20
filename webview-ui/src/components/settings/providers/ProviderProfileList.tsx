@@ -33,6 +33,7 @@ interface ApiProfileListProps {
     onAddProfile: () => void
     onDeleteProfile: (id: string) => void
     onReorderProfiles: (activeId: string, overId: string) => void
+    onSetProfileUse: (id: string, use: string, checked: boolean) => void
     onUpdateProfile: (id: string, updates: Partial<ApiProfile>) => void
 }
 
@@ -57,6 +58,7 @@ function SortableProfileCard({
     onToggleExpand,
     onDeleteProfile,
     onUpdateProfile,
+    onSetProfileUse,
     selected,
     onToggleSelect,
 }: SortableProfileCardProps) {
@@ -88,6 +90,7 @@ function SortableProfileCard({
                 imageProfiles={imageProfiles}
                 isExpanded={expandedId === profile.id}
                 onDelete={() => onDeleteProfile(profile.id)}
+                onSetUse={(use, checked) => onSetProfileUse(profile.id, use, checked)}
                 onToggleExpand={() => onToggleExpand(profile.id)}
                 onToggleSelect={onToggleSelect}
                 onUpdate={(updates) => onUpdateProfile(profile.id, updates)}
@@ -115,6 +118,7 @@ const ApiProfileList: React.FC<ApiProfileListProps> = ({
     onAddProfile,
     onDeleteProfile,
     onReorderProfiles,
+    onSetProfileUse,
     onUpdateProfile,
 }) => {
     const { t } = useUiTranslation()
@@ -190,6 +194,7 @@ const ApiProfileList: React.FC<ApiProfileListProps> = ({
                             imageProfiles={imageProfiles}
                             key={profile.id}
                             onDeleteProfile={onDeleteProfile}
+                            onSetProfileUse={onSetProfileUse}
                             onToggleExpand={onToggleExpand}
                             onToggleSelect={() => toggleSelect(profile.id)}
                             onUpdateProfile={onUpdateProfile}

@@ -22,6 +22,7 @@ import { StringRequest } from "@shared/proto/dline/common"
 import { DispatchInteractionRequest } from "@shared/proto/dline/task"
 import { createReportBugDraft, parseReportBugDraft, reportBugDraftSelection } from "@shared/report-bug"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { taskApiResolver } from "@/test/task-api-resolver"
 import { dispatchInteraction } from "../task/dispatchInteraction"
 import { reportBug } from "./reportBug"
 
@@ -155,7 +156,15 @@ function harness(
     owner.bind(session as unknown as ActiveTaskSession)
     const controller = {
         task: undefined as unknown,
-        stateManager: { getGlobalSettingsKey: () => "act", getApiConfiguration: () => ({}) },
+        stateManager: {
+            getWorkspaceSettingsKey: () => "act",
+            getWorkspaceApiConfiguration: vi.fn(() => ({})),
+            getSettingsKeyForTask: (key: string, taskId: string) => {
+                expect([key, taskId]).toEqual(["mode", session.taskId])
+                return "act"
+            },
+            resolveApiConfiguration: taskApiResolver(session.taskId),
+        },
         initTask: vi.fn(async function (this: { task: unknown }) {
             this.task = session
         }),
@@ -266,6 +275,7 @@ describe("local ReportBug unary with the real Runtime", () => {
         await expect(reportBug(h.controller as never, StringRequest.create({ value: "no profile" }))).rejects.toThrow(
             "write ownership",
         )
+        expect(h.controller.stateManager.getWorkspaceApiConfiguration).not.toHaveBeenCalled()
         expect(put).not.toHaveBeenCalled()
         expect(h.rows).toHaveLength(0)
     })

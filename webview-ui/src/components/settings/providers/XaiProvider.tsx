@@ -3,6 +3,7 @@ import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
 
@@ -14,11 +15,11 @@ interface XaiProviderProps {
 }
 
 export const XaiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: XaiProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("xai")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("xai")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(v) => onUpdate({ apiKey: v })}
@@ -35,11 +36,12 @@ export const XaiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: Xa
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

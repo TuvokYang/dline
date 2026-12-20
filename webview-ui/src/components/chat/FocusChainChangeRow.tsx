@@ -1,7 +1,10 @@
 import { isFocusChainItem } from "@shared/focus-chain-utils"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
+import { ChevronRight, ListChecksIcon } from "lucide-react"
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { cn } from "@/lib/utils"
+import { toolIcon } from "./ToolPresentation"
 
 interface ParsedItem {
     text: string
@@ -162,28 +165,33 @@ export const FocusChainChangeRow: React.FC<FocusChainChangeRowProps> = ({
     const hasMarkers = hasPlanMarkers(plan)
     const hasApproved = hasMarkers && items.some((item) => item.prefix === "[+]")
     const isRejected = hasMarkers && !hasApproved
-    const bgClass = isRejected ? "bg-red-500/10" : hasApproved ? "bg-green-500/10" : "bg-toolbar-hover/30"
 
     const toggleLabel = isExpanded ? t("chatRows.focusChain.collapse") : t("chatRows.focusChain.expand")
 
     return (
-        <div className={`flex flex-col gap-2 p-3 rounded border border-description/50 ${bgClass}`}>
+        <div className="min-w-0 overflow-hidden rounded-sm">
             {(reason || autoApproved) && (
                 <button
+                    aria-expanded={isExpanded}
                     aria-label={toggleLabel}
-                    className="w-full text-base font-bold border-b border-description/20 pb-1 mb-2 flex justify-between items-center gap-2 text-left"
+                    className={cn(
+                        "flex min-h-7 w-full cursor-pointer items-center gap-1.5 border-0 px-1.5 py-0.5 text-left text-sm text-foreground focus-visible:-outline-offset-2",
+                        isExpanded ? "bg-foreground/15" : "bg-transparent hover:bg-toolbar-hover",
+                    )}
                     disabled={!onToggleExpand}
                     onClick={onToggleExpand}
+                    title={reason}
                     type="button">
-                    {reason ? (
-                        <span className="flex items-center gap-1 min-w-0 overflow-hidden flex-1">
-                            <span className="codicon codicon-checklist shrink-0 text-sm" />
-                            <span className="truncate">{reason}</span>
-                        </span>
-                    ) : (
-                        <span />
-                    )}
-                    <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
+                    <ChevronRight
+                        aria-hidden="true"
+                        className={cn(
+                            "size-3.5 shrink-0 text-description motion-safe:transition-transform",
+                            isExpanded && "rotate-90",
+                        )}
+                    />
+                    <ListChecksIcon aria-hidden="true" className={cn(toolIcon, "text-description")} />
+                    <span className={cn("min-w-0 flex-1 font-medium", isExpanded ? "wrap-anywhere" : "truncate")}>{reason}</span>
+                    <span className="flex shrink-0 items-center gap-1 whitespace-nowrap">
                         {autoApproved && (
                             <span className="text-xs font-semibold text-green-600 bg-green-100 rounded px-2 py-0.5">
                                 {t("chatRows.focusChain.autoApproved")}
@@ -199,12 +207,14 @@ export const FocusChainChangeRow: React.FC<FocusChainChangeRowProps> = ({
                                 {t("chatRows.focusChain.approved")}
                             </span>
                         )}
-                    </div>
+                    </span>
                 </button>
             )}
 
             {isExpanded && (
-                <div className="max-h-[80vh] overflow-y-auto pr-1" data-testid="focus-chain-change-details">
+                <div
+                    className="card-scroll-inset max-h-[80vh] overflow-y-auto bg-foreground/5 px-2 py-0.5 wrap-anywhere"
+                    data-testid="focus-chain-change-details">
                     {title && <div className="text-base font-bold">{title}</div>}
 
                     {items.length > 0 ? (

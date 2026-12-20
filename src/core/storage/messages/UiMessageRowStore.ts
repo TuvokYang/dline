@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import path from "node:path"
+import { inputPending } from "@core/IdlePreparation"
 import type { UiMessage } from "@/shared/ExtensionMessage"
 import { Logger } from "@/shared/services/Logger"
 import type { EntityFieldRef, StoredEntityClass } from "../backend/api/EntitySchema"
@@ -13,7 +14,8 @@ import type {
     UnifyStoreTransaction,
     UnifyStoreWriteHint,
 } from "../backend/api/UnifyStore"
-import { and, asc, desc, eq, gte, lt, type UnifyStoreQuery } from "../backend/api/UnifyStoreQuery"
+import { queryRecords } from "../backend/api/UnifyStore"
+import { and, asc, desc, eq, gte, latestPerGroup, lt, oneOf, type UnifyStoreQuery } from "../backend/api/UnifyStoreQuery"
 import type { BufferedTailReplacement } from "../backend/core/BufferedUnifyStore"
 import {
     decodeUiMessage,
@@ -50,7 +52,10 @@ interface ReadAccess {
 }
 
 interface CollectionAccess extends ReadAccess {
-    readonly rows: Pick<UnifyStoreCollectionTransaction<UiMessageRow>, "query" | "insert" | "replaceAll" | "deleteWhere">
+    readonly rows: Pick<
+        UnifyStoreCollectionTransaction<UiMessageRow>,
+        "query" | "insert" | "upsert" | "replaceAll" | "deleteWhere"
+    >
     readonly attachments: Pick<
         UnifyStoreCollectionTransaction<UiMessageAttachmentRow>,
         "query" | "insert" | "replaceAll" | "deleteWhere"
@@ -87,6 +92,9 @@ function isExpectedTail(rows: readonly UiMessageRow[], start: number, expectedTi
 function assertOrderedQuery(query: UnifyStoreQuery<UiMessageRecord> | undefined): number | undefined {
     if (!query) return undefined
     if (query.where) throw new Error("UiMessageRowStore does not support filtered queries")
+    if (query.limit !== undefined && (!Number.isSafeInteger(query.limit) || query.limit < 0)) {
+        throw new Error("UnifyStore query limit must be a non-negative integer")
+    }
     const order = query.orderBy ?? []
     if (order.some((entry) => entry.field.name !== "ordinal" || entry.direction !== "asc")) {
         throw new Error("UiMessageRowStore only serves rows in ascending ordinal order")
@@ -105,12 +113,16 @@ function encodeAll(records: readonly UiMessageRecord[]) {
 const ROW_ORDINAL = UiMessageRow.storage.fields.ordinal
 const ROW_TIMESTAMP = UiMessageRow.storage.fields.ts
 const ROW_TYPE = UiMessageRow.storage.fields.type
+const ROW_SAY = UiMessageRow.storage.fields.say
 const ROW_INTERACTION_ID = UiMessageRow.storage.fields.interactionId
 const ATTACHMENT_ORDINAL = UiMessageAttachmentRow.storage.fields.ordinal
 const COMMIT_SEQ = UiMessageCommitRow.storage.fields.seq
 const COMMIT_STATE_KEY = UiMessageCommitStateRow.storage.fields.key
 
 function toRecords(rows: readonly UiMessageRow[], attachments: readonly UiMessageAttachmentRow[]): UiMessageRecord[] {
+    if (!attachments.length) {
+        return rows.map((row) => ({ ordinal: row.ordinal, ts: row.ts, message: decodeUiMessage(row, attachments) }))
+    }
     const attachmentsByOrdinal = new Map<number, UiMessageAttachmentRow[]>()
     for (const attachment of attachments) {
         const list = attachmentsByOrdinal.get(attachment.ordinal)
@@ -362,6 +374,14 @@ const NO_COMMITS: UiMessageCommitsSince = {
  * conservative one instead of waiting.
  */
 const COMMIT_READ_ATTEMPTS = 5
+// Avoid worker startup and transport for windows and short conversations.
+const LARGE_HISTORY_ROWS = 1024
+export type SnapshotReader = (head: UiMessageCommitHead) => Promise<UiMessageRecord[] | undefined>
+const MAX_PAGE_ROWS = 96
+// Keep input slices short without turning a large restore into hundreds of extra database turns.
+const INPUT_PAGE_ROWS = 40
+const PAGE_TEXT_BYTES = 256 * 1024
+const READ_SLICE_MS = 4
 
 /**
  * Whether opening may create the collections a database lacks. Only the message
@@ -460,7 +480,7 @@ function createCommitLogReader(
     commitState: UnifyStore<UiMessageCommitStateRow>,
 ): CommitLogReader {
     const readState = async () =>
-        (await commitState.query({ where: eq(COMMIT_STATE_KEY, UI_MESSAGE_COMMIT_STATE_KEY), limit: 1 })).records[0]
+        (await queryRecords(commitState, { where: eq(COMMIT_STATE_KEY, UI_MESSAGE_COMMIT_STATE_KEY), limit: 1 }))[0]
     return {
         async head() {
             const state = await readState()
@@ -549,6 +569,7 @@ export class UiMessageRowStore implements UnifyStore<UiMessageRecord> {
         readonly commitLog: CommitLogReader,
         private readonly release: () => Promise<void>,
         private readonly instanceRoot: string | undefined,
+        private readonly readSnapshot?: SnapshotReader,
     ) {}
 
     /**
@@ -566,6 +587,7 @@ export class UiMessageRowStore implements UnifyStore<UiMessageRecord> {
         release: () => Promise<void>,
         instanceRoot?: string,
         collections: UiMessageCollections = "create",
+        readSnapshot?: SnapshotReader,
     ): Promise<UiMessageRowStore> {
         if (collections === "existing" && !(await holdsBoth(database, UiMessageRow, UiMessageAttachmentRow))) {
             throw new UiMessageRowsMissing()
@@ -573,16 +595,148 @@ export class UiMessageRowStore implements UnifyStore<UiMessageRecord> {
         const rows = await database.openStore(UiMessageRow)
         const attachments = await database.openStore(UiMessageAttachmentRow)
         const commitLog = await openCommitLog(database, collections)
-        return new UiMessageRowStore(database, rows, attachments, commitLog, release, instanceRoot)
+        return new UiMessageRowStore(database, rows, attachments, commitLog, release, instanceRoot, readSnapshot)
     }
 
     async query(query?: UnifyStoreQuery<UiMessageRecord>): Promise<UnifyStoreResult<UiMessageRecord>> {
         const limit = assertOrderedQuery(query)
-        const direct: ReadAccess = {
-            rows: { query: async (q) => (await this.rows.query(q)).records },
-            attachments: { query: async (q) => (await this.attachments.query(q)).records },
+        for (let attempt = 0; attempt < COMMIT_READ_ATTEMPTS; attempt++) {
+            const head = await this.commitLog.head()
+            if (!head.logId) break
+            if (attempt === 0 && limit === undefined && this.readSnapshot) {
+                const snapshot = await this.trySnapshot(head, this.readSnapshot)
+                if (snapshot) return snapshot
+            }
+            const records: UiMessageRecord[] = []
+            const count = await this.readPages(head, (page) => records.push(...page), limit)
+            if (count !== undefined) return { records, stats: await this.stats() }
         }
-        return { records: await readRecords(direct, limit), stats: await this.stats() }
+        // Continuous writes: never stitch together pages from different commits.
+        return { records: await this.readSingle(limit), stats: await this.stats() }
+    }
+
+    private readSingle(limit?: number): Promise<UiMessageRecord[]> {
+        return readRecords(
+            {
+                rows: { query: (query) => queryRecords(this.rows, query) },
+                attachments: { query: (query) => queryRecords(this.attachments, query) },
+            },
+            limit,
+        )
+    }
+
+    private async trySnapshot(
+        head: UiMessageCommitHead,
+        read: SnapshotReader,
+    ): Promise<UnifyStoreResult<UiMessageRecord> | undefined> {
+        const stats = await this.stats()
+        if (stats.storedRecordCount < LARGE_HISTORY_ROWS) return undefined
+        const records = await read(head)
+        if (!records || records.length !== stats.storedRecordCount) return undefined
+        const current = await this.commitLog.head()
+        if (current.logId !== head.logId || current.headSeq !== head.headSeq) return undefined
+        Logger.debug(`[History] Loaded ${records.length} rows from read-only snapshot`)
+        return { records, stats }
+    }
+
+    /** Pages are provisional. Discard every page if the version changed and no count is returned. */
+    async readPages(
+        head: UiMessageCommitHead,
+        receive: (page: UiMessageRecord[]) => void,
+        target = Number.POSITIVE_INFINITY,
+    ): Promise<number | undefined> {
+        if (!head.logId) return undefined
+        let count = 0
+        let start: number | undefined
+        const hasAttachments = (await queryRecords(this.attachments, { limit: 1 })).length !== 0
+        let batchSize = inputPending() ? 12 : 64
+        // Yield after the first page even on a fast disk. Subsequent pages share
+        // a short time slice, including time spent by concurrent readers.
+        let deadline = 0
+        let sliceBytes = 0
+        while (count < target) {
+            const take = Math.min(batchSize, target - count, inputPending() ? INPUT_PAGE_ROWS : MAX_PAGE_ROWS)
+            const batch: UiMessageRow[] = await queryRecords(this.rows, {
+                where: start === undefined ? undefined : gte(ROW_ORDINAL, start + 1),
+                orderBy: [asc(ROW_ORDINAL)],
+                limit: take,
+            })
+            if (batch.length) {
+                const attachments = hasAttachments
+                    ? await this.rangeAttachments(batch[0].ordinal, batch[batch.length - 1].ordinal + 1)
+                    : []
+                receive(toRecords(batch, attachments))
+                start = batch[batch.length - 1].ordinal
+                count += batch.length
+            }
+            if (batch.length < take || count === target) break
+            // Adapt the next page to large text rows, while always allowing one complete record.
+            const bytes = batch.reduce(
+                (sum, row) => sum + Buffer.byteLength(row.text ?? "") + Buffer.byteLength(row.reasoning ?? ""),
+                0,
+            )
+            batchSize = Math.min(MAX_PAGE_ROWS, Math.max(1, Math.floor((PAGE_TEXT_BYTES * batch.length) / Math.max(1, bytes))))
+            sliceBytes += bytes
+            if (inputPending() || performance.now() >= deadline || sliceBytes >= PAGE_TEXT_BYTES) {
+                await new Promise<void>((resolve) => setImmediate(resolve))
+                deadline = performance.now() + READ_SLICE_MS
+                sliceBytes = 0
+            }
+        }
+        const current = await this.commitLog.head()
+        return head.logId === current.logId && head.headSeq === current.headSeq ? count : undefined
+    }
+
+    private rangeAttachments(start: number, end: number): Promise<UiMessageAttachmentRow[]> {
+        return queryRecords(this.attachments, { where: and(gte(ATTACHMENT_ORDINAL, start), lt(ATTACHMENT_ORDINAL, end)) })
+    }
+
+    async sourceOrdinals(timestamps: readonly number[]): Promise<Map<number, number>> {
+        const unique = [...new Set(timestamps)]
+        const indexes = new Map<number, number>()
+        for (let start = 0; start < unique.length; start += 200) {
+            if (start) await new Promise<void>((resolve) => setImmediate(resolve))
+            const rows = await queryRecords(this.rows, {
+                where: oneOf(ROW_TIMESTAMP, unique.slice(start, start + 200)),
+                select: latestPerGroup({ groupBy: [ROW_TIMESTAMP], orderBy: [desc(ROW_ORDINAL)] }),
+            })
+            for (const row of rows) indexes.set(row.ts, row.ordinal)
+        }
+        return indexes
+    }
+
+    async pendingCommands(start: number, end: number): Promise<UiMessageRow[]> {
+        return queryRecords(this.rows, {
+            where: and(
+                gte(ROW_ORDINAL, start),
+                lt(ROW_ORDINAL, end),
+                oneOf(UiMessageRow.storage.fields.commandStatus, ["pending", "running"]),
+            ),
+        })
+    }
+
+    /** Compare the row identity and status inside the same transaction as the change and its log entry. */
+    settleCommands(targets: readonly UiMessageRow[], signal: AbortSignal): Promise<void> {
+        return this.commitRows(async (access, draft) => {
+            if (signal.aborted || !targets.length) return
+            const expected = new Map(targets.map((row) => [row.ordinal, row]))
+            const current = await access.rows.query({ where: oneOf(ROW_ORDINAL, [...expected.keys()]) })
+            const updates = current
+                .filter((row) => {
+                    const target = expected.get(row.ordinal)
+                    return (
+                        target &&
+                        target.ts === row.ts &&
+                        target.activityId === row.activityId &&
+                        row.activityId !== null &&
+                        (row.commandStatus === "running" || row.commandStatus === "pending")
+                    )
+                })
+                .map((row) => new UiMessageRow({ ...row, commandStatus: "interrupted" }))
+            if (signal.aborted || !updates.length) return
+            await access.rows.upsert(updates)
+            draft.recordInsert(updates)
+        })
     }
 
     insert(records: readonly UiMessageRecord[]): Promise<void> {
@@ -681,35 +835,42 @@ export class UiMessageRowStore implements UnifyStore<UiMessageRecord> {
     /** Records whose ordinal is in `[start, end)`, in stored order, without reading the rest of the history. */
     async readRange(start: number, end: number): Promise<UiMessageRecord[]> {
         if (end <= start) return []
-        const rows = (
-            await this.rows.query({ where: and(gte(ROW_ORDINAL, start), lt(ROW_ORDINAL, end)), orderBy: [asc(ROW_ORDINAL)] })
-        ).records
-        if (rows.length === 0) return []
-        const attachments = (
-            await this.attachments.query({ where: and(gte(ATTACHMENT_ORDINAL, start), lt(ATTACHMENT_ORDINAL, end)) })
-        ).records
-        return toRecords(rows, attachments)
+        const rows = await queryRecords(this.rows, {
+            where: and(gte(ROW_ORDINAL, start), lt(ROW_ORDINAL, end)),
+            orderBy: [asc(ROW_ORDINAL)],
+        })
+        return rows.length === 0 ? [] : toRecords(rows, await this.rangeAttachments(start, end))
+    }
+
+    /** TaskStart hook rows can precede the first user task, even outside the latest window. */
+    async findFirstTask(end: number): Promise<UiMessageRecord | undefined> {
+        const [row] = await queryRecords(this.rows, {
+            where: and(eq(ROW_SAY, "task"), lt(ROW_ORDINAL, end)),
+            orderBy: [asc(ROW_ORDINAL)],
+            limit: 1,
+        })
+        return this.readRecord(row)
     }
 
     /** The last record stored with timestamp `ts`, which is the one the chat shows for it. */
     async findLastByTimestamp(ts: number): Promise<UiMessageRecord | undefined> {
-        const [row] = (await this.rows.query({ where: eq(ROW_TIMESTAMP, ts), orderBy: [desc(ROW_ORDINAL)], limit: 1 })).records
-        if (!row) return undefined
-        const attachments = (await this.attachments.query({ where: eq(ATTACHMENT_ORDINAL, row.ordinal) })).records
-        return toRecords([row], attachments)[0]
+        const [row] = await queryRecords(this.rows, { where: eq(ROW_TIMESTAMP, ts), orderBy: [desc(ROW_ORDINAL)], limit: 1 })
+        return this.readRecord(row)
     }
 
     /** The last ask row revealed for `interactionId`, which is the row an interaction anchors to. */
     async findLastAskByInteractionId(interactionId: string): Promise<UiMessageRecord | undefined> {
-        const [row] = (
-            await this.rows.query({
-                where: and(eq(ROW_TYPE, "ask"), eq(ROW_INTERACTION_ID, interactionId)),
-                orderBy: [desc(ROW_ORDINAL)],
-                limit: 1,
-            })
-        ).records
+        const [row] = await queryRecords(this.rows, {
+            where: and(eq(ROW_TYPE, "ask"), eq(ROW_INTERACTION_ID, interactionId)),
+            orderBy: [desc(ROW_ORDINAL)],
+            limit: 1,
+        })
+        return this.readRecord(row)
+    }
+
+    private async readRecord(row: UiMessageRow | undefined): Promise<UiMessageRecord | undefined> {
         if (!row) return undefined
-        const attachments = (await this.attachments.query({ where: eq(ATTACHMENT_ORDINAL, row.ordinal) })).records
+        const attachments = await queryRecords(this.attachments, { where: eq(ATTACHMENT_ORDINAL, row.ordinal) })
         return toRecords([row], attachments)[0]
     }
 

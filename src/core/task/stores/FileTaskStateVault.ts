@@ -1,4 +1,4 @@
-import { readJsonWithBackupSync, writeJsonAtomicSync } from "@shared/storage/atomic-file"
+import { readJsonWithBackupSync, writeJsonAtomic } from "@shared/storage/atomic-file"
 import type { DurableTaskSnapshot, StateVault } from "./contracts"
 
 interface PersistedTaskStateV1 {
@@ -45,11 +45,8 @@ export class FileTaskStateVault implements StateVault {
 
     save(snapshot: DurableTaskSnapshot): Promise<void> {
         const document: PersistedTaskStateV1 = { version: 1, snapshot }
-        // Runtime snapshots are small and provider commands cannot dispatch until
-        // this write is durable. The async fs pool may be saturated by workspace
-        // discovery, so use the same atomic-file contract synchronously rather
-        // than letting unrelated scans convoy the task's causal commit.
-        const write = this.writeTail.then(() => writeJsonAtomicSync(this.filePath, document, { backup: true }))
+        // Serialize writes per task without blocking the host on file I/O or Windows rename retries.
+        const write = this.writeTail.then(() => writeJsonAtomic(this.filePath, document, { backup: true }))
         this.writeTail = write.catch(() => undefined)
         return write
     }

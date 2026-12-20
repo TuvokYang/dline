@@ -73,6 +73,14 @@ message AutoApprovalActions {
   optional bool focus_chain = 9;
   optional bool use_web = 10;
   optional bool generate_images = 11;
+  // Do not interpret an old, narrower permission as approval for the entire group.
+  reserved 12 to 15, 18 to 21;
+  reserved "create_workspace_entries", "create_external_entries", "copy_workspace_entries", "copy_external_entries";
+  reserved "move_workspace_entries", "move_external_entries", "rename_workspace_entries", "rename_external_entries";
+  optional bool delete_workspace_entries = 16;
+  optional bool delete_external_entries = 17;
+  optional bool change_workspace_entries = 22;
+  optional bool change_external_entries = 23;
 }
 
 // Auto approval settings for task execution
@@ -140,6 +148,8 @@ message Secrets {
 // in src/shared/storage/state-keys.ts and use the scripts/generate-state-proto.mjs
 // script to regenerate this list.
 message Settings {
+  reserved 154;
+  reserved "enable_parallel_tool_calling";
   reserved 47, 52, 53, 74, 75, 76, 87, 92, 93, 114, 115, 116;
   reserved "plan_mode_reasoning_effort", "plan_mode_open_router_model_id", "plan_mode_open_router_model_info";
   reserved "plan_mode_oca_model_id", "plan_mode_oca_model_info", "plan_mode_oca_reasoning_effort";
@@ -170,7 +180,6 @@ message Settings {
   optional string custom_prompt = 150;
   optional bool hooks_enabled = 152;
   optional bool subagents_enabled = 153;
-  optional bool enable_parallel_tool_calling = 154;
   optional bool background_edit_enabled = 155;
   optional bool opt_out_of_remote_config = 157;
   optional bool open_telemetry_enabled = 158;
@@ -256,6 +265,9 @@ message Settings {
   optional string ui_language = 261;
   optional int32 stream_idle_timeout_seconds = 262;
   optional bool auto_retry_usage_limit = 263;
+  optional bool speech_input_enabled = 264;
+  optional string speech_profile_id = 265;
+  optional int32 environment_reset_interval = 266;
 }
 
 // Account usage quota for rate-limited providers (e.g., Codex, Copilot)
@@ -570,6 +582,11 @@ message UpdateSettingsRequest {
   optional string ui_language = 71;
   optional int32 stream_idle_timeout_seconds = 72;
   optional bool auto_retry_usage_limit = 73;
+  optional bool speech_input_enabled = 74;
+  optional string speech_profile_id = 75;
+  optional int32 environment_reset_interval = 76;
+  // Sparse edits preserve other windows' changes; field 17 remains a legacy full value.
+  optional FocusChainPatch focus_chain_patch = 77;
 }
 
 message UpdateTerminalConnectionTimeoutRequest {
@@ -579,6 +596,17 @@ message UpdateTerminalConnectionTimeoutRequest {
 message FocusChainSettings {
   bool enabled = 1;
   int32 remind_cline_interval = 2;
+  optional int32 progress_rounds = 3;
+  optional int32 progress_minutes = 4;
+  optional int32 slow_item_minutes = 5;
+}
+
+message FocusChainPatch {
+  optional bool enabled = 1;
+  optional int32 remind_cline_interval = 2;
+  optional int32 progress_rounds = 3;
+  optional int32 progress_minutes = 4;
+  optional int32 slow_item_minutes = 5;
 }
 
 message UpdateTerminalConnectionTimeoutResponse {

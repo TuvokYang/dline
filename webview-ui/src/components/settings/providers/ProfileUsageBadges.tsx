@@ -5,6 +5,7 @@ const usageDefinitions = [
     { key: "act", label: "settings.ui.profiles.actBadge", mode: "settings.ui.act" },
     { key: "plan", label: "settings.ui.profiles.planBadge", mode: "settings.ui.plan" },
     { key: "subagents", label: "settings.ui.profiles.subBadge", mode: "settings.ui.subagents" },
+    { key: "speech", label: "settings.ui.profiles.speechBadge", mode: "settings.ui.features.speech" },
 ] as const
 
 interface ProfileUsageBadgesProps {

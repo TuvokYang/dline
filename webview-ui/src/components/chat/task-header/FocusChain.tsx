@@ -1,13 +1,28 @@
 import { cn } from "@heroui/react"
-import { isCompletedFocusChainItem, isFocusChainItem } from "@shared/focus-chain-utils"
+import {
+    type ChecklistRun,
+    type FocusChainTiming,
+    isCompletedFocusChainItem,
+    isFocusChainItem,
+    readChecklistRun,
+    readChecklistTiming,
+} from "@shared/focus-chain-utils"
 import { StringRequest } from "@shared/proto/dline/common"
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, XIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ListTodoIcon, XIcon } from "lucide-react"
 import React, { memo, useCallback, useMemo, useState } from "react"
+import { useFooterInset } from "@/components/chat/chat-view/components/layout/ChatLayout"
+import { formatElapsedDuration } from "@/components/chat/chat-view/utils/attemptElapsed"
 import ChecklistRenderer from "@/components/common/ChecklistRenderer"
 import LightMarkdown from "@/components/common/LightMarkdown"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient } from "@/services/grpc-client"
+import { localDateTime } from "@/utils/format"
+
+const checklistGroup =
+    "group/checklist -mx-2 rounded-lg px-2 py-1 hover:bg-foreground/10 hover:text-foreground [&_svg]:opacity-80 hover:[&_svg]:opacity-100"
 
 // Optimized interface with readonly properties to prevent accidental mutations
 interface TodoInfo {
@@ -39,55 +54,64 @@ const extractMainTitle = (text: string): string | null => {
     return null
 }
 
+const COUNT_CLASS = "shrink-0 rounded-full bg-foreground/10 px-2 text-sm text-foreground tabular-nums"
+
+/** Only the running duration ticks. The transcript and checklist are not redrawn every second. */
+function TodoElapsed({ run, item }: { run: ChecklistRun; item?: number }) {
+    const { t } = useUiTranslation()
+    const since = item === undefined || item === run.current ? run.activeSince : undefined
+    const [now, setNow] = useState(Date.now)
+    React.useEffect(() => {
+        if (since === undefined) return
+        setNow(Date.now())
+        const timer = window.setInterval(() => setNow(Date.now()), 1000)
+        return () => window.clearInterval(timer)
+    }, [since])
+    const base = item === undefined ? run.elapsedMs : run.itemMs[item]
+    if (base === undefined || (item !== undefined && item !== run.current && base === 0)) return null
+    const ms = base + (since === undefined ? 0 : Math.max(0, now - since))
+    const duration = formatElapsedDuration(ms)
+    const label = t(item === undefined ? "chatInput.focus.runtime" : "chatInput.focus.itemTime", { duration })
+    return (
+        <time aria-label={label} className="shrink-0 text-[11px] tabular-nums" dateTime={`PT${Math.floor(ms / 1000)}S`}>
+            {item === undefined ? label : duration}
+        </time>
+    )
+}
+
 // Optimized header component with minimal re-renders
 const ToDoListHeader = memo<{
     todoInfo: TodoInfo
     isExpanded: boolean
-    mainTitle: string | null
-}>(({ todoInfo, isExpanded, mainTitle }) => {
-    const { t } = useUiTranslation()
-    const { currentTodo, currentIndex, totalCount, completedCount, progressPercentage } = todoInfo
+    displayText: string
+    run?: ChecklistRun
+}>(({ todoInfo, isExpanded, displayText, run }) => {
+    const { totalCount, completedCount, progressPercentage } = todoInfo
     const isCompleted = completedCount === totalCount
 
-    // Pre-compute display text
-    const displayText = isCompleted ? t("chatInput.focus.completed") : currentTodo?.text || t("chatInput.focus.todoList")
-
     return (
-        <div
-            className={cn("relative w-full shrink-0", {
-                "text-success": isCompleted,
-            })}
-            title={mainTitle || undefined}>
-            <div
-                className={cn(
-                    "absolute bottom-0 left-0 transition-[width] duration-300 ease-in-out pointer-events-none z-1 h-1 bg-success",
-                    {
-                        "opacity-0": progressPercentage === 0 || progressPercentage === 100,
-                    },
-                )}
-                style={{
-                    width: `${progressPercentage}%`,
-                }}
-            />
-            <div className="flex items-center gap-2 z-10 py-2 px-2.5">
-                <div className="flex items-center gap-1.5 flex-1 min-w-0 text-sm">
-                    <span
-                        className={cn(
-                            "rounded-lg px-2 py-0.25 inline-block shrink-0 bg-badge-foreground/20 text-foreground text-sm",
-                            {
-                                "bg-success text-black": isCompleted,
-                            },
-                        )}>
-                        {completedCount}/{totalCount}
-                    </span>
-                    <div className="header-text flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium">
-                        <LightMarkdown compact text={displayText} />
-                    </div>
-                </div>
-                <div className="flex items-center text-foreground shrink-0">
-                    {isExpanded ? <ChevronDownIcon className="ml-0.25" size="16" /> : <ChevronRightIcon size="16" />}
-                </div>
+        <div className={cn("relative flex min-h-7 items-center gap-2 text-sm", isCompleted && "text-success")}>
+            <ListTodoIcon className="size-4 shrink-0" />
+            <span className={cn(COUNT_CLASS, isCompleted && "bg-success/20 text-success")}>
+                {completedCount}/{totalCount}
+            </span>
+            <div className="header-text min-w-0 flex-1 truncate text-sm">
+                <LightMarkdown compact text={displayText} />
             </div>
+            {run && <TodoElapsed item={run.current ?? undefined} run={run} />}
+            {isExpanded ? (
+                <ChevronDownIcon className="shrink-0" size={14} />
+            ) : (
+                <ChevronRightIcon className="shrink-0" size={14} />
+            )}
+            {progressPercentage > 0 && !isCompleted && (
+                <div aria-hidden="true" className="absolute -bottom-1 inset-x-0 h-0.5 rounded-full bg-foreground/10">
+                    <div
+                        className="h-full rounded-full bg-success transition-[width] duration-300 motion-reduce:transition-none"
+                        style={{ width: `${progressPercentage}%` }}
+                    />
+                </div>
+            )}
         </div>
     )
 })
@@ -177,6 +201,7 @@ interface HistorySection {
 }
 
 interface HistoryEntry {
+    timing?: FocusChainTiming
     completedAt: string
     mainTitle: string | null
     sections: HistorySection[]
@@ -216,6 +241,15 @@ const parseHistoryContent = (historyText: string): { entries: HistoryEntry[] } =
             continue
         }
         if (!currentEntry) continue // skip lines before first entry
+        if (trimmed.startsWith("<!-- dline-todo-time:")) {
+            currentEntry.timing = readChecklistTiming(trimmed)
+            continue
+        }
+
+        if (trimmed.startsWith("<!-- dline-todo-run:") && currentEntry.timing) {
+            currentEntry.timing.run = readChecklistRun(trimmed)
+            continue
+        }
 
         // # Title (skip file header)
         if (trimmed.startsWith("# ") && !trimmed.startsWith("## ") && !trimmed.includes("Focus Chain List")) {
@@ -240,12 +274,42 @@ const parseHistoryContent = (historyText: string): { entries: HistoryEntry[] } =
     return { entries }
 }
 
+function localHistoryEnd(value?: string): string | undefined {
+    if (!value) return undefined
+    const match = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) UTC([+-]\d{1,2}(?:\.\d{1,2})?)$/.exec(value)
+    if (!match) return value
+
+    // Interpret the archived wall clock independently of the viewer's time zone.
+    const iso = `${match[1]}T${match[2]}.000Z`
+    const clock = new Date(iso)
+    const offsetHours = Number(match[3])
+    if (!Number.isFinite(clock.getTime()) || clock.toISOString() !== iso || offsetHours < -12 || offsetHours > 14) return value
+    return localDateTime(new Date(clock.getTime() - offsetHours * 3_600_000))
+}
+
+function ChecklistTimes({ timing, legacyEnd }: { timing?: FocusChainTiming | null; legacyEnd?: string }) {
+    const { t } = useUiTranslation()
+    const start = timing?.startedAt == null ? undefined : localDateTime(new Date(timing.startedAt))
+    const end = timing?.endedAt == null ? localHistoryEnd(legacyEnd) : localDateTime(new Date(timing.endedAt))
+    if (!start && !end && !timing?.run) return null
+    return (
+        <div className="mb-1 flex flex-wrap gap-x-2 text-[11px] tabular-nums" data-testid="checklist-times">
+            {start && <time>{t("chatInput.focus.started", { date: start })}</time>}
+            {end && <time>{t("chatInput.focus.ended", { date: end })}</time>}
+            {timing?.run && <TodoElapsed run={timing.run} />}
+        </div>
+    )
+}
+
 // Main component with aggressive optimization
 export const FocusChain: React.FC<FocusChainProps> = memo(
     ({ currentTaskItemId, lastProgressMessageText, showPlaceholderWhenEmpty }) => {
         const { t } = useUiTranslation()
         const [isExpanded, setIsExpanded] = useState(false)
-        const { focusChainHistory } = useExtensionState()
+        const footerInset = useFooterInset(isExpanded)
+        const scrollRef = React.useRef<HTMLDivElement>(null)
+        const restoringFocus = React.useRef(false)
+        const { focusChainHistory, focusChainTiming } = useExtensionState()
 
         // Parse todo info with caching
         const todoInfo = useMemo(
@@ -279,7 +343,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
             [openFocusChainFile],
         )
 
-        // Extract # Title for tooltip display
+        // The checklist title belongs to the expanded list, not the current item.
         const mainTitle = useMemo(
             () => (lastProgressMessageText ? extractMainTitle(lastProgressMessageText) : null),
             [lastProgressMessageText],
@@ -313,13 +377,13 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
             return (
                 <div
                     {...openHandler}
-                    className={`relative rounded-sm bg-toolbar-hover/65 flex items-center gap-2 select-none overflow-hidden opacity-80 px-2.5 py-2${
-                        canOpen ? " cursor-pointer hover:opacity-100 hover:bg-toolbar-hover" : ""
-                    }`}>
-                    <span className="rounded-lg px-2 py-0.25 inline-block shrink-0 bg-badge-foreground/20 text-foreground text-sm">
-                        0/0
-                    </span>
-                    <span className="text-sm text-foreground/80 truncate">{t("chatInput.focus.placeholder")}</span>
+                    className={cn(
+                        "flex min-h-7 items-center gap-2 select-none text-sm text-description",
+                        canOpen && "cursor-pointer hover:text-foreground",
+                    )}>
+                    <ListTodoIcon className="size-4 shrink-0" />
+                    <span className={COUNT_CLASS}>0/0</span>
+                    <span className="truncate">{t("chatInput.focus.placeholder")}</span>
                 </div>
             )
         }
@@ -330,30 +394,81 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
 
         const isCompleted = todoInfo.completedCount === todoInfo.totalCount
         const hasHistory = historyEntries.length > 0
+        const run = focusChainTiming?.run
+        const focused =
+            run?.current == null
+                ? undefined
+                : lastProgressMessageText
+                      ?.split("\n")
+                      .map((line) => line.trim())
+                      .filter(isFocusChainItem)[run.current]
+        const displayText = isCompleted
+            ? t("chatInput.focus.completed")
+            : focused?.slice(5).trim() || todoInfo.currentTodo?.text || t("chatInput.focus.todoList")
 
         return (
-            <div
-                aria-label={t(isExpanded ? "chatInput.focus.collapse" : "chatInput.focus.expand")}
-                className="relative rounded-sm bg-toolbar-hover/65 flex flex-col gap-1.5 select-none hover:bg-toolbar-hover overflow-hidden opacity-80 hover:opacity-100 transition-[transform,box-shadow] duration-200 cursor-pointer"
-                onClick={handleToggle}
-                onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        handleToggle()
-                    }
-                }}>
-                <ToDoListHeader isExpanded={isExpanded} mainTitle={mainTitle} todoInfo={todoInfo} />
-                {isExpanded && (
+            <Popover onOpenChange={setIsExpanded} open={isExpanded}>
+                <Tooltip disableHoverableContent>
+                    <TooltipTrigger
+                        asChild
+                        onFocus={(event) => {
+                            if (restoringFocus.current) event.preventDefault()
+                        }}>
+                        <PopoverTrigger asChild>
+                            <div
+                                aria-label={t(isExpanded ? "chatInput.focus.collapse" : "chatInput.focus.expand")}
+                                className="cursor-pointer select-none text-description hover:text-foreground focus-visible:outline-1 focus-visible:outline-border"
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault()
+                                        e.stopPropagation()
+                                        handleToggle()
+                                    }
+                                }}
+                                role="button"
+                                tabIndex={0}>
+                                <ToDoListHeader displayText={displayText} isExpanded={isExpanded} run={run} todoInfo={todoInfo} />
+                            </div>
+                        </PopoverTrigger>
+                    </TooltipTrigger>
+                    {!isExpanded && (
+                        <TooltipContent contentClassName="min-w-0 wrap-anywhere" side="top" sideOffset={6}>
+                            <LightMarkdown compact text={displayText} />
+                        </TooltipContent>
+                    )}
+                </Tooltip>
+                <PopoverContent
+                    aria-label={mainTitle || t("chatInput.focus.todoList")}
+                    avoidCollisions={false}
+                    className="focus-chain-popover w-(--radix-popover-trigger-width) overflow-hidden rounded-chat bg-[var(--vscode-sideBar-background,var(--vscode-editor-background))] p-0 text-foreground"
+                    onCloseAutoFocus={() => {
+                        // Keep Radix focus restoration without reopening a hint over the adjacent controls.
+                        restoringFocus.current = true
+                        queueMicrotask(() => {
+                            restoringFocus.current = false
+                        })
+                    }}
+                    showArrow={false}
+                    side="bottom"
+                    sideOffset={8}>
                     <div
-                        className="focus-chain-scrollable scrollable mx-1 max-h-[40vh] overflow-y-auto pb-2 px-1 relative"
+                        className="focus-chain-scrollable scrollable cursor-pointer overflow-y-auto overscroll-contain bg-toolbar-hover/65 px-3.5 py-2.5"
                         data-testid="focus-chain-expanded-content"
-                        onClick={handleEditClick}>
-                        {/* Main Title */}
-                        {mainTitle && <div className="text-xs font-bold text-foreground/80 mb-1.5">{mainTitle}</div>}
-                        {/* Active Tasks Section */}
-                        <div className="mb-2">
-                            <ChecklistRenderer text={lastProgressMessageText!} />
+                        onClick={handleEditClick}
+                        ref={scrollRef}
+                        style={{ maxHeight: `calc((var(--radix-popover-content-available-height) - ${footerInset}px) * 0.8)` }}>
+                        <div className={checklistGroup}>
+                            {mainTitle && (
+                                <div className="mb-1.5 text-xs font-bold text-foreground/80 group-hover/checklist:text-foreground">
+                                    {mainTitle}
+                                </div>
+                            )}
+                            <ChecklistTimes timing={focusChainTiming} />
+                            <ChecklistRenderer
+                                renderTime={run && ((index) => <TodoElapsed item={index} run={run} />)}
+                                scrollRef={scrollRef}
+                                text={lastProgressMessageText!}
+                            />
                             {isCompleted && (
                                 <div className="mt-2 text-xs font-semibold text-muted-foreground">
                                     {t("chatInput.focus.newSteps")}
@@ -363,25 +478,21 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
 
                         {/* Completed History Section */}
                         {hasHistory && (
-                            <div className="border-t border-border/50 pt-2 mt-2">
-                                <div className="flex flex-col gap-2" data-testid="focus-chain-history">
+                            <div className="border-t border-border/50 pt-1 mt-1">
+                                <div className="flex flex-col gap-1 text-description/90" data-testid="focus-chain-history">
                                     {historyEntries.map((entry, entryIdx) => (
-                                        <div className={entryIdx > 0 ? "border-t border-border/20 pt-2" : ""} key={entryIdx}>
-                                            <div className="text-[10px] font-semibold text-muted-foreground/50 mb-1">
-                                                {t("chatInput.focus.historyCompleted", { date: entry.completedAt })}
-                                            </div>
+                                        <div
+                                            className={cn(checklistGroup, entryIdx > 0 && "border-t border-border/20")}
+                                            key={entryIdx}>
+                                            <ChecklistTimes legacyEnd={entry.completedAt} timing={entry.timing} />
                                             {entry.mainTitle && (
-                                                <div className="text-xs font-semibold text-foreground/60 mb-1">
-                                                    {entry.mainTitle}
-                                                </div>
+                                                <div className="text-xs font-semibold mb-1">{entry.mainTitle}</div>
                                             )}
-                                            <div className="opacity-75">
+                                            <div>
                                                 {entry.sections.map((section, sectionIdx) => (
                                                     <div className="mb-1 last:mb-0" key={sectionIdx}>
                                                         {section.title && (
-                                                            <div className="text-[10px] font-medium text-muted-foreground/70 mb-0.5">
-                                                                {section.title}
-                                                            </div>
+                                                            <div className="text-[10px] font-medium mb-0.5">{section.title}</div>
                                                         )}
                                                         {section.items.map((item, itemIdx) => {
                                                             const isCompleted =
@@ -393,7 +504,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                                                                     ) : (
                                                                         <XIcon className="shrink-0 text-error" size={8} />
                                                                     )}
-                                                                    <span className="text-[11px] text-muted-foreground">
+                                                                    <span className="text-[11px]">
                                                                         {item.replace(/^-\s*\[[xX ]\]\s*/, "")}
                                                                     </span>
                                                                 </div>
@@ -408,8 +519,8 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                             </div>
                         )}
                     </div>
-                )}
-            </div>
+                </PopoverContent>
+            </Popover>
         )
     },
     (prevProps, nextProps) => {

@@ -45,6 +45,8 @@ export interface QueuedInputEntry {
     readonly mode: InputQueueMode
     /** Blocks delivery of this entry only, while the user edits it. */
     readonly editing?: boolean
+    /** Independent of an edit: only an explicit resume clears a user hold. */
+    readonly paused?: boolean
     /**
      * Set while the entry has been handed to a delivery that has not settled.
      *

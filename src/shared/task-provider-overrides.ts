@@ -34,20 +34,31 @@ export function taskServiceTierOverrideToFields(override: TaskServiceTierOverrid
     return { kind: "tier", tier: override.tier }
 }
 
+function serviceTierConfigKey(provider: string | undefined) {
+    switch (provider) {
+        case "openai":
+            return "openai" as const
+        case "azure-openai":
+            return "azureOpenai" as const
+        case "openai-codex":
+            return "openaiCodex" as const
+        default:
+            return undefined
+    }
+}
+
 /** Whether one Profile exposes Service Tier configuration and Task-local overrides. */
 export function profileServiceTierEnabled(profile: ApiProfile | undefined): boolean {
-    if (profile?.provider === "openai") return profile.openai?.serviceTierEnabled === true
-    if (profile?.provider === "openai-codex") {
-        return profile.openaiCodex !== undefined && profile.openaiCodex.serviceTierEnabled !== false
-    }
-    return false
+    const key = serviceTierConfigKey(profile?.provider)
+    const config = key && profile?.[key]
+    return Boolean(config && (key === "openaiCodex" ? config.serviceTierEnabled !== false : config.serviceTierEnabled === true))
 }
 
 /** Read the Profile-owned OpenAI service tier for display and inheritance. */
 export function resolveProfileServiceTier(profile: ApiProfile | undefined): OpenAiServiceTier | undefined {
     if (!profile || !profileServiceTierEnabled(profile)) return undefined
-    const configuredTier = profile.provider === "openai" ? profile.openai?.serviceTier : profile.openaiCodex?.serviceTier
-    return normalizeOpenAiServiceTier(configuredTier)
+    const key = serviceTierConfigKey(profile.provider)
+    return normalizeOpenAiServiceTier(key ? profile[key]?.serviceTier : undefined)
 }
 
 export function validateTaskServiceTierOverride(
@@ -58,7 +69,7 @@ export function validateTaskServiceTierOverride(
         return { valid: true, override: { kind: "inherit" } }
     }
 
-    if (provider !== "openai" && provider !== "openai-codex") {
+    if (!serviceTierConfigKey(provider)) {
         return {
             valid: false,
             error: "unsupported_provider",
@@ -79,7 +90,7 @@ export function validateTaskServiceTierOverride(
 
 /** Apply a Task-local service tier to a runtime-only Profile clone. */
 export function applyTaskServiceTierOverride(profile: ApiProfile, override: TaskServiceTierOverride): ApiProfile {
-    const providerKey = profile.provider === "openai" ? "openai" : profile.provider === "openai-codex" ? "openaiCodex" : undefined
+    const providerKey = serviceTierConfigKey(profile.provider)
     if (!providerKey) {
         if (override.kind === "inherit") return { ...profile }
         throw new Error(`Provider '${profile.provider}' does not support a Task service tier override.`)

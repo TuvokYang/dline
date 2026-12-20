@@ -2,11 +2,11 @@ import { calculateApiUsageStatistics } from "@shared/api-usage"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { formatCurrencyAmount } from "@/utils/currency"
 import { formatTokenMetric } from "../task-header/util"
+import { ConfigValue } from "./SubagentRuntimeConfig"
 
 interface SubagentMetricsProps {
     toolCalls: number | undefined
-    startedAt: number | undefined
-    finishedAt: number | undefined
+    profileName?: string
     /** Uncached input tokens, as normalized provider usage reports them. */
     inputTokens: number | undefined
     outputTokens: number | undefined
@@ -43,16 +43,6 @@ function readContextUsage(
     return { used, window, percentage: Math.min(100, Math.round((used / window) * 100)) }
 }
 
-export function formatSubagentDuration(startedAt: number | undefined, finishedAt: number | undefined): string {
-    if (!Number.isFinite(startedAt)) return "0s"
-
-    const normalizedStart = startedAt as number
-    const normalizedEnd = Number.isFinite(finishedAt) ? (finishedAt as number) : Date.now()
-    const seconds = Math.max(0, Math.floor((normalizedEnd - normalizedStart) / 1000))
-    const minutes = Math.floor(seconds / 60)
-    return minutes > 0 ? `${minutes}:${String(seconds % 60).padStart(2, "0")}` : `${seconds}s`
-}
-
 function formatSubagentCost(totalCost: number | undefined, currency: string | undefined): string | undefined {
     if (totalCost === undefined || !Number.isFinite(totalCost) || totalCost <= 0) {
         return undefined
@@ -63,8 +53,7 @@ function formatSubagentCost(totalCost: number | undefined, currency: string | un
 
 export function SubagentMetrics({
     toolCalls,
-    startedAt,
-    finishedAt,
+    profileName,
     inputTokens,
     outputTokens,
     cacheWriteTokens,
@@ -93,46 +82,44 @@ export function SubagentMetrics({
     const normalizedCacheHitRate = Number.isFinite(cacheHitRate) ? Math.max(0, Math.min(100, cacheHitRate ?? 0)) : undefined
     const contextUsage = readContextUsage(contextTokens, contextWindow)
     const formattedCost = formatSubagentCost(totalCost, currency)
-    const classes = [
-        "inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-description tabular-nums",
-        className,
-    ]
+    const classes = ["flex min-w-0 flex-wrap items-center gap-x-1.5 text-[10px] text-description tabular-nums", className]
         .filter(Boolean)
         .join(" ")
 
     return (
         <span className={classes} data-testid="subagent-metrics">
-            <span>{t("chatRows.subagent.toolCalls", { count: normalizedToolCalls })}</span>
-            <span aria-hidden="true">·</span>
-            <span>{formatSubagentDuration(startedAt, finishedAt)}</span>
-            <span aria-hidden="true">·</span>
-            <span>{t("chatRows.subagent.inputTokens", { count: formatTokenMetric(normalizedInputTokens) })}</span>
-            <span>{t("chatRows.subagent.outputTokens", { count: formatTokenMetric(normalizedOutputTokens) })}</span>
-            {normalizedCacheHitRate !== undefined && (
-                <span>
-                    {t("chatRows.subagent.cacheRate", {
-                        rate: normalizedCacheHitRate.toFixed(2).replace(/\.00$/, ""),
-                    })}
-                </span>
-            )}
-            {contextUsage !== undefined && (
-                <>
-                    <span aria-hidden="true">·</span>
-                    <span data-testid="subagent-context-usage">
-                        {t("chatRows.subagent.contextUsage", {
-                            used: formatTokenMetric(contextUsage.used),
-                            total: formatTokenMetric(contextUsage.window),
-                            percentage: contextUsage.percentage,
+            {profileName && <ConfigValue label={t("chatRows.subagent.runtime.profile")} value={profileName} />}
+            <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 wrap-anywhere">
+                <span>{t("chatRows.subagent.toolCalls", { count: normalizedToolCalls })}</span>
+                <span aria-hidden="true">·</span>
+                <span>{t("chatRows.subagent.inputTokens", { count: formatTokenMetric(normalizedInputTokens) })}</span>
+                <span>{t("chatRows.subagent.outputTokens", { count: formatTokenMetric(normalizedOutputTokens) })}</span>
+                {normalizedCacheHitRate !== undefined && (
+                    <span>
+                        {t("chatRows.subagent.cacheRate", {
+                            rate: normalizedCacheHitRate.toFixed(2).replace(/\.00$/, ""),
                         })}
                     </span>
-                </>
-            )}
-            {formattedCost !== undefined && (
-                <>
-                    <span aria-hidden="true">·</span>
-                    <span>{formattedCost}</span>
-                </>
-            )}
+                )}
+                {contextUsage !== undefined && (
+                    <>
+                        <span aria-hidden="true">·</span>
+                        <span data-testid="subagent-context-usage">
+                            {t("chatRows.subagent.contextUsage", {
+                                used: formatTokenMetric(contextUsage.used),
+                                total: formatTokenMetric(contextUsage.window),
+                                percentage: contextUsage.percentage,
+                            })}
+                        </span>
+                    </>
+                )}
+                {formattedCost !== undefined && (
+                    <>
+                        <span aria-hidden="true">·</span>
+                        <span>{formattedCost}</span>
+                    </>
+                )}
+            </span>
         </span>
     )
 }

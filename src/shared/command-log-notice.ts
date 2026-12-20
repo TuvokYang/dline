@@ -27,7 +27,7 @@ export interface CommandLogNotice {
     label: string
     /** Offset where the notice starts inside the searched output. */
     start: number
-    /** Offset of the newline ending the notice line, or -1 when the line is unterminated. */
+    /** Exclusive end of the notice, before any line break or at the end of the output. */
     end: number
 }
 
@@ -56,7 +56,7 @@ export function findCommandLogNotice(output: string): CommandLogNotice | undefin
         logFilePath,
         label: match[1],
         start: match.index,
-        end: output.indexOf("\n", match.index),
+        end: match.index + match[0].length,
     }
 }
 

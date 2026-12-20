@@ -16,13 +16,29 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
   number of items. Unit tests enforce both.
 -->
 
+## 0.16.0
+
+- **Wait less across tasks** when sending messages, adding instructions, or reopening long chats while other tasks run.
+- **Reuse terminals within a task** and start fresh in the next one, keeping shell environments and output separate.
+- **Track checklist progress** with total and per-item work time and reminders to the model by round or active time.
+- **Act on notifications** in your current Dline view to approve requests or answer questions from local and remote tasks.
+- **Dictate a draft** using a Profile that supports transcription, then check or edit the text before sending it.
+
+## 0.15.0
+
+- **Wait less across tasks**: send messages, switch Profiles, and reopen long chats faster while other tasks run.
+- **Keep terminals separate**: VS Code reuses a terminal only within a task, so other tasks don’t inherit its shell or output.
+- **Act on notifications**: handle approvals and answer follow-ups for local and remote tasks in your current Dline view.
+- **Dictate a draft** with a Profile that supports transcription, then review or edit the text before sending.
+- **Preview media and prototypes**: see images and videos in chat or review HTML revisions in VS Code.
+
 ## 0.14.5
 
 - **Run Antigravity** with your local `agy` sign-in and let subagents delegate tools under Dline’s approval settings.
-- **Retry after quota exhaustion**: control automatic retries in General settings and track recovery in the quota card.
+- **Check your quota** for the active Profile in the recent tasks view or a narrow sidebar.
 - **Recover from repetition** automatically when a reply or reasoning stream gets stuck repeating itself.
 - **Read compaction summaries** as scrollable Markdown with task progress listed separately.
-- **Explain a completion**: open the VS Code diff from a completion card to see inline comments on that task's changes.
+- **Resume when ready** after a manual checkpoint restore by selecting Resume to send the next request.
 
 ## 0.14.4
 

@@ -489,7 +489,7 @@ folderE2e(
 
         const contextWindow = profileCard.getByRole("textbox", { name: "Context Window Size" })
         if (!(await contextWindow.isVisible())) {
-            await profileCard.getByRole("button", { name: "Model Configuration" }).click()
+            await profileCard.getByRole("button", { name: "Capability Configuration" }).click()
         }
         const maxTokens = profileCard.getByRole("textbox", { name: "Max Output Tokens" })
         await expect(contextWindow).toHaveValue("272000")

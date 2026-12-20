@@ -2,23 +2,48 @@ import { HeroUIProvider } from "@heroui/react"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
 import { type ApiConfiguration, bedrockModels } from "@shared/api"
 import type { UiAsk, UiMessage, UiSayTool } from "@shared/ExtensionMessage"
+import { withChecklistTiming } from "@shared/focus-chain-utils"
 import type { HistoryItem } from "@shared/HistoryItem"
+import { ApiProfilesResponse } from "@shared/proto/dline/profile"
+import { SpeechProfilesResponse } from "@shared/proto/dline/speech"
+import {
+    GetTaskRateMetricsResponse,
+    MutateInputQueueResponse,
+    TaskRateMetricsResolution,
+    TaskRateUsageQuality,
+} from "@shared/proto/dline/task"
+import { taskServiceTierOverrideFromFields } from "@shared/task-provider-overrides"
 import type { Decorator, Meta, StoryObj } from "@storybook/react-vite"
 import { useEffect, useMemo, useState } from "react"
-import { expect, userEvent, within } from "storybook/test"
+import { expect, spyOn, userEvent, waitFor, within } from "storybook/test"
+import { ChatGrouping } from "@/components/chat/chat-view/hooks/useGroupedChatRows"
 import { type ChatStoryStateOverrides, createChatStoryState } from "@/config/storybook/chatStoryFixtures"
+import { useLayoutTrajectory } from "@/config/storybook/layoutTrajectory"
+import { layoutWorkspaces } from "@/config/storybook/layoutWorkspaces"
+import { groupLayoutRows, sampleImage, toolCardTranscript } from "@/config/storybook/toolCardSamples"
+import { mockActivities, previewCommand } from "@/config/storybook/toolPreview"
 import { ExtensionStateContext, type ExtensionStateContextType, useExtensionState } from "@/context/ExtensionStateContext"
+import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
+import {
+    FileServiceClient,
+    SpeechServiceClient,
+    StateServiceClient,
+    TaskServiceClient,
+    UiServiceClient,
+} from "@/services/grpc-client"
+import { useTaskActivities } from "./components/chat/activity/useTaskActivities"
 import ChatView from "./components/chat/ChatView"
 import OnboardingView from "./components/onboarding/OnboardingView"
 
-// Mock component that mimics App behavior but works in Storybook
 const MockApp = () => {
     const { showWelcome, showAnnouncement } = useExtensionState()
 
     return (
         <HeroUIProvider>
             {showWelcome ? (
-                <OnboardingView />
+                <div className="mx-auto h-screen w-full max-w-[700px] overflow-hidden">
+                    <OnboardingView />
+                </div>
             ) : (
                 <ChatView
                     hideAnnouncement={() => {}}
@@ -31,10 +56,6 @@ const MockApp = () => {
     )
 }
 
-// Constants
-// ChatLayout sizes itself to the viewport (min-height: 100vh), as it does in the
-// webview. A fixed-height surface shorter than the canvas clips the composer.
-const STORY_SURFACE_CLASS = "flex h-screen w-[700px] max-w-full flex-col overflow-hidden"
 const ExtensionStateProviderMock = ExtensionStateContext.Provider
 
 const meta: Meta<typeof MockApp> = {
@@ -75,10 +96,8 @@ The ChatView component is the main interface for interacting with Cline. It prov
     },
     decorators: [
         (Story) => (
-            <div className="flex min-h-screen w-full items-center justify-center overflow-hidden">
-                <div className={STORY_SURFACE_CLASS}>
-                    <Story />
-                </div>
+            <div className="flex h-screen w-full flex-col overflow-hidden">
+                <Story />
             </div>
         ),
     ],
@@ -383,7 +402,21 @@ export const EmptyState: Story = {
     },
 }
 
+const checkChatWidth: NonNullable<Story["play"]> = async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const surface = canvasElement.getBoundingClientRect()
+    const footer = canvas.getByRole("contentinfo").getBoundingClientRect()
+    const input = canvas.getByTestId("chat-input")
+    await expect(input).toBeVisible()
+    await expect(footer.width).toBeCloseTo(Math.max(250, Math.min(surface.width, 768)))
+    await expect(footer.left - surface.left).toBeCloseTo(Math.max(0, (surface.width - footer.width) / 2))
+    const editor = input.getBoundingClientRect()
+    await expect(editor.left).toBeGreaterThanOrEqual(footer.left)
+    await expect(editor.right).toBeLessThanOrEqual(footer.right)
+}
+
 export const ReturnUser: Story = {
+    play: checkChatWidth,
     decorators: [
         createStoryDecorator({
             activeTask: false,
@@ -404,6 +437,7 @@ export const ReturnUser: Story = {
 
 export const ActiveConversation: Story = {
     decorators: [createStoryDecorator({ currentTaskItem: mockTaskHistory[0] })],
+    play: checkChatWidth,
     parameters: {
         docs: {
             description: {
@@ -421,6 +455,77 @@ export const StreamingResponse: Story = {
                 story: "Shows a streaming response in progress, demonstrating real-time AI response rendering.",
             },
         },
+    },
+}
+
+// Keep the real composer mounted: a list-only fixture misses competing bottom-follow requests.
+function StreamingSummaryPreview() {
+    const state = useExtensionState()
+    const [lines, setLines] = useState(18)
+    const [history] = useState(() =>
+        Array.from({ length: 32 }, (_, i) =>
+            createMessage(33 - i, "say", i === 28 ? "user_feedback" : "text", `Conversation entry ${i}`),
+        ),
+    )
+    const summary: UiMessage = {
+        ts: history[history.length - 1].ts + 1,
+        type: "say",
+        say: "tool",
+        partial: true,
+        text: JSON.stringify({ tool: "summarizeTask", compactionStatus: "receiving", content: "- More context\n".repeat(lines) }),
+    }
+    const value = createMockState(state, { clineMessages: [...history, summary] })
+    return (
+        <ExtensionStateProviderMock value={{ ...value, taskViewState: { ...value.taskViewState!, phase: "streaming" } }}>
+            <button className="shrink-0" onClick={() => setLines((n) => n + 1)} type="button">
+                Append summary line
+            </button>
+            <MockApp />
+        </ExtensionStateProviderMock>
+    )
+}
+
+export const StreamingSummary: Story = {
+    render: () => <StreamingSummaryPreview />,
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement)
+        const inner = await canvas.findByTestId("compaction-summary-collapsed-window")
+        const card = canvas.getByTestId("compaction-card-surface")
+        const outer = card.closest<HTMLElement>("[data-virtuoso-scroller]")!
+        const append = canvas.getByRole("button", { name: "Append summary line" })
+        const gap = (el: HTMLElement) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop)
+        await waitFor(() => {
+            for (const viewport of [inner, outer]) {
+                expect(viewport.scrollTop).toBeGreaterThan(0)
+                expect(gap(viewport)).toBeLessThan(2)
+            }
+        })
+
+        // A final-position check alone cannot detect a one-frame jump and return.
+        const bottom = card.getBoundingClientRect().bottom
+        const top = outer.scrollTop
+        let movement = 0
+        let frame = 0
+        const sample = () => {
+            movement = Math.max(movement, Math.abs(outer.scrollTop - top), Math.abs(card.getBoundingClientRect().bottom - bottom))
+            frame = requestAnimationFrame(sample)
+        }
+        sample()
+        try {
+            for (let i = 0; i < 6; i++) {
+                const before = inner.scrollTop
+                await userEvent.click(append)
+                await waitFor(() => expect(inner.scrollTop).toBeGreaterThan(before))
+                await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            }
+        } finally {
+            cancelAnimationFrame(frame)
+        }
+        await expect(gap(inner)).toBeLessThan(2)
+        await expect(movement).toBeLessThan(2)
+        const message = card.closest<HTMLElement>(".chat-message")!
+        const edge = Math.min(message.getBoundingClientRect().bottom, outer.getBoundingClientRect().bottom)
+        await expect(inner.getBoundingClientRect().bottom).toBeLessThanOrEqual(edge + 1)
     },
 }
 
@@ -756,7 +861,7 @@ export const BrowserActionLaunch = quickStory(
 export const McpServerUsage = quickStory(
     "MCP Server",
     "use_mcp_server",
-    JSON.stringify({ tool: "get_weather", location: "New York" }),
+    JSON.stringify({ type: "use_mcp_tool", serverName: "demo", toolName: "weather", arguments: '{"city":"New York"}' }),
     "Shows MCP server usage approval with Approve/Reject buttons for external tool usage.",
 )
 export const Followup = quickStory(
@@ -765,6 +870,51 @@ export const Followup = quickStory(
     "What would you like me to work on next?",
     "Shows followup question state where Cline asks for next steps.",
 )
+export const FollowupLayout: Story = {
+    decorators: [
+        createStoryDecorator({
+            clineMessages: [
+                createMessage(6, "say", "task", "检查当前工作区和其他项目的连接状态。"),
+                createMessage(
+                    5,
+                    "ask",
+                    undefined,
+                    JSON.stringify({
+                        question: "先检查哪里？",
+                        options: ["只检查当前工作区的连接配置和启动记录", "检查所有项目"],
+                        selected: "只检查当前工作区的连接配置和启动记录",
+                    }),
+                    { ask: "followup" },
+                ),
+                createMessage(4, "say", "user_feedback", "只检查当前工作区的连接配置和启动记录"),
+                createMessage(3, "say", "text", "当前项目连接正常。"),
+                createMessage(2.5, "say", "user_feedback", "保留原配置。", {
+                    userInputKind: "queued",
+                    queuedInputMode: "steering",
+                }),
+                createMessage(2, "say", "text", "我会保留原配置，只读取连接记录。"),
+                createMessage(
+                    1.5,
+                    "say",
+                    "user_feedback",
+                    "再检查其他项目的启动记录。如果连接失败，请分别列出对应的工作区、失败原因和重试结果，不要修改任何项目的现有配置。",
+                    { userInputKind: "queued", queuedInputMode: "steering" },
+                ),
+                createMessage(
+                    1,
+                    "ask",
+                    undefined,
+                    JSON.stringify({
+                        question: "两个项目的连接记录不完整。\n\n需要怎样处理缺失的记录？",
+                        options: ["列出缺失记录的项目", "只汇总已有记录"],
+                    }),
+                    { ask: "followup" },
+                ),
+            ],
+        }),
+    ],
+}
+
 export const ResumeTask = quickStory(
     "Resume Task",
     "resume_task",
@@ -824,7 +974,7 @@ export const ShellIntegrationWarningWithSuggestion: Story = {
                 createMessage(4.7, "say", "text", "I'll run the command for you."),
                 createMessage(4.5, "say", "shell_integration_warning_with_suggestion", ""),
             ],
-            vscodeTerminalExecutionMode: "integrated",
+            vscodeTerminalExecutionMode: "vscodeTerminal",
         }),
     ],
     parameters: {
@@ -869,7 +1019,7 @@ export const ShellIntegrationWarning: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows shell integration unavailable warning with instructions to update VSCode and select a supported shell.",
+                story: "Shows an incomplete result and directs users to Dline's integration timeout and terminal profile settings.",
             },
         },
     },
@@ -1007,7 +1157,7 @@ export const GenerateExplanationInProgress: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows explanation generation in progress with spinner.",
+                story: "Legacy generation progress is invisible in the conversation.",
             },
         },
     },
@@ -1036,7 +1186,7 @@ export const GenerateExplanationComplete: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows successfully generated explanation with git refs.",
+                story: "An editor explanation does not create a completion card in chat.",
             },
         },
     },
@@ -1066,7 +1216,7 @@ export const GenerateExplanationError: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows explanation generation error with error message.",
+                story: "Restoring a failed explanation neither draws an error row nor repeats its notification.",
             },
         },
     },
@@ -1096,7 +1246,7 @@ export const GenerateExplanationCancelled: Story = {
     parameters: {
         docs: {
             description: {
-                story: "Shows explanation generation cancelled state (detected via resume_task message).",
+                story: "Resuming the task does not revive the old explanation spinner.",
             },
         },
     },
@@ -1111,6 +1261,7 @@ const createNewFormatMultiFileMessages = () => [
         {
             tool: "editedExistingFile",
             path: "src/auth/types.ts",
+            startLineNumbers: [1, 12, 27, 1],
             content: `*** Begin Patch
 *** Add File: src/auth/types.ts
 +export interface User {
@@ -1152,8 +1303,418 @@ const createNewFormatMultiFileMessages = () => [
     ),
 ]
 
+const layoutMetrics = {
+    totalTokensIn: 17_000,
+    totalTokensOut: 8_400,
+    totalCacheReads: 78_000,
+    totalCacheWrites: 5_000,
+    cacheHitRate: 78,
+    requestsPerMinute: 6,
+    tokensPerMinute: 12_800,
+    currency: "USD",
+    totalCost: 0.224,
+}
+
+const layoutRounds = [
+    { ago: 4.9, tokensIn: 4000, tokensOut: 1200, cacheReads: 14000, cacheWrites: 2000, duration: 24000 },
+    { ago: 3.05, tokensIn: 3000, tokensOut: 1350, cacheReads: 16000, cacheWrites: 1000, duration: 18000 },
+    { ago: 2.47, tokensIn: 8000, tokensOut: 4800, cacheReads: 30000, cacheWrites: 2000, duration: 40000 },
+    { ago: 1.55, tokensIn: 2000, tokensOut: 1050, cacheReads: 18000, cacheWrites: 0, duration: 5000 },
+].map(({ ago, duration, ...usage }) => ({
+    message: createMessage(ago, "say", "api_req_started", JSON.stringify({ ...usage, cost: 0.056 })),
+    duration,
+    usage,
+}))
+
+function TaskLayoutPreview({ language = "zh-CN" }: { language?: "zh-CN" | "en" }) {
+    const state = useExtensionState()
+    const [apiConfiguration, setConfiguration] = useState(state.apiConfiguration)
+    const [expandTaskHeader, setExpandTaskHeader] = useState(true)
+    const [inputQueue, setInputQueue] = useState(state.inputQueue)
+    const { activities } = useTaskActivities(state.taskViewState?.taskId, "layout-opening")
+    const messages = useLayoutTrajectory(state.taskTitleMessage, state.clineMessages)
+    useEffect(() => {
+        const queue = spyOn(TaskServiceClient, "mutateInputQueue").mockImplementation(async (request) => {
+            setInputQueue((current) =>
+                current?.flatMap((entry) => {
+                    if (entry.id === request.remove?.entryId) return []
+                    if (entry.id === request.setPaused?.entryId) return [{ ...entry, paused: request.setPaused.paused }]
+                    if (entry.id === request.toggleMode?.entryId) {
+                        return [{ ...entry, mode: entry.mode === "steering" ? "queued" : "steering" }]
+                    }
+                    if (entry.id === request.beginEdit?.entryId) return [{ ...entry, editing: true }]
+                    if (entry.id === request.cancelEdit?.entryId) return [{ ...entry, editing: false }]
+                    return [entry]
+                }),
+            )
+            return MutateInputQueueResponse.create({ accepted: true, result: "accepted" })
+        })
+        const update = spyOn(StateServiceClient, "updateTaskSettings").mockImplementation(async ({ settings }) => {
+            const tier = taskServiceTierOverrideFromFields({
+                kind: settings?.actModeServiceTierOverrideKind,
+                tier: settings?.actModeServiceTierOverrideTier,
+            })
+            if (tier) setConfiguration((current) => ({ ...current, actModeServiceTierOverride: tier }))
+            return {}
+        })
+        return () => {
+            update.mockRestore()
+            queue.mockRestore()
+        }
+    }, [])
+    return (
+        <ExtensionStateProviderMock
+            value={{
+                ...state,
+                apiConfiguration,
+                clineMessages: messages.map((message) => previewCommand(message, activities)),
+                expandTaskHeader,
+                inputQueue,
+                setExpandTaskHeader,
+                taskViewState: state.taskViewState && { ...state.taskViewState, taskInstanceId: "layout-opening" },
+            }}>
+            <UiLanguageProvider language={language}>
+                <ChatGrouping.Provider value={groupLayoutRows}>
+                    <MockApp />
+                </ChatGrouping.Provider>
+            </UiLanguageProvider>
+        </ExtensionStateProviderMock>
+    )
+}
+
+export const TaskLayout: Story = {
+    beforeEach: () => {
+        const profiles = spyOn(FileServiceClient, "getApiProfiles").mockResolvedValue(
+            ApiProfilesResponse.create({
+                profiles: [
+                    {
+                        id: "layout-profile",
+                        name: "Codex",
+                        provider: "openai-codex",
+                        modelId: "layout-model",
+                        openaiCodex: { serviceTier: "auto", serviceTierEnabled: true, reasoning: { effort: "high" } },
+                        modelInfo: {
+                            id: "layout-model",
+                            capabilities: {
+                                contextWindow: 200_000,
+                                supportsReasoning: true,
+                                thinking: {
+                                    supported: true,
+                                    mode: "effort",
+                                    effortLevels: ["low", "medium", "high", "xhigh"],
+                                    defaultEffort: "high",
+                                },
+                            },
+                        },
+                        enabled: true,
+                        usedFor: ["act", "plan"],
+                    },
+                ],
+            }),
+        )
+        const speech = spyOn(SpeechServiceClient, "listSpeechProfiles").mockResolvedValue(
+            SpeechProfilesResponse.create({ enabled: true, recorderAvailable: false }),
+        )
+        const subscription = spyOn(SpeechServiceClient, "subscribeToSpeechInput").mockReturnValue(() => {})
+        const restoreActivities = mockActivities()
+        const tools = [
+            spyOn(UiServiceClient, "openUrl").mockResolvedValue({}),
+            spyOn(UiServiceClient, "openImageArtifact").mockResolvedValue({}),
+            spyOn(UiServiceClient, "getImageArtifact").mockResolvedValue(sampleImage),
+            spyOn(UiServiceClient, "getImagePreview").mockResolvedValue(sampleImage),
+            spyOn(TaskServiceClient, "openUiPreview").mockResolvedValue({}),
+            spyOn(FileServiceClient, "openImage").mockResolvedValue({}),
+            spyOn(FileServiceClient, "copyToClipboard").mockResolvedValue({}),
+        ]
+        const log = spyOn(FileServiceClient, "openFile").mockResolvedValue({})
+        const checklist = spyOn(FileServiceClient, "openFocusChainFile").mockResolvedValue({})
+        const exists = spyOn(FileServiceClient, "ifFileExistsRelativePath").mockResolvedValue({ value: true })
+        const file = spyOn(FileServiceClient, "openFileRelativePath").mockImplementation(async ({ value }) => {
+            if (value.startsWith("src/integration/")) throw new Error("Story file not found")
+            return {}
+        })
+        const metrics = spyOn(TaskServiceClient, "getTaskRateMetrics").mockImplementation(async (request) => {
+            if (request.resolution === TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_DAY) {
+                return GetTaskRateMetricsResponse.create({
+                    taskId: request.taskId,
+                    taskInstanceId: request.taskInstanceId,
+                    points: layoutRounds
+                        .filter(({ message }) => message.ts >= request.startMs && message.ts < request.endMs)
+                        .map(({ usage, duration }) => ({
+                            providerRoundCount: 1,
+                            providerDurationMs: duration,
+                            usageAvailable: true,
+                            usageQuality: TaskRateUsageQuality.TASK_RATE_USAGE_QUALITY_EXACT,
+                            inputTokens: usage.tokensIn,
+                            outputTokens: usage.tokensOut,
+                            cacheUsageAvailable: true,
+                            cacheReadTokens: usage.cacheReads,
+                            cacheWriteTokens: usage.cacheWrites,
+                        })),
+                })
+            }
+            const bucketMs = (request.endMs - request.startMs) / request.maxPoints
+            return GetTaskRateMetricsResponse.create({
+                taskId: request.taskId,
+                taskInstanceId: request.taskInstanceId,
+                points: [0.1, 0.2, 0.15, 0.3, 0.25].map((ratio, index, series) => {
+                    const bucketStartMs = request.endMs - (series.length - index) * bucketMs
+                    return {
+                        bucketStartMs,
+                        bucketEndMs: bucketStartMs + bucketMs,
+                        usageAvailable: true,
+                        cacheUsageAvailable: true,
+                        inputTokens: layoutMetrics.totalTokensIn * ratio,
+                        outputTokens: layoutMetrics.totalTokensOut * ratio,
+                        cacheReadTokens: layoutMetrics.totalCacheReads * ratio,
+                        cacheWriteTokens: layoutMetrics.totalCacheWrites * ratio,
+                        cacheHitRate: layoutMetrics.cacheHitRate,
+                        tokensPerMinute: layoutMetrics.tokensPerMinute,
+                        requestsPerMinute: layoutMetrics.requestsPerMinute,
+                    }
+                }),
+            })
+        })
+        return () => {
+            restoreActivities()
+            for (const tool of tools) tool.mockRestore()
+            log.mockRestore()
+            checklist.mockRestore()
+            subscription.mockRestore()
+            speech.mockRestore()
+            file.mockRestore()
+            exists.mockRestore()
+            metrics.mockRestore()
+            profiles.mockRestore()
+        }
+    },
+    decorators: [
+        createStoryDecorator({
+            ...layoutWorkspaces,
+            backgroundEditEnabled: true,
+            profileCatalogRevision: 2,
+            speechInputEnabled: true,
+            apiMetrics: layoutMetrics,
+            lastApiReqTotalTokens: 73_000,
+            contextWindowIndicator: {
+                taskId: "storybook-task",
+                revision: 1,
+                epoch: 1,
+                phase: "stable",
+                durableContextTokens: 70_000,
+                pendingSendTokens: 0,
+                receivingTokens: 0,
+                stagedTokens: 2_000,
+                environmentTokens: 1_000,
+                contextWindow: 200_000,
+                mode: "act",
+                updatedAt: 1,
+                lineage: { kind: "baseline" },
+                durableComposition: {
+                    basePrompt: 8_000,
+                    userRules: 2_000,
+                    skills: 1_000,
+                    workflows: 500,
+                    toolDefinitions: 4_000,
+                    mcpToolDefinitions: 3_500,
+                },
+            },
+            apiConfiguration: createApiConfig({ actModeProfileId: "layout-profile", planModeProfileId: "layout-profile" }),
+            focusChainTiming: { startedAt: new Date("2026-12-16T12:36:02").getTime() },
+            focusChainHistory: [
+                "## Completed — 2026-12-16 12:10:21 UTC+8",
+                "# 文件操作检查",
+                "- [x] 识别需要迁移的测试文件",
+                "- [x] 保留已有配置和失败记录",
+                "- [ ] 迁移已停用的工作区",
+                withChecklistTiming("## Completed — 2026-12-16 12:25:38 UTC+8", {
+                    startedAt: new Date("2026-12-16T12:12:06").getTime(),
+                    endedAt: new Date("2026-12-16T12:25:38").getTime(),
+                }),
+                "# 工作区切换",
+                "- [x] 检查多根工作区路径",
+                "- [x] 验证切换后配置保持不变",
+            ].join("\n"),
+            currentFocusChainChecklist: [
+                "# 工作区连接检查",
+                "- [x] 检查项目和任务的连接配置",
+                "- [x] 更新文件操作和工作区切换逻辑",
+                "- [ ] 验证连接失败后的重试和取消",
+            ].join("\n"),
+            clineMessages: [
+                createMessage(5, "say", "task", "检查项目的连接配置，并为文件操作和工作区切换补充回归测试。"),
+                layoutRounds[0].message,
+                createMessage(
+                    4.8,
+                    "say",
+                    "text",
+                    "我会先检查[工作区配置](src/integration/tests/workspace.test.ts#L12)，再用隔离的测试数据验证连接、重试和取消。服务端返回的详细错误会保留在诊断区，避免长消息占据操作按钮的位置。",
+                ),
+                ...createNewFormatMultiFileMessages().slice(2),
+                createMessage(3.1, "say", "user_feedback", "把连接失败后手动重试的场景也加进测试，已有的工作区配置要保留。", {
+                    userInputKind: "direct",
+                }),
+                layoutRounds[1].message,
+                createSayToolMessage(3, { tool: "actModeRespond", content: "我会保留现有配置，补上失败后重试的测试。" }),
+                ...["session", "workspace", "history", "connection"].map((name, index) =>
+                    createSayToolMessage(2.9 - index / 10, {
+                        tool: "editedExistingFile",
+                        path: `src/integration/tests/${name}.test.ts`,
+                        startLineNumbers: [11 + index],
+                        content: `*** Begin Patch\n*** Update File: src/integration/tests/${name}.test.ts\n@@\n-const enabled = true\n+const enabled = settings.enabled\n*** End Patch`,
+                    }),
+                ),
+                createMessage(
+                    2.5,
+                    "ask",
+                    undefined,
+                    JSON.stringify({
+                        response: "**工作区验证计划**\n\n1. 隔离测试配置，保留已有文件。\n2. 模拟断线，检查重试与取消。",
+                    }),
+                    { ask: "make_plan" },
+                ),
+                createMessage(2.48, "say", "user_feedback", "按计划验证。"),
+                layoutRounds[2].message,
+                ...toolCardTranscript(),
+                createSayToolMessage(1.8, { tool: "statusUpdate", content: "连接失败、手动重试和取消场景已验证。" }),
+                createMessage(
+                    1.6,
+                    "ask",
+                    undefined,
+                    JSON.stringify({
+                        title: "工作区连接验证报告",
+                        content:
+                            "**测试结果**\n\n重试后连接恢复，取消后不再发起请求。\n\n**文件冲突**\n\n目标文件已存在，移动未执行，原配置保留。",
+                    }),
+                    { ask: "generate_report" },
+                ),
+                createMessage(1.57, "say", "user_feedback", "保留原配置。", {
+                    userInputKind: "queued",
+                    queuedInputMode: "steering",
+                }),
+                layoutRounds[3].message,
+                createMessage(1.45, "say", "completion_result", "已保留工作区配置，并完成重试与取消验证。"),
+                createMessage(1.4, "say", "user_feedback", "原配置会被覆盖吗？", { userInputKind: "direct" }),
+                createMessage(
+                    1.2,
+                    "ask",
+                    undefined,
+                    JSON.stringify({ response: "不会。目标路径已有文件，`config/local.json` 仍在原处。" }),
+                    { ask: "qna_respond" },
+                ),
+                createMessage(1.1, "say", "user_feedback", "继续检查工作区。"),
+                createMessage(
+                    1,
+                    "ask",
+                    undefined,
+                    JSON.stringify({
+                        question: "还需要验证其他工作区吗？",
+                        options: ["继续验证多根工作区", "只验证当前工作区"],
+                    }),
+                    { ask: "followup" },
+                ),
+                // The live MCP start is not a drawn row; the follow-up remains the active interaction.
+                createMessage(0.9, "say", "mcp_server_request_started", ""),
+            ],
+        }),
+    ],
+    render: () => <TaskLayoutPreview />,
+    play: async (context) => {
+        await checkChatWidth(context)
+        const canvas = within(context.canvasElement)
+        const body = within(context.canvasElement.ownerDocument.body)
+        const option = await canvas.findByText("只验证当前工作区")
+        const rail = within(await canvas.findByTestId("trajectory-rail"))
+        const turns = rail.getAllByTestId("trajectory-turn")
+        await expect(turns[0]).toHaveAttribute("data-turn-index", "0")
+        await expect(turns.map((turn) => turn.getAttribute("aria-label"))).toEqual([
+            expect.stringContaining("检查项目的连接配置"),
+            expect.stringContaining("把连接失败后手动重试"),
+            expect.stringContaining("保留原配置。"),
+            expect.stringContaining("原配置会被覆盖吗？"),
+        ])
+        const scroller = option.closest("[data-virtuoso-scroller]")!
+        await waitFor(() =>
+            expect(option.getBoundingClientRect().bottom).toBeLessThanOrEqual(scroller.getBoundingClientRect().bottom),
+        )
+        const sentence = await canvas.findByText("继续检查工作区。")
+        const bubble = sentence.closest("article")!
+        const range = sentence.ownerDocument.createRange()
+        range.selectNodeContents(sentence)
+        const rightInset = bubble.getBoundingClientRect().right - range.getBoundingClientRect().right
+        await expect(Math.abs(rightInset - Number.parseFloat(getComputedStyle(bubble).paddingRight))).toBeLessThan(1)
+
+        const tabs = canvas.getByRole("tablist")
+        const top = tabs.getBoundingClientRect().top
+        const checklist = canvas.getByRole("button", { name: "展开专注链" })
+        await userEvent.click(checklist)
+        await userEvent.unhover(checklist)
+        const list = await body.findByTestId("focus-chain-expanded-content")
+        await expect(tabs.getBoundingClientRect().top).toBeCloseTo(top)
+        await waitFor(() => expect(within(list).getByTestId("focus-chain-history")).toBeVisible())
+        await userEvent.click(list)
+        await expect(FileServiceClient.openFocusChainFile).toHaveBeenCalledWith(
+            expect.objectContaining({ value: "storybook-task" }),
+        )
+        await userEvent.keyboard("{Escape}")
+    },
+}
+
+export const SteeringQueue: Story = {
+    beforeEach: TaskLayout.beforeEach,
+    decorators: [
+        createStoryDecorator({
+            taskTitle: "核对引导输入与普通排队项",
+            clineMessages: [createMessage(1, "say", "user_feedback", "检查输入区布局。")],
+            inputQueue: [
+                { id: "short", sequence: 1, mode: "steering", text: "a", images: [], files: [] },
+                { id: "queued", sequence: 2, mode: "queued", text: "完成后核对差异。", images: [], files: [] },
+                {
+                    id: "long",
+                    sequence: 3,
+                    mode: "steering",
+                    text: "检查窄窗口中较长内容的换行。".repeat(5),
+                    images: [],
+                    files: [],
+                },
+            ],
+        }),
+    ],
+    render: () => <TaskLayoutPreview />,
+    play: async ({ canvasElement }) => {
+        await userEvent.click(await within(canvasElement).findByTestId("input-queue-toggle"))
+        const overlay = await within(canvasElement.ownerDocument.body).findByTestId("input-queue-overlay")
+        const rows = within(overlay).getAllByRole("option")
+        await waitFor(() => {
+            expect(rows).toHaveLength(3)
+            for (const row of rows) expect(row.offsetWidth).toBe(rows[1].offsetWidth)
+            expect(overlay.scrollWidth).toBeLessThanOrEqual(overlay.clientWidth)
+        })
+    },
+}
+
+export const TaskLayoutEnglish: Story = {
+    beforeEach: TaskLayout.beforeEach,
+    decorators: TaskLayout.decorators,
+    render: () => <TaskLayoutPreview language="en" />,
+}
+
 export const DiffEditNewFormat: Story = {
     decorators: [createStoryDecorator({ backgroundEditEnabled: true, clineMessages: createNewFormatMultiFileMessages() })],
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement)
+        const toggles = await canvas.findAllByRole("button", { expanded: false, name: /\.(ts|js)$/ })
+        await expect(toggles).toHaveLength(4)
+        for (const toggle of toggles) await userEvent.click(toggle)
+        const group = canvas.getByTestId("diff-edit-scroll")
+        await expect(within(group).getAllByTestId("diff-edit-body")).toHaveLength(4)
+        const list = group.closest("[data-virtuoso-scroller]")
+        await expect(list).not.toBeNull()
+        for (let node: HTMLElement | null = group; node && node !== list; node = node.parentElement) {
+            // Virtuoso's positioning layer can overflow visibly without scrolling or clipping the cards.
+            if (node.scrollHeight > node.clientHeight + 1) await expect(getComputedStyle(node).overflowY).toBe("visible")
+        }
+    },
     parameters: {
         docs: {
             description: {

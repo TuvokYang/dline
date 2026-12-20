@@ -1,62 +1,16 @@
 import type { ApiProviderStreamChunk } from "@/core/api/transform/stream"
 
-/**
- * Forwards one Provider attempt's chunks to the caller, buffering the chunks
- * that commit the attempt until the response is known to be replayable.
- *
- * A native `tool_calls` delta and a `usage` snapshot have side effects only once
- * the whole response is final, so they stay buffered until either the stream
- * ends or an unreplayable chunk is forwarded. Reasoning and whitespace-only text
- * are replayable scaffolding and pass through immediately.
- */
-
-/** Attempt-local accounting and native tool deltas are committed only at EOF or on commit. */
-export function isAttemptCommitChunk(
+/** Buffer attempt-local accounting and native tools until EOF or a hosted tool commits the attempt. */
+function isAttemptCommitChunk(
     chunk: ApiProviderStreamChunk,
 ): chunk is Extract<ApiProviderStreamChunk, { type: "usage" | "tool_calls" }> {
     return chunk.type === "usage" || chunk.type === "tool_calls"
 }
 
 /**
- * What this classifier reads: a chunk's kind, and the text of a text chunk.
- *
- * Declaring the minimum keeps the rule usable from callers that only hold a
- * kind, without letting them pretend to hold a full Provider payload.
- */
-export interface ReplayabilityInput {
-    readonly type: ApiProviderStreamChunk["type"]
-    readonly text?: string
-}
-
-/**
- * Whether forwarding this chunk makes the attempt unreplayable.
- *
- * Treating every non-usage chunk as observable disabled the whole backoff
- * sequence for adaptive-thinking models, because the scaffolding always precedes
- * the failure.
- */
-export function producesUnreplayableOutput(chunk: ReplayabilityInput): boolean {
-    switch (chunk.type) {
-        // Attempt-local accounting and native tool deltas are committed only after EOF.
-        case "usage":
-        case "tool_calls":
-            return false
-        // Forwarded to progress only and never written back into the conversation.
-        case "reasoning":
-            return false
-        // Whitespace-only text is a block separator, not an answer.
-        case "text":
-            return (chunk.text ?? "").trim().length > 0
-        // A hosted tool lifecycle is observable from its first phase: the started event is
-        // already forwarded to progress and counted in the tool-call stats, so replaying the
-        // attempt would duplicate both the rendered row and the count.
-        case "server_tool":
-            return true
-    }
-}
-
-/**
- * Forward one attempt, then delegate the rest of the stream.
+ * Forward draft text and reasoning immediately, but keep native tools and usage
+ * tied to the attempt until it settles. A hosted tool can already have run on
+ * the provider, so from its first event the attempt cannot be replayed.
  *
  * The iterator is owned here, so this generator must close it on every exit: the
  * decorated stream above it commits accumulated Provider usage in its own
@@ -79,7 +33,7 @@ export async function* forwardProviderAttempt(
                 bufferedCommitChunks.push(nextChunk.value)
                 continue
             }
-            if (!producesUnreplayableOutput(nextChunk.value)) {
+            if (nextChunk.value.type !== "server_tool") {
                 yield nextChunk.value
                 continue
             }

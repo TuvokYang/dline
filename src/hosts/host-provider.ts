@@ -1,3 +1,7 @@
+import type { TaskFocusTarget } from "@shared/ExtensionMessage"
+import type { WorkspaceLocation } from "@shared/multi-root/types"
+import type { UiLanguage } from "@shared/UiLanguage"
+import type { PreviewService } from "@/core/ui-preview/PreviewService"
 import { WebviewProvider } from "@/core/webview"
 import { CommentReviewController } from "@/integrations/editor/CommentReviewController"
 import { DiffViewProvider } from "@/integrations/editor/DiffViewProvider"
@@ -5,6 +9,19 @@ import type { WindowsProcessTreeProvider } from "@/integrations/terminal/process
 import { ITerminalManager } from "@/integrations/terminal/types"
 import type { WorkspaceTreeWatchHost } from "@/services/file-watch/WorkspaceTreeWatchHost"
 import { HostBridgeClientProvider } from "./host-provider-types"
+
+export interface OpenPreviewPanel {
+    readonly taskId: string
+    readonly previewId: string
+    readonly versionId: string
+    readonly title: string
+    readonly language: UiLanguage
+    readonly previews: Pick<PreviewService, "editorSnapshot" | "isWritable" | "saveDraft" | "commit">
+    /** Present only on the initial show for an already-approved model request. */
+    readonly runWhenReady?: () => boolean
+    continueWith(versionId: string): Promise<void>
+}
+
 /**
  * Singleton class that manages host-specific providers for dependency injection.
  *
@@ -22,10 +39,24 @@ export class HostProvider {
     private static instance: HostProvider | null = null
 
     createWebviewProvider: WebviewProviderCreator
+    openPreviewPanel?: (input: OpenPreviewPanel) => Promise<void>
+    taskNotificationUri?: (target: TaskFocusTarget) => Promise<string>
+    taskNotices?: import("@integrations/notifications/WindowNotices").WindowNotices
+    /** Read-only worktree metadata for the open roots of one controller. */
+    watchWorkspaceGit?: (
+        paths: readonly string[],
+        changed: () => void,
+    ) => {
+        get(path: string): WorkspaceLocation["worktree"]
+        dispose(): void
+    }
+    /** Reject if the host cannot recycle an entry; never substitute permanent removal. */
+    moveToTrash?: (path: string, recursive: boolean) => Promise<void>
     createDiffViewProvider: DiffViewProviderCreator
     createCommentReviewController: CommentReviewControllerCreator
     createTerminalManager: TerminalManagerCreator
     windowsProcessTreeProvider: WindowsProcessTreeProvider | undefined
+    backgroundShellPool?: import("@integrations/terminal/standalone/BackgroundShellPool").BackgroundShellPool
     /**
      * The editor's recursive watch of its open folders. Absent on hosts without
      * one; workspace watches then fall back to watching each path directly.

@@ -4,8 +4,8 @@ import { renderCapabilitiesForContext } from "@core/prompts/capabilities/Capabil
 import { getWorkspaceCapabilityCatalogRegistry } from "@core/prompts/capabilities/WorkspaceCapabilityCatalog"
 import type { SystemPromptComposition } from "@core/prompts/generators/system-prompt-composition"
 import { PromptProfile } from "@core/prompts/profiles/types"
-import type { SystemPromptContext } from "@core/prompts/system-prompt"
 import { getSystemPrompt } from "@core/prompts/system-prompt"
+import { allowsParallelTools, type SystemPromptContext } from "@core/prompts/system-prompt/context"
 import { getTaskContext, saveTaskContext } from "@core/storage/disk"
 import type {
     FrozenPromptBuilderInfo,
@@ -25,7 +25,8 @@ import { buildPromptFreshnessBaseline, comparePromptFreshness } from "./PromptFr
 // a contract bump discards those stored projections for an in-flight task.
 // 7: main-task prompts add explicit communication and full-objective completion
 // contracts, so frozen tasks should rebuild the system prompt and tool guidance.
-export const SYSTEM_PROMPT_CONTRACT_VERSION = 7
+// 8: XML main tasks now honor the local parallel tool setting, including Lite guidance.
+export const SYSTEM_PROMPT_CONTRACT_VERSION = 8
 
 export interface BuiltSystemPrompt {
     readonly systemPrompt: string
@@ -74,6 +75,12 @@ export class SystemPromptCacheService {
     private latestPromptFreshness: PromptFreshnessSnapshot = { status: "unknown", changes: [], checkedAt: 0 }
     private pendingGetOrCreate?: Promise<FrozenSystemPromptCache>
     private cachedFreshnessInitialized = false
+    private validated?: FrozenSystemPromptCache
+
+    /** Valid only for this opening. Refresh publishes a replacement after its durable write. */
+    get current(): FrozenSystemPromptCache | undefined {
+        return this.validated
+    }
 
     /**
      * Create a system prompt cache service for one task.
@@ -154,8 +161,7 @@ export class SystemPromptCacheService {
     }
 
     private async reevaluateFreshnessLocked(input: GetOrCreatePromptInput): Promise<PromptFreshnessSnapshot> {
-        const context = await this.getContext(this.taskId)
-        const cached = context.systemPrompt?.frozen
+        const cached = this.validated ?? (await this.getContext(this.taskId)).systemPrompt?.frozen
         if (!cached) {
             this.latestPromptFreshness = {
                 status: "unknown",
@@ -213,6 +219,7 @@ export class SystemPromptCacheService {
                 frozen,
             },
         })
+        this.validated = frozen
         this.lastTools = built.tools
         this.latestPromptFreshness = comparePromptFreshness(freshnessBaseline, freshnessBaseline, {
             checkedAt: now,
@@ -224,20 +231,22 @@ export class SystemPromptCacheService {
 
     /** Load a valid frozen pair or rebuild and persist one complete replacement. */
     private async loadOrCreateLocked(input: GetOrCreatePromptInput): Promise<FrozenSystemPromptCache> {
-        const context = await this.getContext(this.taskId)
-        const cached = context.systemPrompt?.frozen
+        const cached = this.validated ?? (await this.getContext(this.taskId)).systemPrompt?.frozen
         if (cached) {
             const currentBuilder = {
                 ...this.getPromptBuilderInfo(input.promptContext, undefined),
                 contractVersion: SYSTEM_PROMPT_CONTRACT_VERSION,
             }
             const cachedBuilder = cached.promptBuilder
+            // Rebuild older one-call instructions together with the turn policy, not just the scheduler.
+            const cachedParallel = cached.runtime?.parallelToolsEnabled ?? cached.freshnessBaseline?.parallelToolsEnabled
             const providerProjectionChanged =
                 cachedBuilder.contractVersion !== currentBuilder.contractVersion ||
                 cachedBuilder.providerId !== currentBuilder.providerId ||
                 cachedBuilder.modelId !== currentBuilder.modelId ||
                 cachedBuilder.profile !== currentBuilder.profile ||
                 cachedBuilder.nativeTools !== Boolean(input.promptContext.enableNativeToolCalls) ||
+                cachedParallel !== allowsParallelTools(input.promptContext) ||
                 cachedBuilder.apiFormat !== currentBuilder.apiFormat
             if (providerProjectionChanged) {
                 return this.refreshLocked({ promptContext: input.promptContext, reason: "capability_change" })
@@ -245,6 +254,7 @@ export class SystemPromptCacheService {
             // A restored task checks its persisted baseline once. Later rounds are
             // O(1): workspace catalog revisions drive explicit freshness events.
             if (!this.cachedFreshnessInitialized) await this.updateFreshnessSnapshot(cached, input.promptContext)
+            this.validated = cached
             this.lastTools = cached.tools ?? undefined
             return cached
         }
@@ -256,7 +266,7 @@ export class SystemPromptCacheService {
         const capabilityToggles = context.taskCapabilityToggles ?? emptyTaskCapabilityToggles()
         if (!context.webSearchRoutingPlan) throw new Error("System prompt context is missing its Web Search routing plan")
         return {
-            parallelToolsEnabled: context.enableParallelToolCalling === true,
+            parallelToolsEnabled: allowsParallelTools(context),
             webToolsEnabled: context.clineWebToolsEnabled === true,
             webToolsMode: context.webSearchRoutingPlan.mode,
             webSearchRoute: context.webSearchRoutingPlan.route,

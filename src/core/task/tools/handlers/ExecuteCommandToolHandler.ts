@@ -3,7 +3,6 @@ import type { ToolUse } from "@core/assistant-message"
 import { getPrompt } from "@core/prompts/i18n"
 import { formatResponse } from "@core/prompts/responses"
 import { commandApprovalBody } from "@core/task/ask-row"
-import { showSystemNotification } from "@integrations/notifications"
 import type { CommandExecutionOutcome } from "@integrations/terminal"
 import { DEFAULT_TERMINAL_COMMAND_TIMEOUT_SECONDS, MIN_TERMINAL_COMMAND_TIMEOUT_SECONDS } from "@shared/terminal-settings"
 import { arePathsEqual } from "@utils/path"
@@ -99,7 +98,7 @@ export class ExecuteCommandToolHandler implements IFullyManagedTool {
         const workdirectoryParam: string | undefined = block.params.workdirectory
 
         // Extract provider using the proven pattern from ReportBugHandler
-        const apiConfig = config.services.stateManager.getApiConfiguration()
+        const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
         const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
         const provider = resolveProvider(apiConfig, currentMode)
 
@@ -261,18 +260,6 @@ export class ExecuteCommandToolHandler implements IFullyManagedTool {
             throw error
         }
 
-        // Setup timeout notification for long-running automatically admitted commands
-        let timeoutId: NodeJS.Timeout | undefined
-        if (wasAutoApproved && config.autoApprovalSettings.enableNotifications && !config.isSubagentExecution) {
-            // if the command was auto-approved, and it's long running we need to notify the user after some time has passed without proceeding
-            timeoutId = setTimeout(() => {
-                showSystemNotification({
-                    subtitle: "Command is still running",
-                    message: "An auto-approved command has been running for 30s, and may need your attention.",
-                })
-            }, 30_000)
-        }
-
         const configuredTimeout = config.services.stateManager.getGlobalSettingsKey("terminalCommandTimeoutSeconds")
         const defaultTimeout =
             typeof configuredTimeout === "number" &&
@@ -291,13 +278,6 @@ export class ExecuteCommandToolHandler implements IFullyManagedTool {
             resultBytes: config.contextBudget ? () => resolveSelfBoundResultBytes(config.contextBudget) : undefined,
         })
 
-        if (timeoutId) {
-            clearTimeout(timeoutId)
-        }
-
-        // Invalidate the entire file read cache after any command execution.
-        // Bash commands can modify files in ways we can't predict (sed, npm install, git checkout, mv, etc.),
-        // so we must clear the cache to prevent stale reads.
         // Invalidate the entire file read cache after any command execution.
         // Bash commands can modify files in ways we can't predict (sed, npm install, git checkout, mv, etc.),
         // so we must clear the cache to prevent stale reads.

@@ -122,6 +122,14 @@ class JsonlUnifyStoreDriver<TEntity extends object, TPersisted> implements Unify
         private readonly appendOnlyInsert = false,
     ) {}
 
+    async records(query: NormalizedUnifyStoreQuery<TEntity>): Promise<TEntity[]> {
+        this.assertOpen()
+        return this.fileLock.withLock(this.dataPath, async () => {
+            this.assertOpen()
+            return evaluateUnifyStoreQuery(this.schema, await this.readRecords(), query)
+        })
+    }
+
     async query(query: NormalizedUnifyStoreQuery<TEntity>): Promise<UnifyStoreResult<TEntity>> {
         this.assertOpen()
         return await this.fileLock.withLock(this.dataPath, async () => {

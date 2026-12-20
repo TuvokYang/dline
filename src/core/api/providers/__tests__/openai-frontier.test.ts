@@ -8,7 +8,7 @@ import { openAiDefaultModelId, openAiModels } from "../models/openai"
 import { openAiCodexDefaultModelId, openAiCodexModels } from "../models/openai-codex"
 import { OpenAiHandler } from "../openai"
 
-const models = ["gpt-6.2-astra", "gpt-6.2-sol"] as const
+const models = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"] as const
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -23,7 +23,7 @@ function createHandler(modelId: string, reasoning?: ReasoningConfig) {
     })
 }
 
-describe("GPT-6.2 bundled metadata", () => {
+describe("OpenAI GPT-6.2 and 6.3 bundled metadata", () => {
     it.each(models)("resolves %s with its own limits and required reasoning", (id) => {
         expect(openAiModels[id]).toBeDefined()
         const { info } = createHandler(id).getModel()
@@ -50,6 +50,8 @@ describe("GPT-6.2 bundled metadata", () => {
     // Official Standard rates, including 30-minute cache writes. The threshold
     // counts uncached input, cache reads and cache writes together.
     it.each([
+        { id: "gpt-6.3-astra", input: 242_000, amount: 2.084 },
+        { id: "gpt-6.3-astra", input: 242_001, amount: 4.148016 },
         { id: "gpt-6.2-astra", input: 242_000, amount: 2.084 },
         { id: "gpt-6.2-astra", input: 242_001, amount: 4.148016 },
         { id: "gpt-6.2-sol", input: 242_000, amount: 0.521 },
@@ -62,7 +64,7 @@ describe("GPT-6.2 bundled metadata", () => {
             1_795_046_400_000,
         )
         expect(result.kind).toBe("calculated")
-        if (result.kind !== "calculated") throw new Error("Expected published GPT-6.2 pricing")
+        if (result.kind !== "calculated") throw new Error(`Expected published pricing for ${id}`)
         expect(result.currency).toBe("USD")
         expect(result.amount).toBeCloseTo(amount, 10)
     })
@@ -80,8 +82,8 @@ describe("GPT-6.2 bundled metadata", () => {
         expect(model.capabilities?.thinking).toBeUndefined()
     })
 
-    it("preserves existing provider defaults", () => {
-        expect(openAiDefaultModelId).toBe("gpt-5.6-sol")
+    it("defaults OpenAI API to Sol without changing the Codex runtime default", () => {
+        expect(openAiDefaultModelId).toBe("gpt-6.2-sol")
         expect(openAiCodexDefaultModelId).toBe("gpt-5.6-sol")
     })
 })
@@ -106,7 +108,7 @@ describe("GPT-6.1 Terra", () => {
                 supported: true,
                 mode: "effort",
                 effortLevels: ["none", "low", "medium", "high", "xhigh", "max"],
-                defaultEffort: "medium",
+                defaultEffort: "xhigh",
                 defaultEnabled: true,
                 canDisable: true,
             },
@@ -129,7 +131,7 @@ describe("GPT-6.1 Terra", () => {
     })
 
     it.each([
-        { config: undefined, effort: "medium" },
+        { config: undefined, effort: "xhigh" },
         { config: { enableThinking: false }, effort: "none" },
         { config: { enableThinking: true, effort: "max" }, effort: "max" },
     ])("sends $effort on a Responses tool request", async ({ config, effort }) => {
@@ -202,7 +204,7 @@ describe.each(models)("%s Responses requests", (id) => {
         expect(request).not.toHaveProperty("reasoning_effort")
     })
 
-    it("uses WebSocket transport for GPT-6.2 initial and continuation turns when websocketEnabled is true", async () => {
+    it("uses WebSocket transport for initial and continuation turns when websocketEnabled is true", async () => {
         const handler = new OpenAiHandler({
             profile: ApiProfile.create({
                 provider: "openai",

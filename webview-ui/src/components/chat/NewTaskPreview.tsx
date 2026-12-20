@@ -27,7 +27,7 @@ const NewTaskPreview: React.FC<NewTaskPreviewProps> = ({ task, context, mode }) 
     const preview = hasContext ? context[0].replace(/\n/g, " ").substring(0, 80) + (context[0].length > 80 ? "…" : "") : ""
 
     return (
-        <div className="bg-(--vscode-badge-background) text-(--vscode-badge-foreground) rounded-[3px] p-[14px] pb-[6px]">
+        <div className="min-w-0 p-2 text-foreground wrap-anywhere">
             {mode && (
                 <div className="mb-2 flex items-center gap-1.5 text-xs" data-testid="new-task-mode">
                     <span className="font-bold">{t("chatRows.newTask.mode")}</span>
@@ -40,7 +40,7 @@ const NewTaskPreview: React.FC<NewTaskPreviewProps> = ({ task, context, mode }) 
                 <Popover>
                     <PopoverTrigger asChild>
                         <button
-                            className="mt-2 flex w-full items-center gap-1.5 rounded-[2px] bg-(--vscode-badge-background) px-2 py-1 text-xs text-(--vscode-descriptionForeground) hover:bg-(--vscode-list-hoverBackground) transition-colors cursor-pointer border-none"
+                            className="mt-2 flex w-full cursor-pointer items-center gap-1.5 rounded-sm border-0 bg-foreground/5 px-2 py-1 text-xs text-description transition-colors hover:bg-toolbar-hover"
                             style={{ fontFamily: "inherit" }}
                             type="button">
                             <InfoIcon className="size-3 shrink-0" />

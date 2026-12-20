@@ -106,11 +106,7 @@ const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
                 )}
                 <div
                     aria-selected={selected}
-                    className={`slash-command-menu-item py-2 px-3 cursor-pointer flex flex-row items-center border-b border-(--vscode-editorGroup-border) ${
-                        selected
-                            ? "bg-(--vscode-quickInputList-focusBackground) text-(--vscode-quickInputList-focusForeground)"
-                            : ""
-                    } hover:bg-(--vscode-list-hoverBackground)`}
+                    className="slash-command-menu-item py-2 px-3 cursor-pointer flex items-center border-b border-editor-group-border"
                     id={`slash-command-menu-item-${itemIndex}`}
                     onClick={() => onSelect(entry)}
                     onMouseEnter={() => setSelectedIndex(itemIndex)}
@@ -120,14 +116,14 @@ const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
                             <span className="ph-no-capture">{command.name}</span>
                         </div>
                         {command.description && (
-                            <div className="text-[0.85em] text-(--vscode-descriptionForeground) whitespace-normal overflow-hidden text-ellipsis">
+                            <div className={`text-[0.85em] truncate ${selected ? "text-inherit" : "text-description"}`}>
                                 <span className="ph-no-capture">{command.description}</span>
                             </div>
                         )}
                     </div>
                     <span
                         className={`text-[0.8em] font-bold shrink-0 ml-2 px-1.5 py-0.5 rounded-full leading-normal ${style.badgeClass}`}
-                        style={selected ? { backgroundColor: style.badgeColor, color: "#fff" } : { color: style.badgeColor }}>
+                        style={selected ? { backgroundColor: "transparent", color: "inherit" } : { color: style.badgeColor }}>
                         {t(style.typeLabelKey)}
                     </span>
                 </div>
@@ -137,7 +133,7 @@ const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
 
     return (
         <div
-            className="absolute bottom-[calc(100%-10px)] left-[15px] right-[15px] overflow-x-hidden z-1000"
+            className="absolute inset-x-0 bottom-full z-1000 mb-1.5"
             data-testid="slash-commands-menu"
             onMouseDown={(event) => {
                 event.preventDefault()
@@ -147,7 +143,7 @@ const SlashCommandMenu: React.FC<SlashCommandMenuProps> = ({
             <div
                 aria-activedescendant={entries.length > 0 ? `slash-command-menu-item-${selectedIndex}` : undefined}
                 aria-label={t("chatRows.menu.slash.label")}
-                className="bg-(--vscode-dropdown-background) border border-(--vscode-editorGroup-border) rounded-[3px] shadow-[0_4px_10px_rgba(0,0,0,0.25)] flex flex-col overflow-y-auto"
+                className="bg-(--vscode-dropdown-background) border border-(--vscode-editorGroup-border) rounded-chat shadow-[0_4px_10px_rgba(0,0,0,0.25)] flex flex-col overflow-y-auto"
                 ref={menuRef}
                 role="listbox"
                 style={{ maxHeight: "min(200px, calc(50vh))", overscrollBehavior: "contain" }}

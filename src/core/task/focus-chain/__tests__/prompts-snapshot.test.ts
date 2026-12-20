@@ -106,6 +106,14 @@ describe("Focus Chain Prompt Snapshots", () => {
 
     // ── Progress / working-state prompts ────────────────────────────
 
+    it("slowItem — review without halting", async () => {
+        await assertSnapshot("slowItem", FocusChainPrompts.slowItem(30))
+    })
+
+    it("progressCheck — real completions only", async () => {
+        await assertSnapshot("progressCheck", FocusChainPrompts.progressCheck)
+    })
+
     it("reminder — during work", async () => {
         await assertSnapshot("reminder", FocusChainPrompts.reminder)
     })

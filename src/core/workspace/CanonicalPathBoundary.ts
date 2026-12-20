@@ -8,6 +8,8 @@ export interface CanonicalPathBoundaryOptions {
 export interface CanonicalPathBoundaryReviewInput {
     readonly targets: readonly string[]
     readonly roots: readonly string[]
+    /** Resolve the directory containing an entry, without following the entry itself. */
+    readonly preserveLeaf?: boolean
 }
 
 export type CanonicalPathBoundaryReview =
@@ -49,7 +51,13 @@ export class CanonicalPathBoundary {
 
     async review(input: CanonicalPathBoundaryReviewInput): Promise<CanonicalPathBoundaryReview> {
         try {
-            const canonicalTargets = await Promise.all(input.targets.map((target) => this.canonicalize(target)))
+            const canonicalTargets = await Promise.all(
+                input.targets.map(async (target) => {
+                    const absolute = path.resolve(target)
+                    if (!input.preserveLeaf || !path.basename(absolute)) return this.canonicalize(absolute)
+                    return path.join(await this.canonicalize(path.dirname(absolute)), path.basename(absolute))
+                }),
+            )
             const canonicalRoots = await Promise.all(input.roots.map((root) => this.canonicalize(root)))
             return {
                 outcome: "confirmed",

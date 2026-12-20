@@ -1,9 +1,15 @@
 import fs from "node:fs/promises"
 import path from "node:path"
+import type { Controller } from "@core/controller"
+import { getTaskRateMetrics } from "@core/controller/task/getTaskRateMetrics"
+import { selectTaskRateMetricsQuery } from "@core/controller/task/TaskRateMetricsSource"
+import { createInitialTaskState } from "@core/task/kernel"
 import type { UiMessage } from "@shared/ExtensionMessage"
+import { GetTaskRateMetricsRequest, TaskRateMetricsResolution } from "@shared/proto/dline/task"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { TaskApiRequestRoundRepository } from "./api-request-round-repository"
 import type { ApiRequestRoundRecord } from "./api-request-round-types"
+import { TaskPerformanceOwner } from "./TaskPerformanceOwner"
 
 function round(roundId: string, revision: number, completedAtMs: number): ApiRequestRoundRecord {
     return {
@@ -59,6 +65,74 @@ describe("TaskApiRequestRoundRepository", () => {
         const reopened = new TaskApiRequestRoundRepository({ taskId: "task-a", location })
         repositories.push(reopened)
         await expect(reopened.readRecent(60)).resolves.toHaveLength(3)
+    })
+
+    it("attributes measured attempts to the result that started them, before and after a read-only reopen", async () => {
+        const taskId = "task-a"
+        const location = path.join(root, "interval.db")
+        const repository = new TaskApiRequestRoundRepository({ taskId, location })
+        repositories.push(repository)
+        function send(id: string, start: number, end: number, outputTokens: number, attempt = 0) {
+            return {
+                ...round(`${taskId}:${id}:provider:${attempt}`, 1, end),
+                logicalRequestId: id,
+                startedAtMs: start,
+                providerDurationMs: end - start,
+                outputTokens,
+                taskAttempt: attempt,
+            }
+        }
+        const last = send("task:last", 39000, 42000, 70)
+        await repository.append([
+            send("task:previous", 4000, 6000, 999),
+            { ...send("task:first", 7000, 7500, 10), status: "failed" },
+            send("task:first", 8000, 8500, 20, 1),
+            send("subagent:extra", 9000, 10000, 300),
+            send("compaction:extra", 12000, 14000, 200),
+            { ...last, revision: 0, usageQuality: "none", outputTokens: undefined, inputTokens: undefined },
+            last,
+            send("task:next", 43000, 45000, 900),
+            { ...send("task:missing", 46000, 47000, 42), providerDurationMs: 0 },
+        ])
+        await repository.close()
+        for (const readOnly of [false, true]) {
+            const opening = { taskId, taskInstanceId: readOnly ? "history" : "active" }
+            const owner = await TaskPerformanceOwner.open({
+                taskId,
+                location,
+                readOnly,
+                legacyMessages: () => [],
+                readState: () => createInitialTaskState(taskId),
+            })
+            const queryRateMetrics = owner.query.bind(owner)
+            const controller = {
+                currentOpening: () => opening,
+                resolveTaskRateMetricsQuery: () =>
+                    selectTaskRateMetricsQuery(
+                        taskId,
+                        readOnly ? undefined : { taskId, owners: { queryRateMetrics } },
+                        readOnly ? { taskId, queryRateMetrics } : undefined,
+                    ),
+            } as unknown as Controller
+            const query = (
+                startMs: number,
+                endMs: number,
+                resolution = TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_RESULT,
+            ) => getTaskRateMetrics(controller, GetTaskRateMetricsRequest.create({ ...opening, startMs, endMs, resolution }))
+            try {
+                const chart = await query(5001, 40001, TaskRateMetricsResolution.TASK_RATE_METRICS_RESOLUTION_DAY)
+                expect(chart.points[0].outputTokens).toBe(1529)
+                const card = await query(5001, 40001)
+                expect(card.points).toMatchObject([
+                    { outputTokens: 100, providerDurationMs: 4000, providerRoundCount: 3, requestCount: 2 },
+                ])
+                expect(card.degraded || card.truncated).toBe(false)
+                expect((await query(40001, 45001)).points).toMatchObject([{ outputTokens: 900, providerDurationMs: 2000 }])
+                expect((await query(45001, 48001)).points).toEqual([])
+            } finally {
+                await owner.release()
+            }
+        }
     })
 
     it("imports legacy rounds once while keeping aggregate-only facts out of history and RPM", async () => {

@@ -1,15 +1,18 @@
-import { ActivityIcon, CircleStopIcon, LoaderCircleIcon } from "lucide-react"
+import { ActivityIcon, ChevronRightIcon, LoaderCircleIcon, SquareIcon, TerminalIcon } from "lucide-react"
+import { useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { cn } from "@/lib/utils"
 import { useTaskActivityNavigation } from "./activity/TaskActivityNavigationContext"
 import { useTaskActivities } from "./activity/useTaskActivities"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import { killCommandLabel, projectKillCommandOutcome } from "./killCommandOutcome"
+import { toolHeader, toolIcon, toolRow, toolToggle } from "./ToolPresentation"
 
 interface KillCommandRowProps {
     command: string
     result: string
     activityId?: string
+    expansion?: { expanded: boolean; onToggle: () => void }
 }
 
 /** The task that owns the targeted command activity. */
@@ -25,30 +28,69 @@ export function KillCommandRow({ taskId, taskInstanceId, ...props }: KillCommand
     return <KillCommandRowView {...props} status={status} />
 }
 
-export function KillCommandRowView({ command, result, activityId, status }: KillCommandRowProps & { status?: string }) {
+export function KillCommandRowView({
+    command,
+    result,
+    activityId,
+    status,
+    expansion,
+}: KillCommandRowProps & { status?: string }) {
     const { t } = useUiTranslation()
     const navigateToActivity = useTaskActivityNavigation()
     const outcome = projectKillCommandOutcome(activityId, status)
+    const label = killCommandLabel(outcome, t)
+    const activityLabel = t("chatRows.kill.viewActivity")
+    const detailsId = useId()
+    const [open, setOpen] = useState(false)
+    const { expanded, onToggle } = expansion ?? { expanded: open, onToggle: () => setOpen(!open) }
     return (
-        <div data-phase={outcome.phase} data-testid="kill-command-result">
-            <div className="flex items-center gap-2.5 mb-3">
-                {outcome.pending ? <LoaderCircleIcon className="size-3 animate-spin" /> : <CircleStopIcon className="size-2" />}
-                <span className="font-bold">{killCommandLabel(outcome, t)}</span>
+        <div className={cn(toolRow, "@container")} data-phase={outcome.phase} data-testid="kill-command-result">
+            <div className={toolHeader}>
+                <button
+                    aria-controls={detailsId}
+                    aria-expanded={expanded}
+                    className={cn(toolToggle, "whitespace-nowrap leading-5")}
+                    data-testid="kill-command-toggle"
+                    onClick={onToggle}
+                    type="button">
+                    <span aria-hidden="true" className="relative inline-flex shrink-0">
+                        <TerminalIcon className={toolIcon} />
+                        <SquareIcon className="absolute top-0 right-0 size-[42%] fill-current text-error" />
+                    </span>
+                    <span className="truncate font-medium" title={label}>
+                        {label}
+                    </span>
+                    {outcome.pending && <LoaderCircleIcon aria-hidden="true" className="size-3 shrink-0 animate-spin" />}
+                    <ChevronRightIcon
+                        aria-hidden="true"
+                        className={cn("size-3.5 shrink-0 text-description", expanded && "rotate-90")}
+                    />
+                    {!expanded && (
+                        <span className="ph-no-capture min-w-0 flex-1 truncate font-mono" title={command}>
+                            {command}
+                        </span>
+                    )}
+                </button>
+                {activityId && (
+                    <Button
+                        aria-label={activityLabel}
+                        className="ml-auto shrink-0 gap-1 text-description hover:text-foreground"
+                        onClick={() => navigateToActivity(activityId)}
+                        size="xs"
+                        title={activityLabel}
+                        variant="ghost">
+                        <ActivityIcon aria-hidden="true" className="size-3.5" />
+                        {expanded && <span className="hidden @min-[22rem]:inline">{activityLabel}</span>}
+                    </Button>
+                )}
             </div>
             <div
-                className={`bg-code border border-editor-group-border rounded-[3px] py-2 px-2.5 ${TOOL_RESPONSE_SCROLL_CLASS}`}
-                data-testid="kill-command-scroll">
-                <code className="ph-no-capture break-all">{command}</code>
-                {/* Until the activity status arrives, the tool's own result is the only outcome known. */}
-                {outcome.phase === "requested" && result ? (
-                    <div className="mt-1 text-description break-words">{result}</div>
-                ) : null}
-                {activityId ? (
-                    <Button className="mt-2" onClick={() => navigateToActivity(activityId)} size="sm" variant="secondary">
-                        <ActivityIcon className="size-3.5" />
-                        {t("chatRows.kill.viewActivity")}
-                    </Button>
-                ) : null}
+                className="min-w-0 px-1.5 py-1 text-sm wrap-anywhere"
+                data-testid="kill-command-scroll"
+                hidden={!expanded}
+                id={detailsId}>
+                <code className="ph-no-capture bg-transparent font-mono whitespace-pre-wrap">{command}</code>
+                {outcome.phase === "requested" && result && <div className="mt-1 text-description">{result}</div>}
             </div>
         </div>
     )

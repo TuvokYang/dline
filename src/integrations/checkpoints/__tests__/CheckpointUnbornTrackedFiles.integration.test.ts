@@ -1,3 +1,4 @@
+import { ChildProcess } from "node:child_process"
 import fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
@@ -9,6 +10,7 @@ import type { UiMessage, UiSay } from "@/shared/ExtensionMessage"
 vi.unmock("@integrations/checkpoints")
 
 import { GitOperations } from "../CheckpointGitOperations"
+import { CheckpointMutexRegistry } from "../CheckpointMutexRegistry"
 import CheckpointTracker from "../CheckpointTracker"
 import { getShadowGitPath, hashWorkingDir } from "../CheckpointUtils"
 import { type CheckpointRowFields, createTaskCheckpointManager } from "../index"
@@ -403,6 +405,43 @@ describe("CheckpointTracker with tracked files in an unborn user repository", ()
         }
     })
 
+    it("restores both paths of a rename from an earlier checkpoint", async () => {
+        const sandbox = await createUnbornSandbox()
+        const taskId = "task-rename-restore"
+        const moved = path.join(sandbox.workspacePath, "renamed file.txt")
+        const taskFiles = new TaskFileTracker(taskId)
+        const messages: UiMessage[] = []
+        try {
+            const harness = createManagerHarness({
+                taskId,
+                workspacePath: sandbox.workspacePath,
+                taskFileTracker: taskFiles,
+                messages,
+            })
+            const content = await fs.readFile(sandbox.trackedFile, "utf8")
+            await harness.manager.saveCheckpoint()
+            const baseline = messages.find((row) => row.say === "checkpoint_created")?.lastCheckpointHash?.[0]
+            expectCheckpointHash(baseline)
+
+            await fs.rename(sandbox.trackedFile, moved)
+            taskFiles.trackModification(sandbox.trackedFile)
+            taskFiles.trackModification(moved)
+            await harness.manager.saveCheckpoint()
+            const tracker = harness.setCheckpointTracker.mock.calls.at(-1)?.[0] as CheckpointTracker | undefined
+            if (!tracker) throw new Error("checkpoint_tracker_missing")
+
+            const delta = await tracker.getDiffSet(baseline)
+            const affected = delta.map((change) => change.absolutePath)
+            expect(new Set(affected)).toEqual(new Set([sandbox.trackedFile, moved]))
+            await tracker.restoreFiles(baseline, affected)
+            expect(await fs.readFile(sandbox.trackedFile, "utf8")).toBe(content)
+            await expect(fs.stat(moved)).rejects.toMatchObject({ code: "ENOENT" })
+        } finally {
+            WorkspaceFileRegistry.getInstance().releaseTask(taskId)
+            await disposeSandbox(sandbox)
+        }
+    })
+
     it("binds and restores a valid file when stale and missing paths are tracked", async () => {
         const sandbox = await createUnbornSandbox()
         const taskId = "task-unborn-manager"
@@ -618,8 +657,114 @@ describe("CheckpointTracker with tracked files in an unborn user repository", ()
         }
     })
 
-    // The shadow index is shared, so an attempt that failed between staging and
-    // committing leaves paths behind; they must not ride on the next commit's subject.
+    it.each(["add", "commit"])("waits for close after a Git %s timeout and retries the same pending edits", async (command) => {
+        const sandbox = await createUnbornSandbox()
+        const taskId = `task-timeout-${command}`
+        const cwdHash = hashWorkingDir(sandbox.workspacePath)
+        const events: string[] = []
+        let waiter: Promise<void> | undefined
+        const originalAdd = GitOperations.prototype.addCheckpointFiles
+        const add = vi.spyOn(GitOperations.prototype, "addCheckpointFiles")
+        try {
+            const tracker = await CheckpointTracker.create(taskId, true, sandbox.workspacePath)
+            if (!tracker) throw new Error("checkpoint_tracker_missing")
+            const files = new TaskFileTracker(taskId)
+            tracker.setTaskFileTracker(files)
+            const shadow = await getShadowGitPath(cwdHash)
+            const git = simpleGit(path.dirname(shadow))
+            await fs.writeFile(sandbox.trackedFile, "first commit")
+            files.trackModification(sandbox.trackedFile)
+            const before = await tracker.commit()
+            expectCheckpointHash(before)
+            const index = await fs.readFile(path.join(shadow, "index"))
+            await fs.writeFile(sandbox.trackedFile, "retry edit")
+            await fs.rm(sandbox.staleFile)
+            files.trackModification(sandbox.trackedFile)
+            files.trackModification(sandbox.staleFile)
+            if (command === "commit") files.markWorkspaceScanRequired()
+
+            add.mockImplementationOnce(async function (this: GitOperations, options) {
+                options.git.outputHandler((_binary, _stdout, _stderr, args) => {
+                    if (!args.includes(command) || waiter) return
+                    waiter = CheckpointMutexRegistry.getInstance().runExclusive(cwdHash, async () => {
+                        events.push("next holder")
+                    })
+                    // The process has spawned. Advance only the real timeout plugin's clock, not the
+                    // clock that drives the process's exit/close events or the next attempt.
+                    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+                    queueMicrotask(() => {
+                        const originalKill = ChildProcess.prototype.kill
+                        const kill = vi.spyOn(ChildProcess.prototype, "kill").mockImplementationOnce(function (
+                            this: ChildProcess,
+                            signal,
+                        ) {
+                            events.push("interrupt")
+                            this.once("close", () => events.push("close"))
+                            return originalKill.call(this, signal)
+                        })
+                        try {
+                            vi.advanceTimersByTime(120_000)
+                        } finally {
+                            kill.mockRestore()
+                            vi.useRealTimers()
+                        }
+                    })
+                })
+                return originalAdd.call(this, options)
+            })
+            await expect(tracker.commit()).rejects.toThrow(/timeout/i)
+            await waiter
+            expect(events).toEqual(["interrupt", "close", "next holder"])
+            expect((await git.revparse(["HEAD"])).trim()).toBe(before)
+            expect(await fs.readFile(path.join(shadow, "index"))).toEqual(index)
+            expect(files.getModifiedFiles()).toEqual([sandbox.trackedFile, sandbox.staleFile])
+            expect(files.isWorkspaceScanRequired()).toBe(command === "commit")
+
+            const retry = await tracker.commit()
+            expectCheckpointHash(retry)
+            expect((await git.revparse(["HEAD"])).trim()).toBe(retry)
+            expect((await git.revparse(["HEAD^"])).trim()).toBe(before)
+            expect(await git.show(["HEAD:write_test.txt"])).toBe("retry edit")
+            expect(await git.raw(["ls-tree", "--name-only", "HEAD", "stale_test.txt"])).toBe("")
+            expect(await git.raw(["diff", "--cached", "--name-only"])).toBe("")
+            expect(files.hasPendingChanges()).toBe(false)
+        } finally {
+            add.mockRestore()
+            WorkspaceFileRegistry.getInstance().releaseTask(taskId)
+            await disposeSandbox(sandbox)
+        }
+    })
+
+    it("leaves a foreign shadow index lock alone and publishes only after it is released", async () => {
+        const sandbox = await createUnbornSandbox()
+        const taskId = "task-foreign-lock"
+        try {
+            const tracker = await CheckpointTracker.create(taskId, true, sandbox.workspacePath)
+            if (!tracker) throw new Error("checkpoint_tracker_missing")
+            const files = new TaskFileTracker(taskId)
+            tracker.setTaskFileTracker(files)
+            const shadow = await getShadowGitPath(hashWorkingDir(sandbox.workspacePath))
+            const git = simpleGit(path.dirname(shadow))
+            const lock = path.join(shadow, "index.lock")
+            const before = await git.revparse(["HEAD"])
+            await fs.writeFile(sandbox.trackedFile, "pending")
+            files.trackModification(sandbox.trackedFile)
+            await fs.writeFile(lock, "other owner", { flag: "wx" })
+            await expect(tracker.commit()).rejects.toThrow(/EEXIST/)
+            expect(await fs.readFile(lock, "utf8")).toBe("other owner")
+            expect(await git.revparse(["HEAD"])).toBe(before)
+            expect(files.hasPendingChanges()).toBe(true)
+            await fs.rm(lock)
+            expectCheckpointHash(await tracker.commit())
+            expect(await git.show(["HEAD:write_test.txt"])).toBe("pending")
+            expect(files.hasPendingChanges()).toBe(false)
+        } finally {
+            WorkspaceFileRegistry.getInstance().releaseTask(taskId)
+            await disposeSandbox(sandbox)
+        }
+    })
+
+    // A workspace diff or an older interrupted attempt may have left paths in the shared index.
     it("leaves paths an earlier attempt staged out of the next commit", async () => {
         const sandbox = await createUnbornSandbox()
         const taskId = "task-staged-residue"
@@ -661,7 +806,11 @@ describe("CheckpointTracker with tracked files in an unborn user repository", ()
             const shadowGit = simpleGit(path.dirname(await getShadowGitPath(hashWorkingDir(sandbox.workspacePath))))
             const taskStartHash = (await shadowGit.revparse(["HEAD"])).trim()
 
+            // Model a filesystem where Git sees identical metadata for both equal-size writes.
+            await shadowGit.raw(["config", "--local", "core.trustctime", "false"])
+            const timestamp = new Date("2020-01-01T00:00:00Z")
             await fs.writeFile(sandbox.staleFile, "written while nothing watched")
+            await fs.utimes(sandbox.staleFile, timestamp, timestamp)
             taskFiles.markWorkspaceScanRequired({ attributeToTask: false })
             const scanHash = await tracker.commit()
 
@@ -670,6 +819,7 @@ describe("CheckpointTracker with tracked files in an unborn user repository", ()
             expect(await tracker.getTaskDiffCount(taskStartHash, scanHash)).toBe(0)
 
             await fs.writeFile(sandbox.staleFile, "written again while unwatched")
+            await fs.utimes(sandbox.staleFile, timestamp, timestamp)
             taskFiles.trackModification(sandbox.trackedFile)
             await fs.writeFile(sandbox.trackedFile, "task change")
             taskFiles.markWorkspaceScanRequired({ attributeToTask: false })

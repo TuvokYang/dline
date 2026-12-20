@@ -35,7 +35,6 @@ const BASE_CONTEXT: SystemPromptContext = {
     clineWebToolsEnabled: true,
     webSearchRoutingPlan: LOCAL_WEB_SEARCH_ROUTING_PLAN,
     enableNativeToolCalls: false,
-    enableParallelToolCalling: true,
     yoloModeToggled: false,
     isCliEnvironment: true,
     terminalExecutionMode: "backgroundExec",

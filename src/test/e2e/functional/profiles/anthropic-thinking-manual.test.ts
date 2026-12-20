@@ -254,7 +254,7 @@ async function openProfile(host: ThinkingHost): Promise<Locator> {
     await expect(card.getByRole("button", { name: /^Collapse / })).toBeVisible()
     // Positive readiness assertion makes a missing thinking control meaningful.
     await expect(card.getByRole("combobox", { name: "Provider", exact: true })).toBeVisible()
-    await expect(card.getByRole("button", { name: "Model Configuration", exact: true })).toBeVisible()
+    await expect(card.getByRole("button", { name: "Capability Configuration", exact: true })).toBeVisible()
     return card
 }
 

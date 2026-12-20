@@ -22,6 +22,7 @@ export type McpServer = {
     resourceTemplates?: McpResourceTemplate[]
     prompts?: McpPrompt[]
     disabled?: boolean
+    connectionDisabled?: boolean
     timeout?: number
     uid?: string
     oauthRequired?: boolean

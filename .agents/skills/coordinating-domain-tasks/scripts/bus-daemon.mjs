@@ -1,15 +1,8 @@
 #!/usr/bin/env node
 /**
- * Keep one channel open and stream new messages to disk while a task keeps working.
- *
- * `bus wait` answers one message and exits, so a domain that wants to stay reachable
- * has to relaunch it after every reply. That relaunch is the idle loop this script
- * removes: run it in the background once, keep working, and read the stream file
- * whenever you need to know what arrived.
- *
- * The daemon never decides anything. It copies every message it has not yet emitted
- * into `<bus>/stream/<role>.jsonl` in `seq` order and maintains a small status file,
- * so a reader can poll a file instead of blocking a foreground command.
+ * One resident listener per role streams private and group messages throughout
+ * the assignment, including during independent foreground waits. Only the
+ * daemon owns its delivery cursors. Wait filters never narrow this stream.
  *
  * Usage:
  *   bus-daemon.mjs --bus <dir> --as <role> [--interval 1000] [--idle-exit 0] [--once]
@@ -22,7 +15,8 @@ import { existsSync } from "node:fs"
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
 
-import { GROUP_PREFIX, readAfter, readChannel } from "./bus-channel.mjs"
+import { GROUP_PREFIX, readAfter, readChannel, withLock } from "./bus-channel.mjs"
+import { listenerStatus } from "./bus-listener.mjs"
 import { COORDINATOR, deliveryKinds, tickWait } from "./bus-protocol.mjs"
 
 const DEFAULT_INTERVAL = 1_000
@@ -168,7 +162,7 @@ function renderBlock(message) {
 
 function readBlocks(text) {
     const messages = []
-    for (const chunk of text.split(/^## /m).slice(1)) {
+    for (const chunk of text.split(/^## (?=#\d+ \S+ \S+ -> \S+)/m).slice(1)) {
         const [head, ...rest] = chunk.split("\n")
         const match = /^#(\d+) (\S+) (\S+) -> (\S+)(?: (\S+) r(\S+))?( accept| reject \S+)?$/.exec(head.trim())
         if (!match) continue
@@ -283,9 +277,19 @@ async function main(argv) {
     const stopPath = join(streamDir, `${role}.stop`)
     const cursorPath = join(streamDir, `${role}.cursor`)
 
-    // A stale stop file would make a fresh daemon exit on its first pass, so a new
-    // start is also the moment the previous stop request is consumed.
-    await rm(stopPath, { force: true })
+    // Claim before reading cursors or touching a stop request. A simultaneous
+    // startup (even --once) must not overwrite another process's heartbeat.
+    const owner = { role, pid: process.pid, startedAt: new Date().toISOString(), resident: !once && idleExit <= 0 }
+    await withLock(busDir, async () => {
+        const { label, status } = await listenerStatus(busDir, role)
+        if (!["never started", "stopped", "dead"].includes(label)) {
+            throw new UsageError(
+                `${role}: ${label} (pid ${status?.pid ?? "unknown"}); check presence before starting another listener`,
+            )
+        }
+        await rm(stopPath, { force: true })
+        await writeAtomic(statusPath, JSON.stringify({ ...owner, state: "starting", updatedAt: owner.startedAt }))
+    })
 
     // Cursors are per channel, and they have to be. A domain channel runs into the
     // tens while a group channel is still at single digits, so one shared number lets
@@ -314,7 +318,6 @@ async function main(argv) {
 
     /** Every `channel#seq` already written, so a restart replay cannot duplicate a line. */
     const rendered = await renderedKeys(currentPath, historyPath)
-    const startedAt = Date.now()
     let stopped = false
     const stop = () => {
         stopped = true
@@ -327,14 +330,12 @@ async function main(argv) {
 
     const writeStatus = async (state, note) => {
         const payload = {
-            role,
+            ...owner,
             state,
-            pid: process.pid,
             cursors,
             emitted,
             channels: await channelsFor(busDir, role),
             intervalMs: interval,
-            startedAt: new Date(startedAt).toISOString(),
             updatedAt: new Date().toISOString(),
             note,
         }
@@ -413,13 +414,13 @@ async function main(argv) {
     }
 }
 
-const README = `bus-daemon.mjs — keep one role reachable without relaunching wait
+const README = `bus-daemon.mjs — keep one background listener running per role, including during foreground wait
 
   --bus <dir>        bus directory (required)
   --as <role>        role to watch; "coordinator" watches every channel (required)
   --interval <ms>    poll period, minimum ${String(MIN_INTERVAL)} (default ${String(DEFAULT_INTERVAL)})
-  --idle-exit <s>    stop after this long with no new message; 0 keeps running (default 0)
-  --once             one pass, then exit; use it to drain what already arrived
+  --idle-exit <s>    diagnostic only if positive; use 0 for continuous delivery (default 0)
+  --once             diagnostic only; one pass and exit. Neither diagnostic mode qualifies for wait.
 
 New messages are appended to <bus>/stream/<role>.md, each carrying its channel and
 each body keeping its own line breaks. That current file is meant to be read whole:

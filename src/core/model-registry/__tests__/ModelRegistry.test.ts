@@ -6,18 +6,24 @@ import { resolveOpenRouterReasoning } from "@core/api/providers/openrouter/reaso
 import { resolveVercelReasoning } from "@core/api/providers/vercel-ai-gateway/reasoning"
 import type { Controller } from "@core/controller"
 import { getAvailableModels } from "@core/controller/models/getAvailableModels"
+import { refreshModelCatalog } from "@core/controller/models/refreshModelCatalog"
 import { refreshProviderModels } from "@core/controller/models/refreshProviderModels"
 import { mockFetchForTesting } from "@shared/net"
 import type { ProviderModelsRequest } from "@shared/proto/dline/models"
 import { ApiFormat, ServerTool } from "@shared/proto/dline/models/metadata"
+import { ApiProfile } from "@shared/proto/dline/profile"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
+import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
+import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { expect } from "chai"
 import fsPromises from "fs/promises"
 import * as path from "path"
 import { afterEach, beforeEach, describe, it, vi } from "vitest"
+import { openAiCodexOAuthManager } from "@/integrations/openai-codex/oauth"
 import { ModelRegistry } from "../ModelRegistry"
 import { persistProviderCatalog } from "../provider-catalog-storage"
 import { discoverProviderModels } from "../remote/model-refresh"
+import { OpenAiCodexModelSource } from "../remote/vendors/openai-codex"
 
 /**
  * Wait for a watcher-driven effect the test cannot await directly.
@@ -39,12 +45,16 @@ describe("ModelRegistry", () => {
     let registry: ModelRegistry
     let sandbox: any /* sinon.SinonSandbox → vitest */
     let tempDir: string
+    let previousHomeDir: string | undefined
 
     beforeEach(async () => {
         sandbox = { mockRestore: () => {} }
         // Create a temp directory for providers
         tempDir = path.join(process.env.TEMP || "/tmp", `model-registry-test-${Date.now()}`)
         await fsPromises.mkdir(tempDir, { recursive: true })
+        // Keep the listing cache inside the temp home so no run reads another's listing.
+        previousHomeDir = process.env.DLINE_HOME_DIR
+        process.env.DLINE_HOME_DIR = `${tempDir}-home`
 
         // Reset singleton
         ;(ModelRegistry as any).instance = undefined
@@ -71,6 +81,9 @@ describe("ModelRegistry", () => {
             // Ignore dispose errors
         }
         vi.restoreAllMocks()
+        if (previousHomeDir === undefined) delete process.env.DLINE_HOME_DIR
+        else process.env.DLINE_HOME_DIR = previousHomeDir
+        await fsPromises.rm(`${tempDir}-home`, { recursive: true, force: true }).catch(() => undefined)
         try {
             await fsPromises.rm(tempDir, { recursive: true, force: true })
         } catch {
@@ -108,7 +121,7 @@ describe("ModelRegistry", () => {
 
         it("should increment on each reload", async () => {
             await registry.initialize()
-            expect(registry.getAllProviders()).to.deep.equal([])
+            expect(registry.getAllProviders().map(({ provider }) => provider)).to.deep.equal(["openai"])
             const v1 = registry.version
 
             // Write another file and reload
@@ -295,8 +308,12 @@ describe("ModelRegistry", () => {
             await registry.waitForDeferredProviders()
 
             const response = await getAvailableModels({} as never)
-            expect(registry.getAllProviders().map((provider) => provider.provider)).to.deep.equal(["opencode"])
-            expect(response.providers.map((group) => group.provider)).to.deep.equal(["opencode-console", "opencode-go"])
+            expect(registry.getAllProviders().map(({ provider }) => provider)).to.deep.equal(["opencode", "openai"])
+            expect(response.providers.map(({ provider }) => provider)).to.deep.equal([
+                "opencode-console",
+                "opencode-go",
+                "openai",
+            ])
             expect(response.providers[0].models.map((model) => model.id)).to.deep.equal(["console-only"])
             // The Go catalog declares no model of its own; it is populated by
             // discovery, so an empty stored catalog reads back empty.
@@ -361,10 +378,9 @@ describe("ModelRegistry", () => {
             await registry.initialize()
 
             const allModels = registry.getAllModels()
-            expect(allModels).to.have.lengthOf(1)
-            expect(allModels[0].provider).to.equal("doubao")
-            expect(allModels[0].defaultModelId).to.equal("doubao-pro-256k")
-            expect(allModels[0].models).to.have.lengthOf(2)
+            const doubao = allModels.find((group) => group.provider === "doubao")
+            expect(doubao?.defaultModelId).to.equal("doubao-pro-256k")
+            expect(doubao?.models).to.have.lengthOf(2)
         })
 
         it("returns image models and their default separately from chat models", async () => {
@@ -420,7 +436,220 @@ describe("ModelRegistry", () => {
     })
 
     describe("getProviderModels", () => {
-        it("marks every OpenAI conversation model as capable of the image generation server tool", async () => {
+        it("rereads a local-only catalog without querying a vendor", async () => {
+            const provider = "local-catalog-test"
+            const configPath = path.join(tempDir, `${provider}.json`)
+            const writeCatalog = (id: string) =>
+                fsPromises.writeFile(
+                    configPath,
+                    JSON.stringify({
+                        provider,
+                        providerName: "Local Catalog",
+                        billingMode: "token",
+                        models: { [id]: { id } },
+                    }),
+                )
+            const modelIds = async () =>
+                (await getAvailableModels({} as Controller)).providers
+                    .find((group) => group.provider === provider)
+                    ?.models.map(({ id }) => id)
+            await writeCatalog("previous-model")
+            await registry.initialize()
+            expect(await modelIds()).to.deep.equal(["previous-model"])
+            await writeCatalog("updated-model")
+
+            const network = vi.fn(async () => new Response(null, { status: 500 }))
+            await mockFetchForTesting(network, () =>
+                refreshModelCatalog({} as Controller, { providerId: provider, forceRefresh: true }),
+            )
+            expect(network.mock.calls).to.have.length(0)
+            expect(await modelIds()).to.deep.equal(["updated-model"])
+        })
+
+        it("joins an in-flight listing, bypasses a fresh result only on manual refresh, and reuses the last good listing on failure", async () => {
+            const request = { providerId: "openai", baseUrl: "https://listing.example/v1" } as ProviderModelsRequest
+            const refresh = (forceRefresh = false) => refreshProviderModels({} as Controller, { ...request, forceRefresh })
+            const listing = (id: string) => Response.json({ data: [{ id }] })
+            let queries = 0
+            let nextResult = listing("initial")
+            let releaseListing = () => {}
+            const waiting = new Promise<void>((resolve) => {
+                releaseListing = resolve
+            })
+            let now = Date.now()
+            const time = vi.spyOn(Date, "now").mockImplementation(() => now)
+            try {
+                await mockFetchForTesting(
+                    async () => {
+                        if (++queries === 1) await waiting
+                        return nextResult
+                    },
+                    async () => {
+                        const initial = refresh()
+                        const joined = refresh(true)
+                        releaseListing()
+                        expect((await initial).values).to.deep.equal(["initial"])
+                        expect((await joined).values).to.deep.equal(["initial"])
+                        expect(queries).to.equal(1)
+
+                        nextResult = listing("manual")
+                        now += MODEL_LIST_TTL_MS - 1
+                        expect((await refresh()).values).to.deep.equal(["initial"])
+                        expect((await refresh(true)).values).to.deep.equal(["manual"])
+                        expect(queries).to.equal(2)
+
+                        now += MODEL_LIST_TTL_MS
+                        nextResult = new Response(null, { status: 503 })
+                        expect((await refresh()).values).to.deep.equal(["manual"])
+                        nextResult = listing("after-expiry")
+                        expect((await refresh()).values).to.deep.equal(["after-expiry"])
+                        expect(queries).to.equal(4)
+                    },
+                )
+            } finally {
+                time.mockRestore()
+            }
+        })
+
+        it("publishes the built-in Astra model when the OpenAI gateway has no listing", async () => {
+            await fsPromises.writeFile(
+                path.join(tempDir, "openai.json"),
+                JSON.stringify({
+                    provider: "openai",
+                    providerName: "OpenAI",
+                    billingMode: "token",
+                    models: { "gpt-5.6-sol": { id: "gpt-5.6-sol" } },
+                    defaultModelId: "gpt-5.6-sol",
+                }),
+            )
+            await registry.initialize()
+
+            const discovered = await mockFetchForTesting(
+                async () => new Response(null, { status: 405 }),
+                () =>
+                    refreshProviderModels(
+                        {} as Controller,
+                        {
+                            providerId: "openai",
+                            baseUrl: "https://openai-gateway.example/v1",
+                            apiKey: "test-key",
+                        } as ProviderModelsRequest,
+                    ),
+            )
+            expect(discovered.values).to.deep.equal([])
+
+            const settings = await getAvailableModels({} as Controller)
+            const openai = settings.providers.find((group) => group.provider === "openai")
+            const astra = openai?.models.find((model) => model.id === "gpt-6.3-astra")
+            expect(astra?.apiFormats).to.deep.equal([ApiFormat.OPENAI_RESPONSES])
+            expect(astra?.capabilities?.contextWindow).to.equal(1_050_000)
+            expect(astra?.capabilities?.thinking?.persistentSupported).to.equal(true)
+            expect(openai?.defaultModelId).to.equal("gpt-6.2-sol")
+        })
+
+        it("keeps local tools when an OpenAI listing is partial and inherits tools for a newer Astra", async () => {
+            const localId = "gpt-6.2-astra"
+            const remoteId = "gpt-6.4-astra"
+            await fsPromises.writeFile(
+                path.join(tempDir, "openai.json"),
+                JSON.stringify({
+                    provider: "openai",
+                    providerName: "OpenAI",
+                    billingMode: "token",
+                    models: { private: { id: "private", userDefined: true, capabilities: { supportsTools: true } } },
+                }),
+            )
+            await registry.initialize()
+            await mockFetchForTesting(
+                async () =>
+                    Response.json({
+                        data: [
+                            { id: localId, supported_features: ["reasoning"] },
+                            { id: remoteId, context_window: 800_000 },
+                            { id: "gpt-6.5-astra", supported_features: { tools: false } },
+                            { id: "private", supported_features: { tools: false } },
+                        ],
+                    }),
+                () => discoverProviderModels("openai", {}, { persist: true, throwOnError: true }),
+            )
+            const catalog = registry.getProviderCatalog("openai")
+            const model = (modelId: string) =>
+                resolveProfileModelInfo(ApiProfile.create({ provider: "openai", modelId }), catalog)
+            for (const id of [localId, remoteId]) {
+                expect(model(id).capabilities?.supportsTools).to.equal(true)
+                expect(model(id).capabilities?.tools).to.include(ServerTool.WEB_SEARCH)
+            }
+            expect(model(remoteId).capabilities?.contextWindow).to.equal(800_000)
+            expect(model(remoteId).pricing).to.equal(undefined)
+            expect(model("gpt-6.5-astra").capabilities?.supportsTools).to.equal(false)
+            expect(model("gpt-6.5-astra").capabilities?.tools).to.include(ServerTool.WEB_SEARCH)
+            expect(model("private").capabilities?.supportsTools).to.equal(true)
+        })
+
+        it("decodes subscription persistent reasoning only when this model's account listing declares it", async () => {
+            const source = new OpenAiCodexModelSource({ resolve: async () => "0.177.4" })
+            vi.spyOn(openAiCodexOAuthManager, "getCredentialContext").mockResolvedValue({
+                accountId: "account-a",
+                accessToken: "test-token",
+                expires: 1_900_000_000_000,
+            })
+            const budget = { budget_seconds: 7200, refresh_interval_seconds: 3600 }
+            const ordinary = {
+                supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }],
+                default_reasoning_level: "low",
+            }
+            const models = await mockFetchForTesting(
+                async () =>
+                    Response.json({
+                        models: [
+                            {
+                                ...ordinary,
+                                slug: "gpt-6.3-astra",
+                                supported_reasoning_levels: [...ordinary.supported_reasoning_levels, { effort: "persistent" }],
+                                model_messages: { persistent_turn_budget: budget },
+                            },
+                            { ...ordinary, slug: "gpt-6.2-astra", model_messages: { persistent_turn_budget: budget } },
+                        ],
+                    }),
+                () => source.fetchModels({ profileId: "test-codex-profile" }),
+            )
+            expect(models["gpt-6.3-astra"].capabilities?.thinking).to.deep.include({
+                persistentSupported: true,
+                persistentBudgetSeconds: 7200,
+                persistentRefreshSeconds: 3600,
+                effortLevels: ["low", "high"],
+                defaultEffort: "low",
+            })
+            expect(models["gpt-6.2-astra"].capabilities?.thinking).to.deep.include({ persistentSupported: false })
+            expect(models["gpt-6.2-astra"].capabilities?.thinking).not.to.have.property("persistentBudgetSeconds")
+        })
+
+        it("previews subscription images separately from chat models and never writes them to the provider catalog", async () => {
+            const snapshot = "gpt-image-2-2026-12-01"
+            const listing = () =>
+                Response.json({
+                    data: [
+                        { id: "chat-fixture" },
+                        { id: snapshot },
+                        { id: "dall-e-3" },
+                        { id: "gpt-image-2-sub" },
+                        { id: "gpt-image-inactive", active: false },
+                    ],
+                })
+            const request = { providerId: "openai", profileId: "fixture", baseUrl: "https://listing.example/v1", apiKey: "test" }
+            const refresh = async (imageModelsOnly: boolean) =>
+                (await refreshProviderModels({} as Controller, { ...request, imageModelsOnly } as ProviderModelsRequest)).values
+            await mockFetchForTesting(
+                async () => listing(),
+                async () => {
+                    expect(await refresh(false)).to.deep.equal(["chat-fixture"])
+                    expect(await refresh(true)).to.deep.equal([snapshot])
+                },
+            )
+            expect(await fsPromises.readdir(tempDir)).not.to.include("openai.json")
+        })
+
+        it("exposes OpenAI image models separately from conversations in the settings catalog", async () => {
             await fsPromises.writeFile(
                 path.join(tempDir, "openai.json"),
                 JSON.stringify({
@@ -434,14 +663,21 @@ describe("ModelRegistry", () => {
                             apiFormats: [ApiFormat.OPENAI_RESPONSES],
                             capabilities: { supportsTools: true, tools: [ServerTool.WEB_SEARCH] },
                         },
+                        "gpt-image-2": { id: "gpt-image-2", userDefined: true },
+                        "dall-e-3": { id: "dall-e-3", userDefined: true },
                     },
                 }),
             )
 
             await registry.initialize()
 
-            const model = registry.getProviderModels("openai")?.models["custom-responses-model"]
-            expect(model?.capabilities?.tools).to.deep.equal([ServerTool.WEB_SEARCH, ServerTool.IMAGE_GENERATION])
+            const settings = await getAvailableModels({} as Controller)
+            const openai = settings.providers.find((group) => group.provider === "openai")
+            const model = openai?.models.find(({ id }) => id === "custom-responses-model")
+            expect(model?.capabilities?.tools).to.deep.equal([ServerTool.WEB_SEARCH])
+            expect(openai?.models.map(({ id }) => id)).not.to.include("gpt-image-2")
+            expect(openai?.models.map(({ id }) => id)).not.to.include("dall-e-3")
+            expect(openai?.imageModels.map(({ id }) => id)).to.include("gpt-image-2")
         })
 
         it("fills only missing native-tool capability from built-in seed metadata in memory", async () => {
@@ -613,11 +849,14 @@ describe("ModelRegistry", () => {
                 for (const { id } of entries) {
                     const model = restored?.models[id]
                     expect(model, id).to.exist
-                    expect(model?.capabilities?.thinking, id).to.equal(undefined)
-                    expect(
-                        encode(id, model?.capabilities, { enableThinking: true, thinkingBudget: 4096, effort: "high" }).reasoning,
-                        id,
-                    ).to.equal(undefined)
+                    // A coarse listing cannot supply a mode, nor remove a stored mode.
+                    expect(discovered[id].capabilities?.thinking, id).to.equal(undefined)
+                    expect(model?.capabilities?.thinking, id).to.deep.equal(stale[id].capabilities.thinking)
+                    const preference = { enableThinking: true, thinkingBudget: 4096, effort: "high" }
+                    expect(encode(id, discovered[id].capabilities, preference).reasoning, id).to.equal(undefined)
+                    const restoredReasoning = encode(id, model?.capabilities, preference).reasoning
+                    if (id === entries[1].id) expect(restoredReasoning, id).to.equal(undefined)
+                    else expect(restoredReasoning, id).to.deep.equal({ max_tokens: 4096 })
                 }
                 const effective = buildEffectiveModelInfo(entries[0].id, restored?.models[entries[0].id], {
                     capabilities: { thinking: { supported: true, mode: "effort", effortLevels: ["high"] } },
@@ -1409,7 +1648,7 @@ describe("ModelRegistry", () => {
             // Re-initialize after dispose
             await registry.initialize()
             expect(registry.isInitialized).to.be.true
-            expect(registry.getAllModels()).to.have.lengthOf(1)
+            expect(registry.getAllModels().map(({ provider }) => provider)).to.include(config.provider)
         })
     })
 })

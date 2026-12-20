@@ -1,3 +1,5 @@
+import { appName } from "@shared/brand/product"
+
 export const headerEn = {
     "chatInput.header.collapse": "Collapse task header",
     "chatInput.header.expand": "Expand task header",
@@ -10,7 +12,10 @@ export const headerEn = {
     "chatInput.header.scrollMessage": ({ message }: { message: string }) => `Scroll to your message: ${message}`,
     "chatInput.header.scrollMessageHint": "Click to scroll to your message",
     "chatInput.focus.completed": "All tasks have been completed!",
-    "chatInput.focus.historyCompleted": ({ date }: { date: string }) => `Completed — ${date}`,
+    "chatInput.focus.started": ({ date }: { date: string }) => `Started ${date}`,
+    "chatInput.focus.ended": ({ date }: { date: string }) => `Ended ${date}`,
+    "chatInput.focus.runtime": ({ duration }: { duration: string }) => `Checklist runtime ${duration}`,
+    "chatInput.focus.itemTime": ({ duration }: { duration: string }) => `Item runtime ${duration}`,
     "chatInput.focus.todoList": "To-Do list",
     "chatInput.focus.newSteps": "New steps will be generated if you continue the task",
     "chatInput.focus.placeholder": "TODOs",
@@ -32,7 +37,7 @@ export const headerEn = {
     "chatInput.checkpoint.error": ({ message }: { message: string }) => `Checkpoint initialization failed: ${message}`,
     "chatInput.cache.warming": ({ round, target }: { round: number; target: number }) =>
         `Prompt cache warming (${round}/${target})`,
-    "chatInput.cache.checking": "Dline is checking whether cached input grows across requests.",
+    "chatInput.cache.checking": `${appName} is checking whether cached input grows across requests.`,
     "chatInput.cache.low": "Prompt cache is low near the context limit",
     "chatInput.cache.notImproving": "Prompt cache is not improving",
     "chatInput.cache.lowDescription": ({ rate }: { rate: string }) =>
@@ -54,6 +59,13 @@ export const headerEn = {
     "chatInput.profile.allModes": "all modes",
     "chatInput.profile.usage.subagents": "subagents",
     "chatInput.profile.usage.image": "image",
+    "chatInput.profile.usage.speech": "speech",
+    "chatInput.speech.start": "Voice input",
+    "chatInput.speech.starting": "Starting…",
+    "chatInput.speech.recording": "Listening…",
+    "chatInput.speech.transcribing": "Transcribing…",
+    "chatInput.speech.failed": ({ message }: { message: string }) => `Voice input failed: ${message}`,
+    "chatInput.speech.unavailable": "Voice input is unavailable. Click to retry.",
     "chatInput.profile.tooltip.modelId": "Model ID",
     "chatInput.profile.tooltip.provider": "Provider",
     "chatInput.profile.tooltip.context": "Context",
@@ -109,8 +121,8 @@ export const headerEn = {
     "chatInput.metrics.output": ({ value }: { value: string | number }) => `Out: ${value}`,
     "chatInput.metrics.compactInput": ({ value }: { value: string }) => `In:${value}`,
     "chatInput.metrics.compactOutput": ({ value }: { value: string }) => `Out:${value}`,
-    "chatInput.metrics.cacheRead": ({ value }: { value: number }) => `Cache read: ${value}`,
-    "chatInput.metrics.cacheWrite": ({ value }: { value: number }) => `Cache write: ${value}`,
+    "chatInput.metrics.cacheRead": ({ value }: { value: string | number }) => `Cache read: ${value}`,
+    "chatInput.metrics.cacheWrite": ({ value }: { value: string | number }) => `Cache write: ${value}`,
     "chatInput.metrics.hit": ({ value }: { value: string }) => `Cache: ${value}%`,
     "chatInput.metrics.compactHit": ({ value }: { value: string }) => `Cache:${value}%`,
     "chatInput.metrics.cost": ({ cost }: { cost: string }) => `Cost: ${cost}`,

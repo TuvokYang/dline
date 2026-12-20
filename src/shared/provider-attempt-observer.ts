@@ -49,6 +49,18 @@ export interface ProviderAttemptObservationOptions {
 export const PROVIDER_USER_CANCEL_REASON = "provider_cancel"
 
 const providerAttemptContext = new AsyncLocalStorage<ProviderAttemptObserver>()
+
+// The task owns this scope even when attempt telemetry is disabled.
+const handoff = new AsyncLocalStorage<() => void>()
+
+export function withProviderHandoff<T>(notify: () => void, run: () => T): T {
+    return handoff.run(notify, run)
+}
+
+/** Called only after providerFetch has obtained the transport promise. */
+export function notifyProviderHandoff(): void {
+    handoff.getStore()?.()
+}
 /**
  * Marks a send that an enclosing observation already counts. An SDK call observed
  * at the SDK boundary whose transport is the observed provider fetch is one

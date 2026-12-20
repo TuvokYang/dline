@@ -11,6 +11,7 @@ import type { ExtensionMessage } from "@/shared/ExtensionMessage"
 import { Logger } from "@/shared/services/Logger"
 import type { WebviewMessage } from "@/shared/WebviewMessage"
 import { dlineEditorGroup } from "./DlineEditorGroup"
+import { VideoChannel } from "./ui-preview/VideoChannel"
 import { createVscodeWebviewLiveness } from "./webview/VscodeWebviewLiveness"
 import type { WebviewLivenessMonitor } from "./webview/WebviewLivenessMonitor"
 
@@ -313,7 +314,13 @@ export class VscodeWebviewPanelProvider extends WebviewProvider {
     }
 
     private setWebviewMessageListener(webview: vscode.Webview) {
-        webview.onDidReceiveMessage((message) => this.handleWebviewMessage(message), null, this.disposables)
+        const videos = new VideoChannel(this.controllerReady, (reply) => webview.postMessage(reply))
+        this.disposables.push(videos)
+        webview.onDidReceiveMessage(
+            (message) => (videos.handle(message) ? undefined : this.handleWebviewMessage(message)),
+            null,
+            this.disposables,
+        )
     }
 
     async handleWebviewMessage(message: WebviewMessage) {

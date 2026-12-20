@@ -4,7 +4,9 @@ import type { ReactNode } from "react"
 import { CopyButton } from "@/components/common/CopyButton"
 import { englishUiTranslator, type UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { cn } from "@/lib/utils"
 import { FileServiceClient } from "@/services/grpc-client"
+import { formatLocalTimestamp } from "@/utils/format"
 import { ClineError } from "../../../../src/services/error/ClineError"
 
 interface ApiErrorDetails {
@@ -14,7 +16,7 @@ interface ApiErrorDetails {
     providerId?: string
     modelId?: string
     requestId?: string
-    additionalDetails: Array<{ key: string; label: string; value: string }>
+    additionalDetails: Array<{ key: string; label: string; value: string; displayValue?: string }>
 }
 
 function readString(value: unknown): string | undefined {
@@ -101,10 +103,12 @@ function collectAdditionalDetails(
     if (displayValue !== undefined) {
         if (path.length === 0 || knownValues.has(displayValue)) return result
         const key = path.join("-")
+        const resetAt = path[0] === "usageLimit" && path[1] === "resetAt" && typeof value === "string"
         result.push({
             key: detailTestId(key),
             label: path.map(displayLabel).join(" / "),
             value: displayValue,
+            ...(resetAt ? { displayValue: formatLocalTimestamp(value) } : {}),
         })
         return result
     }
@@ -122,7 +126,7 @@ function collectAdditionalDetails(
  * Parse the serialized provider error into the fields users need to act on it.
  *
  * The translator only reaches the fallback shown when a payload carries no
- * message at all; provider messages and diagnostic values stay raw.
+ * message at all. Diagnostic values stay raw for copying.
  */
 export function parseApiErrorDetails(serializedError?: string, t: UiTranslator = englishUiTranslator): ApiErrorDetails {
     const directRecord = parseSerializedError(serializedError)
@@ -174,6 +178,7 @@ export function ApiErrorBox({
     testId = "api-error-box",
     title,
     copyable = title === undefined,
+    framed = true,
 }: {
     error?: string
     children?: ReactNode
@@ -181,6 +186,7 @@ export function ApiErrorBox({
     title?: string
     /** Show the copy action; defaults to the request-failed surface when no title is supplied. */
     copyable?: boolean
+    framed?: boolean
 }) {
     const { t } = useUiTranslation()
     const details = parseApiErrorDetails(error, t)
@@ -202,7 +208,9 @@ export function ApiErrorBox({
             : []),
     ].join("\n")
     return (
-        <div className="overflow-hidden rounded-sm border border-error/50 bg-error/10" data-testid={testId}>
+        <div
+            className={cn("overflow-hidden rounded-sm", framed ? "border border-error/50 bg-error/10" : "bg-foreground/5")}
+            data-testid={testId}>
             <div className="p-3">
                 <div className="flex items-center justify-between gap-2 text-error">
                     <div className="flex min-w-0 items-center gap-2">
@@ -243,7 +251,7 @@ export function ApiErrorBox({
                                     <dd
                                         className="m-0 whitespace-pre-wrap break-words text-foreground"
                                         data-testid={`${testId}-detail-${field.key}`}>
-                                        {field.value}
+                                        {field.displayValue ?? field.value}
                                     </dd>
                                 </div>
                             ))}

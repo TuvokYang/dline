@@ -15,7 +15,7 @@ service McpService {
   rpc downloadMcp(StringRequest) returns (McpDownloadResponse);
   rpc restartMcpServer(StringRequest) returns (McpServers);
   rpc deleteMcpServer(StringRequest) returns (McpServers);
-  // Forget the values saved for the server's ${env:...} references in its own scope, then reconnect.
+  // Forget the server's saved ${env:...} values. Reconnect only if its connection is enabled.
   rpc clearMcpServerVariables(StringRequest) returns (McpServers);
   rpc toggleToolAutoApprove(ToggleToolAutoApproveRequest) returns (McpServers);
   rpc refreshMcpMarketplace(EmptyRequest) returns (McpMarketplaceCatalog);
@@ -34,6 +34,8 @@ message ToggleMcpServerRequest {
   Metadata metadata = 1;
   string server_name = 2;
   bool disabled = 3;
+  // The configuration page edits the shared settings entry, not a workspace override.
+  bool global_settings = 4;
 }
 
 message UpdateMcpTimeoutRequest {
@@ -119,10 +121,14 @@ message McpServer {
   optional string display_name = 13;
   optional string description = 14;
   McpServerSource source = 15;
+  // Shared connection intent before any workspace availability preference.
+  optional bool connection_disabled = 16;
 }
 
 message McpServers {
   repeated McpServer mcp_servers = 1;
+  // On a list request, reports whether a real host workspace is open (not a fallback cwd).
+  optional bool has_workspace = 2;
 }
 
 message McpMarketplaceItem {

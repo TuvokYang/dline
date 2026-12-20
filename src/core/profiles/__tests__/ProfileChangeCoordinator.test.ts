@@ -14,6 +14,12 @@ interface ProfileBindingFixture {
 /** Build a controller fixture bound to the supplied plan and act profiles. */
 function createController(planProfile: string, actProfile: string, profileId?: string): Controller {
     const postStateToWebview = vi.fn().mockResolvedValue(undefined)
+    const workspaceSettings: Record<string, unknown> = {
+        planModeProfile: planProfile,
+        actModeProfile: actProfile,
+        planModeProfileId: profileId,
+        actModeProfileId: profileId,
+    }
     return {
         task: {
             owners: {
@@ -55,6 +61,10 @@ function createController(planProfile: string, actProfile: string, profileId?: s
                 if (key === "actModeProfile") return actProfile
                 if (key === "planModeProfileId" || key === "actModeProfileId") return profileId
                 return undefined
+            }),
+            getWorkspaceSettingsKey: vi.fn((key: string) => workspaceSettings[key]),
+            mutateWorkspaceDefaults: vi.fn(async (resolvePatch: (values: Record<string, unknown>) => Record<string, unknown>) => {
+                Object.assign(workspaceSettings, resolvePatch({ ...workspaceSettings }))
             }),
             setGlobalState: vi.fn(),
             flushPendingState: vi.fn().mockResolvedValue(undefined),
@@ -245,6 +255,11 @@ describe("ProfileChangeCoordinator", () => {
     it("reads canonical global bindings instead of promoting an active Task override", async () => {
         const controller = createController("task-profile", "task-profile", "task-profile-id")
         ;(controller.stateManager.getCanonicalSettingsKey as ReturnType<typeof vi.fn>).mockImplementation((key: string) => {
+            if (key === "planModeProfile" || key === "actModeProfile") return "global-profile"
+            if (key === "planModeProfileId" || key === "actModeProfileId") return "global-profile-id"
+            return undefined
+        })
+        ;(controller.stateManager.getWorkspaceSettingsKey as ReturnType<typeof vi.fn>).mockImplementation((key: string) => {
             if (key === "planModeProfile" || key === "actModeProfile") return "global-profile"
             if (key === "planModeProfileId" || key === "actModeProfileId") return "global-profile-id"
             return undefined

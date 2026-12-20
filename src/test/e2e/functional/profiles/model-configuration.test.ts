@@ -8,7 +8,9 @@ import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { startSettingControlStabilityObserver, stopSettingControlStabilityObserver } from "@e2e/utils/ui-stability"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
 import { ApiFormat, type ModelPricing, type PriceSet } from "@shared/proto/dline/models/metadata"
+import { createStorageContext } from "@shared/storage/storage-context"
 import type { ElectronApplication } from "playwright"
+import { URI } from "vscode-uri"
 import { expectRemovedTiers, removeModelTiers, seedModelTiers } from "./model-tier-scenario"
 
 type StoredPricing = Pick<ModelPricing, "currency" | "strategy">
@@ -25,8 +27,6 @@ interface StoredProfile {
         customModelEnabled?: boolean
         serviceTier?: string
         serviceTierEnabled?: boolean
-        azureApiVersion?: string
-        azureIdentity?: boolean
         streamIncludeUsage?: boolean
         openAiHeaders?: Record<string, string>
         reasoning?: {
@@ -74,6 +74,18 @@ async function readProfiles(dlineDir: string): Promise<StoredProfile[]> {
 
 async function readSettings(dlineDir: string): Promise<Record<string, unknown>> {
     return JSON.parse(await readFile(settingsPath(dlineDir), "utf8")) as Record<string, unknown>
+}
+
+/** Workspace-scoped start-screen defaults live in the storage document bound to the opened folder. */
+async function readWorkspaceSettings(dlineDir: string, workspaceDir: string): Promise<Record<string, unknown>> {
+    // Match the extension's workspaceFolders[0].uri.fsPath before hashing, including Windows drive casing.
+    const storage = createStorageContext({ clineDir: dlineDir, workspacePath: URI.file(workspaceDir).fsPath })
+    try {
+        return JSON.parse(await readFile(storage.workspaceSettingsFilePath, "utf8")) as Record<string, unknown>
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
+        throw error
+    }
 }
 
 async function waitForProfile(
@@ -132,14 +144,18 @@ async function openProfileEditor(sidebar: Frame, profileName: string): Promise<L
     return card
 }
 
-/** A model-id change remounts the disclosure, so ensure it is open before editing its fields. */
-async function ensureModelConfigurationExpanded(card: Locator): Promise<void> {
-    const modelConfiguration = card.getByRole("button", { name: "Model Configuration", exact: true })
-    await expect(modelConfiguration).toBeVisible()
-    if ((await modelConfiguration.getAttribute("aria-expanded")) !== "true") {
-        await modelConfiguration.click()
+/** A model-id change can remount the configuration disclosures. */
+async function ensureDisclosureExpanded(card: Locator, name: string): Promise<void> {
+    const disclosure = card.getByRole("button", { name, exact: true })
+    await expect(disclosure).toBeVisible()
+    if ((await disclosure.getAttribute("aria-expanded")) !== "true") {
+        await disclosure.click()
     }
-    await expect(modelConfiguration).toHaveAttribute("aria-expanded", "true")
+    await expect(disclosure).toHaveAttribute("aria-expanded", "true")
+}
+
+async function ensureModelConfigurationExpanded(card: Locator): Promise<void> {
+    await ensureDisclosureExpanded(card, "Capability Configuration")
     await expect(card.getByRole("textbox", { name: "Context Window Size" })).toBeVisible()
 }
 
@@ -320,6 +336,7 @@ e2e(
             await waitForProfile(dlineDir, profileName, (profile) => profile.openai?.capabilities?.maxTokens === 32_768)
             // Current writers store currency and strategy directly on pricing;
             // the deprecated metered envelope is read compatibility only.
+            await ensureDisclosureExpanded(card, "Pricing Configuration")
             const flatPrices = (profile: StoredProfile) => profile.openai?.pricing?.strategy?.flat?.prices
             await setTextField(card, "Input Price ($/1M tokens)", "1.25")
             await waitForProfile(dlineDir, profileName, (profile) => flatPrices(profile)?.inputPrice === 1.25)
@@ -377,6 +394,7 @@ e2e(
             await selectLabeledOption(card, firstSidebar, "Service Tier", "Priority")
             await waitForProfile(dlineDir, profileName, (profile) => profile.openai?.serviceTier === "priority")
 
+            await card.getByRole("button", { name: "Custom Headers", exact: true }).click()
             await card.getByRole("button", { name: "Add Header", exact: true }).click()
             await setPlaceholderField(card, "Header name", "X-Dline-E2E")
             await waitForProfile(dlineDir, profileName, (profile) => profile.openai?.openAiHeaders?.["X-Dline-E2E"] === "")
@@ -386,11 +404,8 @@ e2e(
                 profileName,
                 (profile) => profile.openai?.openAiHeaders?.["X-Dline-E2E"] === "header-value",
             )
-            await setCapability(card, "Set Azure API version", true)
-            await setPlaceholderField(card, "Default: 2024-10-01-preview", "2025-04-01-preview")
-            await setCapability(card, "Use Azure Identity Authentication", true)
-            await waitForProfile(dlineDir, profileName, (profile) => profile.openai?.azureApiVersion === "2025-04-01-preview")
-            await waitForProfile(dlineDir, profileName, (profile) => profile.openai?.azureIdentity === true)
+            await expect(card.getByText("Legacy Azure API version", { exact: true })).toHaveCount(0)
+            await expect(card.getByRole("checkbox", { name: "Use Microsoft Entra ID" })).toHaveCount(0)
             // Stream usage and prompt caching are automatic, so the card offers no
             // switch that could persist an opt-out the runtime would then honour.
             await expect(card.getByText("Include usage stats in stream responses", { exact: true })).toHaveCount(0)
@@ -398,6 +413,7 @@ e2e(
 
             await e2e.step("Remove Anthropic context tiers and reset pricing", async () => {
                 const tierCard = await openModelConfiguration(firstSidebar, tierProfile.name)
+                await ensureDisclosureExpanded(tierCard, "Pricing Configuration")
                 await removeModelTiers(tierCard, readTierOverrides)
             })
 
@@ -424,6 +440,7 @@ e2e(
             )
             await expect(reopenedCard.getByRole("textbox", { name: "Context Window Size" })).toHaveValue("234567")
             await expect(reopenedCard.getByRole("textbox", { name: "Max Output Tokens" })).toHaveValue("32768")
+            await ensureDisclosureExpanded(reopenedCard, "Pricing Configuration")
             await expect(reopenedCard.getByRole("textbox", { name: "Input Price ($/1M tokens)" })).toHaveValue("1.25")
             await expect(reopenedCard.getByRole("textbox", { name: "Output Price ($/1M tokens)" })).toHaveValue("2.5")
             await expect(reopenedCard.getByRole("textbox", { name: "Cache Writes ($/1M tokens)" })).toHaveValue("0.75")
@@ -435,19 +452,11 @@ e2e(
             await expect(reopenedCard.getByText("Reasoning Effort", { exact: true }).last()).toBeVisible()
             await expect(reopenedCard.getByText("Medium", { exact: true }).last()).toBeVisible()
             await expect(reopenedCard.getByText("Priority", { exact: true }).last()).toBeVisible()
+            await reopenedCard.getByRole("button", { name: "Custom Headers", exact: true }).click()
             await expect(reopenedCard.locator('vscode-text-field[placeholder="Header name"] input')).toHaveValue("X-Dline-E2E")
             await expect(reopenedCard.locator('vscode-text-field[placeholder="Header value"] input')).toHaveValue("header-value")
-            await expect(reopenedCard.locator('vscode-text-field[placeholder="Default: 2024-10-01-preview"] input')).toHaveValue(
-                "2025-04-01-preview",
-            )
-            await expect
-                .poll(() =>
-                    reopenedCard
-                        .locator("vscode-checkbox")
-                        .filter({ hasText: "Use Azure Identity Authentication" })
-                        .evaluate((element) => Boolean((element as HTMLInputElement).checked)),
-                )
-                .toBe(true)
+            await expect(reopenedCard.getByText("Legacy Azure API version", { exact: true })).toHaveCount(0)
+            await expect(reopenedCard.getByRole("checkbox", { name: "Use Microsoft Entra ID" })).toHaveCount(0)
             // Reopening a persisted profile must not resurrect either removed
             // switch, which would let an old profile write an opt-out back.
             await expect(reopenedCard.getByText("Include usage stats in stream responses", { exact: true })).toHaveCount(0)
@@ -457,6 +466,7 @@ e2e(
             await expectModelInfoValue(reopenedCard, "outputPrice", "$2.5")
             await e2e.step("Verify Anthropic tiers stay removed after restart", async () => {
                 const tierCard = await openModelConfiguration(reopenedSidebar, tierProfile.name)
+                await ensureDisclosureExpanded(tierCard, "Pricing Configuration")
                 await expectRemovedTiers(tierCard, await readTierOverrides())
             })
             expect(server.getMockConsumptions()).toHaveLength(0)
@@ -594,7 +604,7 @@ e2e(
 
 e2e(
     "Mode-specific profiles - Plan uses OpenAI Medium and Act uses Anthropic High",
-    async ({ dlineDir, helper, page, server, sidebar, userDataDir }) => {
+    async ({ dlineDir, helper, page, server, sidebar, userDataDir, workspaceDir }) => {
         e2e.setTimeout(210_000)
         await helper.signin(sidebar)
         await openApiSettings(page, sidebar)
@@ -612,7 +622,8 @@ e2e(
         )
 
         const anthropicCard = await openProfileEditor(sidebar, E2E_PROFILE_NAMES.mockAnthropic)
-        const anthropicWebToolsMode = anthropicCard.getByRole("combobox", { name: "Web Tools mode" })
+        await ensureDisclosureExpanded(anthropicCard, "Capability Configuration")
+        const anthropicWebToolsMode = anthropicCard.getByRole("combobox", { name: "Web Tools mode", exact: true })
         await anthropicWebToolsMode.selectOption({ label: "Off" })
         await expect(anthropicWebToolsMode).toHaveValue("2")
         await waitForProfile(
@@ -648,7 +659,9 @@ e2e(
             await enableSplitModels.press("Enter")
             await expect(sidebar.getByTitle("Disable per-mode models")).toHaveAttribute("aria-checked", "true")
             await E2ETestHelper.waitForValue(async () => {
-                const settings = await readSettings(dlineDir)
+                // A start-screen toggle belongs to the opened workspace's document,
+                // leaving every other workspace's default untouched.
+                const settings = await readWorkspaceSettings(dlineDir, workspaceDir)
                 return settings.planActSeparateModelsSetting === true ? true : undefined
             })
         }
@@ -666,7 +679,7 @@ e2e(
             .filter({ has: sidebar.getByText(E2E_PROFILE_NAMES.mockOpenAi, { exact: true }) })
             .press("Enter")
         await E2ETestHelper.waitForValue(async () => {
-            const settings = await readSettings(dlineDir)
+            const settings = await readWorkspaceSettings(dlineDir, workspaceDir)
             return settings.planActSeparateModelsSetting === true &&
                 settings.planModeProfile === E2E_PROFILE_NAMES.mockOpenAi &&
                 settings.actModeProfile === E2E_PROFILE_NAMES.mockAnthropic
@@ -770,6 +783,7 @@ async function checkPricingTiers(sidebar: Frame, dlineDir: string): Promise<void
 
     // A flat declaration already prices one unbounded band. Adding a tier
     // splits it into a bounded band and an unbounded tail, retaining the rates.
+    await ensureDisclosureExpanded(card, "Pricing Configuration")
     const pricingMode = card.getByRole("combobox", { name: "Pricing Mode", exact: true })
     await expect(pricingMode).toHaveText("Flat rate")
     const removePricingTier = card.getByRole("button", { name: "Remove Pricing Tier", exact: true })
@@ -903,7 +917,7 @@ async function checkListedModels(sidebar: Frame, server: ClineApiServerMock): Pr
     })
 
     // DeepSeek profile: the vendor listing is an OpenAI-style `GET /models`.
-    // This provider has no Model Configuration disclosure, so expanding the card is enough.
+    // This provider has no Capability Configuration disclosure, so expanding the card is enough.
     const deepSeekCard = await openProfileEditor(sidebar, E2E_PROFILE_NAMES.mockDeepSeek)
     await openModelPicker(deepSeekCard)
     await expect(sidebar.getByRole("option", { name: modelOptionName("deepseek-flash") })).toBeVisible()

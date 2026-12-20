@@ -3,6 +3,7 @@ import {
     type GenerationLoopVerdict,
     readableReasoning,
 } from "@core/api/stream/generation-loop-detector"
+import { StreamBudget } from "@core/api/stream/StreamBudget"
 import { createIdentityFactory, type IdentityFactory } from "@core/api/transform/block-identity"
 import type { ApiStreamChunk, ApiStreamToolCallsChunk } from "@core/api/transform/stream"
 import { createStreamNormalizer, normalizeApiStream } from "@core/api/transform/stream-identity-normalizer"
@@ -13,6 +14,7 @@ import { isDeterministicToolPairingError } from "@core/context/context-managemen
 import { checkContextWindowExceededError } from "@core/context/context-management/context-error-handling"
 import type { ClineAssistantContent, ClineAssistantToolUseBlock, ClineStorageMessage } from "@shared/messages/content"
 import { splitResumedHostedResults } from "@shared/messages/hosted-tool-deferral"
+import { withProviderHandoff } from "@shared/provider-attempt-observer"
 import { Logger } from "@shared/services/Logger"
 import { isTurnEndingToolName, orderTurnEndingContentBlocks } from "../../../assistant-message-order"
 import { isRetryableProviderError } from "../../../auto-retry"
@@ -28,6 +30,7 @@ import type {
 } from "../../../stores/payload/TaskPayloadEnvelopes"
 import { describeExecutorFailure } from "../../contracts"
 import type { ProductionProviderChunk, ProductionProviderService } from "../ProductionProviderAdapter"
+import { DeepSeekStream, deepSeekMarkup, isDeepSeekModel } from "./DeepSeekMarkup"
 import { closeQuietly, detachOnAbort } from "./detachOnAbort"
 import { projectForEndpoint } from "./endpointMessages"
 import { materializeNativeToolCall, materializePartialNativeToolCall } from "./NativeToolCallMaterialization"
@@ -134,15 +137,17 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         if (!prepared) return
         const turn = new TurnRequest(prepared, { ...input.draft, turnId: prepared.turnId })
         const transientId = `provider:${prepared.turnId}`
-        // A GLM model served by an OpenAI-compatible gateway can write its call as
-        // text instead of returning a native tool call. The reply is parsed from
-        // that dialect restated in Dline's markup; history keeps what it sent.
+        let deepSeek = new DeepSeekStream()
         let replyModelId = turn.request.api.getModel().id
         let translateReply = createZaiToolMarkup(replyModelId)
         // The task can replace its handler mid-turn, and the replacement may
         // serve another model, so the dialect follows the model that answered.
-        const replyMarkup = (value: string, options?: ZaiToolMarkupOptions): string => {
+        const replyMarkup = (value: string, options?: ZaiToolMarkupOptions): string | undefined => {
             const modelId = turn.request.api.getModel().id
+            if (isDeepSeekModel(modelId)) {
+                const { nativeTools } = turn.request
+                return options?.holdOpenCall ? deepSeek.preview(value, nativeTools) : deepSeekMarkup(value, nativeTools)
+            }
             if (modelId !== replyModelId) {
                 replyModelId = modelId
                 translateReply = createZaiToolMarkup(modelId)
@@ -197,7 +202,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                 const stream = yield* this.openStream(turn, input.signal, retryBudget, clock, quotaWait)
                 if (!stream) return
                 try {
+                    const budget = new StreamBudget()
                     for await (const chunk of stream) {
+                        const pause = budget.pause()
+                        if (pause) await pause
                         if (input.signal.aborted) break
                         if (turnEnded && chunk.type !== "usage") {
                             // Leaving the loop closes the iterator; aborting the handler also
@@ -215,9 +223,10 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                                 break
                             case "text": {
                                 text += chunk.text
-                                const frame = partialParse.time("xml", () =>
-                                    xmlPreview.read(replyMarkup(text, { holdOpenCall: true })),
-                                )
+                                const frame = partialParse.time("xml", () => {
+                                    const markup = replyMarkup(text, { holdOpenCall: true }) ?? ""
+                                    return xmlPreview.read(markup, markup === text ? chunk.text : undefined)
+                                })
                                 prose = frame.prose
                                 // Judge this chunk's own prose. A verdict leaves before anything of
                                 // the stopped reply is shown: the check below the switch aborts the
@@ -338,6 +347,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                     streamCompletedAtMs = performance.now()
                     break
                 } catch (error) {
+                    turn.discardPreparation()
                     if (input.signal.aborted) throw error
                     // A provider can refuse a request for length after its first chunk too.
                     const overflow =
@@ -369,6 +379,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                     // The resent stream starts the reply over, so it is judged from scratch.
                     loopDetector.reset()
                     xmlPreview.resetProse()
+                    deepSeek = new DeepSeekStream()
                     loopVerdict = undefined
                     // Hosted calls the dropped stream left open get no result from it;
                     // the resent stream opens its own rows.
@@ -415,7 +426,12 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             const reasoningContent: ClineAssistantContent[] = [...reasoning.getRedactedThinking()]
             const thinking = reasoning.getCurrentReasoning()
             if (thinking) reasoningContent.push(thinking)
-            const interrupted = interruptedTurn(reasoningContent, reasoningText, assistantProse(replyMarkup(text)))
+            const markup = replyMarkup(text)
+            const interrupted = interruptedTurn(
+                reasoningContent,
+                reasoningText,
+                markup === undefined ? prose : assistantProse(markup),
+            )
             if (interrupted) yield { kind: "interrupted", transientId, ...interrupted }
             return
         }
@@ -431,10 +447,9 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         const request = turn.request
         // The reply is parsed from the model's dialect, while history keeps what it sent.
         const replyText = replyMarkup(text)
+        const written = replyText === undefined ? { text, tools: [] } : this.materializeXmlTools(replyText, xmlPreview)
         const materialized =
-            request.nativeTools || nativeTools.size > 0
-                ? this.materializeNativeTools(nativeTools, replyText, xmlPreview)
-                : this.materializeXmlTools(replyText, xmlPreview)
+            request.nativeTools || nativeTools.size > 0 ? this.materializeNativeTools(nativeTools, written) : written
         // The provider opens its reply with the results of calls an earlier reply
         // deferred, and only accepts the next request when the turn keeps them first.
         const hostedTurn = splitResumedHostedResults(hostedToolBlocks)
@@ -672,30 +687,46 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             const request = turn.request
             let iterator: AsyncIterator<ApiStreamChunk> | undefined
             let failure: unknown
+            const attempt = turn.beginAttempt()
+            let handedOff = false
+            const notify = () => {
+                if (handedOff || !request.onTransport || signal.aborted || attempt.signal.aborted) return
+                handedOff = true
+                try {
+                    request.onTransport(AbortSignal.any([attempt.signal, signal]))
+                } catch {
+                    Logger.debug("[provider] Skipped idle preparation after transport handoff")
+                }
+            }
             try {
                 clock.providerRequestStartedAtMs = performance.now()
                 clock.firstContentAtMs = undefined
-                const apiStream = request.api.createMessage(request.systemPrompt, messages, request.tools, {
-                    ...request.options,
-                    telemetryRole: "task",
-                    telemetryRequestId: request.turnId,
-                    telemetryAttempt: budget.attempts,
-                })
+                const apiStream = withProviderHandoff(notify, () =>
+                    request.api.createMessage(request.systemPrompt, messages, request.tools, {
+                        ...request.options,
+                        telemetryRole: "task",
+                        telemetryRequestId: request.turnId,
+                        telemetryAttempt: budget.attempts,
+                    }),
+                )
                 const normalizer = createStreamNormalizer(this.identities, {
                     carriedServerToolTraceId: (functionId) => turn.carriedServerToolTraceIds.get(functionId),
                 })
                 // Detached on abort: a transport that cannot abort a pending read must not
                 // hold Cancel until the provider decides to end the stream.
                 iterator = detachOnAbort(normalizeApiStream(apiStream, normalizer), signal)[Symbol.asyncIterator]()
-                const first = await iterator.next()
+                const reading = iterator
+                const first = await withProviderHandoff(notify, () => reading.next())
                 if (!first.done) {
                     clock.firstChunkAtMs = performance.now()
+                    notify()
                     return continueFrom(first.value, iterator)
                 }
                 failure = new Error("API stream ended without producing any content")
             } catch (error) {
                 failure = error
             }
+            turn.discardPreparation()
             await closeQuietly(iterator)
             if (signal.aborted) return undefined
             if (turn.stale && quota.resetAttempt !== "final") {
@@ -782,10 +813,8 @@ export class DefaultProductionProviderService implements ProductionProviderServi
      */
     private materializeNativeTools(
         tools: Map<string, PendingNativeTool>,
-        text: string,
-        preview: XmlToolPreview,
+        written: { text: string; tools: ToolUse[] },
     ): { text: string; tools: ToolUse[] } {
-        const written = this.materializeXmlTools(text, preview)
         // A gateway can return a call natively and leave the same call in the
         // text. Running both would execute it twice, so a text copy gives way to
         // the native call in the place the reply wrote it: dropping it and
@@ -864,7 +893,8 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         const invocation: ToolInvocationEnvelope = {
             kind: "tool_invocation",
             toolName: tool.name,
-            input: tool.params,
+            input: planned.executionInput ?? tool.params,
+            ...(planned.workingDirectory ? { workingDirectory: planned.workingDirectory } : {}),
             functionId: tool.function_id,
             dlineTid: tool.dline_tid,
             presentationId: tool.ts,

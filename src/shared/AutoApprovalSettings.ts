@@ -31,6 +31,21 @@ export type ConfigurablePermissionScope =
     | "focus_chain"
     | "subagent"
 
+export const FILESYSTEM_APPROVAL_KEYS = {
+    change: { workspace: "changeWorkspaceEntries", external: "changeExternalEntries" },
+    delete: { workspace: "deleteWorkspaceEntries", external: "deleteExternalEntries" },
+} as const
+
+export type FilesystemApprovalAction = "create" | "copy" | "delete" | "move" | "rename"
+export type FilesystemApprovalKey = (typeof FILESYSTEM_APPROVAL_KEYS)[keyof typeof FILESYSTEM_APPROVAL_KEYS][
+    | "workspace"
+    | "external"]
+export type FilesystemApprovalActions = Partial<Record<FilesystemApprovalKey, boolean>>
+
+export function isFilesystemApprovalAction(value: unknown): value is FilesystemApprovalAction {
+    return value === "create" || value === "copy" || value === "delete" || value === "move" || value === "rename"
+}
+
 export interface AutoApprovalSettings {
     // Version for race condition prevention (incremented on every change)
     version: number
@@ -56,7 +71,7 @@ export interface AutoApprovalSettings {
         useMcp: boolean // Use MCP servers
         generateImages?: boolean // Generate images through configured providers
         focusChain: boolean // Auto-approve focus chain overrides
-    }
+    } & FilesystemApprovalActions
     /**
      * Per-scope automation ceilings.
      *

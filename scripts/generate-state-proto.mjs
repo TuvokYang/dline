@@ -19,9 +19,10 @@ const STATE_KEYS_PATH = "src/shared/storage/state-keys.ts"
 const STATE_PROTO_PATH = "proto/dline/state.proto"
 const RESERVED_PROTO_LINES = {
     Secrets: ["reserved 48;", 'reserved "openai_codex_oauth_credentials";'],
-    // Removed per-mode model selection and legacy reasoning-effort keys; their
-    // numbers and names stay reserved so old payloads cannot be misread.
+    // Retired settings keep both their numbers and names out of future payloads.
     Settings: [
+        "reserved 154;",
+        'reserved "enable_parallel_tool_calling";',
         "reserved 47, 52, 53, 74, 75, 76, 87, 92, 93, 114, 115, 116;",
         'reserved "plan_mode_reasoning_effort", "plan_mode_open_router_model_id", "plan_mode_open_router_model_info";',
         'reserved "plan_mode_oca_model_id", "plan_mode_oca_model_info", "plan_mode_oca_reasoning_effort";',

@@ -7,8 +7,10 @@ import {
     UpdateSubagentConfigRequest,
 } from "@shared/proto/dline/file"
 import { ApiProfile, ApiProfilesResponse } from "@shared/proto/dline/profile"
+import type { UiLanguage } from "@shared/UiLanguage"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient } from "@/services/grpc-client"
 import SubagentRow from "../SubagentRow"
 
@@ -35,7 +37,7 @@ const TOOL_GROUPS = [
         tools: [
             { name: "read_file", description: "Read files and directories", isReadOnly: true },
             { name: "search_files", description: "Search files by pattern", isReadOnly: true },
-            { name: "attempt_completion", description: "Finish the subagent run", isReadOnly: true, required: true },
+            { name: "attempt_completion", description: "Finish the subagent run", isReadOnly: false, required: true },
         ],
     },
     {
@@ -51,6 +53,19 @@ const TOOL_GROUPS = [
             { name: "load_mcp", description: "Connect to an MCP server", isReadOnly: true },
             { name: "use_mcp_tool", description: "Call an MCP tool", isReadOnly: true },
             { name: "access_mcp_resource", description: "Read an MCP resource", isReadOnly: true },
+        ],
+    },
+]
+
+const sampleTools = TOOL_GROUPS.flatMap(({ tools }) => tools)
+const SAMPLE_TOOL_GROUPS = [
+    { name: "Read-only", tools: sampleTools.filter((tool) => tool.isReadOnly) },
+    {
+        name: "Write",
+        tools: [
+            ...sampleTools.filter((tool) => !tool.isReadOnly),
+            { name: "replace_in_file", description: "Edit an existing file", isReadOnly: false },
+            { name: "write_to_file", description: "Write a new file", isReadOnly: false },
         ],
     },
 ]
@@ -111,6 +126,58 @@ const CAPABILITIES = SubagentCapabilitiesResponse.create({
     ],
 })
 
+const PREVIEW_AGENT = SubagentInfo.create({
+    ...AGENT,
+    path: "/workspace/.agents/subagents/reviewer-mcp-preview.yml",
+    tools: [...AGENT.tools, "access_mcp_resource", "load_skill", "load_workflow"],
+    mcp: [
+        { server: "mcp-gateway", tools: ["search_docs", "fetch_page"], resources: [] },
+        { server: "workspace-docs", tools: ["query"], resources: ["workspace://guide"] },
+    ],
+})
+
+const SAMPLE_CAPABILITIES = SubagentCapabilitiesResponse.create({
+    ...CAPABILITIES,
+    workflows: [
+        ...CAPABILITIES.workflows,
+        {
+            name: "release-checklist",
+            description: "Review release readiness and the required verification evidence.",
+            scope: "global",
+            path: "release-checklist.md",
+            available: true,
+        },
+    ],
+    mcp: [
+        {
+            name: "mcp-gateway",
+            available: true,
+            tools: [
+                { name: "search_docs", description: "Search the documentation for a keyword." },
+                { name: "fetch_page", description: "Read a specific documentation page." },
+                { name: "list_sources", description: "List available documentation sources." },
+            ],
+            resources: [{ uri: "docs://guidelines/index", description: "Documentation index." }],
+        },
+        {
+            name: "workspace-docs",
+            available: true,
+            tools: [{ name: "query", description: "Search workspace documentation." }],
+            resources: [{ uri: "workspace://guide", description: "Workspace guide." }],
+        },
+        {
+            name: "wiki",
+            available: true,
+            tools: [{ name: "read_article", description: "Read a wiki article." }],
+        },
+        {
+            name: "archived-docs",
+            unavailableReason: "The server is not connected.",
+            tools: [{ name: "find_archive", description: "Search archived documentation." }],
+        },
+    ],
+})
+
 const PROFILES = [
     ApiProfile.create({ id: "review", name: "review-profile", enabled: true, usedFor: ["subagents"] }),
     ApiProfile.create({ id: "fast", name: "fast-profile", enabled: true, usedFor: ["subagents"] }),
@@ -155,7 +222,10 @@ declare global {
 
 // In-memory "file": the stored agent is the authoritative YAML stand-in and every
 // successful updateSubagentConfig write is recorded as a JSON patch for assertions.
-const stored = new Map<string, SubagentInfo>([[AGENT_PATH, AGENT]])
+const stored = new Map<string, SubagentInfo>([
+    [AGENT_PATH, AGENT],
+    [PREVIEW_AGENT.path, PREVIEW_AGENT],
+])
 const patches: PatchRecord[] = []
 const heldSaves: {
     request: UpdateSubagentConfigRequest
@@ -237,20 +307,24 @@ function plainAgent(agent: SubagentInfo | undefined): StoredAgentJson | undefine
     }
 }
 
-function clonePatches(): PatchRecord[] {
-    return patches.map((patch) => ({
-        ...patch,
-        tools: [...patch.tools],
-        skills: [...patch.skills],
-        workflows: [...patch.workflows],
-        rules: patch.rules.map((rule) => ({ ...rule })),
-        mcp: patch.mcp.map((entry) => ({ ...entry, tools: [...entry.tools], resources: [...entry.resources] })),
-    }))
+function clonePatches(path: string): PatchRecord[] {
+    return patches
+        .filter((patch) => patch.subagentPath === path)
+        .map((patch) => ({
+            ...patch,
+            tools: [...patch.tools],
+            skills: [...patch.skills],
+            workflows: [...patch.workflows],
+            rules: patch.rules.map((rule) => ({ ...rule })),
+            mcp: patch.mcp.map((entry) => ({ ...entry, tools: [...entry.tools], resources: [...entry.resources] })),
+        }))
 }
 
-export function SubagentRowStoryFixture() {
+export function SubagentRowStoryFixture({ sampleCatalog = false }: { sampleCatalog?: boolean }) {
+    const agent = sampleCatalog ? PREVIEW_AGENT : AGENT
     const [ready, setReady] = useState(false)
     const [mountId, setMountId] = useState(0)
+    const [language, setLanguage] = useState<UiLanguage>("en")
 
     useEffect(() => {
         const originals = {
@@ -262,8 +336,9 @@ export function SubagentRowStoryFixture() {
             openFile: FileServiceClient.openFile,
             deleteSubagentFile: FileServiceClient.deleteSubagentFile,
         }
-        FileServiceClient.getAvailableTools = async () => AvailableToolsResponse.create({ groups: TOOL_GROUPS })
-        FileServiceClient.getSubagentCapabilities = async () => CAPABILITIES
+        FileServiceClient.getAvailableTools = async () =>
+            AvailableToolsResponse.create({ groups: sampleCatalog ? SAMPLE_TOOL_GROUPS : TOOL_GROUPS })
+        FileServiceClient.getSubagentCapabilities = async () => (sampleCatalog ? SAMPLE_CAPABILITIES : CAPABILITIES)
         FileServiceClient.getApiProfiles = async () => ApiProfilesResponse.create({ profiles: PROFILES })
         FileServiceClient.updateSubagentConfig = (request) => {
             if (holdNextSave) {
@@ -273,12 +348,12 @@ export function SubagentRowStoryFixture() {
             return executeSave(request)
         }
         FileServiceClient.refreshSubagents = async () =>
-            RefreshedSubagents.create({ globalSubagents: [], localSubagents: [...stored.values()] })
+            RefreshedSubagents.create({ globalSubagents: [], localSubagents: [stored.get(agent.path) ?? agent] })
         FileServiceClient.openFile = async () => Empty.create({})
         FileServiceClient.deleteSubagentFile = async () => ({ globalSubagentsToggles: {}, localSubagentsToggles: {} })
         window.__SUBAGENT_ROW_FIXTURE__ = {
-            getPatches: () => clonePatches(),
-            getStoredAgent: () => plainAgent(stored.get(AGENT_PATH)),
+            getPatches: () => clonePatches(agent.path),
+            getStoredAgent: () => plainAgent(stored.get(agent.path)),
         }
         setReady(true)
         return () => {
@@ -291,12 +366,16 @@ export function SubagentRowStoryFixture() {
             FileServiceClient.deleteSubagentFile = originals.deleteSubagentFile
             delete window.__SUBAGENT_ROW_FIXTURE__
         }
-    }, [])
+    }, [agent, sampleCatalog])
 
     return (
-        <main className="mx-auto max-w-[720px] p-4 text-foreground" data-testid="subagent-row-fixture">
+        <main
+            className="composer-menu mx-auto max-w-[720px] bg-[var(--menu-surface)] p-4 text-foreground"
+            data-testid="subagent-row-fixture">
             <div className="mb-3 rounded border border-editor-group-border bg-text-block-background p-3 text-xs">
-                <div className="font-semibold">Storybook fixture · in-memory RPC mock</div>
+                <div className="font-semibold">
+                    {sampleCatalog ? "子智能体能力 · 展开 reviewer 后切换页签" : "Storybook fixture · in-memory RPC mock"}
+                </div>
                 <p className="mb-0 mt-1 text-description">
                     Renders the production SubagentRow with its RPC methods replaced by this fixture's in-memory mock: nothing is
                     written to a real subagent file and no subagent (Runner) is launched. Do not copy this mock wiring into
@@ -326,17 +405,22 @@ export function SubagentRowStoryFixture() {
                 <Button onClick={() => setMountId((current) => current + 1)} size="xs" variant="secondary">
                     Reopen editor
                 </Button>
+                <Button onClick={() => setLanguage(language === "en" ? "zh-CN" : "en")} size="xs" variant="secondary">
+                    {language === "en" ? "切换为中文" : "Switch to English"}
+                </Button>
             </div>
             {ready && (
                 // Reopen must mount the row from the stored (in-memory YAML) agent, so a
                 // remounted editor reads the acknowledged state instead of a stale prop.
-                <SubagentRow
-                    agent={stored.get(AGENT_PATH) ?? AGENT}
-                    isGlobal={false}
-                    key={mountId}
-                    onDelete={() => undefined}
-                    onToggle={async () => undefined}
-                />
+                <UiLanguageProvider language={language}>
+                    <SubagentRow
+                        agent={stored.get(agent.path) ?? agent}
+                        isGlobal={false}
+                        key={mountId}
+                        onDelete={() => undefined}
+                        onToggle={async () => undefined}
+                    />
+                </UiLanguageProvider>
             )}
         </main>
     )

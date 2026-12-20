@@ -280,7 +280,6 @@ export const processUrlTypes = async (
         }
 
         const match = matches[i]
-        console.log(`Processing URL ${i + 1} of ${matches.length}: ${match.url}`)
 
         try {
             // Check if URL is an image
@@ -298,7 +297,7 @@ export const processUrlTypes = async (
             // Notify progress with a new array to ensure React detects changes
             onProgress([...matches])
         } catch (err) {
-            console.log(`URL check error: ${match.url}`, err)
+            console.log("MCP preview URL check failed", err)
             match.isProcessed = true
 
             // Update state even on error

@@ -2,16 +2,26 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { ToolUse } from "@core/assistant-message"
+import { showSystemNotification } from "@integrations/notifications"
+import { ShowMessageType } from "@shared/proto/dline/host/window"
 import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it, vi } from "vitest"
+import { taskApiResolver } from "@/test/task-api-resolver"
+import { resolveToolInteractionPolicy } from "../../executors/tool/production/ToolInteractionPolicy"
+import { AskFollowupQuestionToolHandler } from "../../tools/handlers/AskFollowupQuestionToolHandler"
 import { ExecuteCommandToolHandler } from "../../tools/handlers/ExecuteCommandToolHandler"
 import { FocusChainHandler } from "../../tools/handlers/FocusChainHandler"
+import { GenerateExplanationToolHandler } from "../../tools/handlers/GenerateExplanationToolHandler"
 import { PhaseReportHandler } from "../../tools/handlers/PhaseReportHandler"
 import { QnaRespondHandler } from "../../tools/handlers/QnaRespondHandler"
 import { SpawnTaskHandler } from "../../tools/handlers/SpawnTaskHandler"
 import { WorkingRespondHandler } from "../../tools/handlers/WorkingRespondHandler"
 import { DefaultToolHandlerState } from "../../tools/state/ToolHandlerState"
 import type { TaskConfig } from "../../tools/types/TaskConfig"
+
+const notices = vi.hoisted(() => vi.fn(async () => undefined))
+vi.mock("@/hosts/host-provider", () => ({ HostProvider: { window: { showMessage: notices } } }))
+vi.mock("@core/controller/task/explainChangesShared", () => ({}))
 
 vi.mock("@core/prompts/i18n", () => ({
     getPrompt: vi.fn(() => "prompt"),
@@ -22,6 +32,7 @@ vi.mock("@core/prompts/responses", () => ({
     formatResponse: {
         toolResult: vi.fn((text: string) => text),
         toolDenied: vi.fn(() => "denied"),
+        invalidFollowup: () => "invalid follow-up",
         toolError: vi.fn((text: string) => text),
     },
 }))
@@ -86,6 +97,76 @@ function config(
 }
 
 describe("handler interaction matrix", () => {
+    it("reports an explanation failure once outside chat and preserves its model response", async () => {
+        const task = config()
+        const detail = "Explanation configuration unavailable"
+        Object.assign(task, {
+            services: {
+                stateManager: {
+                    getUiLanguagePreference: () => "zh-CN",
+                    resolveApiConfiguration: () => {
+                        throw new Error(detail)
+                    },
+                },
+            },
+        })
+        const call = block(DlineDefaultTool.GENERATE_EXPLANATION, { title: "Example", from_ref: "HEAD" })
+        const response = await new GenerateExplanationToolHandler().execute(task, call)
+        expect(response).toContain(detail)
+        expect(notices).toHaveBeenCalledExactlyOnceWith({ type: ShowMessageType.ERROR, message: expect.stringContaining(detail) })
+        expect(task.callbacks.say).not.toHaveBeenCalled()
+        expect(task.interactions.open).not.toHaveBeenCalled()
+    })
+
+    it("rejects an unfinished options list before automatic presentation, notification or a live dialog", async () => {
+        const task = config()
+        const present = vi.fn()
+        Object.assign(task.interactions, { present })
+        Object.assign(task, { yoloModeToggled: true })
+        task.autoApprovalSettings.enableNotifications = true
+        vi.mocked(showSystemNotification).mockClear()
+        const call = block(DlineDefaultTool.ASK, { question: "Which?", options: '["One", "Two"' })
+        const result = await resolveToolInteractionPolicy(task, call)
+        expect(result).toBeUndefined()
+        await new AskFollowupQuestionToolHandler().execute(task, call)
+        expect(task.taskState.consecutiveMistakeCount).toBe(1)
+        expect(present).not.toHaveBeenCalled()
+        expect(task.interactions.open).not.toHaveBeenCalled()
+        expect(showSystemNotification).not.toHaveBeenCalled()
+    })
+
+    it("preserves choices verbatim and accepts a different typed reply", async () => {
+        const task = config({ actionId: "reply", text: "Only docs" })
+        task.autoApprovalSettings.enableNotifications = true
+        vi.mocked(showSystemNotification).mockClear()
+        const question = "Which workspace?"
+        const options = ["All workspaces", "I will provide a path"]
+        const call = block(DlineDefaultTool.ASK, { question, options: JSON.stringify(options) })
+        const result = await new AskFollowupQuestionToolHandler().execute(task, call)
+        expect(task.interactions.open).toHaveBeenCalledWith(
+            expect.objectContaining({ kind: "followup", presentation: JSON.stringify({ question, options }) }),
+        )
+        expect(showSystemNotification).toHaveBeenCalledWith(
+            expect.objectContaining({ message: question, target: { taskId: "task-1", messageTs: 100 } }),
+        )
+        expect(result).toBe("<feedback>\nOnly docs\n</feedback>")
+        expect(task.callbacks.updateClineMessage).not.toHaveBeenCalled()
+    })
+
+    it("resumes a legacy question without choices or another notification", async () => {
+        const task = config()
+        task.autoApprovalSettings.enableNotifications = true
+        vi.mocked(showSystemNotification).mockClear()
+        const call = block(DlineDefaultTool.ASK, { question: "Path?" })
+        const result = await new AskFollowupQuestionToolHandler().continueInteraction(task, call, {
+            actionId: "reply",
+            draft: { text: "docs/guide", images: [], files: [] },
+        })
+        expect(result).toBe("<feedback>\ndocs/guide\n</feedback>")
+        expect(task.interactions.open).not.toHaveBeenCalled()
+        expect(showSystemNotification).not.toHaveBeenCalled()
+    })
+
     it("opens Q&A as qna_response", async () => {
         const taskConfig = config()
         await new QnaRespondHandler().execute(taskConfig, block(DlineDefaultTool.QNA_RESPOND, { response: "Answer" }))
@@ -142,7 +223,7 @@ describe("handler interaction matrix", () => {
             api: { getModel: vi.fn(() => ({ id: "test-model" })) },
             services: {
                 stateManager: {
-                    getApiConfiguration: vi.fn(() => ({})),
+                    resolveApiConfiguration: taskApiResolver(taskConfig.taskId),
                     getGlobalSettingsKey: vi.fn(() => "act"),
                 },
                 commandPermissionController: { validateCommand: vi.fn(() => ({ allowed: true })) },
@@ -182,7 +263,7 @@ describe("handler interaction matrix", () => {
                 api: { getModel: vi.fn(() => ({ id: "test-model" })) },
                 services: {
                     stateManager: {
-                        getApiConfiguration: vi.fn(() => ({})),
+                        resolveApiConfiguration: taskApiResolver(taskConfig.taskId),
                         getGlobalSettingsKey: vi.fn(() => "act"),
                     },
                     commandPermissionController: { validateCommand: vi.fn(() => ({ allowed: true })) },
@@ -224,14 +305,14 @@ describe("handler interaction matrix", () => {
         }
     })
 
-    it("reads the latest command timeout setting for each launch in the current task", async () => {
+    it("keeps long auto-approved commands silent and reads the latest timeout on each launch", async () => {
         let configuredTimeout = 1800
         const taskConfig = config({ actionId: "approve" })
         Object.assign(taskConfig, {
             api: { getModel: vi.fn(() => ({ id: "test-model" })) },
             services: {
                 stateManager: {
-                    getApiConfiguration: vi.fn(() => ({})),
+                    resolveApiConfiguration: taskApiResolver(taskConfig.taskId),
                     getGlobalSettingsKey: vi.fn((key: string) =>
                         key === "mode" ? "act" : key === "terminalCommandTimeoutSeconds" ? configuredTimeout : undefined,
                     ),
@@ -240,26 +321,30 @@ describe("handler interaction matrix", () => {
                 ignoreController: { validateDirectoryAccess: vi.fn(() => true), validateCommand: vi.fn(() => undefined) },
             },
             autoApprover: { shouldAutoApproveTool: vi.fn(() => [true, true]) },
-            autoApprovalSettings: { enableNotifications: false },
+            admissionOutcome: undefined,
+            autoApprovalSettings: { enableNotifications: true },
             isMultiRootEnabled: false,
         })
-        taskConfig.callbacks.executeCommandTool = vi.fn(async () => ({
-            userRejected: false,
-            result: "ok",
-            completed: true,
-            exitCode: 0,
-            signal: null,
-        }))
-
-        await new ExecuteCommandToolHandler().execute(
-            taskConfig,
-            block(DlineDefaultTool.BASH, { command: "echo first", requires_approval: "false" }),
-        )
-        configuredTimeout = 3600
-        await new ExecuteCommandToolHandler().execute(
-            taskConfig,
-            block(DlineDefaultTool.BASH, { command: "echo second", requires_approval: "false", synchronous: "true" }),
-        )
+        taskConfig.callbacks.executeCommandTool = vi.fn(async () => {
+            await vi.advanceTimersByTimeAsync(60_000)
+            return { userRejected: false, result: "ok", completed: true, exitCode: 0, signal: null }
+        })
+        vi.mocked(showSystemNotification).mockClear()
+        vi.useFakeTimers()
+        try {
+            await new ExecuteCommandToolHandler().execute(
+                taskConfig,
+                block(DlineDefaultTool.BASH, { command: "echo first", requires_approval: "false" }),
+            )
+            configuredTimeout = 3600
+            await new ExecuteCommandToolHandler().execute(
+                taskConfig,
+                block(DlineDefaultTool.BASH, { command: "echo second", requires_approval: "false", synchronous: "true" }),
+            )
+            expect(showSystemNotification).not.toHaveBeenCalled()
+        } finally {
+            vi.useRealTimers()
+        }
 
         expect(taskConfig.callbacks.executeCommandTool).toHaveBeenNthCalledWith(
             1,

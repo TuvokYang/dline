@@ -1,15 +1,12 @@
 import { parseMcpServerResponse } from "@shared/chat/mcpResponseRows"
 import { findApiFailurePresentedBy } from "@shared/combineErrorRetryMessages"
-import { readCommandRow } from "@shared/commandRow"
 import {
     COMPLETION_RESULT_CHANGES_FLAG,
     UiApiReqInfo,
     UiAskQuestion,
     UiAskSpawnTask,
-    UiAskUseMcpServer,
     UiMakePlanResponse,
     UiMessage,
-    UiSayGenerateExplanation,
     UiSayTool,
 } from "@shared/ExtensionMessage"
 import { parseImageGenerationPresentation } from "@shared/image-generation"
@@ -19,19 +16,16 @@ import { BooleanRequest, StringRequest } from "@shared/proto/dline/common"
 import { Mode } from "@shared/storage/types"
 import deepEqual from "fast-deep-equal"
 import {
-    ArrowRightIcon,
     BellIcon,
-    CheckIcon,
-    ChevronDownIcon,
-    ChevronRightIcon,
-    CircleSlashIcon,
     CircleXIcon,
     FileCode2Icon,
-    FilePlus2Icon,
     FoldVerticalIcon,
+    GitBranchPlusIcon,
     ImageUpIcon,
     LightbulbIcon,
+    ListPlusIcon,
     LoaderCircleIcon,
+    MessageCircleQuestionIcon,
     RefreshCwIcon,
     SettingsIcon,
     SquareArrowOutUpRightIcon,
@@ -39,16 +33,18 @@ import {
 } from "lucide-react"
 import { MouseEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { OptionsButtons } from "@/components/chat/OptionsButtons"
+import { toolIcon as toolIconClass } from "@/components/chat/ToolPresentation"
 import { CheckmarkControl } from "@/components/common/CheckmarkControl"
 import { WithCopyButton } from "@/components/common/CopyButton"
+import { TargetLink } from "@/components/common/TargetLink"
 import McpResponseDisplay from "@/components/mcp/chat-display/McpResponseDisplay"
+import { UiPreviewCard } from "@/components/ui-preview/UiPreviewCard"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useWorkspaceDisplayPath } from "@/hooks/useWorkspaceDisplayPath"
 import { type UiMessageKey } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { FileServiceClient, UiServiceClient } from "@/services/grpc-client"
-import { getMcpServerDisplayName } from "@/utils/mcp"
 import CodeAccordian from "../common/CodeAccordian"
 import AgentUpdateRow from "./AgentUpdateRow"
 import { ApiErrorBox } from "./ApiErrorBox"
@@ -57,19 +53,21 @@ import { cancelTaskActivities } from "./activity/useTaskActivities"
 import { BrowserMessageSummary } from "./browser-session/BrowserMessageSummary"
 import CodeExecutionRow from "./CodeExecutionRow"
 import { CommandOutputContent, CommandOutputRow } from "./CommandOutputRow"
+import { CompactionFailureRow } from "./CompactionFailureRow"
 import { CollapsedCompactionSummary, ExpandedCompactionSummary } from "./CompactionSummaryView"
-import { CompletionOutputRow } from "./CompletionOutputRow"
+import { CompletedPlanIcon, CompletionOutputRow } from "./CompletionOutputRow"
 import { ChatUiText } from "./chat-view/components/ChatUiText"
 import { CheckpointMarker } from "./chat-view/components/messages/CheckpointMarker"
 import type { RowExpansionOrigin } from "./chat-view/types/chatTypes"
 import { attemptElapsedMs, formatElapsedDuration } from "./chat-view/utils/attemptElapsed"
-import { collectMcpResponseTexts, resolveApiErrorMessage } from "./chat-view/utils/messageUtils"
+import { resolveApiErrorMessage } from "./chat-view/utils/messageUtils"
 import { describeCompactionFailure } from "./compaction-failure-label"
 import { CHAT_ROW_HEADER_CLASSNAMES, TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import { DiffEditRow } from "./DiffEditRow"
 import { EditResultRow } from "./EditResultRow"
 import ErrorRow from "./ErrorRow"
 import { FeatureTip } from "./FeatureTip"
+import { FilesystemOperationRow } from "./FilesystemOperationRow"
 import { FocusChainChangeRow } from "./FocusChainChangeRow"
 import GenerateReportRow from "./GenerateReportRow"
 import HookMessage from "./HookMessage"
@@ -80,6 +78,7 @@ import { MarkdownRow } from "./MarkdownRow"
 import McpCallRow from "./McpCallRow"
 import NewTaskPreview from "./NewTaskPreview"
 import PlanCompletionOutputRow from "./PlanCompletionOutputRow"
+import { PreviewDisclosure, PreviewHeader } from "./PreviewDisclosure"
 import QnaOutputRow from "./QnaOutputRow"
 import QuoteButton from "./QuoteButton"
 import { ReportBugRow } from "./ReportBugRow"
@@ -152,6 +151,8 @@ interface ChatRowProps {
     onCancelCommand?: () => void
     mode?: Mode
     isRequestInProgress?: boolean
+    /** Only the live approval host may present an ask as awaiting a decision. */
+    pendingApproval?: boolean
 }
 
 export interface QuoteButtonState {
@@ -229,10 +230,34 @@ function AutoRetryErrorBox({ info, startedAt }: { info: AutoRetryInfo; startedAt
     )
 }
 
+function isLongForm({ ask, say }: UiMessage) {
+    return ask === "make_plan" || ask === "generate_report" || ask === "completion_result" || say === "completion_result"
+}
+
+function isBoundedCard(message: UiMessage) {
+    if (isLongForm(message)) return false
+    return (
+        message.say !== "task" &&
+        message.say !== "user_feedback" &&
+        message.say !== "text" &&
+        message.say !== "checkpoint_created"
+    )
+}
+
 const ChatRow = memo(
     (props: ChatRowProps) => (
-        <div className="relative pt-2.5 px-4">
-            <ChatRowContent {...props} />
+        <div className="relative px-4">
+            <div
+                className={cn(
+                    "chat-message relative pt-2.5 has-[>.file-edit-list]:pt-1 has-[>.preview-disclosure]:pt-1",
+                    props.message.say === "checkpoint_created" && "max-w-full",
+                    (isLongForm(props.message) || props.message.ask === "followup" || props.message.ask === "qna_respond") &&
+                        "chat-output-card pt-[1.25rem] pb-1.5",
+                    isBoundedCard(props.message) && "chat-card-viewport",
+                    (props.message.say === "user_feedback" || props.message.say === "task") && "chat-user-message",
+                )}>
+                <ChatRowContent {...props} />
+            </div>
         </div>
     ),
     deepEqual,
@@ -253,11 +278,10 @@ export const ChatRowContent = memo(
         onSetQuote,
         onCancelCommand,
         mode,
+        pendingApproval = false,
     }: ChatRowContentProps) => {
         const {
             backgroundEditEnabled,
-            mcpServers,
-            mcpMarketplaceCatalog,
             onRelinquishControl,
             vscodeTerminalExecutionMode,
             clineMessages,
@@ -333,20 +357,7 @@ export const ChatRowContent = memo(
         const type = message.type === "ask" ? message.ask : message.say
 
         const isCommandMessage = type === "command"
-        // Check if command has output to determine if it's actually executing
-        const _commandHasOutput = (readCommandRow(message).output ?? "").length > 0
-        // Use commandStatus to determine state; legacy messages without commandStatus are treated as completed
         const isCommandExecuting = isCommandMessage && message.commandStatus === "running"
-        // A command row without a status has not reported any outcome yet. Reading
-        // that as "completed" made an unexecuted command render as Completed,
-        // which is the one direction a status may never guess: it claims work
-        // that never ran. The writers always seed `pending` (MessageChannel and
-        // createCanonicalAskRow), so a missing status is an unsettled row.
-        const isCommandPending = isCommandMessage && (message.commandStatus === "pending" || message.commandStatus === undefined)
-        const isCommandSkipped = isCommandMessage && message.commandStatus === "skipped"
-        const isCommandFailed = isCommandMessage && message.commandStatus === "failed"
-        const isCommandCancelled = isCommandMessage && message.commandStatus === "cancelled"
-        const isCommandInterrupted = isCommandMessage && message.commandStatus === "interrupted"
         const isCommandCompleted = isCommandMessage && message.commandStatus === "completed"
 
         // The canonical task view names the running task; the history item can be
@@ -358,8 +369,6 @@ export const ChatRowContent = memo(
             (message.activityId && runningTaskId && runningTaskInstanceId
                 ? () => void cancelTaskActivities(runningTaskId, [message.activityId as string], runningTaskInstanceId)
                 : undefined)
-
-        const isMcpServerResponding = isLast && lastModifiedMessage?.say === "mcp_server_request_started"
 
         const handleToggle = useCallback(() => {
             onToggleExpand(message.ts)
@@ -459,59 +468,20 @@ export const ChatRowContent = memo(
                 case "command":
                     return [null, null]
                 case "use_mcp_server":
-                    const mcpServerUse = JSON.parse(message.text || "{}") as UiAskUseMcpServer
-                    const serverDisplayName = getMcpServerDisplayName(mcpServerUse.serverName, mcpMarketplaceCatalog)
-                    return [
-                        isMcpServerResponding ? (
-                            <ProgressIndicator />
-                        ) : (
-                            <span className="codicon codicon-server text-foreground mb-[-1.5px]" />
-                        ),
-                        message.type === "ask" ? (
-                            <span className="ph-no-capture font-bold text-foreground break-words">
-                                {mcpServerUse.type === "use_mcp_tool" ? (
-                                    <ChatUiText
-                                        slots={{
-                                            server: <code className="break-all">{serverDisplayName}</code>,
-                                        }}
-                                        text={t("chatRows.header.mcpUseTool", { server: "{server}" })}
-                                    />
-                                ) : (
-                                    <ChatUiText
-                                        slots={{
-                                            server: <code className="break-all">{serverDisplayName}</code>,
-                                        }}
-                                        text={t("chatRows.header.mcpAccessResource", { server: "{server}" })}
-                                    />
-                                )}
-                            </span>
-                        ) : (
-                            <span className="ph-no-capture font-bold text-foreground break-words">
-                                <ChatUiText
-                                    slots={{ server: <code className="break-all">{serverDisplayName}</code> }}
-                                    text={t("chatRows.header.mcpUsingServer", { server: "{server}" })}
-                                />
-                            </span>
-                        ),
-                    ]
+                    return [null, null]
                 case "completion_result":
                     return [
-                        <span className="codicon codicon-check text-success mb-[-1.5px]" />,
+                        <CompletedPlanIcon />,
                         <span className="text-success font-bold">{t("chatRows.header.taskCompleted")}</span>,
                     ]
                 case "api_req_started":
                     // API request rows no longer render the request payload/cost accordion.
                     // Thinking/reasoning is handled directly in the api_req_started renderer below.
                     return [null, null]
-                case "followup":
-                    return [
-                        <span className="codicon codicon-question text-foreground mb-[-1.5px]" />,
-                        <span className="font-bold text-foreground">{t("chatRows.header.question")}</span>,
-                    ]
                 default:
                     return [null, null]
             }
-        }, [type, isMcpServerResponding, message.type, message.text, mcpMarketplaceCatalog, t])
+        }, [type, message.type, message.text, t])
 
         // Counted from the user input that started this attempt, so a later
         // attempt in the same task measures its own turn instead of the task.
@@ -587,12 +557,7 @@ export const ChatRowContent = memo(
 
         // Auto-collapse when command completes (once per command)
         useEffect(() => {
-            // A command row is streamed before it has any status, and a missing
-            // status reads as "completed" so legacy rows still collapse. Those two
-            // rules meet on a partial row, which would collapse the command before
-            // it ever ran and latch that choice for the rest of its life, hiding
-            // every later state behind the one-line summary. Only a settled row
-            // can be finished.
+            // A streamed preview does not own the completed row's one automatic collapse.
             if (isCommandMessage && !message.partial && isCommandCompleted && !autoCollapsedCommands.has(message.ts)) {
                 autoCollapsedCommands.add(message.ts)
                 commandCollapsedCache.set(message.ts, true)
@@ -667,6 +632,7 @@ export const ChatRowContent = memo(
                             ) : (
                                 <CodeAccordian
                                     code={Array.isArray(tool.content) ? tool.content.join("\n\n") : tool.content}
+                                    fileEdit
                                     isExpanded={isExpanded}
                                     onToggleExpand={handleToggle}
                                     path={tool.path ?? ""}
@@ -678,6 +644,7 @@ export const ChatRowContent = memo(
                     return (
                         <CodeAccordian
                             code={Array.isArray(tool.content) ? tool.content.join("\n\n") : tool.content}
+                            fileEdit
                             isExpanded={isExpanded}
                             onToggleExpand={handleToggle}
                             path={tool.path ?? ""}
@@ -698,6 +665,7 @@ export const ChatRowContent = memo(
                             ) : (
                                 <CodeAccordian
                                     code={Array.isArray(tool.content) ? tool.content.join("\n\n") : (tool.content ?? "")}
+                                    fileEdit
                                     isExpanded={isExpanded}
                                     isLoading={message.partial}
                                     onToggleExpand={handleToggle}
@@ -730,7 +698,7 @@ export const ChatRowContent = memo(
                                 {isImage ? <ImageUpIcon className="size-2" /> : <FileCode2Icon className="size-2" />}
                                 {tool.operationIsLocatedInWorkspace === false &&
                                     toolIcon("sign-out", "yellow", -90, t("chatRows.header.outsideWorkspace"))}
-                                <span className="font-bold">{t("chatRows.header.readFile")}</span>
+                                <span className="font-bold">{t("chatRows.header.readFile", { ask: pendingApproval })}</span>
                             </div>
                             <div className="bg-code rounded-sm overflow-hidden border border-editor-group-border">
                                 {/* Only a non-image path opens an editor, so only that case is
@@ -766,7 +734,7 @@ export const ChatRowContent = memo(
                                 {tool.operationIsLocatedInWorkspace === false &&
                                     toolIcon("sign-out", "yellow", -90, t("chatRows.header.outsideWorkspaceDirectory"))}
                                 <span style={{ fontWeight: "bold" }}>
-                                    {t("chatRows.header.listFilesTopLevel", { ask: message.type === "ask" })}
+                                    {t("chatRows.header.listFilesTopLevel", { ask: pendingApproval })}
                                 </span>
                             </div>
                             <CodeAccordian
@@ -786,7 +754,7 @@ export const ChatRowContent = memo(
                                 {tool.operationIsLocatedInWorkspace === false &&
                                     toolIcon("sign-out", "yellow", -90, t("chatRows.header.outsideWorkspaceDirectory"))}
                                 <span style={{ fontWeight: "bold" }}>
-                                    {t("chatRows.header.listFilesRecursive", { ask: message.type === "ask" })}
+                                    {t("chatRows.header.listFilesRecursive", { ask: pendingApproval })}
                                 </span>
                             </div>
                             <CodeAccordian
@@ -806,7 +774,7 @@ export const ChatRowContent = memo(
                                 {tool.operationIsLocatedInWorkspace === false &&
                                     toolIcon("sign-out", "yellow", -90, t("chatRows.header.outsideWorkspace"))}
                                 <span style={{ fontWeight: "bold" }}>
-                                    {t("chatRows.header.listCodeDefinitions", { ask: message.type === "ask" })}
+                                    {t("chatRows.header.listCodeDefinitions", { ask: pendingApproval })}
                                 </span>
                             </div>
                             <CodeAccordian
@@ -827,7 +795,7 @@ export const ChatRowContent = memo(
                                 <span className="font-bold">
                                     <ChatUiText
                                         slots={{ regex: <code className="break-all">{tool.regex}</code> }}
-                                        text={t("chatRows.header.searchFiles", { regex: "{regex}" })}
+                                        text={t("chatRows.header.searchFiles", { ask: pendingApproval, regex: "{regex}" })}
                                     />
                                 </span>
                             </div>
@@ -846,10 +814,7 @@ export const ChatRowContent = memo(
                     if (status === "running" && !content) return null
                     const isSummaryRefit = tool.compactionUnitKind === "summary_refit"
                     const failureReason = describeCompactionFailure(tool.compactionFailureKind, t)
-                    // A failed compaction produced no summary, so it carries none of the card
-                    // chrome that presents one. It renders as an API failure like every other
-                    // failed request; the chat stops drawing it once a retry supersedes it
-                    // (see failurePresentation), and a Restore that rewinds past it removes it.
+                    // Keep the attempt identity so a retry or restore can remove the superseded failure.
                     if (status === "failed") {
                         return (
                             <div
@@ -863,14 +828,11 @@ export const ChatRowContent = memo(
                                 data-compaction-unit-index={tool.compactionUnitIndex}
                                 data-compaction-unit-kind={tool.compactionUnitKind}
                                 data-testid="compaction-failure">
-                                <ApiFailureContent
-                                    error={
-                                        failureReason
-                                            ? `${failureReason}\n\n${tool.error ?? ""}`.trim()
-                                            : (tool.error ?? t("chatRows.errors.compactionFailedFallback"))
-                                    }
-                                    testId="compaction-error-box"
-                                    title={t("chatRows.errors.compactionFailedTitle")}
+                                <CompactionFailureRow
+                                    error={tool.error}
+                                    expanded={isExpanded}
+                                    onToggle={handleToggle}
+                                    reason={failureReason}
                                 />
                             </div>
                         )
@@ -907,6 +869,7 @@ export const ChatRowContent = memo(
                               : t("chatRows.compaction.labelPartial")
                     return (
                         <div
+                            className="card-column flex min-h-0 flex-col"
                             data-compaction-attempt-id={tool.compactionAttemptId}
                             data-compaction-attempt-index={tool.compactionAttemptIndex}
                             data-compaction-durable={tool.compactionDurable}
@@ -918,34 +881,18 @@ export const ChatRowContent = memo(
                             data-compaction-unit-kind={tool.compactionUnitKind}
                             data-testid="compaction-pass">
                             <div
-                                className={cn(
-                                    "bg-code overflow-hidden border border-editor-group-border rounded-[3px]",
-                                    isExpanded && "flex max-h-[60vh] flex-col",
-                                )}
-                                data-testid="compaction-card-surface"
-                                style={isExpanded ? { maxHeight: "60vh" } : undefined}>
-                                {/* The header owns the disclosure, exactly like the reasoning row's
-                                    title button: the summary viewport below it must stay outside any
-                                    button, because a scroll container nested inside a button cannot
-                                    take wheel input. */}
-                                <button
-                                    aria-expanded={isExpanded}
-                                    aria-label={isExpanded ? t("chatRows.summary.collapse") : t("chatRows.summary.expand")}
-                                    className="flex shrink-0 cursor-pointer select-none items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left text-inherit w-full"
-                                    onClick={handleToggle}
-                                    type="button">
-                                    <FoldVerticalIcon className="size-2" />
-                                    <span className="min-w-0 flex-1 font-bold">{title}</span>
-                                    {isExpanded ? (
-                                        <ChevronDownIcon className="my-0.5 shrink-0 size-4" />
-                                    ) : (
-                                        <ChevronRightIcon className="my-0.5 shrink-0 size-4" />
-                                    )}
-                                </button>
+                                className="flex min-h-0 min-w-0 flex-col rounded-lg text-foreground"
+                                data-testid="compaction-card-surface">
+                                <PreviewHeader
+                                    expansion={{ expanded: isExpanded, onToggle: handleToggle }}
+                                    icon={<FoldVerticalIcon className={toolIconClass} />}
+                                    title={title}
+                                    toggleLabel={isExpanded ? t("chatRows.summary.collapse") : t("chatRows.summary.expand")}
+                                />
                                 {status === "retrying" &&
                                     tool.retryAttempt !== undefined &&
                                     tool.maxRetryAttempts !== undefined && (
-                                        <div className="shrink-0 px-2.5 pb-2 text-description">
+                                        <div className="shrink-0 bg-foreground/5 px-2.5 pt-2 text-description">
                                             {t("chatRows.compaction.attempt", {
                                                 attempt: tool.retryAttempt,
                                                 maxAttempts: tool.maxRetryAttempts,
@@ -953,16 +900,15 @@ export const ChatRowContent = memo(
                                         </div>
                                     )}
                                 {status === "retrying" && failureReason && (
-                                    <div className="shrink-0 px-2.5 pb-2 text-description" data-testid="compaction-retry-reason">
+                                    <div
+                                        className="shrink-0 bg-foreground/5 px-2.5 py-2 text-description"
+                                        data-testid="compaction-retry-reason">
                                         {failureReason}
                                     </div>
                                 )}
                                 {content ? (
                                     <div
-                                        className={cn(
-                                            "px-2.5 pb-2.5",
-                                            isExpanded && "flex min-h-0 flex-1 flex-col overflow-hidden",
-                                        )}
+                                        className="flex min-h-0 min-w-0 flex-col rounded-b-lg bg-foreground/5 p-2.5"
                                         data-testid="compaction-summary-content">
                                         {isExpanded ? (
                                             <div className="flex min-h-0 flex-1 w-full flex-col">
@@ -993,9 +939,23 @@ export const ChatRowContent = memo(
                     )
                 }
                 case "webFetch":
-                    return <WebFetchRow messageType={message.type} url={tool.path} webFetch={tool.webFetch} />
+                    return <WebFetchRow pendingApproval={pendingApproval} url={tool.path} webFetch={tool.webFetch} />
                 case "webSearch":
-                    return <WebSearchRow messageType={message.type} query={tool.path} webSearch={tool.webSearch} />
+                    return <WebSearchRow pendingApproval={pendingApproval} query={tool.path} webSearch={tool.webSearch} />
+                case "uiPreview":
+                    return tool.uiPreview ? (
+                        <UiPreviewCard expansion={{ expanded: isExpanded, onToggle: handleToggle }} preview={tool.uiPreview} />
+                    ) : null
+                case "filesystemOperation":
+                    return tool.filesystemOperation ? (
+                        <FilesystemOperationRow
+                            isExpanded={isExpanded}
+                            onToggleExpand={handleToggle}
+                            presentation={tool.filesystemOperation}
+                        />
+                    ) : (
+                        <InvisibleSpacer />
+                    )
                 case "generateImage": {
                     const imageGeneration = message.imageGeneration ?? parseImageGenerationPresentation(tool.imageGeneration)
                     return imageGeneration ? (
@@ -1011,19 +971,25 @@ export const ChatRowContent = memo(
                 }
                 case "codeExecution":
                     return (
-                        <CodeExecutionRow codeExecution={tool.codeExecution} description={tool.path} messageType={message.type} />
+                        <CodeExecutionRow
+                            codeExecution={tool.codeExecution}
+                            description={tool.path}
+                            pendingApproval={pendingApproval}
+                        />
                     )
                 case "useSkill":
                     return (
-                        <div>
-                            <div className={HEADER_CLASSNAMES}>
-                                <LightbulbIcon className="size-2" />
-                                <span className="font-bold">{t("chatRows.header.loadedSkill")}</span>
-                            </div>
-                            <div className="bg-code border border-editor-group-border overflow-hidden rounded-xs py-[9px] px-2.5">
-                                <span className="ph-no-capture font-medium">{tool.path}</span>
-                            </div>
-                        </div>
+                        <LoadCapabilityRow
+                            isExpanded={isExpanded}
+                            onToggleExpand={handleToggle}
+                            payload={{
+                                tool: "loadCapability",
+                                kind: "skill",
+                                status: message.partial ? "loading" : "completed",
+                                name: tool.path ?? "",
+                                body: Array.isArray(tool.content) ? tool.content.join("\n") : tool.content,
+                            }}
+                        />
                     )
                 case "loadCapability":
                     return (
@@ -1034,22 +1000,18 @@ export const ChatRowContent = memo(
                         />
                     )
                 case "renameSymbol":
-                    return (
-                        <EditResultRow
-                            content={Array.isArray(tool.content) ? tool.content.join("\n") : (tool.content ?? "")}
-                            isExpanded={isExpanded}
-                            matches={tool.matches}
-                            onToggleExpand={handleToggle}
-                            toolType={tool.tool}
-                        />
-                    )
                 case "replaceText":
                     return (
                         <EditResultRow
                             content={Array.isArray(tool.content) ? tool.content.join("\n") : (tool.content ?? "")}
+                            count={tool.count}
+                            dryRun={tool.dryRun}
+                            files={tool.files}
                             isExpanded={isExpanded}
                             matches={tool.matches}
                             onToggleExpand={handleToggle}
+                            path={tool.path}
+                            query={tool.regex}
                             toolType={tool.tool}
                         />
                     )
@@ -1085,6 +1047,7 @@ export const ChatRowContent = memo(
                         <KillCommandRow
                             activityId={tool.activityId}
                             command={tool.path || ""}
+                            expansion={{ expanded: isExpanded, onToggle: handleToggle }}
                             result={Array.isArray(tool.content) ? tool.content.join("\n") : tool.content || ""}
                             taskId={runningTaskId}
                             taskInstanceId={runningTaskInstanceId}
@@ -1098,24 +1061,12 @@ export const ChatRowContent = memo(
         if (message.ask === "command" || message.say === "command") {
             return (
                 <CommandOutputRow
-                    exitCode={message.exitCode}
-                    icon={icon}
-                    isBackgroundExec={message.commandExecutionMode === "background"}
                     isCollapsed={isCommandCollapsed}
-                    isCommandCancelled={isCommandCancelled}
-                    isCommandCompleted={isCommandCompleted}
-                    isCommandExecuting={isCommandExecuting}
-                    isCommandFailed={isCommandFailed}
-                    isCommandInterrupted={isCommandInterrupted}
-                    isCommandPending={isCommandPending}
-                    isCommandSkipped={isCommandSkipped}
-                    isLast={isLast}
                     isOutputFullyExpanded={isOutputFullyExpanded}
                     message={message}
                     onCancelCommand={cancelCommand}
                     onToggleCollapsed={toggleCommandCollapsed}
                     setIsOutputFullyExpanded={setIsOutputFullyExpanded}
-                    title={title}
                 />
             )
         }
@@ -1125,20 +1076,7 @@ export const ChatRowContent = memo(
         }
 
         if (message.ask === "use_mcp_server" || message.say === "use_mcp_server") {
-            const useMcpServer = JSON.parse(message.text || "{}") as UiAskUseMcpServer
-            const responseTexts = collectMcpResponseTexts(clineMessages, message.ts)
-            return (
-                <McpCallRow
-                    icon={icon}
-                    isExpanded={isExpanded}
-                    isFinal={responseTexts.length > 0 && !isMcpServerResponding && !message.partial}
-                    onToggleExpand={handleToggle}
-                    request={useMcpServer}
-                    responseTexts={responseTexts}
-                    server={mcpServers.find((server) => server.name === useMcpServer.serverName)}
-                    title={title}
-                />
-            )
+            return <McpCallRow isExpanded={isExpanded} message={message} messages={clineMessages} onToggleExpand={handleToggle} />
         }
 
         switch (message.type) {
@@ -1164,7 +1102,12 @@ export const ChatRowContent = memo(
                         return <InvisibleSpacer /> // we should never see this message type
                     case "mcp_server_response": {
                         const response = parseMcpServerResponse(message.text)
-                        return <McpResponseDisplay responseText={response.responses.join("\n\n")} />
+                        return (
+                            <McpResponseDisplay
+                                responseText={response.responses.join("\n\n")}
+                                rowTs={response.requestTs ?? message.ts}
+                            />
+                        )
                     }
                     case "mcp_notification":
                         return (
@@ -1224,7 +1167,7 @@ export const ChatRowContent = memo(
                         // Show feature tips only while reasoning still owns the visible tail.
                         const _showFeatureTip = isActiveReasoning
                         return (
-                            <div>
+                            <div className="card-column flex min-h-0 flex-col">
                                 <ThinkingRow
                                     isExpanded={(isActiveReasoning && hasReasoningText) || isExpanded}
                                     isStreaming={isActiveReasoning}
@@ -1278,84 +1221,20 @@ export const ChatRowContent = memo(
                         return <CheckpointMarker message={message} />
                     case "load_mcp_documentation":
                         return (
-                            <div className="text-foreground flex items-center opacity-70 text-[12px] py-1 px-0">
-                                <i className="codicon codicon-book mr-1.5" />
-                                {t("chatRows.header.loadingMcpDocs")}
-                            </div>
+                            <LoadCapabilityRow
+                                isExpanded={isExpanded}
+                                onToggleExpand={handleToggle}
+                                payload={{
+                                    tool: "loadCapability",
+                                    kind: "mcp",
+                                    status: message.partial ? "loading" : "completed",
+                                    name: t("chatRows.header.mcpDocs"),
+                                    body: message.text === "MCP" ? undefined : message.text,
+                                }}
+                            />
                         )
-                    case "generate_explanation": {
-                        let explanationInfo: UiSayGenerateExplanation = {
-                            title: t("chatRows.explanation.defaultTitle"),
-                            fromRef: "",
-                            toRef: "",
-                            status: "generating",
-                        }
-                        try {
-                            if (message.text) {
-                                explanationInfo = JSON.parse(message.text)
-                            }
-                        } catch {
-                            // Use defaults if parsing fails
-                        }
-                        // Check if generation was interrupted:
-                        // 1. If status is "generating" but this isn't the last message, it was interrupted
-                        // 2. If status is "generating" and lastModifiedMessage is a resume ask, task was just cancelled
-                        const wasCancelled =
-                            explanationInfo.status === "generating" &&
-                            (!isLast ||
-                                lastModifiedMessage?.ask === "resume_task" ||
-                                lastModifiedMessage?.ask === "resume_completed_task")
-                        const isGenerating = explanationInfo.status === "generating" && !wasCancelled
-                        const isError = explanationInfo.status === "error"
-                        return (
-                            <div
-                                className={cn(
-                                    "bg-code flex flex-col border border-editor-group-border rounded-sm py-2.5 px-3",
-                                    TOOL_RESPONSE_SCROLL_CLASS,
-                                )}
-                                data-testid="generate-explanation-scroll">
-                                <div className="flex items-center">
-                                    {isGenerating ? (
-                                        <ProgressIndicator />
-                                    ) : isError ? (
-                                        <CircleXIcon className="size-2 mr-2 text-error" />
-                                    ) : wasCancelled ? (
-                                        <CircleSlashIcon className="size-2 mr-2" />
-                                    ) : (
-                                        <CheckIcon className="size-2 mr-2 text-success" />
-                                    )}
-                                    <span className="font-semibold">
-                                        {isGenerating
-                                            ? t("chatRows.explanation.generating")
-                                            : isError
-                                              ? t("chatRows.explanation.failed")
-                                              : wasCancelled
-                                                ? t("chatRows.explanation.cancelled")
-                                                : t("chatRows.explanation.generated")}
-                                    </span>
-                                </div>
-                                {isError && explanationInfo.error && (
-                                    <div className="opacity-80 ml-6 mt-1.5 text-error break-words">{explanationInfo.error}</div>
-                                )}
-                                {!isError && (explanationInfo.title || explanationInfo.fromRef) && (
-                                    <div className="opacity-80 ml-6 mt-1.5">
-                                        <div>{explanationInfo.title}</div>
-                                        {explanationInfo.fromRef && (
-                                            <div className="opacity-70 mt-1.5 break-all text-xs">
-                                                <code className="bg-quote rounded-sm py-0.5 pr-1.5">
-                                                    {explanationInfo.fromRef}
-                                                </code>
-                                                <ArrowRightIcon className="inline size-2 mx-1" />
-                                                <code className="bg-quote rounded-sm py-0.5 px-1.5">
-                                                    {explanationInfo.toRef || t("chatRows.explanation.workingDirectory")}
-                                                </code>
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                        )
-                    }
+                    case "generate_explanation":
+                        return null
                     case "completion_result":
                         const { hasChanges, text } = readCompletionChanges(message)
 
@@ -1364,8 +1243,7 @@ export const ChatRowContent = memo(
                                 elapsedLabel={attemptElapsedLabel}
                                 explainChangesDisabled={explainChangesDisabled}
                                 handleQuoteClick={handleQuoteClick}
-                                headClassNames={HEADER_CLASSNAMES}
-                                messageTs={message.ts}
+                                message={message}
                                 quoteButtonState={quoteButtonState}
                                 seeNewChangesDisabled={seeNewChangesDisabled}
                                 setExplainChangesDisabled={setExplainChangesDisabled}
@@ -1384,21 +1262,13 @@ export const ChatRowContent = memo(
                                     </span>
                                 </div>
                                 <div className="text-foreground opacity-80">
-                                    <ChatUiText
-                                        slots={{
-                                            profile: <code>{t("chatRows.shellIntegration.terminalProfile")}</code>,
-                                            shortcut: <code>CMD/CTRL + Shift + P</code>,
-                                        }}
-                                        text={t("chatRows.shellIntegration.warning", {
-                                            profile: "{profile}",
-                                            shortcut: "{shortcut}",
-                                        })}
-                                    />{" "}
-                                    <a
-                                        className="px-1"
-                                        href="https://github.com/cline/cline/wiki/Troubleshooting-%E2%80%90-Shell-Integration-Unavailable">
+                                    {t("chatRows.shellIntegration.warning", {
+                                        timeout: t("settings.ui.terminal.integrationTimeout"),
+                                        profile: t("settings.ui.terminal.profile"),
+                                    })}{" "}
+                                    <TargetLink className="px-1" href="https://github.com/TuvokYang/dline/issues">
                                         {t("chatRows.shellIntegration.stillTrouble")}
-                                    </a>
+                                    </TargetLink>
                                 </div>
                             </div>
                         )
@@ -1504,8 +1374,7 @@ export const ChatRowContent = memo(
                                     elapsedLabel={attemptElapsedLabel}
                                     explainChangesDisabled={explainChangesDisabled}
                                     handleQuoteClick={handleQuoteClick}
-                                    headClassNames={HEADER_CLASSNAMES}
-                                    messageTs={message.ts}
+                                    message={message}
                                     quoteButtonState={quoteButtonState}
                                     seeNewChangesDisabled={seeNewChangesDisabled}
                                     setExplainChangesDisabled={setExplainChangesDisabled}
@@ -1531,60 +1400,62 @@ export const ChatRowContent = memo(
                             question = message.text
                         }
 
+                        const multiline = question?.trim().includes("\n") || options?.some((option) => option.includes("\n"))
+                        const active = taskViewState?.activeInteraction
+                        const canAnswer =
+                            active?.kind === "followup" &&
+                            active.askMessageTs === message.ts &&
+                            active.interactionId === message.interactionId &&
+                            taskViewState?.input.enabled === true
                         return (
-                            <div>
-                                {title && (
-                                    <div className={HEADER_CLASSNAMES}>
-                                        {icon}
-                                        {title}
-                                    </div>
-                                )}
-                                <WithCopyButton
-                                    className="pt-1"
-                                    onMouseUp={handleMouseUp}
-                                    position="bottom-right"
-                                    ref={contentRef}
-                                    textToCopy={question}>
-                                    <MarkdownRow markdown={question} />
-                                    {quoteButtonState.visible && (
-                                        <QuoteButton
-                                            left={quoteButtonState.left}
-                                            onClick={() => {
-                                                handleQuoteClick()
-                                            }}
-                                            top={quoteButtonState.top}
+                            <div className={multiline ? "w-full" : "w-fit max-w-full"} data-testid="followup-question">
+                                <PreviewDisclosure
+                                    bodyClassName="px-2 py-1.5"
+                                    icon={<MessageCircleQuestionIcon className={toolIconClass} />}
+                                    summary={question?.replace(/\s+/g, " ").trim()}
+                                    title={t("chatRows.header.question")}>
+                                    <WithCopyButton
+                                        copyButtonClassname="top-0 right-0"
+                                        onMouseUp={handleMouseUp}
+                                        ref={contentRef}
+                                        textToCopy={
+                                            options?.length ? `${question ?? ""}\n\n- ${options.join("\n- ")}` : question
+                                        }>
+                                        <div className="pt-1 pr-[12px]">
+                                            <MarkdownRow markdown={question} />
+                                        </div>
+                                        {quoteButtonState.visible && (
+                                            <QuoteButton
+                                                left={quoteButtonState.left}
+                                                onClick={handleQuoteClick}
+                                                top={quoteButtonState.top}
+                                            />
+                                        )}
+                                    </WithCopyButton>
+                                    <div className="pt-3">
+                                        <OptionsButtons
+                                            isActive={canAnswer}
+                                            onSelect={(option) =>
+                                                onFollowupOptionSelect
+                                                    ? onFollowupOptionSelect(message, option)
+                                                    : Promise.resolve()
+                                            }
+                                            options={options}
+                                            selected={selected}
                                         />
-                                    )}
-                                </WithCopyButton>
-                                <div className="pt-3">
-                                    <OptionsButtons
-                                        isActive={
-                                            message.type === "ask" &&
-                                            message.ask === "followup" &&
-                                            taskViewState?.activeInteraction?.kind === "followup" &&
-                                            taskViewState.activeInteraction.askMessageTs === message.ts &&
-                                            taskViewState.activeInteraction.interactionId === message.interactionId &&
-                                            taskViewState.input.enabled === true
-                                        }
-                                        onSelect={(option) =>
-                                            onFollowupOptionSelect ? onFollowupOptionSelect(message, option) : Promise.resolve()
-                                        }
-                                        options={options}
-                                        selected={selected}
-                                    />
-                                </div>
+                                    </div>
+                                </PreviewDisclosure>
                             </div>
                         )
                     case "new_task": {
                         const newTask = parseNewTaskAsk(message.text)
                         return (
-                            <div>
-                                <div className={HEADER_CLASSNAMES}>
-                                    <FilePlus2Icon className="size-2" />
-                                    <span className="text-foreground font-bold">{t("chatRows.header.newTask")}</span>
-                                </div>
+                            <PreviewDisclosure
+                                icon={<ListPlusIcon className={toolIconClass} />}
+                                summary={newTask.task}
+                                title={t("chatRows.header.newTask")}>
                                 <NewTaskPreview context={newTask.context ? [newTask.context] : undefined} task={newTask.task} />
-                            </div>
+                            </PreviewDisclosure>
                         )
                     }
                     case "spawn_task": {
@@ -1600,30 +1471,28 @@ export const ChatRowContent = memo(
                             spawnTask = message.text
                         }
                         return (
-                            <div>
-                                <div className={HEADER_CLASSNAMES}>
-                                    <FilePlus2Icon className="size-2" />
-                                    <span className="text-foreground font-bold">{t("chatRows.header.spawnTask")}</span>
-                                </div>
+                            <PreviewDisclosure
+                                icon={<GitBranchPlusIcon className={toolIconClass} />}
+                                summary={spawnTask}
+                                title={t("chatRows.header.spawnTask", { ask: pendingApproval })}>
                                 <NewTaskPreview
                                     context={spawnContext ? [spawnContext] : undefined}
                                     mode={spawnMode}
                                     task={spawnTask || message.text || ""}
                                 />
-                            </div>
+                            </PreviewDisclosure>
                         )
                     }
                     case "condense":
                         return (
-                            <div>
-                                <div className={HEADER_CLASSNAMES}>
-                                    <FilePlus2Icon className="size-2" />
-                                    <span className="text-foreground font-bold">{t("chatRows.header.condense")}</span>
-                                </div>
-                                <SummaryScrollContainer>
+                            <PreviewDisclosure
+                                bodyClassName="flex min-h-0 flex-col py-1.5"
+                                icon={<FoldVerticalIcon className={toolIconClass} />}
+                                title={t("chatRows.header.condense")}>
+                                <SummaryScrollContainer className="min-h-0">
                                     <NewTaskPreview task={message.text || ""} />
                                 </SummaryScrollContainer>
-                            </div>
+                            </PreviewDisclosure>
                         )
                     case "report_bug":
                         return <ReportBugRow message={message} />
@@ -1635,13 +1504,14 @@ export const ChatRowContent = memo(
                         } catch (_e) {
                             // Keep malformed current records readable instead of failing the row.
                         }
-                        return <PlanCompletionOutputRow headClassNames={HEADER_CLASSNAMES} text={response} />
+                        return <PlanCompletionOutputRow message={message} text={response} />
                     }
                     case "command_output":
                         return (
                             <CommandOutputContent
                                 isContainerExpanded={true}
                                 isOutputFullyExpanded={isOutputFullyExpanded}
+                                logPath={message.logPath}
                                 onToggle={() => setIsOutputFullyExpanded(!isOutputFullyExpanded)}
                                 output={message.text || ""}
                             />
@@ -1657,7 +1527,7 @@ export const ChatRowContent = memo(
                         } catch {
                             // legacy plain-text format — use as-is
                         }
-                        return <QnaOutputRow headClassNames={HEADER_CLASSNAMES} text={answer} />
+                        return <QnaOutputRow text={answer} />
                     }
                     case "generate_report": {
                         if (!message.text) {
@@ -1674,7 +1544,7 @@ export const ChatRowContent = memo(
                         }
                         return (
                             <div data-streaming={message.partial === true ? "true" : "false"} data-testid="generate-report-row">
-                                <GenerateReportRow content={content} headClassNames={HEADER_CLASSNAMES} title={title} />
+                                <GenerateReportRow content={content} message={message} title={title} />
                             </div>
                         )
                     }

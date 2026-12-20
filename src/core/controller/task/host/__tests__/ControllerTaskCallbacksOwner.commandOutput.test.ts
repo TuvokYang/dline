@@ -63,6 +63,7 @@ function owner(
         nextPresentationId: createPresentationIdSequence(Date.now, () => messages.clineMessages.at(-1)?.ts),
         api: {} as never,
         toolState: {} as never,
+        canWrite: () => true,
         createBrowser: () => ({}) as never,
     })
 }

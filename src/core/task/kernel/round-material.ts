@@ -10,6 +10,10 @@ export function roundMaterialReceipt(plan: RoundMaterialPlan): RoundMaterialRece
     return { planId: plan.id, noticeIds: plan.notices.map((notice) => notice.id), feedbackIds: plan.inputs.map(roundInputId) }
 }
 
+export function materialPlanId(commandId: string): string {
+    return `round-material:${commandId}`
+}
+
 /** Called at the Runtime linearization point, after queued controls were accepted. */
 export function freezeRoundMaterial(state: TaskState): RoundMaterialPlan {
     const compose = state.flow.compose!
@@ -27,7 +31,7 @@ export function freezeRoundMaterial(state: TaskState): RoundMaterialPlan {
         })
     }
     return {
-        id: `round-material:${compose.commandId}`,
+        id: materialPlanId(compose.commandId),
         frozenRevision: state.revision,
         notices: [...(state.roundMaterial?.notices ?? [])],
         inputs: inputs.sort((left, right) => left.revision - right.revision),

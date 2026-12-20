@@ -1,7 +1,14 @@
 import { resolveProvider } from "@core/api/provider-resolution"
 import type { ToolUse } from "@core/assistant-message"
 import { formatResponse } from "@core/prompts/responses"
+import { mcpStartMessage } from "@shared/chat/mcpResponseRows"
 import { UiAskUseMcpServer, UiSayMcpServerResponse } from "@shared/ExtensionMessage"
+import type { McpResourceResponse } from "@shared/mcp"
+import {
+    classifyMcpConnectionError,
+    type McpServerAvailability,
+    resolveMcpServerAvailability,
+} from "@/services/mcp/connection-error"
 import { telemetryService } from "@/services/telemetry"
 import { boundToolText } from "@/shared/content-limits"
 import { DlineDefaultTool } from "@/shared/tools"
@@ -57,7 +64,7 @@ export class AccessMcpResourceHandler implements IFullyManagedTool {
         const uri: string | undefined = block.params.uri
 
         // Extract provider using the proven pattern from ReportBugHandler
-        const apiConfig = config.services.stateManager.getApiConfiguration()
+        const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
         const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
         const provider = resolveProvider(apiConfig, currentMode)
 
@@ -86,6 +93,17 @@ export class AccessMcpResourceHandler implements IFullyManagedTool {
             return formatResponse.toolError(`MCP server '${server_name}' is not enabled for this task.`)
         }
         if (!isAvailable()) return unavailable()
+
+        const serverIssue = () =>
+            resolveMcpServerAvailability(
+                config.services.mcpHub.connections.find((connection) => connection.server.name === server_name)?.server,
+            )
+        const failureMessage = (issue: McpServerAvailability) =>
+            issue === "authorization_required"
+                ? formatResponse.mcpServerAuthorizationFailed(server_name)
+                : formatResponse.mcpServerNotConnected(server_name)
+        const initialIssue = serverIssue()
+        if (initialIssue) return formatResponse.toolError(failureMessage(initialIssue))
 
         config.taskState.consecutiveMistakeCount = 0
 
@@ -117,12 +135,48 @@ export class AccessMcpResourceHandler implements IFullyManagedTool {
             throw error
         }
 
-        await config.callbacks.say("mcp_server_request_started")
+        const timeoutSeconds = config.services.mcpHub.requestTimeout(server_name, "resources/read")
+        await config.callbacks.say("mcp_server_request_started", mcpStartMessage(requestTs, timeoutSeconds))
 
         // Hooks may yield while the owner's live connection changes.
         if ((config.isSubagentExecution || config.subagentCapabilitySelection) && !isAvailable()) return unavailable()
+        const liveIssue = serverIssue()
+        if (liveIssue) {
+            const message = failureMessage(liveIssue)
+            await config.callbacks.say(
+                "mcp_server_response",
+                JSON.stringify({
+                    type: "mcp_server_response",
+                    requestTs,
+                    responses: [message],
+                    isError: true,
+                } satisfies UiSayMcpServerResponse),
+            )
+            return formatResponse.toolError(message)
+        }
         // Execute the MCP resource access
-        const resourceResult = await config.services.mcpHub.readResource(server_name, uri)
+        let resourceResult: McpResourceResponse
+        try {
+            resourceResult = await config.services.mcpHub.readResource(server_name, uri)
+        } catch (error) {
+            const failure = classifyMcpConnectionError(error)
+            const issue: McpServerAvailability | undefined =
+                failure.kind === "authorization_required"
+                    ? "authorization_required"
+                    : (serverIssue() ?? (failure.kind === "server_unavailable" ? "not_connected" : undefined))
+            if (!issue) throw error
+            const message = failureMessage(issue)
+            await config.callbacks.say(
+                "mcp_server_response",
+                JSON.stringify({
+                    type: "mcp_server_response",
+                    requestTs,
+                    responses: [message],
+                    isError: true,
+                } satisfies UiSayMcpServerResponse),
+            )
+            return formatResponse.toolError(message)
+        }
 
         // Preserve the result items as one response group so the Webview can
         // present them in one collapsible card attached to this request.

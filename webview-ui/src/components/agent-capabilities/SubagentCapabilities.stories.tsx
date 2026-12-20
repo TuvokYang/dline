@@ -57,8 +57,13 @@ export const Narrow: Story = {
     ],
 }
 
-// Real production SubagentRow against an in-memory RPC mock. The other six
-// stories are design previews only; this one exercises the shipped editor.
+// Both stories mount the real SubagentRow against an in-memory RPC mock.
 export const ProductionEditor: Story = {
+    name: "Production Editor · Subagent Capabilities",
+    render: () => <SubagentRowStoryFixture sampleCatalog />,
+}
+
+export const PrerequisitesEditor: Story = {
+    name: "Production Editor · Missing MCP Prerequisites",
     render: () => <SubagentRowStoryFixture />,
 }

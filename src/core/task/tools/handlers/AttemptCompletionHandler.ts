@@ -113,14 +113,6 @@ export class AttemptCompletionHandler implements IToolHandler, IPartialBlockHand
             throw error
         }
 
-        // Show notification if enabled
-        if (config.autoApprovalSettings.enableNotifications) {
-            showSystemNotification({
-                subtitle: getPrompt("toolHandlers", "attemptCompletionNotificationSubtitle"),
-                message: result.replace(/\n/g, " "),
-            })
-        }
-
         return this.commitAndPresentCompletion(config, block)
     }
 
@@ -161,12 +153,22 @@ export class AttemptCompletionHandler implements IToolHandler, IPartialBlockHand
                         messageStateHandler: config.messageState,
                         taskId: config.taskId,
                         hooksEnabled: getHooksEnabledSafe(config.services.stateManager.getGlobalSettingsKey("hooksEnabled")),
-                        model: getHookModelContext(config.api, config.services.stateManager),
+                        model: getHookModelContext(config.api, config.services.stateManager, config.taskId),
                     },
                     { message: result },
                 )
             },
         })
+
+        // Target the published row, not a preview that can still be rejected or replaced.
+        if (config.autoApprovalSettings.enableNotifications) {
+            showSystemNotification({
+                kind: "completion",
+                target: { taskId: config.taskId, messageTs: commit.completionMessageTs ?? block.ts },
+                subtitle: getPrompt("toolHandlers", "attemptCompletionNotificationSubtitle"),
+                message: result.replace(/\n/g, " "),
+            })
+        }
 
         // The dialog opens while the completion settles, so input queued for it is
         // delivered at once; the round its answer starts waits for the settlement.
@@ -322,7 +324,7 @@ export class AttemptCompletionHandler implements IToolHandler, IPartialBlockHand
                 messageStateHandler: config.messageState,
                 taskId: config.taskId,
                 hooksEnabled,
-                model: getHookModelContext(config.api, config.services.stateManager),
+                model: getHookModelContext(config.api, config.services.stateManager, config.taskId),
             })
         } catch (error) {
             // TaskComplete hook failed - non-fatal, just log

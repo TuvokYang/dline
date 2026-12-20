@@ -6,13 +6,14 @@ import { resolveApiFormat } from "@shared/providers/api-format"
 import { mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiFormatSelector } from "../common/ApiFormatSelector"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ReasoningEffortSelector from "../ReasoningEffortSelector"
 import { resolveDeepSeekThinkingPreference } from "./deepseek-thinking"
 import type { ApiProfile } from "./ProviderProfile"
@@ -26,6 +27,7 @@ import { useProviderModelOptions } from "./useProviderModelOptions"
 interface DeepSeekProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    imageControls?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
@@ -35,7 +37,7 @@ interface DeepSeekProviderProps {
  * All data sourced from ApiProfile.
  * Reasoning effort stored in deepseek.
  */
-export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate }: DeepSeekProviderProps) => {
+export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate, imageControls }: DeepSeekProviderProps) => {
     const { t } = useUiTranslation()
     const propConfig = useMemo(() => profile.deepseek ?? BaseProviderConfig.create(), [profile.deepseek])
     const { config: pc, latest, publish } = usePendingProviderConfig(profile.id, propConfig)
@@ -52,10 +54,11 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
         defaultModelId: deepSeekDefaultModelId,
         options: deepSeekModelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: "deepseek",
         profileId: profile.id,
+        listingEnabled: showModelOptions,
         baseUrl: profile.baseUrl,
         apiKey: profile.apiKey,
         selectedModelId: resolveProfileModelId(profile),
@@ -114,7 +117,7 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
     }
 
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(value) => onUpdate({ apiKey: value })}
@@ -140,9 +143,9 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                                 },
                             })
                         }}
-                        onOpen={refreshRemoteModels}
                         optionOrigins={optionOrigins}
                         placeholder={t("settings.ui.searchCustomModel")}
+                        refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
 
@@ -156,15 +159,9 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                         selectedApiFormat={selectedApiFormat}
                     />
 
-                    <ProviderWebToolsSettings
-                        hostedAvailable={hostedWebSearchAvailable}
-                        onChange={(webToolsMode) => onUpdate({ webToolsMode })}
-                        value={profile.webToolsMode}
-                    />
-
                     {supportsThinking ? (
-                        <>
-                            <div style={{ marginTop: 8 }}>
+                        <div className="flex min-w-0 flex-col gap-1">
+                            <div className="flex">
                                 <VSCodeCheckbox
                                     checked={enableThinking}
                                     disabled={thinking?.canDisable === false}
@@ -201,14 +198,25 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                                     reasoningEffort={profileEffort}
                                 />
                             )}
-                        </>
+                        </div>
                     ) : null}
 
                     <ModelConfiguration
+                        apiFormat={selectedApiFormat}
                         capabilities={pc.capabilities}
+                        capabilityControls={
+                            <>
+                                <ProviderWebToolsSettings
+                                    hostedAvailable={hostedWebSearchAvailable}
+                                    onChange={(webToolsMode) => onUpdate({ webToolsMode })}
+                                    value={profile.webToolsMode}
+                                />
+                                {imageControls}
+                            </>
+                        }
                         defaults={modelDefaults}
                         fields={{
-                            capabilities: ["contextWindow", "maxTokens"],
+                            capabilities: ["contextWindow", "maxTokens", "supportsTools"],
                             pricing: ["inputPrice", "outputPrice", "cacheWritesPrice", "cacheReadsPrice"],
                         }}
                         fixedPricingShape="timeOfDay"
@@ -220,9 +228,15 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                         pricing={pc.pricing}
                     />
 
-                    <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} peakOffPeakLabels={true} selectedModelId={modelId} />
+                    <ModelInfoView
+                        apiFormat={selectedApiFormat}
+                        isPopup={isPopup}
+                        modelInfo={modelInfo}
+                        peakOffPeakLabels={true}
+                        selectedModelId={modelId}
+                    />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

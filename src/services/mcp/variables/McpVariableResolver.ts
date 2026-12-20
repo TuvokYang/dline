@@ -39,13 +39,18 @@ export class McpVariableResolver {
         this.environment = options.environment ?? ((name) => process.env[name])
     }
 
-    async resolve<T>(owner: McpVariableOwner, serverLabel: string, config: T): Promise<McpVariableResolution<T>> {
+    async resolve<T>(
+        owner: McpVariableOwner,
+        serverLabel: string,
+        config: T,
+        isEnabled: () => boolean = () => true,
+    ): Promise<McpVariableResolution<T>> {
         const values = new Map<string, string>()
         for (const variable of collectEnvironmentReferences(config)) {
             let value = this.lookup(owner, variable)
             if (value === undefined) {
                 if (this.options.canPrompt?.() === false) return { kind: "deferred", variable }
-                value = await this.ask(owner, serverLabel, variable)
+                value = await this.ask(owner, serverLabel, variable, isEnabled)
             }
             if (value === undefined) return { kind: "missing", variable }
             values.set(variable, value)
@@ -63,12 +68,18 @@ export class McpVariableResolver {
      * input boxes. Each prompt re-reads the store first: a value saved meanwhile, by
      * an earlier prompt or another window, is used without asking again.
      */
-    private ask(owner: McpVariableOwner, serverLabel: string, variable: string): Promise<string | undefined> {
+    private ask(
+        owner: McpVariableOwner,
+        serverLabel: string,
+        variable: string,
+        isEnabled: () => boolean,
+    ): Promise<string | undefined> {
         const answer = this.promptQueue.then(async () => {
+            if (!isEnabled()) return undefined
             const saved = this.lookup(owner, variable)
             if (saved !== undefined) return saved
             const entered = await this.options.prompt({ serverLabel, variable })
-            if (!entered) return undefined
+            if (!entered || !isEnabled()) return undefined
             try {
                 await this.options.store.save(owner, variable, entered)
             } catch (error) {

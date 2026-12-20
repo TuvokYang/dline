@@ -1,6 +1,7 @@
 import { PROVIDER_API_KEY_MAP, readApiProfiles } from "@core/controller/file/getApiProfiles"
 import { type AutoApprovalSettings, DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
 import type { ApiConfiguration } from "@shared/api"
+import type { ApiConfigurationScope, ResolvedApiConfiguration } from "@shared/api-configuration-scope"
 import { type AwayPreferencePatch, isAwayPreference } from "@shared/away"
 import type { HistoryItem } from "@shared/HistoryItem"
 import {
@@ -31,7 +32,7 @@ import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
 import { fileExistsAtPath } from "@/utils/fs"
 import { AgentConfigLoader } from "../task/tools/subagent/AgentConfigLoader"
-import { readTaskSettingsFromStorage, writeTaskSettingsToStorage } from "./disk"
+import { readTaskSettingsFromStorage } from "./disk"
 import { STATE_MANAGER_NOT_INITIALIZED } from "./error-messages"
 import { cleanupLegacyGlobalState } from "./globalstatecleanup"
 import {
@@ -61,6 +62,7 @@ import {
     type SettingsCommit,
     type SettingsSnapshot,
 } from "./settings/settings-types"
+import { TaskSettingsWriter } from "./settings/TaskSettingsWriter"
 import { openTaskHistory, TaskHistory } from "./TaskHistory"
 import { importLegacyTaskHistory } from "./task-history-import"
 import { readGlobalStateFromStorage, readSecretsFromStorage, readWorkspaceStateFromStorage } from "./utils/state-helpers"
@@ -154,7 +156,7 @@ export class StateManager {
     private pendingGlobalState = new Set<GlobalStateAndSettingsKey>()
     /** Pending settings keys to persist to settings.json */
     private pendingSettings = new Set<SettingsKey>()
-    private pendingTaskState = new Map<string, Set<SettingsKey>>()
+    private readonly taskWrites = new TaskSettingsWriter(this.taskStateCache)
     private pendingSecrets = new Set<SecretKey>()
     private pendingWorkspaceState = new Set<LocalStateKey>()
     private persistenceTimeout: NodeJS.Timeout | null = null
@@ -691,10 +693,7 @@ export class StateManager {
      */
     markTaskSettingDirty(taskId: string, key: SettingsKey): void {
         this.ensureMutationAllowed()
-        if (!this.pendingTaskState.has(taskId)) {
-            this.pendingTaskState.set(taskId, new Set())
-        }
-        this.pendingTaskState.get(taskId)?.add(key)
+        this.taskWrites.mark(taskId, [key])
         this.scheduleDebouncedPersistence()
     }
 
@@ -725,11 +724,7 @@ export class StateManager {
         const cache = this.getOrCreateTaskCache(taskId)
         cache[key] = value
 
-        // Add to pending persistence set and schedule debounced write
-        if (!this.pendingTaskState.has(taskId)) {
-            this.pendingTaskState.set(taskId, new Set())
-        }
-        this.pendingTaskState.get(taskId)?.add(key)
+        this.taskWrites.mark(taskId, [key])
         this.scheduleDebouncedPersistence()
     }
 
@@ -744,11 +739,7 @@ export class StateManager {
 
         const cache = this.getOrCreateTaskCache(taskId)
         delete cache[key]
-
-        if (!this.pendingTaskState.has(taskId)) {
-            this.pendingTaskState.set(taskId, new Set())
-        }
-        this.pendingTaskState.get(taskId)?.add(key)
+        this.taskWrites.mark(taskId, [key])
         this.scheduleDebouncedPersistence()
     }
 
@@ -765,13 +756,7 @@ export class StateManager {
         const cache = this.getOrCreateTaskCache(taskId)
         Object.assign(cache, updates)
 
-        // Then track the keys for persistence
-        if (!this.pendingTaskState.has(taskId)) {
-            this.pendingTaskState.set(taskId, new Set())
-        }
-        Object.keys(updates).forEach((key) => {
-            this.pendingTaskState.get(taskId)?.add(key as SettingsKey)
-        })
+        this.taskWrites.mark(taskId, Object.keys(updates) as SettingsKey[])
 
         // Schedule debounced persistence
         this.scheduleDebouncedPersistence()
@@ -818,41 +803,22 @@ export class StateManager {
      */
     private scheduleRemovedTaskSettingsCleanup(taskId: string, keys: readonly string[]): void {
         if (this.shuttingDown) return
-        let pending = this.pendingTaskState.get(taskId)
-        if (!pending) {
-            pending = new Set()
-            this.pendingTaskState.set(taskId, pending)
-        }
-        for (const key of keys) pending.add(key as SettingsKey)
+        this.taskWrites.mark(taskId, keys as readonly SettingsKey[])
         this.scheduleDebouncedPersistence()
     }
 
-    /**
-     * Clear task settings cache - ensures pending changes are persisted first
-     */
-    async clearTaskSettings(taskId?: string): Promise<void> {
-        // If there are pending task settings, persist them first
-        if (this.pendingTaskState.size > 0) {
-            try {
-                // Persist pending task state immediately
-                await this.persistTaskStateBatch(this.pendingTaskState)
-                // Clear pending set after successful persistence
-                this.pendingTaskState.clear()
-            } catch (error) {
-                Logger.error("[StateManager] Failed to persist task settings before clearing:", error)
-            }
-        }
+    /** Await the same writer as a full flush, without waiting on unrelated documents. */
+    flushTaskSettings(taskId: string): Promise<void> {
+        return this.taskWrites.flush(taskId)
+    }
 
-        // Clear the explicitly requested task. Legacy callers without an ID still
-        // target activeTaskId, but multi-controller callers must not depend on it.
-        const targetTaskId = taskId ?? this.activeTaskId
-        if (targetTaskId) {
-            this.taskStateCache.delete(targetTaskId)
-            if (this.activeTaskId === targetTaskId) {
-                this.activeTaskId = undefined
-            }
-        }
-        this.pendingTaskState.clear()
+    /** Leave both the cache and dirty keys available for teardown recovery on failure. */
+    async clearTaskSettings(taskId?: string): Promise<void> {
+        const target = taskId ?? this.activeTaskId
+        if (!target) return
+        while (this.taskWrites.has(target)) await this.flushTaskSettings(target)
+        this.taskStateCache.delete(target)
+        if (this.activeTaskId === target) this.activeTaskId = undefined
     }
 
     /**
@@ -1014,27 +980,45 @@ export class StateManager {
     }
 
     /**
-     * Convenience method for getting API configuration
-     * Ensures cache is initialized if not already done
+     * Global scope only: away preferences, the global Settings document, then the
+     * declared default. Never consults remote configuration, session overrides, a
+     * Task, or the workspace document.
      */
-    getApiConfiguration(): ApiConfiguration {
+    getGlobalApiConfiguration(): ApiConfiguration {
         if (!this.isInitialized) {
             throw new Error(STATE_MANAGER_NOT_INITIALIZED)
         }
-
-        // Construct API configuration from cached component keys
-        return this.constructApiConfigurationFromCache(this.activeTaskId)
+        return this.constructApiConfiguration(["global"], undefined)
     }
 
     /**
-     * Build API configuration for an explicit task without mutating the shared
-     * activeTaskId routing cursor used by legacy callers.
+     * Workspace scope: the global scope overlaid by the bound workspace Settings
+     * document. Without a bound document both scopes read the same values, so this
+     * equals getGlobalApiConfiguration(). That equality is an invariant of having
+     * one document, not a fallback to another scope.
      */
-    getApiConfigurationForTask(taskId?: string): ApiConfiguration {
+    getWorkspaceApiConfiguration(): ApiConfiguration {
         if (!this.isInitialized) {
             throw new Error(STATE_MANAGER_NOT_INITIALIZED)
         }
-        return this.constructApiConfigurationFromCache(taskId)
+        return this.constructApiConfiguration(["workspace", "global"], undefined)
+    }
+
+    /**
+     * The one effective resolution: remote → session → task → workspace → global.
+     *
+     * Every field records the layer that answered it, so an inherited Profile is
+     * never indistinguishable from one the Task chose itself.
+     */
+    resolveApiConfiguration(taskId: string): ResolvedApiConfiguration {
+        if (!this.isInitialized) {
+            throw new Error(STATE_MANAGER_NOT_INITIALIZED)
+        }
+        const layers = ["remote", "session", "task", "workspace", "global"] as const
+        const sources: Partial<Record<keyof ApiConfiguration, ApiConfigurationScope>> = {}
+        const configuration = this.constructApiConfiguration(layers, taskId, sources)
+        const mode = this.readScopedSetting("mode", layers, taskId).value === "plan" ? "plan" : "act"
+        return { configuration, sources, usedFallback: !this.taskBoundProfile(taskId, mode) }
     }
 
     /** Resolve a settings value for one explicit task without changing activeTaskId. */
@@ -1043,6 +1027,31 @@ export class StateManager {
             throw new Error(STATE_MANAGER_NOT_INITIALIZED)
         }
         return this.getSettingWithOverrideForTask(key, taskId)
+    }
+
+    /**
+     * Read a Settings key for the workspace surface.
+     *
+     * Precedence: away preferences, remote configuration, session override,
+     * the bound workspace document, the global Settings document, then the
+     * declared default. A Task is not consulted; the start screen and other
+     * workspace-scoped readers need the workspace's own value.
+     */
+    getWorkspaceSettingsKey<K extends keyof Settings>(key: K): Settings[K] {
+        if (!this.isInitialized) {
+            throw new Error(STATE_MANAGER_NOT_INITIALIZED)
+        }
+        if (isAwayPreference(key)) return this.getCanonicalSettingsKey(key)
+        if (this.remoteConfigCache[key] !== undefined) {
+            return this.remoteConfigCache[key] as Settings[K]
+        }
+        if (this.sessionOverrideCache[key] !== undefined) {
+            return this.sessionOverrideCache[key] as Settings[K]
+        }
+        const workspaceValue = this.workspaceSettingsRepository?.readSnapshot().values[key]
+        if (workspaceValue !== undefined) return workspaceValue
+        if (this.settingsCache[key] !== undefined) return this.settingsCache[key]
+        return this.resolveSettingsFallback(key)
     }
 
     /**
@@ -1087,8 +1096,11 @@ export class StateManager {
     }
 
     /**
-     * Get method for global settings keys - reads from in-memory cache
-     * Precedence: remote config > session override > task settings > global settings
+     * Read a global settings key.
+     *
+     * Precedence: away preference > remote config > session override > global
+     * document > legacy fallback > declared default. A Task is not consulted; use
+     * an explicit-task entry point when a Task's own choice must apply.
      */
     getCanonicalSettingsKey<K extends keyof Settings>(key: K): Settings[K] {
         if (!this.isInitialized) {
@@ -1118,9 +1130,8 @@ export class StateManager {
         if (this.sessionOverrideCache[key] !== undefined) {
             return this.sessionOverrideCache[key] as Settings[K]
         }
-        // Auto-Approve is a live global permission. A historical Task snapshot must
-        // never shadow changes made from this or another running VS Code instance.
-        if (key === "autoApprovalSettings") {
+        // Live global permissions and reminder settings must not be shadowed by an older task snapshot.
+        if (key === "autoApprovalSettings" || key === "focusChainSettings") {
             return this.getCanonicalSettingsKey(key)
         }
         // Look up the active task's cache to support per-task settings isolation
@@ -1278,6 +1289,38 @@ export class StateManager {
         return (commit.snapshot.values[key] ?? getDefaultValue(key)) as Settings[K]
     }
 
+    /**
+     * Atomically mutate keys of the bound workspace Settings document.
+     *
+     * A workspace preference (for example the Profile a workspace opens with)
+     * belongs to that workspace's document. Writing it to global Settings would
+     * make one workspace's choice the default everywhere else.
+     */
+    async mutateWorkspaceSettings(resolvePatch: (values: Readonly<Settings>) => Partial<Settings>): Promise<SettingsSnapshot> {
+        this.ensureMutationAllowed()
+        const repository = this.workspaceSettingsRepository
+        if (!repository) throw new Error("Workspace settings repository is not initialized")
+        const commit = await repository.mutateResolved(resolvePatch)
+        return commit.snapshot
+    }
+
+    /**
+     * Commit workspace-surface defaults to the bound workspace document.
+     *
+     * Without a workspace document the same values belong to the global Settings
+     * document. Start-surface Profile defaults, mode and the model split use this
+     * boundary so one workspace's choice cannot change another workspace's default.
+     */
+    async mutateWorkspaceDefaults(resolvePatch: (values: Readonly<Settings>) => Partial<Settings>): Promise<void> {
+        this.ensureMutationAllowed()
+        if (this.workspaceSettingsRepository) {
+            await this.mutateWorkspaceSettings(resolvePatch)
+            return
+        }
+        this.setGlobalStateBatch(resolvePatch(this.settingsCache))
+        await this.flushPendingState()
+    }
+
     /** Atomically merge Auto-Approve changes against the latest cross-process Settings snapshot. */
     async updateAutoApprovalSettings(patch: {
         version?: number
@@ -1385,7 +1428,7 @@ export class StateManager {
         this.pendingSettings.clear()
         this.pendingSecrets.clear()
         this.pendingWorkspaceState.clear()
-        this.pendingTaskState.clear()
+        await this.taskWrites.dispose()
 
         this.settingsRepositoryUnsubscribe?.()
         this.settingsRepositoryUnsubscribe = undefined
@@ -1420,7 +1463,7 @@ export class StateManager {
             this.pendingSettings.size > 0 ||
             this.pendingSecrets.size > 0 ||
             this.pendingWorkspaceState.size > 0 ||
-            this.pendingTaskState.size > 0
+            this.taskWrites.size > 0
         )
     }
 
@@ -1432,15 +1475,7 @@ export class StateManager {
 
     private persistPendingState(flushCosts?: FlushStoreCosts): Promise<void> {
         const operation = this.persistenceQueue.then(async () => {
-            if (
-                this.pendingGlobalState.size === 0 &&
-                this.pendingSettings.size === 0 &&
-                this.pendingSecrets.size === 0 &&
-                this.pendingWorkspaceState.size === 0 &&
-                this.pendingTaskState.size === 0
-            ) {
-                return
-            }
+            if (!this.hasPendingState()) return
 
             // Swap the dirty collections before writing. Mutations created while this
             // batch is in flight land in fresh collections and cannot be cleared by it.
@@ -1448,12 +1483,10 @@ export class StateManager {
             const pendingSettings = this.pendingSettings
             const pendingSecrets = this.pendingSecrets
             const pendingWorkspaceState = this.pendingWorkspaceState
-            const pendingTaskState = this.pendingTaskState
             this.pendingGlobalState = new Set()
             this.pendingSettings = new Set()
             this.pendingSecrets = new Set()
             this.pendingWorkspaceState = new Set()
-            this.pendingTaskState = new Map()
 
             const batch = ++this.persistenceBatchSequence
             try {
@@ -1462,7 +1495,7 @@ export class StateManager {
                     this.timeStoreWrite(batch, "settings", this.persistSettingsBatch(pendingSettings), flushCosts),
                     this.timeStoreWrite(batch, "secrets", this.persistSecretsBatch(pendingSecrets), flushCosts),
                     this.timeStoreWrite(batch, "workspace", this.persistWorkspaceStateBatch(pendingWorkspaceState), flushCosts),
-                    this.timeStoreWrite(batch, "task", this.persistTaskStateBatch(pendingTaskState), flushCosts),
+                    this.timeStoreWrite(batch, "task", this.taskWrites.flushAll(), flushCosts),
                 ])
             } catch (error) {
                 // A partially successful batch is safe to retry because each store writes
@@ -1471,14 +1504,6 @@ export class StateManager {
                 for (const key of pendingSettings) this.pendingSettings.add(key)
                 for (const key of pendingSecrets) this.pendingSecrets.add(key)
                 for (const key of pendingWorkspaceState) this.pendingWorkspaceState.add(key)
-                for (const [taskId, keys] of pendingTaskState) {
-                    let currentKeys = this.pendingTaskState.get(taskId)
-                    if (!currentKeys) {
-                        currentKeys = new Set()
-                        this.pendingTaskState.set(taskId, currentKeys)
-                    }
-                    for (const key of keys) currentKeys.add(key)
-                }
                 throw error
             }
         })
@@ -1500,7 +1525,7 @@ export class StateManager {
             settings: this.pendingSettings.size,
             secrets: this.pendingSecrets.size,
             workspace: this.pendingWorkspaceState.size,
-            tasks: this.pendingTaskState.size,
+            tasks: this.taskWrites.size,
         }
         // Cancel any pending timeout
         if (this.persistenceTimeout) {
@@ -1645,29 +1670,6 @@ export class StateManager {
     }
 
     /**
-     * Private method to batch persist task state keys with a single write operation
-     */
-    private async persistTaskStateBatch(pendingTaskStates: Map<string, Set<SettingsKey>>): Promise<void> {
-        if (pendingTaskStates.size === 0) {
-            return
-        }
-        // Persist each task's settings independently
-        await Promise.all(
-            Array.from(pendingTaskStates.entries()).map(([taskId, keys]) => {
-                if (keys.size === 0) {
-                    return Promise.resolve()
-                }
-                const taskCache = this.taskStateCache.get(taskId)
-                const settingsToWrite: Record<string, any> = {}
-                for (const key of keys) {
-                    settingsToWrite[key] = taskCache?.[key]
-                }
-                return writeTaskSettingsToStorage(taskId, settingsToWrite)
-            }),
-        )
-    }
-
-    /**
      * Persist secrets to the file-backed store.
      * Uses setBatch for efficiency (single disk write).
      */
@@ -1720,6 +1722,10 @@ export class StateManager {
                 return taskValue
             }
         }
+        const workspaceValue = this.workspaceSettingsRepository?.readSnapshot().values[key]
+        if (workspaceValue !== undefined) {
+            return workspaceValue
+        }
         if (this.settingsCache[key] !== undefined) {
             return this.settingsCache[key]
         }
@@ -1747,35 +1753,84 @@ export class StateManager {
         return complete(current) ? current : complete(alternate) ? alternate : (current ?? alternate)
     }
 
-    private resolveProfileBindings(taskId?: string): ProfileBindings {
-        const separateModels = this.getCanonicalSettingsKey("planActSeparateModelsSetting")
-        const taskCache = taskId ? this.taskStateCache.get(taskId) : undefined
-        const taskBindings: ProfileBindings = {
-            plan: this.readProfileBinding(taskCache, "plan"),
-            act: this.readProfileBinding(taskCache, "act"),
+    /**
+     * Profile binding for each mode, resolved through the given layers in order.
+     *
+     * The Task's own choice wins; otherwise the workspace's applies, then the
+     * global one. With one shared model the binding of the effective mode stands
+     * for both modes, which is what a single-model setting means.
+     */
+    private resolveProfileBindings(read: <K extends keyof Settings>(key: K) => Settings[K]): ProfileBindings {
+        const bindings: ProfileBindings = {
+            plan: this.readProfileBinding(
+                { planModeProfileId: read("planModeProfileId"), planModeProfile: read("planModeProfile") },
+                "plan",
+            ),
+            act: this.readProfileBinding(
+                { actModeProfileId: read("actModeProfileId"), actModeProfile: read("actModeProfile") },
+                "act",
+            ),
         }
-        const hasTaskBinding = taskBindings.plan !== undefined || taskBindings.act !== undefined
-        if (hasTaskBinding) {
-            if (separateModels) return taskBindings
-            const taskMode = taskCache?.mode === "act" ? "act" : "plan"
-            const binding = this.selectUnifiedProfileBinding(taskBindings, taskMode)
-            return { plan: binding, act: binding }
-        }
-
-        const globalBindings: ProfileBindings = {
-            plan: {
-                profileId: this.getCanonicalSettingsKey("planModeProfileId"),
-                profileName: this.getCanonicalSettingsKey("planModeProfile"),
-            },
-            act: {
-                profileId: this.getCanonicalSettingsKey("actModeProfileId"),
-                profileName: this.getCanonicalSettingsKey("actModeProfile"),
-            },
-        }
-        if (separateModels) return globalBindings
-        const globalMode = this.getCanonicalSettingsKey("mode") === "act" ? "act" : "plan"
-        const binding = this.selectUnifiedProfileBinding(globalBindings, globalMode)
+        // The single-model setting describes the binding it sits beside, so it
+        // resolves through the same layers rather than the global document alone.
+        if (read("planActSeparateModelsSetting")) return bindings
+        const mode = read("mode") === "plan" ? "plan" : "act"
+        const binding = this.selectUnifiedProfileBinding(bindings, mode)
         return { plan: binding, act: binding }
+    }
+
+    /**
+     * Read one key from the first layer that defines it.
+     *
+     * A layer that leaves the key unset is skipped, never substituted, so the
+     * returned scope always names the layer that actually answered.
+     */
+    private readScopedSetting<K extends keyof Settings>(
+        key: K,
+        layers: readonly ApiConfigurationScope[],
+        taskId?: string,
+    ): { value: Settings[K] | undefined; scope?: ApiConfigurationScope } {
+        // Away preferences live in their own snapshot and inherit from no scope.
+        if (isAwayPreference(key)) return { value: this.getCanonicalSettingsKey(key), scope: "global" }
+        for (const layer of layers) {
+            const value = this.readLayerValue(layer, key, taskId)
+            if (value !== undefined) return { value, scope: layer }
+        }
+        return { value: undefined }
+    }
+
+    private readLayerValue<K extends keyof Settings>(
+        layer: ApiConfigurationScope,
+        key: K,
+        taskId?: string,
+    ): Settings[K] | undefined {
+        switch (layer) {
+            case "remote":
+                return (this.remoteConfigCache as Record<string, unknown>)[key as string] as Settings[K] | undefined
+            case "session":
+                return (this.sessionOverrideCache as Record<string, unknown>)[key as string] as Settings[K] | undefined
+            case "task": {
+                if (!taskId) return undefined
+                const cache = this.taskStateCache.get(taskId) as Record<string, unknown> | undefined
+                return cache?.[key as string] as Settings[K] | undefined
+            }
+            case "workspace": {
+                const values = this.workspaceSettingsRepository?.readSnapshot().values as Record<string, unknown> | undefined
+                return values?.[key as string] as Settings[K] | undefined
+            }
+            case "global":
+                return this.settingsCache[key]
+        }
+    }
+
+    /** Whether the Task itself bound a Profile for that mode. */
+    private taskBoundProfile(taskId: string, mode: "plan" | "act"): boolean {
+        if (!taskId) return false
+        const cache = this.taskStateCache.get(taskId) as Record<string, unknown> | undefined
+        if (!cache) return false
+        const profileId = mode === "plan" ? cache.planModeProfileId : cache.actModeProfileId
+        const profileName = mode === "plan" ? cache.planModeProfile : cache.actModeProfile
+        return profileId !== undefined || profileName !== undefined
     }
 
     /**
@@ -1783,8 +1838,20 @@ export class StateManager {
      * Additionally fills in apiKey fields from data/secrets/api_keys.json
      * for any enabled profiles whose keys are missing from secretsCache.
      */
-    private constructApiConfigurationFromCache(taskId?: string): ApiConfiguration {
-        // Build secrets object from legacy cache
+    private constructApiConfiguration(
+        layers: readonly ApiConfigurationScope[],
+        taskId?: string,
+        sources?: Partial<Record<keyof ApiConfiguration, ApiConfigurationScope>>,
+    ): ApiConfiguration {
+        const read = <K extends keyof Settings>(key: K): Settings[K] => {
+            const resolved = this.readScopedSetting(key, layers, taskId)
+            if (sources !== undefined && resolved.value !== undefined && resolved.scope !== undefined) {
+                sources[key as keyof ApiConfiguration] = resolved.scope
+            }
+            return resolved.value ?? this.resolveSettingsFallback(key)
+        }
+
+        // Secrets are process-wide credentials, not a Settings scope.
         const secrets = Object.fromEntries(SecretKeys.map((key) => [key, this.getSecret(key)])) as Secrets
 
         // Preserve legacy fallback behavior for LiteLLM API key:
@@ -1813,8 +1880,9 @@ export class StateManager {
             // If api_profiles.json can't be read, fall back to secretsCache only
         }
 
+        // Reasoning and service-tier overrides are Task-local by definition: they
+        // never become global defaults, so they are read from the Task alone.
         const taskCache = taskId ? this.taskStateCache.get(taskId) : undefined
-        const profileBindings = this.resolveProfileBindings(taskId)
         const planModeReasoningOverride = taskReasoningOverrideFromFields({
             kind: taskCache?.planModeReasoningOverrideKind,
             effort: taskCache?.planModeReasoningOverrideEffort,
@@ -1834,21 +1902,22 @@ export class StateManager {
             tier: taskCache?.actModeServiceTierOverrideTier,
         })
 
+        const profileBindings = this.resolveProfileBindings(read)
+
         return {
             workspaceId: this.storage.workspaceId,
             planModeProfileId: profileBindings.plan?.profileId,
             planModeProfile: profileBindings.plan?.profileName,
             actModeProfileId: profileBindings.act?.profileId,
             actModeProfile: profileBindings.act?.profileName,
-            imageProfileId: this.getSettingWithOverrideForTask("imageProfileId", taskId),
-            imageProfile: this.getSettingWithOverrideForTask("imageProfile", taskId),
+            imageProfileId: read("imageProfileId"),
+            imageProfile: read("imageProfile"),
             ...(planModeReasoningOverride && { planModeReasoningOverride }),
             ...(actModeReasoningOverride && { actModeReasoningOverride }),
             ...(planModeServiceTierOverride && { planModeServiceTierOverride }),
             ...(actModeServiceTierOverride && { actModeServiceTierOverride }),
-            requestTimeoutMs: this.getSettingWithOverrideForTask("requestTimeoutMs", taskId),
-            streamIdleTimeoutSeconds: this.getSettingWithOverrideForTask("streamIdleTimeoutSeconds", taskId),
-            enableParallelToolCalling: this.getSettingWithOverrideForTask("enableParallelToolCalling", taskId),
+            requestTimeoutMs: read("requestTimeoutMs"),
+            streamIdleTimeoutSeconds: read("streamIdleTimeoutSeconds"),
         } satisfies ApiConfiguration
     }
 

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { E2E_PROFILE_NAMES } from "@e2e/utils/api-profile"
+import { expectRefill, expectStandby } from "@e2e/utils/background-pool"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { subagentCardByTask, subagentCardOpenControl } from "@e2e/utils/subagent-card"
 import {
@@ -39,8 +40,6 @@ const TERMINAL_CAPTURE_MARKER = "WORK_VSCODE_TERMINAL_CAPTURE"
 const TERMINAL_REUSE_MARKER = "WORK_VSCODE_TERMINAL_REUSE"
 const FOREGROUND_COMMAND = `node -e "console.log('WORK_FOREGROUND_COMMAND_START'); console.log('WORK_FOREGROUND_COMMAND_END')"`
 const BACKGROUND_COMMAND = `node -e "console.log('WORK_BACKGROUND_COMMAND_START'); setTimeout(()=>console.log('WORK_BACKGROUND_COMMAND_END'),30000)"`
-/** Covers the pool's 60 s minimum warm-up budget plus one retry of a slow shell start. */
-const WARM_TERMINAL_READY_TIMEOUT_MS = 90_000
 
 interface TerminalPoolEvent {
     readonly index: number
@@ -159,6 +158,8 @@ async function revealInChat(sidebar: Frame, control: Locator): Promise<void> {
     await page.mouse.move(initialList.x + SCROLLER_GUTTER_PX, initialList.y + initialList.height / 2)
     await page.mouse.wheel(0, TAKE_OVER_WHEEL_PX)
     await page.waitForTimeout(REVEAL_SETTLE_MS)
+    // In short windows the card scrolls independently. Reveal nested controls before adjusting the transcript.
+    await control.scrollIntoViewIfNeeded({ timeout: REVEAL_CLICK_TIMEOUT_MS })
 
     let settledTop: number | undefined
     for (let wheel = 0; wheel < MAX_REVEAL_WHEELS; wheel++) {
@@ -220,6 +221,24 @@ async function revealAndClickInChat(sidebar: Frame, control: Locator): Promise<v
         await revealInChat(sidebar, control)
         await control.click({ timeout: REVEAL_CLICK_TIMEOUT_MS })
     }).toPass({ timeout: REVEAL_AND_CLICK_TIMEOUT_MS })
+}
+
+/** Scroll back through overlapping windows until the earlier launch card is mounted again. */
+async function revisitBackgroundCard(sidebar: Frame, card: Locator): Promise<void> {
+    const scroller = sidebar.locator('[data-virtuoso-scroller="true"]')
+    const { mouse } = sidebar.page()
+    const name = card.getByTestId("subagent-name")
+    await expect(async () => {
+        // A virtual row can be mounted outside the viewport and disappear when the tail settles.
+        if (!(await name.isVisible())) {
+            const list = await scroller.boundingBox()
+            if (!list) throw new Error("The chat list has no layout box")
+            await mouse.move(list.x + SCROLLER_GUTTER_PX, list.y + list.height - REVEAL_MARGIN_PX)
+            await mouse.wheel(0, -Math.max(1, list.height - STICKY_USER_MESSAGE_CLEARANCE_PX - REVEAL_MARGIN_PX))
+            expect(await name.isVisible()).toBe(true)
+        }
+        await revealInChat(sidebar, name)
+    }).toPass({ timeout: 60_000, intervals: [REVEAL_SETTLE_MS] })
 }
 
 async function expectCompletedSubagentCard(
@@ -509,15 +528,8 @@ e2e(
             await sendWorkMessage(sidebar, TASK_TEXT)
             taskStarted = true
             await expect(sidebar.getByText("WORK_DAILY_BACKGROUND_READY", { exact: true })).toBeVisible({ timeout: 60_000 })
-            // The journey asserts warm-pool reuse, so it starts once the pooled terminal is ready.
-            // A cold Windows PowerShell can take over 30 s to report shell integration on a fresh
-            // runner, far beyond the 4 s acquire window the terminal settings above configure.
-            await expect
-                .poll(async () => parseTerminalEvents(await E2ETestHelper.readDlineOutput(userDataDir), "warm").length, {
-                    timeout: WARM_TERMINAL_READY_TIMEOUT_MS,
-                })
-                .toBeGreaterThan(0)
-
+            // Before the first command there must not be a visible standby shell.
+            expect(await E2ETestHelper.readDlineOutput(userDataDir)).not.toContain("[TerminalPool] operation=warm_start")
             await sendWorkMessage(sidebar, TERMINAL_CAPTURE_REQUEST)
             await expectWorkMessageVisible(sidebar, "WORK_VSCODE_TERMINAL_CAPTURE_OK", { timeout: 60_000 })
             await sendWorkMessage(sidebar, TERMINAL_REUSE_REQUEST)
@@ -537,6 +549,9 @@ e2e(
                 .toBe(true)
             const terminalAcquires = parseTerminalEvents(terminalOutput, "acquire").slice(-2)
             expect(terminalAcquires).toHaveLength(2)
+            expect(parseTerminalEvents(terminalOutput, "warm").map((event) => event.terminalId)).toEqual([
+                terminalAcquires[0].terminalId,
+            ])
             expect(new Set(terminalAcquires.map((event) => event.terminalId)).size).toBe(1)
             expect(
                 parseTerminalEvents(terminalOutput, "warm").filter((event) => event.index > terminalAcquires[0].index),
@@ -544,7 +559,9 @@ e2e(
             ).toEqual([])
             expect(terminalOutput).not.toContain("[TerminalPool] operation=fallback")
             expect(terminalOutput).not.toContain("[TerminalPerf] phase=capability_failure")
+            expect(terminalOutput).not.toContain("[BackgroundPool] operation=ready")
             await switchToBackgroundExec(page, sidebar)
+            const standby = await expectStandby(userDataDir)
 
             await sendWorkMessage(sidebar, FOREGROUND_COMMAND_REQUEST)
             await expect(sidebar.getByText("WORK_FOREGROUND_COMMAND_OK", { exact: true })).toBeVisible({ timeout: 60_000 })
@@ -552,6 +569,7 @@ e2e(
             await expect(foregroundCard.getByTestId("command-execution-mode")).toHaveText("Foreground")
             await foregroundCard.getByRole("button", { name: FOREGROUND_COMMAND, exact: true }).click()
             await expect(foregroundCard.getByTestId("command-output-scroll")).toContainText("WORK_FOREGROUND_COMMAND_END")
+            await expectRefill(userDataDir, standby)
 
             await sendWorkMessage(sidebar, HANDOFF_COMMAND_REQUEST)
             const footer = sidebar.getByRole("contentinfo")
@@ -616,6 +634,8 @@ e2e(
             await openWorkTab(sidebar)
             await sendWorkMessage(sidebar, COLLECT_SUBAGENT_INPUT)
             await expectWorkMessageVisible(sidebar, COMPLETE, { exact: false, timeout: 60_000 })
+            await revisitBackgroundCard(sidebar, backgroundCard)
+            await expect(backgroundCard.getByTestId("subagent-name")).toBeInViewport({ ratio: 1 })
             await expectCompletedSubagentCard(
                 sidebar,
                 BACKGROUND_CHILD_TASK,

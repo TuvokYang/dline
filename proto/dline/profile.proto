@@ -14,6 +14,7 @@ import "dline/provider/sapaicore.proto";
 import "dline/provider/claude_code.proto";
 import "dline/provider/openrouter.proto";
 import "dline/provider/openai.proto";
+import "dline/provider/azure_openai.proto";
 import "dline/provider/ollama.proto";
 import "dline/provider/lmstudio.proto";
 import "dline/provider/qwen.proto";
@@ -125,6 +126,7 @@ message ApiProfile {
     dline.provider.DifyProviderConfig dify = 56;
     dline.provider.OpenCodeProviderConfig opencode = 57;
     dline.provider.AntigravityProviderConfig antigravity = 58;
+    dline.provider.AzureOpenAiProviderConfig azure_openai = 59;
   }
 }
 
@@ -158,4 +160,25 @@ message UpdateApiProfilesRequest {
   repeated ApiProfile profiles = 1;
   // Profile IDs whose flat API key should be explicitly removed.
   repeated string clear_api_key_profile_ids = 2;
+  // Explicit edit based on the client's displayed state. Older clients omit it.
+  ProfileCatalogMutation mutation = 3;
+}
+
+message ProfileCatalogMutation {
+  oneof operation {
+    ProfileFieldEdit update = 1;
+    string create_profile_id = 2;
+    string delete_profile_id = 3;
+    bool reorder_profiles = 4;
+  }
+}
+
+message ProfileFieldEdit {
+  string profile_id = 1;
+  string expected_provider = 2;
+  // Top-level ApiProfile field names (generated camelCase names).
+  repeated string fields = 3;
+  // Change individual uses rather than replacing a list from an older read.
+  repeated string add_uses = 4;
+  repeated string remove_uses = 5;
 }

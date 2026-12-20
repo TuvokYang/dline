@@ -1,9 +1,9 @@
 import { ModelRegistry } from "@core/model-registry/ModelRegistry"
 import { persistProviderCatalog } from "@core/model-registry/provider-catalog-storage"
 import { discoverProviderModels } from "@core/model-registry/remote/model-refresh"
-import { ModelInfo } from "@shared/api"
+import type { ModelInfo } from "@shared/api"
 import { Logger } from "@/shared/services/Logger"
-import { Controller } from ".."
+import type { Controller } from ".."
 
 const VERCEL_PROVIDER_ID = "vercel-ai-gateway"
 
@@ -33,22 +33,36 @@ function _deriveTemperature(modelId: string): number | undefined {
 
 // Track pending refresh promise to prevent duplicate concurrent fetches
 let pendingRefresh: Promise<Record<string, ModelInfo>> | null = null
+let pendingRefreshForced = false
 
 /**
  * Core function: Refreshes Vercel AI Gateway models and returns application types
  * @param controller The controller used to persist models and update the Webview
  * @returns Record of model ID to ModelInfo (application types)
  */
-export async function refreshVercelAiGatewayModels(controller: Controller): Promise<Record<string, ModelInfo>> {
+export async function refreshVercelAiGatewayModels(
+    controller: Controller,
+    forceRefresh = false,
+): Promise<Record<string, ModelInfo>> {
     // If a fetch is already in progress, return the same promise
     if (pendingRefresh) {
-        return pendingRefresh
+        // A manual refresh must not be satisfied by an automatic TTL/cache check.
+        if (forceRefresh && !pendingRefreshForced) {
+            const refresh = () => refreshVercelAiGatewayModels(controller, true)
+            return pendingRefresh.then(refresh, refresh)
+        }
+        const models = await pendingRefresh
+        // The shared fetch only persisted through its first caller. Every joining
+        // panel still needs its own registry-version publication.
+        await controller.postStateToWebview()
+        return models
     }
 
     // Start new fetch and track the promise
+    pendingRefreshForced = forceRefresh
     pendingRefresh = (async () => {
         try {
-            return await fetchAndCacheModels(controller)
+            return await fetchAndCacheModels(controller, forceRefresh)
         } finally {
             // Clear pending promise when done (success or error)
             pendingRefresh = null
@@ -58,11 +72,11 @@ export async function refreshVercelAiGatewayModels(controller: Controller): Prom
     return pendingRefresh
 }
 
-async function fetchAndCacheModels(controller: Controller): Promise<Record<string, ModelInfo>> {
+async function fetchAndCacheModels(controller: Controller, forceRefresh: boolean): Promise<Record<string, ModelInfo>> {
     let models: Record<string, ModelInfo> = {}
 
     try {
-        const discovered = await discoverProviderModels(VERCEL_PROVIDER_ID)
+        const discovered = await discoverProviderModels(VERCEL_PROVIDER_ID, undefined, { forceRefresh })
 
         if (Object.keys(discovered).length > 0) {
             models = discovered
@@ -80,7 +94,7 @@ async function fetchAndCacheModels(controller: Controller): Promise<Record<strin
     }
 
     if (Object.keys(models).length > 0) {
-        await persistVercelProviderModels(controller, models)
+        models = await persistVercelProviderModels(controller, models)
         Logger.log("Vercel AI Gateway models fetched and saved")
     }
 
@@ -95,13 +109,18 @@ async function readPersistedVercelProviderModels(): Promise<Record<string, Model
 }
 
 /** Persist the dynamic catalog where ModelRegistry and provider editors preload it. */
-export async function persistVercelProviderModels(controller: Controller, models: Record<string, ModelInfo>): Promise<void> {
-    await persistProviderCatalog({
+export async function persistVercelProviderModels(
+    controller: Controller,
+    models: Record<string, ModelInfo>,
+): Promise<Record<string, ModelInfo>> {
+    const catalog = await persistProviderCatalog({
         providerId: VERCEL_PROVIDER_ID,
         providerName: "Vercel AI Gateway",
         baseUrl: "https://ai-gateway.vercel.sh/v1",
         billingMode: "token",
         models,
+        reconciliationMode: "overlay-remote",
     })
     await controller.postStateToWebview()
+    return catalog.models
 }

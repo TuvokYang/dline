@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import type { UiResource } from "../../resource"
 import type { activityEn } from "./activity.en"
 
@@ -11,25 +12,33 @@ export const activityZhCN = {
     "chatRows.command.status.completed": "已完成",
     "chatRows.command.status.skipped": "已跳过",
     "chatRows.command.requestsApproval": "模型判断此命令需要显式批准。",
-    "chatRows.command.logNotice": "📋 输出正记录到：",
+    "chatRows.command.logNotice": "输出日志路径：",
+    "chatRows.command.noOutput": "暂无输出",
+    "chatRows.command.currentDirectory": "当前路径：",
+    "chatRows.command.noDirectory": "未记录工作目录",
     "chatRows.activity.filters.active": "进行中",
+    "chatRows.activity.filters.completed": "已完成",
     "chatRows.activity.filters.all": "全部",
     "chatRows.activity.filters.subagents": "子代理",
     "chatRows.activity.filters.commands": "命令",
+    "chatRows.activity.filters.mcp": "MCP",
+    "chatRows.activity.filters.skills": "技能",
+    "chatRows.activity.filters.workflows": "工作流",
     "chatRows.activity.empty": "没有匹配的活动。",
     "chatRows.activity.environmentTitle": ({ environment }) => `环境：${environment}`,
-    "chatRows.activity.commandTimeoutTitle": "命令超时",
     "chatRows.activity.commandTimeoutAria": ({ timeout }) => `命令超时：${timeout}`,
+    "chatRows.activity.mcpTimeoutAria": ({ timeout }) => `MCP 超时：${timeout}`,
     "chatRows.activity.tabs.work": "工作",
     "chatRows.activity.tabs.activities": "活动",
-    "chatRows.subagent.title": ({ phase, count }) => {
+    "chatRows.subagent.title": ({ phase, count, name }) => {
         switch (phase) {
             case "approval":
-                return count === 1 ? "Dline 想要使用一个子代理：" : "Dline 想要使用多个子代理："
+                return count === 1 ? `${appName} 想要使用一个子代理：` : `${appName} 想要使用多个子代理：`
             case "running":
-                return "Dline 正在使用子代理："
+                return "正在使用子代理"
+            case "finished":
             case "completed":
-                return "子代理已完成："
+                return `使用了子代理：${name ?? ""}`
             case "failed":
                 return "子代理失败："
             case "timeout":
@@ -40,12 +49,25 @@ export const activityZhCN = {
                 return "子代理任务："
         }
     },
+    "chatRows.subagent.count": ({ count, status }) => {
+        const labels = {
+            completed: "完成",
+            failed: "失败",
+            running: "正在运行",
+            pending: "等待中",
+            timeout: "超时",
+            cancelled: "已取消",
+            interrupted: "已中断",
+        }
+        return `${count} 个${labels[status]}`
+    },
+    "chatRows.subagent.copy": "复制子代理任务和输出",
     "chatRows.subagent.cancelAll": "全部取消",
     "chatRows.subagent.expandStatus": "展开子代理状态",
     "chatRows.subagent.collapseStatus": "收起子代理状态",
     "chatRows.subagent.expandItem": ({ name }) => `展开子代理 ${name}`,
     "chatRows.subagent.collapseItem": ({ name }) => `收起子代理 ${name}`,
-    "chatRows.subagent.status.runningBackground": "正在后台运行",
+    "chatRows.subagent.status.runningBackground": "后台运行",
     "chatRows.subagent.status.timedOut": "已超时",
     "chatRows.subagent.status.cancelled": "已取消",
     "chatRows.subagent.unavailable": "子代理状态更新不可用。",
@@ -76,16 +98,14 @@ export const activityZhCN = {
     "chatRows.subagent.runtime.model": "模型",
     "chatRows.subagent.runtime.api": "API",
     "chatRows.subagent.runtime.thinking": "思考",
-    "chatRows.subagent.runtime.timeoutMinutes": ({ minutes }) => `超时 ${minutes} 分钟`,
-    "chatRows.subagent.runtime.timeoutSeconds": ({ seconds }) => `超时 ${seconds} 秒`,
     "chatRows.subagent.runtime.timeoutAria": ({ duration }) => `实际生效的子代理超时：${duration}`,
     "chatRows.subagent.runtime.thinkingEnabled": "已启用",
     "chatRows.subagent.runtime.thinkingDisabled": "已禁用",
     "chatRows.subagent.runtime.value": ({ label, value }) => `${label}：${value}`,
-    "chatRows.browser.phase.awaitingApproval": "Dline 想要使用浏览器",
+    "chatRows.browser.phase.awaitingApproval": `${appName} 想要使用浏览器`,
     "chatRows.browser.phase.declined": "浏览器启动未获批准",
-    "chatRows.browser.phase.running": "Dline 正在使用浏览器",
-    "chatRows.browser.phase.completed": "Dline 使用了浏览器",
+    "chatRows.browser.phase.running": "浏览器会话运行中",
+    "chatRows.browser.phase.completed": "浏览器会话已完成",
     "chatRows.browser.phase.interrupted": "浏览器会话被中断",
     "chatRows.browser.phase.failed": "浏览器会话失败",
     "chatRows.browser.action.launch": ({ url }) => `在 ${url} 启动浏览器`,
@@ -165,17 +185,17 @@ export const activityZhCN = {
     "chatRows.usage.refreshFailed": "无法刷新提供方用量。",
     "chatRows.usage.queryFailed": "用量查询失败",
     "chatRows.usage.resetFailed": "无法完成提供方速率限制重置。",
-    "chatRows.tips.doubleCheck": "在设置中启用“双重检查完成”，让 Dline 在结束任务前验证其工作。",
-    "chatRows.tips.rules": "在项目根目录添加 .clinerules 文件，为 Dline 提供项目专属说明。",
-    "chatRows.tips.planMode": "切换到 Plan 模式，在 Dline 采取行动前先讨论并规划方案。",
+    "chatRows.tips.doubleCheck": `在设置中启用“双重检查完成”，让 ${appName} 在结束任务前验证其工作。`,
+    "chatRows.tips.rules": `在项目根目录添加 .clinerules 文件，为 ${appName} 提供项目专属说明。`,
+    "chatRows.tips.planMode": `切换到 Plan 模式，在 ${appName} 采取行动前先讨论并规划方案。`,
     "chatRows.tips.mentions": "在聊天输入框中使用 @ 添加文件、文件夹或 URL 作为任务上下文。",
-    "chatRows.tips.mcp": "配置 MCP 服务器，让 Dline 能访问外部工具和 API。",
-    "chatRows.tips.checkpoints": "Dline 会在更改后创建检查点——你随时可以恢复到先前的状态。",
+    "chatRows.tips.mcp": `配置 MCP 服务器，让 ${appName} 能访问外部工具和 API。`,
+    "chatRows.tips.checkpoints": `${appName} 会在更改后创建检查点——你随时可以恢复到先前的状态。`,
     "chatRows.tips.compact": "使用 /compact 精简长对话，释放上下文窗口空间。",
     "chatRows.tips.autoApprove": "为文件读取等只读工具启用自动批准，加快探索速度。",
-    "chatRows.tips.quote": "使用引用按钮选中 Dline 回复中的文本，并在你的回复中引用它。",
-    "chatRows.tips.images": "你可以将图片拖入聊天，与 Dline 分享截图。",
-    "chatRows.tips.browser": "Dline 可以浏览网站——让它用浏览器测试你的本地开发服务器。",
+    "chatRows.tips.quote": `使用引用按钮选中 ${appName} 回复中的文本，并在你的回复中引用它。`,
+    "chatRows.tips.images": `你可以将图片拖入聊天，与 ${appName} 分享截图。`,
+    "chatRows.tips.browser": `${appName} 可以浏览网站——让它用浏览器测试你的本地开发服务器。`,
     "chatRows.tips.reportBug": "使用 /reportbug 快速提交带有诊断上下文的 GitHub 问题。",
     "chatRows.tips.disable": "你可以在 设置 → 功能 →“功能提示”中关闭这些提示。",
     "chatRows.env.workspace": "工作区",

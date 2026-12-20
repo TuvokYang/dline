@@ -729,7 +729,8 @@ e2e(
                     const failureActivity = sidebar.getByTestId("activity-item").filter({ hasText: failureCommand })
                     await expect(successActivity).toHaveCount(1)
                     await expect(failureActivity).toHaveCount(1)
-                    await expect(failureActivity.getByTestId("activity-output-summary")).toContainText(failureMarker)
+                    await expect(failureActivity.getByTestId("command-preview")).toHaveText(failureCommand)
+                    await expect(failureActivity.getByTestId("command-output-scroll")).toHaveCount(0)
                     await expect(successActivity.getByTestId("activity-environment-label")).toHaveCount(0)
                     const environmentMode = failureActivity.getByTestId("activity-environment-mode")
                     await expect(failureActivity.getByTestId("activity-environment-label")).toHaveText(`(${environmentName})`)
@@ -784,8 +785,8 @@ e2e(
                     expect(timeoutLayout.centerDelta).toBeLessThanOrEqual(1)
                     await successActivity.getByTestId("activity-toggle").click()
                     await failureActivity.getByTestId("activity-toggle").click()
-                    await expect(successActivity.getByTestId("activity-output-summary")).toHaveCount(0)
-                    await expect(failureActivity.getByTestId("activity-output-summary")).toHaveCount(0)
+                    await expect(successActivity.getByTestId("command-output-scroll")).toContainText(successMarker)
+                    await expect(failureActivity.getByTestId("command-output-scroll")).toContainText(failureMarker)
                     await expect(successActivity.getByTestId("activity-command-line")).toContainText(successCommand)
                     await expect(failureActivity.getByTestId("activity-command-line")).toContainText(failureCommand)
                     await expect(successActivity.getByTestId("activity-header")).toBeVisible()
@@ -800,7 +801,10 @@ e2e(
                         const firstBody = first.querySelector<HTMLElement>('[data-testid="activity-body"]')
                         const firstCommand = first.querySelector<HTMLElement>('[data-testid="activity-command-line"]')
                         const firstHeader = first.querySelector<HTMLElement>('[data-testid="activity-header"]')
-                        if (!firstBody || !firstCommand || !firstHeader) {
+                        const rail = first.querySelector<HTMLElement>('[data-testid="activity-status-accent"]')
+                        const status = first.querySelector<HTMLElement>('[data-testid="tool-status-label"]')
+                        const output = first.querySelector<HTMLElement>('[data-testid="activity-command-output"]')
+                        if (!firstBody || !firstCommand || !firstHeader || !rail || !status || !output) {
                             throw new Error("Expanded Activity hierarchy is incomplete")
                         }
                         const firstRect = first.getBoundingClientRect()
@@ -814,17 +818,25 @@ e2e(
                             expectedCardGap: Number.parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.5,
                             outerBorder,
                             innerBorder,
-                            outerBorderColor: getComputedStyle(first).borderTopColor,
-                            innerBorderColor: getComputedStyle(firstBody).borderTopColor,
+                            railColor: getComputedStyle(rail).backgroundColor,
+                            statusColor: getComputedStyle(status).color,
+                            railHeight: rail.getBoundingClientRect().height,
+                            railLeft: rail.getBoundingClientRect().left,
+                            itemHeight: firstRect.height,
+                            itemLeft: firstRect.left,
+                            outputBackground: getComputedStyle(output).backgroundColor,
                             overflows: items.some((item) => item.scrollWidth > item.clientWidth + 1),
                             commandBackground: getComputedStyle(firstCommand).backgroundColor,
                             headerBackground: getComputedStyle(firstHeader).backgroundColor,
                         }
                     })
                     expect(activityHierarchy.cardGap).toBeCloseTo(activityHierarchy.expectedCardGap, 1)
-                    expect(activityHierarchy.outerBorder).toBeGreaterThan(0)
-                    expect(activityHierarchy.innerBorder).toBeGreaterThan(0)
-                    expect(activityHierarchy.outerBorderColor).not.toBe(activityHierarchy.innerBorderColor)
+                    expect(activityHierarchy.outerBorder).toBe(0)
+                    expect(activityHierarchy.innerBorder).toBe(0)
+                    expect(activityHierarchy.railColor).toBe(activityHierarchy.statusColor)
+                    expect(activityHierarchy.railHeight).toBeCloseTo(activityHierarchy.itemHeight, 1)
+                    expect(activityHierarchy.railLeft).toBeCloseTo(activityHierarchy.itemLeft, 1)
+                    expect(activityHierarchy.commandBackground).not.toBe(activityHierarchy.outputBackground)
                     expect(activityHierarchy.overflows).toBe(false)
                     expect(activityHierarchy.commandBackground).not.toBe(activityHierarchy.headerBackground)
                     const activityList = sidebar.getByTestId("activity-list")
@@ -1525,7 +1537,10 @@ process.stdout.write("E2E_TERMINAL_CANCEL_DRAIN_STARTED\\n", emitNext)
                     // activity's terminal status arrives, then the outcome the command reached.
                     await expect(killResult).toHaveAttribute("data-phase", "terminated")
                     await expect(killResult.getByText("Command terminated", { exact: true })).toBeVisible()
-                    await expect(killResult.getByText(command, { exact: true })).toBeVisible()
+                    const toggle = killResult.getByTestId("kill-command-toggle")
+                    await expect(toggle.getByText(command, { exact: true })).toBeVisible()
+                    await toggle.click()
+                    await expect(killResult.getByTestId("kill-command-scroll").getByText(command, { exact: true })).toBeVisible()
                     await expect(killResult.getByText(executeFunctionId, { exact: true })).toHaveCount(0)
                     await expect(sidebar.getByText("E2E_AI_KILL_COMMAND_OK", { exact: false }).last()).toBeVisible()
                     await killResult.getByRole("button", { name: "View command activity", exact: true }).click()

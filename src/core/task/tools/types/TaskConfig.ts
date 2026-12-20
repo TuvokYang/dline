@@ -8,6 +8,8 @@ import type { CommandPermissionController } from "@core/permissions"
 import type { ExplicitInstructionAuthorization, ExplicitInstructionConsumePort } from "@core/task/explicit-instructions/types"
 import type { FocusChainUpdateResult } from "@core/task/focus-chain/update-result"
 import type { ChecklistChange } from "@core/task/telemetry/ChecklistDiff"
+import type { RevisionRef } from "@core/ui-preview/PreviewRevisions"
+import type { PreviewService } from "@core/ui-preview/PreviewService"
 import type { TaskFileTracker } from "@integrations/checkpoints/TaskFileTracker"
 import type { DiffViewProvider } from "@integrations/editor/DiffViewProvider"
 import type { CommandCancellationResult, CommandExecutionOptions, CommandExecutionOutcome } from "@integrations/terminal"
@@ -16,7 +18,7 @@ import type { UrlContentFetcher } from "@services/browser/UrlContentFetcher"
 import type { McpHub } from "@services/mcp/McpHub"
 import type { AutoApprovalSettings } from "@shared/AutoApprovalSettings"
 import type { BrowserSettings } from "@shared/BrowserSettings"
-import type { CommandStatus, UiAsk, UiSay } from "@shared/ExtensionMessage"
+import type { CommandStatus, UiAsk, UiSay, UiSayTool } from "@shared/ExtensionMessage"
 import type { FocusChainSettings } from "@shared/FocusChainSettings"
 import type { SubmittedInputRow } from "@shared/input-semantics/submitted-input"
 import type { McpServer } from "@shared/mcp"
@@ -41,6 +43,7 @@ import type {
 } from "../../interaction/InteractionProtocol"
 import type { MessageStateHandler } from "../../message-state"
 import type { HookExecution } from "../../types/HookExecution"
+import type { ApprovedFilesystemCall } from "../filesystem/FilesystemCall"
 import type { ToolHandlerState } from "../state/ToolHandlerState"
 import type { SubagentCapabilitySelection } from "../subagent/SubagentCapabilitySelection"
 import type { SubagentFanoutBudget } from "../subagent/SubagentFanoutBudget"
@@ -82,12 +85,12 @@ export interface TaskConfig {
     taskId: string
     ulid: string
     cwd: string
+    hasDirectorySelection?: boolean
     mode: Mode
     strictPlanModeEnabled: boolean
     yoloModeToggled: boolean
     doubleCheckCompletionEnabled: boolean
     vscodeTerminalExecutionMode: "vscodeTerminal" | "backgroundExec"
-    enableParallelToolCalling: boolean
     isSubagentExecution: boolean
     /** Request-frozen global Web Tools switch. */
     webToolsEnabled?: boolean
@@ -131,6 +134,9 @@ export interface TaskConfig {
     settlePrecedingProgress?: () => Promise<void>
     /** Manual approval outcome delivered once to this handler invocation. */
     admissionOutcome?: ToolAdmissionOutcome
+    /** Scope and path facts for this approved filesystem invocation, resolved outside the handler. */
+    approvedFilesystemCall?: ApprovedFilesystemCall
+    previews?: Pick<PreviewService, "commitWithOutcome" | "linkVideo" | "read" | "readFile">
 
     // Callbacks (strongly typed)
     callbacks: TaskCallbacks
@@ -187,6 +193,11 @@ export interface TaskServices {
  * All callback functions available to tool handlers
  */
 export interface TaskCallbacks {
+    /** Temporarily replace the approval anchor while its approved tool executes. */
+    holdToolRow?(row: UiSayTool, existingTs?: number): Promise<number>
+    moveToTrash?(path: string, recursive: boolean): Promise<void>
+    /** Request playback of an already published revision in the current editor opening. */
+    runPreview?(ref: RevisionRef, signal?: AbortSignal): Promise<boolean>
     say: (
         type: UiSay,
         text?: string,

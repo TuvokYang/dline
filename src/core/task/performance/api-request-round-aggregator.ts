@@ -142,6 +142,27 @@ export function aggregateRoundUsage(rounds: readonly ApiRequestRoundRecord[]): R
     }
 }
 
+/** One point for the main task. Auxiliary sends have their own accounting and must not dilute output speed. */
+export function aggregateResultRounds(
+    rounds: readonly ApiRequestRoundRecord[],
+    startMs: number,
+    endMs: number,
+): TaskRateMetricPoint | undefined {
+    const main = rounds.filter((round) => round.logicalRequestId.startsWith("task:"))
+    if (!main.length) return undefined
+    const requests = new Set<string>()
+    const measured = new Set<string>()
+    for (const round of main) {
+        requests.add(round.logicalRequestId)
+        if (hasUsage(round)) measured.add(round.logicalRequestId)
+        else if (round.status === "completed") return undefined
+    }
+    // A failed attempt before a retry may have no billable usage. Its measured time still counts.
+    const usage = aggregateRoundUsage(main)
+    if (measured.size !== requests.size || usage.providerRoundCount !== main.length) return undefined
+    return { ...usage, bucketStartMs: startMs, bucketEndMs: endMs, requestCount: requests.size }
+}
+
 export function createRoundMetricPoints(rounds: readonly ApiRequestRoundRecord[], limit = 60): TaskRateMetricPoint[] {
     const selected = [...rounds]
         .sort((left, right) => left.completedAtMs - right.completedAtMs || left.providerAttempt - right.providerAttempt)

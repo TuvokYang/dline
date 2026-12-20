@@ -1,32 +1,30 @@
-import {
-    formatLocalFileLinkTarget,
-    type LocalFileLinkTarget,
-    normalizeLocalPath,
-    parseAbsoluteLocalLink,
-} from "@shared/file-link"
+import { formatLocalFileLinkTarget, normalizeLocalPath, parseAbsoluteLocalLink } from "@shared/file-link"
 import { StringRequest } from "@shared/proto/dline/common"
-import { SquareArrowOutUpRightIcon } from "lucide-react"
+import { inlineMedia, mediaSource } from "@shared/ui-preview"
 import { marked } from "marked"
+import type { Root } from "mdast"
 import type { ComponentProps } from "react"
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown"
 import rehypeHighlight, { Options } from "rehype-highlight"
 import remarkGfm from "remark-gfm"
 import type { Node } from "unist"
-import { visit } from "unist-util-visit"
+import { SKIP, visit } from "unist-util-visit"
 import type { TransitionDraftComposer } from "@/components/chat/mode-switch/transitionDraft"
 import { type ModeSwitchDraft, useModeSwitch } from "@/components/chat/mode-switch/useModeSwitch"
 import LatexBlock from "@/components/common/LatexBlock"
 import MermaidBlock from "@/components/common/MermaidBlock"
-import { Button } from "@/components/ui/button"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { FileServiceClient } from "@/services/grpc-client"
 import { parseSubmittedEntityLink } from "@/services/input-semantics/highlight"
 import { WithCopyButton } from "./CopyButton"
+import { EditorFileLink } from "./EditorFileLink"
+import { InlineMedia } from "./InlineMedia"
 import { LinkedResourceChip } from "./ResourceChip"
 import { SubmittedEntity } from "./SubmittedEntity"
+import { TargetLink } from "./TargetLink"
 import UnsafeImage from "./UnsafeImage"
 
 /**
@@ -91,34 +89,27 @@ function parseMarkdownIntoBlocks(markdown: string): string[] {
  *
  * react-markdown's default sanitizer blanks both `file:` URIs and Windows drive
  * paths (reading `E:` as an unknown URL scheme), leaving the click handler with
- * an empty href. Every other destination still passes through `defaultUrlTransform`,
- * so unsafe schemes such as `javascript:` remain stripped.
+ * an empty href. Only image syntax can carry an inline media URL; ordinary
+ * links still pass through `defaultUrlTransform` unless they name local files.
  */
-function transformLinkDestination(value: string): string {
+function transformLinkDestination(value: string, key: string): string {
+    if (key === "src" && inlineMedia(value)) return value
     return parseAbsoluteLocalLink(value) ? value : defaultUrlTransform(value)
 }
 
-/**
- * Opens a local absolute path and reports whether the editor reached the file.
- *
- * The file service resolves an absolute path unchanged and positions a text
- * editor on a trailing `:<line>`, so no new host surface is involved. The
- * existence check runs first because the open call treats a missing file as a
- * no-op, and a click that does nothing is the failure this path must not
- * reproduce.
- */
-async function openAbsoluteLocalLink(link: LocalFileLinkTarget): Promise<boolean> {
-    const value = formatLocalFileLinkTarget(link)
-    const exists = await FileServiceClient.ifFileExistsRelativePath(StringRequest.create({ value }))
-    if (!exists.value) {
-        return false
-    }
-    await FileServiceClient.openFileRelativePath(StringRequest.create({ value }))
-    return true
+/** Render only a closed, standalone SVG fence. During streaming the source remains visible. */
+function fencedSvg(block: string): string | undefined {
+    const open = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*svg[ \t]*\r?\n/i.exec(block)
+    if (!open) return undefined
+    const fence = open[1]
+    const close = new RegExp(`\\n[ \\t]{0,3}${fence[0]}{${fence.length},}[ \\t]*$`).exec(block.trimEnd())
+    return close ? mediaSource("svg", block.slice(open[0].length, close.index)) : undefined
 }
 
 const MemoizedMarkdownBlock = memo(
     ({ content, submittedEntities }: { content: string; submittedEntities?: boolean }) => {
+        const svg = fencedSvg(content)
+        if (svg) return <InlineMedia alt="SVG" src={svg} />
         // A streaming math fence stays highlighted source until its closing fence arrives.
         const typesetMath = !isUnterminatedMathFence(content)
         return (
@@ -172,7 +163,12 @@ const MemoizedMarkdownBlock = memo(
 
                         return <strong {...props} />
                     },
-                    img: (props) => <UnsafeImage {...props} />,
+                    img: ({ src, alt, title }) =>
+                        src && /^data:/i.test(src) ? (
+                            <InlineMedia alt={alt} src={src} title={title} />
+                        ) : (
+                            <UnsafeImage alt={alt} src={src} title={title} />
+                        ),
                 }}
                 rehypePlugins={[[rehypeHighlight as any, {} as Options]]}
                 remarkPlugins={[
@@ -502,80 +498,9 @@ const MarkdownLink = ({
     const localPath = normalizeLocalPath(rawHref)
     const isLocal = isProjectRelativeLink(localPath)
     const absoluteLink = isLocal ? undefined : parseAbsoluteLocalLink(rawHref)
-    const isRelative = isLocal || absoluteLink !== undefined
-    const targetPath = absoluteLink ? formatLocalFileLinkTarget(absoluteLink) : localPath
-
-    return (
-        <LocalFileLink
-            absoluteLink={absoluteLink}
-            href={isRelative ? targetPath : href}
-            isRelative={isRelative}
-            linkProps={props}
-            localPath={targetPath}
-            onClick={onClick}
-        />
-    )
-}
-
-/**
- * The anchor for a link that names a file, plus the notice shown when the file
- * cannot be opened.
- *
- * A path the user can read but the editor will not open is a silent dead end;
- * the notice names the link that failed and is a live region so it is announced
- * rather than only drawn.
- */
-const LocalFileLink = ({
-    absoluteLink,
-    href,
-    isRelative,
-    linkProps,
-    localPath,
-    onClick,
-}: {
-    absoluteLink?: LocalFileLinkTarget
-    href: string | undefined
-    isRelative: boolean
-    linkProps: Omit<ComponentProps<"a">, "href" | "onClick">
-    localPath: string
-    onClick?: ComponentProps<"a">["onClick"]
-}) => {
-    const { t } = useUiTranslation()
-    const [failedPath, setFailedPath] = useState<string>()
-
-    /** Opens the file and surfaces a failure instead of leaving the click inert. */
-    const handleClick = useCallback(
-        (event: React.MouseEvent<HTMLAnchorElement>) => {
-            onClick?.(event)
-            if (!isRelative || event.defaultPrevented) return
-            event.preventDefault()
-            setFailedPath(undefined)
-            const opening = absoluteLink
-                ? openAbsoluteLocalLink(absoluteLink)
-                : FileServiceClient.openFileRelativePath(StringRequest.create({ value: localPath })).then(() => true)
-            void opening
-                .then((opened) => {
-                    if (opened) return
-                    setFailedPath(localPath)
-                })
-                .catch((error: unknown) => {
-                    console.error(`Failed to open file ${localPath}:`, error)
-                    setFailedPath(localPath)
-                })
-        },
-        [absoluteLink, isRelative, localPath, onClick],
-    )
-
-    return (
-        <>
-            <a {...linkProps} href={href} onClick={handleClick} />
-            {failedPath && (
-                <span className="ml-1 text-xs text-error" role="alert">
-                    {t("shell.markdown.openAbsentFile", { path: failedPath })}
-                </span>
-            )}
-        </>
-    )
+    if (!isLocal && !absoluteLink) return <TargetLink {...props} href={href} onClick={onClick} />
+    const path = absoluteLink ? formatLocalFileLinkTarget(absoluteLink) : localPath
+    return <EditorFileLink {...props} checkExists={!!absoluteLink} onClick={onClick} path={path} />
 }
 
 // Regex to detect potential file paths (used in both remark plugin and component).
@@ -589,8 +514,10 @@ const FILE_PATH_REGEX = /^(?:@[^:\n]+:)?(?!\/)[\w\-./]+(?<!\/)(?::\d+(?::\d+)?|#
  * This is synchronous - actual file existence checking happens in the React component
  */
 const remarkMarkPotentialFilePaths = () => {
-    return (tree: Node) => {
-        visit(tree, "inlineCode", (node: Node & { value: string; data?: any }) => {
+    return (tree: Root) => {
+        visit(tree, (node) => {
+            if (isExistingLinkNode(node)) return SKIP
+            if (node.type !== "inlineCode") return
             node.value = normalizeLocalPath(node.value)
             if (FILE_PATH_REGEX.test(node.value) && !node.value.includes("\n")) {
                 // Mark as potential file path - actual checking happens in React component
@@ -604,11 +531,10 @@ const remarkMarkPotentialFilePaths = () => {
 
 /**
  * Component that renders inline code and checks if it's a valid file path asynchronously
- * Shows the code immediately, then adds the file link icon when confirmed
+ * Show code immediately; only a confirmed file becomes a text link.
  */
 const InlineCodeWithFileCheck: React.FC<ComponentProps<"code"> & { [key: string]: any }> = (props) => {
-    const { t } = useUiTranslation()
-    const [isFilePath, setIsFilePath] = useState<boolean | null>(null)
+    const [confirmedPath, setConfirmedPath] = useState<string>()
     const filePath = normalizeLocalPath(typeof props.children === "string" ? props.children : String(props.children || ""))
     const isPotentialFilePath = props["data-potential-file-path"] === "true"
 
@@ -623,13 +549,13 @@ const InlineCodeWithFileCheck: React.FC<ComponentProps<"code"> & { [key: string]
         FileServiceClient.ifFileExistsRelativePath(StringRequest.create({ value: filePath }))
             .then((exists) => {
                 if (!cancelled) {
-                    setIsFilePath(exists.value)
+                    setConfirmedPath(exists.value ? filePath : undefined)
                 }
             })
             .catch((err) => {
                 console.debug(`Failed to check file existence for ${filePath}:`, err)
                 if (!cancelled) {
-                    setIsFilePath(false)
+                    setConfirmedPath(undefined)
                 }
             })
 
@@ -638,19 +564,14 @@ const InlineCodeWithFileCheck: React.FC<ComponentProps<"code"> & { [key: string]
         }
     }, [filePath, isPotentialFilePath])
 
-    // If confirmed as a file path, render as clickable button
-    if (isFilePath) {
+    if (isPotentialFilePath && confirmedPath === filePath) {
         return (
-            <Button
-                className="p-0 ml-0.5 leading-none align-middle transition-opacity text-preformat gap-0.5 inline text-left"
-                onClick={() => FileServiceClient.openFileRelativePath({ value: filePath })}
-                size="icon"
-                title={t("shell.markdown.openInEditor", { path: filePath })}
-                type="button"
-                variant="icon">
-                <code {...props} />
-                <SquareArrowOutUpRightIcon className="inline align-middle ml-0.5" />
-            </Button>
+            <EditorFileLink
+                checkExists={false}
+                className="font-mono text-editor-size wrap-anywhere hover:underline"
+                path={filePath}>
+                {props.children}
+            </EditorFileLink>
         )
     }
 

@@ -16,8 +16,6 @@
 import { randomUUID } from "node:crypto"
 import { findLastIndex } from "@shared/array"
 import { DEFAULT_TERMINAL_COMMAND_HANDOFF_SECONDS } from "@shared/terminal-settings"
-import { DiagnosticDomain, DiagnosticOutcome } from "@/services/telemetry/instrumentation/diagnostic-events"
-import { recordDiagnostic } from "@/services/telemetry/instrumentation/diagnostic-recorder"
 import { markPerfPhase, recordPerfPhase, startPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
@@ -53,20 +51,6 @@ import type {
 } from "./types"
 
 /**
- * Why a workspace root could not be prewarmed.
- *
- * Bounded so it can be a metric dimension. The workspace path and the
- * underlying error message are both unbounded and stay in the log line.
- */
-type PrewarmFailureReason =
-    /** The shell environment for this root could not be resolved. */
-    | "environment_unresolved"
-    /** The directory belongs to no workspace root, so there is nothing to warm. */
-    | "no_launch_configuration"
-    /** The pool was asked to warm and refused or threw. */
-    | "ensure_warm_failed"
-
-/**
  * CommandExecutor - Unified command executor for all terminal modes.
  *
  * Uses the shared CommandOrchestrator for common logic and delegates
@@ -86,6 +70,7 @@ export class CommandExecutor {
 
     // Track the currently executing foreground process for cancellation
     private currentProcess: TerminalProcessResultPromise | null = null
+    private pendingTerminals = new AbortController()
     private readonly processes = new Map<string, TerminalProcessResultPromise>()
     private readonly activityIdsByFunctionId = new Map<string, string>()
     private readonly functionIdsByActivityId = new Map<string, string>()
@@ -141,7 +126,7 @@ export class CommandExecutor {
             Logger.info(`[CommandExecutor] Reusing Task's StandaloneTerminalManager for backgroundExec mode`)
         } else {
             // Create a standalone manager for background execution support.
-            this.standaloneManager = new StandaloneTerminalManager(config.windowsProcessTreeProvider)
+            this.standaloneManager = new StandaloneTerminalManager(config.windowsProcessTreeProvider, config.backgroundShellPool)
             this.ownsStandaloneManager = true
             Logger.info(`[CommandExecutor] Created new StandaloneTerminalManager`)
         }
@@ -149,8 +134,13 @@ export class CommandExecutor {
     }
 
     /** Apply one complete configuration to every unique terminal manager owned by this executor. */
-    configure(configuration: TerminalManagerConfiguration): TerminalManagerConfigurationResult {
+    configure(
+        configuration: TerminalManagerConfiguration,
+        mode = this.terminalExecutionMode,
+    ): TerminalManagerConfigurationResult {
         this.terminalConfiguration = configuration
+        this.terminalExecutionMode = mode
+        this.standaloneManager.setBackgroundMode(mode === "backgroundExec")
         let closedCount = 0
         const busyTerminals = []
         for (const manager of new Set<ITerminalManager>([this.terminalManager, this.standaloneManager])) {
@@ -158,7 +148,6 @@ export class CommandExecutor {
             closedCount += result.closedCount
             busyTerminals.push(...result.busyTerminals)
         }
-        if (this.terminalExecutionMode === "vscodeTerminal") void this.prewarmWorkspaceRoots()
         return { closedCount, busyTerminals }
     }
 
@@ -172,7 +161,6 @@ export class CommandExecutor {
             closedCount += result.closedCount
             busyTerminals.push(...result.busyTerminals)
         }
-        if (this.terminalExecutionMode === "vscodeTerminal") void this.prewarmWorkspaceRoots()
         return { closedCount, busyTerminals }
     }
 
@@ -192,6 +180,7 @@ export class CommandExecutor {
         timeoutSeconds: number | undefined,
         options?: CommandExecutionOptions,
     ): Promise<CommandExecutionOutcome> {
+        const { signal } = this.pendingTerminals
         const workdirectory = options?.workdirectory ?? this.cwd
         const activityId = `command_${options?.commandTs ?? Date.now()}_${this.nextActivityNumber++}`
         const executeStartedAt = performance.now()
@@ -216,7 +205,7 @@ export class CommandExecutor {
                   : useStandalone
                     ? "background"
                     : "foreground"
-        const manager = useStandalone ? this.standaloneManager : this.terminalManager
+        const manager: ITerminalManager = useStandalone ? this.standaloneManager : this.terminalManager
         const terminalMode = useStandalone ? "standalone" : "vscode"
         markPerfPhase(PerfDomain.Terminal, "execute_start", { activityId, terminalMode }, { taskId: this.taskId })
         if (Logger.isDebugEnabled()) {
@@ -254,20 +243,18 @@ export class CommandExecutor {
               )
             : undefined
         const profile = this.terminalConfiguration.defaultTerminalProfile
-        const completionMarkerToken = useStandalone ? undefined : randomUUID()
-        const executionCommand =
-            (shellEnvironment && diagnosticsPath) || completionMarkerToken
-                ? buildShellEnvironmentCommand({
-                      command,
-                      startupScripts: shellEnvironment && useStandalone ? shellEnvironment.startupScripts : undefined,
-                      preCommands: shellEnvironment?.preCommands,
-                      postCommand: shellEnvironment?.postCommand,
-                      profile,
-                      diagnosticsPath: diagnosticsPath ?? "",
-                      terminateShell: useStandalone,
-                      completionMarkerToken,
-                  })
-                : command
+        const prepareCommand = (completionMarkerToken?: string) =>
+            buildShellEnvironmentCommand({
+                command,
+                startupScripts: useStandalone ? shellEnvironment?.startupScripts : undefined,
+                preCommands: shellEnvironment?.preCommands,
+                postCommand: shellEnvironment?.postCommand,
+                profile,
+                diagnosticsPath: diagnosticsPath ?? "",
+                terminateShell: useStandalone,
+                completionMarkerToken,
+            })
+        const executionCommand = prepareCommand()
         const launchConfiguration = useStandalone
             ? shellEnvironment
                 ? {
@@ -285,10 +272,28 @@ export class CommandExecutor {
         // histogram is for.
         const acquirePhase = startPerfPhase(PerfDomain.Terminal, "terminal_acquired", { terminalMode }, { taskId: this.taskId })
         const terminalAcquireStartedAt = performance.now()
-        const terminalInfo = await manager.getOrCreateTerminal(workdirectory, launchConfiguration)
-        // A warm hit and a cold start differ by seconds. Without this dimension
-        // the two collapse into one distribution, and a pool that stopped
-        // serving hits would be indistinguishable from one that still does.
+        signal.throwIfAborted()
+        const terminalInfo = await manager.getOrCreateTerminal(workdirectory, launchConfiguration, {
+            taskId: this.taskId,
+            signal,
+        })
+        let process: TerminalProcessResultPromise
+        try {
+            signal.throwIfAborted()
+            // Revealing an automated command must not route an in-progress chat draft into the shell.
+            if (options?.startInBackground) terminalInfo.terminal.hide()
+            else terminalInfo.terminal.show(true)
+            // A cold terminal can still gain integration after acquisition.
+            const fallback = () => {
+                const token = randomUUID()
+                return { token, command: prepareCommand(token) }
+            }
+            process = manager.runCommand(terminalInfo, executionCommand, useStandalone ? undefined : { fallback })
+        } catch (error) {
+            await manager.releaseUnused?.(terminalInfo)
+            throw error
+        }
+        // Standalone acquires its actual process at dispatch, after the final abort check.
         const acquisitionSource = terminalInfo.acquisitionSource ?? "unknown"
         acquirePhase.stop({ terminalMode, acquisitionSource })
         if (Logger.isDebugEnabled()) {
@@ -296,17 +301,6 @@ export class CommandExecutor {
                 `[TerminalPerf] phase=terminal_acquired taskId=${this.taskId} activityId=${activityId} terminalId=${terminalInfo.id} source=${acquisitionSource} durationMs=${Math.round(performance.now() - terminalAcquireStartedAt)} elapsedMs=${Math.round(performance.now() - executeStartedAt)}`,
             )
         }
-        if (options?.startInBackground) {
-            terminalInfo.terminal.hide()
-        } else {
-            // Revealing an automated command must not route an in-progress chat draft into the shell.
-            terminalInfo.terminal.show(true)
-        }
-        const process = manager.runCommand(
-            terminalInfo,
-            executionCommand,
-            completionMarkerToken ? { completionMarkerToken } : undefined,
-        )
         if (diagnosticsPath) {
             let diagnosticsLogged = false
             const logDiagnostics = () => {
@@ -578,7 +572,7 @@ export class CommandExecutor {
                 }
             },
             startInBackground: options?.startInBackground,
-            showShellIntegrationSuggestion: this.shouldShowBackgroundTerminalSuggestion(),
+            shouldSuggestBackground: () => this.shouldShowBackgroundTerminalSuggestion(),
             terminalType: useStandalone ? "standalone" : "vscode",
         })
 
@@ -649,65 +643,6 @@ export class CommandExecutor {
         }
 
         return result
-    }
-
-    /**
-     * Fill the warm pool for every workspace root, and report how that went.
-     *
-     * A prewarm that silently stops leaves no trace: commands simply start
-     * paying a cold start again, which reads as the terminal being slow rather
-     * than as the pool being empty. Each root is reported separately because
-     * one failing root does not stop the others, and an aggregate would hide
-     * the one that did fail.
-     */
-    private async prewarmWorkspaceRoots(): Promise<void> {
-        await Promise.allSettled(this.workspaceRoots.map((workspaceRoot) => this.prewarmWorkspaceRoot(workspaceRoot)))
-    }
-
-    private async prewarmWorkspaceRoot(workspaceRoot: string): Promise<void> {
-        const startedAt = performance.now()
-        // Bounded on purpose. The workspace path and the error text are both
-        // unbounded and would become Prometheus labels; the reason is what
-        // separates a configuration fault from a pool that refused to warm.
-        const reportFailure = (reason: PrewarmFailureReason, error?: unknown): void => {
-            recordPerfPhase(
-                PerfDomain.TerminalPool,
-                "prewarm_failed",
-                performance.now() - startedAt,
-                { reason },
-                { taskId: this.taskId },
-            )
-            recordDiagnostic(DiagnosticDomain.Terminal, "prewarm_failed", DiagnosticOutcome.Degraded, { reason })
-            if (error !== undefined) {
-                Logger.error(`[ShellEnvironment] Failed to prewarm terminal warm pool: reason=${reason}`, error)
-            }
-        }
-
-        let shellEnvironment: ResolvedShellEnvironment | undefined
-        try {
-            shellEnvironment = await this.shellEnvironmentLoader.resolve(
-                workspaceRoot,
-                this.terminalConfiguration.defaultTerminalProfile,
-            )
-        } catch (error) {
-            reportFailure("environment_unresolved", error)
-            return
-        }
-
-        const launchConfiguration = this.createVscodeLaunchConfiguration(workspaceRoot, shellEnvironment)
-        if (!launchConfiguration) {
-            // Not an error path: a directory outside every workspace root has
-            // nothing to warm. It is still reported, because a pool that warms
-            // nothing at all looks identical to one that was never asked.
-            reportFailure("no_launch_configuration")
-            return
-        }
-
-        try {
-            await this.terminalManager.ensureWarm?.(workspaceRoot, launchConfiguration)
-        } catch (error) {
-            reportFailure("ensure_warm_failed", error)
-        }
     }
 
     private createVscodeLaunchConfiguration(
@@ -862,6 +797,9 @@ export class CommandExecutor {
 
     /** Cancel commands matching one lifecycle owner, or all commands for explicit user cancellation. */
     private async cancelCommands(cancellationOwner?: CommandCancellationOwner): Promise<boolean> {
+        // Waiting acquisitions have no process or activity to cancel yet.
+        this.pendingTerminals.abort()
+        this.pendingTerminals = new AbortController()
         let cancelled = false
 
         // 1. Cancel detached background commands owned by this lifecycle.
@@ -934,6 +872,7 @@ export class CommandExecutor {
      * unreachable but alive for the remaining lifetime of the extension host.
      */
     async dispose(): Promise<void> {
+        this.pendingTerminals.abort()
         this.releaseBackgroundCommandSettlement?.()
         this.releaseBackgroundCommandSettlement = undefined
         this.processes.clear()

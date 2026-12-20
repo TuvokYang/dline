@@ -147,23 +147,14 @@ export class TaskStateManager {
 
     /** Adopt a stable Profile identity and its current display name without rebuilding the handler. */
     adoptProfileIdentity(mode: Mode, profileId: string, profileName: string): void {
-        if (mode === "plan") {
-            this.cache.planModeProfileId = profileId
-            this.cache.planModeProfile = profileName
-            this.globalSm.markTaskSettingDirty(this.taskId, "planModeProfileId")
-            this.globalSm.markTaskSettingDirty(this.taskId, "planModeProfile")
-            return
-        }
-
-        this.cache.actModeProfileId = profileId
-        this.cache.actModeProfile = profileName
-        this.globalSm.markTaskSettingDirty(this.taskId, "actModeProfileId")
-        this.globalSm.markTaskSettingDirty(this.taskId, "actModeProfile")
+        const fields = TASK_PROFILE_MODE_FIELDS[mode]
+        this.writeOptionalSetting(fields.profileId, profileId)
+        this.writeOptionalSetting(fields.profileName, profileName)
     }
 
     /** Persist a resolved identity to one split binding or both unified bindings. */
     adoptResolvedProfileIdentity(mode: Mode, profileId: string, profileName: string): void {
-        if (this.globalSm.getCanonicalSettingsKey("planActSeparateModelsSetting")) {
+        if (this.globalSm.getWorkspaceSettingsKey("planActSeparateModelsSetting")) {
             this.adoptProfileIdentity(mode, profileId, profileName)
             return
         }
@@ -257,6 +248,7 @@ export class TaskStateManager {
     }
 
     private writeOptionalSetting(key: SettingsKey, value: string | number | undefined): void {
+        if (this.cache[key] === value && (value !== undefined || !Object.hasOwn(this.cache, key))) return
         if (value === undefined) delete this.cache[key]
         else this.cache[key] = value
         this.globalSm.markTaskSettingDirty(this.taskId, key)

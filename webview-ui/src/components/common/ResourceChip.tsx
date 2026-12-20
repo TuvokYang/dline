@@ -25,7 +25,7 @@ const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(["png", "jpg", "jpeg", "gi
  */
 export function ResourceChip({ node, resource, thumbnailUrl, onOpen }: ResourceChipProps): JSX.Element {
     const { t } = useUiTranslation()
-    const [thumbnailFailed, setThumbnailFailed] = useState(false)
+    const [failedUrl, setFailedUrl] = useState<string>()
     // A queued or sent image has no preview of its own; its verified bytes provide one.
     const loadedThumbnail = useResourceThumbnail(thumbnailUrl === undefined && node.kind === "image" ? resource : undefined)
     const thumbnail = thumbnailUrl ?? loadedThumbnail
@@ -35,11 +35,11 @@ export function ResourceChip({ node, resource, thumbnailUrl, onOpen }: ResourceC
     const className = `composer-chip composer-chip--${chip.tone}`
     const content = (
         <>
-            {thumbnail && !thumbnailFailed ? (
+            {thumbnail && thumbnail !== failedUrl ? (
                 // The label still names the image for assistive tech, so the thumbnail
                 // is decorative; one that cannot load gives way to the icon rather than
                 // a broken glyph.
-                <img alt="" className="composer-chip__thumbnail" onError={() => setThumbnailFailed(true)} src={thumbnail} />
+                <img alt="" className="composer-chip__thumbnail" onError={() => setFailedUrl(thumbnail)} src={thumbnail} />
             ) : (
                 <span aria-hidden="true" className={`codicon codicon-${chip.icon} composer-chip__icon`} />
             )}

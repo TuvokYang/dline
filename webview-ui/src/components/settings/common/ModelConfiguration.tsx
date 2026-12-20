@@ -1,9 +1,10 @@
 import type { ModelInfo } from "@shared/proto/dline/models"
-import { type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
+import { type ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
+import { nativeToolSupport } from "@shared/providers/api-format"
 import type { PricingShapeKind } from "@shared/providers/pricing-shape"
 import { declaredServerTools, isServerToolEnabled, withServerToolSwitch } from "@shared/providers/server-tool-switches"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { useEffect, useId, useState } from "react"
+import { type ReactNode, useEffect, useId, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ProfileDisclosure, ProfileField, ProfileInlineGrid, ProfileSection, ProfileSectionTitle } from "../profile-ui"
 import { supportsBrowserUse } from "../utils/pricingUtils"
@@ -35,6 +36,7 @@ const fieldControlClass = "min-h-7 w-full"
  * Props for the ModelConfiguration component
  */
 interface ModelConfigurationProps {
+    apiFormat?: ApiFormat
     // Provider capability overrides edited by this component.
     capabilities?: ModelCapabilities
 
@@ -60,6 +62,7 @@ interface ModelConfigurationProps {
 
     // Explicit Search choice for the selected model when its hosted tools are undeclared.
     onWebSearchUpdate?: (enabled: boolean) => void
+    capabilityControls?: ReactNode
 
     // Which fields to display (data-driven)
     fields: {
@@ -100,6 +103,7 @@ interface ModelConfigurationProps {
  * Capability and pricing edits use provider overrides; undeclared Search choices are model-scoped.
  */
 export const ModelConfiguration = ({
+    apiFormat,
     capabilities: capabilityOverrides,
     pricing: pricingOverrides,
     onCapabilitiesUpdate,
@@ -110,6 +114,7 @@ export const ModelConfiguration = ({
     disabledServerTools,
     onDisabledServerToolsUpdate,
     onWebSearchUpdate,
+    capabilityControls,
     fields,
     defaults,
     tiersEditable = false,
@@ -132,6 +137,10 @@ export const ModelConfiguration = ({
     const capabilities: ModelCapabilities = capabilityOverrides ?? ({} as ModelCapabilities)
     const temperature = capabilities.temperature
     const defaultBrowser = supportsBrowserUse({ capabilities: defaults?.capabilities })
+    const nativeTools = nativeToolSupport(
+        capabilities.supportsTools ?? defaults?.capabilities?.supportsTools,
+        apiFormat ?? defaults?.apiFormats?.[0],
+    )
 
     useEffect(() => {
         setPendingChecks((pending) => {
@@ -154,7 +163,7 @@ export const ModelConfiguration = ({
                         case "supportsPromptCache":
                             return capabilities.supportsPromptCache ?? defaults?.capabilities?.supportsPromptCache ?? true
                         case "supportsTools":
-                            return capabilities.supportsTools ?? defaults?.capabilities?.supportsTools ?? false
+                            return nativeTools ?? false
                         case "hostedWebSearchEnabled":
                         case "hostedWebFetchEnabled":
                             return (
@@ -179,11 +188,10 @@ export const ModelConfiguration = ({
     }, [
         capabilities.supportsImages,
         capabilities.supportsPromptCache,
-        capabilities.supportsTools,
+        nativeTools,
         capabilities.supportsBrowserAction,
         disabledServerTools,
         defaults?.capabilities?.tools,
-        defaults?.capabilities?.supportsTools,
         defaults?.capabilities?.supportsPromptCache,
         defaults?.capabilities?.supportsImages,
         defaultBrowser,
@@ -248,8 +256,7 @@ export const ModelConfiguration = ({
         draftChecks.supportsImages ?? capabilities.supportsImages ?? defaults?.capabilities?.supportsImages ?? false
     const supportsPromptCache =
         draftChecks.supportsPromptCache ?? capabilities.supportsPromptCache ?? defaults?.capabilities?.supportsPromptCache ?? true
-    const supportsTools =
-        draftChecks.supportsTools ?? capabilities.supportsTools ?? defaults?.capabilities?.supportsTools ?? false
+    const supportsTools = draftChecks.supportsTools ?? nativeTools ?? false
     const modelServerTools = declaredServerTools(defaults?.capabilities)
     const modelDeclaresHostedWebSearch = modelServerTools.includes(ServerTool.WEB_SEARCH)
     const hostedWebSearchEnabled =
@@ -290,8 +297,8 @@ export const ModelConfiguration = ({
     const maxTokensValue = declaredMaxTokens === undefined ? "" : String(declaredMaxTokens)
     const contextTiers = draftContextTiers
 
-    return (
-        <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>
+    const capabilitySections = (
+        <>
             {hasOptionsFields ? (
                 <ProfileSection>
                     <ProfileSectionTitle className="text-xs uppercase tracking-wide text-description">
@@ -428,20 +435,32 @@ export const ModelConfiguration = ({
                     ) : null}
                 </ProfileSection>
             ) : null}
+        </>
+    )
 
-            {hasPricingFields ? (
-                <PricingEditor
-                    defaults={defaults?.pricing}
-                    fixedShape={fixedPricingShape}
-                    key={defaults?.id}
-                    onChange={onPricingUpdate}
-                    onReset={onPricingReset}
-                    peakOffPeakLabels={peakOffPeakLabels}
-                    pricing={pricingOverrides}
-                    showCachePrices={hasCachePricingFields}
-                    tiersEditable={tiersEditable}
-                />
+    return (
+        <>
+            {hasOptionsFields || hasCapabilityFields || capabilityControls ? (
+                <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>
+                    {capabilitySections}
+                    {capabilityControls}
+                </ProfileDisclosure>
             ) : null}
-        </ProfileDisclosure>
+            {hasPricingFields ? (
+                <ProfileDisclosure title={t("settings.ui.pricingConfiguration")}>
+                    <PricingEditor
+                        defaults={defaults?.pricing}
+                        fixedShape={fixedPricingShape}
+                        key={defaults?.id}
+                        onChange={onPricingUpdate}
+                        onReset={onPricingReset}
+                        peakOffPeakLabels={peakOffPeakLabels}
+                        pricing={pricingOverrides}
+                        showCachePrices={hasCachePricingFields}
+                        tiersEditable={tiersEditable}
+                    />
+                </ProfileDisclosure>
+            ) : null}
+        </>
     )
 }

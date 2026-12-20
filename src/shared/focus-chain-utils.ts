@@ -3,6 +3,65 @@
  * Used by both extension and webview
  *  */
 
+export interface ChecklistRun {
+    elapsedMs: number
+    lastCompletionMs: number
+    itemMs: number[]
+    current: number | null
+    /** A live host clock only. Never interpret time spent closed as work. */
+    activeSince?: number
+}
+
+export interface FocusChainTiming {
+    startedAt?: number
+    endedAt?: number
+    run?: ChecklistRun
+}
+
+export function sampleChecklist(run: ChecklistRun, now: number): ChecklistRun {
+    const delta = run.activeSince === undefined ? 0 : Math.max(0, now - run.activeSince)
+    const itemMs = [...run.itemMs]
+    if (run.current !== null) itemMs[run.current] += delta
+    return { ...run, elapsedMs: run.elapsedMs + delta, itemMs, activeSince: undefined }
+}
+
+const runMarker = /^<!-- dline-todo-run: (\d{1,15}) (\d{1,15}) (\d+|-) ([0-9,]+) -->$/m
+
+export function readChecklistRun(markdown: string): ChecklistRun | undefined {
+    const match = runMarker.exec(markdown)
+    if (!match) return undefined
+    const elapsedMs = Number(match[1])
+    const lastCompletionMs = Number(match[2])
+    const current = match[3] === "-" ? null : Number(match[3])
+    const itemMs = match[4].split(",").map(Number)
+    if (lastCompletionMs > elapsedMs || (current !== null && current >= itemMs.length)) return undefined
+    if (itemMs.some((value) => !Number.isSafeInteger(value) || value > elapsedMs)) return undefined
+    return { elapsedMs, lastCompletionMs, current, itemMs }
+}
+
+// Markdown comments stay outside the model's checklist grammar.
+const timingMarker = /^<!-- dline-todo-time: (\d{1,15}|-) (\d{1,15}|-) -->$/m
+
+export function readChecklistTiming(markdown: string): FocusChainTiming | undefined {
+    const match = timingMarker.exec(markdown)
+    if (!match) return undefined
+    return {
+        startedAt: match[1] === "-" ? undefined : Number(match[1]),
+        endedAt: match[2] === "-" ? undefined : Number(match[2]),
+        run: readChecklistRun(markdown),
+    }
+}
+
+export function withChecklistTiming(markdown: string, timing: FocusChainTiming): string {
+    const marker = `<!-- dline-todo-time: ${timing.startedAt ?? "-"} ${timing.endedAt ?? "-"} -->`
+    const newline = markdown.includes("\r\n") ? "\r\n" : "\n"
+    const stamped = timingMarker.test(markdown) ? markdown.replace(timingMarker, marker) : `${markdown}${newline}${marker}`
+    const run = timing.run
+    if (!run) return stamped.replace(runMarker, "")
+    const progress = `<!-- dline-todo-run: ${run.elapsedMs} ${run.lastCompletionMs} ${run.current ?? "-"} ${run.itemMs.join(",")} -->`
+    return runMarker.test(stamped) ? stamped.replace(runMarker, progress) : `${stamped}${newline}${progress}`
+}
+
 /**
  * Checks if a trimmed line matches focus chain item patterns
  * @param line The trimmed line to check

@@ -1,0 +1,14 @@
+.group {
+    --group-surface: color-mix(in srgb, var(--vscode-foreground) 5%, var(--menu-surface, var(--sidebar-surface)));
+    background-color: var(--group-surface);
+}
+
+/* The foreground tint reverses the contrast between the group and its rows in light themes. */
+.item {
+    background-color: color-mix(in srgb, var(--vscode-foreground) 6%, var(--group-surface));
+}
+
+.item:hover:not(:has(input:disabled)),
+.item:focus-within {
+    background-color: color-mix(in srgb, var(--vscode-foreground) 11%, var(--group-surface));
+}

@@ -1,4 +1,13 @@
-import { isCompletedFocusChainItem, isFocusChainItem, parseFocusChainItem } from "@shared/focus-chain-utils"
+import {
+    type FocusChainTiming,
+    isCompletedFocusChainItem,
+    isFocusChainItem,
+    parseFocusChainItem,
+    readChecklistTiming,
+    sampleChecklist,
+    withChecklistTiming,
+} from "@shared/focus-chain-utils"
+import { writeFileAtomic } from "@shared/storage/atomic-file"
 import * as fs from "fs/promises"
 import * as path from "path"
 import { ensureTaskDirectoryExists, resolveTaskDirectory } from "../../storage/disk"
@@ -28,6 +37,81 @@ export async function readFocusChainHistoryFile(taskId: string): Promise<string 
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
         throw error
+    }
+}
+
+/** Read the checklist and its times from the same revision, including in a read-only history session. */
+export async function readChecklistDocument(taskId: string) {
+    const file = getFocusChainFilePath(await resolveTaskDirectory(taskId), taskId)
+    try {
+        const markdown = await fs.readFile(file, "utf8")
+        const checklist = extractFocusChainListFromText(markdown)
+        const timing = readChecklistTiming(markdown)
+        if (timing && (!checklist || !isAllItemsCompleted(checklist))) timing.endedAt = undefined
+        if (timing?.run && (!checklist || timing.run.itemMs.length !== extractFocusChainItemsFromText(checklist).length)) {
+            delete timing.run
+        }
+        return { checklist, timing, file, markdown }
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+        return { checklist: null, timing: undefined, file, markdown: "" }
+    }
+}
+
+/** Preserve editor-owned text and ignore our own watcher echo. */
+export async function stampChecklistEdit(
+    document: Awaited<ReturnType<typeof readChecklistDocument>>,
+    timing: FocusChainTiming,
+    canWrite: () => boolean,
+) {
+    const { file, markdown } = document
+    const updated = withChecklistTiming(markdown, timing)
+    if (updated === markdown || (await fs.readFile(file, "utf8")) !== markdown || !canWrite()) return
+    await writeFileAtomic(file, updated)
+}
+
+export function checklistTiming(
+    previous: string | null,
+    timing: FocusChainTiming | undefined,
+    next: string,
+    now: number,
+    currentItem: number | null = null,
+    working = false,
+): FocusChainTiming {
+    const startedAt = previous && hasValidTodoItem(previous) ? timing?.startedAt : now
+    const endedAt = isAllItemsCompleted(next) ? (timing?.endedAt ?? now) : undefined
+    if (!working && !timing?.run) return { startedAt, endedAt }
+    const prior = timing?.run && sampleChecklist(timing.run, now)
+    const old = previous ? extractFocusChainItemsFromText(previous) : []
+    const items = extractFocusChainItemsFromText(next)
+    const first = items.findIndex((item) => !isCompletedFocusChainItem(item))
+    const current = getUncheckedFocusChainItemAtIndex(next, currentItem) ? currentItem : first < 0 ? null : first
+    // A manual edit can reorder entries. Match equal labels in occurrence order, never by heading line.
+    const indices = new Map<string, number[]>()
+    const label = (line: string) => parseFocusChainItem(line)?.text ?? line
+    old.forEach((line, index) => {
+        const key = label(line)
+        const group = indices.get(key) ?? []
+        group.push(index)
+        indices.set(key, group)
+    })
+    let completed = false
+    const itemMs = items.map((item) => {
+        const index = indices.get(label(item))?.shift()
+        if (isCompletedFocusChainItem(item) && (index === undefined || !isCompletedFocusChainItem(old[index]))) completed = true
+        return index === undefined ? 0 : (prior?.itemMs[index] ?? 0)
+    })
+    const elapsedMs = prior?.elapsedMs ?? 0
+    return {
+        startedAt,
+        endedAt,
+        run: {
+            elapsedMs,
+            lastCompletionMs: completed ? elapsedMs : (prior?.lastCompletionMs ?? 0),
+            itemMs,
+            current,
+            activeSince: working && current !== null ? now : undefined,
+        },
     }
 }
 
@@ -102,7 +186,12 @@ export function formatHistoryEntry(focusChainText: string, timestamp: string): s
  * @param taskId - The task ID
  * @param focusChainText - The complete focus chain text to archive
  */
-export async function appendToFocusChainHistory(taskDir: string, taskId: string, focusChainText: string): Promise<void> {
+export async function appendToFocusChainHistory(
+    taskDir: string,
+    taskId: string,
+    focusChainText: string,
+    timing: FocusChainTiming & { endedAt: number },
+): Promise<void> {
     if (!focusChainText.trim()) {
         return
     }
@@ -124,8 +213,8 @@ export async function appendToFocusChainHistory(taskDir: string, taskId: string,
     }
 
     // Append the new entry
-    const entry = formatHistoryEntry(focusChainText, new Date().toISOString())
-    await fs.appendFile(historyPath, entry, "utf8")
+    const entry = formatHistoryEntry(focusChainText, new Date(timing.endedAt).toISOString())
+    await fs.appendFile(historyPath, `${withChecklistTiming(entry, timing)}\n`, "utf8")
 }
 
 /**

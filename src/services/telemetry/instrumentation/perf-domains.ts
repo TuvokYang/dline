@@ -116,7 +116,7 @@ export const PERF_PHASES = {
     // and command waits are governed by the user and the workspace, so counting
     // them would make the measurement describe how fast a reviewer clicks rather
     // than how fast the tool runs.
-    [PerfDomain.Tool]: ["execution"],
+    [PerfDomain.Tool]: ["execution", "diagnostics_before", "document_save", "diagnostics_after", "context_persist"],
     // Activation reports each startup step as one `stage` sample carrying a
     // `stage` dimension, plus one total per entry point. The per-step form
     // mirrors `task_init` so both startup paths aggregate the same way.

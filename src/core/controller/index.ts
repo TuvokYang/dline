@@ -44,7 +44,15 @@ import type { ModelInfo } from "@shared/api"
 import type { ChatContent } from "@shared/ChatContent"
 import { resolveMaxParallelSubagents, resolveMaxParallelToolCalls } from "@shared/concurrency-limits"
 import { type ContextWindowIndicatorSnapshot, getContextWindowIndicatorTotalTokens } from "@shared/context-window-indicator"
-import type { ExtensionState, Platform, TaskHandoffSource, TaskViewState, UiMessage } from "@shared/ExtensionMessage"
+import type {
+    ExtensionState,
+    Platform,
+    TaskFocusRequest,
+    TaskFocusTarget,
+    TaskHandoffSource,
+    TaskViewState,
+    UiMessage,
+} from "@shared/ExtensionMessage"
 import type { ApiMetrics } from "@shared/getApiMetrics"
 import type { HistoryItem } from "@shared/HistoryItem"
 import type { McpMarketplaceCatalog, McpServer } from "@shared/mcp"
@@ -119,6 +127,7 @@ import { approvalInteractionId } from "../task/tools/approval-interaction"
 import { KernelTaskViewPort } from "../task/view/KernelTaskViewPort"
 import { type OpeningTrajectoryAccess, openingTrajectoryAccess } from "../trajectory/OpeningTrajectoryAccess"
 import { TrajectoryAdmission } from "../trajectory/TrajectorySource"
+import { CapabilityPanel } from "./file/CapabilityPanel"
 import { hasDiscoveredTogglesSnapshot, readDiscoveredToggles } from "./file/capability-discovery-cache"
 import {
     getWorkspaceHistoryManager,
@@ -130,6 +139,7 @@ import { projectMcpServersWithToggleOverrides } from "./mcp/mcp-server-toggle-pr
 import { sendMcpMarketplaceCatalogEvent } from "./mcp/subscribeToMcpMarketplaceCatalog"
 import { ModeSwitchCoordinator } from "./mode-switch/ModeSwitchCoordinator"
 import type { ModeSwitchOperation, ResolvedModeProfile } from "./mode-switch/types"
+import { stopAutomaticModelRefresh, syncAutomaticModelRefresh } from "./models/automaticModelRefresh"
 import { getClineOnboardingModels } from "./models/getClineOnboardingModels"
 import { appendClineStealthModels } from "./models/refreshOpenRouterModels"
 import { ProfileSwitchCoordinator } from "./profile-switch/ProfileSwitchCoordinator"
@@ -141,6 +151,7 @@ import { cleanupStateSubscriptions, sendAccountUsageUpdate, sendStatePatch, send
 import { projectTaskHistory } from "./state/taskHistoryProjection"
 import { awaitDispatchableDialog, resolveCompatibleHistoryAction } from "./task/awaitDispatchableDialog"
 import { composeBackgroundHandoffAvailability } from "./task/BackgroundHandoffAvailability"
+import { DialogNotices } from "./task/DialogNotices"
 import { describeDialogState, describeDispatch } from "./task/describeInteractionDispatch"
 import { dispatchInteraction } from "./task/dispatchInteraction"
 import { HistoryDisplaySession } from "./task/HistoryDisplaySession"
@@ -297,7 +308,16 @@ function readCanonicalInputQueueSignature(session: ActiveTaskSession | undefined
         )
         .sort((left, right) => left.sequence - right.sequence)
     return `${session.taskId}:${entries
-        .map((entry) => `${entry.entryId}:${entry.payloadRef}:${entry.mode}:${entry.queue?.editing ? 1 : 0}:${entry.sequence}`)
+        .map((entry) =>
+            [
+                entry.entryId,
+                entry.payloadRef,
+                entry.mode,
+                entry.queue?.editing ? 1 : 0,
+                entry.queue?.paused ? 1 : 0,
+                entry.sequence,
+            ].join(":"),
+        )
         .join("|")}`
 }
 
@@ -349,6 +369,8 @@ export class Controller {
 
     // NEW: Add workspace manager (optional initially)
     private workspaceManager?: WorkspaceRootManager
+    private workspaceGit?: ReturnType<NonNullable<HostProvider["watchWorkspaceGit"]>>
+    capabilityPanel?: CapabilityPanel
     private workspaceHistoryManager?: WorkspaceHistoryManager
     private workspaceHistorySession?: WorkspaceHistorySession
     private backgroundCommandRunning = false
@@ -384,6 +406,7 @@ export class Controller {
     private readonly profileTransitionEngine: ContextTransitionEngine
     private readonly modeSwitchCoordinator: ModeSwitchCoordinator
     private readonly profileSwitchCoordinator: ProfileSwitchCoordinator
+    private taskFocus?: TaskFocusRequest
     private nextStateRevision = 0
     private latestStateRevision = 0
     /** Lightweight fingerprint of the visible canonical input queue last published to the Webview. */
@@ -497,6 +520,12 @@ export class Controller {
         const toggles = { ...(this.stateManager.getWorkspaceStateKey("mcpServersToggles") || {}) }
         toggles[serverName] = enabled
         this.stateManager.setWorkspaceState("mcpServersToggles", toggles)
+        this.mcpHub.refreshMcpUsage()
+    }
+
+    syncTaskMcp(): void {
+        const selected = parseTaskCapabilityToggles(this.task?.owners.settings.taskCapabilityToggles)?.mcpServers
+        this.mcpHub.setTaskUsage(this.mcpOwnerId, selected)
     }
 
     private updateWorkspaceMcpRegistration(workspaceRoots?: readonly string[]): Promise<void> {
@@ -594,7 +623,8 @@ export class Controller {
     private lockPollGeneration = 0
     private readonly lockTakeoverTimers = new Set<NodeJS.Timeout>()
     // Replaced on every heartbeat start, so a tick from an earlier lease cannot act
-    private lockHeartbeatLease?: { readonly taskId: string }
+    private lockHeartbeatLease?: { readonly taskId: string; readonly maintenance: AbortController }
+    private pruningLogs?: Promise<void>
     private lockHeartbeatPending?: Promise<void>
     // Whether the current task has an active lock
     private taskLockAcquired = false
@@ -615,7 +645,7 @@ export class Controller {
     getAccountUsage(): AccountUsage | undefined {
         const target = this.resolveAccountUsageTarget()
         if (!target) {
-            return this.stateManager && typeof this.stateManager.getApiConfigurationForTask === "function"
+            return this.stateManager && typeof this.stateManager.resolveApiConfiguration === "function"
                 ? undefined
                 : this._accountUsage
         }
@@ -641,14 +671,16 @@ export class Controller {
     private resolveAccountUsageTarget(): WorkspaceAccountUsageTarget | undefined {
         if (
             !this.stateManager ||
-            typeof this.stateManager.getApiConfigurationForTask !== "function" ||
+            typeof this.stateManager.resolveApiConfiguration !== "function" ||
             typeof this.stateManager.getSettingsKeyForTask !== "function"
         ) {
             return undefined
         }
         try {
             const taskId = this.task?.taskId
-            const apiConfig = this.stateManager.getApiConfigurationForTask(taskId)
+            const apiConfig = taskId
+                ? this.stateManager.resolveApiConfiguration(taskId).configuration
+                : this.stateManager.getWorkspaceApiConfiguration()
             const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
             const profileName = mode === "plan" ? apiConfig.planModeProfile : apiConfig.actModeProfile
             const profileId = mode === "plan" ? apiConfig.planModeProfileId : apiConfig.actModeProfileId
@@ -685,7 +717,9 @@ export class Controller {
 
     private isActiveProviderUsageProfile(profileId: string): boolean {
         const taskId = this.task?.taskId
-        const apiConfig = this.stateManager.getApiConfigurationForTask(taskId)
+        const apiConfig = taskId
+            ? this.stateManager.resolveApiConfiguration(taskId).configuration
+            : this.stateManager.getWorkspaceApiConfiguration()
         const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
         const profileReference =
             mode === "plan"
@@ -713,7 +747,9 @@ export class Controller {
         const profile = readApiProfiles().find((candidate) => candidate.id === normalizedProfileId && candidate.enabled !== false)
         if (!profile) throw new Error("The requested Provider Profile does not exist.")
         const taskId = this.task?.taskId
-        const apiConfiguration = this.stateManager.getApiConfigurationForTask(taskId)
+        const apiConfiguration = taskId
+            ? this.stateManager.resolveApiConfiguration(taskId).configuration
+            : this.stateManager.getWorkspaceApiConfiguration()
         const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
         return { profile, handler: buildApiHandlerFromProfile(apiConfiguration, mode, profile) }
     }
@@ -770,6 +806,19 @@ export class Controller {
         }
     }
 
+    private syncWorkspaceGit(enabled: boolean) {
+        if (!enabled || this.disposed || !this.workspaceManager) {
+            this.workspaceGit?.dispose()
+            this.workspaceGit = undefined
+            return
+        }
+        if (this.workspaceGit) return
+        const roots = this.workspaceManager.getRoots().map((root) => root.path)
+        this.workspaceGit = HostProvider.get().watchWorkspaceGit?.(roots, () => {
+            void this.postStateToWebview().catch((error) => Logger.warn("Failed to update worktree indicators", error))
+        })
+    }
+
     // Public getter for workspace manager with lazy initialization - To get workspaces when task isn't initialized (Used by file mentions)
     async ensureWorkspaceManager(): Promise<WorkspaceRootManager | undefined> {
         if (this.workspaceManager) {
@@ -784,7 +833,12 @@ export class Controller {
         })
             .then(async (manager) => {
                 this.workspaceManager = manager
-                await this.updateWorkspaceMcpRegistration(manager.getRoots().map((root) => root.path))
+                const roots = manager.getRoots().map((root) => root.path)
+                if (!this.disposed) {
+                    this.capabilityPanel = new CapabilityPanel(this, roots, manager.getPrimaryRoot()?.path)
+                    this.capabilityPanel.start()
+                }
+                await this.updateWorkspaceMcpRegistration(roots)
                 return manager
             })
             .catch((error) => {
@@ -838,6 +892,7 @@ export class Controller {
             onSyncExternalChange: async (event) => {
                 const startedAt = performance.now()
                 const changedKeys = event.source === "settings" ? event.commit.changedKeys : []
+                if (changedKeys.includes("mcpEnabled")) this.mcpHub.refreshMcpUsage()
                 // An idle window sees a steady stream of these events from its own
                 // bookkeeping, so what each source actually requires is decided
                 // once, in one place, instead of being re-derived inline.
@@ -1008,7 +1063,7 @@ export class Controller {
 
     private configureTerminal(snapshot: GlobalConfigurationSnapshot): void {
         if (!this.task) return
-        const result = this.task.owners.commands.configure(snapshot.terminal)
+        const result = this.task.owners.commands.configure(snapshot.terminal, snapshot.executionMode)
         if (result.closedCount > 0) {
             HostProvider.window.showMessage({
                 type: ShowMessageType.INFORMATION,
@@ -1031,6 +1086,14 @@ export class Controller {
 	- https://vscode-docs.readthedocs.io/en/stable/extensions/patterns-and-principles/
 	- https://github.com/microsoft/vscode-extension-samples/blob/main/webview-sample/src/extension.ts
 	*/
+    /** Include the latest click in hydration as well as reveals of a previously hidden surface. */
+    async requestTaskFocus(target: TaskFocusTarget): Promise<void> {
+        const opening = this.currentOpening()
+        if (!this.isUiAttached() || !opening || opening.taskId !== target.taskId) return
+        this.taskFocus = { ...target, taskInstanceId: opening.taskInstanceId, requestId: randomUUID() }
+        await this.postStateToWebview({ immediate: true })
+    }
+
     /** Return the task identity owned by either the interactive runtime or lightweight history display. */
     getCurrentTaskId(): string | undefined {
         return this.currentOpening()?.taskId
@@ -1044,6 +1107,12 @@ export class Controller {
      */
     currentOpening(): TaskOpening | undefined {
         return this.task ?? this.historyDisplaySession
+    }
+
+    /** A read-only history display can play a link, but never inherit a previous opening's lease. */
+    previewSignal(opening: TaskOpening): AbortSignal {
+        if (this.uiDetached || this.disposed || opening !== this.currentOpening()) return AbortSignal.abort()
+        return this.task?.owners.previews?.openingSignal ?? this.historyDisplaySession?.openingSignal ?? AbortSignal.abort()
     }
 
     /** Return the activity store owned by the exact visible task surface. */
@@ -1247,6 +1316,8 @@ export class Controller {
     detachUi(): void {
         if (this.uiDetached) return
         this.uiDetached = true
+        if (HostProvider.isInitialized()) HostProvider.get().taskNotices?.detach(this)
+        stopAutomaticModelRefresh(this)
         this.clearPendingStatePost()
         this.stopAccountUsagePolling()
         const cleanup = cleanupStateSubscriptions(this)
@@ -1260,6 +1331,8 @@ export class Controller {
         const taskId = this.task?.taskId ?? "none"
         this.detachUi()
         this.disposed = true
+        this.workspaceGit?.dispose()
+        await this.capabilityPanel?.dispose().catch((error) => Logger.warn("Failed to release capability watchers", error))
         this.openAiCodexRuntimeMutationDispose?.()
         this.openAiCodexRuntimeMutationDispose = undefined
         // Clear the remote config timer
@@ -1455,7 +1528,6 @@ export class Controller {
                 Logger.debug(`[Task ${taskId}] Task lock acquired`)
                 this.trajectoryAdmission.admit(taskId)
                 this.startLockHeartbeat(taskId)
-                await this.pruneOwnedCommandLogs(taskId)
                 // Holding the lock means no other window writes here, so stale temp files are a crashed writer's.
                 void cleanupStaleTaskTempFiles(taskId).catch((error) =>
                     Logger.warn(`[Task ${taskId}] Stale temp file cleanup failed:`, error),
@@ -1491,9 +1563,11 @@ export class Controller {
             // Resumed tasks already have their mode persisted via loadTaskSettings.
             const taskCache = this.stateManager.getTaskCacheRef(taskId)
             if (!taskCache.mode) {
-                const globalMode = this.stateManager.getGlobalSettingsKey("mode")
-                this.stateManager.setTaskSettings(taskId, "mode", globalMode || "plan")
-                Logger.debug(`[Task ${taskId}] initialized task-level mode from global: ${globalMode || "plan"}`)
+                // A new task starts in the mode the workspace opened with; the
+                // workspace layer falls back to the global default.
+                const startMode = this.stateManager.getWorkspaceSettingsKey("mode")
+                this.stateManager.setTaskSettings(taskId, "mode", startMode || "plan")
+                Logger.debug(`[Task ${taskId}] initialized task-level mode: ${startMode || "plan"}`)
             }
             this.bindTaskProfileOnCreate(taskId)
 
@@ -1505,9 +1579,13 @@ export class Controller {
             logInitStage("message_stores_open", taskId)
 
             const terminalExecutionMode = vscodeTerminalExecutionMode ?? "vscodeTerminal"
+            let notices: DialogNotices | undefined
             const taskView = new KernelTaskViewPort({
                 // CommitPipeline invokes this only after the canonical state is durable.
-                publishCommitted: async () => this.postTaskViewPatchToWebview({ syncInputQueue: true }),
+                publishCommitted: async (view) => {
+                    notices?.committed(view)
+                    await this.postTaskViewPatchToWebview({ syncInputQueue: true })
+                },
                 // Streaming projections are superseded by the newest projection in
                 // the same microtask instead of rebuilding the full ExtensionState.
                 publishTransient: () => this.scheduleTaskViewPatch(),
@@ -1539,6 +1617,7 @@ export class Controller {
                     uiMessage,
                     apiConversation,
                     taskIsFavorited: historyItem?.isFavorited,
+                    previousSize: historyItem?.size,
                     legacyConversationHistoryDeletedRange: historyItem?.conversationHistoryDeletedRange,
                     updateTaskHistory: (item) => workspaceHistoryManager.publishMetadata(item, workspaceHistorySession),
                     publishTaskHistoryClose: () => workspaceHistoryManager.closeTask(workspaceHistorySession),
@@ -1558,17 +1637,7 @@ export class Controller {
                     readCapabilityToggles: () =>
                         parseTaskCapabilityToggles(this.stateManager.getTaskCacheRef(taskId).taskCapabilityToggles) ??
                         this.getInheritedTaskCapabilityToggles(),
-                    shouldUseNativeToolCalls: (providerInfo) =>
-                        isNativeToolCallingConfig(
-                            providerInfo,
-                            this.stateManager.getGlobalStateKey("nativeToolCallEnabled") === true,
-                        ),
-                    resolveParallelToolCallingEnabled: (providerInfo) =>
-                        this.stateManager.getGlobalSettingsKey("enableParallelToolCalling") === true &&
-                        isNativeToolCallingConfig(
-                            providerInfo,
-                            this.stateManager.getGlobalStateKey("nativeToolCallEnabled") === true,
-                        ),
+                    shouldUseNativeToolCalls: isNativeToolCallingConfig,
                     getParentTaskId: async () => {
                         const { OrchestratorController } = await import("@/core/orchestrator/OrchestratorController")
                         return OrchestratorController.getInstance().getParentTaskId(taskId)
@@ -1587,11 +1656,14 @@ export class Controller {
                     ? readHistoryContextWindowIndicator(historyItem.contextWindowIndicator, taskId)
                     : undefined,
             })
+            const delivery = HostProvider.isInitialized() ? HostProvider.get().taskNotices : undefined
+            if (delivery) notices = new DialogNotices(this, this.task, delivery)
         } catch (error) {
             await this.rollbackUnownedOpening(taskId, () => workspaceHistoryManager.closeTask(workspaceHistorySession))
             throw error
         }
         logInitStage("task_construct", taskId)
+        this.syncTaskMcp()
         this.restartAccountUsagePolling()
         const taskInstance = this.task
         const initializedTaskId = taskInstance.taskId
@@ -1737,7 +1809,7 @@ export class Controller {
                         say: type as UiMessage["say"],
                         text,
                     }) as unknown as number,
-                model: () => getHookModelContext(session.owners.api.current(), this.stateManager),
+                model: () => getHookModelContext(session.owners.api.current(), this.stateManager, session.taskId),
             })
             return await port.collect({
                 taskId: session.taskId,
@@ -1761,10 +1833,13 @@ export class Controller {
         try {
             const settings = new TaskStateManager(taskId, this.stateManager)
             const mode = settings.mode
-            const resolution = await resolveTaskApiProfileFresh(this.stateManager.getApiConfigurationForTask(taskId), mode)
+            const resolution = await resolveTaskApiProfileFresh(
+                this.stateManager.resolveApiConfiguration(taskId).configuration,
+                mode,
+            )
             if (resolution.usedFallback || !resolution.resolvedProfileId || !resolution.resolvedProfile) return false
             settings.adoptResolvedProfileIdentity(mode, resolution.resolvedProfileId, resolution.resolvedProfile)
-            await this.stateManager.flushPendingState()
+            await this.stateManager.flushTaskSettings(taskId)
             return true
         } catch (error) {
             Logger.warn(`[History] Failed to bind ${taskId} to its resolved Profile:`, error)
@@ -1836,7 +1911,9 @@ export class Controller {
                     await Promise.all(rows.map((row) => sendPartialMessageEvent(this, convertClineMessageToProto(row), session)))
                     await this.postStateToWebview()
                 }
-                const [owned] = await Promise.all([ownerless, session.load({ ownerless, onMaintained })])
+                const stillOwnerless = async () =>
+                    this.historyDisplaySession === session && !(await this.lockService.checkTaskLock(session.taskId)).isLocked
+                const [owned] = await Promise.all([ownerless, session.load({ ownerless, stillOwnerless, onMaintained })])
                 if (this.historyDisplaySession !== session || owned) return
                 // The surface no longer owns the lock a previous task held, so an
                 // unlock must take the task over rather than find it already owned.
@@ -1985,13 +2062,16 @@ export class Controller {
      * Bound the task's retained command logs once its lock is held.
      *
      * Chat rows and Activities keep clickable paths into this directory, so the
-     * budget is enforced before the session writes new logs and never on a task
+     * budget applies only to logs older than this lease and never on a task
      * another window owns. Failure is reported and ignored: losing the prune is
      * not a reason to fail task startup.
      */
-    private async pruneOwnedCommandLogs(taskId: string): Promise<void> {
+    private async pruneOwnedCommandLogs(taskId: string, signal: AbortSignal): Promise<void> {
+        const before = Date.now()
         try {
-            const result = await pruneTaskCommandLogs(taskId)
+            await new Promise<void>((resolve) => setImmediate(resolve))
+            if (signal.aborted) return
+            const result = await pruneTaskCommandLogs(taskId, undefined, { before, signal })
             if (result.deletedCount > 0) {
                 Logger.info(
                     `[Task ${taskId}] Pruned command logs: deleted=${result.deletedCount} freedBytes=${result.freedBytes}`,
@@ -2287,12 +2367,18 @@ export class Controller {
                         { clearRuntimeOverrides: true },
                     )
                     let rebuilt = false
+                    const rebuildStart = performance.now()
                     try {
                         await session.owners.api.rebuild({ abortPrevious: true })
                         rebuilt = true
-                        // The switch is committed only once the binding is on disk, as dev
-                        // did: History Resume and other windows read the task settings file.
-                        await this.stateManager.flushPendingState()
+                        const flushStart = performance.now()
+                        // History Resume and other windows must see this Task's durable binding.
+                        await this.stateManager.flushTaskSettings(session.taskId)
+                        if (process.env.E2E_TEST === "true" && process.env.DLINE_E2E_SEARCH_TIMING === "true") {
+                            Logger.debug(
+                                `[SwitchPerf] end=${process.hrtime.bigint() / 1_000_000n} rebuild=${flushStart - rebuildStart} flush=${performance.now() - flushStart}`,
+                            )
+                        }
                     } catch (error) {
                         // Neither the handler nor the bindings may claim a switch that did not commit.
                         session.owners.settings.restoreProfileState(previous)
@@ -2327,7 +2413,7 @@ export class Controller {
     private bindTaskProfileOnCreate(taskId: string): void {
         const cache = this.stateManager.getTaskCacheRef(taskId)
         if (cache.planModeProfileId ?? cache.planModeProfile ?? cache.actModeProfileId ?? cache.actModeProfile) return
-        const configuration = this.stateManager.getApiConfigurationForTask(taskId)
+        const configuration = this.stateManager.resolveApiConfiguration(taskId).configuration
         const bindings = [
             {
                 id: "planModeProfileId",
@@ -2351,7 +2437,7 @@ export class Controller {
     /** Resolve the stable task-local Profile identity for one mode. */
     private resolveTaskProfileId(mode: Mode): string | undefined {
         if (!this.task) return undefined
-        const config = this.stateManager.getApiConfigurationForTask(this.task.taskId)
+        const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
         return mode === "plan"
             ? (this.task.owners.settings.planModeProfileId ?? config.planModeProfileId)
             : (this.task.owners.settings.actModeProfileId ?? config.actModeProfileId)
@@ -2360,7 +2446,7 @@ export class Controller {
     /** Resolve the effective task-local Profile name for one mode. */
     private resolveTaskProfileName(mode: Mode): string | undefined {
         if (!this.task) return undefined
-        const config = this.stateManager.getApiConfigurationForTask(this.task.taskId)
+        const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
         return mode === "plan"
             ? (this.task.owners.settings.planModeProfile ?? config.planModeProfile)
             : (this.task.owners.settings.actModeProfile ?? config.actModeProfile)
@@ -2369,7 +2455,7 @@ export class Controller {
     /** Resolve effective profile metadata for one task-local mode. */
     private resolveModeProfile(mode: Mode): ResolvedModeProfile | undefined {
         if (!this.task) return undefined
-        const config = this.stateManager.getApiConfigurationForTask(this.task.taskId)
+        const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
         const profileReference = this.resolveTaskProfileId(mode) ?? this.resolveTaskProfileName(mode)
         const resolution = resolveProfileReference(readApiProfiles(), profileReference)
         if (resolution.status !== "resolved") return undefined
@@ -2421,7 +2507,7 @@ export class Controller {
         if (resolution.status !== "resolved" || resolution.profileName !== profileName) return undefined
         const providerContextWindow = getProfileModelInfo(resolution.profile).capabilities?.contextWindow
         if (!providerContextWindow) return undefined
-        const config = this.stateManager.getApiConfigurationForTask(this.task.taskId)
+        const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
         const effectiveConfig = {
             ...config,
             ...(mode === "plan"
@@ -2496,7 +2582,11 @@ export class Controller {
             return this.requestHistoryDisplayModeSwitch(display, targetMode, chatContent)
         }
         if (!this.task) {
-            this.stateManager.setGlobalState("mode", targetMode)
+            // The start screen mode belongs to the bound workspace document;
+            // without one it is the global default.
+            if (this.stateManager.getWorkspaceSettingsKey("mode") !== targetMode) {
+                await this.stateManager.mutateWorkspaceDefaults(() => ({ mode: targetMode }))
+            }
             this.restartAccountUsagePolling?.()
             await this.postStateToWebview({ immediate: true })
             return { status: "switched", operationId: crypto.randomUUID() }
@@ -2582,8 +2672,17 @@ export class Controller {
                     updates.actModeProfile = resolution.profileName
                 }
             }
-            this.stateManager.setGlobalStateBatch(updates)
-            await this.stateManager.flushPendingState()
+            // With no Task open the surface is the workspace's start screen.
+            // Its Profile choice belongs to the bound workspace document so one
+            // workspace's selection cannot change the default another workspace
+            // reads. Only a session without a workspace document falls back to
+            // the global default.
+            if (this.stateManager.hasWorkspaceScope) {
+                await this.stateManager.mutateWorkspaceSettings(() => updates)
+            } else {
+                this.stateManager.setGlobalStateBatch(updates)
+                await this.stateManager.flushPendingState()
+            }
             this.restartAccountUsagePolling()
             await this.postStateToWebview({ immediate: true })
             return { status: "switched", operationId: randomUUID() }
@@ -2626,7 +2725,7 @@ export class Controller {
         for (const mode of modes) bindings[mode] = binding
         const previous = taskSettings.setProfileIdentityBindings(bindings, { clearRuntimeOverrides: true })
         try {
-            await this.stateManager.flushPendingState()
+            await this.stateManager.flushTaskSettings(display.taskId)
         } catch (error) {
             taskSettings.restoreProfileState(previous)
             return { status: "rejected", error: error instanceof Error ? error.message : String(error) }
@@ -2786,7 +2885,7 @@ export class Controller {
             await this.authService.handleAuthCallback(customToken, provider ? provider : "google")
 
             const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-            const currentApiConfiguration = this.stateManager.getApiConfiguration()
+            const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
             // Mark welcome view as completed since user has successfully logged in
             this.stateManager.setGlobalState("welcomeViewCompleted", true)
@@ -2818,7 +2917,7 @@ export class Controller {
             await this.ocaAuthService.handleAuthCallback(code, state)
 
             const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-            const currentApiConfiguration = this.stateManager.getApiConfiguration()
+            const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
             // Mark welcome view as completed since user has successfully logged in
             this.stateManager.setGlobalState("welcomeViewCompleted", true)
@@ -2887,7 +2986,7 @@ export class Controller {
         }
 
         const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-        const currentApiConfiguration = this.stateManager.getApiConfiguration()
+        const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
         const orProfiles = findEnabledProfiles("openrouter")
         if (orProfiles.length > 0) {
@@ -2911,7 +3010,7 @@ export class Controller {
 
     async handleRequestyCallback(code: string) {
         const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-        const currentApiConfiguration = this.stateManager.getApiConfiguration()
+        const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
         const requestyProfiles = findEnabledProfiles("requesty")
         for (const p of requestyProfiles) {
@@ -2946,7 +3045,7 @@ export class Controller {
         const apiKey: string = code
 
         const currentMode = this.stateManager.getGlobalSettingsKey("mode")
-        const currentApiConfiguration = this.stateManager.getApiConfiguration()
+        const currentApiConfiguration = this.stateManager.getGlobalApiConfiguration()
 
         const hcProfiles = findEnabledProfiles("hicap")
         if (hcProfiles.length > 0) {
@@ -3036,6 +3135,7 @@ export class Controller {
         // deferred flag survives so returning to sight publishes once, from current
         // state, instead of replaying every skipped revision.
         if (this.isSurfaceHidden()) {
+            if (!options?.projection) syncAutomaticModelRefresh(this)
             this.deferredStatePostWhileHidden = true
             return
         }
@@ -3314,6 +3414,7 @@ export class Controller {
         }
         if (revision > this.latestStateRevision) {
             this.latestStateRevision = revision
+            if (this.isUiAttached()) syncAutomaticModelRefresh(this)
         }
         return state
     }
@@ -3328,16 +3429,13 @@ export class Controller {
         const startTime = performance.now()
         // Ensure per-task settings isolation: set active task before reading
         // any settings that depend on task-level overrides (apiConfiguration, mode, etc.).
+        // The surface Task's own Profile, resolved explicitly. Reading a shared
+        // routing cursor here would let another window's Task answer for this one.
         const surfaceTaskId = this.getCurrentTaskId()
-        if (surfaceTaskId) {
-            this.stateManager.setActiveTaskId(surfaceTaskId)
-        } else {
-            this.stateManager.setActiveTaskId(undefined)
-        }
-        // Get API configuration from cache — must be AFTER setActiveTaskId
-        // so that getSettingWithOverride() can read task-level profile overrides.
         const onboardingModels = getClineOnboardingModels()
-        let apiConfiguration = this.stateManager.getApiConfiguration()
+        let apiConfiguration = surfaceTaskId
+            ? this.stateManager.resolveApiConfiguration(surfaceTaskId).configuration
+            : this.stateManager.getWorkspaceApiConfiguration()
 
         // Override with task-level profile settings if available (multi-window isolation fix)
         if (this.task?.owners.settings) {
@@ -3372,7 +3470,7 @@ export class Controller {
         const mode =
             this.task?.owners.settings.mode ??
             this.historyDisplaySession?.historyItem.mode ??
-            this.stateManager.getGlobalSettingsKey("mode")
+            this.stateManager.getWorkspaceSettingsKey("mode")
         const strictPlanModeEnabled = this.stateManager.getGlobalSettingsKey("strictPlanModeEnabled")
         const yoloModeToggled = this.stateManager.getGlobalSettingsKey("yoloModeToggled")
         const useAutoCondense = this.stateManager.getGlobalSettingsKey("useAutoCondense")
@@ -3380,13 +3478,14 @@ export class Controller {
         const autoCondenseMinReserveTokens = this.stateManager.getGlobalSettingsKey("autoCondenseMinReserveTokens")
         const autoCondenseMaxReserveTokens = this.stateManager.getGlobalSettingsKey("autoCondenseMaxReserveTokens")
         const autoCondenseMaxContextTokens = this.stateManager.getGlobalSettingsKey("autoCondenseMaxContextTokens")
+        const environmentResetInterval = this.stateManager.getGlobalSettingsKey("environmentResetInterval")
         const subagentsEnabled = this.stateManager.getGlobalSettingsKey("subagentsEnabled")
         const userInfo = this.stateManager.getGlobalStateKey("userInfo")
         const mcpMarketplaceEnabled = this.stateManager.getGlobalStateKey("mcpMarketplaceEnabled")
         const mcpDisplayMode = this.stateManager.getGlobalStateKey("mcpDisplayMode")
         const usageReportingSetting = this.stateManager.getGlobalSettingsKey("usageReportingSetting")
         const errorReportingSetting = this.stateManager.getGlobalSettingsKey("errorReportingSetting")
-        const planActSeparateModelsSetting = this.stateManager.getGlobalSettingsKey("planActSeparateModelsSetting")
+        const planActSeparateModelsSetting = this.stateManager.getWorkspaceSettingsKey("planActSeparateModelsSetting")
         const enableCheckpointsSetting = this.stateManager.getGlobalSettingsKey("enableCheckpointsSetting")
         const globalClineRulesToggles = this.readGlobalCapabilityToggles("rules")
         const globalWorkflowToggles = this.readGlobalCapabilityToggles("workflows")
@@ -3416,6 +3515,8 @@ export class Controller {
         const mcpEnabled = this.stateManager.getGlobalSettingsKey("mcpEnabled")
         const mcpToolsOnDemandEnabled = this.stateManager.getGlobalSettingsKey("mcpToolsOnDemandEnabled")
         const imageGenerationEnabled = this.stateManager.getCanonicalSettingsKey("imageGenerationEnabled")
+        const speechInputEnabled = this.stateManager.getCanonicalSettingsKey("speechInputEnabled")
+        const speechProfileId = this.stateManager.getCanonicalSettingsKey("speechProfileId")
         const showFeatureTips = this.stateManager.getGlobalSettingsKey("showFeatureTips")
         const showActiveTasksInEnvDetails = this.stateManager.getGlobalSettingsKey("showActiveTasksInEnvDetails")
 
@@ -3516,8 +3617,17 @@ export class Controller {
 
         // If currentFocusChainChecklist is null, fall back to searching
         // the full message list (not the window slice) for task_progress.
-        const checklistFromTaskState = this.task?.owners.toolState.currentFocusChainChecklist || null
+        const historyChecklist = !this.task ? this.historyDisplaySession?.getChecklist() : undefined
+        const checklistFromTaskState = this.task?.owners.toolState.currentFocusChainChecklist ?? historyChecklist?.checklist
         const checklistForState = checklistFromTaskState || getLastTaskProgressText(rawMessages)
+        const worktreesEnabled = {
+            user: this.stateManager.getGlobalSettingsKey("worktreesEnabled"),
+            featureFlag: featureFlagsService.getWorktreesEnabled(),
+        }
+        const showWorktrees = worktreesEnabled.user && worktreesEnabled.featureFlag
+        this.syncWorkspaceGit(showWorktrees)
+        const directory = this.task?.writable ? this.task.owners.commandDirectory : undefined
+        if (!showWorktrees) directory?.disableWorktrees()
 
         const result: ExtensionState = {
             stateRevision: revision,
@@ -3537,6 +3647,7 @@ export class Controller {
             promptCacheHealth: this.task?.owners.promptCache.getSnapshot(),
             promptFreshness: this.task?.owners.prompt.getFreshness(),
             currentFocusChainChecklist: checklistForState,
+            focusChainTiming: this.task?.owners.toolState.focusChainTiming ?? historyChecklist?.timing ?? null,
             // The history file is append-only and used to be projected whole on
             // every push, which is what made a long-running task rebroadcast a
             // multi-megabyte payload several times a second. The full file stays
@@ -3560,6 +3671,7 @@ export class Controller {
             autoCondenseMinReserveTokens,
             autoCondenseMaxReserveTokens,
             autoCondenseMaxContextTokens,
+            environmentResetInterval,
             subagentsEnabled,
             userInfo,
             mcpMarketplaceEnabled,
@@ -3579,6 +3691,7 @@ export class Controller {
             localWorkflowToggles: workflowToggles || {},
             globalWorkflowToggles: globalWorkflowToggles || {},
             globalSkillsToggles: globalSkillsToggles || {},
+            capabilityFiles: this.capabilityPanel?.snapshot(),
             taskCapabilityToggles,
             localSkillsToggles: localSkillsToggles || {},
             remoteSkillsToggles: remoteSkillsToggles || {},
@@ -3606,8 +3719,12 @@ export class Controller {
             profileCatalogRevision: getProfileCatalogRevision(),
             backgroundCommandRunning: this.backgroundCommandRunning,
             backgroundCommandTaskId: this.backgroundCommandTaskId,
-            // NEW: Add workspace information
-            workspaceRoots: this.workspaceManager?.getRoots() ?? [],
+            commandDirectory:
+                directory && this.task
+                    ? { ...directory.location, taskId: this.task.taskId, taskInstanceId: this.task.taskInstanceId }
+                    : undefined,
+            workspaceRoots:
+                this.workspaceManager?.getRoots().map((root) => ({ ...root, worktree: this.workspaceGit?.get(root.path) })) ?? [],
             primaryRootIndex: this.workspaceManager?.getPrimaryIndex() ?? 0,
             isMultiRootWorkspace: (this.workspaceManager?.getRoots().length ?? 0) > 1,
             multiRootSetting: {
@@ -3617,10 +3734,7 @@ export class Controller {
             clineWebToolsEnabled: this.stateManager.getGlobalSettingsKey("clineWebToolsEnabled"),
             localWebSearchEngine: this.stateManager.getGlobalSettingsKey("localWebSearchEngine"),
             searxngSearchUrl: this.stateManager.getGlobalSettingsKey("searxngSearchUrl"),
-            worktreesEnabled: {
-                user: this.stateManager.getGlobalSettingsKey("worktreesEnabled"),
-                featureFlag: featureFlagsService.getWorktreesEnabled(),
-            },
+            worktreesEnabled,
             externalFileCheckpoints: {
                 user: this.stateManager.getGlobalSettingsKey("externalFileCheckpointsEnabled"),
                 featureFlag: featureFlagsService.getExternalFileCheckpointsEnabled(),
@@ -3633,15 +3747,7 @@ export class Controller {
             ...awaySettingsProjection(this.stateManager),
             hooksEnabled: getHooksEnabledSafe(this.stateManager.getGlobalSettingsKey("hooksEnabled")),
             remoteConfigSettings: this.stateManager.getRemoteConfigSettings(),
-            nativeToolCallSetting: this.stateManager.getGlobalStateKey("nativeToolCallEnabled"),
-            enableParallelToolCalling: this.stateManager.getGlobalSettingsKey("enableParallelToolCalling"),
-            // Clamped but not toggle-coerced: the projection carries the ceiling
-            // the user configured, and the runtime applies the toggle when it
-            // builds the pool.
-            maxParallelToolCalls: resolveMaxParallelToolCalls(
-                this.stateManager.getGlobalSettingsKey("maxParallelToolCalls"),
-                true,
-            ),
+            maxParallelToolCalls: resolveMaxParallelToolCalls(this.stateManager.getGlobalSettingsKey("maxParallelToolCalls")),
             maxParallelSubagents: resolveMaxParallelSubagents(this.stateManager.getGlobalSettingsKey("maxParallelSubagents")),
             backgroundEditEnabled: this.stateManager.getGlobalSettingsKey("backgroundEditEnabled"),
             optOutOfRemoteConfig: this.stateManager.getGlobalSettingsKey("optOutOfRemoteConfig"),
@@ -3650,6 +3756,8 @@ export class Controller {
             mcpEnabled,
             mcpToolsOnDemandEnabled,
             imageGenerationEnabled,
+            speechInputEnabled,
+            speechProfileId,
             showFeatureTips,
             showActiveTasksInEnvDetails,
             openAiCodexIsAuthenticated,
@@ -3669,6 +3777,7 @@ export class Controller {
             transitionDraft: this.task ? await projectTransitionDraft(this.task) : undefined,
             /** Complete interaction view projected only from canonical runtime state. */
             taskViewState: this.projectCurrentTaskViewState(rawMessages),
+            taskFocus: this.taskFocus && this.isCurrentOpening(this.taskFocus) ? this.taskFocus : undefined,
         }
 
         const durationMs = Math.round(performance.now() - startTime)
@@ -3697,7 +3806,9 @@ export class Controller {
     private async handleOpenAiCodexRuntimeMutation(event: OpenAiCodexRuntimeMutationEvent): Promise<void> {
         if (this.disposed) return
         const taskId = this.task?.taskId
-        const apiConfig = this.stateManager.getApiConfigurationForTask(taskId)
+        const apiConfig = taskId
+            ? this.stateManager.resolveApiConfiguration(taskId).configuration
+            : this.stateManager.getWorkspaceApiConfiguration()
         const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
         const selectedProfileReference =
             (mode === "plan" ? apiConfig.planModeProfileId : apiConfig.actModeProfileId) ??
@@ -3987,8 +4098,9 @@ export class Controller {
      */
     private startLockHeartbeat(taskId: string): void {
         if (this.lockHeartbeatTimer) clearInterval(this.lockHeartbeatTimer)
-        const lease = { taskId }
+        const lease = { taskId, maintenance: new AbortController() }
         this.lockHeartbeatLease = lease
+        this.pruningLogs = this.pruneOwnedCommandLogs(taskId, lease.maintenance.signal)
         this.lockHeartbeatTimer = setInterval(() => {
             if (this.lockHeartbeatLease !== lease || this.lockHeartbeatPending) return
             const pending = this.lockService
@@ -3997,10 +4109,12 @@ export class Controller {
                     const opening = this.currentOpening()
                     if (held || this.lockHeartbeatLease !== lease || opening?.taskId !== taskId) return
                     // Another instance owns the lock now, so this opening must stop writing.
+                    lease.maintenance.abort()
                     Logger.warn(`[Lock] Ownership lost for task ${taskId}`)
                     // Before close is even queued: it may wait behind other lifecycle work.
                     this.trajectoryAdmission.revoke()
                     this.task?.assembly.runtime.ownershipLost()
+                    if (HostProvider.isInitialized()) HostProvider.get().taskNotices?.release(this)
                     void this.clearTask({ expectedOpening: opening, closeReason: "lock_lost" }).catch((error) =>
                         Logger.error("[Lock] Failed to close lock-lost task:", error),
                     )
@@ -4016,10 +4130,12 @@ export class Controller {
     /** Stop the heartbeat for this task and drain an in-flight touch before the lock is released. */
     private async stopLockHeartbeat(taskId: string): Promise<void> {
         if (this.lockHeartbeatLease?.taskId !== taskId) return
+        this.lockHeartbeatLease.maintenance.abort()
         this.lockHeartbeatLease = undefined
         if (this.lockHeartbeatTimer) clearInterval(this.lockHeartbeatTimer)
         this.lockHeartbeatTimer = undefined
-        await this.lockHeartbeatPending
+        await Promise.all([this.lockHeartbeatPending, this.pruningLogs])
+        this.pruningLogs = undefined
     }
 
     private async releaseOwnedTaskLock(taskId: string): Promise<void> {
@@ -4154,9 +4270,12 @@ export class Controller {
             this.profileTransitionEngine.reset("Task cleared during context transition."),
         ])
         logCloseStage("context_transition_reset")
-        if (task) {
-            // Sync task mode to global state so slider works after task closed
-            this.stateManager.setGlobalState("mode", task.owners.settings.mode)
+        if (task && this.stateManager.getWorkspaceSettingsKey("mode") !== task.owners.settings.mode) {
+            // Keep the closed task's mode on the workspace's start screen without
+            // rewriting another workspace's default.
+            await this.stateManager
+                .mutateWorkspaceDefaults(() => ({ mode: task.owners.settings.mode }))
+                .catch((error: unknown) => Logger.warn("[Controller] Failed to persist the workspace start mode:", error))
         }
         // Detach the surface before any durable teardown runs. The Webview decides
         // between the task view and the recent-tasks view purely from `this.task`,
@@ -4164,7 +4283,9 @@ export class Controller {
         // remaining step is durability work that no longer has a visible effect.
         task?.beginClose()
         task?.owners.prompt.beginDispose()
+        if (HostProvider.isInitialized()) HostProvider.get().taskNotices?.release(this)
         this.task = undefined
+        this.syncTaskMcp()
         this.historyDisplaySession = undefined
         // Ends trajectory streams of the detached opening; teardown may outlive it.
         this.trajectoryAdmission.revoke()

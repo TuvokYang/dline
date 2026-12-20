@@ -40,7 +40,7 @@ export const litePromptModule = definePromptModule({
     contracts: {
         rules: createRuntimeContract("WORKSPACE_PATH_RULE"),
         toolsNative: createRuntimeContract("SUBAGENTS_GUIDANCE"),
-        toolsXml: createRuntimeContract("XML_TOOLS_SECTION"),
+        toolsXml: createRuntimeContract("XML_TOOLS_SECTION", "PARALLEL_TOOLS_RULE"),
     },
     source: "i18n/en/variants/lite/index.ts",
 })

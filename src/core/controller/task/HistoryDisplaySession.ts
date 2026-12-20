@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
 import type { ContextWindowIndicatorSnapshot } from "@shared/context-window-indicator"
 import type { TaskViewState, UiMessage } from "@shared/ExtensionMessage"
 import type { HistoryItem } from "@shared/HistoryItem"
@@ -14,7 +15,7 @@ import { isInterruptedCommandRow } from "@/core/task/activity/interruptedCommand
 import { TaskActivityPersistence } from "@/core/task/activity/TaskActivityPersistence"
 import { TaskActivityStore } from "@/core/task/activity/TaskActivityStore"
 import { automaticCompactionFailureAwaitsRecovery } from "@/core/task/compaction/CompactionRecovery"
-import { readFocusChainHistoryFile } from "@/core/task/focus-chain/file-utils"
+import { readChecklistDocument, readFocusChainHistoryFile } from "@/core/task/focus-chain/file-utils"
 import { readHistoryContextWindowIndicator } from "@/core/task/HistoryContextWindow"
 import { getInteraction } from "@/core/task/interaction/InteractionRegistry"
 import { createInitialTaskState, type TaskState } from "@/core/task/kernel"
@@ -55,6 +56,7 @@ export interface HistoryDisplayLoadOptions {
      * display existed. A task another instance holds keeps its running work.
      */
     readonly ownerless?: Promise<boolean>
+    readonly stillOwnerless?: () => Promise<boolean>
     /**
      * Told which window rows the background maintenance settled, after the
      * surface was already shown, so the chat can redraw them.
@@ -89,6 +91,7 @@ export class HistoryDisplaySession {
     /** In-flight metrics hydration, awaited by rate-history queries arriving before maintenance finishes. */
     private metricsReady?: Promise<TaskPerformanceOwner | undefined>
     private focusChainHistory: string | null = null
+    private checklist?: Pick<Awaited<ReturnType<typeof readChecklistDocument>>, "checklist" | "timing">
     private messages: UiMessage[] = []
     private durableMessageCount = 0
     private syntheticMessage?: UiMessage
@@ -99,6 +102,8 @@ export class HistoryDisplaySession {
     private lockStatus?: CoreTaskLockStatus
     private loaded = false
     private disposed = false
+    private readonly lifetime = new AbortController()
+    readonly openingSignal = this.lifetime.signal
     /** Activity hydration and orphan recovery, which run after the first message window is out. */
     private maintenance: Promise<void> = Promise.resolve()
     /** The maintenance phase that may write activities.db or messages.db. */
@@ -139,12 +144,17 @@ export class HistoryDisplaySession {
             // task's whole request history, so they must not hold the first frame.
             // The surface is drawn from the snapshot, the latest window and the
             // activity gate; `maintain` loads the metrics once it is out.
-            const [latestMessages, snapshot, taskTitlePage, focusChainHistory] = await Promise.all([
+            const [latestMessages, snapshot, taskTitle, focusChainHistory, current] = await Promise.all([
                 reader.getLatest(HISTORY_MESSAGE_WINDOW_SIZE),
                 this.readSnapshot(),
-                reader.getPage(0, 1),
+                reader.getTaskTitle(),
                 this.readFocusChainHistory(),
+                readChecklistDocument(this.taskId).catch((error) => {
+                    Logger.warn(`[HistoryDisplaySession] ${this.taskId}: checklist unreadable`, error)
+                    return undefined
+                }),
             ])
+            this.checklist = current && { checklist: current.checklist, timing: current.timing }
             this.focusChainHistory = focusChainHistory
             if (this.disposed) {
                 await this.releaseMetrics()
@@ -157,7 +167,7 @@ export class HistoryDisplaySession {
             this.durableMessageCount = reader.count
             this.syntheticMessage = projected.syntheticMessage
             this.messages = projected.messages
-            this.taskTitleMessage = taskTitlePage.messages[0]
+            this.taskTitleMessage = taskTitle
             this.inputQueue = [...inputQueue]
             this.viewState = projected.view
             this.loaded = true
@@ -186,6 +196,10 @@ export class HistoryDisplaySession {
      */
     whenMaintained(): Promise<void> {
         return this.maintenance
+    }
+
+    getChecklist() {
+        return this.checklist
     }
 
     /** The focusChain history the task recorded, or null when it never recorded one. */
@@ -287,21 +301,11 @@ export class HistoryDisplaySession {
     async fetchMessages(referenceIndex: number, count: number): Promise<UIMessageWindowPage> {
         const reader = this.messageReader
         if (!reader) return { messages: [], totalCount: 0, startIndex: 0 }
-        const totalCount = this.getMessageCount()
-        const pageSize = Math.max(0, Math.trunc(count))
-        const startIndex =
-            referenceIndex === -1
-                ? Math.max(0, totalCount - pageSize)
-                : Math.max(0, Math.min(Math.trunc(referenceIndex), totalCount))
-        const endIndex = Math.min(startIndex + pageSize, totalCount)
-        const durableEndIndex = Math.min(endIndex, this.durableMessageCount)
-        const durableCount = Math.max(0, durableEndIndex - startIndex)
-        const messages = durableCount > 0 ? (await reader.getPage(startIndex, durableCount)).messages : []
-        if (this.syntheticMessage && startIndex <= this.durableMessageCount && endIndex > this.durableMessageCount) {
-            messages.push(this.syntheticMessage)
-        }
+        const page = await reader.getPage(referenceIndex, count, this.syntheticMessage)
+        if (this.disposed || reader !== this.messageReader) return { messages: [], totalCount: 0, startIndex: 0 }
+        this.durableMessageCount = reader.count
         this.activityGate.openAfterServing()
-        return { messages, totalCount, startIndex }
+        return page
     }
 
     getViewState(): TaskViewState {
@@ -373,6 +377,7 @@ export class HistoryDisplaySession {
     private beginDispose(): void {
         if (this.disposed) return
         this.disposed = true
+        this.lifetime.abort()
         // A gated read resolves empty once disposed, so nothing waits on a
         // window that will never be served.
         this.activityGate.open()
@@ -429,7 +434,7 @@ export class HistoryDisplaySession {
             // Give an immediate Resume priority before any large activity query can
             // occupy the extension host. The active Task hydrates the same durable
             // history after its provider request reaches the wire.
-            await new Promise((resolve) => setTimeout(resolve, HISTORY_MAINTENANCE_PROMOTION_GRACE_MS))
+            await delay(HISTORY_MAINTENANCE_PROMOTION_GRACE_MS, undefined, { signal: this.openingSignal })
             if (this.disposed) return
 
             // Hydration is read-only. Keep it outside the promotion writer fence so
@@ -437,13 +442,9 @@ export class HistoryDisplaySession {
             await this.hydrateActivities()
             if (this.disposed) return
 
-            // Assign before the first await inside recovery. Promotion either marks
-            // the display disposed before this point, or observes and drains the
-            // exact writer phase; there is no gap in which a second writer can start.
-            const writer = this.recoverAndSettle(options)
-            this.maintenanceWriter = writer
-            await writer
+            await this.recoverAndSettle(options)
         } catch (error) {
+            if (this.disposed && error instanceof Error && error.name === "AbortError") return
             Logger.warn(`[HistoryDisplay] Background maintenance failed for task ${this.taskId}:`, error)
         }
     }
@@ -457,17 +458,33 @@ export class HistoryDisplaySession {
         }
     }
 
-    /** The only history-maintenance phase allowed to mutate task databases. */
+    /** Fence the write and release only. A slow reader must not hold a promotion. */
+    private async maintainWrite(write: () => Promise<void>): Promise<void> {
+        const writer = Promise.resolve().then(() => (this.disposed ? undefined : write()))
+        this.maintenanceWriter = writer.catch(() => undefined)
+        await writer
+    }
+
     private async recoverAndSettle(options?: HistoryDisplayLoadOptions): Promise<void> {
-        let interrupted: ReadonlySet<string>
-        try {
-            interrupted = await this.recoverOrphanedActivities(options?.ownerless)
-        } finally {
-            // Recovery persistence has settled before its writer is released.
-            await this.releaseActivities()
+        if (!(await options?.ownerless) || this.disposed || this.locked) return
+        if (options?.stillOwnerless && !(await options.stillOwnerless())) return
+        if (this.disposed) return
+        await this.maintainWrite(async () => {
+            try {
+                await this.activityStore.recoverInterruptedActivities()
+            } finally {
+                await this.releaseActivities()
+            }
+        })
+        const interrupted = this.activityStore.interruptedIds()
+        const reader = this.messageReader
+        if (!reader || this.disposed || interrupted.size === 0) return
+        for await (const batch of reader.pendingCommands(interrupted, this.openingSignal)) {
+            if (options?.stillOwnerless && !(await options.stillOwnerless())) return
+            if (this.disposed || this.locked) return
+            reader.invalidateTail()
+            await this.maintainWrite(() => UIMessage.settleCommands(this.taskId, batch, this.openingSignal))
         }
-        if (this.disposed || interrupted.size === 0) return
-        await this.settleInterruptedCommandCards(interrupted)
         if (this.disposed) return
         const settled: UiMessage[] = []
         this.messages = this.messages.map((message) => {
@@ -483,40 +500,6 @@ export class HistoryDisplaySession {
     private async loadActivitiesOnceServed(): Promise<TaskActivityRecord[]> {
         await this.activityGate.whenOpen()
         return this.disposed ? [] : await this.activityPersistence.loadIncrementally(() => !this.disposed)
-    }
-
-    private async recoverOrphanedActivities(ownerless: Promise<boolean> | undefined): Promise<ReadonlySet<string>> {
-        if (!ownerless || !(await ownerless) || this.disposed) return new Set()
-        try {
-            return new Set(await this.activityStore.recoverInterruptedActivities())
-        } catch (error) {
-            Logger.warn(`[HistoryDisplay] Failed to recover interrupted activities for task ${this.taskId}:`, error)
-            return new Set()
-        }
-    }
-
-    /**
-     * Settle the command rows of interrupted activities durably.
-     *
-     * The row is what the chat draws, so a row left running would keep offering
-     * Cancel for a process nobody owns. A failed write still shows the row as
-     * interrupted in the window: its activity already is.
-     */
-    private async settleInterruptedCommandCards(activityIds: ReadonlySet<string>): Promise<void> {
-        try {
-            const store = await UIMessage.open(this.taskId)
-            try {
-                for (const [index, message] of store.getAll().entries()) {
-                    if (isInterruptedCommandRow(message, activityIds)) {
-                        await store.updateMessage(index, { commandStatus: "interrupted" })
-                    }
-                }
-            } finally {
-                await store.close()
-            }
-        } catch (error) {
-            Logger.warn(`[HistoryDisplay] Failed to settle interrupted command rows for task ${this.taskId}:`, error)
-        }
     }
 
     private async openMetrics(): Promise<TaskPerformanceOwner | undefined> {

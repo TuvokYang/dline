@@ -1,8 +1,12 @@
 import { StringRequest } from "@shared/proto/dline/common"
-import { memo, useState } from "react"
+import { ReplaceAllIcon, TextCursorInputIcon } from "lucide-react"
+import { memo } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { FileServiceClient } from "@/services/grpc-client"
+import { DiffLine } from "./DiffEditRow"
+import { PreviewDisclosure } from "./PreviewDisclosure"
+import { fileToolIcon } from "./ToolPresentation"
 
 export interface MatchEntry {
     file: string
@@ -17,91 +21,99 @@ interface EditResultRowProps {
     content: string
     isExpanded: boolean
     onToggleExpand: () => void
-    toolType?: string
+    toolType: "renameSymbol" | "replaceText"
+    path?: string
+    query?: string
+    files?: number
+    count?: number
+    dryRun?: boolean
     matches?: MatchEntry[]
 }
 
 const OLD_BG_CLASS = "bg-red-500/20"
 const NEW_BG_CLASS = "bg-green-500/20"
 
-export const EditResultRow = memo<EditResultRowProps>(({ content, isExpanded, onToggleExpand, toolType, matches }) => {
+export const EditResultRow = memo<EditResultRowProps>((props) => {
+    const { content, path, query, files, count, dryRun, toolType, matches, isExpanded, onToggleExpand } = props
     const { t } = useUiTranslation()
-    const [internalExpanded, setInternalExpanded] = useState(false)
-    const expanded = isExpanded || internalExpanded
-    const safe = content || ""
-    const lines = safe.split("\n").filter(Boolean)
-    const headerLine = lines[0] || ""
-    const errorLine = headerLine.startsWith("Error:") ? headerLine : ""
-    const cleanHeader = errorLine ? lines[1] || t("chatRows.errors.error") : headerLine
-    const body = errorLine ? lines.slice(2) : lines.slice(1)
-    if (!lines.length) return <div className="text-description text-sm py-1">{t("chatRows.edit.processing")}</div>
-
+    const rename = toolType === "renameSymbol"
+    const Icon = rename ? TextCursorInputIcon : ReplaceAllIcon
+    const label = t(rename ? "chatRows.edit.rename" : "chatRows.edit.replace")
+    const lines = content.split(/\r?\n/)
+    const error = lines[0]?.startsWith("Error:") ? lines.shift() : undefined
+    const header = lines.shift() ?? ""
+    const parsed = header.match(
+        /^(?:Rename|Replace):\s*(.*?)\s*->\s*(.*?)\s+\((\d+) files?, (\d+) changes?\)(?:\s*\((preview)\))?$/,
+    )
+    const first = matches?.[0]
+    const previous = first?.originalText ?? parsed?.[1]
+    const next = first?.newText ?? parsed?.[2]
+    const fileCount = files ?? (parsed ? Number(parsed[3]) : matches && new Set(matches.map((match) => match.file)).size)
+    const changes = count ?? (parsed ? Number(parsed[4]) : matches?.length)
+    const stats = fileCount !== undefined && changes !== undefined ? t("chatRows.edit.counts", { files: fileCount, changes }) : ""
+    const preview = dryRun ?? !!parsed?.[5]
+    const title = (
+        <span
+            className={cn(
+                "flex min-w-0 items-center gap-x-1.5 gap-y-0.5 py-1 text-sm",
+                isExpanded ? "flex-wrap" : "overflow-hidden whitespace-nowrap",
+            )}
+            data-edit-kind={toolType}>
+            <span className="shrink-0 font-medium">{label}</span>
+            {previous !== undefined && next !== undefined ? (
+                renderHeader(previous, next, isExpanded)
+            ) : (
+                <span className={isExpanded ? "min-w-0 wrap-anywhere" : "truncate"}>
+                    {header || query || (error ? "" : t("chatRows.edit.processing"))}
+                </span>
+            )}
+            {stats && <span className="shrink-0 text-xs text-foreground tabular-nums">{stats}</span>}
+            {preview && (
+                <span className="shrink-0 rounded-full bg-current/15 px-1.5 text-xs font-medium text-[color:var(--tool-wait)]">
+                    {t("chatRows.edit.preview")}
+                </span>
+            )}
+            {path && (
+                <span className={cn("text-xs text-description", isExpanded ? "basis-full wrap-anywhere" : "truncate")}>
+                    {path}
+                </span>
+            )}
+        </span>
+    )
+    const hasOutput = lines.some((line) => line.trim())
+    const hasDetails = !!matches?.length || hasOutput
     return (
         <>
-            <div className="overflow-hidden rounded-[3px] border border-editor-group-border">
-                <button
-                    aria-label={expanded ? t("chatRows.common.collapse") : t("chatRows.common.expand")}
-                    className={cn("text-description flex items-center cursor-pointer select-none w-full py-[9px] px-2.5 bg-code")}
-                    onClick={() => {
-                        setInternalExpanded(!internalExpanded)
-                        onToggleExpand()
-                    }}
-                    tabIndex={0}
-                    type="button">
-                    <span className={`codicon ${getEditIcon(toolType)} mr-1.5 text-sm shrink-0`} />
-                    {renderHeader(cleanHeader)}
-                </button>
-                {expanded && (
-                    <div className="border-t border-editor-group-border p-2 text-sm max-h-60 overflow-y-auto">
-                        {matches && matches.length > 0 ? renderMatches(matches) : renderBody(body)}
-                    </div>
+            <PreviewDisclosure
+                bodyClassName="card-scroll-inset max-h-80 overflow-auto text-sm"
+                expansion={hasDetails ? { expanded: isExpanded, onToggle: onToggleExpand } : undefined}
+                icon={<Icon aria-hidden="true" className={fileToolIcon} />}
+                title={title}>
+                {hasDetails && isExpanded && (
+                    <>
+                        {matches?.length ? renderMatches(matches) : renderBody(lines)}
+                        {!!matches?.length && hasOutput && (
+                            <details className="px-2 py-1 text-description">
+                                <summary className="cursor-pointer">{t("chatRows.edit.output")}</summary>
+                                {renderBody([header, ...lines])}
+                            </details>
+                        )}
+                    </>
                 )}
-            </div>
-            {errorLine ? (
-                <div className="text-red-600 dark:text-red-400 font-bold text-xs mt-1 px-2.5">
-                    {errorLine.replace("Error:", "").trim()}
-                </div>
-            ) : null}
+            </PreviewDisclosure>
+            {error && <div className="mt-1 px-2.5 text-xs font-bold text-error wrap-anywhere">{error}</div>}
         </>
     )
 })
 
-function renderHeader(text: string): React.ReactNode {
-    // Parse: Prefix: old -> new (N files, N changes) (preview)?
-    const m = text.match(/^([^:]+:\s*)(.+?)\s*->\s*(.+?)\s+(\(\d+ files, \d+ changes\))(?:\s*\((preview)\))?$/)
-    if (!m) return <span>{text}</span>
-    const [, prefix, oldText, newText, stats, dryTag] = m
+function renderHeader(oldText: string, newText: string, expanded: boolean): React.ReactNode {
+    const token = cn("rounded-sm px-0.5", !expanded && "truncate")
     return (
-        <>
-            <span className="flex-1 min-w-0 whitespace-nowrap overflow-hidden text-ellipsis text-left">
-                {prefix}
-                <span className={cn("rounded-sm px-0.5", OLD_BG_CLASS)}>{oldText}</span>
-                <span className="mx-1">{"->"}</span>
-                <span className={cn("rounded-sm px-0.5 font-semibold", NEW_BG_CLASS)}>{newText}</span>
-            </span>
-            <span className="flex items-center gap-1 ml-auto shrink-0">
-                <span className="text-xs font-semibold text-description">{renderStats(stats)}</span>
-                {dryTag ? (
-                    <span className="rounded-sm px-1 py-0.5 text-xs font-bold bg-yellow-200 dark:bg-yellow-800 text-yellow-800 dark:text-yellow-200">
-                        {dryTag}
-                    </span>
-                ) : null}
-            </span>
-        </>
-    )
-}
-
-function renderStats(text: string): React.ReactNode {
-    // Highlight numbers in " (3 files, 5 changes)" with background
-    const parts = text.split(/(\d+)/g)
-    return parts.map((part, i) =>
-        /^\d+$/.test(part) ? (
-            <span className="rounded-sm px-0.5 bg-yellow-200 dark:bg-yellow-800 font-bold" key={i}>
-                {part}
-            </span>
-        ) : (
-            <span key={i}>{part}</span>
-        ),
+        <span className={cn("ph-no-capture min-w-0", expanded ? "whitespace-pre-wrap wrap-anywhere" : "flex items-center")}>
+            <span className={cn(token, OLD_BG_CLASS)}>{oldText || '""'}</span>
+            <span className="mx-1 shrink-0">→</span>
+            <span className={cn(token, "font-semibold", NEW_BG_CLASS)}>{newText || '""'}</span>
+        </span>
     )
 }
 
@@ -110,7 +122,7 @@ function renderBody(lines: string[]): React.ReactNode {
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i]
         // Path line: "path L:col"
-        const pm = line.match(/^(\S+)\s+L(\d+):(\d+)$/)
+        const pm = line.match(/^(.+)\s+L(\d+):(\d+)$/)
         if (pm) {
             els.push(
                 <button
@@ -145,15 +157,16 @@ function renderMatches(matches: MatchEntry[]): React.ReactNode {
         <div className="space-y-1">
             {matches.map((m, i) => (
                 <div className="mb-1" key={i}>
-                    <div
-                        className="text-[11px] text-description opacity-60 cursor-pointer hover:underline mb-0.5"
+                    <button
+                        className="block cursor-pointer border-0 bg-transparent px-2 py-1 text-left text-xs text-description wrap-anywhere hover:underline"
                         onClick={() =>
                             FileServiceClient.openFileRelativePath(StringRequest.create({ value: `${m.file}:${m.line}` })).catch(
-                                () => {},
+                                console.error,
                             )
-                        }>
+                        }
+                        type="button">
                         {m.file} L{m.line}:{m.column}
-                    </div>
+                    </button>
                     {renderDiffLines(m)}
                 </div>
             ))}
@@ -167,29 +180,18 @@ function renderMatches(matches: MatchEntry[]): React.ReactNode {
  * + line: shallow green bg, newText fragment gets bold + deep green text
  */
 function renderDiffLines(m: MatchEntry): React.ReactNode {
-    const lines = m.diff.split("\n")
-    return lines.map((line, li) => {
-        const isOld = line.startsWith("- ")
-        const isNew = line.startsWith("+ ")
-        if (!isOld && !isNew)
-            return (
-                <div className="text-xs px-2 py-0.5" key={li}>
-                    {line}
-                </div>
-            )
-        const bare = line.substring(2)
-        const highlight = isOld ? m.originalText : m.newText
-        return (
-            <div
-                className={cn(
-                    "whitespace-pre-wrap break-all py-0.5 px-2 rounded-sm text-sm",
-                    isOld ? "bg-red-500/20" : "bg-green-500/20",
-                )}
-                key={li}>
-                {renderInlineHighlight(bare, highlight, isOld)}
-            </div>
-        )
-    })
+    return (
+        <div className="min-w-full w-max">
+            {m.diff.split(/\r?\n/).map((line, index) => (
+                <DiffLine
+                    key={index}
+                    line={line}
+                    renderCode={(code, deletion) => renderInlineHighlight(code, deletion ? m.originalText : m.newText, deletion)}
+                    showLineNumberColumn={false}
+                />
+            ))}
+        </div>
+    )
 }
 
 /**
@@ -205,20 +207,8 @@ function renderInlineHighlight(text: string, fragment: string, isOld: boolean): 
     return (
         <>
             {before}
-            <span className={isOld ? "line-through text-red-700 font-medium" : "font-bold text-green-700"}>{fragment}</span>
+            <span className={isOld ? "line-through text-error font-medium" : "font-bold text-success"}>{fragment}</span>
             {after}
         </>
     )
-}
-
-/** Return codicon class for rename/replace/edit tools. */
-function getEditIcon(toolType?: string): string {
-    switch (toolType) {
-        case "renameSymbol":
-            return "codicon-replace"
-        case "replaceText":
-            return "codicon-replace-all"
-        default:
-            return "codicon-edit"
-    }
 }

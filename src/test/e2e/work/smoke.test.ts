@@ -90,7 +90,7 @@ async function verifySettings(page: import("@playwright/test").Page, sidebar: Fr
     const expand = card.getByRole("button", { name: `Expand ${PROFILE_NAME}` })
     if (await expand.isVisible()) await expand.click()
     await expect(card.getByRole("combobox", { name: "Provider" })).toHaveValue("openai")
-    const modelConfiguration = card.getByRole("button", { name: "Model Configuration" })
+    const modelConfiguration = card.getByRole("button", { name: "Capability Configuration" })
     await expect(modelConfiguration).toBeVisible()
     const nativeTools = card.locator("vscode-checkbox").filter({ hasText: "Supports Native Tool Calls" })
     if (!(await nativeTools.isVisible())) await modelConfiguration.click()
@@ -110,8 +110,10 @@ async function verifyCapabilityDiscovery(sidebar: Frame): Promise<void> {
     await expect(sidebar.getByText(SKILL_NAME, { exact: true })).toBeVisible({ timeout: 20_000 })
     await sidebar.getByRole("button", { name: "Hide Dline Rules & Workflows", exact: true }).first().click()
     await sidebar.getByRole("button", { name: "Show MCP Servers", exact: true }).first().click()
-    const mcpRow = sidebar.getByText(MCP_NAME, { exact: true }).locator("xpath=ancestor::div[contains(@class, 'mb-2.5')][1]")
+    const servers = sidebar.getByRole("dialog", { name: "MCP Servers", exact: true })
+    const mcpRow = servers.getByRole("group", { name: MCP_NAME, exact: true })
     await expect(mcpRow).toBeVisible({ timeout: 60_000 })
+    await expect(mcpRow.getByText(MCP_NAME, { exact: true })).toBeVisible()
     const mcpToggle = mcpRow.getByRole("switch")
     await expect(mcpToggle).toHaveCount(1)
     if ((await mcpToggle.getAttribute("data-state")) !== "checked") await mcpToggle.click()
@@ -243,8 +245,15 @@ e2e(
             }
 
             await expect(completion).toBeVisible({ timeout: 60_000 })
-            await expect(sidebar.getByLabel("Expand focus chain")).toBeVisible({ timeout: 60_000 })
-            await expect(sidebar.getByTitle("Work Smoke Focus Chain")).toContainText("5/5")
+            const focusChain = sidebar.getByRole("button", { name: "Expand focus chain", exact: true })
+            await expect(focusChain).toBeVisible({ timeout: 60_000 })
+            await expect(focusChain.getByText("5/5", { exact: true })).toBeVisible()
+            await focusChain.click()
+            const checklist = sidebar.getByRole("dialog", { name: "Work Smoke Focus Chain", exact: true })
+            await expect(checklist).toBeVisible()
+            // Remove the checklist's own "Checkpoint" item before looking for the workspace marker.
+            await checklist.press("Escape")
+            await expect(sidebar.getByTestId("focus-chain-expanded-content")).toHaveCount(0)
             await expect
                 .poll(async () => (await readFile(path.join(workspaceDir, "work-smoke-checkpoint.txt"), "utf8")).trim())
                 .toBe("WORK_SMOKE_CHECKPOINT_OK")

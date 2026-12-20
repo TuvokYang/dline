@@ -409,7 +409,8 @@ async function approveEcho(sidebar: Frame, server: ClineApiServerMock, requestCo
 async function checkGlobalGate(sidebar: Frame, server: ClineApiServerMock, docsDir: string): Promise<void> {
     await setGlobalApproval(sidebar, false)
     const { checked } = await openToolApproval(sidebar)
-    await expect.poll(checked).toBe(true)
+    // Without an explicit per-tool grant the tool stays denied by default.
+    await expect.poll(checked).toBe(false)
     expect(await disabledTools(docsDir)).toBeUndefined()
     await returnToChat(sidebar)
     server.resetOpenAiMock()
@@ -425,10 +426,14 @@ async function checkGlobalGate(sidebar: Frame, server: ClineApiServerMock, docsD
 async function checkToolGate(sidebar: Frame, server: ClineApiServerMock, docsDir: string): Promise<void> {
     await setGlobalApproval(sidebar, true)
     const allowed = await openToolApproval(sidebar)
+    await expect.poll(allowed.checked).toBe(false)
+    await allowed.checkbox.focus()
+    await allowed.checkbox.press("Space")
     await expect.poll(allowed.checked).toBe(true)
+    await expect.poll(() => disabledTools(docsDir)).toEqual([])
     await returnToChat(sidebar)
     server.resetOpenAiMock()
-    const result = "E2E_MCP_DEFAULT_ALLOWED_DONE"
+    const result = "E2E_MCP_TOOL_OPT_IN_DONE"
     enqueueEcho(server, {
         call: "call_mcp_default_allowed",
         value: "E2E_MCP_AGGREGATE",
@@ -440,8 +445,9 @@ async function checkToolGate(sidebar: Frame, server: ClineApiServerMock, docsDir
     await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
     await sidebar.getByRole("button", { name: "Expand MCP call" }).click()
     await expect(sidebar.getByTestId("mcp-request-card")).toHaveCount(1)
-    await expect(sidebar.getByText(`Dline is using the ${APPROVAL_SERVER} MCP server:`, { exact: true })).toBeVisible()
-    await expect(sidebar.getByText(`Dline wants to use the ${APPROVAL_SERVER} MCP server:`, { exact: true })).toHaveCount(0)
+    const heading = sidebar.getByTestId("mcp-call-heading")
+    await expect(heading).toBeVisible()
+    await expect(heading).toHaveText(`Used the ${APPROVAL_SERVER} MCP server:`)
     const group = sidebar.getByTestId("mcp-response-group")
     await expect(group).toHaveCount(1)
     await expect(group.getByTestId("mcp-response-card")).toHaveCount(1)
@@ -487,7 +493,7 @@ e2e(
             await e2e.step("disabling global MCP auto-approval overrides an allowed tool", () =>
                 checkGlobalGate(sidebar, server, dlineDocsDir),
             )
-            await e2e.step("default tool approval aggregates the response and explicit tool opt-out persists", () =>
+            await e2e.step("explicit tool opt-in aggregates the response and explicit tool opt-out persists", () =>
                 checkToolGate(sidebar, server, dlineDocsDir),
             )
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)

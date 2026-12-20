@@ -250,6 +250,83 @@ async function harness(native: boolean, approval: boolean) {
 // Reordering the exit after the new body, losing approval ownership, or replaying
 // the raw draft inside a result would each fail these independent content oracles.
 describe("Away accepted events through compose to the Provider conversation", () => {
+    it("carries steering exactly once through successive replies without any tool calls", async () => {
+        const h = await harness(true, false)
+        const steering = "STEERING_CORRECTION"
+        const queued = "WAIT_FOR_TURN_END"
+        try {
+            const initial = await h.inputs.materialize({ text: "/away Continue the workspace task" })
+            expect((await h.shell.submitInput(initial)).kind).toBe("accepted")
+            await h.runtime.waitForQuiescence()
+            expect(h.sent).toHaveLength(1)
+
+            for (const [mode, text] of [
+                ["queued", queued],
+                ["steering", steering],
+            ] as const) {
+                const prepared = await h.inputs.prepareQueuedInput({ text }, mode)
+                if (!("input" in prepared)) throw new Error("Expected retained input")
+                const { entryId, payloadRef, userControl } = prepared.input
+                const result = await h.runtime.submit({
+                    type: "input_queue.enqueued",
+                    generation: 0,
+                    entryId,
+                    payloadRef,
+                    mode,
+                    userControl,
+                })
+                expect(result.kind).toBe("accepted")
+            }
+
+            for (let reply = 1; reply <= 2; reply++) {
+                const provider = h.runtime.getState().flow.provider!
+                const turnId = provider.turnId!
+                const finalPayloadRef = await h.payloads.put(
+                    encodeTaskPayload({ kind: "provider_final", content: [{ type: "text", text: `Status only ${reply}` }] }),
+                )
+                await h.journal.append({
+                    operationId: `provider.final:${provider.commandId}`,
+                    source: "provider",
+                    payloadRef: finalPayloadRef,
+                    causation: { turnId },
+                })
+                const result = await h.runtime.submit({
+                    type: "provider.turn_ready",
+                    generation: 0,
+                    commandId: provider.commandId,
+                    originRevision: provider.originRevision,
+                    turnId,
+                    finalPayloadRef,
+                    journalWatermark: h.journal.watermark(),
+                    turnPlan: { mode: "serial", blocks: [], plainTextWarning: "text_only" },
+                })
+                expect(result.kind).toBe("accepted")
+                await h.runtime.waitForQuiescence()
+                expect(h.failures).toEqual([])
+                expect(h.sent).toHaveLength(reply + 1)
+                const messages = await h.view.providerMessages(h.sent[reply].journalThrough)
+                const userText = messages
+                    .filter((message) => message.role === "user")
+                    .flatMap((message) =>
+                        typeof message.content === "string"
+                            ? [message.content]
+                            : message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])),
+                    )
+                    .join("\n")
+                expect(userText.match(/STEERING_CORRECTION/g)).toHaveLength(1)
+                expect(userText).not.toContain(queued)
+            }
+            expect(h.runtime.getState().intake.queued).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({ mode: "queued", state: "accepted", queue: { editing: false } }),
+                    expect.objectContaining({ mode: "steering", state: "consumed" }),
+                ]),
+            )
+        } finally {
+            await h.runtime.disposeDeadlines()
+        }
+    })
+
     it.each(
         [
             { native: true, approval: true },

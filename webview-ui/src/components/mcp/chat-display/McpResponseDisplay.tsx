@@ -1,11 +1,12 @@
-import { McpDisplayMode } from "@shared/McpDisplayMode"
+import { DEFAULT_MCP_DISPLAY_MODE } from "@shared/McpDisplayMode"
 import { VSCodeProgressRing } from "@vscode/webview-ui-toolkit/react"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
-import React, { useCallback, useEffect, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useState } from "react"
 import styled, { css } from "styled-components"
 import ChatErrorBoundary from "@/components/chat/ChatErrorBoundary"
 import { TOOL_RESPONSE_MAX_HEIGHT } from "@/components/chat/constants"
 import { CODE_BLOCK_BG_COLOR } from "@/components/common/CodeBlock"
+import { CopyButton } from "@/components/common/CopyButton"
 import MarkdownBlock from "@/components/common/MarkdownBlock"
 import { DropdownContainer } from "@/components/settings/ApiOptions"
 import { updateSetting } from "@/components/settings/utils/settingsHandlers"
@@ -14,12 +15,14 @@ import { useExtensionState } from "../../../context/ExtensionStateContext"
 import ImagePreview from "./ImagePreview"
 import LinkPreview from "./LinkPreview"
 import McpDisplayModeDropdown from "./McpDisplayModeDropdown"
+import { useResponseMode } from "./McpResponseModes"
 import { buildDisplaySegments, DisplaySegment, processResponseUrls, truncateDataUris, UrlMatch } from "./utils/mcpRichUtil"
+import { responsePreview } from "./utils/responsePreview"
 
 // Maximum number of URLs to process in total, per response
 export const MAX_URLS = 50
 
-const ResponseHeader = styled.div`
+const ResponseHeader = styled.div<{ $embedded: boolean }>`
 	display: flex;
 	flex-shrink: 0;
 	justify-content: space-between;
@@ -28,10 +31,22 @@ const ResponseHeader = styled.div`
 	color: var(--vscode-descriptionForeground);
 	cursor: pointer;
 	user-select: none;
-	border-bottom: 1px dashed var(--vscode-editorGroup-border);
 	margin-bottom: 8px;
 	font-family: var(--vscode-font-family);
 	font-size: var(--vscode-font-size);
+
+	&:hover {
+		background-color: var(--vscode-toolbar-hoverBackground);
+	}
+
+	${({ $embedded }) =>
+        $embedded &&
+        css`
+            margin-inline: 0.625rem;
+            padding: 0.25rem;
+            border-radius: var(--radius-sm);
+            color: var(--vscode-foreground);
+        `}
 
 	.header-title {
 		display: flex;
@@ -57,7 +72,6 @@ const ResponseContainer = styled.div<{ $embedded?: boolean }>`
 	background-color: ${CODE_BLOCK_BG_COLOR};
 	color: var(--vscode-editor-foreground, #d4d4d4);
 	border-radius: 3px;
-	border: 1px solid var(--vscode-editorGroup-border);
 	overflow: hidden;
 	z-index: 0;
 
@@ -65,9 +79,10 @@ const ResponseContainer = styled.div<{ $embedded?: boolean }>`
 		min-height: 0;
 		overflow-x: auto;
 		overflow-y: auto;
-		overscroll-behavior: contain;
+		overscroll-behavior-x: contain;
+		user-select: text;
 		max-width: 100%;
-		padding: 10px;
+		padding: ${({ $embedded }) => ($embedded ? "4px 10px" : "6px 10px")};
 	}
 
 	${({ $embedded }) =>
@@ -79,7 +94,6 @@ const ResponseContainer = styled.div<{ $embedded?: boolean }>`
 			max-height: none;
 			background-color: transparent;
 			border: none;
-			border-top: 1px solid var(--vscode-editorGroup-border);
 			border-radius: 0;
 		`}
 `
@@ -95,54 +109,45 @@ const UrlText = styled.div`
 
 interface McpResponseDisplayProps {
     responseText: string
+    rowTs?: number
     /**
      * Render as the lower section of an MCP request card. The card supplies the
-     * border, background and 60vh bound; the response keeps its own collapse
+     * background and height budget; the response keeps its own collapse
      * toggle and scrolling content area.
      */
     embedded?: boolean
 }
 
-const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, embedded = false }) => {
+const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, rowTs, embedded = false }) => {
     const { t } = useUiTranslation()
-    const { mcpResponsesCollapsed, mcpDisplayMode } = useExtensionState() // Get setting from context
+    const { mcpResponsesCollapsed, mcpDisplayMode: fallback = DEFAULT_MCP_DISPLAY_MODE } = useExtensionState()
     const containerStyle = embedded ? undefined : { maxHeight: TOOL_RESPONSE_MAX_HEIGHT }
-    const headerInset = embedded ? "10px" : undefined
-    const [isExpanded, setIsExpanded] = useState(!mcpResponsesCollapsed) // Initialize with context setting
-    const [isLoading, setIsLoading] = useState(false) // Initial loading state for rich content
-
+    const [isExpanded, setIsExpanded] = useState(!mcpResponsesCollapsed)
+    const [selection, selectMode] = useResponseMode(rowTs)
+    const preview = useMemo(
+        () => (isExpanded ? responsePreview(responseText, fallback, MAX_URLS) : undefined),
+        [isExpanded, responseText, fallback],
+    )
+    const mode = selection === "auto" ? preview?.mode : selection
+    const [isLoading, setIsLoading] = useState(false)
     const [urlMatches, setUrlMatches] = useState<UrlMatch[]>([])
     const [error, setError] = useState<string | null>(null)
 
-    const handleDisplayModeChange = useCallback((newMode: McpDisplayMode) => {
-        updateSetting("mcpDisplayMode", newMode)
-    }, [])
-
     const toggleExpand = useCallback(() => {
-        setIsExpanded((prev) => {
-            const newExpanded = !prev
-            // Save collapsed state so future MCP responses start in the same state
-            updateSetting("mcpResponsesCollapsed", !newExpanded)
-            return newExpanded
-        })
-    }, [])
+        setIsExpanded(!isExpanded)
+        updateSetting("mcpResponsesCollapsed", isExpanded)
+    }, [isExpanded])
 
-    // Find all URLs in the text and determine if they're images
+    // Only an explicit rich selection can request previews for external links.
     useEffect(() => {
-        // Skip all processing if in plain mode or markdown mode
-        if (!isExpanded || mcpDisplayMode === "plain" || mcpDisplayMode === "markdown") {
+        if (!isExpanded || selection !== "rich") {
             setIsLoading(false)
-            if (urlMatches.length > 0) {
-                setUrlMatches([]) // Clear any existing matches when not in rich mode
-            }
+            setUrlMatches((previous) => (previous.length ? [] : previous))
+            setError(null)
             return
         }
-
-        console.log("Processing MCP response for URL extraction")
         setIsLoading(true)
         setError(null)
-
-        // Use the orchestrator function from mcpRichUtil
         const cleanup = processResponseUrls(
             responseText || "",
             MAX_URLS,
@@ -160,7 +165,7 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
         )
 
         return cleanup
-    }, [responseText, mcpDisplayMode, isExpanded, urlMatches.length])
+    }, [responseText, selection, isExpanded])
 
     // Helper function to render a display segment
     const renderSegment = (segment: DisplaySegment): JSX.Element => {
@@ -211,7 +216,16 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
             return null
         }
 
-        if (isLoading && mcpDisplayMode === "rich") {
+        if (selection === "auto" && mode === "rich") {
+            if (!preview?.parts) return <UrlText>{responseText}</UrlText>
+            return preview.parts.map(({ kind, offset, content }) => {
+                if (kind === "image") return <ImagePreview key={offset} url={content} />
+                if (kind === "markdown") return <MarkdownBlock key={offset} markdown={content} />
+                return <UrlText key={offset}>{content}</UrlText>
+            })
+        }
+
+        if (isLoading && mode === "rich") {
             return (
                 <div style={{ display: "flex", justifyContent: "center", alignItems: "center", height: "50px" }}>
                     <VSCodeProgressRing aria-label={t("capabilities.mcp.loadingResponse")} />
@@ -219,11 +233,11 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
             )
         }
 
-        if (mcpDisplayMode === "plain") {
-            return <UrlText>{truncateDataUris(responseText, t)}</UrlText>
+        if (mode === "plain") {
+            return <UrlText className="ph-no-capture">{responseText}</UrlText>
         }
 
-        if (mcpDisplayMode === "markdown") {
+        if (mode === "markdown") {
             return <MarkdownBlock markdown={truncateDataUris(responseText, t)} />
         }
 
@@ -242,7 +256,7 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
             )
         }
 
-        if (mcpDisplayMode === "rich") {
+        if (mode === "rich") {
             const segments = buildDisplaySegments(responseText, urlMatches, t)
             return <>{segments.map(renderSegment)}</>
         }
@@ -254,34 +268,39 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
         return (
             <ResponseContainer $embedded={embedded} data-testid="mcp-response-card" style={containerStyle}>
                 <ResponseHeader
-                    onClick={toggleExpand}
-                    style={{
-                        borderBottom: isExpanded ? "1px dashed var(--vscode-editorGroup-border)" : "none",
-                        marginBottom: isExpanded ? "8px" : "0px",
-                        paddingLeft: headerInset,
-                    }}>
-                    <div className="header-title">
+                    $embedded={embedded}
+                    data-testid="mcp-response-header"
+                    style={{ marginBottom: isExpanded ? "4px" : "0px" }}>
+                    <button
+                        aria-expanded={isExpanded}
+                        className="header-title min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-inherit"
+                        data-testid="mcp-response-toggle"
+                        onClick={toggleExpand}
+                        type="button">
                         {isExpanded ? (
                             <ChevronDownIcon className="header-icon" size={16} />
                         ) : (
                             <ChevronRightIcon className="header-icon" size={16} />
                         )}
                         {t("capabilities.mcp.response")}
-                    </div>
-                    <DropdownContainer
-                        style={{ minWidth: isExpanded ? "auto" : "0", visibility: isExpanded ? "visible" : "hidden" }}>
-                        <McpDisplayModeDropdown
-                            onChange={handleDisplayModeChange}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ minWidth: "120px" }}
-                            value={mcpDisplayMode}
-                        />
-                    </DropdownContainer>
+                    </button>
+                    {preview && (
+                        <DropdownContainer className="min-w-0 max-w-[65%]">
+                            <McpDisplayModeDropdown
+                                automatic={preview.mode}
+                                className="max-w-full"
+                                onChange={selectMode}
+                                onClick={(e) => e.stopPropagation()}
+                                value={selection}
+                            />
+                        </DropdownContainer>
+                    )}
+                    {isExpanded && responseText && <CopyButton className="ml-1 shrink-0" textToCopy={responseText} />}
                 </ResponseHeader>
 
                 {isExpanded && (
                     <div
-                        className="response-content themed-scrollbar"
+                        className="tool-result-content response-content card-scroll-inset themed-scrollbar"
                         data-testid="mcp-response-content"
                         style={{ overflowY: "auto" }}>
                         {renderContent()}
@@ -294,19 +313,24 @@ const McpResponseDisplay: React.FC<McpResponseDisplayProps> = ({ responseText, e
         // Fallback for critical rendering errors
         return (
             <ResponseContainer $embedded={embedded} data-testid="mcp-response-card" style={containerStyle}>
-                <ResponseHeader onClick={toggleExpand} style={{ paddingLeft: headerInset }}>
-                    <div className="header-title">
+                <ResponseHeader $embedded={embedded}>
+                    <button
+                        aria-expanded={isExpanded}
+                        className="header-title flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-inherit"
+                        onClick={toggleExpand}
+                        type="button">
                         {isExpanded ? (
                             <ChevronDownIcon className="header-icon" size={16} />
                         ) : (
                             <ChevronRightIcon className="header-icon" size={16} />
                         )}
                         {t("capabilities.mcp.responseError")}
-                    </div>
+                    </button>
+                    {isExpanded && responseText && <CopyButton className="ml-1 shrink-0" textToCopy={responseText} />}
                 </ResponseHeader>
                 {isExpanded && (
                     <div
-                        className="response-content themed-scrollbar"
+                        className="response-content card-scroll-inset themed-scrollbar"
                         data-testid="mcp-response-content"
                         style={{ overflowY: "auto" }}>
                         <div style={{ color: "var(--vscode-errorForeground)" }}>{t("capabilities.mcp.parsingError")}</div>

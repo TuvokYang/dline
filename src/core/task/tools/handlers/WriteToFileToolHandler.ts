@@ -1,5 +1,4 @@
 import path from "node:path"
-import { setTimeout as setTimeoutPromise } from "node:timers/promises"
 import type { ToolUse } from "@core/assistant-message"
 import { DiffParser, type DiffResult, type ParsedBlock } from "@core/assistant-message/diff"
 
@@ -259,10 +258,9 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
                 // show gui message before showing edit animation
                 const partialMessage = JSON.stringify(sharedMessageProps)
                 await config.callbacks.say("tool", partialMessage, undefined, undefined, true, block.ts)
-                await config.services.diffViewProvider.open(absolutePath, { displayPath: relPath })
+                await config.services.diffViewProvider.open(absolutePath, { displayPath: relPath, taskId: config.taskId })
             }
             await config.services.diffViewProvider.update(newContent, true)
-            await setTimeoutPromise(300) // wait for diff view to update
             await config.services.diffViewProvider.scrollToFirstDiff()
             // showOmissionWarning(this.diffViewProvider.originalContent || "", newContent)
 
@@ -428,7 +426,7 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
 
         // Writing has its own permission, so a read-only directory is refused here
         // even though its files can still be opened.
-        const accessValidation = this.validator.checkWritePath(resolvedPath)
+        const accessValidation = this.validator.checkWritePath(resolvedPath, absolutePath)
         if (!accessValidation.ok) {
             // Show error and return early (full original behavior)
             await config.callbacks.say("clineignore_error", resolvedPath)
@@ -437,10 +435,6 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
             // ToolExecutor.handleCompleteBlock commits it exactly once. Pushing
             // it here would be overwritten by execute()'s own empty result.
             this._lastAccessDenial = formatResponse.toolError(formatResponse.clineIgnoreError(resolvedPath))
-            if (!config.enableParallelToolCalling) {
-                config.taskState.didAlreadyUseTool = true
-            }
-
             return
         }
 
@@ -473,7 +467,7 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
             // open the editor if not done already.  This is to fix diff error when model provides correct search-replace text but Cline throws error
             // because file is not open.
             if (!config.services.diffViewProvider.isEditing) {
-                await config.services.diffViewProvider.open(absolutePath, { displayPath: relPath })
+                await config.services.diffViewProvider.open(absolutePath, { displayPath: relPath, taskId: config.taskId })
             }
 
             try {
@@ -498,7 +492,10 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
                             operationIsLocatedInWorkspace: await isLocatedInWorkspace(resolvedPath),
                         } satisfies UiSayTool)
                         await config.callbacks.say("tool", updatedToolJson, undefined, undefined, false, existingTs)
-                        await config.services.diffViewProvider.open(absolutePath, { displayPath: resolvedPath })
+                        await config.services.diffViewProvider.open(absolutePath, {
+                            displayPath: resolvedPath,
+                            taskId: config.taskId,
+                        })
                         await config.services.diffViewProvider.update(newContent, true)
                         await this.saveAsClineEdit(config, resolvedPath, absolutePath)
                         await config.services.diffViewProvider.reset()
@@ -556,10 +553,6 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
                 // Do NOT pushToolResult here — let ToolExecutor.handleCompleteBlock
                 // do it once from execute()'s return value to avoid double-push overwrite.
                 this._lastDiffError = `${(error as Error)?.message}${describeFailureReminder(parsedBlocks)}`
-
-                if (!config.enableParallelToolCalling) {
-                    config.taskState.didAlreadyUseTool = true
-                }
 
                 // Revert changes and reset diff view
                 Logger.warn(

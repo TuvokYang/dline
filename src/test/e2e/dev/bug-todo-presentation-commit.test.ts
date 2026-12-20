@@ -403,7 +403,7 @@ e2e(
                 name: "ask_followup_question",
                 arguments: {
                     question: "BUG266_QUESTION",
-                    options: "[]",
+                    options: '["Review the results", "Run another check"]',
                     task_progress: "# Interactive work\n- [ ] Inspect\n- [ ] Verify",
                 },
             },

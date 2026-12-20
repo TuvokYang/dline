@@ -1,0 +1,17 @@
+---
+title: Azure OpenAI
+description: 在 Dline Profile 中配置 Azure 资源端点、部署名称和认证方式。
+---
+
+在 Dline Profile 中选择 **Azure OpenAI**，连接 Azure OpenAI 或 Microsoft Foundry 资源中的模型部署。OpenAI 兼容网关仍使用 **OpenAI** 提供商。
+
+1. 填写 HTTPS **Azure 资源端点**，例如 `https://my-resource.openai.azure.com`。
+2. 填写资源 API Key，或启用 **使用 Microsoft Entra ID**。Entra ID 使用当前可用的 Azure 凭据，要求该身份有权调用资源。
+3. 在 **部署名称** 中填写此资源中的部署名；它可以和公开模型 ID 不同。按部署支持的接口选择 **Responses** 或 **Chat Completions**。
+4. **旧版 Azure API 版本** 留空时使用 `/openai/v1/`；只有连接旧接口时才填写日期版本。
+
+Dline 不会把 OpenAI 公共模型目录或价格复制到 Azure Profile。可在 **能力配置** 中为自己的部署填写模型能力和价格。
+
+升级时，旧的 Azure 资源 Profile 从 **OpenAI** 移到 **Azure OpenAI**，保留 Profile ID 和资源凭据。非 Azure URL 继续使用 **OpenAI**，并移除旧的 Azure 版本和 Identity 设置。若网关需要认证，请使用它自己的 API Key 或自定义请求头。
+
+端点格式与认证说明见 [Azure OpenAI v1 API](https://learn.microsoft.com/zh-cn/azure/foundry/openai/api-version-lifecycle)。

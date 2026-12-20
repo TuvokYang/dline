@@ -130,6 +130,8 @@ export interface PolicyEvaluationState extends CommandFlowState {
 
 export interface FlowState {
     readonly phase: FlowPhase
+    /** Wall-clock start of the current stretch of work, shared by all its provider rounds. */
+    readonly workStartedAt?: number
     readonly error?: string
     /**
      * One ordinary reply the user may send while no dialog owns the composer:
@@ -148,12 +150,8 @@ export interface FlowState {
     readonly provider?: ProviderFlowState
     readonly compaction?: CompactionFlowState
     /**
-     * How many turns in a row answered without calling any tool.
-     *
-     * Such a turn has no block that will ever report completion, so the round
-     * only continues because the kernel says so. Counting the streak is what
-     * bounds that continuation: a model that never calls a tool releases the
-     * task back to the user instead of looping forever.
+     * Consecutive turns without a usable tool. Away also counts turns containing
+     * only automatic hand-back feedback; those still settle before recovery.
      */
     readonly textOnlyTurnStreak?: number
     /** Plain-text warnings since the last successful tool completion. */
@@ -333,6 +331,8 @@ export interface IntakeEntry {
     /** Present only for user-retained queue entries; direct submissions omit it. */
     readonly queue?: {
         readonly editing: boolean
+        /** User hold survives reopening; snapshots predating this field are eligible. */
+        readonly paused?: boolean
         /** Durable owner of a delivery that has not yet settled. */
         readonly delivery?: InputQueueDeliveryReservation
     }
@@ -515,6 +515,7 @@ export type InputQueueEvent =
           readonly mode?: "queued" | "steering"
       })
     | (EventBase & { readonly type: "input_queue.mode_toggled"; readonly entryId: EntryId })
+    | (EventBase & { readonly type: "input_queue.pause_set"; readonly entryId: EntryId; readonly paused: boolean })
     | (EventBase & { readonly type: "input_queue.reordered"; readonly entryId: EntryId; readonly targetIndex: number })
     | (EventBase & { readonly type: "input_queue.edit_started"; readonly entryId: EntryId })
     | (EventBase & {

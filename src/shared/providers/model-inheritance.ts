@@ -24,18 +24,29 @@ function readVersion(id: string, family: ModelFamily): ModelVersion | undefined 
     return { family: match[1], major: Number(match[2]), minor: Number(match[3] ?? 0), variant: match[4] }
 }
 
-function hasInheritedCaps(capabilities: ModelCapabilities | undefined): boolean {
-    return (
-        capabilities?.supportsPromptCache !== undefined ||
-        capabilities?.supportsReasoning !== undefined ||
-        capabilities?.thinking !== undefined
-    )
+function inheritedCaps(caps: ModelCapabilities, family: ModelFamily): ModelCapabilities {
+    return {
+        supportsPromptCache: caps.supportsPromptCache,
+        supportsReasoning: caps.supportsReasoning,
+        thinking: caps.thinking,
+        ...(family === "gpt" && {
+            supportsTools: caps.supportsTools,
+            tools: caps.tools,
+            supportsImages: caps.supportsImages,
+            inputMediaTypes: caps.inputMediaTypes,
+            supportsStreaming: caps.supportsStreaming,
+        }),
+    }
 }
 
-function findAncestor(id: string, models: Readonly<Record<string, ModelInfo>>, family: ModelFamily): ModelInfo | undefined {
+function findAncestor(
+    id: string,
+    models: Readonly<Record<string, ModelInfo>>,
+    family: ModelFamily,
+): ModelCapabilities | undefined {
     const target = readVersion(id, family)
     if (!target) return undefined
-    let nearest: ModelInfo | undefined
+    let nearest: ModelCapabilities | undefined
     let nearestMinor = -1
     for (const [candidateId, candidate] of Object.entries(models)) {
         const version = readVersion(candidateId, family)
@@ -46,9 +57,11 @@ function findAncestor(id: string, models: Readonly<Record<string, ModelInfo>>, f
             version.variant === target.variant &&
             version.minor < target.minor &&
             version.minor > nearestMinor &&
-            hasInheritedCaps(candidate.capabilities)
+            candidate.capabilities
         ) {
-            nearest = candidate
+            const caps = inheritedCaps(candidate.capabilities, family)
+            if (Object.values(caps).every((value) => value === undefined)) continue
+            nearest = caps
             nearestMinor = version.minor
         }
     }
@@ -56,9 +69,9 @@ function findAncestor(id: string, models: Readonly<Record<string, ModelInfo>>, f
 }
 
 /**
- * Fill only cache and thinking from the nearest older minor in this catalog.
- * Selected declarations win, including false, zero and empty lists. Provider
- * overrides apply afterward; identity, prices, limits and protocols never inherit.
+ * Fill missing capabilities from the nearest older minor of the same variant.
+ * GPT also inherits tool and media support. Limits, prices and protocol lists
+ * belong to the selected model and are not inferred from the older version.
  */
 export function inheritModelInfo(
     modelId: string,
@@ -66,17 +79,8 @@ export function inheritModelInfo(
     models: Readonly<Record<string, ModelInfo>>,
     family: ModelFamily,
 ): ModelInfo & { capabilities: ModelCapabilities } {
-    const ancestor = findAncestor(modelId, models, family)?.capabilities
-    const capabilities = ancestor
-        ? mergeCapabilities(
-              {
-                  supportsPromptCache: ancestor.supportsPromptCache,
-                  supportsReasoning: ancestor.supportsReasoning,
-                  thinking: ancestor.thinking,
-              },
-              base?.capabilities ?? {},
-          )
-        : { ...base?.capabilities }
+    const ancestor = findAncestor(modelId, models, family)
+    const capabilities = ancestor ? mergeCapabilities(ancestor, base?.capabilities ?? {}) : { ...base?.capabilities }
     if (capabilities.thinking) {
         capabilities.thinking = {
             ...capabilities.thinking,

@@ -7,6 +7,7 @@ import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import { resolveMaxParallelSubagents } from "@shared/concurrency-limits"
 import type { TaskCapabilityToggles } from "@shared/TaskCapabilityToggles"
 import { DlineDefaultTool } from "@shared/tools"
+import { resolveMcpServerAvailability } from "@/services/mcp/connection-error"
 import type { TaskActivityStore } from "../activity/TaskActivityStore"
 import type { BackgroundResultDeliveryPort } from "../background/BackgroundResultDeliveryPort"
 import { approvalPolicySnapshotOf } from "../executors/policy/ProductionApprovalPolicyAdapter"
@@ -54,6 +55,7 @@ export interface TaskToolExecutionOwnerOptions {
     readonly api: TaskApiHandlerOwner
     readonly toolState: DefaultToolHandlerState
     readonly services: TaskServices
+    readonly previews?: TaskConfig["previews"]
     readonly interactions: TaskInteractionPorts
     readonly callbacks: TaskCallbacks
     readonly readState: () => Readonly<TaskState>
@@ -136,9 +138,8 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
 
     /** Move a manually rejected tool's existing row into its handler-owned terminal presentation. */
     async presentDenial(invocationRef: string): Promise<void> {
-        const block = await this.readInvocation(invocationRef)
-        const runtime = this.options.toolRuntime
-        await runtime.presentDenial(this.create({ coordinator: runtime.coordinator }), block)
+        const { block, config } = await this.readInvocation(invocationRef)
+        await this.options.toolRuntime.presentDenial(config, block)
     }
 
     /** Route one provider-owned incomplete block through its existing presentation handler. */
@@ -158,21 +159,24 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
 
     /** Withdraw a streaming preview card when a planned block never runs (skipped, cancelled, or halted). */
     async withdrawUnsettled(invocationRef: string): Promise<void> {
-        const block = await this.readInvocation(invocationRef)
-        await withdrawUnsettledCard(this.create({ coordinator: this.options.toolRuntime.coordinator }), block)
+        const { block, config } = await this.readInvocation(invocationRef)
+        await withdrawUnsettledCard(config, block)
     }
 
     /** The result a manually rejected tool reports to the model, in its handler's own words. */
     async describeDenial(invocationRef: string): Promise<ToolDenial> {
-        const block = await this.readInvocation(invocationRef)
-        const runtime = this.options.toolRuntime
-        return runtime.describeDenial(this.create({ coordinator: runtime.coordinator }), block)
+        const { block, config } = await this.readInvocation(invocationRef)
+        return this.options.toolRuntime.describeDenial(config, block)
     }
 
     private async readInvocation(invocationRef: string) {
         const invocation = decodeTaskPayload<ToolInvocationEnvelope>(await this.options.payloads.read(invocationRef))
         if (invocation.kind !== "tool_invocation") throw new Error("InvalidToolInvocationPayload")
-        return materializeToolInvocation(invocation)
+        // Presentation must use the frozen base without consuming execution-only approval feedback.
+        const config = this.create({ coordinator: this.options.toolRuntime.coordinator })
+        config.cwd = invocation.workingDirectory ?? config.cwd
+        config.hasDirectorySelection = invocation.workingDirectory !== undefined
+        return { block: materializeToolInvocation(invocation), config }
     }
 
     /**
@@ -211,13 +215,13 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         return {
             taskId: this.options.taskId,
             ulid: this.options.taskIncarnationId,
-            cwd: this.options.cwd,
+            cwd: input.invocation?.workingDirectory ?? this.options.cwd,
+            hasDirectorySelection: input.invocation?.workingDirectory !== undefined,
             mode,
             strictPlanModeEnabled: this.options.stateManager.getGlobalSettingsKey("strictPlanModeEnabled"),
             yoloModeToggled: this.options.stateManager.getGlobalSettingsKey("yoloModeToggled"),
             doubleCheckCompletionEnabled: this.options.stateManager.getGlobalSettingsKey("doubleCheckCompletionEnabled"),
             vscodeTerminalExecutionMode: this.options.terminalExecutionMode,
-            enableParallelToolCalling: this.options.stateManager.getGlobalSettingsKey("enableParallelToolCalling") === true,
             isSubagentExecution: false,
             webToolsEnabled: requestScope.webToolsEnabled,
             subagentsEnabled: this.options.stateManager.getGlobalSettingsKey("subagentsEnabled") === true,
@@ -229,6 +233,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             messageState: this.options.messages,
             api,
             services: this.options.services,
+            previews: this.options.previews,
             autoApprovalSettings: this.options.stateManager.getGlobalSettingsKey("autoApprovalSettings"),
             browserSettings: this.options.stateManager.getGlobalSettingsKey("browserSettings"),
             focusChainSettings: this.options.stateManager.getGlobalSettingsKey("focusChainSettings"),
@@ -254,18 +259,18 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         }
     }
 
-    async prepareAdmissionSnapshot(block: ToolUse): Promise<ToolAdmissionSnapshot> {
-        const snapshot = this.readAdmissionSnapshot(block)
+    async prepareAdmissionSnapshot(block: ToolUse, cwd?: string): Promise<ToolAdmissionSnapshot> {
+        const snapshot = this.readAdmissionSnapshot(block, cwd)
         if (!snapshot.awayActive || block.name !== DlineDefaultTool.BASH || !block.params.command) return snapshot
         try {
             const target = await resolveCommandTarget({
-                cwd: this.options.cwd,
+                cwd: snapshot.cwd,
                 command: block.params.command,
                 workdirectory: block.params.workdirectory,
                 workspaceManager: this.options.workspaceManager,
                 isMultiRootEnabled: snapshot.isMultiRootEnabled,
             })
-            if (!this.options.readAwayActive?.()) return this.readAdmissionSnapshot(block)
+            if (!this.options.readAwayActive?.()) return this.readAdmissionSnapshot(block, cwd)
             return { ...snapshot, awayCommandScope: target.isWithinWorkspace ? "workspace" : "external" }
         } catch {
             // Invalid targets retain ordinary admission and the handler's existing error result.
@@ -273,22 +278,28 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         }
     }
 
-    readAdmissionSnapshot(block: ToolUse): ToolAdmissionSnapshot {
+    readAdmissionSnapshot(block: ToolUse, cwd?: string): ToolAdmissionSnapshot {
         const workspaceRoots = this.options.workspaceManager?.getRoots()
+        const isMcpCall = block.name === DlineDefaultTool.MCP_USE || block.name === DlineDefaultTool.MCP_ACCESS
+        const mcpServerName = isMcpCall ? block.params.server_name : undefined
+        const mcpServer = mcpServerName
+            ? this.options.services.mcpHub.connections.find((connection) => connection.server.name === mcpServerName)?.server
+            : undefined
+        // Approval reads persisted policy, not live tool discovery: a disconnected or
+        // authorization-failed server no longer has tools but keeps the user's grant.
         const mcpToolAutoApprove =
-            block.name === DlineDefaultTool.MCP_USE
-                ? this.options.services.mcpHub.connections
-                      ?.find((connection) => connection.server.name === block.params.server_name)
-                      ?.server.tools?.find((tool) => tool.name === block.params.tool_name)?.autoApprove === true
+            block.name === DlineDefaultTool.MCP_USE && mcpServerName && block.params.tool_name
+                ? this.options.services.mcpHub.isToolAutoApproved(mcpServerName, block.params.tool_name)
                 : undefined
+        const mcpServerUnavailable = mcpServerName ? resolveMcpServerAvailability(mcpServer) : undefined
         const policy = approvalPolicySnapshotOf(this.options.stateManager.getGlobalSettingsKey("autoApprovalSettings"), {
             yoloMode: this.options.stateManager.getGlobalSettingsKey("yoloModeToggled") === true,
             approveAll: this.options.stateManager.getGlobalSettingsKey("autoApproveAllToggled") === true,
         })
         return {
             taskId: this.options.taskId,
-            cwd: this.options.cwd,
-            workspaceRoots: workspaceRoots?.map((root) => root.path) ?? [this.options.cwd],
+            cwd: cwd ?? this.options.cwd,
+            workspaceRoots: workspaceRoots?.length ? workspaceRoots.map((root) => root.path) : [this.options.cwd],
             workspaceRootEntries: workspaceRoots?.map((root) => ({
                 name: root.name || path.basename(root.path),
                 path: root.path,
@@ -298,6 +309,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             settings: policy.settings,
             blanket: policy.blanket ?? {},
             mcpToolAutoApprove,
+            mcpServerUnavailable,
             awayActive: this.options.readAwayActive?.() === true,
         }
     }

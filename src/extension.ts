@@ -36,6 +36,7 @@ import { sendShowWebviewEvent } from "./core/controller/ui/subscribeToShowWebvie
 import { HookDiscoveryCache } from "./core/hooks/HookDiscoveryCache"
 import { currentGlobalMetricsRuntime } from "./core/metrics/GlobalMetricsRuntime"
 import { OrchestratorController } from "./core/orchestrator/OrchestratorController"
+import { installHistoryReaders } from "./core/storage/messages/openUiMessageRows"
 import {
     cleanupMcpMarketplaceCatalogFromGlobalState,
     cleanupOldApiKey,
@@ -51,15 +52,20 @@ import {
     disposeVscodeCommentReviewController,
     getVscodeCommentReviewController,
 } from "./hosts/vscode/review/VscodeCommentReviewController"
+import { TaskFocusManager } from "./hosts/vscode/TaskFocusManager"
+import { createTaskNotices } from "./hosts/vscode/TaskNotices"
 import { VscodeTerminalManager } from "./hosts/vscode/terminal/VscodeTerminalManager"
 import { VscodeTerminalPool } from "./hosts/vscode/terminal/VscodeTerminalPool"
 import { DefaultVscodeTerminalPoolRuntime } from "./hosts/vscode/terminal/VscodeTerminalPoolRuntime"
 import { VscodeWindowsProcessTreeProvider } from "./hosts/vscode/terminal/VscodeWindowsProcessTreeProvider"
+import { UiPreviewPanels } from "./hosts/vscode/ui-preview/UiPreviewPanel"
 import { VscodeDiffViewProvider } from "./hosts/vscode/VscodeDiffViewProvider"
 import { VscodeWebviewProvider } from "./hosts/vscode/VscodeWebviewProvider"
 import { VscodeWorkspaceTreeWatch } from "./hosts/vscode/VscodeWorkspaceTreeWatch"
 import { exportVSCodeStorageToSharedFiles } from "./hosts/vscode/vscode-to-file-migration"
+import { watchWorkspaceGit } from "./hosts/vscode/WorkspaceGit"
 import { disposeAllWorkspaceAcpProcesses, startWorkspaceAcpProcessMaintenance } from "./integrations/acp"
+import { BackgroundShellPool } from "./integrations/terminal/standalone/BackgroundShellPool"
 import { ExtensionRegistryInfo } from "./registry"
 import { AuthService } from "./services/auth/AuthService"
 import { LogoutReason } from "./services/auth/types"
@@ -98,6 +104,10 @@ export async function activate(context: vscode.ExtensionContext) {
         }
     }
     setupHostProvider(context)
+    const taskFocus = new TaskFocusManager(context.extension.id)
+    const taskNotices = createTaskNotices(context, taskFocus)
+    HostProvider.get().taskNotices = taskNotices
+    context.subscriptions.push(taskFocus, taskNotices)
     if (IS_DEV && !IS_E2E && DEV_WORKSPACE_FOLDER) {
         registerExtensionReloadWatcher(context, DEV_WORKSPACE_FOLDER)
     }
@@ -296,7 +306,11 @@ export async function activate(context: vscode.ExtensionContext) {
     })()
     context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(DIFF_VIEW_URI_SCHEME, diffContentProvider))
 
+    if (vscode.env.uiKind === vscode.UIKind.Desktop) {
+        HostProvider.get().taskNotificationUri = (target) => taskFocus.createLink(target)
+    }
     const handleUri = async (uri: vscode.Uri) => {
+        if (await taskFocus.handleUri(uri)) return
         const url = decodeURIComponent(uri.toString())
         const isTaskUri = getUriPath(url) === TASK_URI_PATH
 
@@ -835,7 +849,10 @@ function setupHostProvider(context: ExtensionContext) {
     }
     const createDiffView = () => new VscodeDiffViewProvider()
     const createCommentReview = () => getVscodeCommentReviewController()
-    const terminalPool = new VscodeTerminalPool(new DefaultVscodeTerminalPoolRuntime())
+    // All panels in this host share one visible automation terminal. Standalone
+    // commands run in separate processes and never occupy this slot.
+    const terminalPool = new VscodeTerminalPool(new DefaultVscodeTerminalPoolRuntime(), { maxGlobalTerminals: 1 })
+    context.subscriptions.push(installHistoryReaders(path.join(__dirname, "history-worker.js")))
     context.subscriptions.push({ dispose: () => terminalPool.dispose() })
     const createTerminalManager = () => new VscodeTerminalManager(terminalPool)
     const windowsProcessTreeProvider =
@@ -870,6 +887,25 @@ function setupHostProvider(context: ExtensionContext) {
         windowsProcessTreeProvider,
         new VscodeWorkspaceTreeWatch(),
     )
+    const backgroundShellPool = new BackgroundShellPool()
+    HostProvider.get().backgroundShellPool = backgroundShellPool
+    context.subscriptions.push(backgroundShellPool)
+    HostProvider.get().watchWorkspaceGit = watchWorkspaceGit
+    if (vscode.env.uiKind === vscode.UIKind.Desktop && !vscode.env.remoteName) {
+        // A remote or virtual filesystem need not implement the desktop trash operation.
+        HostProvider.get().moveToTrash = async (target, recursive) => {
+            const uri = vscode.Uri.file(target)
+            if (uri.authority || vscode.workspace.getConfiguration("files").get<boolean>("enableTrash") !== true) {
+                throw new Error("Trash is unavailable for this resource")
+            }
+            await vscode.workspace.fs.delete(uri, { recursive, useTrash: true })
+        }
+    }
+    if (vscode.env.uiKind === vscode.UIKind.Desktop) {
+        const previews = new UiPreviewPanels()
+        HostProvider.get().openPreviewPanel = (input) => previews.open(input)
+        context.subscriptions.push(previews)
+    }
 }
 
 function getUriPath(url: string): string | undefined {

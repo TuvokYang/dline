@@ -46,12 +46,18 @@ export interface UnifyStoreCollectionTransaction<TEntity extends object> extends
     deleteWhere(where: UnifyStorePredicate<TEntity>): Promise<void>
 }
 
-/**
- * Durable, backend-neutral entity store.
- *
- * Successful writes resolve only after their physical transaction commits.
- */
+/** Use the light read port when available, preserving the query contract of composed stores. */
+export async function queryRecords<TEntity extends object>(
+    store: UnifyStore<TEntity>,
+    query?: UnifyStoreQuery<TEntity>,
+): Promise<TEntity[]> {
+    return store.records ? store.records(query) : (await store.query(query)).records
+}
+
+/** Durable, backend-neutral entity store. Successful writes resolve only after their physical transaction commits. */
 export interface UnifyStore<TEntity extends object> {
+    /** Equivalent to query().records without the table and database statistics. */
+    records?(query?: UnifyStoreQuery<TEntity>): Promise<TEntity[]>
     query(query?: UnifyStoreQuery<TEntity>): Promise<UnifyStoreResult<TEntity>>
     insert(records: readonly TEntity[]): Promise<void>
     /** Insert records or replace the stored record with the same primary key; later duplicates in one batch win. */

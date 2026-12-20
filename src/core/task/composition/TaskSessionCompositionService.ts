@@ -16,6 +16,7 @@ import { openGlobalMetricsRuntime } from "@core/metrics/GlobalMetricsRuntime"
 import { formatResponse } from "@core/prompts/responses"
 import { executeReportBugOutcome } from "@core/reporting/ReportBugWorkflow"
 import type { StateManager } from "@core/storage/StateManager"
+import { PreviewService } from "@core/ui-preview/PreviewService"
 import { isMultiRootEnabled } from "@core/workspace/multi-root-utils"
 import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import type { ContextWindowIndicatorSnapshot } from "@shared/context-window-indicator"
@@ -80,6 +81,7 @@ import { TaskApiHandlerOwner } from "../session/TaskApiHandlerOwner"
 import { TaskAwayConfigurationBinding } from "../session/TaskAwayConfigurationBinding"
 import { TaskBackgroundIngressOwner } from "../session/TaskBackgroundIngressOwner"
 import { TaskCollaborationSessionOwner } from "../session/TaskCollaborationSessionOwner"
+import { TaskCommandDirectory } from "../session/TaskCommandDirectory"
 import { createTaskContextBudget } from "../session/TaskContextBudget"
 import { isRunAtRest, TaskContextUsageProjection } from "../session/TaskContextUsageProjection"
 import { TaskEnvironmentOwner } from "../session/TaskEnvironmentOwner"
@@ -103,6 +105,7 @@ import { TaskStateManager } from "../TaskStateManager"
 import { withTerminateTimeout } from "../TaskTerminateTimeout"
 import { DefaultToolHandlerState } from "../tools/state/ToolHandlerState"
 import { ToolValidator } from "../tools/ToolValidator"
+import { projectActivity } from "../view/canonical/projectCanonicalTaskView"
 import type { TaskSessionHostFactory } from "./TaskSessionHostFactory"
 import type { TaskSessionPorts } from "./TaskSessionPorts"
 import { importTaskUpgrade, taskUpgradeImportPending } from "./TaskUpgradeImport"
@@ -132,7 +135,7 @@ async function openTaskMetricsFor(
         // wrong. The global writer records its own health when a pass fails.
         Logger.warn(`[Metrics] Global metrics writer failed to start: ${error instanceof Error ? error.message : String(error)}`)
     })
-    const configuration = options.stateManager.getApiConfigurationForTask(options.taskId)
+    const configuration = options.stateManager.resolveApiConfiguration(options.taskId).configuration
     // The task's own mode, never the global one. `TaskStateManager.mode` is deliberately
     // per-task ("never fall back to global state"), and the session builds its handler
     // from it, so resolving here with the global mode would label the first requests with
@@ -168,6 +171,7 @@ export interface TaskSessionMessageHost {
     readonly uiMessage: UIMessage
     readonly apiConversation: ApiConversation
     readonly taskIsFavorited?: boolean
+    readonly previousSize?: number
     readonly legacyConversationHistoryDeletedRange?: readonly [number, number]
     readonly updateTaskHistory: (historyItem: HistoryItem) => Promise<HistoryItem[]>
     readonly publishTaskHistoryClose?: () => void
@@ -192,7 +196,6 @@ export interface TaskSessionPromptHost {
     readonly shouldUseNativeToolCalls: Parameters<TaskPromptContextOwner["build"]>[0] extends infer _Provider
         ? (provider: Parameters<TaskPromptContextOwner["build"]>[0]) => boolean
         : never
-    readonly resolveParallelToolCallingEnabled: (provider: Parameters<TaskPromptContextOwner["build"]>[0]) => boolean
     readonly getParentTaskId: () => Promise<string | undefined>
 }
 
@@ -290,6 +293,7 @@ export class TaskSessionCompositionService {
             taskId: options.taskId,
             ulid: taskIncarnationId,
             taskIsFavorited: options.messages.taskIsFavorited,
+            previousSize: options.messages.previousSize,
             updateTaskHistory: options.messages.updateTaskHistory,
             publishTaskHistoryClose: options.messages.publishTaskHistoryClose,
             metadata: toolState,
@@ -297,6 +301,7 @@ export class TaskSessionCompositionService {
             apiConversation: options.messages.apiConversation,
             conversation: conversationView,
         })
+        resources.add({ release: async () => messages.stopHistory() })
         const activityPersistence = new TaskActivityPersistence(options.taskId)
         resources.add({ release: () => activityPersistence.close() })
         const activities = new TaskActivityStore(options.taskId, activityPersistence)
@@ -517,7 +522,7 @@ export class TaskSessionCompositionService {
                 // an unreadable Profile list degrades attribution to the opening identity,
                 // which is still a real Profile this Task was opened with.
                 try {
-                    const configuration = options.stateManager.getApiConfigurationForTask(options.taskId)
+                    const configuration = options.stateManager.resolveApiConfiguration(options.taskId).configuration
                     // The task's own mode, then the Profiles: `settings` here is the task's
                     // settings override, so the reference it yields is the one the handler
                     // was built from.
@@ -563,6 +568,7 @@ export class TaskSessionCompositionService {
                   persist: completionHost.persist,
               })
             : undefined
+        const commandDirectory = new TaskCommandDirectory(options.cwd)
         const promptContext = new TaskPromptContextOwner({
             identity: { taskId: options.taskId, cwd: options.cwd },
             host: options.prompt.ports.promptContext,
@@ -578,7 +584,6 @@ export class TaskSessionCompositionService {
                 getMode: () => settings.mode,
                 getTaskCapabilityToggles: options.prompt.readCapabilityToggles,
                 shouldUseNativeToolCalls: options.prompt.shouldUseNativeToolCalls,
-                resolveParallelToolCallingEnabled: options.prompt.resolveParallelToolCallingEnabled,
                 getParentTaskId: options.prompt.getParentTaskId,
             },
             terminalExecutionMode: options.prompt.terminalExecutionMode,
@@ -639,6 +644,7 @@ export class TaskSessionCompositionService {
             interactions,
             nextPresentationId,
             readState,
+            canWrite: () => session?.writable ?? options.collaboration.writable,
             // The checklist a task accepts here is the authoritative TODO history,
             // so usage observes it at the source instead of re-reading tool args.
             observeChecklist: (changes) => performance.observeChecklist(changes),
@@ -768,6 +774,19 @@ export class TaskSessionCompositionService {
         // One owner per task session: the provider request grants the turn's
         // authority and the tool gate reads it back under the same turn identity.
         const turnAuthority = new TaskTurnAuthority()
+        const previews = persistence.layout
+            ? new PreviewService(persistence.layout, options.taskId, {
+                  canWrite: () => session?.assembly.runtime.isWritable() === true,
+              })
+            : undefined
+        if (previews) {
+            resources.add({
+                release: async () => {
+                    previews.stopWriting()
+                    await previews.drain()
+                },
+            })
+        }
         const toolExecution = new TaskToolExecutionOwner({
             taskId: options.taskId,
             taskIncarnationId,
@@ -783,6 +802,7 @@ export class TaskSessionCompositionService {
             api,
             toolState,
             services: tool.services,
+            previews,
             interactions,
             callbacks: tool.callbacks,
             readState,
@@ -798,6 +818,7 @@ export class TaskSessionCompositionService {
         const environment = tool.terminals
             ? new TaskEnvironmentOwner({
                   taskId: options.taskId,
+                  directory: commandDirectory,
                   cwd: options.cwd,
                   host: options.prompt.ports.environment,
                   stateManager: options.stateManager,
@@ -818,6 +839,10 @@ export class TaskSessionCompositionService {
             : undefined
         const providerRequests = new TaskProviderRequestFactory({
             taskId: options.taskId,
+            taskIncarnationId,
+            generation: () => readState().generation,
+            recheck: (frame, messages) => contextWindowGuard.recheck(frame, messages),
+            directory: commandDirectory,
             stateManager: options.stateManager,
             settings,
             api,
@@ -827,7 +852,7 @@ export class TaskSessionCompositionService {
             messages: journalMessages,
             authority: turnAuthority,
             tools: toolRuntime,
-            readAdmissionSnapshot: (block) => toolExecution.prepareAdmissionSnapshot(block),
+            readAdmissionSnapshot: (block, cwd) => toolExecution.prepareAdmissionSnapshot(block, cwd),
             usesNativeToolCalls: options.prompt.shouldUseNativeToolCalls,
         })
         const realtimeMessages: RealtimeMessagePublisher = {
@@ -869,6 +894,7 @@ export class TaskSessionCompositionService {
         })
         const owners: TaskSessionOwners = {
             identity: { taskId: options.taskId, taskIncarnationId },
+            commandDirectory,
             nextPresentationId,
             compactionScopes,
             // The barrier is what saw the automatic compaction fail, so it alone
@@ -883,6 +909,8 @@ export class TaskSessionCompositionService {
             promptCache,
             toolState,
             toolExecution,
+            focusChain: tool.focusChain,
+            previews,
             interactions,
             browser: tool.browser,
             commands: tool.commands,
@@ -906,7 +934,7 @@ export class TaskSessionCompositionService {
         // The Profile the task's current Mode runs under: the task's own binding,
         // or the configuration's when the task never chose one.
         const activeProfile = () => {
-            const configuration = options.stateManager.getApiConfigurationForTask(options.taskId)
+            const configuration = options.stateManager.resolveApiConfiguration(options.taskId).configuration
             const plan = settings.mode === "plan"
             return {
                 profileId:
@@ -977,6 +1005,7 @@ export class TaskSessionCompositionService {
                     // Applied first and synchronously, so the view it informs never
                     // delays the figure and a failing view cannot skip it.
                     contextUsage.committed(state)
+                    tool.focusChain?.setWorking?.(projectActivity(state) === "working")
                     // Opening may commit before the session is returned. Later notifications use its latest state.
                     toolExecution.progress.synchronize(session?.state() ?? state)
                     compaction.committed(state)
@@ -1032,12 +1061,12 @@ export class TaskSessionCompositionService {
                     conversation: providerConversation,
                     usage: contextUsage,
                 }),
-                new PromptStateCompactionLanding(prompt, promptCache),
                 // Results that waited for room are delivered once the summary freed it.
                 { land: () => backgroundIngress.releaseHeld() },
                 // The durable completed card is last: an earlier post-commit projection
                 // failure must not leave a card for a run the executor records as failed.
                 new MessageStateCompactionLanding(compactionCards),
+                new PromptStateCompactionLanding(prompt, promptCache, environment),
             ]),
             // A summary the user asked for is theirs to accept or regenerate before
             // it replaces the conversation, through the same dialog every task uses.
@@ -1320,8 +1349,8 @@ export class TaskSessionCompositionService {
  */
 async function settleOrphanedActivities(activities: TaskActivityStore, messages: CommandRowSurface): Promise<void> {
     try {
-        const interrupted = new Set(await activities.recoverInterruptedActivities())
-        await settleInterruptedCommandRows(messages, interrupted)
+        await activities.recoverInterruptedActivities()
+        await settleInterruptedCommandRows(messages, activities.interruptedIds())
     } catch (error) {
         Logger.warn(
             `[TaskSessionComposition] ${activities.taskId}: could not settle orphaned activities: ${error instanceof Error ? error.message : String(error)}`,

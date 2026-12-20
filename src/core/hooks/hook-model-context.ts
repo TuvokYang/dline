@@ -9,10 +9,12 @@ export type ResolvedHookModelContext = Required<HookModelInputContext>
 /**
  * Resolve the active provider/model pair used for hook payload metadata.
  */
-export function getHookModelContext(api: ApiHandler, stateManager: StateManager): ResolvedHookModelContext {
-    const mode = stateManager.getGlobalSettingsKey("mode")
+export function getHookModelContext(api: ApiHandler, stateManager: StateManager, taskId: string): ResolvedHookModelContext {
+    // The hook describes one Task's request, so its mode and Profile are that
+    // Task's, never the shared global fallback.
+    const mode = stateManager.getSettingsKeyForTask("mode", taskId)
     const resolvedMode = mode === "plan" ? "plan" : "act"
-    const apiConfig = stateManager.getApiConfiguration()
+    const apiConfig = stateManager.resolveApiConfiguration(taskId).configuration
     // `api` is the handler for the currently resolved mode, so its model is the
     // one the hook describes; the provider comes from that mode's profile.
     const provider = (

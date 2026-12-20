@@ -62,6 +62,30 @@ describe("StateManager — Per-Task Settings Isolation", () => {
         })
     })
 
+    describe("environment reset interval setting", () => {
+        it("should read the declared default before anything is written", () => {
+            expect(sm.getGlobalSettingsKey("environmentResetInterval")).toBe(0)
+        })
+        it("should keep an explicit off switch across commit and reopen", async () => {
+            sm.setGlobalState("environmentResetInterval", 12)
+            await sm.flushPendingState()
+            sm.setGlobalState("environmentResetInterval", 0)
+            expect(sm.getGlobalSettingsKey("environmentResetInterval")).toBe(0)
+
+            await sm.flushPendingState()
+            await StateManager.resetForTest()
+            const reopened = await StateManager.initialize(createStorageContext({ clineDir: tempDir }))
+            expect(reopened.getGlobalSettingsKey("environmentResetInterval")).toBe(0)
+        })
+        it("should keep the upper bound across commit and reopen", async () => {
+            sm.setGlobalState("environmentResetInterval", 256)
+            await sm.flushPendingState()
+            await StateManager.resetForTest()
+            const reopened = await StateManager.initialize(createStorageContext({ clineDir: tempDir }))
+            expect(reopened.getGlobalSettingsKey("environmentResetInterval")).toBe(256)
+        })
+    })
+
     it("defaults quota resume on and preserves an explicit false across commit and reopen", async () => {
         expect(sm.getGlobalSettingsKey("autoRetryUsageLimit")).toBe(true)
         const request = UpdateSettingsRequest.create({ autoRetryUsageLimit: false })
@@ -176,37 +200,54 @@ describe("StateManager — Per-Task Settings Isolation", () => {
         })
     })
 
-    describe("getApiConfiguration with per-task overrides", () => {
-        it("should project the canonical workspace identity into every API configuration", () => {
-            const current = sm.getApiConfiguration()
-            const explicitTask = sm.getApiConfigurationForTask("task-A")
-            if (!current.workspaceId || !explicitTask.workspaceId) throw new Error("Workspace identity was not projected")
+    describe("scoped API configuration resolution", () => {
+        it("projects the canonical workspace identity into every scope", () => {
+            const global = sm.getGlobalApiConfiguration()
+            const workspace = sm.getWorkspaceApiConfiguration()
+            const explicitTask = sm.resolveApiConfiguration("task-A").configuration
+            if (!global.workspaceId || !workspace.workspaceId || !explicitTask.workspaceId) {
+                throw new Error("Workspace identity was not projected")
+            }
 
-            current.workspaceId.should.match(/^dline_workspace_[0-9a-f]{32}$/)
-            explicitTask.workspaceId.should.equal(current.workspaceId)
+            global.workspaceId.should.match(/^dline_workspace_[0-9a-f]{32}$/)
+            workspace.workspaceId.should.equal(global.workspaceId)
+            explicitTask.workspaceId.should.equal(global.workspaceId)
         })
 
-        it("should return per-task provider in ApiConfiguration", () => {
+        it("equals the global scope when no workspace document is bound", () => {
+            // Without a bound workspace document the workspace scope has no second
+            // document to read, so it holds exactly the global values.
+            expect(sm.getWorkspaceApiConfiguration()).toEqual(sm.getGlobalApiConfiguration())
+        })
+
+        it("reads the Task's own binding without consulting the active-task cursor", () => {
             sm.setGlobalState("planModeProfile" as any, "openrouter" as any)
-            sm.setActiveTask("task-A")
             sm.setTaskSettings("task-A", "planModeProfile", "anthropic" as any)
-            sm.getApiConfiguration().planModeProfile?.should.equal("anthropic")
-        })
-        it("should return global provider when no task override", () => {
-            sm.setGlobalState("planModeProfile" as any, "openrouter" as any)
-            sm.setActiveTask("task-empty")
-            sm.getApiConfiguration().planModeProfile?.should.equal("openrouter")
-        })
-        it("should fallback to global provider after clearing a task override", () => {
-            sm.setGlobalState("planModeProfile", "openrouter")
-            sm.setActiveTask("task-A")
-            sm.setTaskSettings("task-A", "planModeProfile", "anthropic")
-            sm.getApiConfiguration().planModeProfile?.should.equal("anthropic")
-            sm.clearTaskSetting("task-A", "planModeProfile")
-            sm.getApiConfiguration().planModeProfile?.should.equal("openrouter")
+
+            sm.getGlobalApiConfiguration().planModeProfile?.should.equal("openrouter")
+            sm.resolveApiConfiguration("task-A").configuration.planModeProfile?.should.equal("anthropic")
         })
 
-        it("returns the global image profile independently from plan and act profiles", () => {
+        it("does not let another Task's loaded settings answer for this Task", () => {
+            sm.setGlobalState("planModeProfile", "openrouter")
+            sm.setTaskSettings("task-A", "planModeProfile", "anthropic")
+            sm.setTaskSettings("task-B", "planModeProfile", "gemini")
+            sm.setActiveTask("task-B")
+
+            sm.resolveApiConfiguration("task-A").configuration.planModeProfile?.should.equal("anthropic")
+            sm.resolveApiConfiguration("task-B").configuration.planModeProfile?.should.equal("gemini")
+        })
+
+        it("falls back to the global Profile after the Task's override is cleared", () => {
+            sm.setGlobalState("planModeProfile", "openrouter")
+            sm.setTaskSettings("task-A", "planModeProfile", "anthropic")
+
+            sm.resolveApiConfiguration("task-A").configuration.planModeProfile?.should.equal("anthropic")
+            sm.clearTaskSetting("task-A", "planModeProfile")
+            sm.resolveApiConfiguration("task-A").configuration.planModeProfile?.should.equal("openrouter")
+        })
+
+        it("keeps the image profile independent from plan and act profiles", () => {
             // Separate plan/act models keep both bindings distinct; without it the
             // unified binding collapses plan and act onto the same profile.
             sm.setGlobalState("planActSeparateModelsSetting", true)
@@ -214,7 +255,7 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             sm.setGlobalState("actModeProfile", "openai-act")
             sm.setGlobalState("imageProfile", "openai-images")
 
-            expect(sm.getApiConfiguration()).toMatchObject({
+            expect(sm.getGlobalApiConfiguration()).toMatchObject({
                 planModeProfile: "anthropic-plan",
                 actModeProfile: "openai-act",
                 imageProfile: "openai-images",
@@ -228,11 +269,28 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             sm.setGlobalState("actModeProfile", "openai-act")
             sm.setGlobalState("imageProfile", "openai-images")
 
-            expect(sm.getApiConfiguration()).toMatchObject({
+            expect(sm.getGlobalApiConfiguration()).toMatchObject({
                 planModeProfile: "openai-act",
                 actModeProfile: "openai-act",
                 imageProfile: "openai-images",
             })
+        })
+
+        it("reports which layer answered each field", () => {
+            sm.setGlobalState("planModeProfile", "openrouter")
+            sm.setTaskSettings("task-A", "planModeProfile", "anthropic")
+
+            const resolved = sm.resolveApiConfiguration("task-A")
+            resolved.sources.planModeProfile?.should.equal("task")
+            resolved.configuration.planModeProfile?.should.equal("anthropic")
+        })
+
+        it("marks an inherited Profile as a fallback", () => {
+            sm.setGlobalState("planModeProfile", "openrouter")
+
+            const resolved = sm.resolveApiConfiguration("task-without-binding")
+            resolved.usedFallback.should.equal(true)
+            resolved.configuration.planModeProfile?.should.equal("openrouter")
         })
     })
 
@@ -569,6 +627,118 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             const persisted = (await readTaskSettingsFromStorage("task-legacy")) as Record<string, unknown>
             expect(persisted).not.toHaveProperty("actModeReasoningEffort")
             expect(persisted.actModeReasoningOverrideKind).toBe("inherit")
+        })
+    })
+
+    describe("workspace-scoped Profile selection", () => {
+        /** A fresh StateManager bound to its own workspace document inside the shared data dir. */
+        async function openWorkspace(workspaceStorageDir: string): Promise<StateManager> {
+            await StateManager.resetForTest()
+            return StateManager.initialize(createStorageContext({ clineDir: tempDir, workspaceStorageDir }))
+        }
+
+        it("writes the workspace selection into its own document and leaves other workspaces on the global default", async () => {
+            const workspaceA = path.join(tempDir, "workspace-a")
+            const workspaceB = path.join(tempDir, "workspace-b")
+            const a = await openWorkspace(workspaceA)
+            a.setGlobalStateBatch({
+                planActSeparateModelsSetting: true,
+                planModeProfileId: "global-plan",
+                planModeProfile: "Global Plan",
+                actModeProfileId: "global-act",
+                actModeProfile: "Global Act",
+            })
+            await a.flushPendingState()
+            expect(
+                (
+                    await a.mutateWorkspaceSettings(() => ({
+                        planModeProfileId: "workspace-plan",
+                        planModeProfile: "Workspace Plan",
+                    }))
+                ).values.planModeProfileId,
+            ).toBe("workspace-plan")
+
+            const reopenedA = await openWorkspace(workspaceA)
+            expect(reopenedA.getWorkspaceApiConfiguration()).toMatchObject({
+                planModeProfileId: "workspace-plan",
+                actModeProfileId: "global-act",
+            })
+
+            const b = await openWorkspace(workspaceB)
+            expect(b.getWorkspaceApiConfiguration()).toMatchObject({
+                planModeProfileId: "global-plan",
+                actModeProfileId: "global-act",
+            })
+            expect(b.getGlobalApiConfiguration()).toMatchObject({
+                planModeProfileId: "global-plan",
+                actModeProfileId: "global-act",
+            })
+
+            // Clearing a workspace choice returns that workspace to the global default.
+            const clearedA = await openWorkspace(workspaceA)
+            await clearedA.mutateWorkspaceSettings(() => ({ planModeProfileId: undefined, planModeProfile: undefined }))
+            expect(clearedA.getWorkspaceApiConfiguration().planModeProfileId).toBe("global-plan")
+        })
+
+        it("keeps start-screen mode, split setting and Profile defaults in the workspace document", async () => {
+            const workspaceA = path.join(tempDir, "workspace-a")
+            const workspaceB = path.join(tempDir, "workspace-b")
+            const a = await openWorkspace(workspaceA)
+            a.setGlobalStateBatch({
+                mode: "act",
+                planActSeparateModelsSetting: false,
+                planModeProfileId: "global-plan",
+                planModeProfile: "Global Plan",
+                actModeProfileId: "global-act",
+                actModeProfile: "Global Act",
+            })
+            await a.flushPendingState()
+
+            await a.mutateWorkspaceDefaults(() => ({
+                mode: "plan",
+                planActSeparateModelsSetting: true,
+                planModeProfileId: "workspace-plan",
+                planModeProfile: "Workspace Plan",
+            }))
+
+            const reopenedA = await openWorkspace(workspaceA)
+            expect(reopenedA.getWorkspaceSettingsKey("mode")).toBe("plan")
+            expect(reopenedA.getWorkspaceSettingsKey("planActSeparateModelsSetting")).toBe(true)
+            expect(reopenedA.getWorkspaceSettingsKey("planModeProfileId")).toBe("workspace-plan")
+            // The global document keeps its own defaults for every other workspace.
+            expect(reopenedA.getGlobalSettingsKey("mode")).toBe("act")
+            expect(reopenedA.getGlobalSettingsKey("planActSeparateModelsSetting")).toBe(false)
+            expect(reopenedA.getGlobalSettingsKey("planModeProfileId")).toBe("global-plan")
+
+            const b = await openWorkspace(workspaceB)
+            expect(b.getWorkspaceSettingsKey("mode")).toBe("act")
+            expect(b.getWorkspaceSettingsKey("planActSeparateModelsSetting")).toBe(false)
+            expect(b.getWorkspaceSettingsKey("planModeProfileId")).toBe("global-plan")
+        })
+
+        it("lets a Task inherit workspace defaults before the global ones", async () => {
+            const workspaceA = path.join(tempDir, "workspace-a")
+            const a = await openWorkspace(workspaceA)
+            a.setGlobalStateBatch({
+                mode: "act",
+                planActSeparateModelsSetting: false,
+                planModeProfileId: "global-plan",
+                planModeProfile: "Global Plan",
+                actModeProfileId: "global-act",
+                actModeProfile: "Global Act",
+            })
+            await a.flushPendingState()
+            await a.mutateWorkspaceDefaults(() => ({
+                mode: "plan",
+                planModeProfileId: "workspace-plan",
+                planModeProfile: "Workspace Plan",
+            }))
+
+            expect(a.getSettingsKeyForTask("mode", "task-untouched")).toBe("plan")
+            expect(a.resolveApiConfiguration("task-untouched").configuration.planModeProfileId).toBe("workspace-plan")
+            // A Task's own binding still wins over the workspace default.
+            a.setTaskSettings("task-explicit", "planModeProfileId", "task-plan")
+            expect(a.resolveApiConfiguration("task-explicit").configuration.planModeProfileId).toBe("task-plan")
         })
     })
 })

@@ -95,6 +95,8 @@ export const en = {
     "capabilities.new.createFile": "Create file",
     "capabilities.new.file": "New file",
     "capabilities.diagnostics": "Diagnostics",
+    "capabilities.subagent.source.readOnly": "Read-only",
+    "capabilities.subagent.source.write": "Write",
     "capabilities.subagent.source.global": "Global",
     "capabilities.subagent.source.workspace": "Workspace",
     "capabilities.subagent.source.remote": "Remote",
@@ -113,6 +115,7 @@ export const en = {
     "capabilities.subagent.useMcpTool": ({ server, value }: { server: string; value: string }) =>
         `Use MCP tool ${server}/${value}`,
     "capabilities.subagent.useTool": ({ name }: { name: string }) => `Use ${name}`,
+    "capabilities.subagent.toolPurpose": ({ description }: { name: string; description: string }) => description,
     "capabilities.subagent.tool": "Tool",
     "capabilities.subagent.resource": "Resource",
     "capabilities.subagent.requiredSelection": "Required by policy · not saved as an ordinary selection",
@@ -162,7 +165,12 @@ export const en = {
     "capabilities.subagent.ruleHelp":
         "Selected rules are injected directly into this subagent's system prompt. No loader tool is required.",
     "capabilities.subagent.mcpHelp":
-        "Choose individual MCP tools and exact resource URIs. Tools require load_mcp + use_mcp_tool; resources require only access_mcp_resource. Selection does not bypass approval.",
+        "Use the checkbox to select or clear available items for a server, or expand it to choose tools and resources individually. Unavailable selections are kept. Selection does not bypass approval.",
+    "capabilities.subagent.mcpGroupToggle": ({ name }: { name: string }) => `Select all available items for ${name}`,
+    "capabilities.subagent.mcpGroupDisclosure": ({ name, expanded }: { name: string; expanded: boolean }) =>
+        `${expanded ? "Collapse" : "Expand"} ${name}`,
+    "capabilities.subagent.mcpGroupStatus": ({ available, count, total }: { available: boolean; count: number; total: number }) =>
+        `${available ? "Available" : "Unavailable"}, selected ${count}/${total}`,
     "capabilities.subagent.loadHelp": ({ name }: { name: string }) =>
         `Choose which ${name.toLowerCase()} this subagent may load on demand, not up front.`,
     "capabilities.subagent.missingPrerequisites": "Missing prerequisite tools",
@@ -251,7 +259,16 @@ export const en = {
     "capabilities.mcp.delete": "Delete Server",
     "capabilities.mcp.enable": ({ name }: { name: string }) => `Enable ${name}`,
     "capabilities.mcp.required": "This server can't be disabled because it is enabled by your organization",
-    "capabilities.mcp.connectionError": "Could not connect to the MCP server.",
+    "capabilities.mcp.connectionDisabled": "Connection is turned off in MCP server settings.",
+    "capabilities.mcp.idle": "Not started. Enable MCP and include this server in the workspace or task.",
+    "capabilities.mcp.connected": "Connected",
+    "capabilities.mcp.disconnected": "Disconnected",
+    "capabilities.mcp.needsAuth": "Authorization required",
+    "capabilities.mcp.taskUse": "Use this server in the current task.",
+    "capabilities.mcp.workspaceUse": "Use by default in this workspace. Turning this off keeps established connections open.",
+    "capabilities.mcp.connectionUse": "Turn the shared server connection on or off.",
+    "capabilities.mcp.toggleFailed": "Could not update this server. Check its status and try again.",
+    "capabilities.mcp.connectionError": "Connection failed",
     "capabilities.mcp.reauthorize": "Reauthorize",
     "capabilities.mcp.authenticate": "Authenticate",
     "capabilities.mcp.retrying": "Retrying...",
@@ -304,6 +321,7 @@ export const en = {
     "capabilities.mcp.processingError": "Failed to process response content. Switch to plain text mode to view safely.",
     "capabilities.mcp.loadingResponse": "Loading response content...",
     "capabilities.mcp.displayMode": "Response display mode",
+    "capabilities.mcp.autoMode": ({ mode }: { mode: string }) => `Auto (${mode})`,
     "capabilities.mcp.plain": "Plain Text",
     "capabilities.mcp.rich": "Rich Display",
     "capabilities.mcp.markdown": "Markdown",

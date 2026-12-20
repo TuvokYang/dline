@@ -30,7 +30,9 @@ Your task message, file mentions, and attachments are kept. Select Away from the
 
 ## What changes while away
 
-While you are away, Dline continues within the task's existing scope and instructions. Ordinary questions, plan acknowledgments, and reports proceed without waiting for your reply.
+Dline keeps the decisions and permissions you already gave for this task. It can choose routine implementation details and continue necessary project work without asking again. Automatic replies to questions, plans, and reports do not grant new permissions.
+
+A reply without a tool call can still start another request and carry queued steering. In Away Mode, consecutive replies with no usable tool call count toward the same limit, including turns that receive only automatic feedback. At the limit, Dline pauses and keeps pending steering in the queue.
 
 Command approval depends on the workspace and the command's working directory:
 

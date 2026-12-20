@@ -1,4 +1,5 @@
 import { getDlineDocumentsPathSync } from "@core/storage/disk"
+import { getTaskTempSectionDirectoryFor, TaskTempSection } from "@core/storage/task-temp"
 import path from "path"
 import { ArtifactResolver, type ArtifactResolverOptions } from "./ArtifactResolver"
 import { SecureArtifactUrlDownloader } from "./SecureArtifactUrlDownloader"
@@ -23,6 +24,8 @@ export function getTaskArtifactDirectory(taskId: string): string {
 export function isTaskReadScopePath(taskId: string, absolutePath: string): boolean {
     if (!path.isAbsolute(absolutePath)) return false
     const taskDirectory = getTaskArtifactDirectory(taskId)
+    // A Web Fetch approval does not grant the task-local file read exemption.
+    if (isPathWithin(getTaskTempSectionDirectoryFor(taskDirectory, TaskTempSection.WebFetch), absolutePath)) return false
     return TASK_READ_SCOPE_DIRECTORIES.some((directory) => isPathWithin(path.join(taskDirectory, directory), absolutePath))
 }
 

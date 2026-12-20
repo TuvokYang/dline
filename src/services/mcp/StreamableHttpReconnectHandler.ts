@@ -11,8 +11,8 @@ export interface ReconnectCallbacks {
     findConnection: () => { server: { status: string; disabled?: boolean; uid?: string } } | undefined
     /** Tears down the existing connection */
     deleteConnection: () => Promise<void>
-    /** Establishes a new connection */
-    connectToServer: () => Promise<void>
+    /** False means the connection was disabled, superseded or is waiting for user input. */
+    connectToServer: () => Promise<boolean | void>
     /** Pushes updated server state to the webview */
     notifyWebviewOfServerChanges: () => Promise<void>
     /** Appends an error message to the connection's server object */
@@ -142,11 +142,11 @@ export class StreamableHttpReconnectHandler {
 
         // Verify connection still exists and hasn't been replaced during the delay
         const currentConnection = this.callbacks.findConnection()
-        if (!currentConnection || currentConnection !== connection) {
+        if (!currentConnection || currentConnection !== connection || currentConnection.server.disabled) {
             this.observer.record({
                 transport: "streamableHttp",
                 classification: "expected",
-                outcome: "superseded",
+                outcome: currentConnection?.server.disabled ? "skipped_disabled" : "superseded",
                 attempt: this.attempts,
                 maxAttempts: this.config.maxAttempts,
             })
@@ -162,7 +162,7 @@ export class StreamableHttpReconnectHandler {
         let lastReconnectError: unknown = error
         while (this.attempts <= this.config.maxAttempts) {
             try {
-                await this.callbacks.connectToServer()
+                if ((await this.callbacks.connectToServer()) === false) return
                 Logger.log(`StreamableHTTP reconnect succeeded for "${this.serverName}"`)
                 this.observer.record({
                     transport: "streamableHttp",

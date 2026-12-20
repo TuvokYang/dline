@@ -1,3 +1,4 @@
+import type { PreviewService } from "@core/ui-preview/PreviewService"
 import type { TaskFileTracker } from "@integrations/checkpoints/TaskFileTracker"
 import type { ICheckpointManager } from "@integrations/checkpoints/types"
 import type { CommandExecutor } from "@integrations/terminal/CommandExecutor"
@@ -6,6 +7,7 @@ import type { TaskActivityStore } from "../activity/TaskActivityStore"
 import type { CompactionRecoveryPort } from "../compaction/CompactionRecovery"
 import type { CompactionRequestScopes } from "../compaction/CompactionRequestScopes"
 import type { ProviderRetryGate } from "../executors/provider/service/ProviderRetryGate"
+import type { FocusChainInstructionPort } from "../focus-chain"
 import type { MessageStateHandler } from "../message-state"
 import type { ApiRateSnapshot } from "../performance/api-rate-tracker"
 import type { TaskRateMetricsQuery, TaskRateMetricsQueryResult } from "../performance/task-rate-metrics-types"
@@ -15,6 +17,7 @@ import type { TaskStateManager } from "../TaskStateManager"
 import type { DefaultToolHandlerState } from "../tools/state/ToolHandlerState"
 import type { PresentationIdSequence } from "./PresentationIdSequence"
 import type { TaskApiHandlerOwner } from "./TaskApiHandlerOwner"
+import type { TaskCommandDirectory } from "./TaskCommandDirectory"
 import type { TaskInteractionOwner } from "./TaskInteractionOwner"
 import type { TaskToolExecutionOwner } from "./TaskToolExecutionOwner"
 
@@ -34,9 +37,12 @@ export interface TaskSessionOwners {
     readonly promptCache: PromptCacheHealthTracker
     readonly toolState: DefaultToolHandlerState
     readonly toolExecution: TaskToolExecutionOwner
+    readonly focusChain?: Pick<FocusChainInstructionPort, "stopClock">
+    readonly previews?: PreviewService
     readonly interactions: TaskInteractionOwner
     readonly browser: BrowserSession
     readonly commands: CommandExecutor
+    readonly commandDirectory: TaskCommandDirectory
     /** Files this task incarnation modified; also the checkpoint staging scope. */
     readonly files: TaskFileTracker
     readonly checkpoints?: ICheckpointManager

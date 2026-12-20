@@ -15,17 +15,13 @@ vi.mock("@/context/ExtensionStateContext", () => ({
         mcpDisplayMode: "rich",
         strictPlanModeEnabled: false,
         yoloModeToggled: false,
-        useAutoCondense: false,
         subagentsEnabled: false,
         imageGenerationEnabled: false,
         clineWebToolsEnabled: false,
         localWebSearchEngine: "duckduckgo",
         searxngSearchUrl: undefined,
         worktreesEnabled: { user: true, featureFlag: true },
-        focusChainSettings: { enabled: false, remindClineInterval: 6 },
         remoteConfigSettings: {},
-        nativeToolCallSetting: false,
-        enableParallelToolCalling: false,
         backgroundEditEnabled: false,
         doubleCheckCompletionEnabled: false,
     })),
@@ -33,6 +29,15 @@ vi.mock("@/context/ExtensionStateContext", () => ({
 
 vi.mock("../utils/settingsHandlers", () => ({
     updateSetting: (...args: unknown[]) => mockUpdateSetting(...args),
+}))
+
+vi.mock("@/services/grpc-client", () => ({
+    SpeechServiceClient: {
+        listSpeechProfiles: vi.fn(async () => ({ profiles: [], selectedProfileId: undefined, enabled: false })),
+    },
+    UiServiceClient: {
+        scrollToSettings: vi.fn(async () => ({ key: "scrollToSettings", value: "" })),
+    },
 }))
 
 describe("FeatureSettingsSection", () => {
@@ -77,6 +82,16 @@ describe("FeatureSettingsSection", () => {
         fireEvent.blur(token)
         expect(mockUpdateSetting).toHaveBeenLastCalledWith("searxngSearchToken", "uncommitted-token")
         expect(token).toHaveValue("")
+    })
+
+    it("keeps the concurrency ceiling adjustable without a parallel-tool switch", () => {
+        mockUpdateSetting.mockClear()
+        render(<FeatureSettingsSection renderSectionHeader={() => null} />)
+        expect(screen.queryByRole("switch", { name: "Parallel Tool Calling" })).toBeNull()
+        const limit = screen.getByRole("slider", { name: /Max Parallel Tool Calls/ })
+        expect(limit).toHaveAttribute("aria-valuenow", "32")
+        fireEvent.keyDown(limit, { key: "ArrowLeft" })
+        expect(mockUpdateSetting).toHaveBeenCalledWith("maxParallelToolCalls", 31)
     })
 
     it("renders Hooks feature toggle", () => {
@@ -176,6 +191,15 @@ describe("FeatureSettingsSection", () => {
         fireEvent.click(webToolsSwitch as Element)
 
         expect(mockUpdateSetting).toHaveBeenCalledWith("clineWebToolsEnabled", true)
+    })
+
+    it("leaves the compression and focus chain controls to the Context Manager tab", () => {
+        render(<FeatureSettingsSection renderSectionHeader={() => null} />)
+
+        expect(screen.queryByRole("switch", { name: "Auto Compact" })).toBeNull()
+        expect(screen.queryByRole("switch", { name: "Focus Chain" })).toBeNull()
+        expect(screen.queryByRole("slider", { name: "Reminder Interval (1-10)" })).toBeNull()
+        expect(screen.queryByRole("spinbutton", { name: "Environment reset interval" })).toBeNull()
     })
 
     it("configures only Dline local search engines from the Agent section", () => {

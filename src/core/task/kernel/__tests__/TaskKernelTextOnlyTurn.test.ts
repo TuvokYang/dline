@@ -155,6 +155,66 @@ describe("kernel continuation after a turn that used no tool", () => {
         }
     })
 
+    function unattended(): TaskState {
+        return {
+            ...awaitingProvider(),
+            away: {
+                configuration: { enabled: true, automatic: false, modeRevocation: 0, automaticRevocation: 0 },
+                mode: { source: "command", enteredRevision: 1, modeRevocation: 0 },
+            },
+        }
+    }
+
+    function settleCall(state: TaskState, feedback: boolean) {
+        const block: ProviderTurnBlockPlan = {
+            ...toolBlock(`b${state.revision}`),
+            ...(feedback ? { turnEnding: true, disposition: "away_feedback_only" as const } : {}),
+        }
+        const planned = accepted(transition(state, providerReady(state, [block])))
+        const identity = {
+            generation: state.generation,
+            turnId: planned.state.turn.turnId!,
+            blockId: block.blockId,
+            attempt: block.attempt,
+        }
+        const running = accepted(transition(planned.state, { type: "tool.started", ...identity }))
+        return accepted(transition(running.state, { type: "tool.completed", ...identity, successful: true, mistakeCount: 0 }))
+    }
+
+    it.each(["feedback only", "text first", "text last"])("bounds unattended retries: %s", (sequence) => {
+        const first = unattended()
+        const prose = (state: TaskState) => accepted(transition(state, providerReady(state, [], "text_only")))
+        const one = sequence === "text first" ? prose(first) : settleCall(first, true)
+        const two = settleCall(awaitingNextProvider(one.state), true)
+        expect(composeRounds(two.commands)).toHaveLength(1)
+        const last = awaitingNextProvider(two.state)
+        const three = sequence === "text last" ? prose(last) : settleCall(last, true)
+        expect(three.state.flow.phase).toBe("waiting")
+        expect(three.commands).toEqual([expect.objectContaining({ type: "dialog.prepare", kind: "mistake_limit" })])
+    })
+
+    it("allows another unattended decision after real work resets the streak", () => {
+        const first = settleCall(unattended(), true)
+        const second = settleCall(awaitingNextProvider(first.state), true)
+        const work = settleCall(awaitingNextProvider(second.state), false)
+        const next = settleCall(awaitingNextProvider(work.state), true)
+        expect(composeRounds(next.commands)).toHaveLength(1)
+        expect(next.state.dialog.primary).toBeUndefined()
+    })
+
+    it("hands an away task back after three plain-text replies without a tool by default", () => {
+        let state = unattended()
+        for (let reply = 1; reply <= 3; reply += 1) {
+            const result = accepted(transition(state, providerReady(state, [], "text_only")))
+            expect(composeRounds(result.commands)).toHaveLength(reply < 3 ? 1 : 0)
+            if (reply === 3) {
+                expect(result.state.flow.phase).toBe("waiting")
+                expect(result.commands).toEqual([expect.objectContaining({ type: "dialog.prepare", kind: "mistake_limit" })])
+            }
+            state = awaitingNextProvider(result.state)
+        }
+    })
+
     it("opens mistake-limit recovery only when a warning promotion reaches the configured limit", () => {
         const state = withWarningBudget(awaitingProvider(), 4, 2)
         const result = accepted(transition(state, providerReady(state, [], "text_only")))
@@ -370,6 +430,40 @@ describe("kernel continuation after a turn that used no tool", () => {
         ])
     })
 
+    it("delivers steering on a no-tool continuation without consuming ordinary queued input", () => {
+        let state = awaitingProvider()
+        for (const mode of ["queued", "steering"] as const) {
+            state = accepted(
+                transition(state, { type: "input_queue.enqueued", generation: 0, entryId: mode, payloadRef: mode, mode }),
+            ).state
+        }
+        const result = accepted(transition(state, turnReady([])))
+        const [round] = composeRounds(result.commands)
+        expect(round?.admittedEntryIds).toEqual(["steering"])
+        expect(result.state.dialog.primary).toBeUndefined()
+        expect(result.state.intake.queued).toMatchObject([
+            { entryId: "queued", state: "accepted", queue: { editing: false } },
+            { entryId: "steering", state: "reserved", queue: { delivery: { ownerId: round.commandId } } },
+        ])
+        expect(round.queueDelivery?.deliveryId).toBe(result.state.intake.queued[1].queue?.delivery?.deliveryId)
+    })
+
+    it("pauses at the limit and leaves steering queued for explicit recovery", () => {
+        const state = accepted(
+            transition(awaitingProvider(LAST_CONTINUED_STREAK), {
+                type: "input_queue.enqueued",
+                generation: 0,
+                entryId: "steering",
+                payloadRef: "input:steering",
+                mode: "steering",
+            }),
+        ).state
+        const result = accepted(transition(state, turnReady([])))
+        expect(result.state.intake.queued).toEqual(state.intake.queued)
+        expect(result.state.flow.phase).toBe("waiting")
+        expect(result.commands).toEqual([expect.objectContaining({ type: "dialog.prepare", kind: "mistake_limit" })])
+    })
+
     it("reserves the entry it admitted, so the next round cannot admit it twice", () => {
         const waiting: TaskState = {
             ...awaitingProvider(),
@@ -455,11 +549,24 @@ describe("kernel continuation after a stopped generation loop", () => {
                 coTask: [],
             },
         }
-        const result = accepted(transition(waiting, generationLoop(waiting)))
+        const steered = accepted(
+            transition(waiting, {
+                type: "input_queue.enqueued",
+                generation: 0,
+                entryId: "steer",
+                payloadRef: "input:steer",
+                mode: "steering",
+            }),
+        ).state
+        const result = accepted(transition(steered, generationLoop(steered)))
         expect(composeRounds(result.commands)).toEqual([
-            expect.objectContaining({ admittedEntryIds: ["entry-2"], continuation: "generation_loop" }),
+            expect.objectContaining({
+                admittedEntryIds: ["entry-2", "steer"],
+                continuation: "generation_loop",
+                queueDelivery: expect.objectContaining({ point: "tool_round" }),
+            }),
         ])
-        expect(result.state.intake.queued[0].state).toBe("reserved")
+        expect(result.state.intake.queued.map((entry) => entry.state)).toEqual(["reserved", "reserved"])
     })
 })
 

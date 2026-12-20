@@ -1,26 +1,4 @@
 import { useState } from "react"
-import styled from "styled-components"
-import { CODE_BLOCK_BG_COLOR } from "@/components/common/CodeBlock"
-
-const OptionButton = styled.button<{ isSelected?: boolean; isNotSelectable?: boolean }>`
-	padding: 8px 12px;
-	background: ${(props) => (props.isSelected ? "var(--vscode-focusBorder)" : CODE_BLOCK_BG_COLOR)};
-	color: ${(props) => (props.isSelected ? "white" : "var(--vscode-input-foreground)")};
-	border: 1px solid var(--vscode-editorGroup-border);
-	border-radius: 2px;
-	cursor: ${(props) => (props.isNotSelectable ? "default" : "pointer")};
-	text-align: left;
-	font-size: 12px;
-
-	${(props) =>
-        !props.isNotSelectable &&
-        `
-		&:hover {
-			background: var(--vscode-focusBorder);
-			color: white;
-		}
-	`}
-`
 
 export const OptionsButtons = ({
     options,
@@ -41,23 +19,13 @@ export const OptionsButtons = ({
     const hasSelected = selected !== undefined && options.includes(selected)
 
     return (
-        <div
-            style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "8px",
-            }}>
-            {/* <div style={{ color: "var(--vscode-descriptionForeground)", fontSize: "11px", textTransform: "uppercase" }}>
-				SELECT ONE:
-			</div> */}
+        <div className="flex min-w-0 flex-col gap-0.5">
             {options.map((option, index) => (
-                <OptionButton
+                <button
                     aria-pressed={option === selected}
-                    className="options-button"
+                    className="options-button group flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border-0 bg-transparent px-[6px] py-2 text-left text-sm text-foreground enabled:hover:bg-toolbar-hover focus-visible:bg-toolbar-hover focus-visible:outline-1 focus-visible:outline-border aria-pressed:bg-link/10 disabled:cursor-default"
                     disabled={hasSelected || !isActive || pending || !onSelect}
                     id={`options-button-${index}`}
-                    isNotSelectable={hasSelected || !isActive || pending || !onSelect}
-                    isSelected={option === selected}
                     key={index}
                     onClick={async () => {
                         if (hasSelected || !isActive || pending || !onSelect) {
@@ -73,8 +41,13 @@ export const OptionsButtons = ({
                         }
                     }}
                     type="button">
-                    <span className="ph-no-capture">{option}</span>
-                </OptionButton>
+                    <span
+                        aria-hidden="true"
+                        className="grid size-[13px] shrink-0 place-items-center rounded-full border border-description group-enabled:group-hover:border-link group-aria-pressed:border-link">
+                        <span className="size-[7px] scale-0 rounded-full bg-link transition-transform duration-150 ease-out group-enabled:group-hover:scale-100 group-focus-visible:scale-100 group-aria-pressed:scale-100 motion-reduce:transition-none" />
+                    </span>
+                    <span className="ph-no-capture min-w-0 wrap-anywhere whitespace-pre-line">{option}</span>
+                </button>
             ))}
         </div>
     )

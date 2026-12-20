@@ -11,6 +11,7 @@ import { DEFAULT_CHAT_INPUT_SEND_SHORTCUT } from "@shared/ChatInputSendShortcut"
 import { DEFAULT_MAX_PARALLEL_SUBAGENTS, DEFAULT_MAX_PARALLEL_TOOL_CALLS } from "@shared/concurrency-limits"
 import { isFeatureSettingActive } from "@shared/DlineFeatureSettings"
 import { type ActiveInteractionView, DEFAULT_PLATFORM, type ExtensionState, type UiMessage } from "@shared/ExtensionMessage"
+import { DEFAULT_ENVIRONMENT_RESET_INTERVAL } from "@shared/environment-reset"
 import { DEFAULT_FOCUS_CHAIN_SETTINGS } from "@shared/FocusChainSettings"
 import { DEFAULT_MCP_DISPLAY_MODE } from "@shared/McpDisplayMode"
 import type { UserInfo } from "@shared/proto/dline/account"
@@ -221,11 +222,11 @@ export interface ExtensionStateContextType extends ExtensionState {
     setFirstItemIndex: React.Dispatch<React.SetStateAction<number>>
 
     // Refresh functions
-    refreshClineModels: () => void
-    refreshOpenRouterModels: () => void
-    refreshVercelAiGatewayModels: () => void
+    refreshClineModels: (forceRefresh?: boolean) => Promise<void>
+    refreshOpenRouterModels: (forceRefresh?: boolean) => Promise<void>
+    refreshVercelAiGatewayModels: (forceRefresh?: boolean) => Promise<void>
     refreshHicapModels: () => void
-    refreshLiteLlmModels: () => Promise<void>
+    refreshLiteLlmModels: (forceRefresh?: boolean) => Promise<void>
     setUserInfo: (userInfo?: UserInfo) => void
 
     // Navigation state setters
@@ -396,6 +397,7 @@ export const ExtensionStateContextProvider: React.FC<{
         autoCondenseMinReserveTokens: DEFAULT_AUTO_CONDENSE_MIN_RESERVE_TOKENS,
         autoCondenseMaxReserveTokens: DEFAULT_AUTO_CONDENSE_MAX_RESERVE_TOKENS,
         autoCondenseMaxContextTokens: DEFAULT_AUTO_CONDENSE_MAX_CONTEXT_TOKENS,
+        environmentResetInterval: DEFAULT_ENVIRONMENT_RESET_INTERVAL,
         subagentsEnabled: true,
         mcpEnabled: true,
         mcpToolsOnDemandEnabled: true,
@@ -423,8 +425,6 @@ export const ExtensionStateContextProvider: React.FC<{
         isMultiRootWorkspace: false,
         multiRootSetting: { user: false, featureFlag: false },
         hooksEnabled: false,
-        nativeToolCallSetting: false,
-        enableParallelToolCalling: false,
         // Resolved from the shared policy rather than a literal, so the slider
         // before hydration shows the same ceiling the runtime would apply.
         maxParallelToolCalls: DEFAULT_MAX_PARALLEL_TOOL_CALLS,
@@ -1480,8 +1480,8 @@ export const ExtensionStateContextProvider: React.FC<{
         prevHistoryTaskViewKeyRef.current = currentTaskViewKey
     }, [state.taskViewState, showHistory, navigateToChat])
 
-    const refreshOpenRouterModels = useCallback(() => {
-        ModelsServiceClient.refreshOpenRouterModelsRpc(EmptyRequest.create({}))
+    const refreshOpenRouterModels = useCallback((forceRefresh = false) => {
+        return ModelsServiceClient.refreshOpenRouterModelsRpc({ forceRefresh })
             .then((response: OpenRouterCompatibleModelInfo) => {
                 const models = fromProtobufModels(response.models)
                 setOpenRouterModels({
@@ -1500,8 +1500,8 @@ export const ExtensionStateContextProvider: React.FC<{
             .catch((error: Error) => console.error("Failed to refresh Hicap models:", error))
     }, [])
 
-    const refreshLiteLlmModels = useCallback(() => {
-        return ModelsServiceClient.refreshLiteLlmModelsRpc(EmptyRequest.create({}))
+    const refreshLiteLlmModels = useCallback((forceRefresh = false) => {
+        return ModelsServiceClient.refreshLiteLlmModelsRpc({ forceRefresh })
             .then((response: OpenRouterCompatibleModelInfo) => {
                 const models = fromProtobufModels(response.models)
                 setLiteLlmModels(models)
@@ -1509,8 +1509,8 @@ export const ExtensionStateContextProvider: React.FC<{
             .catch((error: Error) => console.error("Failed to refresh LiteLLM models:", error))
     }, [])
 
-    const refreshVercelAiGatewayModels = useCallback(() => {
-        ModelsServiceClient.refreshVercelAiGatewayModelsRpc(EmptyRequest.create({}))
+    const refreshVercelAiGatewayModels = useCallback((forceRefresh = false) => {
+        return ModelsServiceClient.refreshVercelAiGatewayModelsRpc({ forceRefresh })
             .then((response: OpenRouterCompatibleModelInfo) => {
                 const models = fromProtobufModels(response.models)
                 setVercelAiGatewayModels(models)
@@ -1518,41 +1518,34 @@ export const ExtensionStateContextProvider: React.FC<{
             .catch((error: Error) => console.error("Failed to refresh Vercel AI Gateway models:", error))
     }, [])
 
-    // Guard to prevent repeated refresh when models are empty
-    const modelRefreshAttempted = useRef(false)
+    // Backend periodic refreshes publish the registry version, not an extra
+    // vendor request from each Webview. Ignore an older/unmounted cache read.
+    useEffect(() => {
+        let current = true
+        void ModelsServiceClient.getAvailableModels(EmptyRequest.create({}))
+            .then((response) => {
+                if (!current) return
+                const models = response.providers.find((provider) => provider.provider === "vercel-ai-gateway")?.models
+                if (models) setVercelAiGatewayModels(Object.fromEntries(models.map((model) => [model.id, model])))
+            })
+            .catch((error: unknown) => console.error("Failed to load cached Vercel AI Gateway models:", error))
+        return () => {
+            current = false
+        }
+    }, [state.providersVersion])
 
-    // Auto-refresh model lists on API key availability
+    // OpenRouter/Vercel periodic refreshes belong to the backend task lifecycle.
+    // Keep the existing LiteLLM bootstrap independent of those public catalogs.
+    const modelRefreshAttempted = useRef(false)
     useEffect(() => {
         if (modelRefreshAttempted.current) return
-        // `openRouterModels` starts as the single built-in default, so "one entry"
-        // means "no listing has arrived yet" - not "the catalog is empty". Waiting
-        // for the backend subscription alone leaves a cached catalog unrendered
-        // when that subscription delivers nothing, so this stays as the fallback.
-        const needsOpenRouter = !openRouterModels || Object.keys(openRouterModels).length <= 1
-        const needsVercel = !vercelAiGatewayModels || Object.keys(vercelAiGatewayModels).length === 0
-        if (!needsOpenRouter && !needsVercel) return
         modelRefreshAttempted.current = true
-        if (needsOpenRouter) {
-            refreshOpenRouterModels()
-        }
-        if (needsVercel) {
-            refreshVercelAiGatewayModels()
-        }
-        if (state.apiConfiguration?.planModeProfile) {
-            refreshLiteLlmModels()
-        }
-    }, [
-        refreshOpenRouterModels,
-        refreshVercelAiGatewayModels,
-        state?.apiConfiguration?.planModeProfile,
-        refreshLiteLlmModels,
-        openRouterModels,
-        vercelAiGatewayModels,
-    ])
+        if (state.apiConfiguration?.planModeProfile) refreshLiteLlmModels()
+    }, [state.apiConfiguration?.planModeProfile, refreshLiteLlmModels])
 
     // Refresh Cline models function
-    const refreshClineModels = useCallback(() => {
-        ModelsServiceClient.refreshClineModelsRpc(EmptyRequest.create({}))
+    const refreshClineModels = useCallback((forceRefresh = false) => {
+        return ModelsServiceClient.refreshClineModelsRpc({ forceRefresh })
             .then((response: OpenRouterCompatibleModelInfo) => {
                 const models = fromProtobufModels(response.models)
                 setClineModels((prev) => (Object.keys(models).length > 0 ? models : (prev ?? null)))
@@ -1648,6 +1641,7 @@ export const ExtensionStateContextProvider: React.FC<{
             remoteWorkflowToggles: state.remoteWorkflowToggles || {},
             enableCheckpointsSetting: state.enableCheckpointsSetting,
             currentFocusChainChecklist: state.currentFocusChainChecklist,
+            focusChainTiming: state.focusChainTiming,
             focusChainHistory: state.focusChainHistory,
 
             // Navigation functions

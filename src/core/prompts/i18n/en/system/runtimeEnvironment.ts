@@ -1,6 +1,14 @@
 // English runtime-environment prompts — key-value pairs only, no code logic.
 const prompts: Record<string, string> = {
     workspacePathRule: "For the default workspace, use a relative path.",
+    removed: "Removed",
+    worktrees: "Worktrees",
+    taskDirectory: "Current task working directory",
+    taskDirectoryRule:
+        "Resolve relative paths here unless a later environment update changes the directory. Workspace permissions are unchanged.",
+    recentEdits: "# Recently Modified Files\nThese files changed since you last accessed them. Re-read as needed before editing:",
+    checklistContext:
+        "Use the checklist and its updates in this context. Report exact completed updates and, when work changes, one exact unchecked item.",
     multiRootHint:
         " To target another listed workspace, use `@<workspace-name>:<relative-path>`. Available workspaces: @AVAILABLE_WORKSPACE_NAMES@.",
     browserSupport: ", use the browser",

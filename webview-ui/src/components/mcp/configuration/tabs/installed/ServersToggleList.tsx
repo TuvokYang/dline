@@ -6,37 +6,16 @@ const ServersToggleList = ({
     servers,
     isExpandable,
     hasTrashIcon,
-    listGap = "medium",
-    getServerEnabled,
-    onToggleServer,
 }: {
     servers: McpServer[]
     isExpandable: boolean
     hasTrashIcon: boolean
-    listGap?: "small" | "medium" | "large"
-    getServerEnabled?: (server: McpServer) => boolean
-    onToggleServer?: (server: McpServer, enabled: boolean) => void
 }) => {
     const { t } = useUiTranslation()
-    const gapClasses = {
-        small: "gap-0",
-        medium: "gap-2.5",
-        large: "gap-5",
-    }
-
-    const gapClass = gapClasses[listGap]
-
     return servers.length > 0 ? (
-        <div className={`flex flex-col ${gapClass}`}>
+        <div className="flex flex-col gap-2.5">
             {servers.map((server) => (
-                <ServerRow
-                    enabled={getServerEnabled?.(server)}
-                    hasTrashIcon={hasTrashIcon}
-                    isExpandable={isExpandable}
-                    key={server.name}
-                    onToggleEnabled={onToggleServer ? (enabled) => onToggleServer(server, enabled) : undefined}
-                    server={server}
-                />
+                <ServerRow hasTrashIcon={hasTrashIcon} isExpandable={isExpandable} key={server.name} server={server} />
             ))}
         </div>
     ) : (

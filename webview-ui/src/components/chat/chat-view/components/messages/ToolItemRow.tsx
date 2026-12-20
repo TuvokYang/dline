@@ -75,7 +75,7 @@ function useToolRowLayout(text: ToolItemText) {
     return { rowRef, probeRef, layout }
 }
 
-/** Single-line target and protected metadata, with a viewport-sized, fully selectable hover surface. */
+/** Keep the portalled tooltip within the tool row even when the chat column is narrower than the Webview. */
 export function ToolItemRow({ icon: Icon, text, isActive, ariaExpanded, onActivate }: ToolItemRowProps) {
     const { rowRef, probeRef, layout } = useToolRowLayout(text)
     const parts = text.row
@@ -166,9 +166,15 @@ export function ToolItemRow({ icon: Icon, text, isActive, ariaExpanded, onActiva
             </TooltipTrigger>
             <TooltipContent
                 align="start"
-                className="[&>span]:min-w-0 [&>span]:w-full"
+                className="mx-0"
+                contentClassName="min-w-0 w-full max-h-[calc(var(--radix-tooltip-content-available-height)-2px)] overflow-y-auto overscroll-contain"
                 side="bottom"
-                style={{ width: "80vw", maxWidth: "80vw", boxSizing: "border-box" }}>
+                sticky="always"
+                style={{
+                    width: "80vw",
+                    maxWidth: "min(var(--radix-tooltip-trigger-width), var(--radix-tooltip-content-available-width))",
+                    boxSizing: "border-box",
+                }}>
                 <span className="select-text whitespace-pre-wrap break-all font-mono text-[11px]">{text.tooltipText}</span>
             </TooltipContent>
         </Tooltip>

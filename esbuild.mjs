@@ -185,6 +185,32 @@ const copyWasmFiles = {
     },
 }
 
+/**
+ * Packs the speech native module beside the extension bundle.
+ *
+ * `SpeechRecorder` resolves `@picovoice/pvrecorder-node` through
+ * `createRequire(extension.js)`, and VSCE's collector excludes the repository
+ * root `node_modules`. Copying the runtime package under `dist/node_modules`
+ * makes the resolver find it in the installed VSIX, with its platform `.node`
+ * binary next to the loader that locates it.
+ */
+const copySpeechNativeModule = {
+    name: "copy-speech-native-module",
+    setup(build) {
+        build.onEnd((result) => {
+            if (result.errors.length > 0) return
+            if (!build.initialOptions.outfile?.endsWith("extension.js")) return
+            const sourceDir = path.join(__dirname, "node_modules", "@picovoice", "pvrecorder-node")
+            const targetDir = path.join(destDir, "node_modules", "@picovoice", "pvrecorder-node")
+            fs.rmSync(targetDir, { recursive: true, force: true })
+            fs.mkdirSync(targetDir, { recursive: true })
+            fs.copyFileSync(path.join(sourceDir, "package.json"), path.join(targetDir, "package.json"))
+            fs.cpSync(path.join(sourceDir, "dist"), path.join(targetDir, "dist"), { recursive: true })
+            fs.cpSync(path.join(sourceDir, "lib"), path.join(targetDir, "lib"), { recursive: true })
+        })
+    },
+}
+
 const buildEnvVars = {
     "import.meta.url": "_importMetaUrl",
     "process.env.IS_STANDALONE": JSON.stringify(standalone ? "true" : "false"),
@@ -248,6 +274,7 @@ const baseConfig = {
     tsconfig: path.resolve(__dirname, "tsconfig.json"),
     plugins: [
         copyWasmFiles,
+        copySpeechNativeModule,
         aliasResolverPlugin,
         writeBuildIdentity,
         /* add to the end of plugins array */
@@ -299,6 +326,13 @@ const metricsWorkerConfig = {
     splitting: false,
 }
 
+const historyWorkerConfig = {
+    ...baseConfig,
+    entryPoints: ["src/core/storage/messages/HistoryWorker.ts"],
+    outfile: `${destDir}/history-worker.js`,
+    splitting: false,
+}
+
 // E2E build script configuration
 const e2eBuildConfig = {
     ...baseConfig,
@@ -312,19 +346,20 @@ const e2eBuildConfig = {
 async function main() {
     const config = standalone ? standaloneConfig : e2eBuild ? e2eBuildConfig : extensionConfig
     const extensionCtx = await esbuild.context(config)
-    // Only the extension host loads the metrics writer; the standalone and E2E builds
-    // have no extension directory to load it from.
-    const workerCtx = standalone || e2eBuild ? undefined : await esbuild.context(metricsWorkerConfig)
-    if (watch) {
-        await extensionCtx.watch()
-        await workerCtx?.watch()
-    } else {
-        await extensionCtx.rebuild()
-        await extensionCtx.dispose()
-        if (workerCtx) {
-            await workerCtx.rebuild()
-            await workerCtx.dispose()
+    // Only the extension host resolves worker bundles next to its own entry point.
+    const configs = standalone || e2eBuild ? [] : [metricsWorkerConfig, historyWorkerConfig]
+    const contexts = [extensionCtx]
+    try {
+        for (const worker of configs) contexts.push(await esbuild.context(worker))
+        for (const context of contexts) {
+            if (watch) await context.watch()
+            else await context.rebuild()
         }
+    } catch (error) {
+        if (watch) await Promise.all(contexts.map((context) => context.dispose()))
+        throw error
+    } finally {
+        if (!watch) await Promise.all(contexts.map((context) => context.dispose()))
     }
 }
 

@@ -33,6 +33,10 @@ const TOOL_DESCRIPTIONS: Record<string, { description: string; isReadOnly: boole
     [DlineDefaultTool.CHANGE_TODO_LIST]: { description: "Change the TODO list", isReadOnly: false },
     [DlineDefaultTool.RENAME]: { description: "Rename a symbol", isReadOnly: false },
     [DlineDefaultTool.REPLACE_TEXT]: { description: "Replace text across files", isReadOnly: false },
+    [DlineDefaultTool.FILESYSTEM_OPERATION]: {
+        description: "Create, delete, copy, or move filesystem entries",
+        isReadOnly: false,
+    },
 }
 
 /**

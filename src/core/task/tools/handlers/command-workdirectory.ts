@@ -14,6 +14,10 @@ export interface ResolveCommandWorkdirectoryOptions {
     workspaceRoots?: readonly string[]
 }
 
+export function commandWorkspaceHint(command: string) {
+    return command.match(/^@(\w+):(.+)$/)
+}
+
 /** Shared by admission and execution so workspace hints never change permission scope. */
 export async function resolveCommandTarget(options: {
     cwd: string
@@ -27,7 +31,7 @@ export async function resolveCommandTarget(options: {
     let requestedPath = options.workdirectory
     let workspaceHint: string | undefined
     if (options.isMultiRootEnabled && options.workspaceManager) {
-        const commandHint = actualCommand.match(/^@(\w+):(.+)$/)
+        const commandHint = commandWorkspaceHint(actualCommand)
         if (commandHint) {
             workspaceHint = commandHint[1]
             actualCommand = commandHint[2].trim()

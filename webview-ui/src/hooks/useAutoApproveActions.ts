@@ -1,10 +1,10 @@
-import { AutoApprovalSettings } from "@shared/AutoApprovalSettings"
+import type { AutoApprovalSettings } from "@shared/AutoApprovalSettings"
 import { useCallback } from "react"
 import { updateAutoApproveSettings } from "@/components/chat/auto-approve-menu/AutoApproveSettingsAPI"
 import { ActionMetadata } from "@/components/chat/auto-approve-menu/types"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 
-export function useAutoApproveActions() {
+export function useAutoApproveActions(saveSettings = updateAutoApproveSettings) {
     const { autoApprovalSettings } = useExtensionState()
 
     // Check if action is enabled
@@ -24,13 +24,13 @@ export function useAutoApproveActions() {
     const updateNotifications = useCallback(
         async (action: ActionMetadata, checked: boolean) => {
             if (action.id === "enableNotifications") {
-                await updateAutoApproveSettings({
+                await saveSettings({
                     version: (autoApprovalSettings.version ?? 1) + 1,
                     enableNotifications: checked,
                 })
             }
         },
-        [autoApprovalSettings],
+        [autoApprovalSettings, saveSettings],
     )
 
     // Update action state
@@ -53,15 +53,15 @@ export function useAutoApproveActions() {
             }
 
             if (value === true && action.parentActionId) {
-                actionPatch[action.parentActionId as keyof AutoApprovalSettings["actions"]] = true
+                actionPatch[action.parentActionId] = true
             }
 
-            await updateAutoApproveSettings({
+            await saveSettings({
                 version: (autoApprovalSettings.version ?? 1) + 1,
                 actions: actionPatch,
             })
         },
-        [autoApprovalSettings, updateNotifications],
+        [autoApprovalSettings, saveSettings, updateNotifications],
     )
 
     return {

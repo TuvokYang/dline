@@ -14,6 +14,7 @@ import { BrowserSettings, DEFAULT_BROWSER_SETTINGS } from "@shared/BrowserSettin
 import { type ChatInputSendShortcut, DEFAULT_CHAT_INPUT_SEND_SHORTCUT } from "@shared/ChatInputSendShortcut"
 import { ClineRulesToggles } from "@shared/cline-rules"
 import { DEFAULT_MAX_PARALLEL_SUBAGENTS, DEFAULT_MAX_PARALLEL_TOOL_CALLS } from "@shared/concurrency-limits"
+import { DEFAULT_ENVIRONMENT_RESET_INTERVAL, normalizeEnvironmentResetInterval } from "@shared/environment-reset"
 import { DEFAULT_FOCUS_CHAIN_SETTINGS, FocusChainSettings } from "@shared/FocusChainSettings"
 import { HistoryItem } from "@shared/HistoryItem"
 import { DEFAULT_MCP_DISPLAY_MODE, McpDisplayMode } from "@shared/McpDisplayMode"
@@ -108,7 +109,6 @@ const GLOBAL_STATE_FIELDS = {
     workspaceRoots: { default: undefined as WorkspaceRoot[] | undefined },
     primaryRootIndex: { default: 0 as number },
     multiRootEnabled: { default: true as boolean },
-    nativeToolCallEnabled: { default: true as boolean },
     remoteRulesToggles: { default: {} as ClineRulesToggles },
     remoteWorkflowToggles: { default: {} as ClineRulesToggles },
     remoteSkillsToggles: { default: {} as ClineRulesToggles },
@@ -136,7 +136,6 @@ const API_HANDLER_SETTINGS_FIELDS = {
     requestTimeoutMs: { default: undefined as number | undefined },
     streamIdleTimeoutSeconds: { default: 120 as number },
     autoRetryUsageLimit: { default: true as boolean },
-    enableParallelToolCalling: { default: true as boolean },
 } satisfies FieldDefinitions
 
 const USER_SETTINGS_FIELDS = {
@@ -237,12 +236,24 @@ const USER_SETTINGS_FIELDS = {
         default: DEFAULT_AUTO_CONDENSE_MAX_CONTEXT_TOKENS as number,
         transform: normalizeAutoCondenseMaxContextTokens,
     },
+    /**
+     * Turns between periodic full environment rebuilds. 0 stops the periodic
+     * rebuild; change-driven environment updates keep flowing either way.
+     */
+    environmentResetInterval: {
+        default: DEFAULT_ENVIRONMENT_RESET_INTERVAL as number,
+        transform: normalizeEnvironmentResetInterval,
+    },
     subagentsEnabled: { default: true as boolean },
     mcpEnabled: { default: true as boolean },
     // Reach MCP tools through the capability catalog, load_mcp, and use_mcp_tool
     // instead of sending every connected tool's schema as a native tool definition.
     mcpToolsOnDemandEnabled: { default: true as boolean },
     imageGenerationEnabled: { default: false as boolean },
+    // Speech input is opt-in; the optional speech Profile selects which enabled
+    // Profile marked with the `speech` purpose transcribes recordings.
+    speechInputEnabled: { default: false as boolean },
+    speechProfileId: { default: undefined as string | undefined },
     clineWebToolsEnabled: { default: true as boolean },
     localWebSearchEngine: { default: DEFAULT_LOCAL_SEARCH_ENGINE as LocalSearchEngineId },
     searxngSearchUrl: { default: undefined as string | undefined },

@@ -43,6 +43,7 @@ export const formatResponse = {
     condense: () => generateResponse("condense"),
 
     toolDenied: () => generateToolResponse("toolHandlers", "toolDenied"),
+    invalidFollowup: () => generateToolResponse("toolHandlers", "invalidFollowup"),
 
     awayActive: (subagentsAvailable: boolean) =>
         [
@@ -51,7 +52,10 @@ export const formatResponse = {
         ].join("\n\n"),
     awayExited: () => generateToolResponse("toolHandlers", "awayExited"),
     awayFeedback: () => generateToolResponse("toolHandlers", "awayFeedback"),
-    awayAskTimeout: () => generateToolResponse("toolHandlers", "awayAskTimeout"),
+    awayAskTimeout: () =>
+        [generateToolResponse("toolHandlers", "awayAskTimeout"), generateToolResponse("toolHandlers", "awayFeedback")].join(
+            "\n\n",
+        ),
     awayCommandTimeout: () => generateToolResponse("toolHandlers", "awayCommandTimeout"),
     interruptedCommand: () => generateToolResponse("toolHandlers", "interruptedCommand"),
     interactionFeedbackRecorded: (switchedToAct: boolean) =>
@@ -84,8 +88,8 @@ export const formatResponse = {
             ),
         }),
 
-    noToolsUsed: (usingNativeToolCalls: boolean) =>
-        generateToolResponse("toolHandlers", "noToolsUsed", {
+    noToolsUsed: (usingNativeToolCalls: boolean, awayActive = false) =>
+        generateToolResponse("toolHandlers", awayActive ? "noToolsAway" : "noToolsUsed", {
             TOOL_REMINDER: usingNativeToolCalls ? "" : generateToolResponse("toolHandlers", "toolUseInstructionsReminder"),
         }),
 
@@ -95,6 +99,18 @@ export const formatResponse = {
     toolScopeWidened: () => generateToolResponse("toolHandlers", "toolScopeWidened"),
 
     toolCanonicalizationFailed: () => generateToolResponse("toolHandlers", "toolCanonicalizationFailed"),
+
+    filesystemInvalid: (param: string) => generateToolResponse("toolHandlers", "filesystemInvalid", { PARAM: param }),
+
+    filesystemResult: (result: object) =>
+        generateToolResponse("toolHandlers", "filesystemResult", { RESULT: JSON.stringify(result) }),
+
+    previewResult: (result: object) => generateToolResponse("toolHandlers", "previewResult", { RESULT: JSON.stringify(result) }),
+
+    previewError: (code: string) => generateToolResponse("toolHandlers", "previewError", { CODE: code }),
+
+    filesystemNotApproved: () => generateToolResponse("toolHandlers", "filesystemNotApproved"),
+    filesystemActionChanged: () => generateToolResponse("toolHandlers", "filesystemActionChanged"),
 
     postCommitRefused: () => generateToolResponse("toolHandlers", "postCommitRefused"),
 
@@ -144,6 +160,12 @@ export const formatResponse = {
 
     invalidMcpToolArgumentError: (serverName: string, toolName: string) =>
         generateToolResponse("useMcpTool", "invalidMcpToolArgumentError", { SERVER_NAME: serverName, TOOL_NAME: toolName }),
+
+    mcpServerNotConnected: (serverName: string) =>
+        generateToolResponse("toolHandlers", "mcpServerNotConnected", { SERVER_NAME: serverName }),
+
+    mcpServerAuthorizationFailed: (serverName: string) =>
+        generateToolResponse("toolHandlers", "mcpServerAuthorizationFailed", { SERVER_NAME: serverName }),
 
     reportBugOpened: (hasAttachments: boolean): string =>
         generateToolResponse("toolHandlers", hasAttachments ? "reportBugOpenedWithAttachmentNotice" : "reportBugOpened"),

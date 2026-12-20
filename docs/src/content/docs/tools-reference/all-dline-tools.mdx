@@ -18,9 +18,22 @@ Tools are functions the model can call during a task. Which tools are available 
 | `list_files` | List directory contents, optionally recursively | Standard, Lite |
 | `list_code_definition_names` | List top-level source-code definitions | Standard, Lite |
 | `apply_patch` | Add, delete, move, or edit code using a patch format | Standard only |
+| `filesystem_operation` | Create an empty file or directory, copy, move, rename, or delete entries | Standard only; deletion has a separate approval setting |
 | `find_references` | Find symbol references through the IDE language service | Standard only; requires VS Code |
 | `rename` | Rename a symbol through the IDE language service, with preview | Standard only; requires VS Code |
 | `replace_text` | Replace text across files matching a glob, with preview | Standard only |
+
+### Opening files from operation results
+
+`filesystem_operation` opens by default while awaiting approval and while working. The status changes to **Working** when execution starts after approval. Rejection skips the operation. Results collapse by default. Interruption does not imply rollback: check the paths before retrying.
+
+In a collapsed or expanded result, clicking a linked path opens the file without toggling the row. A successful copy links both source and destination. A successful move or rename links only the destination. A failed or partially completed operation links only the source. Directories and pending, running, skipped, interrupted, or cancelled operations have no links. If a historical path no longer opens, hover over it to see the error.
+
+### Deleting files and directories
+
+The `delete` operation of `filesystem_operation` asks local desktop VS Code to move the entry to the system trash. Nonempty directories require `recursive=true` and move as a unit after review. Deleting a link leaves its target intact.
+
+Deletion fails in remote windows, for network paths with a host name, when `files.enableTrash` is off, or when the host cannot recycle the entry. Dline does not retry with permanent deletion. This rule does not cover overwriting a destination, cleaning up a move source, patches, or terminal commands. Expand a file operation row to inspect paths, change counts, and failures.
 
 ### How `replace_in_file` matches
 
@@ -47,7 +60,7 @@ With **Web Tools** on, some providers use their own hosted web search or fetch. 
 
 | Tool | Purpose | Conditions |
 |---|---|---|
-| `ask_followup_question` | Ask the user one question that needs an answer | Standard, Lite |
+| `ask_followup_question` | Ask one question with 2–5 nonblank replies. Choose one or type your own. Copying the question includes all options | Standard, Lite |
 | `qna_respond` | Answer the user's question | Standard, Lite |
 | `make_plan` | Submit a complete implementation or design plan | Standard, Lite |
 | `working_respond` | Explain what Dline will do next and why, reply to a queued or mid-task message, or acknowledge a correction. Dline continues working after the message. Same tool in Plan and Act mode; calls under the old name `act_mode_respond` still run it | Standard, Lite |
@@ -55,6 +68,16 @@ With **Web Tools** on, some providers use their own hosted web search or fetch. 
 | `generate_report` | Submit a structured report for review | Standard, Lite |
 | `attempt_completion` | Submit the final result of the task | Standard, Lite |
 | `change_todo_list` | Ask the user to approve replacing the current to-do list | Standard only; **Focus Chain** is on |
+| `preview` | Save a new version of media or UI source in this task and add a chat card | Standard main tasks only |
+| `read_ui_preview` | List files or read text by preview and version ID, without accessing drafts or the workspace | Standard main tasks only |
+
+### Previews and card media
+
+Select **Preview** on a card to inspect a saved version in VS Code. The `change` parameter of `preview` is a JSON string. To create a version, specify `kind: "create"`, `title`, `framework: "html"`, and `files`. Each virtual file has a relative `path` and text `content`, limited to 256 KiB per encoded file.
+
+- Supply one `.svg` file as SVG source or a data URL, or one `.png`, `.webm`, or `.mp4` file as a matching Base64 data URL. You control video playback, and decoding depends on the host.
+- HTML starts at `index.html` with scripts and styles in the same version. Saving alone does not run it. Select **Run** or approve a `run: true` request to run the page in an isolated frame.
+- Replies, plans, reports, and completion cards support `![description](data:image/png;base64,…)`. Substitute `image/svg+xml`, `video/webm`, or `video/mp4` and provide the actual data to embed other media. A closed `svg` fence also displays as an image. Cards do not execute raw HTML, and external images still require consent.
 
 ## Capabilities and delegation
 

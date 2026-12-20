@@ -54,7 +54,11 @@ export function isPlainTextWarningTurn(turnPlan: ProviderTurnPlan): boolean {
     return turnPlan.plainTextWarning === "text_only" && turnPlan.blocks.length === 0
 }
 
-export function reduceFlow(state: FlowState, event: TaskEvent): FlowReduction {
+export function reduceFlow(
+    state: FlowState,
+    event: TaskEvent,
+    { awayActive = false }: { readonly awayActive?: boolean } = {},
+): FlowReduction {
     switch (event.type) {
         case "lifecycle.open":
             return { state: state.phase === "idle" ? { ...state, phase: "initializing" } : state, commands: [] }
@@ -92,7 +96,12 @@ export function reduceFlow(state: FlowState, event: TaskEvent): FlowReduction {
         case "provider.turn_ready": {
             const warning = isPlainTextWarningTurn(event.turnPlan)
             const warningCount = warning ? (state.plainTextWarningCount ?? 0) + 1 : (state.plainTextWarningCount ?? 0)
-            const promoted = warningCount >= 5
+            const promoted = warning && (awayActive || warningCount >= 5)
+            // Away hand-backs produce automatic feedback, not progress. Count the round once,
+            // including empty and text-only replies, so alternating them cannot reset the limit.
+            const withoutWork = awayActive
+                ? event.turnPlan.blocks.every((block) => block.disposition === "away_feedback_only")
+                : event.turnPlan.blocks.length === 0 && !warning
             const warningMistakes = (state.plainTextWarningMistakes ?? 0) + (promoted ? 1 : 0)
             const toolMistakes = toolMistakesOf(state)
             return {
@@ -101,9 +110,7 @@ export function reduceFlow(state: FlowState, event: TaskEvent): FlowReduction {
                     phase: "running",
                     error: undefined,
                     replyAdmission: undefined,
-                    // Ordinary plain text consumes the weighted warning budget.
-                    // Other no-tool outcomes retain the strict raw-turn guard.
-                    textOnlyTurnStreak: event.turnPlan.blocks.length === 0 && !warning ? (state.textOnlyTurnStreak ?? 0) + 1 : 0,
+                    textOnlyTurnStreak: withoutWork ? (state.textOnlyTurnStreak ?? 0) + 1 : 0,
                     plainTextWarningCount: warning ? (promoted ? 0 : warningCount) : state.plainTextWarningCount,
                     plainTextWarningMistakes: warningMistakes,
                     toolMistakeCount: toolMistakes,

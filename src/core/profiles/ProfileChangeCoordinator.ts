@@ -80,6 +80,20 @@ export class ProfileChangeCoordinator {
                 )
             }
 
+            await this.adoptWorkspaceBinding(
+                controller,
+                controller.stateManager.getWorkspaceSettingsKey("planModeProfileId"),
+                controller.stateManager.getWorkspaceSettingsKey("planModeProfile"),
+                "plan",
+                changes,
+            )
+            await this.adoptWorkspaceBinding(
+                controller,
+                controller.stateManager.getWorkspaceSettingsKey("actModeProfileId"),
+                controller.stateManager.getWorkspaceSettingsKey("actModeProfile"),
+                "act",
+                changes,
+            )
             this.adoptGlobalBinding(
                 controller,
                 controller.stateManager.getCanonicalSettingsKey("planModeProfileId"),
@@ -165,6 +179,43 @@ export class ProfileChangeCoordinator {
         }
     }
 
+    /**
+     * Carry a rename into the workspace surface that shows it.
+     *
+     * The start screen and new Tasks read the workspace document before the
+     * global one, so updating only the global binding would leave a renamed
+     * Profile shown under a stale name in a workspace that had chosen it.
+     */
+    private async adoptWorkspaceBinding(
+        controller: Controller,
+        profileId: string | undefined,
+        profileName: string | undefined,
+        mode: "plan" | "act",
+        changes: Map<string, ProfileChange>,
+    ): Promise<void> {
+        const change = this.findBindingChange(profileId, profileName, changes)
+        const profile = change?.nextProfile
+        if (!profile) {
+            return
+        }
+
+        const idKey = mode === "plan" ? "planModeProfileId" : "actModeProfileId"
+        const nameKey = mode === "plan" ? "planModeProfile" : "actModeProfile"
+        await controller.stateManager.mutateWorkspaceDefaults((values) => {
+            const workspaceBinding =
+                mode === "plan"
+                    ? values.planModeProfileId === profile.id || values.planModeProfile === profileName
+                    : values.actModeProfileId === profile.id || values.actModeProfile === profileName
+            return workspaceBinding ? { [idKey]: profile.id, [nameKey]: profile.name } : {}
+        })
+    }
+
+    /**
+     * Update one persisted binding when it references the changed Profile.
+     *
+     * Only the scope that actually chose the Profile is rewritten, so a global
+     * default never inherits a workspace's choice and vice versa.
+     */
     private adoptGlobalBinding(
         controller: Controller,
         profileId: string | undefined,

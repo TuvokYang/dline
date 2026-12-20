@@ -1,5 +1,5 @@
 import { StringRequest } from "@shared/proto/dline/common"
-import { DeleteHookRequest, HooksToggles } from "@shared/proto/dline/file"
+import { DeleteHookRequest } from "@shared/proto/dline/file"
 import { PenIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -14,19 +14,9 @@ interface HookRowProps {
     isWindows: boolean
     workspaceName?: string
     onToggle: (hookName: string, newEnabled: boolean) => void
-    onDelete: (hooksToggles: HooksToggles) => void
 }
 
-const HookRow: React.FC<HookRowProps> = ({
-    hookName,
-    enabled,
-    absolutePath,
-    isGlobal,
-    isWindows,
-    workspaceName,
-    onToggle,
-    onDelete,
-}) => {
+const HookRow: React.FC<HookRowProps> = ({ hookName, enabled, absolutePath, isGlobal, isWindows, workspaceName, onToggle }) => {
     const { t } = useUiTranslation()
     const handleEditClick = () => {
         FileServiceClient.openFile(StringRequest.create({ value: absolutePath })).catch((err) =>
@@ -41,18 +31,12 @@ const HookRow: React.FC<HookRowProps> = ({
                 isGlobal,
                 workspaceName,
             }),
-        )
-            .then((response) => {
-                if (response.hooksToggles) {
-                    onDelete(response.hooksToggles)
-                }
-            })
-            .catch((err) => console.error("Failed to delete hook:", err))
+        ).catch((err) => console.error("Failed to delete hook:", err))
     }
 
     return (
         <div className="mb-2.5">
-            <div className="flex items-center px-2 py-4 rounded bg-text-block-background max-h-4">
+            <div className="capability-field flex min-h-8 items-center rounded px-2">
                 <span className="flex-1 overflow-hidden break-all whitespace-normal flex items-center mr-1">
                     <span className="ph-no-capture">{hookName}</span>
                 </span>

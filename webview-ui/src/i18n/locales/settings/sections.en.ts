@@ -6,22 +6,15 @@ export const en = {
     "settings.ui.features.subagents": "Subagents",
     "settings.ui.features.subagentsHelp": "Let Dline run focused subagents in parallel to explore the codebase for you.",
     "settings.ui.features.mcp": "Enable MCP",
-    "settings.ui.features.mcpHelp": "Show MCP server controls in the chat input.",
+    "settings.ui.features.mcpHelp":
+        "Show MCP controls in chat and automatically connect enabled servers. Turning this off keeps established connections open.",
     "settings.ui.features.mcpOnDemand": "Load MCP Tools on Demand",
     "settings.ui.features.mcpOnDemandHelp":
         "List MCP tools by server in the prompt and load a tool's input schema only when it is needed, instead of sending every MCP tool definition with each request.",
-    "settings.ui.features.native": "Native Tool Call",
-    "settings.ui.features.nativeHelp": "Use native function calling when available",
-    "settings.ui.features.parallel": "Parallel Tool Calling",
-    "settings.ui.features.parallelHelp": "Execute multiple tool calls simultaneously",
     "settings.ui.features.active": "Active Tasks",
     "settings.ui.features.activeHelp": "Show currently active tasks in environment details.",
     "settings.ui.features.strictPlan": "Strict Plan Mode",
     "settings.ui.features.strictPlanHelp": "Prevents file edits while in Plan mode",
-    "settings.ui.features.compact": "Auto Compact",
-    "settings.ui.features.compactHelp": "Automatically compress conversation history.",
-    "settings.ui.features.focus": "Focus Chain",
-    "settings.ui.features.focusHelp": "Maintain context focus across interactions",
     "settings.ui.features.images": "Enable Image Generation",
     "settings.ui.features.imagesHelp": "Expose the generate_image tool and route calls through the configured image source.",
     "settings.ui.features.web": "Web Tools",
@@ -50,11 +43,21 @@ export const en = {
         "Prepare checkpoint support for files outside the open workspace. This rollout setting is not connected to file restore yet.",
     "settings.ui.features.hooks": "Hooks",
     "settings.ui.features.hooksHelp": "Enable lifecycle and tool hooks during task execution.",
+    "settings.ui.features.speech": "Voice input",
+    "settings.ui.features.speechHelp":
+        "Show a microphone button beside the send button to dictate into the chat input. Transcribed text is inserted into the input; sending stays manual.",
+    "settings.ui.speech.provider": "Voice provider",
+    "settings.ui.speech.providerHelp":
+        "Only API Profiles marked with the speech use and backed by a speech provider are listed. API keys and base URLs stay on the Profile.",
+    "settings.ui.speech.auto": "Automatic (first available)",
+    "settings.ui.speech.noProfiles":
+        "No API Profile supports voice input. Enable speech on a compatible Profile such as DeepSeek, or configure a speech-capable API first.",
+    "settings.ui.speech.configure": "Open API Configuration",
     "settings.ui.features.parallelSubagents": ({ max }: { max: number }) => `Max Parallel Subagents (1-${max})`,
     "settings.ui.features.parallelTools": ({ max }: { max: number }) => `Max Parallel Tool Calls (1-${max})`,
-    "settings.ui.features.reminder": "Reminder Interval (1-10)",
     "settings.ui.features.mcpDisplay": "MCP Display Mode",
-    "settings.ui.features.mcpDisplayHelp": "Controls how MCP responses are displayed",
+    "settings.ui.features.mcpDisplayHelp":
+        "Inline images and Markdown are detected automatically. Other responses use this mode. You can override it per response.",
     "settings.ui.features.plain": "Plain Text",
     "settings.ui.features.rich": "Rich Display",
     "settings.ui.away.title": "Away Mode",
@@ -65,6 +68,24 @@ export const en = {
     "settings.ui.away.automaticHelp":
         "Enter Away Mode after a new question or command approval waits ten minutes; timed-out commands are rejected. Command approvals while away are rejected after 60 seconds. Existing waits are not affected when enabled.",
     "settings.ui.away.saveError": "The Away Mode setting could not be saved. Try again.",
+    "settings.ui.context.compact": "Auto Compact",
+    "settings.ui.context.compactHelp": "Automatically compress conversation history.",
+    "settings.ui.context.focus": "Focus Chain",
+    "settings.ui.context.focusHelp":
+        "Track TODOs. The next model request includes a reminder when the regular interval or either no-progress threshold is reached, whichever comes first.",
+    "settings.ui.context.reminder": "Regular reminder interval (rounds)",
+    "settings.ui.context.progressRounds": "Rounds without a new completion",
+    "settings.ui.context.progressMinutes": "Minutes without a new completion",
+    "settings.ui.context.slowItemMinutes": "Long-running item (minutes)",
+    "settings.ui.context.slowHelp":
+        "Ask the model to check for delays, report and adjust if needed, and keep working without pausing.",
+    "settings.ui.context.focusInvalid": ({ max }: { max: number }) => `Enter a whole number from 1 to ${max}.`,
+    "settings.ui.context.saveError": "Could not save this Context Manager setting. Try again.",
+    "settings.ui.context.reset.label": "Environment reset interval",
+    "settings.ui.context.reset.description": ({ max }: { max: number }) =>
+        `By default (0), only changes are sent until the context is reinitialized after compaction. Set 1–${max} turns for periodic full updates.`,
+    "settings.ui.context.reset.invalid": ({ max }: { max: number }) => `Enter a whole number from 0 to ${max}.`,
+    "settings.ui.context.reset.saveError": "Could not save the environment reset interval. Try again.",
     "settings.ui.compact.description":
         "When the model window exceeds Maximum context, that absolute cap is the trigger center. Otherwise, the percentage-derived reserve is clamped between the minimum and maximum reserve. A 2K estimation tolerance is applied automatically.",
     "settings.ui.compact.point": "Compression point (%)",
@@ -106,7 +127,7 @@ export const en = {
         "Set how long Dline waits for shell integration to activate before executing commands. Increase this value if you experience terminal connection timeouts.",
     "settings.ui.terminal.reuse": "Enable aggressive terminal reuse",
     "settings.ui.terminal.reuseHelp":
-        "When enabled, Dline reuses healthy prewarmed terminals across commands and working directories. When disabled, each command consumes a fresh prewarmed terminal.",
+        "When enabled, VS Code Terminal creates one healthy terminal on demand and reuses it only within the same task. Background Exec keeps three standby processes. When disabled, each command starts a new shell.",
     "settings.ui.terminal.executionMode": "Terminal Execution Mode",
     "settings.ui.terminal.vscode": "VS Code Terminal",
     "settings.ui.terminal.background": "Background Exec",

@@ -1,3 +1,4 @@
+import { ProviderForm } from "../profile-ui/ProviderForm"
 // Mode import removed — no longer needed in profile-driven architecture
 
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -13,8 +14,8 @@ interface VSCodeLmProviderProps {
 export const VSCodeLmProvider = ({}: VSCodeLmProviderProps) => {
     const { t } = useUiTranslation()
     return (
-        <div>
+        <ProviderForm>
             <p style={{ fontSize: "12px", color: "var(--vscode-descriptionForeground)" }}>{t("settings.ui.vscodeLm.help")}</p>
-        </div>
+        </ProviderForm>
     )
 }

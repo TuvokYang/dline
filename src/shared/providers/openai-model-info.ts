@@ -24,8 +24,8 @@ function compatibleThinking(thinking: ThinkingConfig | undefined): ThinkingConfi
 /**
  * Fill effective OpenAI metadata before Profile overrides are applied.
  *
- * Only cache and reasoning can inherit across a GPT minor version. Identity,
- * rates, limits, protocols and hosted tools remain the selected model's own.
+ * GPT minor versions inherit missing compatibility capabilities from the same
+ * variant. Identity, rates, limits and protocols remain the selected model's own.
  * Explicit false values and empty effort lists survive; an unselected effort
  * stays absent so enabling compatibility never fabricates a medium preference.
  */
@@ -33,12 +33,27 @@ export function resolveOpenAIModel(
     modelId: string,
     base: ModelInfo | undefined,
     models: Readonly<Record<string, ModelInfo>> = {},
+    preferredEffort?: string,
 ): ModelInfo {
     const inherited = inheritModelInfo(modelId, base, models, "gpt")
     const capabilities = inherited.capabilities
-    if (capabilities.supportsReasoning !== false && capabilities.thinking?.supported !== false) {
-        capabilities.thinking = compatibleThinking(capabilities.thinking)
+    const declared = capabilities.thinking
+    if (capabilities.supportsReasoning !== false && declared?.supported !== false) {
+        capabilities.thinking = compatibleThinking(declared)
+        // Compatibility choices are tentative and do not establish support for a default effort.
+        if (preferredEffort && declared?.mode === "effort" && declared.effortLevels?.includes(preferredEffort)) {
+            capabilities.thinking.defaultEffort = preferredEffort
+        }
         capabilities.supportsReasoning ??= capabilities.thinking.supported
     }
     return { ...inherited, capabilities }
+}
+
+/** Use the OpenAI API-key provider's effort preference without changing Codex or compatible providers. */
+export function resolveOpenAIProviderModel(
+    modelId: string,
+    base: ModelInfo | undefined,
+    models: Readonly<Record<string, ModelInfo>>,
+): ModelInfo {
+    return resolveOpenAIModel(modelId, base, models, "xhigh")
 }

@@ -1,4 +1,7 @@
 // English prompts — key-value pairs only, no code logic.
+const approvalInstruction =
+    "Set false for safe in-scope commands such as local tests, lint, type checks, and builds. Also set false for a documented maintenance command that only refreshes expected, recoverable generated test artifacts such as prompt snapshots within the authorized scope. Set true for potentially impactful operations such as package installation or removal, deleting or overwriting other files, changing system configuration, network operations, or other unintended side effects, unless the user explicitly authorizes the specific non-dangerous operation. This parameter does not override tool permissions or other approval rules."
+
 const prompts: Record<string, string> = {
     description: `Request to execute a CLI command on the system. Use this when you need to perform system operations or run commands required by the user's task. Tailor the command to the reported shell and explain what it does. Use the shell's correct chaining syntax. Prefer executing a direct command over creating an executable script. Commands run in the task's default workspace unless workdirectory is set. Command output is streamed in real time, so keep stdout and stderr intact by default. Filter only when necessary, preferably with command-native stdout, stderr, log-level, quiet, error-only, failure-only, selector, or reporter options that preserve the real exit code and useful diagnostics.`,
     commandInstruction:
@@ -7,8 +10,7 @@ const prompts: Record<string, string> = {
     workdirectoryInstruction:
         "Optional directory in which to execute the command. Omit this parameter to use the default workspace. Otherwise pass a relative directory path.@MULTI_ROOT_HINT@ The directory must already exist. Directories outside the project require user approval. Use this parameter instead of prepending cd solely to change the command directory.",
     workdirectoryUsage: "path/to/directory",
-    requiresApprovalInstruction:
-        "A boolean indicating whether this command requires explicit user approval before execution when auto-approve is enabled. Set to true for potentially impactful operations such as installing or uninstalling packages, deleting or overwriting files, changing system configuration, performing network operations, or running commands with other unintended side effects. Set to false for safe operations such as reading files or directories, running development servers, and building projects, or for a series of non-dangerous operations that the user has explicitly authorized.",
+    requiresApprovalInstruction: approvalInstruction,
     requiresApprovalUsage: "true or false",
     backgroundInstruction:
         "Optional boolean. Set true to start the command in the background and return control after startup. Background output is stored automatically in the log file reported for the process, so redirecting output solely to create a log is unnecessary. Defaults to false.",
@@ -24,8 +26,7 @@ const prompts: Record<string, string> = {
         "The CLI command to execute. Write it in the syntax of the shell reported under SYSTEM INFORMATION. Heredocs, pipelines, conditional chaining, inline environment variables, and quoting differ between shells; mismatched syntax fails rather than degrading. When a command fails on syntax, re-check it against the reported shell before retrying. Ensure the command is properly formatted and does not contain harmful instructions. Do not use ~ or $HOME to refer to the home directory. Do not prepend cd solely to select the execution directory; use workdirectory instead.",
     standardWorkdirectoryInstruction:
         "Optional directory in which to execute the command. Omit this parameter to use the default workspace. Otherwise pass a relative directory path.@MULTI_ROOT_HINT@ The directory must already exist. A directory outside every project root requires user approval.",
-    standardRequiresApprovalInstruction:
-        "A boolean indicating whether this command requires explicit user approval before execution when auto-approve is enabled. Set to true for potentially impactful operations such as installing or uninstalling packages, deleting or overwriting files, changing system configuration, performing network operations, or running commands with other unintended side effects. Set to false for safe operations such as reading files or directories, running development servers, and building projects, or for a series of non-dangerous operations that the user has explicitly authorized.",
+    standardRequiresApprovalInstruction: approvalInstruction,
     standardBackgroundInstruction:
         "Optional boolean. Set true to start the command immediately in the background and return control after startup. Background output is stored automatically in the log file reported for the process, so redirecting output solely to create a log is unnecessary. The result includes the function_id required to terminate the process later with kill_command. This takes precedence over synchronous. Defaults to false.",
     standardSynchronousInstruction:

@@ -1,44 +1,59 @@
+import { appName } from "@shared/brand/product"
+import type { FilesystemEntryKind, FilesystemOperationPresentation } from "@shared/filesystem-operation"
+
+const fileReasons = new Map([
+    ["source_missing", "Source missing"],
+    ["delete_failed", "Trash move unconfirmed"],
+    ["target_exists", "Target exists"],
+    ["parent_missing", "Parent folder missing"],
+    ["not_empty", "Directory not empty"],
+    ["type_mismatch", "Type mismatch"],
+    ["recursive_required", "Recursion required"],
+    ["destination_inside_source", "Target inside source"],
+    ["destination_contains_source", "Target contains source"],
+    ["same_path", "Same path"],
+    ["scope_widened", "Outside approved scope"],
+    ["canonicalization_failed", "Unresolved path"],
+    ["target_changed", "Target changed"],
+    ["agentignore_denied", "Access denied"],
+    ["shared_file", "Multiple hard links"],
+    ["link_kind_unverified", "Unknown link type"],
+])
+
 /** Product-owned copy of the chat tool rows, one entry per row kind. */
 export const rowsEn = {
-    "chatRows.header.dlineTrouble": "Dline is having trouble...",
+    "chatRows.header.dlineTrouble": `${appName} is having trouble...`,
     "chatRows.header.taskCompleted": "Task Completed",
-    "chatRows.header.question": "Dline has a question:",
-    "chatRows.header.mcpUseTool": ({ server }: { server: string }) => `Dline wants to use a tool on the ${server} MCP server:`,
-    "chatRows.header.mcpAccessResource": ({ server }: { server: string }) =>
-        `Dline wants to access a resource on the ${server} MCP server:`,
-    "chatRows.header.mcpUsingServer": ({ server }: { server: string }) => `Dline is using the ${server} MCP server:`,
+    "chatRows.header.question": "Question",
+    "chatRows.mcp.heading.pending": ({ server }: { server: string }) => `Request to use the ${server} MCP server:`,
+    "chatRows.mcp.heading.running": ({ server }: { server: string }) => `Using the ${server} MCP server:`,
+    "chatRows.mcp.heading.completed": ({ server }: { server: string }) => `Used the ${server} MCP server:`,
+    "chatRows.mcp.heading.failed": ({ server }: { server: string }) => `Call to the ${server} MCP server:`,
     "chatRows.header.conditionalRules": "Conditional rules applied:",
     "chatRows.header.mcpNotification": "MCP Notification:",
     "chatRows.header.outsideWorkspace": "This file is outside of your workspace",
     "chatRows.header.outsideWorkspaceDirectory": "This is outside of your workspace",
-    "chatRows.header.loadingMcpDocs": "Loading MCP documentation",
+    "chatRows.header.mcpDocs": "documentation",
     "chatRows.header.shellIntegrationUnavailable": "Shell Integration Unavailable",
     "chatRows.header.shellIntegrationIssues": "Shell integration issues",
-    "chatRows.header.readFile": "Dline wants to read this file:",
+    "chatRows.header.readFile": ({ ask }: { ask: boolean }) => (ask ? `${appName} wants to read this file:` : "Read file"),
     "chatRows.header.listFilesTopLevel": ({ ask }: { ask: boolean }) =>
-        ask
-            ? "Dline wants to view the top level files in this directory:"
-            : "Dline viewed the top level files in this directory:",
+        ask ? `${appName} wants to view the top level files in this directory:` : "List top-level files",
     "chatRows.header.listFilesRecursive": ({ ask }: { ask: boolean }) =>
-        ask
-            ? "Dline wants to recursively view all files in this directory:"
-            : "Dline recursively viewed all files in this directory:",
+        ask ? `${appName} wants to recursively view all files in this directory:` : "List files recursively",
     "chatRows.header.listCodeDefinitions": ({ ask }: { ask: boolean }) =>
-        ask
-            ? "Dline wants to view source code definition names used in this directory:"
-            : "Dline viewed source code definition names used in this directory:",
-    "chatRows.header.searchFiles": ({ regex }: { regex: string }) => `Dline wants to search this directory for ${regex}:`,
-    "chatRows.header.loadedSkill": "Dline loaded the skill:",
-    "chatRows.header.newTask": "Dline wants to start a new task:",
-    "chatRows.header.spawnTask": "Dline wants to spawn an independent task:",
-    "chatRows.header.condense": "Dline wants to condense your conversation:",
-    "chatRows.header.reportBug": "Dline wants to create a Github issue:",
-    "chatRows.shellIntegration.warning": ({ profile, shortcut }: { profile: string; shortcut: string }) =>
-        `Dline may have trouble viewing the command's output. Please update VSCode (${shortcut} → "Update") and make sure you're using a supported shell: zsh, bash, fish, or PowerShell (${shortcut} → "${profile}").`,
-    "chatRows.shellIntegration.terminalProfile": "Terminal: Select Default Profile",
+        ask ? `${appName} wants to view code definitions in this directory:` : "List code definitions",
+    "chatRows.header.searchFiles": ({ ask, regex }: { ask: boolean; regex: string }) =>
+        ask ? `${appName} wants to search this directory for ${regex}:` : `Search files: ${regex}`,
+    "chatRows.header.newTask": "New task",
+    "chatRows.header.spawnTask": ({ ask }: { ask: boolean }) =>
+        ask ? `${appName} wants to spawn an independent task:` : "Independent task",
+    "chatRows.header.condense": "Condense conversation",
+    "chatRows.header.reportBug": "GitHub issue draft",
+    "chatRows.shellIntegration.warning": ({ timeout, profile }: { timeout: string; profile: string }) =>
+        `${appName} sent the command but could not capture the full result. Check its effects before retrying. If your shell starts slowly, increase “${timeout}” in ${appName} settings. If you use Windows PowerShell and have PowerShell 7 installed, try selecting it under “${profile}”.`,
     "chatRows.shellIntegration.stillTrouble": "Still having trouble?",
-    "chatRows.shellIntegration.repeatedIssues":
-        "Since you're experiencing repeated shell integration issues, we recommend switching to Background Terminal mode for better reliability.",
+    "chatRows.shellIntegration.repeatedIssues": `${appName} has repeatedly failed to capture command results. Check the last command before retrying. Background execution does not rely on VS Code shell integration.`,
     "chatRows.shellIntegration.backgroundEnabled": "Background Terminal Enabled",
     "chatRows.shellIntegration.enableBackground": "Enable Background Terminal (Recommended)",
     "chatRows.summary.collapse": "Collapse summary",
@@ -51,21 +66,15 @@ export const rowsEn = {
     "chatRows.compaction.retryingRefit": "Summary refit was interrupted; retrying:",
     "chatRows.compaction.retrying": "Compaction was interrupted; retrying:",
     "chatRows.compaction.completedRefit": "Cumulative summary refit completed:",
-    "chatRows.compaction.completed": "Dline condensed the conversation:",
-    "chatRows.compaction.receivingRefit": "Dline is refitting the cumulative summary:",
-    "chatRows.compaction.receiving": "Dline is condensing the conversation:",
+    "chatRows.compaction.completed": "Conversation condensed",
+    "chatRows.compaction.receivingRefit": "Refitting the cumulative summary",
+    "chatRows.compaction.receiving": "Condensing the conversation",
     "chatRows.compaction.labelRefit": "Refitted summary:",
     "chatRows.compaction.label": "Summary:",
     "chatRows.compaction.labelPartialRetry": "Partial summary (not applied):",
     "chatRows.compaction.labelPartial": "Partial summary:",
     "chatRows.compaction.attempt": ({ attempt, maxAttempts }: { attempt: number; maxAttempts: number }) =>
         `Attempt ${attempt} of ${maxAttempts}`,
-    "chatRows.explanation.generating": "Generating explanation",
-    "chatRows.explanation.failed": "Failed to generate explanation",
-    "chatRows.explanation.cancelled": "Explanation cancelled",
-    "chatRows.explanation.generated": "Generated explanation",
-    "chatRows.explanation.defaultTitle": "code changes",
-    "chatRows.explanation.workingDirectory": "working directory",
     "chatRows.resultStats.start": "Started",
     "chatRows.resultStats.end": "Ended",
     "chatRows.resultStats.elapsed": "Total time",
@@ -73,7 +82,12 @@ export const rowsEn = {
     "chatRows.resultStats.tokenBreakdown": ({ input, output }: { input: string; output: string }) =>
         `${input} in / ${output} out`,
     "chatRows.resultStats.rate": "Avg. output TPS",
-    "chatRows.resultStats.rateBasis": "Output tokens per second over the full interval, including waiting time",
+    "chatRows.resultStats.rateBasis": "Main task output tokens per second of model generation, excluding tool and reply time",
+    "chatRows.resultStats.work": "Work",
+    "chatRows.resultStats.workBasis":
+        "From the first model request through the turn's result, including tools but excluding gaps between turns",
+    "chatRows.resultStats.rounds": "Rounds",
+    "chatRows.resultStats.hit": "Cache hit",
     "chatRows.resultStats.tools": "Tool calls",
     "chatRows.resultStats.compactions": "Compactions",
     "chatRows.completion.viewChanges": "View Changes",
@@ -119,7 +133,7 @@ export const rowsEn = {
     "chatRows.capability.unnamed": "Unnamed capability",
     "chatRows.capability.kind.skill": "Skill",
     "chatRows.capability.kind.workflow": "Workflow",
-    "chatRows.kill.requested": "Dline requested command termination",
+    "chatRows.kill.requested": "Command termination requested",
     "chatRows.kill.terminating": "Terminating command…",
     "chatRows.kill.terminated": "Command terminated",
     "chatRows.kill.alreadyFinished": "Command had already finished",
@@ -128,20 +142,23 @@ export const rowsEn = {
     "chatRows.kill.viewActivity": "View command activity",
     "chatRows.deferred.search": "Waiting for the local tool results. The provider runs this search with the next request.",
     "chatRows.deferred.fetch": "Waiting for the local tool results. The provider runs this fetch with the next request.",
-    "chatRows.webSearch.title.openPage": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to open a web page:" : "Dline opened a web page:",
+    "chatRows.webSearch.title.openPage": ({ ask }: { ask: boolean }) => (ask ? `${appName} wants to open a page:` : "Open page"),
     "chatRows.webSearch.title.findInPage": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to search within a web page:" : "Dline searched within a web page:",
+        ask ? `${appName} wants to search within a web page:` : "Find in page",
     "chatRows.webSearch.title.search": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to search the web for:" : "Dline searched the web for:",
+        ask ? `${appName} wants to search the web:` : "Web search",
     "chatRows.webSearch.execution.hosted": "Hosted",
-    "chatRows.webSearch.execution.dline": "Dline",
+    "chatRows.webSearch.execution.dline": "Local",
+    "chatRows.webSearch.deferred": "Deferred",
+    "chatRows.webSearch.expandQuery": "Expand query",
+    "chatRows.webSearch.collapseQuery": "Collapse query",
     "chatRows.webSearch.collapseResults": "Collapse web search results",
     "chatRows.webSearch.expandResults": "Expand web search results",
-    "chatRows.webSearch.hideResults": "Hide results",
+    "chatRows.webSearch.hideResults": ({ count }: { count: number }) => `Hide results (${count})`,
     "chatRows.webSearch.showResults": ({ count }: { count: number }) => `Show results (${count})`,
-    "chatRows.webFetch.title": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to fetch content from this URL:" : "Dline fetched content from this URL:",
+    "chatRows.webFetch.title": ({ ask }: { ask: boolean }) => (ask ? `${appName} wants to fetch a page:` : "Fetch page"),
+    "chatRows.webFetch.expandRequest": "Expand request",
+    "chatRows.webFetch.collapseRequest": "Collapse request",
     "chatRows.webFetch.collapseContent": "Collapse fetched web content",
     "chatRows.webFetch.expandContent": "Expand fetched web content",
     "chatRows.webFetch.collapseLabel": "Collapse fetched content",
@@ -149,18 +166,94 @@ export const rowsEn = {
     "chatRows.mcp.expandCall": "Expand MCP call",
     "chatRows.mcp.collapseCall": "Collapse MCP call",
     "chatRows.codeExecution.title.bash": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to run a command in the sandbox:" : "Dline ran a command in the sandbox:",
+        ask ? `${appName} wants to run a command in the sandbox:` : "Sandbox command",
     "chatRows.codeExecution.title.textEditor": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to edit a sandbox file:" : "Dline edited a sandbox file:",
+        ask ? `${appName} wants to edit a sandbox file:` : "Sandbox file edit",
     "chatRows.codeExecution.title.code": ({ ask }: { ask: boolean }) =>
-        ask ? "Dline wants to run code in the sandbox:" : "Dline ran code in the sandbox:",
+        ask ? `${appName} wants to run code in the sandbox:` : "Sandbox code execution",
     "chatRows.codeExecution.collapseOutput": "Collapse execution output",
     "chatRows.codeExecution.expandOutput": "Expand execution output",
     "chatRows.codeExecution.hideOutput": "Hide output",
     "chatRows.codeExecution.showOutput": "Show output",
     "chatRows.codeExecution.exitCode": ({ code }: { code: number }) => `Exit code: ${code}`,
     "chatRows.codeExecution.files": "Files",
-    "chatRows.image.status.awaitingApproval": "Dline wants to generate an image",
+    "chatRows.codeExecution.stdout": "Standard output: ",
+    "chatRows.codeExecution.stderr": "Standard error: ",
+    "chatRows.tool.timeout": "Timeout",
+    "chatRows.uiPreview.open": "Preview",
+    "chatRows.uiPreview.openFailed": "Could not open this preview version.",
+    "chatRows.filesystem.title": ({ operation, entryKind }: Pick<FilesystemOperationPresentation, "operation" | "entryKind">) => {
+        const verbs = { create: "Create", delete: "Delete", move: "Move", copy: "Copy", rename: "Rename" }
+        const kinds = { file: "file", directory: "directory", link: "link" }
+        return entryKind ? `${verbs[operation]} ${kinds[entryKind]}` : verbs[operation]
+    },
+    "chatRows.filesystem.truncated": "Clear file",
+    "chatRows.filesystem.pending": "Awaiting approval",
+    "chatRows.filesystem.running": "Working",
+    "chatRows.filesystem.skipped": "Skipped",
+    "chatRows.filesystem.interrupted": "Interrupted",
+    "chatRows.filesystem.completed": "Completed",
+    "chatRows.filesystem.failed": "Failed",
+    "chatRows.filesystem.partial": "Partially completed",
+    "chatRows.filesystem.cancelled": "Cancelled",
+    "chatRows.filesystem.source": "Source",
+    "chatRows.filesystem.target": "Target",
+    "chatRows.filesystem.destination": "Destination",
+    "chatRows.filesystem.scope": "Scope",
+    "chatRows.filesystem.external": "Outside workspace",
+    "chatRows.filesystem.workspace": "Workspace",
+    "chatRows.filesystem.flags": ({ recursive, overwrite }: { recursive: boolean; overwrite: boolean }) =>
+        `Recursive: ${recursive ? "yes" : "no"} · Overwrite: ${overwrite ? "yes" : "no"}`,
+    "chatRows.filesystem.deleteFile": "This file will be moved to the trash.",
+    "chatRows.filesystem.deleteEmpty": "Only an empty directory will be moved to the trash.",
+    "chatRows.filesystem.deleteTree": "This directory and all its contents will be moved to the trash.",
+    "chatRows.filesystem.deleteLink": "Only the link will be moved to the trash, not its target.",
+    "chatRows.filesystem.deleteUnspecified": ({ recursive }: { recursive: boolean }) =>
+        recursive
+            ? "No type specified. Move the entry and any directory contents to the trash. Links are not followed."
+            : "No type specified. Move the entry to the trash. Nonempty directories are kept and links are not followed.",
+    "chatRows.filesystem.moveSource": "After the move, the source path will no longer exist.",
+    "chatRows.filesystem.renameSource": "After renaming, the old name will no longer be available.",
+    "chatRows.filesystem.truncate": "If a file already exists here, its contents will be cleared.",
+    "chatRows.filesystem.replace": ({ recursive }: { recursive: boolean }) =>
+        recursive
+            ? "An existing destination will be removed first, including all contents of a destination directory."
+            : "An existing file or link at the destination will be removed first. Directories will not be replaced.",
+    "chatRows.filesystem.externalWarning": "Checkpoints cannot restore changes outside the workspace.",
+    "chatRows.filesystem.deleted": ({ kind }: { kind: FilesystemEntryKind }) =>
+        ({
+            file: "File deleted.",
+            directory: "Directory deleted.",
+            link: "Link deleted. Its target was not touched.",
+        })[kind],
+    "chatRows.filesystem.destinationRemoved": ({ kind }: { kind: FilesystemEntryKind }) =>
+        ({
+            file: "The previous destination file was removed.",
+            directory: "The previous destination directory and its contents were removed.",
+            link: "The previous destination link was removed, not its target.",
+        })[kind],
+    "chatRows.filesystem.cleared": "The existing file was emptied.",
+    "chatRows.filesystem.noChanges": "No changes made.",
+    "chatRows.filesystem.reason": ({ code }: { code: string }) => fileReasons.get(code) ?? code,
+    "chatRows.filesystem.error": ({ code }: { code: string }) =>
+        code === "delete_failed" ? "Deletion failed. Could not confirm the move to the trash." : `Error: ${code}`,
+    "chatRows.filesystem.counts": ({
+        created,
+        removed,
+        modified,
+        failed,
+        pending,
+    }: NonNullable<FilesystemOperationPresentation["counts"]>) =>
+        [
+            created && `Created ${created}`,
+            removed && `Removed ${removed}`,
+            modified && `Modified ${modified}`,
+            failed && `Failed ${failed}`,
+            pending && `Not run ${pending}`,
+        ]
+            .filter(Boolean)
+            .join(" · "),
+    "chatRows.image.status.awaitingApproval": `${appName} wants to generate an image`,
     "chatRows.image.status.queued": "Image generation queued",
     "chatRows.image.status.started": "Generating image",
     "chatRows.image.status.preview": "Image preview",
@@ -186,7 +279,12 @@ export const rowsEn = {
     "chatRows.qna.previewNotice": "Showing the first 32,768 characters. Use Copy to access the complete response.",
     "chatRows.plan.created": "Plan Created",
     "chatRows.edit.processing": "Processing...",
-    "chatRows.edit.openFile": "Open file in editor",
+    "chatRows.edit.rename": "Rename symbol",
+    "chatRows.edit.replace": "Replace text",
+    "chatRows.edit.preview": "Preview",
+    "chatRows.edit.output": "Full tool output",
+    "chatRows.edit.counts": ({ files, changes }: { files: number; changes: number }) =>
+        `${files} ${files === 1 ? "file" : "files"}, ${changes} ${changes === 1 ? "change" : "changes"}`,
     "chatRows.focusChain.autoApproved": "Auto Approved",
     "chatRows.focusChain.approved": "Approved",
     "chatRows.focusChain.rejected": "Rejected",
@@ -225,10 +323,10 @@ export const rowsEn = {
     "chatRows.reportBug.environment.providerAndModel": "Provider / model",
     "chatRows.reportBug.environment.operatingSystem": "Operating system",
     "chatRows.reportBug.environment.systemInfo": "System info",
-    "chatRows.reportBug.environment.version": "Dline version",
+    "chatRows.reportBug.environment.version": `${appName} version`,
     "chatRows.reportBug.telemetry": "Temporarily share high-density diagnostics for this issue",
     "chatRows.reportBug.telemetryNote": ({ supportCode }: { supportCode: string }) =>
-        `Support code ${supportCode} is added to the issue form. If unchecked, Dline discards this authorization and opens the normal GitHub issue form without diagnostic polling.`,
+        `Support code ${supportCode} is added to the issue form. If unchecked, ${appName} discards this authorization and opens the normal GitHub issue form without diagnostic polling.`,
     "chatRows.searchResults.multiWorkspace": ({ workspace }: { workspace: string }) => `Workspace: ${workspace}`,
     "chatRows.searchResults.expand": "Expand search results",
     "chatRows.searchResults.collapse": "Collapse search results",

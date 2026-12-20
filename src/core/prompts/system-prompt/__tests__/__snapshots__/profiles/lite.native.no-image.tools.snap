@@ -164,18 +164,18 @@
     "type": "function",
     "function": {
       "name": "ask_followup_question",
-      "description": "[TURN-END] Ask one focused question only when continuing requires a user-provided detail or decision that available tools cannot determine, or when at least two failed approaches leave the task genuinely blocked. Avoid unnecessary back-and-forth.",
+      "description": "[TURN-END] Ask one focused question with answer options only when continuing requires a user-provided detail or decision that available tools cannot determine, or when at least two failed approaches leave the task genuinely blocked. Avoid unnecessary back-and-forth.",
       "strict": false,
       "parameters": {
         "type": "object",
         "properties": {
           "question": {
             "type": "string",
-            "description": "The question to ask the user. This should be a clear, specific question that addresses the information you need. Ask only one question."
+            "description": "Ask one specific question. Include enough context to answer it without rereading the conversation."
           },
           "options": {
             "type": "string",
-            "description": "An array of 2-5 options (e.x: \"[\"Option 1\", \"Option 2\", \"Option 3\"]\") for the user to choose from. Each option should be a string describing a possible answer to the single question. You may not always need to provide options, but it may be helpful in many cases where it can save the user from having to type out a response manually. IMPORTANT: NEVER include an option to toggle to Act mode, as this would be something you need to direct the user to do manually themselves if needed."
+            "description": "Required: a JSON array of 2–5 non-blank strings. Write each option as a reply the user can send unchanged. Prefer wording without pronouns, e.g. [\"Check this workspace only\", \"Check all workspaces\"]. When needed, “I” means the user and “you” means Dline, e.g. “I will provide the path” or “You can use the default path”. Never offer switching to Act mode as an option."
           }
         },
         "required": [
@@ -293,7 +293,7 @@
           },
           "requires_approval": {
             "type": "boolean",
-            "description": "A boolean indicating whether this command requires explicit user approval before execution when auto-approve is enabled. Set to true for potentially impactful operations such as installing or uninstalling packages, deleting or overwriting files, changing system configuration, performing network operations, or running commands with other unintended side effects. Set to false for safe operations such as reading files or directories, running development servers, and building projects, or for a series of non-dangerous operations that the user has explicitly authorized."
+            "description": "Set false for safe in-scope commands such as local tests, lint, type checks, and builds. Also set false for a documented maintenance command that only refreshes expected, recoverable generated test artifacts such as prompt snapshots within the authorized scope. Set true for potentially impactful operations such as package installation or removal, deleting or overwriting other files, changing system configuration, network operations, or other unintended side effects, unless the user explicitly authorizes the specific non-dangerous operation. This parameter does not override tool permissions or other approval rules."
           },
           "background": {
             "type": "boolean",

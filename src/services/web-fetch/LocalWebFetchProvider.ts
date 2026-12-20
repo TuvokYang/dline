@@ -1,9 +1,13 @@
-import { UrlContentFetcher } from "@/services/browser/UrlContentFetcher"
+import type { DocumentInputLimits } from "@shared/messages/attached-documents"
+import type { Page } from "puppeteer-core"
+import { type PageMarkdown, UrlContentFetcher } from "@/services/browser/UrlContentFetcher"
+import { readBrowserDocument, type WebDocument } from "./BrowserDocument"
 import { browserFetchDescriptor } from "./browser-fetch-descriptor"
+import { fetchPdf, isPdfUrl, PdfFetchError } from "./PdfResponse"
 
 export interface UrlContentFetcherPort {
-    launchBrowser(signal?: AbortSignal): Promise<void>
-    urlToMarkdown(url: string, signal?: AbortSignal): Promise<string>
+    launchBrowser(signal?: AbortSignal): Promise<Page>
+    urlToMarkdown(url: string, signal?: AbortSignal): Promise<PageMarkdown>
     closeBrowser(): Promise<void>
 }
 
@@ -12,11 +16,11 @@ export interface LocalWebFetchRequest {
     readonly prompt?: string
     readonly signal?: AbortSignal
     readonly timeoutMs?: number
+    readonly pdfLimits?: DocumentInputLimits
 }
 
-export interface LocalWebFetchResponse {
+export type LocalWebFetchResponse = WebDocument & {
     readonly url: string
-    readonly content: string
     readonly source: typeof browserFetchDescriptor.source
 }
 
@@ -37,12 +41,11 @@ function abortError(signal: AbortSignal): Error {
 }
 
 function waitForAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-    if (signal.aborted) {
-        return Promise.reject(abortError(signal))
-    }
     return new Promise<T>((resolve, reject) => {
         const onAbort = () => reject(abortError(signal))
-        signal.addEventListener("abort", onAbort, { once: true })
+        // The operation can abort synchronously during startup. Still observe its settlement.
+        if (signal.aborted) onAbort()
+        else signal.addEventListener("abort", onAbort, { once: true })
         promise.then(
             (value) => {
                 signal.removeEventListener("abort", onAbort)
@@ -83,25 +86,40 @@ export class BrowserWebFetchProvider implements LocalWebFetchProvider {
     constructor(private readonly createFetcher: () => UrlContentFetcherPort = () => new UrlContentFetcher()) {}
 
     async fetch(request: LocalWebFetchRequest): Promise<LocalWebFetchResponse> {
-        const fetcher = this.createFetcher()
+        const url = new URL(request.url)
+        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+            throw new PdfFetchError("downloadBlocked")
+        }
         const timeoutMs = request.timeoutMs ?? DEFAULT_WEB_FETCH_TIMEOUT_MS
         if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
             throw new Error("Web fetch timeout must be a positive finite number")
         }
         const cancellation = createCancellationScope(request.signal, timeoutMs)
+        const source = { ...browserFetchDescriptor.source }
+        if (isPdfUrl(request.url)) {
+            try {
+                cancellation.signal.throwIfAborted()
+                const pdf = await waitForAbort(fetchPdf(request.url, request.pdfLimits, cancellation.signal), cancellation.signal)
+                return { pdf, statusCode: 200, url: request.url, source }
+            } finally {
+                cancellation.dispose()
+            }
+        }
+        const fetcher = this.createFetcher()
         let response: LocalWebFetchResponse | undefined
         let operationFailed = false
         let operationError: unknown
         try {
             response = await waitForAbort(
                 (async () => {
-                    await fetcher.launchBrowser(cancellation.signal)
-                    const content = await fetcher.urlToMarkdown(request.url, cancellation.signal)
-                    return {
-                        url: request.url,
-                        content,
-                        source: { ...browserFetchDescriptor.source },
-                    }
+                    const page = await fetcher.launchBrowser(cancellation.signal)
+                    const document = await readBrowserDocument(
+                        page,
+                        () => fetcher.urlToMarkdown(request.url, cancellation.signal),
+                        request.pdfLimits,
+                        cancellation.signal,
+                    )
+                    return { ...document, url: request.url, source }
                 })(),
                 cancellation.signal,
             )
@@ -118,7 +136,6 @@ export class BrowserWebFetchProvider implements LocalWebFetchProvider {
         } catch (error) {
             closeFailed = true
             closeError = error
-            void closePromise.catch(() => undefined)
         } finally {
             cancellation.dispose()
         }

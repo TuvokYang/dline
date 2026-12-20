@@ -1,4 +1,4 @@
-import { credentials as grpcCredentials } from "@grpc/grpc-js"
+import { Metadata as GrpcMetadata, credentials as grpcCredentials } from "@grpc/grpc-js"
 import { OTLPLogExporter as OTLPLogExporterGRPC } from "@opentelemetry/exporter-logs-otlp-grpc"
 import { OTLPLogExporter as OTLPLogExporterHTTP } from "@opentelemetry/exporter-logs-otlp-http"
 import { OTLPLogExporter as OTLPLogExporterProto } from "@opentelemetry/exporter-logs-otlp-proto"
@@ -20,6 +20,21 @@ import { wrapLogsExporterWithDiagnostics, wrapMetricsExporterWithDiagnostics } f
 /**
  * Create a console log exporter
  */
+
+/**
+ * gRPC exporters take arbitrary headers as gRPC metadata rather than a plain
+ * record, because metadata keys may repeat and the transport owns their
+ * encoding. OTLP callers only ever supply single-valued authentication headers.
+ */
+function grpcMetadata(headers?: Record<string, string>): GrpcMetadata | undefined {
+    if (!headers) return undefined
+
+    const metadata = new GrpcMetadata()
+    for (const [key, value] of Object.entries(headers)) {
+        metadata.set(key, value)
+    }
+    return metadata
+}
 export function createConsoleLogExporter(): ConsoleLogRecordExporter {
     return new ConsoleLogRecordExporter()
 }
@@ -56,7 +71,7 @@ export function createOTLPLogExporter(
                 exporter = new OTLPLogExporterGRPC({
                     url: grpcEndpoint,
                     credentials: credentials,
-                    headers,
+                    metadata: grpcMetadata(headers),
                 })
                 break
             }
@@ -123,7 +138,7 @@ export function createOTLPMetricReader(
                 exporter = new OTLPMetricExporterGRPC({
                     url: grpcEndpoint,
                     credentials: credentials,
-                    headers,
+                    metadata: grpcMetadata(headers),
                 })
                 break
             }

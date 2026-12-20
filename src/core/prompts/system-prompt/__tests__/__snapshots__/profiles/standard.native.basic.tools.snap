@@ -18,7 +18,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -48,7 +48,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -82,7 +82,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -115,7 +115,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -149,7 +149,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -174,7 +174,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -188,22 +188,22 @@
     "type": "function",
     "function": {
       "name": "ask_followup_question",
-      "description": "[TURN-END] Ask one focused question only when continuing requires a user-provided detail or decision that available tools cannot determine, or when at least two failed approaches leave the task genuinely blocked. Avoid unnecessary back-and-forth.",
+      "description": "[TURN-END] Ask one focused question with answer options only when continuing requires a user-provided detail or decision that available tools cannot determine, or when at least two failed approaches leave the task genuinely blocked. Avoid unnecessary back-and-forth.",
       "strict": false,
       "parameters": {
         "type": "object",
         "properties": {
           "question": {
             "type": "string",
-            "description": "The question to ask the user. This should be a clear, specific question that addresses the information you need. Ask only one question."
+            "description": "Ask one specific question. Include enough context to answer it without rereading the conversation."
           },
           "options": {
             "type": "string",
-            "description": "An array of 2-5 options (e.x: \"[\"Option 1\", \"Option 2\", \"Option 3\"]\") for the user to choose from. Each option should be a string describing a possible answer to the single question. You may not always need to provide options, but it may be helpful in many cases where it can save the user from having to type out a response manually. IMPORTANT: NEVER include an option to toggle to Act mode, as this would be something you need to direct the user to do manually themselves if needed."
+            "description": "Required: a JSON array of 2–5 non-blank strings. Write each option as a reply the user can send unchanged. Prefer wording without pronouns, e.g. [\"Check this workspace only\", \"Check all workspaces\"]. When needed, “I” means the user and “you” means Dline, e.g. “I will provide the path” or “You can use the default path”. Never offer switching to Act mode as an option."
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -254,7 +254,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -300,7 +300,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -329,7 +329,7 @@
           },
           "requires_approval": {
             "type": "boolean",
-            "description": "A boolean indicating whether this command requires explicit user approval before execution when auto-approve is enabled. Set to true for potentially impactful operations such as installing or uninstalling packages, deleting or overwriting files, changing system configuration, performing network operations, or running commands with other unintended side effects. Set to false for safe operations such as reading files or directories, running development servers, and building projects, or for a series of non-dangerous operations that the user has explicitly authorized."
+            "description": "Set false for safe in-scope commands such as local tests, lint, type checks, and builds. Also set false for a documented maintenance command that only refreshes expected, recoverable generated test artifacts such as prompt snapshots within the authorized scope. Set true for potentially impactful operations such as package installation or removal, deleting or overwriting other files, changing system configuration, network operations, or other unintended side effects, unless the user explicitly authorizes the specific non-dangerous operation. This parameter does not override tool permissions or other approval rules."
           },
           "background": {
             "type": "boolean",
@@ -414,7 +414,7 @@
     "type": "function",
     "function": {
       "name": "web_fetch",
-      "description": "Retrieves readable webpage content from a specified URL.",
+      "description": "Retrieves readable web pages and, when supported by the current model, PDFs from HTTP(S) URLs.",
       "strict": false,
       "parameters": {
         "type": "object",
@@ -425,7 +425,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -458,7 +458,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -491,7 +491,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -522,7 +522,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -633,7 +633,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -676,7 +676,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -720,7 +720,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -747,11 +747,176 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
           "input"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "filesystem_operation",
+      "description": "Create an empty file or directory, or delete, copy, or move filesystem entries without a shell. For file contents, use write_to_file. Every call requires approval under the tool's policy. Only completed means success. A partial result reports recorded changes, failed steps, and work not executed; inspect the affected paths before continuing. An error reports the failing path and code; a structured cancelled result records no changes. If a restored call has no usable result or only a generic interruption notice, its effects are unknown: verify the affected paths before retrying. Do not assume nothing changed or that changes were rolled back.",
+      "strict": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "description": "Use create, delete, copy, or move. To rename a file or directory, use move with a new name in the same parent directory; never pass rename as the operation.",
+            "enum": [
+              "create",
+              "delete",
+              "copy",
+              "move"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "The source for copy or move, otherwise the target. Use a workspace-relative path, optionally prefixed with @root: in multi-root workspaces. Use an absolute path outside the workspace."
+          },
+          "destination_path": {
+            "type": "string",
+            "description": "Required for copy and move. Omit for create or delete. Uses the same path syntax as path."
+          },
+          "entry_type": {
+            "type": "string",
+            "description": "file or directory. Required for create. For other operations supply the known type as a precondition, especially for deletion. Do not guess from a filename; omit for a link or when the type is unknown.",
+            "enum": [
+              "file",
+              "directory"
+            ]
+          },
+          "recursive": {
+            "type": "boolean",
+            "description": "Set true to delete a non-empty directory, copy a directory, or replace an existing directory with copy or move. Omit for create. Defaults to false."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Permit replacing an existing destination for copy or move, or truncating an existing regular file to empty for create. Omit for delete. Defaults to false. Scope-based auto-approval for overwrite also requires delete permission in the same approval scope."
+          },
+          "create_parents": {
+            "type": "boolean",
+            "description": "Permit creation of missing parent directories for create, copy, or move. Defaults to false."
+          },
+          "access": {
+            "type": "string",
+            "description": "Declare write. Even if you declare read, this operation still requires write permission.",
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "is_safe": {
+            "type": "boolean",
+            "description": "Use true for a safe, authorized operation on known workspace targets, including moving a project file or removing a recoverable task-generated file. The operation name alone does not determine safety. Use false for uncertain scope, unexpected data loss, or destructive external changes. False blocks scope-based auto-approval."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Use external if either path is outside the workspace, otherwise workspace. Declaring workspace cannot reduce the actual scope.",
+            "enum": [
+              "workspace",
+              "external"
+            ]
+          },
+          "requires_approval": {
+            "type": "boolean",
+            "description": "Use false for routine authorized workspace work so the user's Auto-Approve settings decide. Use true when a separate confirmation is needed. False does not grant permission. Task-wide approval settings still apply."
+          },
+          "task_progress": {
+            "type": "string",
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
+          }
+        },
+        "required": [
+          "operation",
+          "path",
+          "access",
+          "is_safe",
+          "scope",
+          "requires_approval"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "preview",
+      "description": "Show a preview in chat. Supply exactly one of content, path, or change. Images, video, SVG and passive HTML display inline. Returns preview and version IDs for a saved revision or a linked workspace video. No external URLs or host commands. Markdown may also show an image data URL or a fenced SVG directly.",
+      "strict": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "A complete HTML document or SVG source, or a PNG, SVG, MP4 or WebM data URL (base64). Maximum 256 KiB. Use change for multiple virtual files or revisions."
+          },
+          "path": {
+            "type": "string",
+            "description": "One workspace-relative file. For .mp4 or .webm, link the current file at that path without copying it (maximum 1 GB = 1,000,000,000 raw bytes). Playback requires the path to remain accessible; reopening shows its current contents, not a snapshot. For .html, .htm, .svg or .png, capture just that file, up to 256 KiB after encoding. No linked resources. Do not combine with run=true."
+          },
+          "change": {
+            "type": "string",
+            "description": "JSON string. For standalone media use {\"kind\":\"create\",\"title\":\"…\",\"framework\":\"html\",\"files\":[{\"path\":\"plot.svg\",\"content\":\"<svg …>…</svg>\"}]}. Supply exactly one .svg (SVG source or data URL), .png, .mp4 or .webm (matching base64 data URL); 256 KiB per encoded file. For a page use index.html and local JS/CSS files. React, Vue and Angular source may be saved using \"react\", \"vue\" or \"angular\" instead of \"html\" but not run. To update: {\"kind\":\"update\",\"previewId\":\"…\",\"baseId\":\"…\",\"edits\":[{\"kind\":\"add|replace|delete\",\"path\":\"…\",\"content\":\"…\"}]}. Choose one edit kind; omit content for delete. Use relative virtual paths with / separators. Omitted files are inherited. Use the latest base, or set \"derive\":true only to branch from an older version."
+          },
+          "run": {
+            "type": "boolean",
+            "description": "Defaults to false. Set true to request opening the new media or running the saved index.html in the isolated desktop viewer. Video playback is user-controlled. run=requested does not prove the content loaded or ran."
+          },
+          "task_progress": {
+            "type": "string",
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "read_ui_preview",
+      "description": "Read the file list or text from an exact published UI preview version in this task. Use the IDs returned by preview. Linked videos expose metadata only, never video bytes. Drafts, host files and other tasks cannot be read with this tool.",
+      "strict": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "description": "The previewId returned by the preview tool."
+          },
+          "version_id": {
+            "type": "string",
+            "description": "The exact versionId returned by the preview tool."
+          },
+          "path": {
+            "type": "string",
+            "description": "A relative virtual file path listed in that version. Omit to list files."
+          },
+          "start_line": {
+            "type": "integer",
+            "description": "The first line to read, starting at 1. Only valid when path is supplied."
+          },
+          "end_line": {
+            "type": "integer",
+            "description": "The last line to read, inclusive. Only valid with path, and at most 200 lines per read. Large text may be truncated."
+          },
+          "task_progress": {
+            "type": "string",
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
+          }
+        },
+        "required": [
+          "preview_id",
+          "version_id"
         ],
         "additionalProperties": false
       }
@@ -802,7 +967,7 @@
         "properties": {
           "new_plan": {
             "type": "string",
-            "description": "The complete proposed TODO list with a # Title, optional ## Section headings, and at least one non-empty checklist item."
+            "description": "The complete proposed TODO list with a # Title, optional ## Section headings, and at least one non-empty item. Preserve valid completions and pending work. Split independent outcomes, not individual file edits."
           },
           "reason": {
             "type": "string",
@@ -930,7 +1095,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -999,7 +1164,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [
@@ -1028,7 +1193,7 @@
           },
           "task_progress": {
             "type": "string",
-            "description": "Omit task_progress when no TODO item is being created or updated. When provided, include at least one non-empty checklist item. During an existing checklist, send exact newly completed items and at most one exact current item; the current item may be sent by itself. Do not repeat the full checklist or change its structure. Use a full checklist only for initial creation or after all current items are complete and a new phase begins."
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [

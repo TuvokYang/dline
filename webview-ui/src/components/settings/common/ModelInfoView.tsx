@@ -1,4 +1,6 @@
 import { geminiModels, ModelInfo } from "@shared/api"
+import type { ApiFormat } from "@shared/proto/dline/models/metadata"
+import { nativeToolSupport } from "@shared/providers/api-format"
 import { CheckIcon, MinusIcon } from "lucide-react"
 import { useId } from "react"
 import styled from "styled-components"
@@ -101,6 +103,7 @@ const formatCompactContext = (contextWindow: number | undefined, t: UiTranslator
 // ========== Props ==========
 
 interface ModelInfoViewProps {
+    apiFormat?: ApiFormat
     selectedModelId: string
     modelInfo: ModelInfo
     isPopup?: boolean
@@ -114,6 +117,7 @@ interface ModelInfoViewProps {
 // ========== Component ==========
 
 export const ModelInfoView = ({
+    apiFormat,
     selectedModelId,
     modelInfo,
     isPopup,
@@ -139,7 +143,7 @@ export const ModelInfoView = ({
     // `undefined` when the model never declared caching; Gemini hides the row
     // entirely because this build carries no cache path for it.
     const hasCaching = isGemini ? false : supportsPromptCache(modelInfo)
-    const hasNativeTools = modelInfo.capabilities?.supportsTools === true
+    const hasNativeTools = nativeToolSupport(modelInfo.capabilities?.supportsTools, apiFormat ?? modelInfo.apiFormats?.[0])
     const hasReasoning =
         modelInfo.capabilities?.supportsReasoning !== false &&
         (modelInfo.capabilities?.supportsReasoning === true || modelInfo.capabilities?.thinking?.supported === true)
@@ -232,12 +236,16 @@ export const ModelInfoView = ({
                     </ProfileField>
                 ) : null}
             </AdvancedSection>
-            <PricingEditor
-                peakOffPeakLabels={peakOffPeakLabels}
-                pricing={modelInfo.pricing}
-                readOnly={true}
-                showCachePrices={modelInfo.capabilities?.supportsPromptCache === true}
-            />
+            <section
+                aria-label={t("settings.ui.pricing")}
+                className="mt-[var(--profile-group-gap,12px)] border-t border-editor-widget-border/60 pt-[var(--profile-field-gap,8px)]">
+                <PricingEditor
+                    peakOffPeakLabels={peakOffPeakLabels}
+                    pricing={modelInfo.pricing}
+                    readOnly={true}
+                    showCachePrices={modelInfo.capabilities?.supportsPromptCache === true}
+                />
+            </section>
         </div>
     )
 }

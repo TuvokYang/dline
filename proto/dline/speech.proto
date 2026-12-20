@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package dline;
+
+import "dline/common.proto";
+
+option go_package = "github.com/dline/grpc-go/dline";
+option java_multiple_files = true;
+option java_package = "bot.dline.proto";
+
+service SpeechService {
+  rpc listSpeechProfiles(EmptyRequest) returns (SpeechProfilesResponse);
+  rpc subscribeToSpeechInput(EmptyRequest) returns (stream SpeechInputEvent);
+  rpc startSpeechInput(EmptyRequest) returns (SpeechInputEvent);
+  rpc stopSpeechInput(EmptyRequest) returns (SpeechTranscriptionResponse);
+  rpc cancelSpeechInput(EmptyRequest) returns (Empty);
+}
+
+message SpeechProfileOption {
+  string id = 1;
+  string name = 2;
+  string provider = 3;
+  string provider_display_name = 4;
+}
+
+message SpeechProfilesResponse {
+  repeated SpeechProfileOption profiles = 1;
+  optional string selected_profile_id = 2;
+  bool enabled = 3;
+  bool recorder_available = 4;
+}
+
+enum SpeechInputState {
+  SPEECH_INPUT_STATE_IDLE = 0;
+  SPEECH_INPUT_STATE_RECORDING = 1;
+  SPEECH_INPUT_STATE_TRANSCRIBING = 2;
+}
+
+message SpeechLevelFrame {
+  int32 offset_ms = 1;
+  double level_db = 2;
+}
+
+message SpeechInputError {
+  string code = 1;
+  string message = 2;
+}
+
+message SpeechInputEvent {
+  SpeechInputState state = 1;
+  optional string profile_id = 2;
+  repeated SpeechLevelFrame frames = 3;
+  optional SpeechLevelFrame frame = 4;
+  optional SpeechInputError error = 5;
+  bool snapshot = 6;
+  bool auto_stopped = 7;
+}
+
+message SpeechUsage {
+  int32 audio_duration_ms = 1;
+  int32 billed_seconds = 2;
+  double amount = 3;
+  string currency = 4;
+  double price_per_hour = 5;
+}
+
+message SpeechTranscriptionResponse {
+  string text = 1;
+  optional string request_id = 2;
+  optional SpeechUsage usage = 3;
+}

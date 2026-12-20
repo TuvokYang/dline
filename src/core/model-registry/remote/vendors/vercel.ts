@@ -1,12 +1,12 @@
 /**
  * Vercel AI Gateway `GET /v1/models`.
  *
- * The gateway aggregates other vendors, so the listing is authoritative and
- * replaces the stored catalog. Reasoning tags declare coarse support only;
- * absent mode, effort and budget metadata stays unknown.
+ * Declared fields are authoritative and overlay the stored model metadata.
+ * Reasoning tags declare coarse support only; absent mode, effort and budget
+ * metadata is not a declaration and must not erase existing fields.
  */
 import { flatMeteredPricing } from "@shared/providers/pricing-shape"
-import type { ModelCapabilities, ModelPricing } from "@shared/providers/types"
+import type { ModelCapabilities, ModelInfo, ModelPricing } from "@shared/providers/types"
 import type { ProviderModelReconciliationMode } from "../../provider-model-reconciliation"
 import { isRecord, ModelListingSource, readPerMillionPrice, readPositiveNumber, readString } from "../model-listing-source"
 import type { ProviderRemoteContext } from "../model-source"
@@ -23,7 +23,8 @@ export class VercelAiGatewayModelSource extends ModelListingSource {
     readonly providerName = "Vercel AI Gateway"
     /** The gateway lists its catalog publicly. */
     override readonly requiresApiKey = false
-    override readonly reconciliation: ProviderModelReconciliationMode = "replace"
+    readonly publicCatalog = true
+    override readonly reconciliation: ProviderModelReconciliationMode = "overlay-remote"
     protected override readonly defaultBaseUrl = "https://ai-gateway.vercel.sh/v1"
 
     /** `include_mappings` makes the gateway report the upstream model ids. */
@@ -38,12 +39,12 @@ export class VercelAiGatewayModelSource extends ModelListingSource {
         return typeof raw.id === "string" && raw.id.length > 0
     }
 
-    protected override readModelName(raw: unknown, modelId: string): string {
-        return readString(raw, "name") ?? modelId
+    protected override toModelInfo(raw: unknown, modelId: string): ModelInfo {
+        return { ...super.toModelInfo(raw, modelId), name: readString(raw, "name") }
     }
 
-    protected override readDescription(raw: unknown): string {
-        return readString(raw, "description") ?? ""
+    protected override readDescription(raw: unknown): string | undefined {
+        return readString(raw, "description")
     }
 
     protected override readContextWindow(raw: unknown): number | undefined {
@@ -58,10 +59,9 @@ export class VercelAiGatewayModelSource extends ModelListingSource {
         const supportsReasoning = isRecord(raw) && Array.isArray(raw.tags) ? readTags(raw).includes("reasoning") : undefined
 
         return {
-            maxTokens: this.readMaxTokens(raw) ?? 0,
-            contextWindow: this.readContextWindow(raw) ?? 0,
-            // The gateway does not report image support, so assume every model has it.
-            supportsImages: true,
+            maxTokens: this.readMaxTokens(raw),
+            contextWindow: this.readContextWindow(raw),
+            // The gateway does not declare image support. Preserve the stored capability.
             // A published cache rate is a price, not a capability flag, so the
             // capability stays unresolved here; `readPricing` still reads every rate.
             supportsReasoning,

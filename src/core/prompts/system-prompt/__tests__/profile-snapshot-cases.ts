@@ -1,7 +1,7 @@
 import { DISABLED_WEB_SEARCH_ROUTING_PLAN, HOSTED_WEB_SEARCH_ROUTING_PLAN } from "../../__tests__/web-search-routing-fixtures"
+import { PromptProfile } from "../../profiles/types"
 import type { SystemPromptContext } from "../context"
 
-export type SnapshotProfile = "standard" | "lite"
 export type SnapshotTransport = "native" | "xml"
 
 export interface ProfileSnapshotCase {
@@ -44,11 +44,11 @@ export const PROFILE_SNAPSHOT_CASES: readonly ProfileSnapshotCase[] = [
     },
 ]
 
-export const SNAPSHOT_PROFILES: readonly SnapshotProfile[] = ["standard", "lite"]
+export const SNAPSHOT_PROFILES = [PromptProfile.Standard, PromptProfile.Lite] as const
 export const SNAPSHOT_TRANSPORTS: readonly SnapshotTransport[] = ["native", "xml"]
 
 export function profileSnapshotName(
-    profile: SnapshotProfile,
+    profile: PromptProfile,
     transport: SnapshotTransport,
     caseId: ProfileSnapshotCase["id"],
     kind: "prompt" | "tools",

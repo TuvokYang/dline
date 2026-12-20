@@ -168,10 +168,8 @@ e2e(
         await expect(sidebar.getByText("README.md", { exact: false }).last()).toBeVisible({ timeout: 60_000 })
         await sidebar.getByTestId("chat-input").fill(READ_NOTE)
         await approve.click()
-        // A lone read renders as a tool group titled "Dline read 1 file:". When its round restore point lands
-        // before it, the two fold into an exploration run titled "Dline read 1 file". Checkpoint timing decides
-        // which one appears, and both are correct, so the locator accepts either title.
-        const readSummary = sidebar.getByText(/^Dline read 1 file:?$/)
+        // With a round checkpoint, the exploration run omits the tool group's trailing colon.
+        const readSummary = sidebar.getByText(/^Read 1 file:?$/)
         await expect(readSummary).toBeVisible({ timeout: 60_000 })
         await expect(sidebar.getByText("WORK_DAILY_READ_COMPLETE", { exact: true })).toBeVisible({
             timeout: 60_000,
@@ -196,13 +194,14 @@ e2e(
         })
         const commandCard = sidebar.getByTestId("command-card").last()
         await expect(commandCard.getByRole("button", { name: COMMAND, exact: true })).toBeVisible()
-        await expect(commandCard.getByTestId("command-output-summary")).toContainText("WORK_DAILY_COMMAND_END")
-        // Completed cards fold into a summary; open the card to read its metadata.
+        await expect(commandCard.getByTestId("command-preview")).toHaveText(COMMAND)
+        await expect(commandCard.getByTestId("command-output-scroll")).toHaveCount(0)
         // Keep the directory separate from the executable command and verify its stored value below.
         await commandCard.getByRole("button", { name: COMMAND, exact: true }).click()
+        await expect(commandCard.getByTestId("command-output-scroll")).toContainText("WORK_DAILY_COMMAND_END")
         const workdirectory = commandCard.getByTestId("command-workdirectory")
         await expect(workdirectory).toBeVisible()
-        await expect(workdirectory).toHaveText(workspaceDir)
+        await expect(workdirectory.getByText(workspaceDir, { exact: true })).toBeVisible()
         const commandTaskId = await workTaskIdByMarker(dlineDocsDir, TASK_TEXT)
         const storedCommand = (await readTaskUiMessages(dlineDocsDir, commandTaskId)).find(
             (message) => message.command === COMMAND,

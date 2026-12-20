@@ -24,6 +24,7 @@ import {
     expandWorkProfileCard,
     finishWorkSettings,
     getWorkProfileCard,
+    openWebToolsMode,
     openWorkHistoryTask,
     openWorkSettings,
     readWorkProfileCatalogText,
@@ -104,9 +105,13 @@ function expectProviderRequest(
     expect(consumption.contractError).toBeUndefined()
 }
 
-async function openSidebar(app: ElectronApplication, helper: E2ETestHelper): Promise<{ page: Page; sidebar: Frame }> {
+async function openSidebar(
+    app: ElectronApplication,
+    helper: E2ETestHelper,
+    options?: { restoring: boolean },
+): Promise<{ page: Page; sidebar: Frame }> {
     const page = await app.firstWindow()
-    await E2ETestHelper.openClineSidebar(page)
+    await E2ETestHelper.openClineSidebar(page, options)
     const sidebar = await helper.getSidebar(page)
     await E2ETestHelper.dismissWhatsNewModal(sidebar)
     await prepareWorkSession(sidebar, helper)
@@ -349,7 +354,7 @@ e2e(
             helper.clearCachedFrame()
 
             app = await openVSCode(workspaceDir)
-            ;({ page, sidebar } = await openSidebar(app, helper))
+            ;({ page, sidebar } = await openSidebar(app, helper, { restoring: true }))
             await openWorkSettings(page, sidebar)
             const reopenedOpenAiCard = await expandWorkProfileCard(sidebar, E2E_PROFILE_NAMES.mockOpenAi)
             await expect(reopenedOpenAiCard.locator('vscode-text-field[placeholder="Enter base URL..."] input')).toHaveValue(
@@ -360,7 +365,7 @@ e2e(
             )
             const reopenedAnthropicCard = await expandWorkProfileCard(sidebar, RENAMED_ANTHROPIC_PROFILE)
             await expect(workModelPickerInput(reopenedAnthropicCard)).toHaveValue(ANTHROPIC_MODEL)
-            await expect(reopenedAnthropicCard.getByRole("combobox", { name: "Web Tools mode" })).toHaveValue("2")
+            await expect(await openWebToolsMode(reopenedAnthropicCard)).toHaveValue("2")
             await expect(
                 reopenedAnthropicCard.locator('vscode-text-field[placeholder="Default: https://api.anthropic.com"] input'),
             ).toHaveValue(anthropicProfile.baseUrl)

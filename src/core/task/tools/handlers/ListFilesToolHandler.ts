@@ -52,7 +52,7 @@ export class ListFilesToolHandler implements IFullyManagedTool {
         const recursive = recursiveRaw?.toLowerCase() === "true"
 
         // Extract provider using the proven pattern from ReportBugHandler
-        const apiConfig = config.services.stateManager.getApiConfiguration()
+        const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
         const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
         const provider = resolveProvider(apiConfig, currentMode)
 
@@ -63,18 +63,6 @@ export class ListFilesToolHandler implements IFullyManagedTool {
             return await config.callbacks.sayAndCreateMissingParamError(this.name, "path", undefined, block.ts)
         }
         if (!relDirPath) throw new Error("Validated list-files path is missing")
-
-        // Check clineignore access before performing any IO.
-        // Increment the counter so repeated attempts at blocked paths
-        // accumulate toward the yolo-mode mistake limit.
-        const accessValidation = this.validator.checkClineIgnorePath(relDirPath)
-        if (!accessValidation.ok) {
-            config.taskState.consecutiveMistakeCount++
-            if (!config.isSubagentExecution) {
-                await config.callbacks.say("clineignore_error", relDirPath)
-            }
-            return formatResponse.toolError(formatResponse.clineIgnoreError(relDirPath))
-        }
 
         let absolutePath: string
         let displayPath: string
@@ -87,6 +75,15 @@ export class ListFilesToolHandler implements IFullyManagedTool {
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error)
             return formatResponse.toolError(`Error listing files: ${errorMessage}`)
+        }
+
+        const accessValidation = this.validator.checkClineIgnorePath(relDirPath, absolutePath)
+        if (!accessValidation.ok) {
+            config.taskState.consecutiveMistakeCount++
+            if (!config.isSubagentExecution) {
+                await config.callbacks.say("clineignore_error", relDirPath)
+            }
+            return formatResponse.toolError(formatResponse.clineIgnoreError(relDirPath))
         }
 
         // Determine workspace context for telemetry

@@ -17,13 +17,24 @@ import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient } from "@/services/grpc-client"
 import { CapabilityRichText } from "./CapabilityRichText"
+import { SubagentCapabilityGroup, SubagentCapabilityList, SubagentSourceHeading } from "./SubagentCapabilityList"
+import capabilityStyles from "./SubagentCapabilityList.module.css"
+import { type McpChoiceGroup, SubagentMcpList } from "./SubagentMcpList"
 import useSubagentConfig, { type SubagentConfig } from "./useSubagentConfig"
 
 interface SubagentRowProps {
     agent: SubagentInfo
+    directory?: {
+        tools?: ToolGroup[]
+        candidates?: SubagentCapabilitiesResponse
+        profiles: Pick<ApiProfile, "name" | "id">[]
+        loaded: boolean
+        error?: string | null
+        reloadProfiles: () => Promise<unknown>
+    }
     isGlobal: boolean
     onToggle: (path: string, enabled: boolean) => Promise<void> | void
-    onDelete: () => void
+    onDelete?: () => void
 }
 
 type ResourceTab = "rules" | "skills" | "workflows" | "mcp"
@@ -44,6 +55,11 @@ interface Choice {
     unavailableReason?: string
     selected: boolean
     requires: string[]
+}
+
+interface McpChoice extends Choice {
+    server: string
+    kind: "tools" | "resources"
 }
 
 const TABS: Tab[] = ["tools", "rules", "skills", "workflows", "mcp"]
@@ -75,6 +91,16 @@ const ruleKey = (rule: { scope: string; path: string }) => JSON.stringify([rule.
 const mcpKey = (server: string, kind: string, value: string) => JSON.stringify([server, kind, value])
 const mcpSource = (name: string, displayName?: string) =>
     displayName && displayName !== name ? `${displayName} (${name})` : name
+const toolGroupLabel = (name: string, t: UiTranslator) => {
+    switch (name) {
+        case "Read-only":
+            return t("capabilities.subagent.source.readOnly")
+        case "Write":
+            return t("capabilities.subagent.source.write")
+        default:
+            return name
+    }
+}
 const sourceName = (scope: string, t: UiTranslator) => {
     switch (scope) {
         case "global":
@@ -132,8 +158,8 @@ function resourceChoices(
     return [...choices.values()]
 }
 
-function mcpChoices(catalog: SubagentCapabilitiesResponse["mcp"], config: SubagentConfig, t: UiTranslator): Choice[] {
-    const choices = new Map<string, Choice>()
+function mcpChoices(catalog: SubagentCapabilitiesResponse["mcp"], config: SubagentConfig, t: UiTranslator): McpChoice[] {
+    const choices = new Map<string, McpChoice>()
     for (const server of catalog) {
         const selected = config.mcp.filter((item) => item.server === server.name)
         const source = mcpSource(server.name, server.displayName)
@@ -217,14 +243,14 @@ function SelectionRow({
     const locked = disabled || item.required || !item.available || missing.length > 0
     const invalid = (item.required || item.selected) && (!item.available || missing.length > 0)
     return (
-        <div className="rounded px-2 py-2 hover:bg-foreground/5">
-            <label className={`flex gap-2.5 ${invalid ? "text-error" : locked ? "opacity-70" : "cursor-pointer"}`}>
+        <div className={`rounded px-2 py-2 ${tab === "mcp" ? "hover:bg-foreground/5" : capabilityStyles.item}`}>
+            <label className={`flex gap-2.5 ${invalid ? "text-error" : locked ? "cursor-default" : "cursor-pointer"}`}>
                 <input
                     aria-describedby={`${id}-description`}
                     aria-invalid={invalid || undefined}
                     aria-label={choiceLabel(tab, item, t)}
                     checked={item.required || item.selected}
-                    className="mt-0.5 shrink-0 accent-[var(--vscode-button-background)]"
+                    className="mt-0.5 size-3.5 shrink-0"
                     disabled={locked}
                     onChange={(event) => onChange(event.target.checked)}
                     type="checkbox"
@@ -240,9 +266,9 @@ function SelectionRow({
                                 {t(item.kind === "tools" ? "capabilities.subagent.tool" : "capabilities.subagent.resource")}
                             </span>
                         )}
-                        <span className="ml-auto text-[10px] text-description">{item.sourceLabel ?? item.source}</span>
+                        <span className="ml-auto text-[10px] text-foreground/95">{item.sourceLabel ?? item.source}</span>
                     </span>
-                    <span className="mt-1 block text-xs text-description" id={`${id}-description`}>
+                    <span className="mt-1 block text-xs text-foreground/95" id={`${id}-description`}>
                         {item.description}
                         {tab === "rules" && item.path && item.path !== item.name && (
                             <span className="block break-all">{item.path}</span>
@@ -282,23 +308,32 @@ function SelectionRow({
 }
 
 /** Production editor: independent directories, bounded reads, field-only patches. */
-const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onToggle, onDelete }) => {
+const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onToggle, onDelete, directory }) => {
     const { t } = useUiTranslation()
     const id = useId()
     const [expanded, setExpanded] = useState(false)
     const [tab, setTab] = useState<Tab>("tools")
     const [query, setQuery] = useState("")
     const [reload, setReload] = useState(0)
-    const [toolGroups, setToolGroups] = useState<ToolGroup[]>([])
-    const [capabilities, setCapabilities] = useState<SubagentCapabilitiesResponse>({
+    const [fallbackTools, setToolGroups] = useState<ToolGroup[]>([])
+    const [fallbackChoices, setCapabilities] = useState<SubagentCapabilitiesResponse>({
         rules: [],
         skills: [],
         workflows: [],
         mcp: [],
     })
-    const [profiles, setProfiles] = useState<ApiProfile[]>([])
-    const [loading, setLoading] = useState({ tools: true, capabilities: true, profiles: true })
-    const [errors, setErrors] = useState<Partial<Record<"tools" | "capabilities" | "profiles", string>>>({})
+    const [fallbackProfiles, setProfiles] = useState<ApiProfile[]>([])
+    const [pending, setLoading] = useState({ tools: true, capabilities: true, profiles: true })
+    const [failures, setErrors] = useState<Partial<Record<"tools" | "capabilities" | "profiles", string>>>({})
+    const toolGroups = directory?.tools ?? fallbackTools
+    const capabilities = directory?.candidates ?? fallbackChoices
+    const profiles = directory?.profiles ?? fallbackProfiles
+    const loading = {
+        tools: !directory?.tools && pending.tools,
+        capabilities: !directory?.candidates && pending.capabilities,
+        profiles: directory ? !directory.loaded && !directory.error : pending.profiles,
+    }
+    const errors = { ...failures, profiles: directory ? directory.error : failures.profiles }
     const { config, edit, saving, saved, error, refreshError, refresh } = useSubagentConfig(agent)
     const [pendingEnabled, setPendingEnabled] = useState<boolean>()
     const [actionError, setActionError] = useState<{ kind: keyof typeof ACTION_ERRORS; diagnostics: string }>()
@@ -317,11 +352,12 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         if (pendingEnabled === agent.enabled) setPendingEnabled(undefined)
     }, [agent.enabled, pendingEnabled])
 
-    // The tool summary is always visible, so its directory cannot wait for the
-    // row to be expanded. getAvailableTools only enumerates built-in identities,
-    // so loading it per row is cheap; the heavier capability directories stay on
-    // the expansion path below.
+    // Standalone editors without a prepared directory can still request the individual sections.
+    const needsTools = !directory?.tools
+    const needsChoices = !directory?.candidates
+    const needsProfiles = !directory
     useEffect(() => {
+        if (!needsTools) return
         let cancelled = false
         FileServiceClient.getAvailableTools({} as EmptyRequest)
             .then((response) => {
@@ -340,10 +376,10 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         return () => {
             cancelled = true
         }
-    }, [])
+    }, [needsTools, reload])
 
     useEffect(() => {
-        if (!expanded) return
+        if (!expanded || (!needsChoices && !needsProfiles)) return
         let cancelled = false
         // The tool directory is loaded on mount and stays valid across expansion,
         // so only the directories this effect owns are reset to loading.
@@ -359,26 +395,27 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         const done = (kind: "tools" | "capabilities" | "profiles") => {
             if (!cancelled) setLoading((current) => ({ ...current, [kind]: false }))
         }
-        FileServiceClient.getSubagentCapabilities({ subagentPath: agent.path })
-            .then((response) => {
-                if (!cancelled) setCapabilities(response)
-            })
-            .catch((cause) => failed("capabilities", cause))
-            .finally(() => done("capabilities"))
-        FileServiceClient.getApiProfiles({} as EmptyRequest)
-            .then((response) => {
-                if (!cancelled) {
-                    setProfiles(
-                        (response.profiles || []).filter((profile) => profile.enabled && profile.usedFor.includes("subagents")),
-                    )
-                }
-            })
-            .catch((cause) => failed("profiles", cause))
-            .finally(() => done("profiles"))
+        if (needsChoices) {
+            FileServiceClient.getSubagentCapabilities({ subagentPath: agent.path })
+                .then((response) => {
+                    if (!cancelled) setCapabilities(response)
+                })
+                .catch((cause) => failed("capabilities", cause))
+                .finally(() => done("capabilities"))
+        }
+        if (needsProfiles) {
+            FileServiceClient.getApiProfiles({} as EmptyRequest)
+                .then(({ profiles }) => {
+                    if (!cancelled)
+                        setProfiles(profiles.filter((profile) => profile.enabled && profile.usedFor.includes("subagents")))
+                })
+                .catch((cause) => failed("profiles", cause))
+                .finally(() => done("profiles"))
+        }
         return () => {
             cancelled = true
         }
-    }, [expanded, agent.path, reload])
+    }, [expanded, agent.path, reload, needsChoices, needsProfiles])
 
     const allTools = toolGroups.flatMap((group) => group.tools)
     const requiredTools = new Set(allTools.filter((tool) => tool.required).map((tool) => tool.name))
@@ -390,8 +427,9 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
             key: tool.name,
             name: tool.name,
             value: tool.name,
-            description: tool.description,
+            description: t("capabilities.subagent.toolPurpose", tool),
             source: group.name,
+            sourceLabel: toolGroupLabel(group.name, t),
             required: tool.required,
             available: true,
             selected: config.tools.includes(tool.name),
@@ -413,12 +451,13 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
             requires: [],
         })
     }
+    const mcp = mcpChoices(capabilities.mcp, config, t)
     const inventory: Record<Tab, Choice[]> = {
         tools,
         rules: resourceChoices("rules", capabilities.rules, config, t),
         skills: resourceChoices("skills", capabilities.skills, config, t),
         workflows: resourceChoices("workflows", capabilities.workflows, config, t),
-        mcp: mcpChoices(capabilities.mcp, config, t),
+        mcp,
     }
     const missingTools = (item: Choice) => item.requires.filter((tool) => !effectiveTools.has(tool))
     const counts = (kind: Tab) => ({
@@ -431,6 +470,24 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
     const setTool = (name: string, checked: boolean) => {
         if (requiredTools.has(name)) return
         edit("tools", (current) => changeMembership(current, name, checked).filter((tool) => !requiredTools.has(tool)))
+    }
+    const setMcpChoices = (server: string, items: readonly Pick<McpChoice, "kind" | "value">[], checked: boolean) => {
+        edit("mcp", (current) => {
+            const existing = current.filter((entry) => entry.server === server)
+            const members = {
+                tools: new Set(existing.flatMap((entry) => entry.tools)),
+                resources: new Set(existing.flatMap((entry) => entry.resources)),
+            }
+            for (const { kind, value } of items) {
+                if (checked) members[kind].add(value)
+                else members[kind].delete(value)
+            }
+            const next = current.filter((entry) => entry.server !== server)
+            if (members.tools.size || members.resources.size) {
+                next.push({ server, tools: [...members.tools], resources: [...members.resources] })
+            }
+            return next
+        })
     }
     const setChoice = (item: Choice, checked: boolean) => {
         if (item.required) return
@@ -447,21 +504,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
             )
             edit(tab, (current) => changeMembership(current, item.value, checked).filter((name) => !required.has(name)))
         } else if (item.server && item.kind) {
-            const server = item.server
-            const kind = item.kind
-            edit("mcp", (current) => {
-                // Preserve every unrelated server, exact tool name, and exact URI.
-                const existing = current.filter((selection) => selection.server === server)
-                const selection = {
-                    server,
-                    tools: [...new Set(existing.flatMap((entry) => entry.tools))],
-                    resources: [...new Set(existing.flatMap((entry) => entry.resources))],
-                }
-                selection[kind] = changeMembership(selection[kind], item.value, checked)
-                const next = current.filter((entry) => entry.server !== server)
-                if (selection.tools.length || selection.resources.length) next.push(selection)
-                return next
-            })
+            setMcpChoices(item.server, [{ kind: item.kind, value: item.value }], checked)
         }
     }
     const handleToggle = async () => {
@@ -482,7 +525,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         setActionError(undefined)
         FileServiceClient.deleteSubagentFile(DeleteSubagentRequest.create({ subagentPath: agent.path, isGlobal }))
             .then(() => {
-                if (mountedRef.current) onDelete()
+                if (mountedRef.current) onDelete?.()
             })
             .catch((cause) => {
                 if (mountedRef.current)
@@ -500,27 +543,71 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
         setQuery("")
     }
     const matches = (item: Choice) =>
-        [item.name, item.value, item.description, item.source, item.path, item.server]
+        [item.name, item.value, item.description, item.source, item.sourceLabel, item.path, item.server]
             .join(" ")
             .toLowerCase()
             .includes(query.trim().toLowerCase())
     const visible = inventory[tab].filter(matches)
-    const ordinary = visible.filter((item) => !item.required)
     const required = visible.filter((item) => item.required)
+    const sources = new Map<string, Choice[]>()
+    if (tab !== "mcp") {
+        for (const item of visible) {
+            if (item.required) continue
+            const items = sources.get(item.source)
+            if (items) items.push(item)
+            else sources.set(item.source, [item])
+        }
+    }
     const prerequisites = PREREQUISITES[tab].filter((tool) => !effectiveTools.has(tool))
     const catalogLoading = tab === "tools" ? loading.tools : loading.capabilities
     const catalogError = tab === "tools" ? errors.tools : errors.capabilities
     // Rules do not depend on either loaders or the tool directory being readable.
     const readOnly = catalogLoading || !!catalogError || (tab !== "rules" && (loading.tools || !!errors.tools))
+    const renderChoice = (item: Choice) => (
+        <SelectionRow
+            disabled={readOnly}
+            item={item}
+            key={item.key}
+            missing={missingTools(item)}
+            onChange={(checked) => setChoice(item, checked)}
+            tab={tab}
+        />
+    )
+    const mcpGroups: McpChoiceGroup[] = []
+    if (tab === "mcp") {
+        const servers = new Map<string, McpChoice[]>()
+        for (const item of mcp) {
+            const items = servers.get(item.server)
+            if (items) items.push(item)
+            else servers.set(item.server, [item])
+        }
+        for (const [server, items] of servers) {
+            if (!items.some(matches)) continue
+            const eligible = items.filter((item) => item.available && missingTools(item).length === 0)
+            const scope = eligible.length ? eligible : items
+            const checked = scope.filter((item) => item.selected).length
+            mcpGroups.push({
+                server,
+                label: items[0].source,
+                available: items.some((item) => item.available),
+                count: items.filter((item) => item.selected).length,
+                total: items.length,
+                state: checked === 0 ? "none" : checked === scope.length ? "all" : "partial",
+                disabled: readOnly || eligible.length === 0,
+                select: (next) => setMcpChoices(server, eligible, next),
+                details: items.map(renderChoice),
+            })
+        }
+    }
 
     return (
         <div className="mb-2.5">
-            <div className="flex items-center rounded bg-foreground/5 px-2 py-2">
+            <div className="capability-field flex items-center rounded px-2 py-2">
                 <button
                     aria-controls={`${id}-configuration`}
                     aria-expanded={expanded}
                     aria-label={t("capabilities.subagent.configure", { name: agent.name })}
-                    className="mr-1 rounded p-0.5 hover:bg-input-background"
+                    className="mr-1 rounded p-0.5 hover:bg-toolbar-hover"
                     onClick={() => setExpanded(!expanded)}
                     type="button">
                     {expanded ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
@@ -587,7 +674,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                     <label className="mb-3 flex flex-col gap-1 text-xs" htmlFor={`${id}-profile`}>
                         <span className="font-medium">{t("capabilities.subagent.profile")}</span>
                         <select
-                            className="w-full rounded border p-1.5 text-xs"
+                            className="capability-field w-full rounded border p-1.5 text-xs"
                             disabled={loading.profiles || !!errors.profiles}
                             id={`${id}-profile`}
                             onChange={(event) => {
@@ -611,7 +698,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                             ))}
                         </select>
                     </label>
-                    {Object.entries(errors).length > 0 && (
+                    {Object.values(errors).some(Boolean) && (
                         <div className="mb-2 rounded border border-editor-group-border p-2 text-xs" role="alert">
                             {(["tools", "capabilities", "profiles"] as const).map(
                                 (kind) =>
@@ -624,7 +711,13 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                                         </p>
                                     ),
                             )}
-                            <Button onClick={() => setReload((current) => current + 1)} size="xs" variant="secondary">
+                            <Button
+                                onClick={() => {
+                                    if (directory?.error) void directory.reloadProfiles()
+                                    setReload((current) => current + 1)
+                                }}
+                                size="xs"
+                                variant="secondary">
                                 {t("capabilities.subagent.retryDirectories")}
                             </Button>
                         </div>
@@ -640,7 +733,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                                     aria-controls={`${id}-panel-${kind}`}
                                     aria-label={t("capabilities.subagent.categoryCount", { name: t(LABELS[kind]), ...count })}
                                     aria-selected={tab === kind}
-                                    className={`flex min-w-0 flex-1 flex-wrap items-center justify-center gap-1 border-0 border-b-2 bg-transparent px-1 py-2 text-xs ${tab === kind ? "border-link text-link" : "border-transparent text-description"}`}
+                                    className={`flex min-w-0 flex-1 flex-wrap items-center justify-center gap-1 border-0 border-b-2 bg-transparent px-1 py-2 text-xs ${tab === kind ? "border-link font-medium text-foreground" : "border-transparent text-foreground/85"}`}
                                     id={`${id}-tab-${kind}`}
                                     key={kind}
                                     onClick={() => changeTab(kind)}
@@ -677,7 +770,7 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                         })}
                     </div>
                     <div aria-labelledby={`${id}-tab-${tab}`} id={`${id}-panel-${tab}`} role="tabpanel" tabIndex={0}>
-                        <div className="my-3 flex items-center gap-2 rounded border border-editor-group-border px-2">
+                        <div className="capability-field my-3 flex items-center gap-2 rounded border border-editor-group-border px-2">
                             <Search className="shrink-0 text-description" size={13} />
                             <input
                                 aria-label={t("capabilities.subagent.search", { name: t(LABELS[tab]) })}
@@ -742,52 +835,41 @@ const SubagentRowContent: React.FC<SubagentRowProps> = ({ agent, isGlobal, onTog
                                             : t("capabilities.subagent.directoryHelp")}
                                     </span>
                                 </div>
+                            ) : tab === "mcp" ? (
+                                <SubagentMcpList groups={mcpGroups} />
                             ) : (
-                                <>
+                                <SubagentCapabilityList>
                                     {required.length > 0 && (
-                                        <section
-                                            aria-label={t("capabilities.subagent.requiredCategory", { name: t(LABELS[tab]) })}
-                                            className="mb-2 border-b border-editor-group-border pb-2">
-                                            <h4 className="my-1 px-2 text-[11px] font-semibold text-description">
-                                                {t("capabilities.subagent.requiredHelp")}
-                                            </h4>
-                                            {required.map((item) => (
-                                                <SelectionRow
-                                                    disabled={readOnly}
-                                                    item={item}
-                                                    key={item.key}
-                                                    missing={missingTools(item)}
-                                                    onChange={() => undefined}
-                                                    tab={tab}
-                                                />
-                                            ))}
-                                        </section>
+                                        <SubagentCapabilityGroup
+                                            heading={
+                                                <SubagentSourceHeading>
+                                                    {t("capabilities.subagent.requiredHelp")}
+                                                </SubagentSourceHeading>
+                                            }>
+                                            <section
+                                                aria-label={t("capabilities.subagent.requiredCategory", { name: t(LABELS[tab]) })}
+                                                className="space-y-1.5">
+                                                {required.map(renderChoice)}
+                                            </section>
+                                        </SubagentCapabilityGroup>
                                     )}
-                                    {[...new Set(ordinary.map((item) => item.source))].map((source) => (
-                                        <div className="mb-2" key={source}>
-                                            <h4 className="my-1 border-b border-editor-group-border px-2 py-1.5 text-[11px] font-semibold text-description">
-                                                {ordinary.find((item) => item.source === source)?.sourceLabel ?? source}
-                                            </h4>
+                                    {[...sources].map(([source, items]) => (
+                                        <SubagentCapabilityGroup
+                                            heading={
+                                                <SubagentSourceHeading>{items[0].sourceLabel ?? source}</SubagentSourceHeading>
+                                            }
+                                            key={source}>
                                             <div
                                                 className={
-                                                    tab === "tools" ? "grid grid-cols-1 min-[480px]:grid-cols-2" : undefined
+                                                    tab === "tools"
+                                                        ? "grid grid-cols-1 gap-1.5 min-[480px]:grid-cols-2"
+                                                        : "space-y-1.5"
                                                 }>
-                                                {ordinary
-                                                    .filter((item) => item.source === source)
-                                                    .map((item) => (
-                                                        <SelectionRow
-                                                            disabled={readOnly}
-                                                            item={item}
-                                                            key={item.key}
-                                                            missing={missingTools(item)}
-                                                            onChange={(checked) => setChoice(item, checked)}
-                                                            tab={tab}
-                                                        />
-                                                    ))}
+                                                {items.map(renderChoice)}
                                             </div>
-                                        </div>
+                                        </SubagentCapabilityGroup>
                                     ))}
-                                </>
+                                </SubagentCapabilityList>
                             )}
                         </div>
                     </div>

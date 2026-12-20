@@ -1,6 +1,7 @@
 import path from "node:path"
 import { Controller } from "@core/controller/index"
 import { envFlagEnabled } from "@shared/env"
+import { VIDEO_ROUTE } from "@shared/ui-preview"
 import axios from "axios"
 import { readFile } from "fs/promises"
 import { HostProvider } from "@/hosts/host-provider"
@@ -197,7 +198,8 @@ export abstract class WebviewProvider {
 					font-src ${this.getCspSource()} data:;
 					style-src ${this.getCspSource()} 'unsafe-inline';
 					img-src ${this.getCspSource()} https: data: blob:;
-					media-src ${this.getCspSource()} https: data: blob:;
+					media-src ${this.getCspSource()} https: data: blob: http://127.0.0.1:*${VIDEO_ROUTE};
+					frame-src about:;
 					script-src 'nonce-${nonce}' 'unsafe-eval';">
 				<title>Dline</title>
 			</head>
@@ -282,7 +284,8 @@ export abstract class WebviewProvider {
             `font-src ${this.getCspSource()} http://${localServerUrl} http://0.0.0.0:${localPort}`,
             `style-src ${this.getCspSource()} 'unsafe-inline' https://* http://${localServerUrl} http://0.0.0.0:${localPort}`,
             `img-src ${this.getCspSource()} https: data: blob:`,
-            `media-src ${this.getCspSource()} https: data: blob: http://${localServerUrl} http://0.0.0.0:${localPort}`,
+            `media-src ${this.getCspSource()} https: data: blob: http://127.0.0.1:*${VIDEO_ROUTE} http://${localServerUrl} http://0.0.0.0:${localPort}`,
+            "frame-src about:",
             `script-src 'unsafe-eval' https://* http://${localServerUrl} http://0.0.0.0:${localPort} 'nonce-${nonce}'`,
             `connect-src https://* ws://${localServerUrl} ws://0.0.0.0:${localPort} http://${localServerUrl} http://0.0.0.0:${localPort}`,
         ]

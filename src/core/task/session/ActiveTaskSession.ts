@@ -161,6 +161,8 @@ export class ActiveTaskSession {
     }
 
     beginClose(): void {
+        this.owners.focusChain?.stopClock?.()
+        this.owners.previews?.stopWriting()
         this.awayConfiguration?.beginClose()
         this.assembly.runtime.beginClose()
         this.collaboration?.beginClose()

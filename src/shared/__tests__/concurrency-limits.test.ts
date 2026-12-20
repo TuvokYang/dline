@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest"
 
 describe("tool call concurrency limit", () => {
     it("defaults to 32 when nothing was configured", () => {
-        expect(resolveMaxParallelToolCalls(undefined, true)).toBe(32)
+        expect(resolveMaxParallelToolCalls(undefined)).toBe(32)
         expect(DEFAULT_MAX_PARALLEL_TOOL_CALLS).toBe(32)
     })
 
@@ -32,18 +32,14 @@ describe("tool call concurrency limit", () => {
         expect(resolveMaxParallelToolCalls(4.9, true)).toBe(4)
     })
 
-    it("serializes execution when parallel tool calling is switched off", () => {
-        // The toggle outranks the stored ceiling, so turning the feature off
-        // must produce serial execution no matter what number was saved.
+    it("runs a serial turn one tool at a time regardless of the configured ceiling", () => {
         expect(resolveMaxParallelToolCalls(32, false)).toBe(1)
         expect(resolveMaxParallelToolCalls(undefined, false)).toBe(1)
     })
 
-    it("restores the configured ceiling when the toggle comes back on", () => {
-        // Disabling must not overwrite the saved preference, or the user would
-        // have to re-enter it every time they flip the switch.
-        expect(resolveMaxParallelToolCalls(8, false)).toBe(1)
-        expect(resolveMaxParallelToolCalls(8, true)).toBe(8)
+    it("uses the configured ceiling by default, including a deliberate limit of one", () => {
+        expect(resolveMaxParallelToolCalls(1)).toBe(1)
+        expect(resolveMaxParallelToolCalls(8)).toBe(8)
     })
 })
 
@@ -62,11 +58,8 @@ describe("subagent concurrency limit", () => {
         expect(resolveMaxParallelSubagents(0)).toBe(1)
     })
 
-    it("stays independent of the tool-call toggle", () => {
-        // Subagents are throttled to protect provider capacity, so switching
-        // off local parallel tool calling must not also serialize them.
-        const withToolCallsOff = resolveMaxParallelSubagents(16)
-        expect(withToolCallsOff).toBe(16)
+    it("stays independent of serial tool turns", () => {
+        expect(resolveMaxParallelSubagents(16)).toBe(16)
         expect(resolveMaxParallelToolCalls(16, false)).toBe(1)
     })
 

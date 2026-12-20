@@ -1,5 +1,6 @@
 import type { TargetWindowFittingState } from "@core/context/context-management/target-window-fitting"
 import type { ContextWindowIndicatorSnapshot } from "@shared/context-window-indicator"
+import type { FocusChainTiming } from "@shared/focus-chain-utils"
 import type { ClineContent, ClineStorageMessage } from "@shared/messages/content"
 import type { ClineAskResponse } from "@shared/WebviewMessage"
 import type { HookExecution } from "../../types/HookExecution"
@@ -10,7 +11,6 @@ export interface ToolAttemptState {
     lastToolName: string
     lastToolParams: string
     consecutiveIdenticalToolCount: number
-    didAlreadyUseTool: boolean
     didEditFile: boolean
     resetMistakeLimitState(): void
     /**
@@ -42,6 +42,7 @@ export interface ToolConversationState {
     isAwaitingPlanResponse: boolean
     didRespondToPlanAskBySwitchingMode: boolean
     currentFocusChainChecklist: string | null
+    focusChainTiming?: FocusChainTiming
     focusChainHistory: string | null
     focusChainRejectionMessage: string | null
     currentInProgressItemIndex: number | null
@@ -96,7 +97,6 @@ export class DefaultToolHandlerState implements ToolHandlerState {
     lastToolName = ""
     lastToolParams = ""
     consecutiveIdenticalToolCount = 0
-    didAlreadyUseTool = false
     didEditFile = false
     userMessageContent: ClineContent[] = []
     assistantMessageContent: unknown[] = []
@@ -112,6 +112,7 @@ export class DefaultToolHandlerState implements ToolHandlerState {
     isAwaitingPlanResponse = false
     didRespondToPlanAskBySwitchingMode = false
     currentFocusChainChecklist: string | null = null
+    focusChainTiming?: FocusChainTiming
     focusChainHistory: string | null = null
     focusChainRejectionMessage: string | null = null
     currentInProgressItemIndex: number | null = null

@@ -18,11 +18,10 @@ message OpenAiProviderConfig {
   bool custom_model_enabled = 2;
   dline.models.ModelCapabilities capabilities = 3;
   dline.models.ModelPricing pricing = 4;
-  // Azure API version override (e.g., "2024-10-01-preview")
-  optional string azure_api_version = 5;
-  // Use Azure Identity (DefaultAzureCredential) instead of API key
-  bool azure_identity = 6;
-  // Custom HTTP headers to include in OpenAI/Azure API requests
+  // Read only when migrating profiles saved by the combined OpenAI provider.
+  optional string azure_api_version = 5 [deprecated = true];
+  bool azure_identity = 6 [deprecated = true];
+  // Custom HTTP headers to include in OpenAI API requests
   map<string, string> open_ai_headers = 7;
   // Default temperature for model requests
   optional double temperature = 8;

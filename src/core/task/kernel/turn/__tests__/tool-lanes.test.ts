@@ -7,6 +7,7 @@ import {
     LANE_BROWSER_SESSION,
     LANE_DIFF_EDITOR,
     LANE_FILE_READ_ACCOUNTING,
+    LANE_FILESYSTEM,
     LANE_FOREGROUND_TERMINAL,
     LANE_MCP_NOTIFICATIONS,
     LANE_SUBAGENT_EXECUTION,
@@ -78,6 +79,14 @@ describe("tool lanes", () => {
     })
 
     describe("shared resource lanes", () => {
+        it("serializes preview publications without blocking saved reads or workspace mutations", () => {
+            const render = resolveToolLanes(DlineDefaultTool.PREVIEW)
+            expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.PREVIEW))).toBe(false)
+            expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.LEGACY_RENDER_UI))).toBe(false)
+            expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.READ_UI_PREVIEW))).toBe(true)
+            expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.FILESYSTEM_OPERATION))).toBe(true)
+        })
+
         it("puts two file-writing tools on the diff-editor lane even for different paths", () => {
             const write = resolveToolLanes(DlineDefaultTool.FILE_NEW, { canonicalWritePaths: ["/repo/a.ts"] })
             const edit = resolveToolLanes(DlineDefaultTool.FILE_EDIT, { canonicalWritePaths: ["/repo/b.ts"] })
@@ -87,6 +96,29 @@ describe("tool lanes", () => {
             // The editor is one Task-level instance whose open() overwrites
             // shared edit state, so different paths are not enough to separate.
             expect(lanesAreCompatible(write, edit)).toBe(false)
+        })
+
+        it("serializes a filesystem move with tree editors without opening the diff lane", () => {
+            const source = "/repo/original"
+            const destination = "/repo/destination"
+            const move = resolveToolLanes(DlineDefaultTool.FILESYSTEM_OPERATION, {
+                declaredWritePaths: [source, destination],
+            })
+            expect(move).toEqual(expect.arrayContaining([LANE_FILESYSTEM, writePathLane(source), writePathLane(destination)]))
+            expect(move).not.toContain(LANE_DIFF_EDITOR)
+
+            for (const editor of [
+                DlineDefaultTool.FILE_NEW,
+                DlineDefaultTool.FILE_EDIT,
+                DlineDefaultTool.NEW_RULE,
+                DlineDefaultTool.APPLY_PATCH,
+                DlineDefaultTool.REPLACE_TEXT,
+                DlineDefaultTool.RENAME,
+            ]) {
+                const lanes = resolveToolLanes(editor, { canonicalWritePaths: ["/repo/unrelated-path"] })
+                expect(lanes).toContain(LANE_DIFF_EDITOR)
+                expect(lanesAreCompatible(move, lanes)).toBe(false)
+            }
         })
 
         it("separates two edits of the same path by write path as well", () => {

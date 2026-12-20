@@ -3,7 +3,7 @@
  */
 
 import { filterDrawnMessages } from "@shared/chat/drawnMessages"
-import { isMcpRequest, nearestPriorMcpRequestIndex, parseMcpServerResponse } from "@shared/chat/mcpResponseRows"
+import { isMcpRequest, mcpStartFor, nearestPriorMcpRequestIndex, parseMcpServerResponse } from "@shared/chat/mcpResponseRows"
 import { combineApiRequests } from "@shared/combineApiRequests"
 import { combineCommandSequences } from "@shared/combineCommandSequences"
 import type { TaskViewState, UiMessage, UiSayBrowserAction, UiSayTool } from "@shared/ExtensionMessage"
@@ -36,19 +36,18 @@ const LOW_STAKES_TOOLS = new Set([
     "findReferences",
 ])
 
-/**
- * Check if a tool message is a low-stakes tool
- */
-export function isLowStakesTool(message: UiMessage): boolean {
-    if (message.say !== "tool" && message.ask !== "tool") {
-        return false
-    }
+export function readTool(message: UiMessage): UiSayTool | undefined {
+    if (message.say !== "tool" && message.ask !== "tool") return undefined
     try {
-        const tool = JSON.parse(message.text || "{}") as UiSayTool
-        return LOW_STAKES_TOOLS.has(tool.tool)
+        return JSON.parse(message.text || "{}") as UiSayTool
     } catch {
-        return false
+        return undefined
     }
+}
+
+export function isLowStakesTool(message: UiMessage): boolean {
+    const tool = readTool(message)
+    return !!tool && LOW_STAKES_TOOLS.has(tool.tool)
 }
 
 export function isImageGenerationMessage(message: UiMessage | undefined): boolean {
@@ -58,17 +57,32 @@ export function isImageGenerationMessage(message: UiMessage | undefined): boolea
 export function resolveMessageRowExpanded(
     message: UiMessage | undefined,
     expandedRows: Readonly<Record<number, boolean>>,
+    messages: readonly UiMessage[] = [],
 ): boolean {
     if (!message) return false
-    return expandedRows[message.ts] ?? isImageGenerationMessage(message)
+    const choice = expandedRows[message.ts]
+    if (choice !== undefined) return choice
+    if (isMcpRequest(message)) return message.partial === true || collectMcpResponses(messages, message.ts).length === 0
+    const tool = readTool(message)
+    const status = tool?.filesystemOperation?.status
+    return tool?.tool === "uiPreview" || isImageGenerationMessage(message) || status === "pending" || status === "running"
 }
 
 export function toggleMessageRowExpansion(
     message: UiMessage | undefined,
     expandedRows: Readonly<Record<number, boolean>>,
+    messages: readonly UiMessage[] = [],
 ): Record<number, boolean> {
-    if (!message) return { ...expandedRows }
-    return { ...expandedRows, [message.ts]: !resolveMessageRowExpanded(message, expandedRows) }
+    const next = { ...expandedRows }
+    if (!message) return next
+    const expanded = !resolveMessageRowExpanded(message, expandedRows, messages)
+    // Reopening a live call restores its default, so the eventual response still folds it.
+    if (isMcpRequest(message) && expanded && resolveMessageRowExpanded(message, {}, messages)) {
+        delete next[message.ts]
+    } else {
+        next[message.ts] = expanded
+    }
+    return next
 }
 
 /** Locate a message and its virtual row even when it is nested inside a browser-session group. */
@@ -126,11 +140,42 @@ export function resolveApiErrorMessage(input: ApiErrorMessageInput): string | un
     return input.lastModifiedMessage?.ask === "api_req_failed" ? input.lastModifiedMessage.text : input.streamingFailedMessage
 }
 
-export function collectMcpResponseTexts(messages: UiMessage[], requestTs: number): string[] {
+/** Parallel calls can interleave starts, notifications and responses in the same live batch. */
+function findMcpStart(messages: readonly UiMessage[], requestTs: number, finished: boolean) {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const row = messages[index]
+        if (isMcpRequest(row) && row.ts === requestTs) break
+        if (row.say === "mcp_server_request_started") {
+            const start = mcpStartFor(messages, index, requestTs)
+            if (start) return start
+        } else if (!finished && !isMcpRequest(row) && row.say !== "mcp_notification" && row.say !== "mcp_server_response") {
+            break
+        }
+    }
+    return undefined
+}
+
+/** Use the same final-response and start-marker rules in chat and activity filters. */
+export function mcpCallState(messages: readonly UiMessage[], message: UiMessage) {
+    const responses = collectMcpResponses(messages, message.ts)
+    const finished = responses.length > 0 && !message.partial
+    const start = findMcpStart(messages, message.ts, finished)
+    const status = finished
+        ? responses.some((response) => response.isError)
+            ? "failed"
+            : "completed"
+        : start
+          ? "running"
+          : "pending"
+    const timing = start && { ...start, finishedAt: finished ? responses.at(-1)?.finishedAt : undefined }
+    return { responses, status, timing } as const
+}
+
+export function collectMcpResponses(messages: readonly UiMessage[], requestTs: number) {
     const structured = messages.flatMap((message) => {
         if (message.say !== "mcp_server_response") return []
         const response = parseMcpServerResponse(message.text)
-        return response.requestTs === requestTs ? response.responses : []
+        return response.requestTs === requestTs ? [{ ...response, finishedAt: message.ts }] : []
     })
     if (structured.length > 0) return structured
 
@@ -143,7 +188,7 @@ export function collectMcpResponseTexts(messages: UiMessage[], requestTs: number
             const linkedRequestExists = messages.some((message) => message.ts === response.requestTs && isMcpRequest(message))
             if (linkedRequestExists) return []
         }
-        return nearestPriorMcpRequestIndex(messages, index) === requestIndex ? response.responses : []
+        return nearestPriorMcpRequestIndex(messages, index) === requestIndex ? [{ ...response, finishedAt: candidate.ts }] : []
     })
 }
 
@@ -192,6 +237,15 @@ function isCloseAction(message: UiMessage): boolean {
     } catch {
         return false
     }
+}
+
+/** A narration between browser rounds belongs to this session only if the next call continues it. */
+function continuesBrowser(messages: readonly UiMessage[], start: number): boolean {
+    for (let i = start; i < messages.length; i++) {
+        const row = messages[i]
+        if (!isRoundLead(row)) return row.say === "browser_action" || row.say === "browser_action_result"
+    }
+    return false
 }
 
 function isLastRequestCancelled(session: readonly UiMessage[]): boolean {
@@ -280,7 +334,7 @@ export function groupMessages(
         session = [...takeRoundLeads(result, message, rounds, options), message]
     }
 
-    for (const message of visibleMessages) {
+    for (const [index, message] of visibleMessages.entries()) {
         if (isBrowserLaunch(message)) {
             endSession("ended", message)
             startSession(message)
@@ -290,7 +344,10 @@ export function groupMessages(
         } else if (message.say === "api_req_started" && isLastRequestCancelled(session)) {
             endSession("interrupted", message)
             result.push(message)
-        } else if (isBrowserSessionMessage(message) && !(options.keepAssistantMessages && message.say === "text")) {
+        } else if (
+            isBrowserSessionMessage(message) &&
+            (!options.keepAssistantMessages || message.say !== "text" || continuesBrowser(visibleMessages, index + 1))
+        ) {
             session.push(message)
             if (isCloseAction(message)) endSession("closed")
         } else {

@@ -7,6 +7,7 @@ import {
     FlaskConical,
     HardDriveDownload,
     Info,
+    Layers,
     type LucideIcon,
     SlidersHorizontal,
     SquareMousePointer,
@@ -25,10 +26,12 @@ import { StateServiceClient } from "@/services/grpc-client"
 import { isAdminOrOwner } from "../account/helpers"
 import { Tab, TabContent, TabList, TabTrigger } from "../common/Tab"
 import ViewHeader from "../common/ViewHeader"
+import { collapseApiProfile } from "./providers/useApiProfiles"
 import SectionHeader from "./SectionHeader"
 import AboutSection from "./sections/AboutSection"
 import ApiConfigurationSection from "./sections/ApiConfigurationSection"
 import BrowserSettingsSection from "./sections/BrowserSettingsSection"
+import ContextManagerSettingsSection from "./sections/ContextManagerSettingsSection"
 import DebugSection from "./sections/DebugSection"
 import FeatureSettingsSection from "./sections/FeatureSettingsSection"
 import GeneralSettingsSection from "./sections/GeneralSettingsSection"
@@ -38,7 +41,16 @@ import TerminalSettingsSection from "./sections/TerminalSettingsSection"
 const IS_DEV = process.env.IS_DEV
 
 // Tab definitions
-type SettingsTabID = "api-config" | "features" | "browser" | "terminal" | "general" | "about" | "debug" | "remote-config"
+type SettingsTabID =
+    | "api-config"
+    | "features"
+    | "context-manager"
+    | "browser"
+    | "terminal"
+    | "general"
+    | "about"
+    | "debug"
+    | "remote-config"
 interface SettingsTab {
     id: SettingsTabID
     nameKey: Extract<UiMessageKey, `settings.${string}.name`>
@@ -62,6 +74,13 @@ export const SETTINGS_TABS: SettingsTab[] = [
         tooltipKey: "settings.features.tooltip",
         headingKey: "settings.features.heading",
         icon: CheckCheck,
+    },
+    {
+        id: "context-manager",
+        nameKey: "settings.contextManager.name",
+        tooltipKey: "settings.contextManager.tooltip",
+        headingKey: "settings.contextManager.heading",
+        icon: Layers,
     },
     {
         id: "browser",
@@ -139,6 +158,10 @@ const SettingsView = ({ onDone, targetSection }: SettingsViewProps) => {
     const renderSectionHeader = useCallback((tabId: string) => renderSectionHeaderWithTranslation(tabId, t), [t])
 
     const [activeTab, setActiveTab] = useState<string>(targetSection || SETTINGS_TABS[0].id)
+    const finishSettings = () => {
+        collapseApiProfile()
+        return onDone()
+    }
 
     // Optimized message handler with early returns
     const handleMessage = useCallback((event: MessageEvent) => {
@@ -246,6 +269,8 @@ const SettingsView = ({ onDone, targetSection }: SettingsViewProps) => {
                 return <GeneralSettingsSection renderSectionHeader={renderSectionHeader} />
             case "features":
                 return <FeatureSettingsSection renderSectionHeader={renderSectionHeader} />
+            case "context-manager":
+                return <ContextManagerSettingsSection renderSectionHeader={renderSectionHeader} />
             case "browser":
                 return <BrowserSettingsSection renderSectionHeader={renderSectionHeader} />
             case "terminal":
@@ -263,7 +288,12 @@ const SettingsView = ({ onDone, targetSection }: SettingsViewProps) => {
 
     return (
         <Tab>
-            <ViewHeader doneLabel={t("settings.done")} environment={environment} onDone={onDone} title={t("settings.title")} />
+            <ViewHeader
+                doneLabel={t("settings.done")}
+                environment={environment}
+                onDone={finishSettings}
+                title={t("settings.title")}
+            />
 
             <div className="flex flex-1 overflow-hidden">
                 <TabList

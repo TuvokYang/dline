@@ -125,6 +125,8 @@ export interface DialogPresentationEnvelope {
 
 export interface ProviderDraftEnvelope {
     readonly kind: "provider_draft"
+    /** The directory reported to the model for this draft, not a session preference. */
+    readonly workingDirectory?: string
     readonly admittedEntryIds: readonly string[]
     readonly inputPayloadRefs: readonly string[]
     /**
@@ -136,6 +138,7 @@ export interface ProviderDraftEnvelope {
      */
     readonly journalThrough?: JournalWatermark
     readonly turnId?: string
+    readonly workStartedAt?: number
     /** Present when the kernel opened this round instead of the user; see TurnContinuationEnvelope. */
     readonly continuation?: TurnContinuationReason
     /** Which channel repeated, when this round corrects a stopped generation. */
@@ -282,6 +285,7 @@ export interface ProviderBlockOutput {
 
 export interface ToolInvocationEnvelope {
     readonly kind: "tool_invocation"
+    readonly workingDirectory?: string
     readonly disposition?: "away_feedback_only"
     /** The original admission grant; execution must not retain a workspace grant after Away stops. */
     readonly awayCommandApproval?: "manual" | "workspace"

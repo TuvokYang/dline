@@ -1,8 +1,10 @@
 import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { useExtensionState } from "@/context/ExtensionStateContext"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
@@ -15,7 +17,11 @@ interface VercelAIGatewayProviderProps {
 }
 
 export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, onUpdate }: VercelAIGatewayProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("vercel-ai-gateway")
+    const { refreshVercelAiGatewayModels } = useExtensionState()
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("vercel-ai-gateway", {
+        openKey: showModelOptions ? profile.id : undefined,
+        refresh: refreshVercelAiGatewayModels,
+    })
     const pc = profile.vercelAiGateway ?? BaseProviderConfig.create()
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -24,7 +30,7 @@ export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, on
     const effortSupported = thinkingSupported && thinking?.mode === "effort"
     const budgetSupported = thinkingSupported && thinking?.mode === "budget"
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(v) => onUpdate({ apiKey: v })}
@@ -41,6 +47,7 @@ export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, on
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     {(effortSupported || budgetSupported) && (
@@ -60,6 +67,6 @@ export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, on
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

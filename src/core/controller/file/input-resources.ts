@@ -97,13 +97,16 @@ export function referencedStoreFor(
     controller: Controller,
     draftId: string,
     wire: WireSemanticResourceRef | undefined,
+    access: "active" | "thumbnail" = "active",
 ): InputResourceResult<{ readonly ref: SemanticResourceRef; readonly store: InputResourceStore }> {
     const ref = fromProtoSemanticResourceRef(wire)
     if (!ref) return resourceFailed("semantic_input_resource_invalid", "resource reference needs exactly one owner")
 
     const owner = ref.owner
     if (owner.kind === "task") {
-        if (owner.taskId !== controller.task?.taskId) {
+        // A history-only opening can display a retained queue without owning a running task.
+        const taskId = access === "thumbnail" ? controller.getCurrentTaskId() : controller.task?.taskId
+        if (owner.taskId !== taskId) {
             return resourceFailed(
                 "semantic_input_resource_invalid",
                 `resource ${ref.resourceId} does not belong to the active task`,

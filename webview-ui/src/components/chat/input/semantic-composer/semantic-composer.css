@@ -20,6 +20,12 @@
     max-width: calc(100% - 16px);
 }
 
+/* Keep the caret and text on the same vertical center as inline resource chips. */
+.semantic-composer:has(> [data-composer-atom]) > :is([data-composer-text], [data-composer-anchor]) {
+    line-height: inherit;
+    vertical-align: middle;
+}
+
 .semantic-composer .mention-context-textarea-highlight {
     border-radius: 3px;
 }

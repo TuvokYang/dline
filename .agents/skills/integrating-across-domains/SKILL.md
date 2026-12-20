@@ -26,13 +26,11 @@ $BUS notstarted --to <channel> --as <channel> --item W-06 --rev 1 --needs "P01:S
 ```
 
 `notstarted` is a message addressed to `coordinator` on your single bidirectional channel `<channel>.jsonl`, not an exit. It tells the
-coordinator which producer and port to settle, and you keep receiving while it does. Waiting for a gate has two forms, and they are not
-interchangeable in Dline:
+coordinator which producer and port to settle. **Background delivery is mandatory for every role, including while blocked.**
 
-| Situation | Command | `execute_command` settings & effect |
-|---|---|---|
-| Wait for the coordinator to answer a request | `$BUS wait --as <ch> --after <seq> --reply-to <seq> --reason "waiting for gate decision"` | `background: false`, `synchronous: true`, `timeout: 0` keeps the call open through reminders until the reply arrives. |
-| Reviewing producers or writing other batches meanwhile | `node .agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs --bus <bus> --as <ch>` | **`background: true`, `timeout: 0`** (without `timeout: 0`, Dline's default command timeout kills the daemon); writes `<bus>/stream/<ch>.md`, read back via `$BUS current --as <ch>`. |
+- Keep exactly one `node .agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs --bus <bus> --as <ch>` running (`background: true`, `timeout: 0`) during work, idle periods, review, `release`, recovery and all foreground waits. Reuse a healthy listener. Never use `--once` or idle exit for residency.
+- Only when blocked, separately run `$BUS wait --as <ch> --after <seq> --reply-to <seq> --reason "waiting for gate decision"` (`background: false`, `synchronous: true`, `timeout: 0`). It does not replace or stop the listener. Read `current` before and after waits and between batches for private and group corrections.
+- On exit 4 restore background delivery, verify `presence`, read `current` and resume the original unresolved request. On exit 6 read the redirection and respond. Neither exit grants permission or settles the request. `probe` is diagnostic only.
 
 Prove your daemon is listening before moving on: `node .agents/skills/coordinating-domain-tasks/scripts/bus.mjs --bus <bus> presence --as <ch>` must exit 0 with `listening`. Record the `function_id` returned by `execute_command` so you can terminate it with `kill_command` if needed (normally stop it cleanly via `<bus>/stream/<ch>.stop` after `dismiss`). Note that `execute_command` and `kill_command` share Dline's `LANE_FOREGROUND_TERMINAL`, so do not batch multiple `execute_command` calls in parallel.
 

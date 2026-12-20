@@ -14,7 +14,7 @@ import { ClineStorageMessage } from "@/shared/messages/content"
 import { Logger } from "@/shared/services/Logger"
 import { getCwd, getDesktopDir } from "@/utils/path"
 import { ApiConversation } from "../storage/ApiConversation"
-import { ensureTaskDirectoryExists } from "../storage/disk"
+import { resolveInstanceLayout } from "../storage/instance"
 import { bucketMessageCount } from "../storage/persistence-attribution"
 import { UIMessage } from "../storage/UIMessage"
 import type { ConversationHistoryReader } from "./conversation/ConversationHistoryReader"
@@ -67,6 +67,7 @@ export interface MessageStateHandlerParams {
     taskId: string
     ulid: string
     taskIsFavorited?: boolean
+    previousSize?: number
     updateTaskHistory: (historyItem: HistoryItem) => Promise<HistoryItem[]>
     publishTaskHistoryClose?: () => void
     metadata?: MessageTaskMetadataSource
@@ -176,6 +177,9 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
     private stateMetricsCache?: { revision: number; metrics: ApiMetrics }
     /** Last measured task-directory size with the time it was taken. */
     private taskDirectorySizeCache?: { bytes: number; measuredAt: number }
+    private measuringSize = false
+    private historyClosed = false
+    private publication = 0
 
     /** UI messages (clineMessages) — the task's only writer of messages.db, plus transient presentation overlays. */
     public readonly uiMessage: UIMessage | undefined
@@ -190,6 +194,7 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
         this.ulid = params.ulid
         this.metadata = params.metadata ?? params.taskState ?? {}
         this.taskIsFavorited = params.taskIsFavorited ?? false
+        if (params.previousSize !== undefined) this.taskDirectorySizeCache = { bytes: params.previousSize, measuredAt: 0 }
         this._updateTaskHistory = params.updateTaskHistory
         this._publishTaskHistoryClose = params.publishTaskHistoryClose ?? (() => {})
         this.uiMessage = params.uiMessage
@@ -485,11 +490,15 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
             const projection = this.measureHistoryProjection()
             if (!projection) return
             const { apiMetrics, taskText, lastRelevantMessage } = projection
-            const apiHistory = await this.readConversationHistory()
-            const lastModelInfo = [...apiHistory].reverse().find((msg) => msg.modelInfo !== undefined)
-            const taskDir = await ensureTaskDirectoryExists(this.taskId)
-            const taskDirSize = await this.readTaskDirectorySize(taskDir)
-            const cwd = await getCwd(getDesktopDir())
+            const publication = ++this.publication
+            this.scheduleSize()
+            const [apiHistory, cwd, shadowGitConfigWorkTree] = await Promise.all([
+                this.readConversationHistory(),
+                getCwd(getDesktopDir()),
+                this.checkpointTracker?.getShadowGitConfigWorkTree(),
+            ])
+            if (this.historyClosed || publication !== this.publication) return
+            const lastModelInfo = apiHistory[findLastIndex(apiHistory, (msg) => msg.modelInfo !== undefined)]
             // Use _updateTaskHistory (constructor-injected callback), NOT this.updateTaskHistory
             await this._updateTaskHistory({
                 id: this.taskId,
@@ -502,8 +511,8 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
                 cacheReads: apiMetrics.totalCacheReads,
                 totalCost: apiMetrics.totalCost,
                 currency: apiMetrics.currency || "",
-                size: taskDirSize,
-                shadowGitConfigWorkTree: await this.checkpointTracker?.getShadowGitConfigWorkTree(),
+                size: this.taskDirectorySizeCache?.bytes,
+                shadowGitConfigWorkTree,
                 cwdOnTaskInitialization: cwd,
                 conversationHistoryDeletedRange: this.metadata.conversationHistoryDeletedRange,
                 isFavorited: this.taskIsFavorited,
@@ -527,22 +536,22 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
      * a metrics aggregation from a revision-cache hit.
      */
     private measureHistoryProjection(): HistoryProjection | undefined {
+        const messages = this.clineMessages
         const span = startPerfPhase(PerfDomain.TurnPrepare, "history_update", {
             taskId: this.taskId,
             recomputed: this.historyMetricsCache?.revision !== this.messageRevision,
-            messagesBucket: bucketMessageCount(this.clineMessages.length),
+            messagesBucket: bucketMessageCount(messages.length),
         })
         try {
-            return this.projectHistory()
+            return this.projectHistory(messages)
         } finally {
             span.stop()
         }
     }
 
-    private projectHistory(): HistoryProjection | undefined {
-        const allMessages = this.clineMessages
-        const persisted = allMessages.filter((m) => !m.partial)
-        if (persisted.length === 0) return undefined
+    private projectHistory(allMessages: UiMessage[]): HistoryProjection | undefined {
+        const last = findLastIndex(allMessages, (m) => !m.partial)
+        if (last < 0) return undefined
         const apiMetrics = this.readAggregatedMetrics(allMessages)
         // Read the task header from the in-memory message list instead of
         // re-reading the stored chat history on every history-only update.
@@ -550,12 +559,12 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
         // and search all use short text, while the authoritative task text
         // stays in the task's messages.db. Storing it verbatim here made the one
         // global taskHistory key grow without bound.
-        const taskText = summarizeHistoryTaskText(this.clineMessages.find((m) => m.say === "task")?.text ?? "")
+        const taskText = summarizeHistoryTaskText(allMessages.find((m) => m.say === "task")?.text ?? "")
         const lastRelevantIndex = findLastIndex(
-            persisted,
-            (message) => !(message.ask === "resume_task" || message.ask === "resume_completed_task"),
+            allMessages,
+            (m) => !m.partial && m.ask !== "resume_task" && m.ask !== "resume_completed_task",
         )
-        const lastRelevantMessage = lastRelevantIndex >= 0 ? persisted[lastRelevantIndex] : persisted[persisted.length - 1]
+        const lastRelevantMessage = allMessages[lastRelevantIndex >= 0 ? lastRelevantIndex : last]
         return { apiMetrics, taskText, lastRelevantMessage }
     }
 
@@ -601,19 +610,25 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
      * not. A failed measurement keeps the previous value when one is available
      * rather than reporting the task as empty.
      */
-    private async readTaskDirectorySize(taskDir: string): Promise<number> {
+    private scheduleSize(): void {
         const cached = this.taskDirectorySizeCache
-        if (cached && Date.now() - cached.measuredAt < TASK_DIRECTORY_SIZE_TTL_MS) {
-            return cached.bytes
-        }
-        try {
-            const bytes = await getFolderSize.loose(taskDir)
-            this.taskDirectorySizeCache = { bytes, measuredAt: Date.now() }
-            return bytes
-        } catch (error) {
-            Logger.error("Failed to get task directory size:", taskDir, error)
-            return cached?.bytes ?? 0
-        }
+        if (this.historyClosed || this.measuringSize || (cached && Date.now() - cached.measuredAt < TASK_DIRECTORY_SIZE_TTL_MS))
+            return
+        this.measuringSize = true
+        setImmediate(async () => {
+            try {
+                if (this.historyClosed) return
+                const layout = await resolveInstanceLayout({ taskId: this.taskId })
+                if (this.historyClosed) return
+                const bytes = await getFolderSize.loose(layout.root)
+                // Only subsequent publications may carry this derived value; never replay an old history item.
+                if (!this.historyClosed) this.taskDirectorySizeCache = { bytes, measuredAt: Date.now() }
+            } catch (error) {
+                if (!this.historyClosed) Logger.warn("Failed to measure task directory:", error)
+            } finally {
+                this.measuringSize = false
+            }
+        })
     }
 
     /** Invalidate aggregates derived from the message sequence. */
@@ -635,7 +650,12 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
         await this.updateTaskHistoryOnly()
     }
 
+    stopHistory(): void {
+        this.historyClosed = true
+    }
+
     publishTaskHistoryClose(): void {
+        this.stopHistory()
         this._publishTaskHistoryClose()
     }
 
@@ -677,6 +697,7 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
 
     /** Close both stores after all task-owned continuations have exited. */
     async close(): Promise<void> {
+        this.historyClosed = true
         await Promise.all([this.apiConversation?.close(), this.uiMessage?.close()])
     }
 

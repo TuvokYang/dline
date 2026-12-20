@@ -1,9 +1,11 @@
 import { type AggressiveRenderingSetting, effectiveAggressiveRendering } from "@shared/AggressiveRendering"
 import type { UiMessage } from "@shared/ExtensionMessage"
-import { useMemo } from "react"
+import { createContext, useContext, useMemo } from "react"
 import type { FoldOptions } from "../utils/activityFolds"
 import { groupChatRows } from "../utils/messageUtils"
 import { useFoldRoundUsage } from "./useFoldRoundUsage"
+
+export const ChatGrouping = createContext(groupChatRows)
 
 /**
  * Builds the chat's rows at the folding level the chat renders at.
@@ -32,5 +34,6 @@ export function useGroupedChatRows(
     const level = effectiveAggressiveRendering(aggressiveRendering)
     const usageByRequest = useFoldRoundUsage(taskOpening?.taskId, taskOpening?.taskInstanceId, modifiedMessages, level !== "none")
     const options = useMemo<FoldOptions>(() => ({ level, activeAskTs, usageByRequest }), [level, activeAskTs, usageByRequest])
-    return useMemo(() => groupChatRows(modifiedMessages, visibleMessages, options), [modifiedMessages, visibleMessages, options])
+    const group = useContext(ChatGrouping)
+    return useMemo(() => group(modifiedMessages, visibleMessages, options), [group, modifiedMessages, visibleMessages, options])
 }

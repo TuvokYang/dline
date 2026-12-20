@@ -2,6 +2,7 @@ import type { ModelInfo } from "@shared/proto/dline/models"
 import { ProviderModelsRequest } from "@shared/proto/dline/models"
 import { useCallback, useMemo } from "react"
 import { ModelsServiceClient } from "@/services/grpc-client"
+import type { ModelRefresh } from "../common/ModelRefreshButton"
 import { useModelProbe } from "./useModelProbe"
 import { type ProviderModelsResult, useProviderModels } from "./useProviderModels"
 
@@ -21,14 +22,15 @@ export interface ProviderModelOptions extends ProviderModelsResult {
      * registry does not know about yet.
      */
     options: Record<string, ModelInfo>
+    /** The current connection's listing before catalog defaults are applied. */
+    discoveredModels: Record<string, ModelInfo>
     /**
      * Origin per option id. The picker reads this to badge models the local
      * catalog does not know about; ids missing from the map are free-form
      * entries the user typed.
      */
     optionOrigins: Record<string, ModelOptionOrigin>
-    /** Triggers a listing request; safe to bind to a picker's `onOpen`. */
-    refreshRemoteModels: () => void
+    modelRefresh: ModelRefresh
 }
 
 export interface ProviderModelOptionsInput {
@@ -46,6 +48,11 @@ export interface ProviderModelOptionsInput {
     apiKey?: string
     /** Kept in the list so the current selection stays visible before a listing returns. */
     selectedModelId?: string
+    /** An account-scoped listing can return declared metadata instead of IDs alone. */
+    listModels?: (forceRefresh: boolean) => Promise<readonly ModelInfo[]>
+    listingEnabled?: boolean
+    /** Some sources require a confirmed login before automatic discovery can start. */
+    checkOnOpen?: boolean
 }
 
 /**
@@ -62,21 +69,28 @@ export function useProviderModelOptions({
     baseUrl,
     apiKey,
     selectedModelId,
+    listModels,
+    listingEnabled = true,
+    checkOnOpen = true,
 }: ProviderModelOptionsInput): ProviderModelOptions {
     const catalog = useProviderModels(providerId)
 
-    const probe = useCallback(async () => {
-        const response = await ModelsServiceClient.refreshProviderModels(
-            ProviderModelsRequest.create({ providerId, profileId, baseUrl, apiKey }),
-        )
-        return response.values
-    }, [apiKey, baseUrl, profileId, providerId])
+    const probe = useCallback(
+        async (forceRefresh: boolean) => {
+            if (listModels) return listModels(forceRefresh)
+            const response = await ModelsServiceClient.refreshProviderModels(
+                ProviderModelsRequest.create({ providerId, profileId, baseUrl, apiKey, forceRefresh }),
+            )
+            return response.values
+        },
+        [apiKey, baseUrl, listModels, profileId, providerId],
+    )
 
-    // Listing-only entries carry identity; catalog declarations are merged separately.
-    const { models: discovered, refresh: refreshRemoteModels } = useModelProbe({
+    const { models: discovered, modelRefresh } = useModelProbe({
         probe,
-        credentialsKey: `${providerId}|${profileId ?? ""}|${baseUrl ?? ""}|${apiKey ?? ""}`,
-        enabled: true,
+        credentialsKey: `${providerId}|${profileId ?? ""}|${baseUrl ?? ""}|${apiKey ?? ""}|${listingEnabled}`,
+        openKey: checkOnOpen ? JSON.stringify([providerId, profileId]) : undefined,
+        enabled: listingEnabled,
     })
 
     const options = useMemo<Record<string, ModelInfo>>(() => {
@@ -101,5 +115,5 @@ export function useProviderModelOptions({
         return origins
     }, [catalog.models, discovered])
 
-    return { ...catalog, options, optionOrigins, refreshRemoteModels }
+    return { ...catalog, options, optionOrigins, modelRefresh, discoveredModels: discovered }
 }

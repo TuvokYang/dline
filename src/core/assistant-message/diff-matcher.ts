@@ -110,12 +110,7 @@ export class FileLineIndex {
  * matching tier; multiple tail candidates are rejected instead of choosing one.
  */
 export function matchSearchBlock(index: FileLineIndex, pattern: SearchPattern): SearchMatch {
-    const head = normalizeSearchLines(pattern.head, pattern.tail === undefined ? "both" : "leading")
-    if (head.length === 0) {
-        return { kind: "not_found", part: "block" }
-    }
-
-    const headLocation = locateUnique(index.lines, head)
+    const headLocation = locatePart(index.lines, pattern.head, pattern.tail === undefined ? "both" : "leading")
     if (headLocation.kind === "not_found") {
         return { kind: "not_found", part: "block" }
     }
@@ -128,13 +123,12 @@ export function matchSearchBlock(index: FileLineIndex, pattern: SearchPattern): 
         }
     }
 
-    const headEnd = headLocation.start + head.length - 1
+    const headEnd = headLocation.end
     if (pattern.tail === undefined) {
         return uniqueMatch(index, headLocation.tier, headLocation.start, headEnd, 0)
     }
 
-    const tail = normalizeSearchLines(pattern.tail, "trailing")
-    const tailLocation = tail.length > 0 ? locateUnique(index.lines, tail, headEnd + 1) : { kind: "not_found" as const }
+    const tailLocation = locatePart(index.lines, pattern.tail, "trailing", headEnd + 1)
     if (tailLocation.kind === "not_found") {
         return { kind: "not_found", part: "skip_tail", headLine: headLocation.start + 1 }
     }
@@ -148,7 +142,7 @@ export function matchSearchBlock(index: FileLineIndex, pattern: SearchPattern): 
         }
     }
 
-    const tailEnd = tailLocation.start + tail.length - 1
+    const tailEnd = tailLocation.end
     const skippedLines = tailLocation.start - headEnd - 1
     return uniqueMatch(index, looserTier(headLocation.tier, tailLocation.tier), headLocation.start, tailEnd, skippedLines)
 }
@@ -183,15 +177,42 @@ export function findLongestLeadingMatch(index: FileLineIndex, lines: readonly st
 }
 
 type UniqueLocation =
-    | { kind: "unique"; tier: MatchTier; start: number }
+    | { kind: "unique"; tier: MatchTier; start: number; end: number }
     | { kind: "ambiguous"; tier: MatchTier; starts: number[] }
     | { kind: "not_found" }
 
-function locateUnique(lines: readonly IndexedLine[], search: readonly SearchLine[], fromLine = 0): UniqueLocation {
+function locatePart(
+    lines: readonly IndexedLine[],
+    raw: readonly string[],
+    boundary: "both" | "leading" | "trailing",
+    fromLine = 0,
+): UniqueLocation {
+    if (!raw.length) return { kind: "not_found" }
+    const search = normalizeSearchLines(raw)
+    const full = locateUnique(lines, search, fromLine)
+    if (full.kind === "ambiguous" || (full.kind === "unique" && full.tier !== "line_prefix")) return full
+
+    // Older diffs sometimes padded the outside of SEARCH. Never strip a blank-only
+    // anchor or the blanks next to SKIP. A whole-line anchor beats an unrelated prefix.
+    let start = 0
+    let end = search.length
+    if (boundary !== "trailing") {
+        while (start < end && !search[start].trimmed) start++
+    }
+    if (boundary !== "leading") {
+        while (end > start && !search[end - 1].trimmed) end--
+    }
+    if (start === end || end - start === search.length) return full
+    const legacy = locateUnique(lines, search.slice(start, end), fromLine)
+    if (full.kind === "not_found") return legacy
+    return legacy.kind !== "not_found" && legacy.tier !== "line_prefix" ? legacy : full
+}
+
+function locateUnique(lines: readonly IndexedLine[], search: readonly SearchLine[], fromLine: number): UniqueLocation {
     for (const tier of MATCH_TIERS) {
         const starts = findCandidateStarts(lines, search, LINE_MATCHERS[tier], fromLine)
         if (starts.length === 1) {
-            return { kind: "unique", tier, start: starts[0] }
+            return { kind: "unique", tier, start: starts[0], end: starts[0] + search.length - 1 }
         }
         if (starts.length > 1) {
             // Looser tiers only add candidates, so they cannot resolve the ambiguity.
@@ -239,17 +260,11 @@ function looserTier(a: MatchTier, b: MatchTier): MatchTier {
     return MATCH_TIERS.indexOf(a) >= MATCH_TIERS.indexOf(b) ? a : b
 }
 
-function normalizeSearchLines(lines: readonly string[], trimBoundary: "both" | "leading" | "trailing" = "both"): SearchLine[] {
-    const normalized = lines.map(stripCarriageReturn)
-    let start = 0
-    let end = normalized.length
-    if (trimBoundary !== "trailing") {
-        while (start < end && normalized[start].trim() === "") start++
-    }
-    if (trimBoundary !== "leading") {
-        while (end > start && normalized[end - 1].trim() === "") end--
-    }
-    return normalized.slice(start, end).map((text) => ({ text, trimmed: text.trim() }))
+function normalizeSearchLines(lines: readonly string[]): SearchLine[] {
+    return lines.map((line) => {
+        const text = stripCarriageReturn(line)
+        return { text, trimmed: text.trim() }
+    })
 }
 
 function indexLines(content: string): IndexedLine[] {

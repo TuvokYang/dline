@@ -93,7 +93,7 @@ Show the user:
 - `<repository>` and the resolved destination URL;
 - verified `dev` SHA, current remote `main` SHA, preceding production tag `<previous-release-tag>`, and target production version `X.Y.Z`;
 - the squash method (`git merge --squash <verified-dev-sha>` onto `main`), followed by finalizing `package.json`, `package-lock.json`, bilingual `CHANGELOG` (`## [X.Y.Z]`), history archive (if `<previous-release-tag>` is not yet archived), and bilingual `WHATS_NEW` (`## X.Y.Z`) on `main` strictly relative to `<previous-release-tag>`;
-- the release commit header `release: dev <short-dev-sha>` and its body summary from the bilingual changelog; the header must name the promoted `dev` commit, because a bare repeated `release: dev <short-dev-sha>` header makes a failed attempt indistinguishable from the successful one in `git log`;
+- the exact subject `release: dev <short-dev-sha>` using `git rev-parse --short <verified-dev-sha>` and a grouped summary of user-visible changes from the bilingual changelog; omit version numbers and tag names from both the subject and body, as required by `repository-and-release` §1;
 - `git diff --stat refs/remotes/<remote>/main <verified-dev-sha>`, the change set entering `main`;
 - the `ours` back-merge that will follow on `dev` (preserving `dev`'s own version and `Unreleased` changelog without conflict);
 - verification evidence;
@@ -132,7 +132,7 @@ npm run check-types
 
 ```text
 git add -A
-git commit -m "release: dev <short-dev-sha>" -m "<summary from the changelog>"
+git commit -m "release: dev <short-dev-sha>" -m "<reviewed summary of changes>"
 git push <remote> HEAD:refs/heads/main
 ```
 
@@ -140,7 +140,7 @@ Then back-merge on `dev` so the `main` squash commit becomes an ancestor of `dev
 
 ```text
 git switch dev
-git merge -s ours --no-edit <squash-sha>
+git merge -s ours -m "merge: record main ancestry without changing dev content" <squash-sha>
 git diff --quiet <verified-dev-sha> HEAD
 git push <remote> HEAD:refs/heads/dev
 ```

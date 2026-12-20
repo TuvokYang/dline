@@ -3,17 +3,11 @@ import { apiFailureOf, supersededFailureIndexes } from "@shared/chat/failurePres
 import { parseMcpServerResponse, parseMcpToolRequest } from "@shared/chat/mcpResponseRows"
 import type { CodeExecutionPresentationV1 } from "@shared/code-execution-tools"
 import { isTerminalRetryFailure } from "@shared/combineErrorRetryMessages"
-import type {
-    CommandStatus,
-    UiMessage,
-    UiSayGenerateExplanation,
-    UiSayHook,
-    UiSaySubagentStatus,
-    UiSayTool,
-} from "@shared/ExtensionMessage"
+import type { CommandStatus, UiMessage, UiSayHook, UiSaySubagentStatus, UiSayTool } from "@shared/ExtensionMessage"
 import { type ImageGenerationPresentationV1, parseImageGenerationPresentation } from "@shared/image-generation"
 import type { LoadCapabilityPayload } from "@shared/load-capabilities"
 import type { WebFetchPresentationV1, WebSearchPresentationV1 } from "@shared/web-tools"
+import type { FoldFailureKind } from "./chatRowKinds"
 import type { RequestRounds } from "./messageUtils"
 
 /**
@@ -122,8 +116,11 @@ function checkedOutAttachmentOwners(messages: readonly UiMessage[]): ReadonlySet
  */
 export type RowState = "live" | "failed" | "settled"
 
-/** The work categories whose failures fold into the block and are counted. */
-export type FailedWorkKind = "edit" | "read" | "command" | "subagent" | "web" | "browser" | "mcp"
+/** Read both the nested and the historical inline capability payload. */
+export function readLoadCapability(tool: UiSayTool): LoadCapabilityPayload | undefined {
+    if (tool.tool !== "loadCapability") return undefined
+    return tool.loadCapability ?? (tool as unknown as LoadCapabilityPayload)
+}
 
 /** File edits whose per-block errors are drawn by DiffEditRow. */
 const FILE_EDIT_TOOLS = new Set<UiSayTool["tool"]>(["editedExistingFile", "newFileCreated"])
@@ -145,7 +142,7 @@ const FILE_READ_TOOLS = new Set<UiSayTool["tool"]>([
  * was cancelled is still a command; whether its stop counts as an error is a
  * separate question answered by `failedWorkKind`.
  */
-function workKindOf(message: UiMessage): FailedWorkKind | undefined {
+function workKindOf(message: UiMessage): FoldFailureKind | undefined {
     if (parseMcpToolRequest(message)) return "mcp"
     if (message.say === "command" || message.ask === "command") return "command"
     if (message.say === "subagent" || message.say === "use_subagents" || message.ask === "use_subagents") return "subagent"
@@ -155,9 +152,12 @@ function workKindOf(message: UiMessage): FailedWorkKind | undefined {
     if (message.say === "tool" || message.ask === "tool") {
         const tool = parseJsonObject<UiSayTool>(message.text)
         if (!tool) return undefined
+        const capabilityKind = readLoadCapability(tool)?.kind
+        if (capabilityKind === "skill" || capabilityKind === "workflow") return capabilityKind
         // A hosted web lookup reads no workspace file, so it is counted apart from
         // `file read` and its failure is reported as its own error.
         if (tool.webFetch || tool.webSearch) return "web"
+        if (tool.tool === "filesystemOperation" && tool.filesystemOperation) return "filesystem"
         if (FILE_EDIT_TOOLS.has(tool.tool)) return "edit"
         if (FILE_READ_TOOLS.has(tool.tool)) return "read"
     }
@@ -186,7 +186,7 @@ export function isFoldableWorkEnd(message: UiMessage, context: FoldContext): boo
  * contradict the row. The category counts only rows the chat itself draws as
  * failed.
  */
-export function failedWorkKind(message: UiMessage, context: FoldContext): FailedWorkKind | undefined {
+export function failedWorkKind(message: UiMessage, context: FoldContext): FoldFailureKind | undefined {
     if (rowState(message, context) !== "failed") return undefined
     if (message.say === "command" || message.ask === "command") {
         // A cancelled or interrupted command stopped on purpose; only a real
@@ -263,8 +263,6 @@ export function rowState(message: UiMessage, context: FoldContext): RowState {
             return commandState(message)
         case "hook_status":
             return hookState(message)
-        case "generate_explanation":
-            return explanationState(message)
         // A finished batch states its own status, so it proves it ended.
         case "subagent":
             return subagentState(message)
@@ -344,35 +342,38 @@ function hookState(message: UiMessage): RowState {
     }
 }
 
-function explanationState(message: UiMessage): RowState {
-    // ChatRow draws a row without a readable payload as still generating.
-    const status: UiSayGenerateExplanation["status"] =
-        parseJsonObject<UiSayGenerateExplanation>(message.text)?.status ?? "generating"
-    switch (status) {
-        case "generating":
-            return "live"
-        case "error":
-            return "failed"
-        case "complete":
-            return "settled"
-        default:
-            return unknownStatus(status)
-    }
-}
-
 function toolRowState(message: UiMessage, context: FoldContext): RowState {
     const imageGeneration = message.imageGeneration
     const tool = parseJsonObject<UiSayTool>(message.text)
     if (!tool) return imageGeneration ? imageGenerationState(imageGeneration) : "settled"
 
     switch (tool.tool) {
+        case "filesystemOperation": {
+            const status = tool.filesystemOperation?.status
+            switch (status) {
+                case undefined:
+                case "pending":
+                case "running":
+                    return "live"
+                case "failed":
+                case "partial":
+                case "interrupted":
+                    return "failed"
+                case "completed":
+                case "skipped":
+                case "cancelled":
+                    return "settled"
+                default:
+                    return unknownStatus(status)
+            }
+        }
         case "killCommand":
             // The target command carries the durable outcome; no identity means no command matched.
             return !tool.activityId || context.commandEnds.has(tool.activityId) ? "settled" : "live"
         case "summarizeTask":
             return tool.compactionStatus ? compactionState(tool.compactionStatus) : "settled"
         case "loadCapability":
-            return loadCapabilityState(tool.loadCapability ?? (tool as unknown as LoadCapabilityPayload))
+            return loadCapabilityState(readLoadCapability(tool)?.status)
         case "generateImage": {
             const presentation = imageGeneration ?? parseImageGenerationPresentation(tool.imageGeneration)
             return presentation ? imageGenerationState(presentation) : "settled"
@@ -404,9 +405,9 @@ function compactionState(status: NonNullable<UiSayTool["compactionStatus"]>): Ro
     }
 }
 
-function loadCapabilityState(payload: LoadCapabilityPayload): RowState {
-    const status = payload.status
+function loadCapabilityState(status: LoadCapabilityPayload["status"] | undefined): RowState {
     switch (status) {
+        case undefined:
         case "loading":
             return "live"
         case "failed":

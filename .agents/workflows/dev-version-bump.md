@@ -21,7 +21,7 @@ git status --short
 git branch -vv
 ```
 
-- For a development pre-release (odd minor `dev-vX.Y.Z`): work on `dev` or an independent branch such as `chore/pre-release-X.Y.Z` (mandatory when submitted through a PR to `dev`); stop on `main`.
+- For a development pre-release (odd minor `dev-vX.Y.Z`): work on `dev` or an independent branch such as `chore/pre-release-notes` (mandatory when submitted through a PR to `dev`); stop on `main`.
 - For a production release or production patch (even minor `vX.Y.Z`): stop here on `dev` and load `release` instead. `release` squashes verified `dev` onto `main` first, then applies steps 2–4 below on `main` before committing `release: dev <short-dev-sha>`.
 
 Do not include unrelated or unknown working-tree changes.
@@ -135,10 +135,14 @@ Run focused Vitest, functional E2E, Storybook, or package checks required by the
 
 ## 5. Commit and PR boundaries
 
-A commit is optional and requires its own authorization. If approved, stage only owned files and use the repository commit-message convention, for example:
+A commit is optional and requires its own authorization. If approved, stage only owned files. Follow `repository-and-release` §1: describe the staged changes without version numbers in the subject or body. For example, when the notes cover terminal isolation and history recovery:
 
 ```text
-chore(release): prepare X.Y.Z
+chore(release): align package metadata and bilingual pre-release notes
+
+Docs:
+- Explain how terminal reuse keeps tasks separate.
+- Highlight faster access to long conversations in both languages.
 ```
 
 Push and PR creation require separate authorization. If an ordinary PR is created, its head must be an independent release-preparation branch and its base must be `dev`; direct `dev` work is not itself submitted as a PR source.

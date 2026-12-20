@@ -622,6 +622,7 @@ export class ClineApiServerMock {
     private mockConsumptions: MockApiConsumption[] = []
     private mockOpenAIImageResponses: MockOpenAIImageResponse[] = []
     private mockOpenAIImageConsumptions: MockOpenAIImageConsumption[] = []
+    private readonly mockModelLists = new Map<MockApiTarget, readonly string[]>()
     private mockModelListRequests: MockModelListRequest[] = []
     private mockSearxngSearchRequests: MockSearxngSearchRequest[] = []
     private mockWebFetchPageRequests: MockWebFetchPageRequest[] = []
@@ -712,11 +713,16 @@ export class ClineApiServerMock {
         this.mockConsumptions = []
         this.mockOpenAIImageResponses = []
         this.mockOpenAIImageConsumptions = []
+        this.mockModelLists.clear()
         this.mockModelListRequests = []
         this.mockSearxngSearchRequests = []
         this.mockWebFetchPageRequests = []
         this.mockExternalUrlVisits = []
         this.openAiCacheDiagnostics.reset()
+    }
+
+    public setModelList(target: MockApiTarget, modelIds: readonly string[]): void {
+        this.mockModelLists.set(target, [...modelIds])
     }
 
     public getModelListRequests(): readonly MockModelListRequest[] {
@@ -1253,13 +1259,11 @@ export class ClineApiServerMock {
                             ],
                         })
                     }
-                    return sendJson({
-                        object: "list",
-                        data: [
-                            { id: "dline-e2e-model", object: "model" },
-                            { id: "dline-e2e-discovered-model", object: "model" },
-                        ],
-                    })
+                    const modelIds = controller.mockModelLists.get(mockModelListTarget) ?? [
+                        "dline-e2e-model",
+                        "dline-e2e-discovered-model",
+                    ]
+                    return sendJson({ object: "list", data: modelIds.map((id) => ({ id, object: "model" })) })
                 }
 
                 if (mockProviderRoute) {

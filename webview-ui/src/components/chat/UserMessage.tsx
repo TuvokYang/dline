@@ -58,6 +58,21 @@ const UserMessage: React.FC<UserMessageProps> = ({
     const [isEditing, setIsEditing] = useState(false)
     const [editedText, setEditedText] = useState(text || "")
     const textAreaRef = useRef<HTMLTextAreaElement>(null)
+    const bubbleRef = useRef<HTMLElement>(null)
+    const [atLimit, setAtLimit] = useState(false)
+
+    // The content and its column can resize independently while editing or reflowing Markdown.
+    React.useLayoutEffect(() => {
+        const bubble = bubbleRef.current
+        const column = bubble?.parentElement
+        if (!bubble || !column) return
+        const measure = () => setAtLimit(bubble.offsetWidth >= column.clientWidth)
+        const observer = new ResizeObserver(measure)
+        observer.observe(column)
+        observer.observe(bubble)
+        measure()
+        return () => observer.disconnect()
+    }, [])
     const { checkpointManagerErrorMessage, taskViewState } = useExtensionState()
 
     const queued = inputKind === "queued"
@@ -137,27 +152,24 @@ const UserMessage: React.FC<UserMessageProps> = ({
 
     return (
         <article
-            className={
-                queued
-                    ? "my-1 rounded-xs border border-(--vscode-editorWidget-border,var(--vscode-panel-border)) bg-(--vscode-editorWidget-background,var(--vscode-sideBar-background)) p-2.5 pr-1 text-(--vscode-foreground)"
-                    : "p-2.5 pr-1 my-1 text-badge-foreground rounded-xs"
-            }
+            className="my-[1.25rem] rounded-chat px-3.5 py-2.5 text-foreground"
             data-input-kind={inputKind}
             data-queue-state={queued ? "delivered" : undefined}
             data-queued-input-mode={queuedInputMode}
             data-testid={queued ? "queued-user-input" : "direct-user-input"}
             onClick={handleClick}
+            ref={bubbleRef}
             style={{
-                backgroundColor: isEditing
-                    ? "unset"
-                    : queued
-                      ? "var(--vscode-editorWidget-background, var(--vscode-menu-background, var(--vscode-sideBar-background, rgb(30, 30, 30))))"
-                      : "var(--vscode-badge-background)",
+                marginLeft: "auto",
+                width: "fit-content",
+                maxWidth: "100%",
+                textAlign: atLimit ? "left" : "right",
+                backgroundColor: isEditing ? "unset" : "var(--chat-input-tint)",
                 whiteSpace: "pre-line",
                 wordWrap: "break-word",
             }}>
             {queued && !isEditing ? (
-                <header className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-description">
+                <header className="mb-1.5 flex flex-wrap items-center justify-end gap-1 text-[10px] font-medium uppercase tracking-wide text-description">
                     <span aria-hidden="true" className="codicon codicon-list-ordered" />
                     <span>{t("chatRows.user.queued")}</span>
                     {queuedInputMode === "steering" ? <span>{t("chatRows.user.steering")}</span> : null}
@@ -167,30 +179,33 @@ const UserMessage: React.FC<UserMessageProps> = ({
                 <>
                     <DynamicTextArea
                         autoFocus
-                        onBlur={(e) => handleBlur(e)}
+                        className="block w-full min-w-0 max-w-full supports-[field-sizing:content]:w-auto [field-sizing:content]"
+                        maxRows={12}
+                        onBlur={handleBlur}
                         onChange={(e) => setEditedText(e.target.value)}
                         onKeyDown={handleKeyDown}
                         ref={textAreaRef}
                         style={{
-                            width: "100%",
+                            minWidth: "min(14rem, 100%)",
+                            marginLeft: "auto",
+                            textAlign: "inherit",
                             backgroundColor: "var(--vscode-input-background)",
                             color: "var(--vscode-input-foreground)",
-                            borderColor: "var(--vscode-input-border)",
-                            border: "1px solid",
-                            borderRadius: "2px",
-                            padding: "6px",
+                            border: "1px solid var(--vscode-input-border, transparent)",
+                            borderRadius: "var(--radius-chat)",
+                            padding: "8px 12px",
                             fontFamily: "inherit",
                             fontSize: "inherit",
                             lineHeight: "inherit",
                             boxSizing: "border-box",
                             resize: "none",
                             overflowX: "hidden",
-                            overflowY: "scroll",
-                            scrollbarWidth: "none",
+                            overflowY: "auto",
+                            scrollbarWidth: "thin",
                         }}
                         value={editedText}
                     />
-                    <div style={{ display: "flex", gap: "8px", marginTop: "8px", justifyContent: "flex-end" }}>
+                    <div className="mt-2 flex flex-wrap justify-end gap-2">
                         {!checkpointManagerErrorMessage && (
                             <RestoreButton
                                 isPrimary={false}

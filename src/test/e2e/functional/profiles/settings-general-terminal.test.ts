@@ -100,7 +100,7 @@ async function configureShellEnvironmentFromChat(
         .poll(async () => (await sidebar.getByLabel("Workspace").inputValue()).toLowerCase())
         .toBe(workspaceDir.toLowerCase())
     await sidebar.getByLabel("Terminal Profile").selectOption("powershell-legacy")
-
+    await sidebar.getByRole("tab", { name: "Environment", exact: true }).click()
     await sidebar.getByRole("button", { name: "Add variable" }).click()
     await sidebar.getByLabel("Environment name 1").fill("DLINE_E2E_CONFIG")
     await sidebar.getByLabel("Environment value 1").fill(`${scope}-config`)
@@ -367,7 +367,9 @@ async function checkTerminalPersistence({ folderHost, server }: { folderHost: Fo
             exact: false,
         }),
     ).toBeVisible()
-    await expect(sidebar.getByText("When enabled, Dline reuses healthy prewarmed terminals", { exact: false })).toBeVisible()
+    await expect(
+        sidebar.getByText(/one healthy terminal on demand.*only within the same task.*three standby processes/),
+    ).toBeVisible()
     await expect(
         sidebar.getByText("Choose whether Dline runs commands in the VS Code terminal or a background process.", {
             exact: true,
@@ -574,7 +576,13 @@ folderE2e(
                     await sidebar.getByTestId("send-button").click()
                     await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible()
                     await sidebar.getByText("Approve", { exact: true }).click()
-                    await expect(sidebar.getByText("E2E_TERMINAL_OUTPUT_LIMIT_OK", { exact: false }).last()).toBeVisible()
+                    try {
+                        await expect(sidebar.getByText("E2E_TERMINAL_OUTPUT_LIMIT_OK", { exact: false }).last()).toBeVisible()
+                    } catch (error) {
+                        const output = E2ETestHelper.readDlineOutputIfPresent(userDataDir)
+                        console.error(output?.split(/\r?\n/).filter((line) => /\[Terminal(Pool|Perf|History)\]/.test(line)))
+                        throw error
+                    }
 
                     const continuation = server.getMockConsumptions("openai-compatible-chat")[1]
                     expect(continuation.contractError).toBeUndefined()
@@ -890,27 +898,31 @@ const gate = setInterval(() => {
                                 : 1
                         return {
                             iconHeight: iconRect.height,
+                            iconFont: getComputedStyle(icon).fontSize,
+                            labelFont: getComputedStyle(label).fontSize,
+                            scale,
                             expectedIconHeight: Number.parseFloat(getComputedStyle(label).fontSize) * scale,
                             centerDelta: Math.abs(iconRect.top + iconRect.height / 2 - (labelRect.top + labelRect.height / 2)),
                         }
                     })
-                    expect(Math.abs(timeoutLayout.iconHeight - timeoutLayout.expectedIconHeight)).toBeLessThanOrEqual(1)
+                    const iconDelta = Math.abs(timeoutLayout.iconHeight - timeoutLayout.expectedIconHeight)
+                    expect(iconDelta, JSON.stringify(timeoutLayout)).toBeLessThanOrEqual(1)
                     expect(timeoutLayout.centerDelta).toBeLessThanOrEqual(1)
                     const activityCancelButton = activity.getByRole("button", { name: "Cancel", exact: true })
+                    await expect(activityCancelButton).toHaveText("Cancel")
+                    await expect(activityCancelButton.locator("svg")).toBeVisible()
                     const cancelLayout = await activityCancelButton.evaluate((button) => {
                         const row = button.parentElement
-                        const textNode = Array.from(button.childNodes).find((node) => node.nodeType === Node.TEXT_NODE)
-                        if (!row || !textNode) throw new Error("Activity Cancel button is missing its row or text")
+                        const icon = button.querySelector("svg")
+                        if (!row || !icon) throw new Error("Compact Cancel button is missing its row or icon")
                         const buttonRect = button.getBoundingClientRect()
                         const rowRect = row.getBoundingClientRect()
-                        const textRange = document.createRange()
-                        textRange.selectNodeContents(textNode)
-                        const textRect = textRange.getBoundingClientRect()
+                        const iconRect = icon.getBoundingClientRect()
                         return {
                             backgroundColor: getComputedStyle(button).backgroundColor,
                             height: buttonRect.height,
                             horizontalCenterDelta: Math.abs(
-                                buttonRect.left + buttonRect.width / 2 - (textRect.left + textRect.width / 2),
+                                buttonRect.left + buttonRect.width / 2 - (iconRect.left + iconRect.width / 2),
                             ),
                             rowCenterDelta: Math.abs(buttonRect.top + buttonRect.height / 2 - (rowRect.top + rowRect.height / 2)),
                         }
@@ -920,13 +932,8 @@ const gate = setInterval(() => {
                     expect(cancelLayout.rowCenterDelta).toBeLessThanOrEqual(1)
                     expect(cancelLayout.backgroundColor).not.toBe("rgba(0, 0, 0, 0)")
                     expect(cancelLayout.backgroundColor).not.toBe("transparent")
-                    const expectedCollapsedOutput = `${renderedText}→   COLUMN⌫`
-                    const activitySummary = activity.getByTestId("activity-output-summary")
-                    // The collapsed summary appears once the ANSI progress output arrives, which can
-                    // lag the activity creation by a few seconds on slow CI machines.
-                    await expect(activitySummary).toHaveText(expectedCollapsedOutput)
-                    expect(await activitySummary.textContent()).not.toContain("\u001b")
-                    expect(await activitySummary.textContent()).not.toContain(overwrittenProgress)
+                    await expect(activity.getByTestId("command-preview")).toHaveText(command)
+                    await expect(activity.getByTestId("activity-toggle")).not.toContainText(renderedText)
                     const activityScreenshotPath = testInfo.outputPath("activity-command-layout.png")
                     await activity.evaluate((element) =>
                         element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }),
@@ -943,10 +950,9 @@ const gate = setInterval(() => {
                         await runningStatus.evaluate((element) => element.parentElement?.click())
                     }
                     await expect(collapsedCommand).toBeVisible()
-                    const commandSummary = collapsedCommand.getByTestId("command-output-summary")
-                    await expect(commandSummary).toHaveText(expectedCollapsedOutput)
-                    expect(await commandSummary.textContent()).not.toContain("\u001b")
-                    expect(await commandSummary.textContent()).not.toContain(overwrittenProgress)
+                    await expect(collapsedCommand.getByTestId("command-preview")).toHaveText(command)
+                    await expect(collapsedCommand).not.toContainText(renderedText)
+                    await expect(collapsedCommand).not.toContainText(overwrittenProgress)
                     const commandScreenshotPath = testInfo.outputPath("collapsed-command-output.png")
                     await collapsedCommand.evaluate((element) =>
                         element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }),
@@ -965,7 +971,7 @@ const gate = setInterval(() => {
                     await expect(logLink).toBeVisible()
                     const logPath = (await logLink.getAttribute("title"))?.replace(/^Click to open:\s*/, "")
                     if (!logPath) throw new Error("Background Activity did not expose its log path")
-                    await expect(activity).toContainText(renderedText)
+                    await expect(activity.getByTestId("command-output-scroll")).toContainText(renderedText)
                     const activityText = await activity.textContent()
                     expect(activityText).toContain("→   COLUMN⌫")
                     expect(activityText).not.toContain("\u001b")

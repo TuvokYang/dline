@@ -1,4 +1,4 @@
-import { StringRequest } from "@shared/proto/dline/common"
+import { ModelEndpointRequest } from "@shared/proto/dline/models"
 import { LmStudioProviderConfig } from "@shared/proto/dline/provider/lmstudio"
 import { VSCodeLink, VSCodeOption, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import { type FormEvent, useCallback, useMemo } from "react"
@@ -8,7 +8,9 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelsServiceClient } from "@/services/grpc-client"
 import { BaseUrlField } from "../common/BaseUrlField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
+import { ModelRefreshButton } from "../common/ModelRefreshButton"
 import { DropdownContainer } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useModelProbe } from "./useModelProbe"
 
@@ -24,13 +26,19 @@ export const LMStudioProvider = ({ showModelOptions, isPopup: _isPopup, profile,
     const { t } = useUiTranslation()
     const pc = profile.lmstudio ?? LmStudioProviderConfig.create()
 
-    const probeLmStudioModels = useCallback(async () => {
-        const response = await ModelsServiceClient.getLmStudioModels(StringRequest.create({ value: profile.baseUrl ?? "" }))
-        return response?.values ?? []
-    }, [profile.baseUrl])
+    const probeLmStudioModels = useCallback(
+        async (forceRefresh: boolean) => {
+            const response = await ModelsServiceClient.getLmStudioModels(
+                ModelEndpointRequest.create({ value: profile.baseUrl ?? "", forceRefresh }),
+            )
+            return response?.values ?? []
+        },
+        [profile.baseUrl],
+    )
 
-    const { models: probedModels, refresh: refreshLmStudioModels } = useModelProbe({
+    const { models: probedModels, modelRefresh } = useModelProbe({
         credentialsKey: profile.baseUrl ?? "",
+        openKey: showModelOptions ? profile.id : undefined,
         enabled: true,
         probe: probeLmStudioModels,
         selectedModelId: profile.modelId || undefined,
@@ -47,7 +55,7 @@ export const LMStudioProvider = ({ showModelOptions, isPopup: _isPopup, profile,
     )
 
     return (
-        <div className="flex flex-col gap-2">
+        <ProviderForm>
             <BaseUrlField
                 initialValue={profile.baseUrl}
                 label={t("settings.ui.baseUrl")}
@@ -57,39 +65,43 @@ export const LMStudioProvider = ({ showModelOptions, isPopup: _isPopup, profile,
             <label htmlFor="lmstudio-model">
                 <span className="font-semibold">{t("settings.ui.model")}</span>
             </label>
-            <DropdownContainer className="dropdown-container">
-                {modelOptions.length > 0 ? (
-                    <LocalizedDropdown
-                        id="lmstudio-model"
-                        onChange={(e: Event | FormEvent<HTMLElement>) =>
-                            onUpdate({ modelId: (e.target as HTMLInputElement).value })
-                        }
-                        onFocus={refreshLmStudioModels}
-                        selectedLabel={
-                            (profile.modelId || "") === ""
-                                ? t("settings.ui.selectModel")
-                                : modelOptions.find((option) => option.value === profile.modelId)?.label
-                        }
-                        style={{ width: "100%" }}
-                        value={profile.modelId || ""}>
-                        <LocalizedOption label={t("settings.ui.selectModel")} value="" />
-                        {modelOptions.map((m) => (
-                            <VSCodeOption key={m.value} value={m.value}>
-                                {m.label}
-                            </VSCodeOption>
-                        ))}
-                    </LocalizedDropdown>
-                ) : (
-                    <VSCodeTextField
-                        id="lmstudio-model"
-                        onFocus={refreshLmStudioModels}
-                        onInput={(e: any) => onUpdate({ modelId: (e.target as HTMLInputElement).value })}
-                        placeholder={t("settings.ui.example", { value: "llama-3.2-3b-instruct" })}
-                        style={{ width: "100%" }}
-                        value={profile.modelId || ""}
-                    />
-                )}
-            </DropdownContainer>
+            <div className="flex min-w-0 items-start gap-1.5">
+                <DropdownContainer className="dropdown-container min-w-0 flex-1">
+                    {modelOptions.length > 0 ? (
+                        <LocalizedDropdown
+                            id="lmstudio-model"
+                            onChange={(e: Event | FormEvent<HTMLElement>) =>
+                                onUpdate({ modelId: (e.target as HTMLInputElement).value })
+                            }
+                            onFocus={modelRefresh.onOpen}
+                            onPointerDown={modelRefresh.onOpen}
+                            selectedLabel={
+                                (profile.modelId || "") === ""
+                                    ? t("settings.ui.selectModel")
+                                    : modelOptions.find((option) => option.value === profile.modelId)?.label
+                            }
+                            style={{ width: "100%" }}
+                            value={profile.modelId || ""}>
+                            <LocalizedOption label={t("settings.ui.selectModel")} value="" />
+                            {modelOptions.map((m) => (
+                                <VSCodeOption key={m.value} value={m.value}>
+                                    {m.label}
+                                </VSCodeOption>
+                            ))}
+                        </LocalizedDropdown>
+                    ) : (
+                        <VSCodeTextField
+                            id="lmstudio-model"
+                            onFocus={modelRefresh.onOpen}
+                            onInput={(e: any) => onUpdate({ modelId: (e.target as HTMLInputElement).value })}
+                            placeholder={t("settings.ui.example", { value: "llama-3.2-3b-instruct" })}
+                            style={{ width: "100%" }}
+                            value={profile.modelId || ""}
+                        />
+                    )}
+                </DropdownContainer>
+                <ModelRefreshButton onRefresh={modelRefresh.onRefresh} refreshing={modelRefresh.refreshing} />
+            </div>
             {modelOptions.length === 0 && (
                 <p className="text-sm mt-1 text-description italic">{t("settings.ui.lmstudio.fetchError")}</p>
             )}
@@ -109,6 +121,6 @@ export const LMStudioProvider = ({ showModelOptions, isPopup: _isPopup, profile,
                     lmstudio.ai
                 </VSCodeLink>
             </p>
-        </div>
+        </ProviderForm>
     )
 }

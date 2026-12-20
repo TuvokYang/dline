@@ -1,0 +1,258 @@
+import { type FocusChainTiming, withChecklistTiming } from "@shared/focus-chain-utils"
+import { VcsType } from "@shared/multi-root/types"
+import { CommandDirectoryResponse } from "@shared/proto/dline/worktree"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { expect, it, vi } from "vitest"
+import { TOOLTIP_OPEN_DELAY_MS } from "@/components/ui/tooltip"
+import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
+import { WorktreeServiceClient } from "@/services/grpc-client"
+import AutoApproveBar from "../auto-approve-menu/AutoApproveBar"
+import { InputQueuePanel } from "../input/InputQueuePanel"
+import { WorkspaceIndicator } from "../input/WorkspaceIndicator"
+import { FocusChain } from "../task-header/FocusChain"
+import { TaskRateMetrics } from "../task-header/rate-metrics/TaskRateMetrics"
+
+const state = vi.hoisted(() => ({
+    focusChainHistory: "",
+    focusChainTiming: undefined as FocusChainTiming | undefined,
+    primaryRootIndex: 0,
+    workspaceRoots: [] as { path: string }[],
+}))
+vi.mock("@/hooks/useAutoApproveActions", () => ({ useAutoApproveActions: () => ({ isChecked: () => false }) }))
+vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => state }))
+
+vi.mock("@/components/chat/UserInputMarkdownBody", () => ({
+    UserInputMarkdownBody: ({ markdown }: { markdown: string }) => <span>{markdown}</span>,
+}))
+vi.mock("@/config/platform.config", () => ({ PLATFORM_CONFIG: { type: 0 }, PlatformType: { VSCODE: 0 } }))
+
+it.each(["en", "zh-CN"] as const)("scales only token counts in the %s rate tooltip", async (language) => {
+    const user = userEvent.setup()
+    render(
+        <UiLanguageProvider language={language}>
+            <TaskRateMetrics
+                cacheHitRate={98.2}
+                cacheReads={2_730_742_895}
+                cacheWrites={0}
+                isCostAvailable={false}
+                requestsPerMinute={2}
+                tokensOut={6_373_255}
+                tokensPerMinute={1_000}
+                totalCost={0}
+                totalInputTokens={2_781_616_503}
+            />
+        </UiLanguageProvider>,
+    )
+    const button = screen.getByRole("button", { name: /2\.782B.*6\.373M.*RPM: 2.*TPM: 1\.000k.*2\.731B.*98\.2%/ })
+    await user.tab()
+    expect(button).toHaveFocus()
+    const tooltip = await screen.findByRole("tooltip")
+    expect(
+        tooltip.textContent
+            ?.split("\n")
+            .slice(1)
+            .map((line) => line.split(/[:：]/).at(-1)?.trim()),
+    ).toEqual(["2.782B", "6.373M", "2", "1.000k", "2.731B", "0", "98.2%"])
+})
+
+it("keeps the location menu within an inset approval bar after resizing", async () => {
+    const user = userEvent.setup()
+    state.workspaceRoots = [{ path: "/one" }, { path: "/two" }]
+    const bar = { current: null as HTMLDivElement | null }
+    try {
+        render(<AutoApproveBar ref={bar} />)
+        const rect = vi.spyOn(bar.current!, "getBoundingClientRect")
+        await user.click(screen.getByTestId("workspace-picker"))
+        for (const width of [276, 512]) {
+            rect.mockReturnValue(new DOMRect(48, 600, width, 36))
+            fireEvent.resize(window)
+            expect(screen.getByRole("dialog").style.maxWidth).toBe(`calc(100vw - ${window.innerWidth - width}px)`)
+        }
+    } finally {
+        state.workspaceRoots = []
+    }
+})
+
+it("offers only multiple roots and tracks an explicit choice by path, not name or position", async () => {
+    const user = userEvent.setup()
+    const a = { path: "/one/app", name: "app", vcs: VcsType.None }
+    const b = { ...a, path: "/two/app" }
+    const { rerender } = render(<WorkspaceIndicator primary={0} roots={[a]} />)
+    expect(screen.queryByTestId("workspace-picker")).toBeNull()
+    rerender(<WorkspaceIndicator primary={1} roots={[a, b]} />)
+    const picker = screen.getByTestId("workspace-picker")
+    expect(picker).toHaveTextContent(b.path)
+    await user.click(picker)
+    await user.click(screen.getByRole("button", { name: /one\/app/, pressed: false }))
+    expect(picker).toHaveTextContent(a.path)
+    rerender(<WorkspaceIndicator primary={0} roots={[b, a]} />)
+    expect(picker).toHaveTextContent(a.path)
+    rerender(<WorkspaceIndicator primary={0} roots={[b, { ...a, path: "/three/app" }]} />)
+    expect(picker).toHaveTextContent(b.path)
+    rerender(<WorkspaceIndicator primary={0} roots={[]} />)
+    expect(screen.queryByTestId("workspace-indicator")).toBeNull()
+})
+
+it("shows only the selected worktree and updates detached HEAD without implying a branch", async () => {
+    const user = userEvent.setup()
+    const repo = { path: "/site/ui", vcs: VcsType.Git, worktree: { path: "/site", branch: "dev" } }
+    const docs = { path: "/notes", vcs: VcsType.None }
+    const enabled = { featureFlag: true, user: true }
+    const { rerender } = render(<WorkspaceIndicator primary={0} roots={[repo]} />)
+    for (const settings of [
+        { ...enabled, featureFlag: false },
+        { ...enabled, user: false },
+    ]) {
+        rerender(<WorkspaceIndicator primary={0} roots={[repo]} worktreesEnabled={settings} />)
+        expect(screen.queryByTestId("workspace-indicator")).toBeNull()
+    }
+    rerender(<WorkspaceIndicator primary={0} roots={[repo]} worktreesEnabled={enabled} />)
+    expect(screen.queryByTestId("workspace-picker")).toBeNull()
+    await user.click(screen.getByRole("button", { name: /dev/ }))
+    expect(screen.getByRole("dialog")).toHaveTextContent(repo.worktree.path)
+    await user.keyboard("{Escape}")
+    const linked = { path: "/review", branch: "review" }
+    const candidates = [{ ...repo, linkedWorktrees: [linked] }, docs]
+    rerender(<WorkspaceIndicator primary={0} roots={candidates} worktreesEnabled={enabled} />)
+    await user.click(screen.getByTestId("worktree-indicator"))
+    await user.click(screen.getByRole("button", { name: /review/ }))
+    const tree = screen.getByTestId("worktree-indicator")
+    expect(tree).not.toHaveAttribute("title")
+    expect(tree).toHaveTextContent(linked.branch)
+    await user.click(tree)
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent(linked.path)
+    expect(screen.queryByRole("tooltip")).toBeNull()
+    await user.keyboard("{Escape}")
+    const picker = screen.getByTestId("workspace-picker")
+    expect(picker).not.toHaveAttribute("title")
+    await user.click(picker)
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent(repo.path)
+    await user.click(screen.getByRole("button", { name: /notes/, pressed: false }))
+    expect(screen.queryByTestId("worktree-indicator")).toBeNull()
+    const worktree = { path: "/site", commit: "1234567890abcdef" }
+    rerender(<WorkspaceIndicator primary={0} roots={[{ ...repo, worktree }, docs]} worktreesEnabled={enabled} />)
+    await user.click(picker)
+    await user.click(screen.getByRole("button", { name: /site\/ui/, pressed: false }))
+    expect(screen.getByTestId("worktree-indicator")).toHaveTextContent("12345678")
+    expect(screen.queryByRole("button", { name: /dev/ })).toBeNull()
+})
+
+it("uses the opening's confirmed command directory and keeps it after a failed worktree selection", async () => {
+    const user = userEvent.setup()
+    const repo = { path: "/repo", vcs: VcsType.Git, worktree: { path: "/repo", branch: "dev" } }
+    const directory = { taskId: "task", taskInstanceId: "opening", rootPath: repo.path }
+    const tree = { path: "/linked", branch: "feature" }
+    const rpc = vi
+        .spyOn(WorktreeServiceClient, "commandDirectory")
+        .mockResolvedValueOnce(CommandDirectoryResponse.create({ linked: [tree] }))
+        .mockResolvedValueOnce(CommandDirectoryResponse.create({ error: "unavailable" }))
+        .mockResolvedValueOnce(CommandDirectoryResponse.create({}))
+    const props = { roots: [repo], primary: 0, worktreesEnabled: { user: true, featureFlag: true } }
+    try {
+        const { rerender } = render(<WorkspaceIndicator {...props} directory={directory} />)
+        const trigger = screen.getByTestId("worktree-indicator")
+        expect(rpc).not.toHaveBeenCalled()
+        await user.click(trigger)
+        const option = await screen.findByRole("button", { name: /feature/ })
+        await user.click(option)
+        expect(await screen.findByRole("alert")).toBeVisible()
+        expect(trigger).toHaveTextContent("dev")
+        expect(rpc).toHaveBeenLastCalledWith(expect.objectContaining({ ...directory, selectPath: tree.path }))
+        await user.click(option)
+        expect(trigger).toHaveTextContent("dev")
+        rerender(<WorkspaceIndicator {...props} directory={{ ...directory, worktree: tree }} />)
+        expect(trigger).toHaveTextContent("feature")
+        rerender(<WorkspaceIndicator {...props} directory={{ ...directory, taskInstanceId: "new" }} />)
+        expect(trigger).toHaveTextContent("dev")
+    } finally {
+        rpc.mockRestore()
+    }
+})
+
+it("opens the queue without a tooltip and keeps deliberate focus and hover hints", async () => {
+    const user = userEvent.setup()
+    const pause = vi.fn()
+    render(
+        <InputQueuePanel
+            entries={[{ id: "one", mode: "queued", text: "Review", images: [], files: [] }]}
+            onCancelEdit={vi.fn()}
+            onEdit={vi.fn()}
+            onRemove={vi.fn()}
+            onReorder={vi.fn()}
+            onSetPaused={pause}
+            onToggleMode={vi.fn()}
+        />,
+    )
+    const trigger = screen.getByTestId("input-queue-toggle")
+    await user.click(trigger)
+    expect(screen.getByRole("listbox")).toHaveFocus()
+    expect(screen.queryByRole("tooltip")).toBeNull()
+    const action = screen.getByTestId("input-queue-pause-one")
+    await user.tab()
+    expect(action).toHaveFocus()
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(action.getAttribute("aria-label")!)
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
+    await user.click(trigger)
+    await waitFor(() => expect(trigger).toHaveFocus())
+    await user.keyboard("{Enter}")
+    expect(screen.getByRole("listbox")).toHaveFocus()
+    expect(screen.queryByRole("tooltip")).toBeNull()
+    const reopened = screen.getByTestId("input-queue-pause-one")
+    await user.hover(reopened)
+    const tooltip = await screen.findByRole("tooltip", {}, { timeout: TOOLTIP_OPEN_DELAY_MS + 1000 })
+    expect(tooltip).toHaveTextContent(reopened.getAttribute("aria-label")!)
+    expect(pause).not.toHaveBeenCalled()
+    await user.click(reopened)
+    expect(pause).toHaveBeenCalledWith("one", true)
+})
+
+it("ticks the selected item, then freezes the total when the checklist finishes", () => {
+    vi.useFakeTimers()
+    try {
+        const run = { elapsedMs: 60000, lastCompletionMs: 0, current: 1, itemMs: [50000, 10000] }
+        state.focusChainTiming = { run: { ...run, activeSince: Date.now() } }
+        const view = render(<FocusChain lastProgressMessageText={"- [ ] First\n- [ ] Second"} />)
+        expect(screen.getByRole("button")).toHaveTextContent("Second")
+        act(() => vi.advanceTimersByTime(2000))
+        expect(screen.getByLabelText("Item runtime 12s")).toBeVisible()
+        state.focusChainTiming = { run: { ...run, current: null, elapsedMs: 62000, itemMs: [50000, 12000] } }
+        view.rerender(<FocusChain lastProgressMessageText={"- [x] First\n- [x] Second"} />)
+        act(() => vi.advanceTimersByTime(10000))
+        expect(screen.getByLabelText("Checklist runtime 1m 2s")).toBeVisible()
+        view.unmount()
+    } finally {
+        state.focusChainTiming = undefined
+        vi.useRealTimers()
+    }
+})
+
+it(`shows archived checklist times in ${Intl.DateTimeFormat().resolvedOptions().timeZone}`, async () => {
+    const user = userEvent.setup()
+    const startedAt = Date.parse("2026-12-18T07:59:00Z")
+    const endedAt = Date.parse("2026-12-18T08:02:00Z")
+    const invalid = "2026-02-30 12:00:00 UTC+8"
+    state.focusChainHistory = [
+        "## Completed — 2026-12-17 15:37:39 UTC+8",
+        "## Completed — 2026-06-30 23:45:00 UTC-3.5",
+        "## Completed — 2026-01-01 00:15:00 UTC+5.75",
+        withChecklistTiming("## Completed — 2026-12-18 00:00:00 UTC+0", { startedAt, endedAt }),
+        `## Completed — ${invalid}`,
+        "## Completed — unknown",
+    ].join("\n- [x] Archived step\n")
+    render(<FocusChain lastProgressMessageText="- [ ] In progress" />)
+    await user.click(screen.getByRole("button"))
+    const history = within(screen.getByTestId("focus-chain-history"))
+    const times = history.getAllByTestId("checklist-times")
+    const clock = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium", hourCycle: "h23" })
+    expect(times).toHaveLength(6)
+    expect(times[0]).toHaveTextContent(clock.format(Date.parse("2026-12-17T07:37:39Z")))
+    expect(times[1]).toHaveTextContent(clock.format(Date.parse("2026-07-01T03:15:00Z")))
+    expect(times[2]).toHaveTextContent(clock.format(Date.parse("2025-12-31T18:30:00Z")))
+    expect(times[3]).toHaveTextContent(clock.format(startedAt))
+    expect(times[3]).toHaveTextContent(clock.format(endedAt))
+    for (const time of times.slice(0, 4)) expect(time).not.toHaveTextContent("UTC")
+    expect(times[4]).toHaveTextContent(invalid)
+    expect(times[5]).toHaveTextContent("unknown")
+})

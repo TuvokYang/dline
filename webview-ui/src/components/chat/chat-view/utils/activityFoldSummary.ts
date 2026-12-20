@@ -1,8 +1,10 @@
+import type { FilesystemApprovalAction } from "@shared/AutoApprovalSettings"
 import { parseMcpToolRequest } from "@shared/chat/mcpResponseRows"
 import { readCommandRow } from "@shared/commandRow"
-import type { UiAskUseMcpServer, UiMessage, UiSayBrowserAction, UiSaySubagentStatus } from "@shared/ExtensionMessage"
+import type { UiAskUseMcpServer, UiMessage, UiSayBrowserAction, UiSaySubagentStatus, UiSayTool } from "@shared/ExtensionMessage"
 import { translateUi, type UiTranslator } from "@/i18n/messages"
 import type { ActivityFold, FoldFailureKind } from "./chatRowKinds"
+import { readLoadCapability } from "./foldContext"
 
 const englishUi: UiTranslator = (key, ...args) => translateUi("en", key, ...args)
 
@@ -17,7 +19,7 @@ const englishUi: UiTranslator = (key, ...args) => translateUi("en", key, ...args
  * workspace file. Reaching outside the workspace is not a kind either; it
  * qualifies only the file and command kinds.
  */
-export type FoldWorkKind = "read" | "write" | "command" | "subagent" | "web" | "browser" | "compaction" | "other"
+export type FoldWorkKind = (typeof WORK_KINDS)[number]
 
 /**
  * Facts a fold header states about its members.
@@ -37,7 +39,7 @@ export interface ActivityFoldSummary {
      * category: "12 read (3 external)" says the reads went outside, while a
      * separate `external` tally would make a reader add it to the total.
      */
-    readonly external: ReadonlyMap<FoldWorkKind, number>
+    readonly external: ReadonlyMap<ExternalKind, number>
     /** Which built-in tool each read, write and other count came from, for the tooltip. */
     readonly tools: ReadonlyMap<string, number>
     /**
@@ -48,6 +50,13 @@ export interface ActivityFoldSummary {
     readonly subagents: ReadonlyMap<string, number>
     /** Distinct MCP services and total tool calls, including the failed subset. */
     readonly mcp?: { readonly servers: number; readonly tools: number; readonly failed: number }
+    readonly skills?: { readonly count: number; readonly calls: number; readonly failed: number }
+    readonly filesystem?: {
+        readonly operations: ReadonlyMap<FilesystemApprovalAction, number>
+        readonly failed: number
+        readonly cancelled: number
+    }
+    readonly workflows: number
     readonly checkpoints: number
     /** Reasoning blocks the model streamed in the folded rounds. */
     readonly thoughts: number
@@ -104,11 +113,18 @@ export function summarizeActivityFold(
     context: FoldSummaryContext = {},
 ): ActivityFoldSummary {
     const work = new Map<FoldWorkKind, number>()
-    const external = new Map<FoldWorkKind, number>()
+    const external = new Map<ExternalKind, number>()
     const tools = new Map<string, number>()
     const subagents = new Map<string, number>()
     const failures = fold._failures ?? new Map<FoldFailureKind, number>()
     const mcpServers = new Set<string>()
+    const capabilityCalls = new Set<number>()
+    const operations = new Map<FilesystemApprovalAction, number>()
+    let cancelled = 0
+    const skillNames = new Set<string>()
+    const workflowNames = new Set<string>()
+    let skillCalls = 0
+    let failedSkills = 0
     let mcpTools = 0
     let checkpoints = 0
     let thoughts = 0
@@ -135,9 +151,44 @@ export function summarizeActivityFold(
         } else if (member.say === "text") assistantMessages += 1
         else if (member.say === "subagent" || member.say === "use_subagents") {
             countSubagents(member, work, subagents)
+        } else if (member.ask === "change_todo_list") {
+            count(work, "todo")
+            count(tools, member.ask)
         } else if (member.say === "tool" || member.ask === "tool") {
-            const name = toolName(member)
-            if (!name) continue
+            const tool = parseJson<UiSayTool>(member.text)
+            const name = tool?.tool
+            if (typeof name !== "string") continue
+            if (name === "filesystemOperation" && tool?.filesystemOperation) {
+                // A directory tree is one call, regardless of how many entries it changed.
+                const { operation, status } = tool.filesystemOperation
+                count(operations, operation)
+                if (status === "cancelled") cancelled++
+                count(tools, `${name}:${operation}`)
+                continue
+            }
+            const capability = tool && readLoadCapability(tool)
+            if (capability && (capability.kind === "skill" || capability.kind === "workflow")) {
+                if (
+                    member.type !== "say" ||
+                    member.partial === true ||
+                    (capability.status !== "completed" && capability.status !== "failed") ||
+                    capabilityCalls.has(member.ts)
+                ) {
+                    continue
+                }
+                // The handler uses the same block timestamp for preview and result.
+                capabilityCalls.add(member.ts)
+                const identity = capability.name?.trim()
+                if (capability.kind === "skill") {
+                    if (identity) skillNames.add(identity)
+                    skillCalls++
+                    if (capability.status === "failed") failedSkills++
+                } else if (identity) {
+                    workflowNames.add(identity)
+                }
+                count(tools, `load_${capability.kind}`)
+                continue
+            }
             // An orphaned partial low-stakes read preview from a past round renders
             // nothing in ToolGroupRenderer, so do not inflate the fold's read tally.
             if (member.partial === true && member.say === "tool" && READ_TOOLS.has(name)) continue
@@ -145,6 +196,11 @@ export function summarizeActivityFold(
             // so it is counted as a message and never as a tool call.
             if (ASSISTANT_TOOLS.has(name)) {
                 assistantMessages += 1
+                continue
+            }
+            if (name === "focusChainChanged") {
+                count(work, "todo")
+                count(tools, "change_todo_list")
                 continue
             }
             count(tools, name)
@@ -179,7 +235,22 @@ export function summarizeActivityFold(
     }
     const rounds = fold._roundCount
     const mcp = mcpTools > 0 ? { servers: mcpServers.size, tools: mcpTools, failed: failures.get("mcp") ?? 0 } : undefined
-    return { rounds, work, external, tools, subagents, mcp, checkpoints, thoughts, assistantMessages, failures }
+    const skills = skillCalls > 0 ? { count: skillNames.size, calls: skillCalls, failed: failedSkills } : undefined
+    return {
+        rounds,
+        work,
+        external,
+        tools,
+        subagents,
+        mcp,
+        skills,
+        filesystem: operations.size ? { operations, failed: failures.get("filesystem") ?? 0, cancelled } : undefined,
+        workflows: workflowNames.size,
+        checkpoints,
+        thoughts,
+        assistantMessages,
+        failures,
+    }
 }
 
 /**
@@ -261,7 +332,17 @@ export function describeActivityFold(summary: ActivityFoldSummary, t: UiTranslat
 /** One stated fact about a block, and whether it includes failed work. */
 export interface ActivityFoldPart {
     /** Stable presentation identity, independent of translated text and changing counts. */
-    readonly kind: "rounds" | "mcp" | `work.${FoldWorkKind}` | "thoughts" | "checkpoints" | "messages" | "finished"
+    readonly kind:
+        | "rounds"
+        | "filesystem"
+        | "mcp"
+        | "skills"
+        | "workflows"
+        | `work.${FoldWorkKind}`
+        | "thoughts"
+        | "checkpoints"
+        | "messages"
+        | "finished"
     readonly text: string
     readonly isFailure: boolean
 }
@@ -275,9 +356,9 @@ export interface ActivityFoldPart {
  * `web tools` and `browser` say the request left the machine through a remote
  * tool rather than through a local one. Reaching outside the workspace is not a
  * kind: it qualifies only the local file and command kinds, which is why
- * `OUTSIDE_KINDS` below is narrower than this list.
+ * `ExternalKind` below is narrower than this list.
  */
-const WORK_KINDS: readonly FoldWorkKind[] = ["read", "write", "command", "subagent", "web", "browser", "compaction", "other"]
+const WORK_KINDS = ["read", "write", "command", "subagent", "web", "browser", "compaction", "todo", "other"] as const
 
 /**
  * The kinds a workspace boundary can qualify.
@@ -286,7 +367,11 @@ const WORK_KINDS: readonly FoldWorkKind[] = ["read", "write", "command", "subage
  * workspace. A web tool or a subagent is not a local operation, and calling one "external" would
  * describe the tool rather than where it ran.
  */
-const OUTSIDE_KINDS: ReadonlySet<FoldWorkKind> = new Set<FoldWorkKind>(["read", "write", "command"])
+function canBeExternal(kind: FoldWorkKind) {
+    return kind === "read" || kind === "write" || kind === "command"
+}
+
+type ExternalKind = Extract<FoldWorkKind, "read" | "write" | "command">
 
 /**
  * One fact per work category, with external reach and failures kept inline.
@@ -300,7 +385,7 @@ export function describeActivityFoldParts(summary: ActivityFoldSummary, t: UiTra
         const count = summary.work.get(kind) ?? 0
         if (count === 0) continue
         const work = t(`chatInput.fold.work.${kind}`, { count })
-        const external = OUTSIDE_KINDS.has(kind) ? (summary.external.get(kind) ?? 0) : 0
+        const external = canBeExternal(kind) ? (summary.external.get(kind) ?? 0) : 0
         const failureKind = FAILURE_KIND[kind]
         const failed = failureKind ? (summary.failures.get(failureKind) ?? 0) : 0
         parts.push({
@@ -309,8 +394,25 @@ export function describeActivityFoldParts(summary: ActivityFoldSummary, t: UiTra
             isFailure: failed > 0,
         })
     }
+    if (summary.filesystem) {
+        parts.push({
+            kind: "filesystem",
+            text: t("chatInput.fold.filesystem", summary.filesystem),
+            isFailure: summary.filesystem.failed > 0,
+        })
+    }
     if (summary.mcp) {
         parts.push({ kind: "mcp", text: t("chatInput.fold.mcp", summary.mcp), isFailure: summary.mcp.failed > 0 })
+    }
+    if (summary.skills) {
+        parts.push({ kind: "skills", text: t("chatInput.fold.skills", summary.skills), isFailure: summary.skills.failed > 0 })
+    }
+    if (summary.workflows > 0) {
+        parts.push({
+            kind: "workflows",
+            text: t("chatInput.fold.workflows", { count: summary.workflows }),
+            isFailure: (summary.failures.get("workflow") ?? 0) > 0,
+        })
     }
     const otherFacts = [
         [summary.thoughts, "thoughts"],
@@ -363,11 +465,6 @@ export function describeFoldDetail(summary: ActivityFoldSummary, t: UiTranslator
 
 function numberOr(value: unknown, fallback: number): number {
     return typeof value === "number" && Number.isFinite(value) ? value : fallback
-}
-
-function toolName(message: UiMessage): string | undefined {
-    const tool = parseJson<{ tool?: unknown }>(message.text)?.tool
-    return typeof tool === "string" ? tool : undefined
 }
 
 function parseJson<T>(text: string | undefined): T | undefined {

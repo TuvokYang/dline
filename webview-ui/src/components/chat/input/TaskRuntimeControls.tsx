@@ -1,7 +1,7 @@
 import { useApiProfiles } from "@components/settings/providers/useApiProfiles"
 import { useProviderModels } from "@components/settings/providers/useProviderModels"
 import { updateTaskSettings } from "@components/settings/utils/settingsHandlers"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@components/ui/select"
+import { Select, SelectItem, SelectTrigger, SelectValue } from "@components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@components/ui/tooltip"
 import { useExtensionState } from "@context/ExtensionStateContext"
 import { resolveProfileCatalogKey, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
@@ -9,8 +9,10 @@ import { resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import type { OpenAiServiceTier } from "@shared/storage/types"
 import { profileServiceTierEnabled, resolveProfileServiceTier } from "@shared/task-provider-overrides"
 import { resolveProfileReasoningConfig, resolveTaskThinkingConfig, validateTaskReasoningOverride } from "@shared/task-reasoning"
+import { BrainIcon } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { ComposerMenuTitle, ComposerSelectMenu } from "./ComposerMenu"
 import { type RuntimeControlError, runtimeControlErrorText, thinkingEffortLabel } from "./runtime-presentation"
 import { TaskServiceTierControl } from "./TaskServiceTierControl"
 
@@ -147,7 +149,7 @@ export function TaskRuntimeControls() {
         <>
             {taskId && (supportsEffort || supportsBudget) && (
                 <div
-                    className="flex h-[18.5px] min-w-0 max-w-full flex-[0_1_auto] items-center justify-center overflow-hidden"
+                    className="flex h-[18.5px] min-w-[18.5px] max-w-full flex-[0_1_auto] items-center justify-center"
                     data-chat-input-slot="thinking">
                     <Select onValueChange={updateThinking} value={thinkingValue}>
                         <Tooltip>
@@ -155,27 +157,29 @@ export function TaskRuntimeControls() {
                                 {t("chatInput.runtime.thinkingLabel", { label: thinkingLabel })}
                             </TooltipContent>
                             <TooltipTrigger asChild>
-                                <div className="inline-flex h-[18.5px] min-w-0 max-w-full items-center">
+                                <div className="inline-flex h-[18.5px] min-w-[18.5px] max-w-full items-center">
                                     <SelectTrigger
                                         aria-label={t("chatInput.runtime.thinkingOverride")}
-                                        className="chat-input-control-outline !h-[18.5px] inline-flex w-auto min-w-0 max-w-full items-center justify-center gap-0 overflow-hidden rounded-sm border-0 bg-toolbar-hover px-1 py-0 text-center text-xs font-medium leading-[18px] text-foreground shadow-none transition-colors duration-150 focus-visible:ring-0"
+                                        className="chat-input-control-outline !h-[18.5px] inline-flex w-auto min-w-[18.5px] max-w-full cursor-pointer items-center justify-center gap-0 overflow-hidden rounded-sm border-0 bg-transparent px-1 py-0 text-center text-xs font-medium leading-[18px] text-foreground shadow-none hover:bg-toolbar-hover focus-visible:ring-0 @max-[310px]/composer:px-0"
                                         showIcon={false}
                                         size="sm">
-                                        <SelectValue
-                                            className="inline-flex h-full min-w-0 items-center justify-center truncate text-center leading-[18px]"
-                                            placeholder={t("chatInput.runtime.thinking")}
+                                        <BrainIcon
+                                            aria-hidden="true"
+                                            className="hidden size-[15px] text-foreground @max-[310px]/composer:block"
                                         />
+                                        <span className="min-w-0 truncate @max-[310px]/composer:sr-only">
+                                            <SelectValue placeholder={t("chatInput.runtime.thinking")} />
+                                        </span>
                                     </SelectTrigger>
                                 </div>
                             </TooltipTrigger>
                         </Tooltip>
-                        <SelectContent
-                            align="start"
+                        <ComposerSelectMenu
                             aria-label={t("chatInput.runtime.thinkingOptions")}
-                            className="min-w-28"
-                            position="popper"
-                            side="top"
-                            sideOffset={4}>
+                            className="min-w-28 [&_[role=option]:focus]:bg-[var(--composer-selection)] [&_[role=option]:focus]:text-foreground">
+                            <ComposerMenuTitle>
+                                {t(supportsBudget ? "chatInput.runtime.budgetTitle" : "chatInput.runtime.effortTitle")}
+                            </ComposerMenuTitle>
                             {supportsEffort &&
                                 effortLevels.map((effort) => (
                                     <SelectItem key={effort} value={`effort:${effort}`}>
@@ -183,7 +187,7 @@ export function TaskRuntimeControls() {
                                     </SelectItem>
                                 ))}
                             {supportsBudget && <SelectItem value="budget">{t("chatInput.runtime.budget")}</SelectItem>}
-                        </SelectContent>
+                        </ComposerSelectMenu>
                     </Select>
                     {thinkingValue === "budget" && supportsBudget && (
                         <input

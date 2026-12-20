@@ -110,7 +110,7 @@ export class ToolCallProcessor {
     }
 }
 
-export function getOpenAIToolParams(tools?: OpenAITool[], enableParallelToolCalls = false) {
+export function getOpenAIToolParams(tools?: OpenAITool[]) {
     if (!tools?.length) {
         return {
             tools: undefined,
@@ -120,6 +120,6 @@ export function getOpenAIToolParams(tools?: OpenAITool[], enableParallelToolCall
     return {
         tools,
         tool_choice: "auto" as ChatCompletionToolChoiceOption,
-        parallel_tool_calls: enableParallelToolCalls,
+        parallel_tool_calls: true,
     }
 }

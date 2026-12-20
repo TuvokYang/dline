@@ -1,3 +1,6 @@
+import { UIMessage } from "@core/storage/UIMessage"
+import { readTaskConversation } from "@core/task/conversation/TaskConversationReader"
+import { readTaskCheckpointChanges } from "@integrations/checkpoints/task-changes"
 import { Empty } from "@shared/proto/dline/common"
 import { ExplainChangesRequest } from "@shared/proto/dline/task"
 import { HostProvider } from "@/hosts/host-provider"
@@ -16,25 +19,22 @@ import {
 
 /** Explains the Task-owned changes for the selected completion, then opens its annotated diff. */
 export async function explainChanges(controller: Controller, request: ExplainChangesRequest): Promise<Empty> {
-    const session = controller.task
+    const opening = controller.currentOpening()
     // Completion is the reason to review this opening, not a cancellation signal.
-    const openingChanged = () => controller.task !== session
+    const openingChanged = () => controller.currentOpening() !== opening
 
     try {
-        if (!session) throw new Error("No active task")
-        const checkpointManager = session.owners.checkpoints
-        if (!checkpointManager) throw new Error("Checkpoints not enabled")
+        if (!opening) throw new Error("No task is open to explain")
 
-        const changedFiles = await checkpointManager.getTaskChangesForCheckpoint(request.messageTs)
+        const changedFiles = await readTaskChanges(controller, opening.taskId, request.messageTs)
         if (openingChanged()) return Empty.create()
         if (changedFiles.length === 0) {
             HostProvider.window.showMessage({ type: ShowMessageType.INFORMATION, message: "No changes found to review" })
             return Empty.create()
         }
 
-        const apiConfiguration = controller.stateManager.getApiConfiguration()
-        if (!apiConfiguration) throw new Error("API configuration not available")
-        const context = stringifyConversationHistory(await session.owners.messages.readConversationHistory())
+        const { configuration: apiConfiguration } = controller.stateManager.resolveApiConfiguration(opening.taskId)
+        const context = stringifyConversationHistory(await readTaskContext(controller, opening.taskId))
         if (openingChanged()) return Empty.create()
 
         const comments: ExplanationComment[] = []
@@ -84,6 +84,52 @@ export async function explainChanges(controller: Controller, request: ExplainCha
     } finally {
         sendRelinquishControlEvent(controller)
     }
+}
+
+/**
+ * The completion's files, read from the running Task when there is one and from
+ * the task's own records otherwise: viewing a task must not require starting it.
+ */
+async function readTaskChanges(controller: Controller, taskId: string, messageTs: number): Promise<ChangedFile[]> {
+    const checkpoints = controller.task?.owners.checkpoints
+    if (checkpoints) {
+        return await checkpoints.getTaskChangesForCheckpoint(messageTs)
+    }
+
+    const reader = await UIMessage.openWindow(taskId)
+    try {
+        const messages = reader.count > 0 ? (await reader.getPage(0, reader.count)).messages : []
+        const outcome = await readTaskCheckpointChanges({
+            taskId,
+            messageTs,
+            messages,
+            enableCheckpoints: controller.stateManager.getGlobalSettingsKey("enableCheckpointsSetting"),
+            fallbackRoots: await fallbackWorkspaceRoots(controller),
+        })
+        if (outcome.failures.length > 0) {
+            const details = outcome.failures.map((failure) => `${failure.workspacePath}: ${failure.reason}`).join("\n")
+            HostProvider.window.showMessage({
+                type: ShowMessageType.WARNING,
+                message: `Change review is partial:\n${details}`,
+            })
+        }
+        return outcome.changedFiles
+    } finally {
+        await reader.close()
+    }
+}
+
+/** The provider conversation the live Task sent, or the one the task journal recorded. */
+async function readTaskContext(controller: Controller, taskId: string) {
+    const task = controller.task
+    return task ? await task.owners.messages.readConversationHistory() : await readTaskConversation(taskId)
+}
+
+/** Legacy reference sets recorded no roots, so the window's primary root stands in for them. */
+async function fallbackWorkspaceRoots(controller: Controller): Promise<readonly string[]> {
+    const manager = controller.getWorkspaceManager() ?? (await controller.ensureWorkspaceManager())
+    const primaryRoot = manager?.getPrimaryRoot()?.path
+    return primaryRoot ? [primaryRoot] : []
 }
 
 interface ExplanationComment {

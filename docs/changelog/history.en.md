@@ -1,5 +1,100 @@
 # Changelog
 
+## [0.15.0]
+
+### Added
+- Choose a workspace folder or Git worktree in the composer for the current task without changing other tasks’ working directories.
+- Pause or resume delivery of individual queued messages and keep paused messages on hold when you reopen the task.
+- With notifications enabled, approve or reject local and remote task requests or select a follow-up answer and add a note in the current Dline view.
+- When VS Code is in the background, Dline tries local desktop notifications first, and Windows users can return to the originating task and message from the notification.
+- Enable voice input and select a Profile that supports transcription to dictate a draft, edit it, and send it manually.
+- View revisions of PNGs, SVGs, and HTML prototypes in VS Code and see images and videos directly in chat cards.
+- Play approved MP4 and WebM files up to 1 GB directly from the workspace without copying the video.
+- The file tool can create, copy, move, or delete files and folders under your approval settings and requests the system trash for deletions without falling back to permanent removal.
+- Main tasks using models with PDF input can read PDFs fetched from the web directly within the file size and page limits.
+- Plan, report, and completion cards show each stage’s start and end times, usage, cache hit rate, tool calls, and main-task generation speed when timing data is available.
+- Azure OpenAI is now a separate provider with resource API key or Microsoft Entra ID authentication and migration of existing Azure resource Profiles from OpenAI.
+- The built-in OpenAI chat model list includes GPT-6.3 Astra without a remote refresh.
+- Profiles can select persistent reasoning for supported models, with Codex options based on the current account’s model capabilities.
+
+### Changed
+- Sending messages, steering a running task, and switching Profiles take less time when several tasks share a workspace.
+- Reopening a long conversation makes earlier messages and task controls available sooner.
+- With reuse enabled, VS Code opens one terminal on demand named `Dline` followed by the task ID, reuses it only within that task, and lets you cancel commands waiting for it.
+- With reuse enabled, Background Exec keeps three processes on standby and replaces each after a single command.
+- Automated commands stay out of manual session history in supported shells.
+- With VS Code shell integration active, Bash and Windows PowerShell cards show each command’s output and exit code without printing exit-code delimiters in the terminal.
+- Independent tool calls can run in parallel subject to approvals and a concurrency limit you can adjust in Settings.
+- Context Manager groups compaction, checklist, and environment settings and defaults to sending only environment changes until a full refresh after compaction.
+- Each workspace saves its own default Profile selected on the start screen.
+- Model lists support manual refresh and reuse cached results after restart, refreshing automatically on open only when missing or expired.
+- OpenAI defaults to GPT-6.2 Sol and uses `xhigh` on supported models when thinking is enabled without a selected effort.
+- The DeepSeek model list can show capabilities reported by the provider.
+- Capability Configuration groups Web Tools and image sources and retains each Profile’s bindings when image generation is off.
+- MCP settings control workspace server defaults, and opening a window or restoring a task skips automatic startup when MCP or the server is disabled by default.
+- Disabling an MCP server for a workspace or task leaves established shared connections available to other tasks.
+- The MCP quick menu and settings show connecting servers immediately without making other servers wait for slow connections.
+- MCP results automatically detect embedded images and Markdown and let you switch views or copy the original text per result.
+- Running MCP calls show elapsed time and timeout limits and stay collapsed across panel switches and incoming results if you folded them.
+- Subagent MCP tool selection groups tools by server.
+- Chat and Activities share command and subagent status and controls, and summaries count calls and failures by file operation and list checklist changes separately.
+- File operations expand while running and collapse on completion by default, with line numbers and change markers in expanded edits.
+- Narrow sidebars prioritize input, output, and cache hit rate, keep the toolbar on one line, and fit menus to the composer.
+- The context bar renames “Durable” to “Cache prefix” and shows percentages in the details and compaction dialog.
+- Follow-up questions offer 2–5 choices, accept typed answers, and include all choices when copied.
+- Checklists retain start and end times after archival and reopening.
+
+### Fixed
+- Output card borders and scroll positions no longer jump repeatedly as consecutive commands finish.
+- Chat follows streaming replies and compaction summaries and holds your place when you scroll up.
+- Image thumbnails appear again in the input queue and task header.
+- Reopened tasks can use Explain Changes on a completion card even without a running session.
+- Checkpoints no longer miss edits that preserve file size and modification time when file notifications are unavailable.
+- Saving a Profile no longer lets an older settings response overwrite newer edits.
+- Refreshing the remote MCP server list no longer overwrites unsaved edits.
+- OpenAI image-only models no longer appear in the chat model list and can be selected separately under the image source.
+- Responses streams record usage across terminal event types.
+- Quota reset times use the local time zone.
+
+## [0.14.5]
+
+### Added
+- The Antigravity provider uses your local `agy` sign-in and runs tools through Dline in standard mode, with optional tool delegation to `agy` for subagents under Dline’s approval settings.
+- Antigravity Profiles offer model-specific reasoning effort, five-hour and weekly quotas, and cost estimates based on custom prices.
+- Main tasks and standard subagents stop a repeating reply or reasoning stream and automatically continue the task.
+- General settings add a stream idle timeout in seconds (120 by default); when a model response produces nothing within that window, Dline stops the request and sends it again.
+- General settings add a switch for automatic retries after quota exhaustion, and the quota card shows recheck and recovery status.
+
+### Changed
+- Panels in the same workspace share quota readings for the active Profile, including the recent tasks view and narrow sidebars.
+- Compaction summaries show scrollable Markdown in a collapsible view with task progress listed separately.
+- When a follow-up arrives during a task, Dline prompts the model to answer it and continue unfinished steps.
+- Long tasks reuse cached rules and serialized state, and hidden panels batch streaming updates.
+- Terminals keep three warm spares by default, so concurrent commands pick up an idle terminal sooner.
+- The OpenAI provider no longer offers its own Responses stream idle timeout; the general stream idle timeout applies.
+- The quota bar and settings usage summary prioritize exhausted blocking windows, then select the first non-100% window in 5-hour, daily, weekly, and monthly order.
+- Workspaces persist ACP child process PIDs and clean them up only after 24 hours of continuous idle time instead of disposing them after short idle gaps.
+- The About settings reporting section clarifies how usage and error reporting support performance metrics, bug fixes, and experimental features.
+
+### Fixed
+- The quota bar clears previous readings when switching models, Profiles, or modes.
+- Task and subagent metrics hide zero-cost amounts.
+- Switching from Plan to Act with an empty input continues a task awaiting feedback on a plan, question, or report.
+- Switching modes from history applies to the selected task and respects locks held by other windows.
+- Tasks continue after a successful manual `/compact`.
+- Manually restoring a checkpoint pauses the task until you select Resume to send the next request.
+- Tasks that change workspace files show View Changes and Explain Changes as soon as they finish.
+- Explain Changes on a completion card reads only that task's snapshots for the selected completion interval and shows inline comments in the VS Code diff editor.
+- Antigravity tasks and ACP subagents no longer show confirmed quota failures as ordinary replies.
+- On Windows, warm PowerShell terminals use the configured launch settings.
+- Profile tooltips show the effective model ID, context window, and prices.
+- Local absolute paths, `file://` URIs, and `#L` line-fragment links in Markdown open in VS Code at the target line.
+- Subagent views show the timeout used for that run.
+- Healthy telemetry endpoints continue receiving live data when a local endpoint or organization log replay fails.
+- OpenCode Go 5-hour quotas participate properly in quota bar and settings summary selection.
+- OpenAI Codex (ChatGPT Subscription) recovers cleanly from expired refresh tokens, keeps main usage visible when reset-credits requests fail, and displays `Plus`, `Pro 100`, `Pro 200`, and `Pro 500` plan tiers accurately.
+- Released ACP child processes are no longer recorded as busy, so idle cleanup starts at the actual release time.
+
 ## [0.14.4]
 
 ### Added

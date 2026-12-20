@@ -23,8 +23,14 @@ function recentTaskError(controller: Controller): string | undefined {
  * handler never re-parses a command spelling out of raw text.
  */
 export async function reportBug(controller: Controller, request: StringRequest): Promise<Empty> {
-    const mode = controller.stateManager.getGlobalSettingsKey("mode") ?? "act"
-    const provider = resolveProvider(controller.stateManager.getApiConfiguration(), mode) ?? "unavailable"
+    const taskId = controller.task?.taskId
+    const mode = taskId
+        ? (controller.stateManager.getSettingsKeyForTask("mode", taskId) ?? "act")
+        : (controller.stateManager.getWorkspaceSettingsKey("mode") ?? "act")
+    const configuration = taskId
+        ? controller.stateManager.resolveApiConfiguration(taskId).configuration
+        : controller.stateManager.getWorkspaceApiConfiguration()
+    const provider = resolveProvider(configuration, mode) ?? "unavailable"
     const details = request.value.trim()
     const recentError = recentReportBugError(recentTaskError(controller))
     const content: ReportBugContent = {

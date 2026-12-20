@@ -7,9 +7,17 @@ import { Logger } from "@/shared/services/Logger"
 import { createDiffDocumentUri, DIFF_VIEW_URI_SCHEME } from "../VscodeDiffViewProvider"
 
 /**
- * Cline's GitHub avatar URL
+ * The avatar a comment thread shows for Dline.
+ *
+ * VS Code accepts only an image URI here, so the packaged product icon identifies
+ * the author. It resolves from the installed extension rather than another
+ * project's hosted avatar, and staying lazy keeps activation order irrelevant.
  */
-const CLINE_AVATAR_URL = "https://avatars.githubusercontent.com/u/184127137"
+function dlineAvatarUri(): vscode.Uri {
+    const extension = vscode.extensions.getExtension(ExtensionRegistryInfo.id)
+    const root = extension?.extensionUri ?? vscode.Uri.file("")
+    return vscode.Uri.joinPath(root, "assets", "icons", "icon.png")
+}
 
 /**
  * VS Code implementation of CommentReviewController.
@@ -115,7 +123,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
             mode: vscode.CommentMode.Preview,
             author: {
                 name: "Dline",
-                iconPath: vscode.Uri.parse(CLINE_AVATAR_URL),
+                iconPath: dlineAvatarUri(),
             },
         }
 
@@ -160,7 +168,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
             mode: vscode.CommentMode.Preview,
             author: {
                 name: "Dline",
-                iconPath: vscode.Uri.parse(CLINE_AVATAR_URL),
+                iconPath: dlineAvatarUri(),
             },
         }
 
@@ -226,7 +234,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
             mode: vscode.CommentMode.Preview,
             author: {
                 name: "Dline",
-                iconPath: vscode.Uri.parse(CLINE_AVATAR_URL),
+                iconPath: dlineAvatarUri(),
             },
         }
         // Create a new array to ensure VS Code detects the change
@@ -248,7 +256,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
             mode: vscode.CommentMode.Preview,
             author: {
                 name: "Dline",
-                iconPath: vscode.Uri.parse(CLINE_AVATAR_URL),
+                iconPath: dlineAvatarUri(),
             },
         }
         this.streamingThread.comments = [commentObj]
@@ -339,7 +347,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
                     mode: vscode.CommentMode.Preview,
                     author: {
                         name: "Dline",
-                        iconPath: vscode.Uri.parse(CLINE_AVATAR_URL),
+                        iconPath: dlineAvatarUri(),
                     },
                 }
                 thread.comments = [...thread.comments.slice(0, -1), streamingComment]
@@ -351,7 +359,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
                 mode: vscode.CommentMode.Preview,
                 author: {
                     name: "Dline",
-                    iconPath: vscode.Uri.parse(CLINE_AVATAR_URL),
+                    iconPath: dlineAvatarUri(),
                 },
             }
             thread.comments = [...thread.comments, thinkingComment]
@@ -377,7 +385,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
                         mode: vscode.CommentMode.Preview,
                         author: {
                             name: "Dline",
-                            iconPath: vscode.Uri.parse(CLINE_AVATAR_URL),
+                            iconPath: dlineAvatarUri(),
                         },
                     }
                     thread.comments = [...thread.comments.slice(0, -1), errorComment]

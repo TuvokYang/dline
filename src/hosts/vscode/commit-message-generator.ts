@@ -194,7 +194,7 @@ async function performCommitMsgGeneration(controller: Controller, gitDiff: strin
 
         // Get the current API configuration
         // Set to use Act mode for now by default
-        const apiConfiguration = controller.stateManager.getApiConfiguration()
+        const apiConfiguration = controller.stateManager.getGlobalApiConfiguration()
         const currentMode = "act"
 
         // Build the API handler

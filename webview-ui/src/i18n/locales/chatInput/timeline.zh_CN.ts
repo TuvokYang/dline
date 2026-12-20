@@ -1,11 +1,18 @@
+import { appName } from "@shared/brand/product"
 import type { UiResource } from "../../resource"
 import type { timelineEn } from "./timeline.en"
 
 export const timelineZhCN = {
+    "chatInput.location.workspace": "工作区",
+    "chatInput.location.loading": "正在加载工作树…",
+    "chatInput.location.saving": "正在切换工作目录…",
+    "chatInput.location.failed": "无法确认工作目录，请重新打开菜单后重试。",
+    "chatInput.location.worktree": "Git 工作树",
+    "chatInput.location.scope": "切换当前任务的工作区。",
     "chatInput.welcome.current": ({ label, branch }) => `${label}${branch}`,
     "chatInput.welcome.currentLabel": "当前：",
     "chatInput.welcome.detached": "分离的 HEAD",
-    "chatInput.welcome.worktrees": "查看和管理 Git 工作树，方便并行运行 Dline 任务。",
+    "chatInput.welcome.worktrees": `查看和管理 Git 工作树，方便并行运行 ${appName} 任务。`,
     "chatInput.timeline.collapseAll": "收起所有活动",
     "chatInput.timeline.expandAll": "展开所有活动",
     "chatInput.timeline.bottom": "滚动到底部",
@@ -24,8 +31,19 @@ export const timelineZhCN = {
     "chatInput.fold.work.web": ({ count }) => `${count} 次网络工具调用`,
     "chatInput.fold.work.browser": ({ count }) => `${count} 次浏览器操作`,
     "chatInput.fold.work.compaction": ({ count }) => `${count} 次上下文压缩`,
+    "chatInput.fold.work.todo": ({ count }) => `${count} 次待办变更`,
     "chatInput.fold.work.other": ({ count }) => `${count} 次其他操作`,
-    "chatInput.fold.mcp": ({ servers, tools, failed }) => `${servers} 个 MCP（${tools} 次工具调用，${failed} 次失败）`,
+    "chatInput.fold.filesystem": ({ operations, failed, cancelled }) => {
+        const labels = { create: "创建", delete: "删除", move: "移动", rename: "重命名", copy: "复制" }
+        const work = Array.from(operations, ([action, count]) => `${count} 个${labels[action]}`)
+        const outcomes = [failed && `${failed} 个失败`, cancelled && `${cancelled} 个取消`].filter(Boolean)
+        return `${work.join("，")}${outcomes.length ? `（${outcomes.join("，")}）` : ""}`
+    },
+    "chatInput.fold.mcp": ({ servers, tools, failed }) =>
+        `${servers} 个 MCP（${tools} 次工具调用${failed > 0 ? `，${failed} 次失败` : ""}）`,
+    "chatInput.fold.skills": ({ count, calls, failed }) =>
+        `${count} 个技能（${calls} 次调用${failed ? `，${failed} 次失败` : ""}）`,
+    "chatInput.fold.workflows": ({ count }) => `${count} 个工作流`,
     "chatInput.fold.thoughts": ({ count }) => `${count} 段思考`,
     "chatInput.fold.checkpoints": ({ count }) => `${count} 个检查点`,
     "chatInput.fold.messages": ({ count }) => `${count} 条消息`,
@@ -77,7 +95,7 @@ export const timelineZhCN = {
             search ? `执行 ${search} 次搜索` : "",
             refs ? `找到 ${refs} 处引用` : "",
         ].filter(Boolean)
-        return parts.length ? `Dline ${parts.join("，")}` : "上下文"
+        return parts.length ? parts.join("，") : "上下文"
     },
     "chatInput.tool.exploration": ({ tools, thoughts, rounds }) =>
         [tools, thoughts > 0 ? `${thoughts} 段思考` : "", rounds > 1 ? `${rounds} 轮请求` : ""].filter(Boolean).join(" · "),

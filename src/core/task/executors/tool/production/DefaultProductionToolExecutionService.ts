@@ -12,6 +12,7 @@ import { LOOP_DETECTION_SOFT_THRESHOLD, recordToolCall, toolCallSignature } from
 import { ToolExecutionObservation, type ToolFailureObservation } from "../../../observability/tool-execution-observation"
 import type { ToolInvocationEnvelope } from "../../../stores/payload/TaskPayloadEnvelopes"
 import { approvalInteractionId } from "../../../tools/approval-interaction"
+import { notifyExplanationFailure } from "../../../tools/handlers/explanation-notice"
 import { normalizeToolExecutionResult, type ToolPostCommitDirective } from "../../../tools/ToolExecutionResult"
 import { type ToolExecutorCoordinator, withdrawUnsettledCard } from "../../../tools/ToolExecutorCoordinator"
 import type { TaskConfig } from "../../../tools/types/TaskConfig"
@@ -36,8 +37,8 @@ export interface ProductionToolConfigFactoryInput {
 export interface ProductionToolConfigFactory {
     create(input: ProductionToolConfigFactoryInput): TaskConfig
     /** Value-only snapshot used by the post-approval canonical boundary review. */
-    readAdmissionSnapshot(block: ToolUse): ToolAdmissionSnapshot
-    prepareAdmissionSnapshot?(block: ToolUse): Promise<ToolAdmissionSnapshot>
+    readAdmissionSnapshot(block: ToolUse, cwd?: string): ToolAdmissionSnapshot
+    prepareAdmissionSnapshot?(block: ToolUse, cwd?: string): Promise<ToolAdmissionSnapshot>
     settleAwayFeedback?(block: ToolUse): Promise<void>
 }
 
@@ -133,12 +134,10 @@ async function presentRejectedHostedWebSearch(config: TaskConfig, block: ToolUse
 }
 
 /**
- * Show a refusal on the call's own row.
- *
- * The handler never runs, so nothing else would move the row its preview or
- * approval drew to a terminal state; a call that drew no row gets one appended.
+ * Settle a refused call on its own surface because its handler never runs.
  */
 async function presentToolRefusal(config: TaskConfig, block: ToolUse, message: string): Promise<void> {
+    if (block.name === DlineDefaultTool.GENERATE_EXPLANATION) return notifyExplanationFailure(config, message)
     await config.callbacks.say("error", message, undefined, undefined, false, block.ts)
 }
 
@@ -318,8 +317,9 @@ export class DefaultProductionToolExecutionService implements ProductionToolExec
     ): Promise<SerializedToolResult> {
         const block = materializeToolInvocation(input.invocation)
         const description = ToolDisplayUtils.getToolDescription(block, this.options.runtime.coordinator)
-        const snapshot = await (this.options.config.prepareAdmissionSnapshot?.(block) ??
-            this.options.config.readAdmissionSnapshot(block))
+        const { workingDirectory } = input.invocation
+        const snapshot = await (this.options.config.prepareAdmissionSnapshot?.(block, workingDirectory) ??
+            this.options.config.readAdmissionSnapshot(block, workingDirectory))
         if (usesAwayFeedback(block.name, snapshot.awayActive === true, input.invocation.disposition)) {
             await this.options.config.settleAwayFeedback?.(block)
             return serializeResult(input.invocation, formatResponse.awayFeedback(), description)
@@ -381,7 +381,9 @@ export class DefaultProductionToolExecutionService implements ProductionToolExec
             const message =
                 boundary.code === "scope_widened"
                     ? formatResponse.toolScopeWidened()
-                    : formatResponse.toolCanonicalizationFailed()
+                    : boundary.code === "filesystem_action_changed"
+                      ? formatResponse.filesystemActionChanged()
+                      : formatResponse.toolCanonicalizationFailed()
             await presentToolRefusal(config, block, message)
             return serializeResult(input.invocation, formatResponse.toolError(message), description, {
                 stage: "authorization",
@@ -404,6 +406,7 @@ export class DefaultProductionToolExecutionService implements ProductionToolExec
             }
             config = createLocalWebSearchFallbackConfig(config, message)
         }
+        if (boundary.filesystem) config = { ...config, approvedFilesystemCall: boundary.filesystem }
         const result = normalizeToolExecutionResult(await this.options.runtime.execute(config, block))
         const response = await this.deferWithoutRoom(
             config,

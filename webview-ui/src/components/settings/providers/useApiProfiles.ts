@@ -1,5 +1,10 @@
 import { EmptyRequest } from "@shared/proto/dline/common"
-import { ApiProfile, ApiProfilesResponse, UpdateApiProfilesRequest } from "@shared/proto/dline/profile"
+import {
+    ApiProfile,
+    ApiProfilesResponse,
+    type ProfileCatalogMutation,
+    UpdateApiProfilesRequest,
+} from "@shared/proto/dline/profile"
 import { PlanActMode, ProfileSwitchRequest, ProfileSwitchStatus } from "@shared/proto/dline/state"
 import { PROVIDER_OPTIONS } from "@shared/providers/providers"
 import deepEqual from "fast-deep-equal"
@@ -20,6 +25,8 @@ let sharedExpandedId: string | null = null
 let sharedLoaded = false
 let sharedLoadError: Error | undefined
 let sharedSaveError: Error | undefined
+/** Writes already queued at failure cannot confirm the failed edit. */
+let sharedFailedWriteBatch = -1
 let sharedLoadPromise: Promise<ApiProfile[]> | undefined
 let sharedCatalogRevision = -1
 /** Revision whose load failed, so a later attempt is never suppressed as "already tried". */
@@ -67,6 +74,11 @@ function replaceSharedProfiles(profiles: ApiProfile[]): void {
 function setSharedExpandedId(update: string | null | ((current: string | null) => string | null)): void {
     sharedExpandedId = typeof update === "function" ? update(sharedExpandedId) : update
     notifyProfileListeners()
+}
+
+/** Creation can open an editor from chat, but expansion should not survive Done. */
+export function collapseApiProfile(): void {
+    if (sharedExpandedId !== null) setSharedExpandedId(null)
 }
 
 function loadSharedProfiles(catalogRevision?: number, force = false): Promise<ApiProfile[]> {
@@ -141,7 +153,7 @@ export async function flushPendingApiProfileWrites(): Promise<void> {
     await sharedPersistQueue
 }
 
-function persistSharedProfiles(profiles: ApiProfile[], clearApiKeyProfileIds: readonly string[], writeGeneration: number): void {
+function persistSharedProfiles(request: UpdateApiProfilesRequest, writeGeneration: number): void {
     const settle = (): void => {
         sharedSettledWriteGeneration = Math.max(sharedSettledWriteGeneration, writeGeneration)
         if (sharedSettledWriteGeneration === sharedLocalWriteGeneration && sharedNeedsPostWriteReload) {
@@ -152,16 +164,17 @@ function persistSharedProfiles(profiles: ApiProfile[], clearApiKeyProfileIds: re
     sharedPersistQueue = sharedPersistQueue
         .catch(() => undefined)
         .then(async () => {
-            await FileServiceClient.updateApiProfiles(
-                UpdateApiProfilesRequest.create({ profiles, clearApiKeyProfileIds: [...clearApiKeyProfileIds] }),
-            )
-            if (writeGeneration === sharedLocalWriteGeneration) sharedSaveError = undefined
+            await FileServiceClient.updateApiProfiles(request)
+            if (writeGeneration === sharedLocalWriteGeneration && writeGeneration > sharedFailedWriteBatch) {
+                sharedSaveError = undefined
+            }
             settle()
             notifyProfileListeners()
         })
         .catch((error: unknown) => {
             sharedNeedsPostWriteReload = true
             sharedSaveError = error instanceof Error ? error : new Error(String(error))
+            sharedFailedWriteBatch = sharedLocalWriteGeneration
             settle()
             notifyProfileListeners()
         })
@@ -262,29 +275,50 @@ export function useApiProfiles() {
         }
     }, [profileCatalogRevision])
 
-    const persist = useCallback((profiles: ApiProfile[], clearApiKeyProfileIds: readonly string[] = []) => {
-        if (!sharedLoaded) return
-        const writeGeneration = ++sharedLocalWriteGeneration
-        replaceSharedProfiles(profiles)
-        persistSharedProfiles(profiles, clearApiKeyProfileIds, writeGeneration)
-    }, [])
+    const persist = useCallback(
+        (profiles: ApiProfile[], mutation: ProfileCatalogMutation, clearApiKeyProfileIds: string[] = []) => {
+            if (!sharedLoaded) return
+            const writeGeneration = ++sharedLocalWriteGeneration
+            replaceSharedProfiles(profiles)
+            persistSharedProfiles(UpdateApiProfilesRequest.create({ profiles, mutation, clearApiKeyProfileIds }), writeGeneration)
+        },
+        [],
+    )
 
     const addProfile = useCallback((): string | undefined => {
         if (!sharedLoaded) return undefined
         const newProfile = createEmptyApiProfile()
         newProfile.name = "New Model"
-        persist([...sharedProfiles, newProfile])
+        persist([...sharedProfiles, newProfile], { createProfileId: newProfile.id })
         setSharedExpandedId(newProfile.id)
         return newProfile.id
     }, [persist])
 
     const updateProfile = useCallback(
         (id: string, updates: Partial<ApiProfile>) => {
+            const index = sharedProfiles.findIndex((profile) => profile.id === id)
+            if (index === -1) return
+            const before = sharedProfiles[index]
             const result = applyProfileUpdate(sharedProfiles, id, updates)
-            if (result.changed) {
-                const clearApiKeyProfileIds = "apiKey" in updates && updates.apiKey === "" ? [id] : []
-                persist(result.profiles, clearApiKeyProfileIds)
-            }
+            if (!result.changed) return
+            const after = result.profiles[index]
+            const fields = (Object.keys(after) as Array<keyof ApiProfile>).filter(
+                (key) => key !== "usedFor" && !deepEqual(before[key], after[key]),
+            )
+            const clearApiKeyProfileIds = updates.apiKey === "" ? [id] : []
+            persist(
+                result.profiles,
+                {
+                    update: {
+                        profileId: id,
+                        expectedProvider: before.provider,
+                        fields,
+                        addUses: after.usedFor.filter((use) => !before.usedFor.includes(use)),
+                        removeUses: before.usedFor.filter((use) => !after.usedFor.includes(use)),
+                    },
+                },
+                clearApiKeyProfileIds,
+            )
         },
         [persist],
     )
@@ -292,14 +326,17 @@ export function useApiProfiles() {
     const reorderProfiles = useCallback(
         (activeId: string, overId: string) => {
             const reordered = reorderProfilesById(sharedProfiles, activeId, overId)
-            if (reordered !== sharedProfiles) persist(reordered)
+            if (reordered !== sharedProfiles) persist(reordered, { reorderProfiles: true })
         },
         [persist],
     )
 
     const removeProfile = useCallback(
         (id: string) => {
-            persist(sharedProfiles.filter((profile) => profile.id !== id))
+            persist(
+                sharedProfiles.filter((profile) => profile.id !== id),
+                { deleteProfileId: id },
+            )
             setSharedExpandedId((current) => (current === id ? null : current))
         },
         [persist],
@@ -307,9 +344,10 @@ export function useApiProfiles() {
 
     const toggleEnabled = useCallback(
         (id: string) => {
-            persist(sharedProfiles.map((profile) => (profile.id === id ? { ...profile, enabled: !profile.enabled } : profile)))
+            const profile = sharedProfiles.find((entry) => entry.id === id)
+            if (profile) updateProfile(id, { enabled: !profile.enabled })
         },
-        [persist],
+        [updateProfile],
     )
 
     const selectProfiles = useCallback((id: string, modes: ProfileMode[], _taskId?: string, _hasActiveTask = false) => {
@@ -337,18 +375,13 @@ export function useApiProfiles() {
         [selectProfiles],
     )
 
-    const toggleUsedFor = useCallback(
-        (id: string, mode: string) => {
-            const profiles = sharedProfiles.map((profile) => {
-                if (profile.id !== id) return profile
-                const usedFor = profile.usedFor.includes(mode)
-                    ? profile.usedFor.filter((item) => item !== mode)
-                    : [...profile.usedFor, mode]
-                return { ...profile, usedFor }
-            })
-            persist(profiles)
+    const setProfileUse = useCallback(
+        (id: string, use: string, checked: boolean) => {
+            const profile = sharedProfiles.find((entry) => entry.id === id)
+            if (!profile || profile.usedFor.includes(use) === checked) return
+            updateProfile(id, { usedFor: checked ? [...profile.usedFor, use] : profile.usedFor.filter((item) => item !== use) })
         },
-        [persist],
+        [updateProfile],
     )
 
     const toggleExpand = useCallback((id: string) => {
@@ -368,7 +401,7 @@ export function useApiProfiles() {
         reorderProfiles,
         removeProfile,
         toggleEnabled,
-        toggleUsedFor,
+        setProfileUse,
         toggleExpand,
         selectProfile,
         selectProfiles,

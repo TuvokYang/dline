@@ -25,6 +25,7 @@ import * as path from "path"
 // sinon import removed
 import * as vscode from "vscode"
 import { Controller } from "@/core/controller"
+import * as perf from "@/services/telemetry/instrumentation/duration-recorder"
 import { setVscodeHostProviderMock } from "@/test/host-provider-test-utils"
 import type { FileMetadataEntry, TaskMetadata } from "./ContextTrackerTypes"
 import { FileContextTracker } from "./FileContextTracker"
@@ -108,7 +109,15 @@ describe("FileContextTracker", () => {
     })
 
     it("should add a record when a file is edited by Cline", async () => {
+        const timing = vi.spyOn(perf, "recordPerfPhase")
         await tracker.trackFileContext(filePath, "cline_edited")
+        vitestExpect(timing).toHaveBeenCalledWith(
+            "tool",
+            "context_persist",
+            vitestExpect.any(Number),
+            { outcome: "success" },
+            { taskId },
+        )
 
         // Verify saveTaskMetadata was called with the correct data
         expect(saveTaskMetadataStub.mock.calls.length === 1).to.be.true

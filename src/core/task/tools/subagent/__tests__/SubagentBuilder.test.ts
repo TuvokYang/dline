@@ -5,6 +5,7 @@ import type { TaskConfig } from "@core/task/tools/types/TaskConfig"
 import type { ApiConfiguration } from "@shared/api"
 import { afterEach, describe, it, vi } from "vitest"
 import { DlineDefaultTool } from "@/shared/tools"
+import { taskApiResolver } from "@/test/task-api-resolver"
 import { SUBAGENT_DEFAULT_ALLOWED_TOOLS, SUBAGENT_SYSTEM_SUFFIX, SubagentBuilder } from "../SubagentBuilder"
 
 vi.mock("@core/api", async () => (await import("./SubagentProvider.fixture")).createProviderFactories())
@@ -19,7 +20,7 @@ vi.mock("@core/api", async () => (await import("./SubagentProvider.fixture")).cr
 function createTaskConfig(
     mode: "act" | "plan",
     provider: string,
-    actModeReasoningOverride?: { kind: "effort"; effort: string },
+    actModeReasoningOverride?: ApiConfiguration["actModeReasoningOverride"],
     actModeServiceTierOverride?: ApiConfiguration["actModeServiceTierOverride"],
     actModeProfileId?: string,
 ): TaskConfig {
@@ -29,22 +30,17 @@ function createTaskConfig(
         services: {
             stateManager: {
                 getGlobalSettingsKey: (key: string) => (key === "mode" ? mode : undefined),
-                getApiConfiguration: () => {
-                    throw new Error("SubagentBuilder must not consult the shared active-task cursor")
-                },
-                getApiConfigurationForTask: (taskId?: string) => {
-                    assert.equal(taskId, "task-1")
-                    return {
+                resolveApiConfiguration: taskApiResolver("task-1", {
+                    configuration: {
                         actModeProfileId,
                         actModeProfile: provider,
                         planModeProfile: provider,
                         actModeReasoningOverride,
                         actModeServiceTierOverride,
-                        actModeApiModelId: "act-default",
-                        planModeApiModelId: "plan-default",
-                        actModeOpenAiModelId: "openai-act-default",
-                    } as any
-                },
+                    },
+                    sources: { actModeProfile: "task", planModeProfile: "task" },
+                    usedFallback: false,
+                }),
             },
         },
     } as unknown as TaskConfig

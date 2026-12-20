@@ -52,7 +52,7 @@ export class ReportBugHandler implements IToolHandler, IPartialBlockHandler, IIn
         }
         config.taskState.consecutiveMistakeCount = 0
 
-        const apiConfig = config.services.stateManager.getApiConfiguration()
+        const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
         const apiProvider = resolveProvider(apiConfig, config.mode) ?? "unknown"
         const environment = await collectReportBugEnvironment(`${apiProvider} / ${config.api.getModel().id}`)
         try {

@@ -29,7 +29,7 @@ function localCapabilityToggles(controller: Controller, kind: CapabilityKind): R
     // Before the first trustworthy scan, preserve the legacy path-keyed map so
     // existing commands remain available. Once discovery exists, it is the
     // resource authority and sparse scope overrides only choose enabled state.
-    if (Object.keys(discovered).length === 0) {
+    if (!hasDiscoveredTogglesSnapshot(controller, kind)) {
         return overrides
     }
 
@@ -105,10 +105,21 @@ export async function getAvailableSlashCommands(controller: Controller, _request
         )
     }
 
+    const sources = await controller.capabilityPanel?.readSources()
+    const workflows = new Map(sources?.workflows.map((item) => [item.path, item]))
+    const skills = new Map(sources?.skills.map(({ skill }) => [skill.path, skill.name]))
+    const readName = (file: string) => extractNameFromMdFile(file, (p) => fs.readFile(p, "utf-8"), parseYamlFrontmatter)
+    const descriptionFor = (file: string) => {
+        const workflow = workflows.get(file)
+        return workflow
+            ? truncateDescription(workflow.entry.description || workflow.firstLine || "")
+            : extractWorkflowDescription(file)
+    }
+
     // Get workflow toggles from state
     const taskToggles = parseTaskCapabilityToggles(controller.task?.owners.settings.taskCapabilityToggles)
-    const localWorkflowToggles = taskToggles?.localWorkflowToggles ?? localCapabilityToggles(controller, "workflows")
-    const globalWorkflowToggles = taskToggles?.globalWorkflowToggles ?? globalCapabilityToggles(controller, "workflows")
+    const localWorkflowToggles = { ...localCapabilityToggles(controller, "workflows"), ...taskToggles?.localWorkflowToggles }
+    const globalWorkflowToggles = { ...globalCapabilityToggles(controller, "workflows"), ...taskToggles?.globalWorkflowToggles }
     const remoteWorkflowToggles =
         taskToggles?.remoteWorkflowToggles ?? controller.stateManager.getGlobalStateKey("remoteWorkflowToggles") ?? {}
     const remoteConfigSettings = controller.stateManager.getRemoteConfigSettings()
@@ -120,9 +131,10 @@ export async function getAvailableSlashCommands(controller: Controller, _request
     // Add local workflows (enabled only, section="workflow", name="xxx")
     for (const [filePath, enabled] of Object.entries(localWorkflowToggles)) {
         if (enabled) {
-            const baseName = await extractNameFromMdFile(filePath, (p) => fs.readFile(p, "utf-8"), parseYamlFrontmatter)
+            if (sources && !workflows.has(filePath)) continue
+            const baseName = workflows.get(filePath)?.entry.name ?? (await readName(filePath))
             workflowNames.add(baseName)
-            const description = await extractWorkflowDescription(filePath)
+            const description = await descriptionFor(filePath)
             commands.push(
                 SlashCommandInfo.create({
                     name: baseName,
@@ -137,10 +149,11 @@ export async function getAvailableSlashCommands(controller: Controller, _request
     // Add global workflows (enabled only, skip if local exists with same name)
     for (const [filePath, enabled] of Object.entries(globalWorkflowToggles)) {
         if (enabled) {
-            const baseName = await extractNameFromMdFile(filePath, (p) => fs.readFile(p, "utf-8"), parseYamlFrontmatter)
+            if (sources && !workflows.has(filePath)) continue
+            const baseName = workflows.get(filePath)?.entry.name ?? (await readName(filePath))
             if (!workflowNames.has(baseName)) {
                 workflowNames.add(baseName)
-                const description = await extractWorkflowDescription(filePath)
+                const description = await descriptionFor(filePath)
                 commands.push(
                     SlashCommandInfo.create({
                         name: baseName,
@@ -177,8 +190,8 @@ export async function getAvailableSlashCommands(controller: Controller, _request
     }
 
     // Add skills (section="skill", name="xxx")
-    const localSkillsToggles = taskToggles?.localSkillsToggles ?? localCapabilityToggles(controller, "skills")
-    const globalSkillsToggles = taskToggles?.globalSkillsToggles ?? globalCapabilityToggles(controller, "skills")
+    const localSkillsToggles = { ...localCapabilityToggles(controller, "skills"), ...taskToggles?.localSkillsToggles }
+    const globalSkillsToggles = { ...globalCapabilityToggles(controller, "skills"), ...taskToggles?.globalSkillsToggles }
     const remoteSkillsToggles =
         taskToggles?.remoteSkillsToggles ?? controller.stateManager.getGlobalStateKey("remoteSkillsToggles") ?? {}
     const remoteGlobalSkills = remoteConfigSettings?.remoteGlobalSkills ?? []
@@ -188,7 +201,7 @@ export async function getAvailableSlashCommands(controller: Controller, _request
     // Add local skills (enabled only)
     for (const [path, enabled] of Object.entries(localSkillsToggles)) {
         if (enabled) {
-            const skillName = await extractNameFromMdFile(path, (p) => fs.readFile(p, "utf-8"), parseYamlFrontmatter)
+            const skillName = sources ? skills.get(path) : await readName(path)
             if (!skillName) continue
             skillNames.add(skillName)
             commands.push(
@@ -205,7 +218,7 @@ export async function getAvailableSlashCommands(controller: Controller, _request
     // Add global skills (enabled only, skip if local exists with same name)
     for (const [path, enabled] of Object.entries(globalSkillsToggles)) {
         if (enabled) {
-            const skillName = await extractNameFromMdFile(path, (p) => fs.readFile(p, "utf-8"), parseYamlFrontmatter)
+            const skillName = sources ? skills.get(path) : await readName(path)
             if (!skillName || skillNames.has(skillName)) continue
             skillNames.add(skillName)
             commands.push(

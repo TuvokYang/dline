@@ -358,7 +358,9 @@ function estimateImageTokens(source: { type: "base64"; media_type: string; data:
 function readImageDimensions(data: string): { width: number; height: number } | undefined {
     try {
         const buffer = Buffer.from(data, "base64")
-        const dimensions = sizeOf(new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength))
+        // image-size builds DataViews to the end of the backing store. Isolate pooled slices only.
+        const bytes = buffer.byteLength === buffer.buffer.byteLength ? new Uint8Array(buffer.buffer) : new Uint8Array(buffer)
+        const dimensions = sizeOf(bytes)
         if (!dimensions.width || !dimensions.height) return undefined
         return { width: dimensions.width, height: dimensions.height }
     } catch {

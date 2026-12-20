@@ -21,6 +21,10 @@ import { Aside } from "@astrojs/starlight/components"
 | └ **Read all files** | 读取工作区之外的文件 | 关 |
 | **Edit project files** | 创建和编辑工作区内的文件 | 关 |
 | └ **Edit all files** | 创建和编辑工作区之外的文件 | 关 |
+| **Create, copy, move or rename project files** | 在项目内用文件系统工具创建、复制、移动或更名 | 关 |
+| └ **Create, copy, move or rename all files** | 允许上述操作涉及项目外的路径 | 关 |
+| **Delete project files** | 文件系统工具删除项目内条目；覆盖已有目标还需要相应的文件操作权限 | 关 |
+| └ **Delete all files** | 允许删除项目外的条目 | 关 |
 | **Execute safe commands** | 模型标记为安全的命令 | 开 |
 | └ **Execute all commands** | 所有命令 | 关 |
 | **Use the browser** | 浏览器自动化 | 关 |
@@ -58,14 +62,15 @@ import { Aside } from "@astrojs/starlight/components"
 
 ## 通知
 
-菜单底部的 **Enable notifications** 默认关闭，说明为 “Notifications may show abbreviated tool details for safety and privacy.”。开启后，Dline 会在以下情况发送系统通知：
+在自动批准菜单底部勾选**启用通知**。此项默认关闭，开启后不会自动授权。本机和远程任务都可以在前台 VS Code 窗口中可见的 Dline 视图里显示快速处理卡片，无须切换任务。
 
-- 需要你批准某个操作时；
-- 任务完成时；
-- Dline 向你提问时；
-- 自动批准的命令运行超过 30 秒时。
+- **待授权**：核对项目和操作内容，包括卡片上显示的命令和工作目录。可先填写补充说明，再点**授权**或**拒绝**，两种操作都会把说明发给原任务。
+- **待回复**：需要补充时先输入文字，单击一个选项就会连同文字一起发送。要自由回复，请打开原任务。
+- 悬停或用键盘聚焦任务摘要，可查看任务 ID、完整文本和已有的待办清单。右上角的**聚焦到任务**会定位到原消息。聚焦、收起或关闭卡片都不会提交答复。
 
-通知能否显示取决于操作系统设置。
+桌面版 VS Code 在后台或最小化时，若已有通知权限，Dline 优先尝试在本机显示桌面横幅，点击后打开卡片。视图未就绪或横幅不可用时，请在 VS Code 窗口通知中选择**快速处理**。系统设置可能拦截横幅。提交结果不明确时，请先查看原任务再决定是否重试。
+
+本机任务完成时保留系统原生通知，Windows 支持点击定位。远程任务的完成提醒发往连接它的 VS Code 客户端，不在服务器上弹出。点击完成横幅或窗口通知中的**查看任务**即可打开结果。
 
 ## YOLO 模式
 

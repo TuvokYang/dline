@@ -56,6 +56,7 @@ export const systemPromptModules = [
     }),
     defineLegacyModule("feedback", "system", feedback),
     defineLegacyModule("focusChain", "system", focusChain, {
+        slowItem: createRuntimeContract("MINUTES"),
         planModeReminder: createRuntimeContract("REMINDER"),
         recommended: createRuntimeContract("LIST_INSTRUCTIONS_RECOMMENDED"),
         apiRequestCount: createRuntimeContract("API_REQUEST_COUNT", "REMINDER"),
@@ -77,6 +78,7 @@ export const systemPromptModules = [
         connectedMcpServers: createRuntimeContract("NAMES"),
     }),
     defineLegacyModule("responses", "system", responses, {
+        codexPersistentDeadline: createRuntimeContract("DEADLINE"),
         windsurfRulesWorkspaceInstructions: createRuntimeContract("WORKSPACE_NAME", "CONTENT"),
         cursorRulesWorkspaceFileInstructions: createRuntimeContract("WORKSPACE_NAME", "CONTENT"),
         cursorRulesWorkspaceDirInstructions: createRuntimeContract("WORKSPACE_NAME", "CONTENT"),

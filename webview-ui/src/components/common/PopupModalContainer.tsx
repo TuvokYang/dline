@@ -1,58 +1,107 @@
-import styled from "styled-components"
-import { CODE_BLOCK_BG_COLOR } from "./CodeBlock"
+import { Arrow as PopoverArrow } from "@radix-ui/react-popover"
+import { Arrow as SelectArrow } from "@radix-ui/react-select"
+import { type ComponentProps, type RefObject, useLayoutEffect, useState } from "react"
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
+import { SelectContent } from "@/components/ui/select"
+import { cn } from "@/lib/utils"
 
-interface PopupModalContainerProps {
-    $menuPosition: number
-    $arrowPosition: number
-    $bottomOffset?: number
-    $height?: string
-    $maxHeight?: string
+export type EditorAnchor = RefObject<{ readonly element: HTMLElement | null }>
+
+type MenuProps =
+    | ({ select: true } & ComponentProps<typeof SelectContent>)
+    | ({ select?: false; panel?: boolean } & ComponentProps<typeof PopoverContent>)
+
+/** Constrain horizontal movement to the input without restricting space above it. */
+export function useMenuBounds(editorRef?: EditorAnchor) {
+    const [bounds, setBounds] = useState({ left: 8, right: 8 })
+    useLayoutEffect(() => {
+        const editor = editorRef?.current?.element
+        if (!editor) return
+        const measure = () => {
+            const { left, right } = editor.getBoundingClientRect()
+            const start = Math.max(0, Math.ceil(left))
+            const end = Math.max(0, Math.ceil(window.innerWidth - right))
+            setBounds((prev) => (prev.left === start && prev.right === end ? prev : { left: start, right: end }))
+        }
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(editor)
+        window.addEventListener("resize", measure)
+        return () => {
+            observer.disconnect()
+            window.removeEventListener("resize", measure)
+        }
+    }, [editorRef])
+    return bounds
 }
 
-/**
- * Shared styled container for popup modals (ModelPicker, ServersToggle, ClineRulesToggle).
- * Provides consistent positioning, styling, and arrow pointer.
- */
-const PopupModalContainer = styled.div<PopupModalContainerProps>`
-	position: fixed;
-	left: 10px;
-	right: 10px;
-	bottom: ${(props) => `calc(100vh - ${props.$menuPosition}px + ${props.$bottomOffset ?? 6}px)`};
-	display: flex;
-	flex-direction: column;
-	height: ${(props) => props.$height ?? "auto"};
-	max-height: ${(props) => props.$maxHeight ?? "calc(100vh - 100px)"};
-	background: ${CODE_BLOCK_BG_COLOR};
-	border: 1px solid var(--vscode-editorGroup-border);
-	border-bottom: none;
-	border-radius: 6px 6px 0 0;
-	z-index: 49;
-	overscroll-behavior: contain;
+/** One frame and pointer for toolbar dialogs, popovers and keyboard-driven selects. */
+export function MenuSurface({ bounds, ...props }: MenuProps & { bounds: ReturnType<typeof useMenuBounds> }) {
+    const Arrow = props.select ? SelectArrow : PopoverArrow
+    const arrow = (
+        <Arrow asChild height={7} width={14}>
+            <svg aria-hidden="true" className="composer-menu-pointer" viewBox="0 0 14 7">
+                <path d="M0 0 7 7 14 0" />
+            </svg>
+        </Arrow>
+    )
+    const placement = {
+        side: "top",
+        align: "center",
+        sideOffset: 2,
+        arrowPadding: 4,
+        collisionPadding: { ...bounds, top: 8, bottom: 8 },
+        style: { ...props.style, maxWidth: `calc(100vw - ${bounds.left + bounds.right}px)` },
+        className: cn(
+            "composer-menu z-[2000] overflow-visible rounded-none rounded-t-[7px] border-[color:var(--menu-stroke)] bg-[var(--menu-surface)] p-0 text-xs text-foreground shadow-lg",
+            props.select && "data-[side=top]:translate-y-0 data-[side=bottom]:translate-y-0",
+            props.className,
+        ),
+    } as const
+    if (props.select) {
+        const { select: _, ...rest } = props
+        return <SelectContent {...rest} {...placement} arrow={arrow} position="popper" />
+    }
+    const { select: _, panel, children, ...rest } = props
+    return (
+        <PopoverContent {...rest} {...placement} showArrow={false}>
+            <div
+                className={cn(
+                    "overflow-y-auto overscroll-contain rounded-[inherit]",
+                    panel ? "flex min-h-0 flex-1 flex-col" : "max-h-[min(70vh,var(--radix-popover-content-available-height))]",
+                )}>
+                {children}
+            </div>
+            {arrow}
+        </PopoverContent>
+    )
+}
 
-	&::before {
-		content: "";
-		position: absolute;
-		bottom: 0;
-		left: 0;
-		right: 0;
-		height: 1px;
-		background: var(--vscode-editorGroup-border);
-		z-index: -1;
-	}
+interface PopupProps extends ComponentProps<typeof PopoverContent> {
+    editorRef: EditorAnchor
+    triggerRef: RefObject<HTMLElement>
+    onDismiss: () => void
+    height?: string
+}
 
-	&::after {
-		content: "";
-		position: absolute;
-		bottom: -5px;
-		right: ${(props) => props.$arrowPosition - 10}px;
-		height: 10px;
-		width: 10px;
-		transform: rotate(45deg);
-		border-right: 1px solid var(--vscode-editorGroup-border);
-		border-bottom: 1px solid var(--vscode-editorGroup-border);
-		background: ${CODE_BLOCK_BG_COLOR};
-		z-index: -1;
-	}
-`
-
-export default PopupModalContainer
+/** The MCP and capabilities panels use the full available editor width. */
+export default function PopupModalContainer({ editorRef, triggerRef, onDismiss, height, ...props }: PopupProps) {
+    const bounds = useMenuBounds(editorRef)
+    return (
+        <Popover onOpenChange={(open) => !open && onDismiss()} open>
+            <PopoverAnchor virtualRef={triggerRef} />
+            <MenuSurface
+                {...props}
+                bounds={bounds}
+                className="flex w-screen flex-col text-base"
+                onEscapeKeyDown={() => triggerRef.current?.querySelector("button")?.focus()}
+                onInteractOutside={(event) => {
+                    if (event.target instanceof Node && triggerRef.current?.contains(event.target)) event.preventDefault()
+                }}
+                onOpenAutoFocus={(event) => event.preventDefault()}
+                panel
+                style={{ height, maxHeight: "var(--radix-popover-content-available-height)" }}
+            />
+        </Popover>
+    )
+}

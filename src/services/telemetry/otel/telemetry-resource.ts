@@ -1,4 +1,4 @@
-import { Resource } from "@opentelemetry/resources"
+import { type Resource, resourceFromAttributes } from "@opentelemetry/resources"
 import { ATTR_SERVICE_INSTANCE_ID, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from "@opentelemetry/semantic-conventions/incubating"
 import { ExtensionRegistryInfo } from "@/registry"
 import { getProcessTelemetrySessionId } from "../journal/session-identity"
@@ -46,5 +46,5 @@ export function createTelemetryResource(options: TelemetryResourceOptions = {}):
         "process.pid": process.pid,
     }
 
-    return new Resource(attributes)
+    return resourceFromAttributes(attributes)
 }

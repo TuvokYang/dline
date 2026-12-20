@@ -1,4 +1,5 @@
 import { type ReactElement, useCallback, useId, useRef, useState } from "react"
+import { checklistSections } from "@/components/common/checklistSections"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { TOOLTIP_OPEN_DELAY_MS } from "@/components/ui/tooltip"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -6,10 +7,48 @@ import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 interface TaskHoverProps {
     taskId?: string
     text?: string
+    checklist?: string
     children: ReactElement
 }
 
-export function TaskHover({ taskId, text, children }: TaskHoverProps) {
+function TaskChecklist({ text }: { text: string }) {
+    const { t } = useUiTranslation()
+    const sections = checklistSections(text)
+    const items = sections.flatMap((section) => section.items)
+    if (!items.length) return null
+    return (
+        <>
+            <dt className="mt-3 mb-1 flex items-center gap-2 font-semibold">
+                {t("chatInput.focus.todoList")}
+                <span className="tabular-nums">
+                    {items.filter((item) => item.checked).length}/{items.length}
+                </span>
+            </dt>
+            <dd className="m-0 space-y-1.5 leading-5 wrap-anywhere">
+                {sections.map(({ heading, items }) => (
+                    <div key={items[0].line}>
+                        {heading && <div className="font-medium">{heading}</div>}
+                        <ul className={heading ? "m-0 list-none pl-4" : "m-0 list-none p-0"}>
+                            {items.map((item) => (
+                                <li className="flex items-start gap-1.5" key={item.line}>
+                                    <span aria-hidden className="shrink-0">
+                                        {item.checked ? "●" : "○"}
+                                    </span>
+                                    <span className="sr-only">
+                                        {t(item.checked ? "chatRows.common.status.completed" : "chatInput.focus.placeholder")}
+                                    </span>
+                                    <span>{item.text}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                ))}
+            </dd>
+        </>
+    )
+}
+
+export function TaskHover({ taskId, text, checklist, children }: TaskHoverProps) {
     const { t } = useUiTranslation()
     const detailsId = useId()
     const [open, setOpen] = useState(false)
@@ -90,6 +129,7 @@ export function TaskHover({ taskId, text, children }: TaskHoverProps) {
                     </dd>
                     <dt className="text-description mt-3 mb-1">{t("chatInput.header.fullText")}</dt>
                     <dd className="m-0 whitespace-pre-wrap break-words">{text}</dd>
+                    {checklist && <TaskChecklist text={checklist} />}
                 </dl>
             </HoverCardContent>
         </HoverCard>

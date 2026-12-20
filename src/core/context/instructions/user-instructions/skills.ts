@@ -100,6 +100,16 @@ async function scanSkillsDirectory(dirPath: string, source: "global" | "project"
     return skills
 }
 
+/** Derive both display metadata and the prompt body from the same bytes. */
+export function parseSkillFile(file: string, text: string, source: "global" | "project") {
+    const { data, content } = parseFrontmatter(text)
+    const name = path.basename(path.dirname(file))
+    if (data.name !== name || typeof data.description !== "string" || !data.description) {
+        throw new Error("Skill requires a matching directory name and a nonempty description")
+    }
+    return { skill: { name, description: data.description, path: file, source }, instructions: content.trim() }
+}
+
 /**
  * Load skill metadata from a skill directory.
  */
@@ -112,33 +122,9 @@ async function loadSkillMetadata(
     if (!(await fileExistsAtPath(skillMdPath))) return null
 
     try {
-        const fileContent = await fs.readFile(skillMdPath, "utf-8")
-        const { data: frontmatter } = parseFrontmatter(fileContent)
-
-        // Validate required fields
-        if (!frontmatter.name || typeof frontmatter.name !== "string") {
-            Logger.warn(`Skill at ${skillDir} missing required 'name' field`)
-            return null
-        }
-        if (!frontmatter.description || typeof frontmatter.description !== "string") {
-            Logger.warn(`Skill at ${skillDir} missing required 'description' field`)
-            return null
-        }
-
-        // Name must match directory name per spec
-        if (frontmatter.name !== skillName) {
-            Logger.warn(`Skill name "${frontmatter.name}" doesn't match directory "${skillName}"`)
-            return null
-        }
-
-        return {
-            name: skillName,
-            description: frontmatter.description,
-            path: skillMdPath,
-            source,
-        }
+        return parseSkillFile(skillMdPath, await fs.readFile(skillMdPath, "utf-8"), source).skill
     } catch (error) {
-        Logger.warn(`Failed to load skill at ${skillDir}:`, error)
+        Logger.warn(`Failed to load skill ${skillName} at ${skillDir}:`, error)
         return null
     }
 }

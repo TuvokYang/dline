@@ -50,8 +50,7 @@ export async function toggleSkill(controller: Controller, request: ToggleSkillRe
         )) as Record<string, boolean>
     }
 
-    // The response below already carries every toggle map the caller needs, so a
-    // full state publication would only add a webview-wide recompute to a switch.
+    controller.capabilityPanel?.preferencesChanged()
     return SkillsToggles.create({
         globalSkillsToggles: globalToggles,
         localSkillsToggles: localToggles,

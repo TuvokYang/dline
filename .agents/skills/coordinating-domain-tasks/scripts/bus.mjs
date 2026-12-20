@@ -8,9 +8,8 @@
  *
  * Two properties matter more than the feature list.
  *
- * `wait` blocks inside one process. A domain that waits therefore keeps its
- * turn alive and loses no conversation context; the alternative, ending the
- * turn to wait, resets the worker on every hand-off.
+ * `wait` blocks only the foreground caller. A separate resident daemon must
+ * continue receiving private and group traffic throughout the wait.
  *
  * `render` rewrites only the `## 当前协调` section of the coordination file.
  * Everything else, in particular `## 领域回复`, is preserved byte for byte,
@@ -19,7 +18,7 @@
  * Usage:
  *   bus.mjs --bus <dir> post --to <ch> --kind <kind> --item <id> --rev <n> --body <text>
  *   bus.mjs --bus <dir> <ack|ask|answer|evidence|verdict|release> ...
- *   bus.mjs --bus <dir> wait --as <role> --after <seq> --timeout <s>
+ *   bus.mjs --bus <dir> wait --as <role> --after <seq> --reason <text>
  *   bus.mjs --bus <dir> render --channel <ch>
  *   bus.mjs --bus <dir> selftest
  *
@@ -28,7 +27,7 @@
  * `post --kind question`. They share one implementation, so they cannot drift.
  *
  * Exit codes: 0 ok or woken, 2 usage or conflict, 3 wait timed out,
- * 4 finish refused, 5 gate not met.
+ * 4 listener unavailable or finish refused, 5 gate not met, 6 wait cancelled.
  */
 
 import { spawn } from "node:child_process"
@@ -50,6 +49,7 @@ import {
     updateChannel,
     withLock,
 } from "./bus-channel.mjs"
+import { listenerStatus } from "./bus-listener.mjs"
 import {
     activeWait,
     beginWait,
@@ -894,7 +894,7 @@ function messageBlock(message) {
 /** Parse a current-message file back into messages, oldest first. */
 function readBlocks(text) {
     const messages = []
-    for (const chunk of text.split(/^## /m).slice(1)) {
+    for (const chunk of text.split(/^## (?=#\d+ \S+ \S+ -> \S+)/m).slice(1)) {
         const header = chunk.split("\n", 1)[0].trim()
         const match = /^#(\d+) (\S+) (\S+) -> (\S+)(?: (\S+) r(\S+))?( accept| reject \S+)?$/.exec(header)
         if (!match) throw new ConflictError(`unreadable current-message header: ${header}`)
@@ -1159,7 +1159,7 @@ async function commandRender(busDir, flags) {
 }
 
 /**
- * A waiting listener is a fact the coordinator has to be able to see.
+ * This marker describes only the foreground waiter, never the resident listener.
  *
  * `wait` used to block inside its own process and write nothing, so a domain
  * that had entered a foreground wait was indistinguishable from a domain that
@@ -1202,6 +1202,15 @@ async function readWaiting(busDir, role) {
     } catch {
         return undefined
     }
+}
+
+async function hasListener(busDir, role) {
+    const { label } = await listenerStatus(busDir, role)
+    if (label === "listening") return true
+    console.error(
+        `wait: ${role} background listener ${label}. Restore one resident bus-daemon.mjs (background: true, timeout: 0), verify presence and read current before resuming the original wait.`,
+    )
+    return false
 }
 
 async function commandWait(busDir, flags, probe = false) {
@@ -1268,6 +1277,8 @@ async function commandWait(busDir, flags, probe = false) {
             if (typed && !answered) replyTo = seq
         } else if (requestedReply !== undefined) throw new UsageError(`no matching outgoing request at ${role}#${seq}`)
     }
+    // A bounded diagnostic can inspect an offline channel. Never park a Task on one.
+    if (!probe && !(await hasListener(busDir, role))) return EXIT_REFUSED
     const criteria = { after, kinds, group, replyTo }
     if (role !== COORDINATOR) await beginWait(busDir, role, criteria, reason)
     await writeWaiting(busDir, role, after, kinds, group, reason)
@@ -1277,6 +1288,7 @@ async function commandWait(busDir, flags, probe = false) {
     let lastReminder = 0
     try {
         for (;;) {
+            if (!probe && !(await hasListener(busDir, role))) return EXIT_REFUSED
             const channels = group
                 ? [`${GROUP_PREFIX}${group}`]
                 : channelOpt
@@ -1362,13 +1374,14 @@ async function commandWaiting(busDir, flags) {
     for (const role of roles) {
         const marker = await readWaiting(busDir, role)
         if (marker === undefined) {
-            console.log(`${role}: marker unreadable; a listener may have exited mid-write`)
+            console.log(`${role}: foreground wait marker unreadable`)
             continue
         }
         const seconds = Math.max(0, Math.round((now - Date.parse(marker.since)) / 1000))
         const kinds = Array.isArray(marker.for) ? marker.for.join(",") : "?"
+        const { label } = await listenerStatus(busDir, role)
         console.log(
-            `${role}: waiting ${String(seconds)}s on ${kinds} after seq ${String(marker.after)} (pid ${String(marker.pid)})`,
+            `${role}: waiting ${String(seconds)}s on ${kinds} after seq ${String(marker.after)} (pid ${String(marker.pid)}); background: ${label}`,
         )
         // The reason is what a peer acts on; the kinds and the seq only say what shape
         // of message would end the wait.
@@ -1411,32 +1424,8 @@ async function commandUnwait(busDir, flags) {
 }
 
 /**
- * Report which roles actually have a listener running.
- *
- * A domain that says "I am on the bus" is making a claim. The status file the
- * listener writes is the fact: it carries the pid and the last update, so an
- * absent daemon and an idle one look different. Without this the coordinator
- * can only take the claim on trust, which is how a whole workstream ended up
- * writing prose receipts while the protocol sat unused.
+ * A listener's per-channel positions, short enough for one presence line.
  */
-/**
- * Whether the pid that wrote a status file still exists.
- *
- * Signal 0 performs the permission and existence check without delivering a
- * signal. `EPERM` means the process is there but owned by someone else, which is
- * still alive; `ESRCH` is the only answer that means gone.
- */
-function isProcessAlive(pid) {
-    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false
-    try {
-        process.kill(pid, 0)
-        return true
-    } catch (error) {
-        return error?.code === "EPERM"
-    }
-}
-
-/** A listener's per-channel positions, short enough for one presence line. */
 function formatCursors(cursors) {
     if (cursors === null || typeof cursors !== "object") return ""
     const parts = Object.entries(cursors)
@@ -1450,44 +1439,24 @@ async function commandPresence(busDir, flags) {
     const staleSeconds = numberFlag(flags, "stale", 20)
     const dir = join(busDir, "stream")
     const entries = existsSync(dir) ? (await readdir(dir)).filter((name) => name.endsWith(".status.json")) : []
-    const roles = only ? [only] : entries.map((name) => name.slice(0, -".status.json".length)).sort()
-    if (roles.length === 0) {
-        console.log(`presence: no listener has ever run (${dir} is empty)`)
-        return EXIT_REFUSED
-    }
+    // A role with an assignment but no listener has no status file yet.
+    const known = entries.map((name) => name.slice(0, -".status.json".length))
+    const roles = only ? [only] : [...new Set([COORDINATOR, ...(await listChannels(busDir)), ...known])].sort()
     let missing = 0
-    const now = Date.now()
     for (const role of roles) {
-        const path = join(dir, `${role}.status.json`)
-        if (!existsSync(path)) {
-            console.log(`${role}: never started`)
-            missing += 1
+        const { status, label, age } = await listenerStatus(busDir, role, staleSeconds)
+        if (label !== "listening") missing += 1
+        if (!status) {
+            console.log(`${role}: ${label}`)
             continue
         }
-        let status
-        try {
-            status = JSON.parse(await readFile(path, "utf8"))
-        } catch {
-            console.log(`${role}: status file unreadable`)
-            missing += 1
-            continue
-        }
-        const age = Math.max(0, Math.round((now - Date.parse(status.updatedAt)) / 1000))
-        const fresh = age <= staleSeconds
-        // A status file outlives the process that wrote it, so "running" only means
-        // the listener *said* it started. Asking the operating system whether that pid
-        // still exists is the difference between "idle" and "dead", and it is what
-        // caught a whole domain sitting on a bus nobody was reading.
-        const alive = isProcessAlive(status.pid)
-        const live = status.state === "running" && fresh && alive
-        if (!live) missing += 1
-        const label = alive ? (status.state === "running" ? (fresh ? "listening" : "stale") : "stopped") : "dead"
         const cursors = formatCursors(status.cursors)
         console.log(
             `${role}: ${label} pid=${String(status.pid)}${cursors === "" ? "" : ` at ${cursors}`}` +
                 `${status.emitted === undefined ? "" : ` emitted=${String(status.emitted)}`} updated ${String(age)}s ago`,
         )
     }
+    if (missing === 0) return EXIT_OK
     // The start line is part of the answer: a role that is not listening needs
     // the exact command, not a description of the mechanism. The read side names
     // the command too, so nobody has to learn that the message files exist.
@@ -1497,7 +1466,7 @@ async function commandPresence(busDir, flags) {
             `(execute_command with background: true, timeout: 0), then read what it delivered with: ` +
             `node ${join(here, basename(fileURLToPath(import.meta.url)))} --bus ${busDir} current --as <role>`,
     )
-    return missing === 0 ? EXIT_OK : EXIT_REFUSED
+    return EXIT_REFUSED
 }
 
 async function commandMayFinish(busDir, flags) {
@@ -1896,7 +1865,9 @@ async function commandSelftest() {
         expect(after.out.includes("nobody is blocked"), `the marker outlived the wait: ${after.out}`)
     })
 
-    await check("a coordinator wait wakes when a peer enters one", async () => {
+    const { withListener } = await import("./bus-protocol-selftest.mjs")
+    const checkWait = (role, name, fn, directory = bus) => check(name, () => withListener(directory, role, fn))
+    await checkWait(COORDINATOR, "a coordinator wait wakes when a peer enters one", async () => {
         const position = (await lastMessage("P05")).seq
         const coordinator = run([
             "wait",
@@ -1950,7 +1921,7 @@ async function commandSelftest() {
         expect(timed.code === EXIT_TIMEOUT, `expected exit ${String(EXIT_TIMEOUT)}, got ${String(timed.code)}`)
     })
 
-    await check("wait wakes on a later post", async () => {
+    await checkWait("P02", "wait wakes on a later post", async () => {
         await run(["post", "--to", "P02", "--kind", "assign", "--item", "P02-01", "--rev", "1", "--body", "seed"])
         const seed = await lastMessage("P02")
         const waiting = new Promise((done) => {
@@ -2106,13 +2077,13 @@ async function commandSelftest() {
     // `wait` and `inbox` are the two ways a participant receives. Both must print
     // the body itself: a reader that receives JSON has to parse the bus before it
     // can act, and a task that has to open the transcript will eventually skip it.
-    await check("wait prints the message body, not JSON", async () => {
-        const waiting = run(["wait", "--as", "P05", "--after", "0", "--reason", "P05 waits on the bus", "--timeout", "20"])
+    await checkWait("P05-live", "wait prints the message body, not JSON", async () => {
+        const waiting = run(["wait", "--as", "P05-live", "--after", "0", "--reason", "P05 waits on the bus", "--timeout", "20"])
         await new Promise((done) => setTimeout(done, 300))
         await run([
             "post",
             "--to",
-            "P05",
+            "P05-live",
             "--kind",
             "assign",
             "--item",
@@ -2233,7 +2204,7 @@ async function commandSelftest() {
 
     // A wait is a claim on somebody's attention: the reason is what a peer acts on,
     // and the coordinator is the party that has to be able to release it.
-    await check("a wait carries its reason and the coordinator can end it", async () => {
+    await checkWait("P11", "a wait carries its reason and the coordinator can end it", async () => {
         const waiting = spawn(
             process.execPath,
             [
@@ -2338,79 +2309,84 @@ async function commandSelftest() {
         expect(selfAck.code === EXIT_USAGE, `expected exit ${String(EXIT_USAGE)} for coord ack, got ${String(selfAck.code)}`)
     })
 
-    await check("coordinator wait discovers new channels and ignores outbound assign", async () => {
-        const waitBus = join(root, "wait-bus")
-        await mkdir(waitBus, { recursive: true })
-        const runIn = (args) =>
-            new Promise((done) => {
-                const child = spawn(process.execPath, [script, "--bus", waitBus, ...args], { cwd: root })
-                let out = ""
-                let err = ""
+    const waitBus = join(root, "wait-bus")
+    await checkWait(
+        COORDINATOR,
+        "coordinator wait discovers new channels and ignores outbound assign",
+        async () => {
+            await mkdir(waitBus, { recursive: true })
+            const runIn = (args) =>
+                new Promise((done) => {
+                    const child = spawn(process.execPath, [script, "--bus", waitBus, ...args], { cwd: root })
+                    let out = ""
+                    let err = ""
+                    child.stdout.on("data", (chunk) => {
+                        out += chunk
+                    })
+                    child.stderr.on("data", (chunk) => {
+                        err += chunk
+                    })
+                    child.on("close", (code) => done({ code, out, err }))
+                })
+            let finished = false
+            let waitOut = ""
+            const waitDone = new Promise((done) => {
+                const child = spawn(
+                    process.execPath,
+                    [
+                        script,
+                        "--bus",
+                        waitBus,
+                        "wait",
+                        "--as",
+                        COORDINATOR,
+                        "--after",
+                        "0",
+                        "--reason",
+                        "waiting P14",
+                        "--timeout",
+                        "15",
+                    ],
+                    { cwd: root },
+                )
                 child.stdout.on("data", (chunk) => {
-                    out += chunk
+                    waitOut += chunk
                 })
-                child.stderr.on("data", (chunk) => {
-                    err += chunk
+                child.on("close", (code) => {
+                    finished = true
+                    done(code)
                 })
-                child.on("close", (code) => done({ code, out, err }))
             })
-        let finished = false
-        let waitOut = ""
-        const waitDone = new Promise((done) => {
-            const child = spawn(
-                process.execPath,
-                [
-                    script,
-                    "--bus",
-                    waitBus,
-                    "wait",
-                    "--as",
-                    COORDINATOR,
-                    "--after",
-                    "0",
-                    "--reason",
-                    "waiting P14",
-                    "--timeout",
-                    "15",
-                ],
-                { cwd: root },
+            await sleep(500)
+            await runIn(["assign", "--to", "P14", "--item", "P14-01", "--rev", "1", "--body", "start P14"])
+            await sleep(400)
+            expect(!finished, "coordinator wait woke on its own outbound assign")
+            await runIn(["ack", "--as", "P14", "--item", "P14-01", "--rev", "1", "--body", "started P14"])
+            const waitCode = await waitDone
+            expect(
+                waitCode === EXIT_OK && waitOut.includes("started P14"),
+                `coordinator wait failed: code=${String(waitCode)} out=${waitOut}`,
             )
-            child.stdout.on("data", (chunk) => {
-                waitOut += chunk
-            })
-            child.on("close", (code) => {
-                finished = true
-                done(code)
-            })
-        })
-        await sleep(500)
-        await runIn(["assign", "--to", "P14", "--item", "P14-01", "--rev", "1", "--body", "start P14"])
-        await sleep(400)
-        expect(!finished, "coordinator wait woke on its own outbound assign")
-        await runIn(["ack", "--as", "P14", "--item", "P14-01", "--rev", "1", "--body", "started P14"])
-        const waitCode = await waitDone
-        expect(
-            waitCode === EXIT_OK && waitOut.includes("started P14"),
-            `coordinator wait failed: code=${String(waitCode)} out=${waitOut}`,
-        )
-        const badChannel = await runIn([
-            "wait",
-            "--as",
-            "P14",
-            "--after",
-            "0",
-            "--channel",
-            "P15",
-            "--reason",
-            "bad",
-            "--timeout",
-            "2",
-        ])
-        expect(
-            badChannel.code === EXIT_USAGE,
-            `domain --channel P15 expected exit ${String(EXIT_USAGE)}, got ${String(badChannel.code)}`,
-        )
-    })
+            const badChannel = await runIn([
+                "wait",
+                "--as",
+                "P14",
+                "--after",
+                "0",
+                "--channel",
+                "P15",
+                "--reason",
+                "bad",
+                "--timeout",
+                "2",
+            ])
+            expect(
+                badChannel.code === EXIT_USAGE,
+                `domain --channel P15 expected exit ${String(EXIT_USAGE)}, got ${String(badChannel.code)}`,
+            )
+        },
+        waitBus,
+    )
 
     await check("listChannels excludes runs.jsonl and coordinator.jsonl", async () => {
         const metaBus = join(root, "meta-bus")
@@ -2643,9 +2619,10 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
                                    records/<ch>/{assignment,communication,correction,review}.md
                                    with every message body verbatim
   wait      --as <role> [--after <seq>] --reason <text> [--reply-to <seq>] [--for k1,k2] [--channel <ch> | --group <name>]
-            waits until a matching message arrives or the wait is explicitly cancelled (exit 6).
+            Separate foreground wait; keep the role's resident background daemon running.
+            Exit 4 if it is unavailable before or during wait; exit 6 on explicit cancellation.
             Omit --after for the coordinator's unfiltered, per-channel receive cursor.
-  probe     bounded diagnostic form of wait, with optional --timeout <seconds>, default 0.
+  probe     bounded offline diagnostic only, with optional --timeout <seconds>, default 0.
             prints the message body in full; this is how a participant reads the bus.
             --reason is required: a wait is a claim on somebody's attention, so it
             must say what it is for, not only that it is blocked
@@ -2675,7 +2652,7 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
   notstarted --to <ch> --as <ch> --item <id> --rev <n> --needs producer:port,...
   selftest
 
-Exit codes: 0 ok/woken, 2 usage or conflict, 3 wait timed out, 4 finish refused, 5 gate unmet.`
+Exit codes: 0 ok/woken, 2 usage or conflict, 3 probe timeout, 4 listener unavailable or finish refused, 5 gate unmet, 6 wait cancelled.`
 
 async function main(argv) {
     const { flags, positional } = parseArguments(argv)

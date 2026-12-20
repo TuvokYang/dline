@@ -7,9 +7,10 @@ import { resolveOpenCodeReasoningConfig, resolveOpenCodeThinkingBudget } from "@
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { OPENCODE_CONSOLE_CATALOG, OPENCODE_GO_CATALOG } from "@shared/providers/provider-catalog-key"
 import { readProviderConfigField, withProviderConfigField } from "@shared/providers/provider-config"
-import { useMemo } from "react"
+import { type ReactNode, useMemo } from "react"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import { type OpenCodePlan, OpenCodeProviderCard, resolveOpenCodeApiFormat } from "./OpenCodeProviderCard"
 import type { ApiProfile } from "./ProviderProfile"
 import { usePendingProviderConfig } from "./usePendingProviderConfig"
@@ -20,6 +21,7 @@ interface OpenCodeProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
     profile: ApiProfile
+    webTools?: ReactNode
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -65,7 +67,7 @@ function planOf(config: OpenCodeProviderConfig | undefined): OpenCodePlan {
  * the provider's nested config so the shipped `BaseProviderConfig` fields keep
  * their usual meaning.
  */
-export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate }: OpenCodeProviderProps) => {
+export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate, webTools }: OpenCodeProviderProps) => {
     const propConfig = useMemo<OpenCodeProviderConfig>(
         () => profile.opencode ?? OpenCodeProviderConfig.create({ mode: OpenCodeMode.OPEN_CODE_MODE_UNSPECIFIED }),
         [profile.opencode],
@@ -113,10 +115,11 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
         models: catalogModels,
         defaultModelId: catalogDefaultModelId,
         options: modelOptions,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: catalogKeyForPlan(plan),
         profileId: profile.id,
+        listingEnabled: showModelOptions,
         baseUrl: profile.baseUrl,
         apiKey: profile.apiKey,
         selectedModelId: resolveProfileModelId(profile),
@@ -128,17 +131,9 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
     const otherCatalog = useProviderModels(catalogKeyForPlan(plan === "balance" ? "go" : "balance"))
 
     const modelId = resolveProfileModelId(profile, { defaultModelId: catalogDefaultModelId })
-    /**
-     * The metadata the limit fields fall back to.
-     *
-     * `options` merges the registry catalog with what the vendor listing just
-     * returned, while `catalogModels` is only the registry's copy. Reading the
-     * registry alone left every limit "unknown" until a catalog had been
-     * persisted, even though discovery had already parsed the real values out of
-     * the listing.
-     */
-    const catalogModel: ModelInfo | undefined = modelOptions[modelId] ?? catalogModels[modelId]
-    // The user-edited limits only. `defaults` below carries the catalog value, so
+    // The picker also contains ID-only placeholders. They must not mask matching Profile metadata.
+    const catalogModel = catalogModels[modelId] ?? (profile.modelInfo?.id === modelId ? profile.modelInfo : undefined)
+    // User-edited capabilities only. `defaults` below carries the catalog value, so
     // handing the whole effective capability set here would freeze the vendor's
     // numbers as an override the moment the panel opened.
     const storedCapabilities = readProviderConfigField(config, "capabilities")
@@ -146,14 +141,14 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
     // Profile overrides are read through the shared accessor so a nested config
     // contributes the same capabilities and protocol a flat one would.
     const modelInfo = useMemo<ModelInfo>(() => {
-        const base = catalogModel ?? (profile.modelInfo?.id === modelId ? profile.modelInfo : { id: modelId })
+        const base = catalogModel ?? { id: modelId }
         const capabilityOverride = readProviderConfigField(config, "capabilities")
         const pricingOverride = readProviderConfigField(config, "pricing")
         return buildEffectiveModelInfo(modelId || base.id, base, {
             ...(isObject(capabilityOverride) ? { capabilities: capabilityOverride as ModelCapabilities } : {}),
             ...(isObject(pricingOverride) ? { pricing: pricingOverride as ModelInfo["pricing"] } : {}),
         })
-    }, [catalogModel, config, modelId, profile.modelInfo])
+    }, [catalogModel, config, modelId])
 
     // The derived protocol is the default, not a whitelist: the picker always
     // offers every protocol this handler carries, so a stored choice is shown
@@ -180,7 +175,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
     }
 
     return (
-        <div>
+        <ProviderForm>
             <OpenCodeProviderCard
                 apiFormat={apiFormat}
                 apiKey={profile.apiKey}
@@ -188,6 +183,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                 effort={reasoning?.effort}
                 enableThinking={reasoning?.enableThinking}
                 modelId={modelId}
+                modelRefresh={modelRefresh}
                 models={Object.keys(modelOptions)}
                 // `declaredFormats` leads with the default this build prefers, not
                 // with what the vendor publishes, so it cannot stand in for the
@@ -217,7 +213,6 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                     })
                 }
                 onPlanChange={changePlan}
-                onRefreshModels={refreshRemoteModels}
                 onThinkingBudgetChange={(budget) =>
                     writeBaseField("reasoning", { ...reasoning, enableThinking: budget > 0, thinkingBudget: budget })
                 }
@@ -235,16 +230,18 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                         an untouched field keeps following the vendor listing.
                     */}
                     <ModelConfiguration
+                        apiFormat={apiFormat}
                         capabilities={capabilityOverride}
+                        capabilityControls={webTools}
                         defaults={catalogModel}
-                        fields={{ capabilities: ["contextWindow", "maxTokens"] }}
+                        fields={{ capabilities: ["contextWindow", "maxTokens", "supportsTools"] }}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onPricingUpdate={handlePricingUpdate}
                     />
-                    <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
+                    <ModelInfoView apiFormat={apiFormat} isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             ) : null}
-        </div>
+        </ProviderForm>
     )
 }
 

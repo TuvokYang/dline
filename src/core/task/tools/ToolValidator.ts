@@ -32,8 +32,8 @@ export class ToolValidator {
      * living under a generated directory, is still readable. Callers should pass
      * a repo-relative (workspace-relative) path.
      */
-    checkClineIgnorePath(relPath: string): ValidationResult {
-        return this.checkPermission(relPath, "read")
+    checkClineIgnorePath(relPath: string, target?: string): ValidationResult {
+        return this.checkPermission(relPath, "read", target)
     }
 
     /**
@@ -43,12 +43,18 @@ export class ToolValidator {
      * reading while keeping it read-only, for example vendored dependencies or
      * generated sources.
      */
-    checkWritePath(relPath: string): ValidationResult {
-        return this.checkPermission(relPath, "write")
+    checkWritePath(relPath: string, target?: string): ValidationResult {
+        return this.checkPermission(relPath, "write", target)
     }
 
-    private checkPermission(relPath: string, permission: IgnorePermission): ValidationResult {
-        if (this.ignoreController.validateAccess(relPath, permission)) return { ok: true }
+    private checkPermission(relPath: string, permission: IgnorePermission, target?: string): ValidationResult {
+        // A selected subdirectory must not bypass restrictions on its parent path.
+        if (
+            this.ignoreController.validateAccess(relPath, permission) &&
+            (!target || this.ignoreController.validateAccess(target, permission))
+        ) {
+            return { ok: true }
+        }
         const action = permission === "write" ? "Writing to" : "Access to"
         return {
             ok: false,

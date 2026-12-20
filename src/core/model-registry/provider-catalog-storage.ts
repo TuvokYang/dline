@@ -94,13 +94,13 @@ async function writeOwnerCatalog(
     const owner = storedOwner ?? registry.getProviderModels(ownerId)
     const catalogKey = resolvePrimaryCatalogKey(options.providerId)
     const existing = catalogForWrite(registry, owner, ownerId, catalogKey)
-    const incoming = Object.fromEntries(
-        Object.entries(options.models).map(([modelId, model]) => [
-            modelId,
-            { ...model, id: modelId, name: model.name || modelId, userDefined: false },
-        ]),
-    )
     const mode = options.reconciliationMode ?? "replace"
+    const incoming = Object.fromEntries(
+        Object.entries(options.models).map(([modelId, model]) => {
+            const storedName = mode === "overlay-remote" ? existing?.models[modelId]?.name : undefined
+            return [modelId, { ...model, id: modelId, name: model.name || storedName || modelId, userDefined: false }]
+        }),
+    )
     const models =
         mode === "replace" || !existing
             ? incoming

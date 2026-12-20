@@ -1,4 +1,4 @@
-import { StringRequest } from "@shared/proto/dline/common"
+import { ModelEndpointRequest } from "@shared/proto/dline/models"
 import { PROVIDER_OPTIONS } from "@shared/providers/providers"
 import { Mode } from "@shared/storage/types"
 import { VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
@@ -114,7 +114,7 @@ const ApiOptions = ({ showModelOptions, apiErrorMessage, modelIdErrorMessage, is
         if (selectedProvider === "ollama") {
             try {
                 const response = await ModelsServiceClient.getOllamaModels(
-                    StringRequest.create({
+                    ModelEndpointRequest.create({
                         value: currentProfile?.baseUrl || "",
                     }),
                 )

@@ -1,6 +1,6 @@
 import { Logger } from "@shared/services/Logger"
 import type { ApiRateMetricsQuery, ApiRateMetricsQueryResult } from "./api-rate-metrics-types"
-import { aggregateRoundBuckets, createRoundMetricPoints } from "./api-request-round-aggregator"
+import { aggregateResultRounds, aggregateRoundBuckets, createRoundMetricPoints } from "./api-request-round-aggregator"
 import type { ApiRequestRoundRepository } from "./api-request-round-types"
 import {
     aggregateExecutionBuckets,
@@ -35,6 +35,7 @@ export class TaskRateMetricsQueryService {
 
     async query(query: TaskRateMetricsQuery): Promise<TaskRateMetricsQueryResult> {
         assertQuery(query)
+        if (query.resolution === "result") return this.queryResult(query.startMs, query.endMs)
         const maxPoints = Math.min(MAX_QUERY_POINTS, Math.max(1, Math.trunc(query.maxPoints ?? MAX_QUERY_POINTS)))
         if (query.resolution === "round") return this.queryRounds(maxPoints)
 
@@ -88,6 +89,19 @@ export class TaskRateMetricsQueryService {
                 ? {}
                 : { retentionStartMs: minimumDefined(active.retentionStartMs, merged.at(0)?.bucketStartMs) }),
         }
+    }
+
+    /** Only measured sends supply TPS. Neither execution settlement nor legacy imports carry generation time. */
+    private async queryResult(startMs: number, endMs: number): Promise<TaskRateMetricsQueryResult> {
+        await this.options.waitForRoundPersistence()
+        const rounds = await this.options.roundRepository.readRangeSnapshot({
+            startMs,
+            endMs,
+            timeBasis: "started",
+            pageSize: MAX_QUERY_POINTS,
+        })
+        const point = aggregateResultRounds(rounds, startMs, endMs)
+        return { points: point ? [point] : [], degraded: false, truncated: false }
     }
 
     private async queryRounds(maxPoints: number): Promise<TaskRateMetricsQueryResult> {

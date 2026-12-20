@@ -1,3 +1,4 @@
+import { FILESYSTEM_APPROVAL_KEYS } from "@shared/AutoApprovalSettings"
 import type { UiTranslator } from "@/i18n/messages"
 import { ActionMetadata } from "./types"
 
@@ -6,7 +7,7 @@ export function autoApproveText(action: ActionMetadata, field: "label" | "short"
     return t(`chatInput.auto.${action.id}.${field}`)
 }
 
-export const ACTION_METADATA: ActionMetadata[] = [
+const READ_ACTIONS: ActionMetadata[] = [
     {
         id: "readFiles",
         label: "Read project files",
@@ -20,6 +21,9 @@ export const ACTION_METADATA: ActionMetadata[] = [
             parentActionId: "readFiles",
         },
     },
+]
+
+const WRITE_ACTIONS: ActionMetadata[] = [
     {
         id: "editFiles",
         label: "Edit project files",
@@ -34,6 +38,35 @@ export const ACTION_METADATA: ActionMetadata[] = [
         },
     },
     {
+        id: FILESYSTEM_APPROVAL_KEYS.change.workspace,
+        label: "Create, copy, move or rename project files",
+        shortName: "Move, rename, etc.",
+        icon: "codicon-move",
+        subAction: {
+            id: FILESYSTEM_APPROVAL_KEYS.change.external,
+            label: "Create, copy, move or rename all files",
+            shortName: "Move, rename, etc. (all)",
+            icon: "codicon-arrow-swap",
+            parentActionId: FILESYSTEM_APPROVAL_KEYS.change.workspace,
+        },
+    },
+    {
+        id: FILESYSTEM_APPROVAL_KEYS.delete.workspace,
+        label: "Delete project files",
+        shortName: "Delete",
+        icon: "codicon-trash",
+        subAction: {
+            id: FILESYSTEM_APPROVAL_KEYS.delete.external,
+            label: "Delete all files",
+            shortName: "Delete (all)",
+            icon: "codicon-diff-removed",
+            parentActionId: FILESYSTEM_APPROVAL_KEYS.delete.workspace,
+        },
+    },
+]
+
+const COMMAND_ACTIONS: ActionMetadata[] = [
+    {
         id: "executeSafeCommands",
         label: "Execute safe commands",
         shortName: "Safe Commands",
@@ -46,6 +79,9 @@ export const ACTION_METADATA: ActionMetadata[] = [
             parentActionId: "executeSafeCommands",
         },
     },
+]
+
+const FEATURE_ACTIONS: ActionMetadata[] = [
     {
         id: "useBrowser",
         label: "Use the browser",
@@ -77,6 +113,14 @@ export const ACTION_METADATA: ActionMetadata[] = [
         icon: "codicon-checklist",
     },
 ]
+
+export const ACTION_GROUPS = [
+    { id: "read", actions: READ_ACTIONS },
+    { id: "write", actions: WRITE_ACTIONS },
+    { id: "command", actions: COMMAND_ACTIONS },
+    { id: "feature", actions: FEATURE_ACTIONS },
+] as const
+export const ACTION_METADATA = ACTION_GROUPS.flatMap((group) => group.actions)
 
 export const NOTIFICATIONS_SETTING: ActionMetadata = {
     id: "enableNotifications",

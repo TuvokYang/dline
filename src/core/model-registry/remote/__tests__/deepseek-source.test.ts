@@ -118,8 +118,85 @@ describe("DeepSeekModelSource", () => {
             async () => source.fetchModels({ apiKey: "secret-key" }),
         )
 
-        expect(models["deepseek-chat"].capabilities?.contextWindow).toBe(1_000_000)
-        expect(models["deepseek-chat"].capabilities?.maxTokens).toBe(384_000)
+        expect(models["deepseek-chat"].capabilities?.contextWindow).toBe(1_048_576)
+        expect(models["deepseek-chat"].capabilities?.maxTokens).toBe(393_216)
+    })
+
+    it("reads the per-model name, limits, modalities and effort levels the listing publishes", async () => {
+        const source = new DeepSeekModelSource()
+        const documented = {
+            object: "list",
+            data: [
+                {
+                    id: "deepseek-flash",
+                    object: "model",
+                    owned_by: "deepseek",
+                    name: "DeepSeek-V4.1-Flash",
+                    context_window: 1_048_576,
+                    max_output_tokens: 393_216,
+                    input_modalities: ["text", "image"],
+                    output_modalities: ["text"],
+                    effort: { supported_levels: ["low", "high", "max"], default_level: "high" },
+                },
+                {
+                    id: "deepseek-v4-pro",
+                    object: "model",
+                    owned_by: "deepseek",
+                    name: "DeepSeek-V4-Pro",
+                    context_window: 1_048_576,
+                    max_output_tokens: 393_216,
+                    input_modalities: ["text"],
+                    output_modalities: ["text"],
+                    effort: { supported_levels: ["medium", "high"], default_level: "medium" },
+                },
+            ],
+        }
+
+        const models = await mockFetchForTesting(
+            async () => jsonResponse(documented),
+            async () => source.fetchModels({ apiKey: "secret-key" }),
+        )
+
+        expect(models["deepseek-flash"].name).toBe("DeepSeek-V4.1-Flash")
+        expect(models["deepseek-flash"].capabilities).toMatchObject({
+            contextWindow: 1_048_576,
+            maxTokens: 393_216,
+            supportsImages: true,
+            thinking: {
+                supported: true,
+                mode: "effort",
+                effortLevels: ["low", "high", "max"],
+                defaultEffort: "high",
+            },
+        })
+        expect(models["deepseek-v4-pro"].capabilities).toMatchObject({
+            supportsImages: false,
+            thinking: { effortLevels: ["medium", "high"], defaultEffort: "medium" },
+        })
+    })
+
+    it("omits a listed default effort that is not among the supported levels", async () => {
+        const source = new DeepSeekModelSource()
+        const declared = {
+            object: "list",
+            data: [
+                {
+                    id: "deepseek-flash",
+                    object: "model",
+                    owned_by: "deepseek",
+                    effort: { supported_levels: ["low", "high"], default_level: "maximum" },
+                },
+            ],
+        }
+
+        const models = await mockFetchForTesting(
+            async () => jsonResponse(declared),
+            async () => source.fetchModels({ apiKey: "secret-key" }),
+        )
+
+        const thinking = models["deepseek-flash"].capabilities?.thinking
+        expect(thinking?.effortLevels).toEqual(["low", "high"])
+        expect(thinking?.defaultEffort).toBeUndefined()
     })
 
     it("never reports pricing so that stored prices survive the merge", async () => {

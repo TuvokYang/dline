@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import type { UiResource } from "../../resource"
 import type { headerEn } from "./header.en"
 
@@ -13,7 +14,10 @@ export const headerZhCN = {
     "chatInput.header.scrollMessage": ({ message }) => `滚动到你的消息：${message}`,
     "chatInput.header.scrollMessageHint": "点击以滚动到你的消息",
     "chatInput.focus.completed": "所有任务均已完成！",
-    "chatInput.focus.historyCompleted": ({ date }) => `已完成 — ${date}`,
+    "chatInput.focus.started": ({ date }) => `开始 ${date}`,
+    "chatInput.focus.ended": ({ date }) => `结束 ${date}`,
+    "chatInput.focus.runtime": ({ duration }) => `清单运行 ${duration}`,
+    "chatInput.focus.itemTime": ({ duration }) => `单项运行 ${duration}`,
     "chatInput.focus.todoList": "待办列表",
     "chatInput.focus.newSteps": "继续任务时将生成新的步骤",
     "chatInput.focus.placeholder": "待办事项",
@@ -33,7 +37,7 @@ export const headerZhCN = {
     "chatInput.checkpoint.instructions": "查看说明",
     "chatInput.checkpoint.error": ({ message }) => `检查点初始化失败：${message}`,
     "chatInput.cache.warming": ({ round, target }) => `提示词缓存预热中（${round}/${target}）`,
-    "chatInput.cache.checking": "Dline 正在检查缓存输入是否随请求增长。",
+    "chatInput.cache.checking": `${appName} 正在检查缓存输入是否随请求增长。`,
     "chatInput.cache.low": "接近上下文限制时提示词缓存命中率偏低",
     "chatInput.cache.notImproving": "提示词缓存未见改善",
     "chatInput.cache.lowDescription": ({ rate }) =>
@@ -55,6 +59,13 @@ export const headerZhCN = {
     "chatInput.profile.allModes": "所有模式",
     "chatInput.profile.usage.subagents": "子代理",
     "chatInput.profile.usage.image": "图片",
+    "chatInput.profile.usage.speech": "语音",
+    "chatInput.speech.start": "语音输入",
+    "chatInput.speech.starting": "正在启动…",
+    "chatInput.speech.recording": "正在聆听…",
+    "chatInput.speech.transcribing": "正在转写…",
+    "chatInput.speech.failed": ({ message }) => `语音输入失败：${message}`,
+    "chatInput.speech.unavailable": "语音输入不可用，点击重试",
     "chatInput.profile.tooltip.modelId": "模型 ID",
     "chatInput.profile.tooltip.provider": "提供商",
     "chatInput.profile.tooltip.context": "上下文窗口",

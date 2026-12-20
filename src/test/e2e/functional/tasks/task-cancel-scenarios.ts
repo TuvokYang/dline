@@ -177,7 +177,7 @@ export async function checkApprovedRead(fixtures: CancelFixtures): Promise<void>
         args: { path: "README.md" },
         result: "# Test Workspace",
         marker: "E2E_CANCEL_APPROVED_READ",
-        verify: () => expect(fixtures.sidebar.getByText("Dline read 1 file", { exact: true })).toBeVisible(),
+        verify: () => expect(fixtures.sidebar.getByText("Read 1 file", { exact: true })).toBeVisible(),
     })
 }
 

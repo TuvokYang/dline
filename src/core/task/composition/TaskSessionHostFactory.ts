@@ -69,6 +69,8 @@ export interface TaskSessionHostContext {
     /** The session's chat-row id sequence; a row the host adds draws from it so it cannot land on another row's id. */
     readonly nextPresentationId: PresentationIdSequence
     readonly readState: () => Readonly<TaskState>
+    /** Write ownership follows this opening through teardown, not the visible Controller task. */
+    readonly canWrite: () => boolean
     /**
      * Receive accepted checklist changes for usage.
      *

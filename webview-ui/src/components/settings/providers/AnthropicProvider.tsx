@@ -1,4 +1,4 @@
-import { type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
+import { ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
@@ -15,7 +15,7 @@ import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { withServerToolSwitch } from "@shared/providers/server-tool-switches"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { useCallback, useId, useMemo, useState } from "react"
+import { type ReactNode, useCallback, useId, useMemo, useState } from "react"
 import styled from "styled-components"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -27,6 +27,7 @@ import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { RemotelyConfiguredInputWrapper } from "../common/RemotelyConfiguredInputWrapper"
 import { ProfileField } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import { anthropicThinkingDisplayOptions } from "./anthropicThinkingDisplay"
 import { ClaudeCodeIdentitySection } from "./shared/ClaudeCodeIdentitySection"
@@ -47,6 +48,7 @@ interface AnthropicProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
     profile: ApiProfile
+    webTools?: ReactNode
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -54,7 +56,13 @@ interface AnthropicProviderProps {
  * The Anthropic provider configuration component.
  * All data sourced from ApiProfile.anthropic (the proto oneof field) â€? * typed as AnthropicProviderConfig | undefined, no unsafe casts.
  */
-export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate: onUpdateProfile }: AnthropicProviderProps) => {
+export const AnthropicProvider = ({
+    showModelOptions,
+    isPopup,
+    profile,
+    webTools,
+    onUpdate: onUpdateProfile,
+}: AnthropicProviderProps) => {
     const customModelFieldId = useId()
     const [customUrlToggle, setCustomUrlToggle] = useState<{ profileId: string; enabled: boolean }>()
     const customUrlEnabled = customUrlToggle?.profileId === profile.id ? customUrlToggle.enabled : !!profile.baseUrl
@@ -67,10 +75,11 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
         defaultModelId: anthropicDefaultModelId,
         options: anthropicModelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: "anthropic",
         profileId: profile.id,
+        listingEnabled: showModelOptions,
         baseUrl: profile.baseUrl,
         apiKey: profile.apiKey,
         selectedModelId: resolveProfileModelId(profile),
@@ -216,7 +225,7 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
     }
 
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(value) => onUpdate({ apiKey: value })}
@@ -260,9 +269,9 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
                         <ModelAutocomplete
                             models={anthropicModelOptions}
                             onChange={handleModelChange}
-                            onOpen={refreshRemoteModels}
                             optionOrigins={optionOrigins}
                             placeholder={t("settings.ui.searchModel")}
+                            refresh={modelRefresh}
                             selectedModelId={modelId}
                         />
                     )}
@@ -313,7 +322,9 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
                     )}
 
                     <ModelConfiguration
+                        apiFormat={ApiFormat.ANTHROPIC_CHAT}
                         capabilities={pc.capabilities}
+                        capabilityControls={webTools}
                         contextWindowValue={contextWindowValue}
                         defaults={registryModel}
                         disabledServerTools={pc.disabledServerTools}
@@ -353,9 +364,14 @@ export const AnthropicProvider = ({ showModelOptions, isPopup, profile, onUpdate
                         onChange={(claudeCodeIdentity) => onUpdate({ anthropic: { ...configToUpdate(), claudeCodeIdentity } })}
                     />
 
-                    <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
+                    <ModelInfoView
+                        apiFormat={ApiFormat.ANTHROPIC_CHAT}
+                        isPopup={isPopup}
+                        modelInfo={modelInfo}
+                        selectedModelId={modelId}
+                    />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

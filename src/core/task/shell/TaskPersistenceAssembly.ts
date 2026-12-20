@@ -1,4 +1,4 @@
-import { ensureInstanceLayout, InstanceDatabase, openInstanceStorage } from "../../storage/instance"
+import { ensureInstanceLayout, InstanceDatabase, type InstanceLayout, openInstanceStorage } from "../../storage/instance"
 import { type BackgroundDeliveryLedger, FileTaskStateVault, openTaskJournalStores, type TaskPayloadStore } from "../stores"
 import type { TaskPersistencePorts } from "./TaskExecutorAssembly"
 
@@ -8,6 +8,8 @@ export const KERNEL_COMMIT_WRITER = "kernel-commit"
 export interface TaskPersistenceAssembly {
     readonly ports: Omit<TaskPersistencePorts, "taskView">
     readonly payloads: TaskPayloadStore
+    /** The resolved task root, absent from in-memory assemblies. */
+    readonly layout?: InstanceLayout
     /** Required for file-backed production assemblies; omitted by explicit in-memory test assemblies. */
     readonly backgroundDeliveries?: BackgroundDeliveryLedger
     /** Closes `journal.db`; idempotent. Absent for in-memory assemblies that own no files. */
@@ -32,6 +34,7 @@ export async function openTaskPersistence(taskId: string): Promise<TaskPersisten
                 journal: stores.journal,
             },
             payloads: stores.payloads,
+            layout,
             backgroundDeliveries: stores.backgroundDeliveries,
             close: () => storage.close(),
         }

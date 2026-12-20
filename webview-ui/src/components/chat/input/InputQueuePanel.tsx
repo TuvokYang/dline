@@ -4,12 +4,23 @@ import {
     resourceRefOf,
     type SemanticInputDocument,
 } from "@shared/input-semantics/document"
-import { ChevronDownIcon, ChevronRightIcon, GripVerticalIcon, PencilIcon, RotateCcwIcon, XIcon } from "lucide-react"
-import { useMemo, useState } from "react"
+import {
+    ChevronRightIcon,
+    ChevronUpIcon,
+    GripVerticalIcon,
+    LoaderCircleIcon,
+    PauseIcon,
+    PencilIcon,
+    PlayIcon,
+    RotateCcwIcon,
+    XIcon,
+} from "lucide-react"
+import { type ReactElement, useMemo, useState } from "react"
 import { openTaskResource } from "@/components/chat/input/semantic-composer/resource-staging"
 import { UserInputMarkdownBody } from "@/components/chat/UserInputMarkdownBody"
 import { type ResourceChipResolver, ResourceChipResolverContext } from "@/components/common/ResourceChip"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { markDocumentResources } from "@/services/input-semantics/highlight"
@@ -19,23 +30,7 @@ function classes(...values: Array<string | false | undefined>): string {
     return values.filter(Boolean).join(" ")
 }
 
-/** The widget surface color, with a fallback chain for hosts that omit the more specific tokens. */
-const WIDGET_SURFACE =
-    "var(--vscode-editorWidget-background, var(--vscode-menu-background, var(--vscode-sideBar-background, rgb(30, 30, 30))))"
-
-/** Shared visible red for steering text and controls. */
-const STEERING_ACCENT = "color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 55%, var(--vscode-editor-background, #1e1e1e))"
-
-/**
- * The overlay's paint. It opens over the auto-approve bar and the chat, and a
- * theme may give the widget token alpha, which let the bar show through the
- * entries. The widget color is therefore laid over the editor background, which
- * themes paint opaque, so nothing beneath the overlay is ever visible.
- */
-const OPAQUE_OVERLAY_PAINT = {
-    backgroundColor: "var(--vscode-editor-background, rgb(30, 30, 30))",
-    backgroundImage: `linear-gradient(${WIDGET_SURFACE}, ${WIDGET_SURFACE})`,
-} as const
+const STEERING_ACCENT = "var(--vscode-charts-orange, var(--vscode-errorForeground, #f14c4c))"
 
 /** Delivery state of a retained entry, mirrored from the backend queue. */
 export type InputQueuePanelMode = "queued" | "steering"
@@ -51,15 +46,18 @@ export interface InputQueuePanelEntry {
     readonly semanticInput?: SemanticInputDocument
     readonly mode: InputQueuePanelMode
     readonly editing?: boolean
+    readonly paused?: boolean
+    readonly syncing?: boolean
 }
 
 export interface InputQueuePanelProps {
     entries: readonly InputQueuePanelEntry[]
     /** Promote to steering or demote back to queued. Never delivers. */
     onToggleMode: (id: string) => void
+    onSetPaused?: (id: string, paused: boolean) => void
     /** Pull the entry back into the composer for editing. */
     onEdit: (id: string) => void
-    /** Release an edit without changing the entry, making it deliverable again. */
+    /** Release an edit without changing a pause or the entry's content. */
     onCancelEdit: (id: string) => void
     onRemove: (id: string) => void
     onReorder: (id: string, targetIndex: number) => void
@@ -133,9 +131,18 @@ function QueuedEntryBody({ entry }: { entry: InputQueuePanelEntry }) {
                 markdown={markdown}
                 submittedEntities={document !== undefined}
                 testId={`input-queue-markdown-${entry.id}`}
-                variant="queued-pending"
+                variant={entry.mode === "steering" ? "steering-pending" : "queued-pending"}
             />
         </ResourceChipResolverContext.Provider>
+    )
+}
+
+function QueueTip({ label, children }: { label: string; children: ReactElement }) {
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>{children}</TooltipTrigger>
+            <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
     )
 }
 
@@ -145,7 +152,15 @@ function QueuedEntryBody({ entry }: { entry: InputQueuePanelEntry }) {
  * The open list is anchored to the queue bar itself and opens directly above
  * it, covering the auto-approve bar and the bottom of the chat.
  */
-export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, onRemove, onReorder }: InputQueuePanelProps) {
+export function InputQueuePanel({
+    entries,
+    onToggleMode,
+    onSetPaused,
+    onEdit,
+    onCancelEdit,
+    onRemove,
+    onReorder,
+}: InputQueuePanelProps) {
     const { t } = useUiTranslation()
     const [expanded, setExpanded] = useState(false)
     const [draggingId, setDraggingId] = useState<string>()
@@ -155,41 +170,52 @@ export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, o
     }
 
     const steeringCount = entries.filter((entry) => entry.mode === "steering").length
+    const pausedCount = entries.filter((entry) => entry.paused).length
+    const syncing = entries.some((entry) => entry.syncing)
+    const syncLabel = (
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs normal-case text-description" role="status">
+            <LoaderCircleIcon aria-hidden="true" className="size-3 motion-safe:animate-spin" />
+            {t("chatInput.queue.syncing")}
+        </span>
+    )
 
     return (
-        <div className="mx-3.5" data-testid="input-queue-root">
+        <div className="w-full min-w-0" data-testid="input-queue-root">
             <Popover onOpenChange={setExpanded} open={expanded}>
                 <PopoverTrigger asChild>
                     <button
                         aria-expanded={expanded}
-                        className="flex w-full items-center gap-1 appearance-none border-0 bg-transparent px-0 py-0.5 text-left text-xs text-(--vscode-foreground)"
+                        className="flex w-full items-center gap-1 appearance-none border-0 bg-transparent px-3.5 py-0.5 text-left text-xs text-(--vscode-foreground)"
                         data-testid="input-queue-toggle"
                         type="button">
-                        {expanded ? <ChevronDownIcon className="size-3" /> : <ChevronRightIcon className="size-3" />}
+                        {expanded ? <ChevronUpIcon className="size-3" /> : <ChevronRightIcon className="size-3" />}
                         <span>{t("chatInput.queue.count", { count: entries.length })}</span>
                         {steeringCount > 0 ? (
-                            <span
-                                className="rounded-[3px] px-1 leading-[14px]"
-                                style={{
-                                    backgroundColor: "var(--vscode-input-background, rgba(0, 0, 0, 0.18))",
-                                    boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.35)",
-                                    color: STEERING_ACCENT,
-                                }}>
+                            <span className="ms-[1ch] leading-[14px]" style={{ color: STEERING_ACCENT }}>
                                 {t("chatInput.queue.steeringCount", { count: steeringCount })}
                             </span>
                         ) : null}
+                        {pausedCount > 0 && (
+                            <span className="ms-[1ch] leading-[14px] text-(--queue-pause)">
+                                {t("chatInput.queue.pausedCount", { count: pausedCount })}
+                            </span>
+                        )}
+                        {syncing && syncLabel}
                     </button>
                 </PopoverTrigger>
 
                 <PopoverContent
                     align="start"
                     aria-label={t("chatInput.queue.queued")}
-                    // Entries are separate cards: the gap keeps one entry's border from
-                    // running into the next one's header.
-                    className="flex max-h-[min(60vh,480px)] w-(--radix-popover-trigger-width) flex-col gap-1.5 overflow-y-auto overscroll-contain rounded p-1 text-xs shadow-lg"
+                    className="queue-overlay flex w-(--radix-popover-trigger-width) flex-col overflow-y-auto overscroll-contain rounded-t-chat rounded-b-none border-0 p-0 text-xs text-foreground shadow-lg"
                     collisionPadding={8}
                     data-testid="input-queue-overlay"
-                    // The surface is portalled out of ChatLayout's overflow-hidden tree.
+                    onOpenAutoFocus={(event) => {
+                        // Focus the list, not the first action and its keyboard tooltip.
+                        if (!(event.currentTarget instanceof HTMLElement)) return
+                        event.preventDefault()
+                        event.currentTarget.focus({ preventScroll: true })
+                    }}
                     role="listbox"
                     // The list meets the queue toggle with no gap and no arrow: the auto-approve
                     // bar sits right above the toggle, and any gap left a strip of it visible
@@ -198,59 +224,59 @@ export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, o
                     side="top"
                     sideOffset={0}
                     style={{
-                        ...OPAQUE_OVERLAY_PAINT,
-                        borderColor:
-                            "var(--vscode-editorWidget-border, var(--vscode-panel-border, var(--vscode-contrastBorder, transparent)))",
-                        color: "var(--vscode-foreground)",
+                        // Back translucent theme colors with an opaque layer over the approval bar.
+                        backgroundColor: "var(--vscode-editor-background, #1e1e1e)",
+                        backgroundImage: "linear-gradient(var(--queue-surface), var(--queue-surface))",
                         maxHeight: "min(60vh, 480px, var(--radix-popover-content-available-height))",
                     }}>
                     {entries.map((entry, index) => {
                         const attachments = queuedAttachmentsOf(entry)
                         const summary = attachmentSummary(attachments, t)
+                        const pauseLabel = t(entry.paused ? "chatInput.queue.resume" : "chatInput.queue.pause")
+                        const modeLabel = t(entry.mode === "steering" ? "chatInput.queue.return" : "chatInput.queue.nextRound")
                         return (
                             <div
+                                aria-busy={entry.syncing}
                                 aria-selected={entry.mode === "steering"}
                                 className={classes(
-                                    // The body carries the user's own text, so it stays on the
-                                    // primary foreground token. Mode is signalled by the header
-                                    // and the border instead of dimming the whole entry.
-                                    "group rounded border bg-(--vscode-editorWidget-background,var(--vscode-sideBar-background)) px-2 py-1.5 text-xs text-(--vscode-foreground)",
-                                    entry.mode === "steering"
-                                        ? "border-(--vscode-charts-orange,var(--vscode-focusBorder))"
-                                        : "border-(--vscode-panel-border,var(--vscode-editorWidget-border))",
+                                    "group w-full min-w-0 shrink-0 border-b border-foreground/15 px-3.5 py-1.5 text-left text-xs text-foreground",
                                     entry.editing && "italic",
                                     draggingId === entry.id && "opacity-40",
                                 )}
                                 data-editing={entry.editing ? "true" : "false"}
                                 data-mode={entry.mode}
+                                data-paused={entry.paused === true}
                                 data-testid={`input-queue-entry-${entry.id}`}
-                                draggable={true}
+                                draggable={!entry.syncing}
                                 key={entry.id}
                                 onDragEnd={() => setDraggingId(undefined)}
-                                onDragOver={(event) => event.preventDefault()}
-                                onDragStart={() => setDraggingId(entry.id)}
+                                onDragOver={(event) => !entry.syncing && event.preventDefault()}
+                                onDragStart={(event) => (entry.syncing ? event.preventDefault() : setDraggingId(entry.id))}
                                 onDrop={() => {
-                                    if (draggingId && draggingId !== entry.id) {
+                                    if (!entry.syncing && draggingId && draggingId !== entry.id) {
                                         onReorder(draggingId, index)
                                     }
                                     setDraggingId(undefined)
                                 }}
                                 role="option"
-                                style={{ backgroundColor: WIDGET_SURFACE }}
                                 // Roving tabindex: the row is programmatically focusable for
                                 // assistive tech without adding a tab stop per queue entry.
                                 tabIndex={-1}>
                                 <header
                                     className={classes(
-                                        "mb-1 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide",
+                                        "mb-1 flex flex-wrap items-center gap-1 text-[10px] font-medium uppercase tracking-wide",
                                         entry.mode === "steering"
-                                            ? "text-(--vscode-charts-orange,var(--vscode-foreground))"
+                                            ? "text-(--vscode-charts-orange,var(--vscode-errorForeground))"
                                             : "text-(--vscode-descriptionForeground)",
                                     )}>
-                                    <GripVerticalIcon className="size-3 shrink-0 cursor-grab" />
+                                    {!entry.syncing && <GripVerticalIcon className="size-3 shrink-0 cursor-grab" />}
                                     <span>
                                         {t(entry.mode === "steering" ? "chatInput.queue.steering" : "chatInput.queue.queued")}
                                     </span>
+                                    {entry.syncing && syncLabel}
+                                    {entry.paused && (
+                                        <span className="text-(--queue-pause) normal-case">{t("chatInput.queue.paused")}</span>
+                                    )}
                                     {entry.editing ? <span className="normal-case">{t("chatInput.queue.editing")}</span> : null}
                                     {summary ? (
                                         <span
@@ -262,51 +288,68 @@ export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, o
                                     ) : null}
                                 </header>
                                 <QueuedEntryBody entry={entry} />
-                                <footer className="mt-1 flex items-center justify-end gap-1">
-                                    {/* The icon shows the entry's current delivery mode; clicking switches it. */}
-                                    <button
-                                        aria-label={t(
-                                            entry.mode === "steering" ? "chatInput.queue.return" : "chatInput.queue.nextRound",
-                                        )}
-                                        className={classes(
-                                            "input-icon-button relative grid size-[18px] shrink-0 place-items-center rounded-[3px] appearance-none border-0 p-0 transition-[background-color,color,box-shadow] duration-200 ease-out",
-                                            entry.mode === "steering"
-                                                ? "text-(--vscode-button-foreground,#fff)"
-                                                : "bg-transparent",
-                                        )}
-                                        data-testid={`input-queue-send-${entry.id}`}
-                                        onClick={() => onToggleMode(entry.id)}
-                                        style={
-                                            entry.mode === "steering"
-                                                ? {
-                                                      backgroundColor: STEERING_ACCENT,
-                                                      boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.4)",
-                                                  }
-                                                : undefined
-                                        }
-                                        title={t(
-                                            entry.mode === "steering" ? "chatInput.queue.return" : "chatInput.queue.nextRound",
-                                        )}
-                                        type="button">
-                                        <QueueModeIcon
+                                <footer className="mt-1 flex items-center justify-end gap-1" hidden={entry.syncing}>
+                                    {onSetPaused && (
+                                        <QueueTip label={pauseLabel}>
+                                            <button
+                                                aria-label={pauseLabel}
+                                                className="input-icon-button grid size-[18px] shrink-0 cursor-pointer place-items-center rounded-[3px] border-0 bg-transparent p-0"
+                                                data-testid={`input-queue-pause-${entry.id}`}
+                                                disabled={entry.syncing}
+                                                onClick={() => onSetPaused(entry.id, !entry.paused)}
+                                                style={
+                                                    entry.paused ? { backgroundColor: "#f4d979", color: "#352904" } : undefined
+                                                }
+                                                type="button">
+                                                {entry.paused ? (
+                                                    <PlayIcon className="size-3" />
+                                                ) : (
+                                                    <PauseIcon className="size-3" />
+                                                )}
+                                            </button>
+                                        </QueueTip>
+                                    )}
+                                    <QueueTip label={modeLabel}>
+                                        <button
+                                            aria-label={modeLabel}
                                             className={classes(
-                                                "col-start-1 row-start-1 size-4 transition-[opacity,transform] duration-200 ease-out",
+                                                "input-icon-button relative grid size-[18px] shrink-0 place-items-center rounded-[3px] appearance-none border-0 p-0 transition-[background-color,color,box-shadow] duration-200 ease-out",
                                                 entry.mode === "steering"
-                                                    ? "-translate-x-1 scale-90 opacity-0"
-                                                    : "translate-x-0 scale-100 opacity-100",
+                                                    ? "text-(--vscode-button-foreground,#fff)"
+                                                    : "bg-transparent",
                                             )}
-                                            data-testid={`input-queue-queue-icon-${entry.id}`}
-                                        />
-                                        <SteeringModeIcon
-                                            className={classes(
-                                                "col-start-1 row-start-1 size-4 transition-[opacity,transform] duration-200 ease-out",
+                                            data-testid={`input-queue-send-${entry.id}`}
+                                            disabled={entry.syncing}
+                                            onClick={() => onToggleMode(entry.id)}
+                                            style={
                                                 entry.mode === "steering"
-                                                    ? "translate-x-0 scale-100 opacity-100"
-                                                    : "translate-x-1 scale-90 opacity-0",
-                                            )}
-                                            data-testid={`input-queue-steer-icon-${entry.id}`}
-                                        />
-                                    </button>
+                                                    ? {
+                                                          backgroundColor: STEERING_ACCENT,
+                                                          boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.4)",
+                                                      }
+                                                    : undefined
+                                            }
+                                            type="button">
+                                            <QueueModeIcon
+                                                className={classes(
+                                                    "col-start-1 row-start-1 size-4 transition-[opacity,transform] duration-200 ease-out",
+                                                    entry.mode === "steering"
+                                                        ? "-translate-x-1 scale-90 opacity-0"
+                                                        : "translate-x-0 scale-100 opacity-100",
+                                                )}
+                                                data-testid={`input-queue-queue-icon-${entry.id}`}
+                                            />
+                                            <SteeringModeIcon
+                                                className={classes(
+                                                    "col-start-1 row-start-1 size-4 transition-[opacity,transform] duration-200 ease-out",
+                                                    entry.mode === "steering"
+                                                        ? "translate-x-0 scale-100 opacity-100"
+                                                        : "translate-x-1 scale-90 opacity-0",
+                                                )}
+                                                data-testid={`input-queue-steer-icon-${entry.id}`}
+                                            />
+                                        </button>
+                                    </QueueTip>
                                     {/* An entry under edit is held back from delivery, so it needs a
 								    way out that does not require sending or deleting it. */}
                                     {entry.editing ? (
@@ -314,6 +357,7 @@ export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, o
                                             aria-label={t("chatInput.queue.cancelEdit")}
                                             className="input-icon-button shrink-0 appearance-none border-0 bg-transparent p-0"
                                             data-testid={`input-queue-cancel-edit-${entry.id}`}
+                                            disabled={entry.syncing}
                                             onClick={() => onCancelEdit(entry.id)}
                                             type="button">
                                             <RotateCcwIcon className="size-3" />
@@ -323,6 +367,7 @@ export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, o
                                             aria-label={t("chatInput.queue.edit")}
                                             className="input-icon-button shrink-0 appearance-none border-0 bg-transparent p-0"
                                             data-testid={`input-queue-edit-${entry.id}`}
+                                            disabled={entry.syncing}
                                             onClick={() => onEdit(entry.id)}
                                             type="button">
                                             <PencilIcon className="size-3" />
@@ -332,6 +377,7 @@ export function InputQueuePanel({ entries, onToggleMode, onEdit, onCancelEdit, o
                                         aria-label={t("chatInput.queue.remove")}
                                         className="input-icon-button shrink-0 appearance-none border-0 bg-transparent p-0"
                                         data-testid={`input-queue-remove-${entry.id}`}
+                                        disabled={entry.syncing}
                                         onClick={() => onRemove(entry.id)}
                                         type="button">
                                         <XIcon className="size-3" />

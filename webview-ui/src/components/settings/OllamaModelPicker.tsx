@@ -32,6 +32,11 @@ const OllamaModelPicker: React.FC<OllamaModelPickerProps> = ({
     const itemRefs = useRef<(HTMLDivElement | null)[]>([])
     const dropdownListRef = useRef<HTMLDivElement>(null)
 
+    const openPicker = () => {
+        setIsDropdownVisible(true)
+        onFocus?.()
+    }
+
     const handleModelChange = (newModelId: string) => {
         onModelChange(newModelId)
         setSearchTerm(newModelId)
@@ -137,10 +142,8 @@ const OllamaModelPicker: React.FC<OllamaModelPickerProps> = ({
             <DropdownWrapper ref={dropdownRef}>
                 <VSCodeTextField
                     id="ollama-model-search"
-                    onFocus={() => {
-                        setIsDropdownVisible(true)
-                        onFocus?.()
-                    }}
+                    onClick={openPicker}
+                    onFocus={openPicker}
                     onInput={(e) => {
                         const value = (e.target as HTMLInputElement)?.value || ""
                         handleModelChange(value)

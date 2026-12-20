@@ -20,7 +20,7 @@ function CardFixture({
     atMs = Date.parse("2026-11-03T01:00:00Z"),
 }: CardProps) {
     return (
-        <div className="flex w-[400px] flex-col rounded-xs border border-editor-widget-border p-3">
+        <div className="flex w-full max-w-[400px] flex-col rounded-xs border border-editor-widget-border p-3">
             <span className="mb-2 text-sm font-medium text-foreground">DeepSeek</span>
             <DeepSeekProviderCard
                 apiFormat={apiFormat}

@@ -64,7 +64,7 @@ function TooltipContent({
                 {showArrow && (
                     <TooltipPrimitive.Arrow
                         className={cn(
-                            "bg-background fill-background z-50 size-2.5 rotate-45 rounded-xs border-b border-r border-muted-foreground/30",
+                            "hover-pointer z-50 size-2.5 rotate-45 rounded-xs border-b border-r border-muted-foreground/30",
                             side === "left" || side === "right"
                                 ? "translate-y-[calc(-50%_-_4px)]" // Horizontal adjustment for side tooltips
                                 : "translate-y-[calc(-50%_-_0px)]", // Vertical adjustment for top/bottom tooltips

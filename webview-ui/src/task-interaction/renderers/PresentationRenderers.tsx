@@ -2,10 +2,13 @@ import { readCommandRow } from "@shared/commandRow"
 import type { UiMessage, UiSayTool } from "@shared/ExtensionMessage"
 import { parseImageGenerationToolText } from "@shared/image-generation"
 import { parseNewTaskAsk } from "@shared/new-task-ask"
+import { ShieldQuestionIcon, TerminalIcon } from "lucide-react"
 import { useState } from "react"
 import { ApiFailureContent } from "@/components/chat/ApiFailureContent"
+import { FilesystemOperationRow } from "@/components/chat/FilesystemOperationRow"
 import ImageGenerationRow from "@/components/chat/ImageGenerationRow"
 import NewTaskPreview from "@/components/chat/NewTaskPreview"
+import { PreviewDisclosure } from "@/components/chat/PreviewDisclosure"
 import ReportBugPreview from "@/components/chat/ReportBugPreview"
 import { CopyButton } from "@/components/common/CopyButton"
 import type { UiTranslator } from "@/i18n/messages"
@@ -46,6 +49,8 @@ const TOOL_APPROVAL_TITLES = {
     actModeRespond: "chatInput.approval.actModeRespond",
     killCommand: "chatInput.approval.killCommand",
     generateImage: "chatInput.approval.generateImage",
+    filesystemOperation: "chatInput.approval.genericTool",
+    uiPreview: "chatInput.approval.genericTool",
     genericTool: "chatInput.approval.genericTool",
 } as const satisfies Record<UiSayTool["tool"], string>
 
@@ -98,25 +103,22 @@ interface ApprovalCardProps extends ApprovalSummary {
 function ApprovalCard({ title, detail, monospace = false, copyText, copyLabel }: ApprovalCardProps) {
     const { t } = useUiTranslation()
     return (
-        <div
-            className="relative mx-3.5 mb-2 min-w-0 max-w-full overflow-hidden rounded-sm border border-editor-group-border bg-code p-3"
-            data-testid="tool-approval-summary">
-            {copyText ? (
-                <div className="absolute right-1 top-1">
-                    <CopyButton ariaLabel={copyLabel ?? t("chatInput.common.copy")} textToCopy={copyText} />
-                </div>
-            ) : null}
-            <div className={copyText ? "pr-8 font-semibold text-foreground" : "font-semibold text-foreground"}>{title}</div>
-            {detail ? (
-                <div
-                    className={
-                        monospace
-                            ? "mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-xs"
-                            : "mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] text-sm"
-                    }>
-                    {detail}
-                </div>
-            ) : null}
+        <div className="mx-3.5 mb-1" data-testid="tool-approval-summary">
+            <div className="chat-message">
+                <PreviewDisclosure
+                    actions={
+                        copyText ? <CopyButton ariaLabel={copyLabel ?? t("chatInput.common.copy")} textToCopy={copyText} /> : null
+                    }
+                    icon={copyText ? <TerminalIcon className="size-4" /> : <ShieldQuestionIcon className="size-4" />}
+                    title={title}>
+                    {detail && (
+                        <div
+                            className={`max-h-60 overflow-y-auto whitespace-pre-wrap p-2 ${monospace ? "font-mono text-xs" : "text-sm"}`}>
+                            {detail}
+                        </div>
+                    )}
+                </PreviewDisclosure>
+            </div>
         </div>
     )
 }
@@ -192,20 +194,32 @@ function askApprovalSummary(message: UiMessage, t: UiTranslator): ApprovalSummar
 /** Render approval-oriented interaction content from the exact persisted ask anchor. */
 export function ApprovalRenderer(props: PresentationProps) {
     const { t } = useUiTranslation()
-    const [imageExpanded, setImageExpanded] = useState(true)
+    const [expanded, setExpanded] = useState(true)
+    const toggleExpanded = () => setExpanded((current) => !current)
     const imageGeneration = props.message.imageGeneration ?? parseImageGenerationToolText(props.message.text)
     if (imageGeneration) {
         return (
-            <div className="mx-3.5 mb-2">
-                <ImageGenerationRow
-                    isExpanded={imageExpanded}
-                    onToggleExpand={() => setImageExpanded((expanded) => !expanded)}
-                    presentation={imageGeneration}
-                />
+            <div className="mb-1 px-3.5">
+                <div className="chat-message">
+                    <ImageGenerationRow isExpanded={expanded} onToggleExpand={toggleExpanded} presentation={imageGeneration} />
+                </div>
             </div>
         )
     }
     const tool = parseTool(props.message.text)
+    if (tool?.tool === "filesystemOperation" && tool.filesystemOperation) {
+        return (
+            <div className="mb-1 px-3.5" data-testid="tool-approval-summary">
+                <div className="chat-message">
+                    <FilesystemOperationRow
+                        isExpanded={expanded}
+                        onToggleExpand={toggleExpanded}
+                        presentation={tool.filesystemOperation}
+                    />
+                </div>
+            </div>
+        )
+    }
     if (tool) {
         return (
             <ApprovalCard

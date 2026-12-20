@@ -30,7 +30,7 @@ export async function updateApiConfigurationPartial(
         }
 
         // Get current config and convert new values from proto format
-        const currentConfig = controller.stateManager.getApiConfiguration()
+        const currentConfig = controller.stateManager.getGlobalApiConfiguration()
         const newConfigValues = convertProtoToApiConfiguration(request.apiConfiguration)
 
         // Apply only the fields specified in the mask

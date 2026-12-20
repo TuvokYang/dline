@@ -5,6 +5,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { BaseUrlField } from "../common/BaseUrlField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
@@ -25,7 +26,7 @@ interface GeminiProviderProps {
  */
 export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: GeminiProviderProps) => {
     const { t } = useUiTranslation()
-    const { models: geminiModels, defaultModelId: geminiDefaultModelId } = useProviderModels("gemini")
+    const { models: geminiModels, defaultModelId: geminiDefaultModelId, catalogRefresh } = useProviderModels("gemini")
     const pc = profile.gemini ?? BaseProviderConfig.create()
     const modelInfo = resolveProfileModelInfo(profile, { models: geminiModels, defaultModelId: geminiDefaultModelId })
     const modelId = modelInfo.id
@@ -35,7 +36,7 @@ export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
     const budgetSupported = thinkingSupported && thinking?.mode === "budget"
 
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(value) => onUpdate({ apiKey: value })}
@@ -59,6 +60,7 @@ export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                                 modelInfo: geminiModels[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
 
@@ -80,6 +82,6 @@ export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

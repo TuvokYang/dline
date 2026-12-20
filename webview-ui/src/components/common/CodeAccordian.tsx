@@ -10,6 +10,7 @@ import { Button } from "../ui/button"
 interface CodeAccordianProps {
     code?: string
     diff?: string
+    fileEdit?: boolean
     language?: string | undefined
     path?: string
     isFeedback?: boolean
@@ -30,6 +31,7 @@ export const cleanPathPrefix = (path: string): string => path.replace(/^\.\//, "
 const CodeAccordian = ({
     code,
     diff,
+    fileEdit,
     language,
     path,
     isFeedback,
@@ -67,13 +69,20 @@ const CodeAccordian = ({
     }, [isLoading, isExpanded])
 
     return (
-        <div className="bg-code overflow-hidden rounded-xs border border-editor-group-border">
+        <div
+            className={cn(
+                "overflow-hidden",
+                fileEdit ? "file-edit-list rounded-lg" : "bg-code rounded-xs border border-editor-group-border",
+            )}>
             {(path || isFeedback || isConsoleLogs) && (
                 <Button
+                    aria-expanded={isExpanded}
                     aria-label={t(isExpanded ? "shell.codeAccordian.collapse" : "shell.codeAccordian.expand")}
-                    className={cn("text-description flex items-center cursor-pointer select-none w-full py-[9px] px-2.5", {
-                        "cursor-wait opacity-70": isLoading,
-                    })}
+                    className={cn(
+                        "text-description flex items-center cursor-pointer select-none w-full px-2.5",
+                        fileEdit ? "h-auto min-h-7 py-0.5 aria-expanded:bg-foreground/15 hover:bg-toolbar-hover" : "py-[9px]",
+                        isLoading && "cursor-wait opacity-70",
+                    )}
                     onClick={isLoading ? undefined : onToggleExpand}
                     onKeyDown={(e) => {
                         if (!isLoading) {
@@ -85,6 +94,7 @@ const CodeAccordian = ({
                         }
                     }}
                     tabIndex={0}
+                    title={fileEdit ? path : undefined}
                     variant="text">
                     {isFeedback || isConsoleLogs ? (
                         <div className="flex items-center">
@@ -109,7 +119,9 @@ const CodeAccordian = ({
                 </Button>
             )}
             {(!(path || isFeedback || isConsoleLogs) || isExpanded) && (
-                <div className="overflow-auto max-h-80 max-w-full" ref={codeContainerRef}>
+                <div
+                    className="card-scroll-inset overflow-auto max-h-80 max-w-full [--code-block-padding:5px_10px]"
+                    ref={codeContainerRef}>
                     <CodeBlock
                         source={`${"```"}${diff !== undefined ? "diff" : inferredLanguage}\n${(
                             code ?? diff ?? ""

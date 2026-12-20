@@ -10,6 +10,7 @@ import {
     collectCapabilitySources,
     projectCapabilities,
 } from "./CapabilitiesAggregator"
+import { CapabilityFiles } from "./CapabilityFiles"
 import type { CapabilitiesSnapshot, CapabilityEntry } from "./types"
 
 export interface WorkspaceCapabilityCatalogSnapshot {
@@ -45,6 +46,7 @@ function workspaceIdentity(cwd: string): string {
 function sourceInput(input: CollectCapabilitiesInput): CapabilitySourceCollectionInput {
     return {
         cwd: workspaceIdentity(input.cwd),
+        ...(input.globalOnly ? { globalOnly: true } : {}),
         remoteSkillEntries: input.remoteSkillEntries?.map((entry) => ({ ...entry })),
         remoteWorkflowEntries: input.remoteWorkflowEntries?.map((entry) => ({ ...entry })),
     }
@@ -52,6 +54,7 @@ function sourceInput(input: CollectCapabilitiesInput): CapabilitySourceCollectio
 
 function sourceKey(input: CapabilitySourceCollectionInput): string {
     return `${workspaceIdentity(input.cwd)}\u0000${hashStableJson({
+        globalOnly: input.globalOnly === true,
         remoteSkills: input.remoteSkillEntries ?? [],
         remoteWorkflows: input.remoteWorkflowEntries ?? [],
     })}`
@@ -64,8 +67,16 @@ function immutableEntry(entry: CapabilityEntry): CapabilityEntry {
     })
 }
 
+function freezeSelections<T extends object>(value: T): T {
+    for (const child of Object.values(value)) {
+        if (child && typeof child === "object" && !Object.isFrozen(child)) freezeSelections(child)
+    }
+    return Object.freeze(value)
+}
+
 function immutableSources(sources: CapabilitySourceSnapshot): CapabilitySourceSnapshot {
     return Object.freeze({
+        ...(sources.complete ? { complete: Object.freeze({ ...sources.complete }) } : {}),
         skills: Object.freeze(
             sources.skills.map((source) =>
                 Object.freeze({
@@ -78,7 +89,13 @@ function immutableSources(sources: CapabilitySourceSnapshot): CapabilitySourceSn
             sources.workflows.map((source) => Object.freeze({ ...source, entry: immutableEntry(source.entry) })),
         ),
         subagents: Object.freeze(
-            sources.subagents.map((source) => Object.freeze({ ...source, entry: immutableEntry(source.entry) })),
+            sources.subagents.map((source) =>
+                Object.freeze({
+                    ...source,
+                    ...(source.selections ? { selections: freezeSelections(source.selections) } : {}),
+                    entry: immutableEntry(source.entry),
+                }),
+            ),
         ),
     })
 }
@@ -87,10 +104,21 @@ function immutableSources(sources: CapabilitySourceSnapshot): CapabilitySourceSn
 export class WorkspaceCapabilityCatalogRegistry {
     private readonly collectSources: (input: CapabilitySourceCollectionInput) => Promise<CapabilitySourceSnapshot>
     private readonly entries = new Map<string, CatalogEntry>()
+    private readonly files = new Map<string, CapabilityFiles>()
     private readonly listeners = new Map<string, Set<WorkspaceCapabilityCatalogListener>>()
 
     constructor(deps: WorkspaceCapabilityCatalogDeps = {}) {
-        this.collectSources = deps.collectSources ?? collectCapabilitySources
+        this.collectSources = deps.collectSources ?? ((input) => collectCapabilitySources(input, this.filesFor(input)))
+    }
+
+    private filesFor(input: CapabilitySourceCollectionInput) {
+        const key = input.globalOnly ? "" : input.cwd
+        let files = this.files.get(key)
+        if (!files) {
+            files = new CapabilityFiles(input.cwd, input.globalOnly)
+            this.files.set(key, files)
+        }
+        return files
     }
 
     async getCapabilities(input: CollectCapabilitiesInput): Promise<CapabilitiesSnapshot> {
@@ -120,9 +148,16 @@ export class WorkspaceCapabilityCatalogRegistry {
     /** Mark canonical filesystem sources dirty; concurrent task signals share one refresh. */
     invalidateWorkspace(cwd: string, token?: object): void {
         const workspace = workspaceIdentity(cwd)
-        for (const entry of this.entries.values()) {
-            if (entry.workspace !== workspace) continue
-            if (token && entry.lastInvalidationToken === token) continue
+        const targets = [...this.entries.values()].filter(
+            (entry) => entry.workspace === workspace && (!token || entry.lastInvalidationToken !== token),
+        )
+        if (!targets.length) return
+        const file = token && "absolutePath" in token && typeof token.absolutePath === "string" ? token.absolutePath : undefined
+        const membership = !file || !token || !("event" in token) || token.event !== "change"
+        for (const key of new Set(targets.map((entry) => (entry.input.globalOnly ? "" : workspace)))) {
+            this.files.get(key)?.invalidate(file, membership)
+        }
+        for (const entry of targets) {
             entry.lastInvalidationToken = token
             entry.dirty = true
             void this.ensureFresh(entry).catch((error) => {
@@ -152,6 +187,7 @@ export class WorkspaceCapabilityCatalogRegistry {
 
     disposeAll(): void {
         this.entries.clear()
+        this.files.clear()
         this.listeners.clear()
     }
 
@@ -178,6 +214,7 @@ export class WorkspaceCapabilityCatalogRegistry {
             const startedAt = performance.now()
             try {
                 const sources = immutableSources(await this.collectSources(entry.input))
+                if (entry.dirty) continue
                 entry.revision += 1
                 entry.snapshot = Object.freeze({ revision: entry.revision, sources })
                 const durationMs = performance.now() - startedAt

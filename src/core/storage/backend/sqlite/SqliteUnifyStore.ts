@@ -1,5 +1,5 @@
-import type { DatabaseSync } from "node:sqlite"
-import type { EntitySchema, EntityValues, StoredEntityClass } from "../api/EntitySchema"
+import type { DatabaseSync, StatementSync } from "node:sqlite"
+import type { EntitySchema, StoredEntityClass } from "../api/EntitySchema"
 import type {
     TransactionalUnifyStoreBackend,
     TransactionalUnifyStoreDatabase,
@@ -215,6 +215,7 @@ function createSqliteDriverTransaction<TEntity extends object>(
 
 class SqliteUnifyStoreDriver<TEntity extends object> implements UnifyStoreDriver<TEntity> {
     private closed = false
+    private lastRead?: { sql: string; statement: StatementSync }
     private closePromise: Promise<void> | undefined
 
     constructor(
@@ -222,6 +223,22 @@ class SqliteUnifyStoreDriver<TEntity extends object> implements UnifyStoreDriver
         private readonly schema: EntitySchema<TEntity>,
         private readonly readOnly: boolean,
     ) {}
+
+    async records(query: NormalizedUnifyStoreQuery<TEntity>): Promise<TEntity[]> {
+        this.assertOpen()
+        return this.lease.withLock(() => {
+            this.assertOpen()
+            const { sql, bindings } = compileSqliteQuery(this.schema, query)
+            // Consecutive keyset pages differ in bindings only. Never retain results
+            // or lend the statement to another connection or transaction.
+            if (this.lastRead?.sql !== sql) {
+                const statement = this.database.prepare(sql)
+                statement.setReturnArrays?.(true)
+                this.lastRead = { sql, statement }
+            }
+            return hydrateRows(this.schema, this.lastRead.statement.all(...bindings))
+        })
+    }
 
     async query(query: NormalizedUnifyStoreQuery<TEntity>): Promise<UnifyStoreResult<TEntity>> {
         this.assertOpen()
@@ -289,6 +306,7 @@ class SqliteUnifyStoreDriver<TEntity extends object> implements UnifyStoreDriver
     close(): Promise<void> {
         this.closePromise ??= Promise.resolve().then(() => {
             this.closed = true
+            this.lastRead = undefined
         })
         return this.closePromise
     }
@@ -420,12 +438,13 @@ function selectEntities<TEntity extends object>(
     query: NormalizedUnifyStoreQuery<TEntity>,
 ): TEntity[] {
     const compiled = compileSqliteQuery(schema, query)
-    const rows = database.prepare(compiled.sql).all(...compiled.bindings) as unknown as Array<Record<string, unknown>>
-    return rows.map((row) => {
-        const values: Record<string, unknown> = {}
-        for (const { name, column } of schema.columnEntries) values[name] = decodeSqliteValue(column.kind, row[name])
-        return schema.hydrate(values as EntityValues<TEntity>)
-    })
+    return hydrateRows(schema, database.prepare(compiled.sql).all(...compiled.bindings))
+}
+
+function hydrateRows<TEntity extends object>(schema: EntitySchema<TEntity>, rows: Record<string, unknown>[]): TEntity[] {
+    // The compiler selects schema.columnEntries in declaration order. Older
+    // hosts and regular queries supply named columns instead of arrays.
+    return rows.map((row) => schema.decodeRow(row, decodeSqliteValue))
 }
 
 function countEntities<TEntity extends object>(database: DatabaseSync, schema: EntitySchema<TEntity>): number {

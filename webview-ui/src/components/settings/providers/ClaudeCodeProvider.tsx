@@ -5,6 +5,7 @@ import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import { anthropicThinkingDisplayOptions } from "./anthropicThinkingDisplay"
 import { ClaudeCodeOAuthControl } from "./ClaudeCodeOAuthControl"
@@ -26,7 +27,11 @@ interface ClaudeCodeProviderProps {
  */
 export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ClaudeCodeProviderProps) => {
     const { t } = useUiTranslation()
-    const { models: claudeCodeModels, defaultModelId: claudeCodeDefaultModelId } = useProviderModels("claude-code")
+    const {
+        models: claudeCodeModels,
+        defaultModelId: claudeCodeDefaultModelId,
+        catalogRefresh,
+    } = useProviderModels("claude-code", { openKey: showModelOptions ? profile.id : undefined })
 
     const pc = profile.claudeCode ?? ClaudeCodeProviderConfig.create()
     const modelId = resolveProfileModelId(profile, { defaultModelId: claudeCodeDefaultModelId })
@@ -50,7 +55,7 @@ export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdat
     const thinkingDisableSupported = thinking?.canDisable !== false
 
     return (
-        <div>
+        <ProviderForm>
             <ClaudeCodeOAuthControl profileId={profile.id} />
 
             {showModelOptions && (
@@ -61,6 +66,7 @@ export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdat
                             const v = (e.target as HTMLSelectElement).value
                             onUpdate({ modelId: v, modelInfo: claudeCodeModels[v] })
                         }}
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     {/* Driven by catalog metadata rather than a model ID list, which
@@ -93,6 +99,6 @@ export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdat
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

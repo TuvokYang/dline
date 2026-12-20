@@ -248,15 +248,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
     )
 
     return (
-        <div
-            onMouseDown={onMouseDown}
-            style={{
-                position: "absolute",
-                bottom: "calc(100% - 10px)",
-                left: 15,
-                right: 15,
-                overflowX: "hidden",
-            }}>
+        <div className="absolute inset-x-0 bottom-full z-1000 mb-1.5" onMouseDown={onMouseDown}>
             <ScreenReaderAnnounce message={announcement} />
             <div
                 aria-activedescendant={
@@ -272,9 +264,8 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
                 style={{
                     backgroundColor: "var(--vscode-dropdown-background)",
                     border: "1px solid var(--vscode-editorGroup-border)",
-                    borderRadius: "3px",
+                    borderRadius: "var(--radius-chat)",
                     boxShadow: "0 4px 10px rgba(0, 0, 0, 0.25)",
-                    zIndex: 1000,
                     display: "flex",
                     flexDirection: "column",
                     maxHeight: "200px",
@@ -304,6 +295,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({
                         <div
                             aria-label={getOptionLabel(option)}
                             aria-selected={index === selectedIndex && isOptionSelectable(option)}
+                            className="first:rounded-t-chat last:rounded-b-chat"
                             id={`context-menu-item-${index}`}
                             key={generatedKey}
                             onClick={() => handleSelect(option)}

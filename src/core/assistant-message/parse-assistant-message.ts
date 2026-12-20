@@ -1,5 +1,5 @@
 import { DlineDefaultTool, getToolUseNames } from "@shared/tools"
-import { AssistantMessageContent, TextStreamContent, ToolParamName, ToolUse, toolParamNames } from "."
+import { AssistantMessageContent, ToolParamName, ToolUse, toolParamNames } from "."
 
 /**
  * Options for parse-time block identity assignment.
@@ -49,183 +49,163 @@ export interface ParseTsRegistry {
     getOrCreateToolIdentityForBlock: (key: string) => Pick<ToolUse, "function_id" | "dline_tid">
 }
 
+interface OpenTool {
+    readonly name: DlineDefaultTool
+    readonly offset: number
+    readonly bodyStart: number
+    readonly params: ToolUse["params"]
+    param?: { name: ToolParamName; start: number }
+}
+
+export interface ParsedTool {
+    readonly name: DlineDefaultTool
+    readonly offset: number
+    readonly params: ToolUse["params"]
+    readonly partial: boolean
+}
+
+interface MarkupSink {
+    text(value: string, offset: number, partial: boolean): void
+    tool(call: ParsedTool): void
+}
+
 /**
- * Parses an assistant message string potentially containing mixed text and tool usage blocks
- * marked with XML-like tags into an array of structured content objects.
- *
- * Each block receives a stable `ts` assigned at parse time via the registry callback,
- * using source-offset keys that are stable across re-parses of the same growing text.
- *
- * @param assistantMessage The raw string output from the assistant.
- * @param registry Required ts registry for parse-time block identity assignment.
- *   Every caller must provide a registry; ephemeral ts generation is the caller's
- *   responsibility when needed (e.g. SubagentRunner creates its own counter).
- * @returns An array of `AssistantMessageContent` objects with ts assigned.
+ * One append-only reply. Only an unfinished tag crosses the scan boundary. Offsets
+ * refer to the original UTF-16 string, including whitespace and suppressed markup.
+ * The final pass knows the terminal summary boundary; a preview must never commit
+ * a quoted </context> as a real close while more text can still arrive.
  */
+export class AssistantMarkup {
+    private readonly tools = new Map<string, DlineDefaultTool>(
+        getToolUseNames().map((name) => [`<${name}>`, name as DlineDefaultTool]),
+    )
+    private readonly params = new Map<string, ToolParamName>(toolParamNames.map((name) => [`<${name}>`, name]))
+    private readonly terminalContext?: number
+    private readonly tagLimit = Math.max(...[...this.tools.keys(), ...this.params.keys()].map((tag) => tag.length)) + 1
+    private source = ""
+    private pending = ""
+    private active?: OpenTool
+
+    constructor(private readonly finalReply?: string) {
+        if (finalReply !== undefined) this.terminalContext = findTerminalSummarizeContextClose(finalReply)
+    }
+
+    append(delta: string, sink: MarkupSink): void {
+        const base = this.source.length - this.pending.length
+        const input = this.pending + delta
+        this.pending = ""
+        this.source += delta
+        let cursor = 0
+        for (const match of input.matchAll(/<[^<>]*>/g)) {
+            const tag = match[0]
+            const start = match.index
+            const offset = base + start
+            if (!this.active) {
+                const name = this.tools.get(tag)
+                if (!name) continue
+                sink.text(input.slice(cursor, start), base + cursor, false)
+                this.active = { name, offset, bodyStart: offset + tag.length, params: {} }
+            } else if (this.consumeTag(this.active, tag, offset)) {
+                sink.tool(this.complete(this.active, offset))
+                this.active = undefined
+            }
+            cursor = start + tag.length
+        }
+
+        // Keep only a plausible split tag. Arbitrary '<' in code or prose must
+        // neither hold back the rest of the stream nor cause a growing rescan.
+        const start = input.lastIndexOf("<")
+        if (this.finalReply === undefined && start >= cursor && input.length - start < this.tagLimit) {
+            const tail = input.slice(start)
+            if (!tail.includes(">") && (this.active || [...this.tools.keys()].some((tag) => tag.startsWith(tail)))) {
+                this.pending = tail
+            }
+        }
+        if (!this.active) sink.text(input.slice(cursor, input.length - this.pending.length), base + cursor, true)
+    }
+
+    /** Snapshot the unfinished card without mutating an earlier frame. */
+    partial(): ParsedTool | undefined {
+        const tool = this.active
+        if (!tool) return undefined
+        const { name, offset, param } = tool
+        const params = { ...tool.params }
+        if (param && param.name !== "path" && param.name !== "absolutePath") {
+            if (this.isSummary(tool, param.name) && this.finalReply === undefined) {
+                const close = findTerminalSummarizeContextClose(this.source)
+                if (close !== undefined && close >= param.start) {
+                    // A subsequent chunk can still make this a quoted example. Keep
+                    // the streaming cursor in the context until the final pass.
+                    const end = this.source.lastIndexOf(`</${name}>`)
+                    params.context = this.source.slice(param.start, close).trim()
+                    const progress = this.source.slice(close + "</context>".length, end).trim()
+                    if (progress.startsWith("<task_progress>") && progress.endsWith("</task_progress>")) {
+                        params.task_progress = progress.slice("<task_progress>".length, -"</task_progress>".length).trim()
+                    }
+                    return { name, offset, params, partial: false }
+                }
+            }
+            params[param.name] = this.source.slice(param.start).trim()
+        }
+        return { name, offset, params, partial: true }
+    }
+
+    private isSummary(tool: OpenTool, param: ToolParamName): boolean {
+        return tool.name === DlineDefaultTool.SUMMARIZE_TASK && param === "context"
+    }
+
+    /** Only a tool close outside a parameter can end the call. */
+    private consumeTag(tool: OpenTool, tag: string, offset: number): boolean {
+        if (tool.param) {
+            const { name, start } = tool.param
+            if (tag !== `</${name}>`) return false
+            if (this.isSummary(tool, name) && offset !== this.terminalContext) return false
+            tool.params[name] = this.source.slice(start, offset).trim()
+            tool.param = undefined
+            return false
+        }
+        const param = this.params.get(tag)
+        if (param) tool.param = { name: param, start: offset + tag.length }
+        return tag === `</${tool.name}>`
+    }
+
+    private complete(tool: OpenTool, end: number): ParsedTool {
+        // File bodies may themselves quote the content delimiter.
+        if (tool.name === DlineDefaultTool.FILE_NEW) {
+            const body = this.source.slice(tool.bodyStart, end)
+            const start = body.indexOf("<content>")
+            const close = body.lastIndexOf("</content>")
+            if (start >= 0 && close > start) tool.params.content = body.slice(start + "<content>".length, close).trim()
+        }
+        return { name: tool.name, offset: tool.offset, params: tool.params, partial: false }
+    }
+}
+
+/** Only the final pass allocates canonical identities. */
 export function parseAssistantMessage(assistantMessage: string, registry: ParseTsRegistry): AssistantMessageContent[] {
-    const contentBlocks: AssistantMessageContent[] = []
-    let currentTextContentStart = 0
-    let currentTextContent: TextStreamContent | undefined
-    let currentToolUseStart = 0
-    let currentToolUse: ToolUse | undefined
-    let currentParamValueStart = 0
-    let currentParamName: ToolParamName | undefined
-
-    const getTs = (key: string): number => {
-        return registry.getOrCreateTsForBlock(key)
+    const blocks: AssistantMessageContent[] = []
+    const parser = new AssistantMarkup(assistantMessage)
+    const text = (value: string, offset: number, partial: boolean) => {
+        if (!value && partial) return
+        const ts = registry.getOrCreateTsForBlock(`text:${offset}`)
+        const content = value.trim()
+        if (content) blocks.push({ type: "text", content, partial, ts })
     }
-
-    const toolUseOpenTags = new Map<string, string>()
-    const toolParamOpenTags = new Map<string, ToolParamName>()
-    for (const name of getToolUseNames()) {
-        toolUseOpenTags.set(`<${name}>`, name)
+    const tool = ({ name, offset, params, partial }: ParsedTool) => {
+        const key = `tool:${offset}`
+        const identity = registry.getOrCreateToolIdentityForBlock(key)
+        blocks.push({
+            type: "tool_use",
+            name,
+            params,
+            partial,
+            ts: registry.getOrCreateTsForBlock(key),
+            ...identity,
+            isNativeToolCall: false,
+        })
     }
-    for (const name of toolParamNames) {
-        toolParamOpenTags.set(`<${name}>`, name)
-    }
-
-    const terminalSummarizeContextClose = findTerminalSummarizeContextClose(assistantMessage)
-    const len = assistantMessage.length
-    for (let i = 0; i < len; i++) {
-        const currentCharIndex = i
-
-        // --- State: Parsing a Tool Parameter ---
-        if (currentToolUse && currentParamName) {
-            const closeTag = `</${currentParamName}>`
-            const closeTagStart = currentCharIndex - closeTag.length + 1
-            const foundCloseTag = currentCharIndex >= closeTag.length - 1 && assistantMessage.startsWith(closeTag, closeTagStart)
-            const foundTerminalParamClose =
-                foundCloseTag &&
-                (currentToolUse.name !== DlineDefaultTool.SUMMARIZE_TASK ||
-                    currentParamName !== "context" ||
-                    closeTagStart === terminalSummarizeContextClose)
-            if (foundTerminalParamClose) {
-                const value = assistantMessage.slice(currentParamValueStart, closeTagStart).trim()
-                currentToolUse.params[currentParamName] = value
-                currentParamName = undefined
-            } else {
-                continue
-            }
-        }
-
-        // --- State: Parsing a Tool Use (but not a specific parameter) ---
-        if (currentToolUse && !currentParamName) {
-            let startedNewParam = false
-            for (const [tag, paramName] of toolParamOpenTags.entries()) {
-                if (currentCharIndex >= tag.length - 1 && assistantMessage.startsWith(tag, currentCharIndex - tag.length + 1)) {
-                    currentParamName = paramName
-                    currentParamValueStart = currentCharIndex + 1
-                    startedNewParam = true
-                    break
-                }
-            }
-            if (startedNewParam) {
-                continue
-            }
-
-            const toolCloseTag = `</${currentToolUse.name}>`
-            if (
-                currentCharIndex >= toolCloseTag.length - 1 &&
-                assistantMessage.startsWith(toolCloseTag, currentCharIndex - toolCloseTag.length + 1)
-            ) {
-                const toolContentSlice = assistantMessage.slice(currentToolUseStart, currentCharIndex - toolCloseTag.length + 1)
-
-                const contentParamName: ToolParamName = "content"
-                if (currentToolUse.name === "write_to_file" && toolContentSlice.includes(`<${contentParamName}>`)) {
-                    const contentStartTag = `<${contentParamName}>`
-                    const contentEndTag = `</${contentParamName}>`
-                    const contentStart = toolContentSlice.indexOf(contentStartTag)
-                    const contentEnd = toolContentSlice.lastIndexOf(contentEndTag)
-
-                    if (contentStart !== -1 && contentEnd !== -1 && contentEnd > contentStart) {
-                        const contentValue = toolContentSlice.slice(contentStart + contentStartTag.length, contentEnd).trim()
-                        currentToolUse.params[contentParamName] = contentValue
-                    }
-                }
-
-                currentToolUse.partial = false
-                contentBlocks.push(currentToolUse)
-                currentToolUse = undefined
-                currentTextContentStart = currentCharIndex + 1
-                continue
-            }
-            continue
-        }
-
-        // --- State: Parsing Text / Looking for Tool Start ---
-        if (!currentToolUse) {
-            let startedNewTool = false
-            for (const [tag, toolName] of toolUseOpenTags.entries()) {
-                if (currentCharIndex >= tag.length - 1 && assistantMessage.startsWith(tag, currentCharIndex - tag.length + 1)) {
-                    // toolOpenTagStart = position where '<' of opening tag begins
-                    const toolOpenTagStart = currentCharIndex - tag.length + 1
-
-                    if (currentTextContent) {
-                        currentTextContent.content = assistantMessage.slice(currentTextContentStart, toolOpenTagStart).trim()
-                        currentTextContent.partial = false
-                        if (currentTextContent.content.length > 0) {
-                            contentBlocks.push(currentTextContent)
-                        }
-                        currentTextContent = undefined
-                    } else {
-                        const potentialText = assistantMessage.slice(currentTextContentStart, toolOpenTagStart).trim()
-                        if (potentialText.length > 0) {
-                            contentBlocks.push({
-                                type: "text",
-                                content: potentialText,
-                                partial: false,
-                                ts: getTs(`text:${currentTextContentStart}`),
-                            })
-                        }
-                    }
-
-                    const identity = registry.getOrCreateToolIdentityForBlock(`tool:${toolOpenTagStart}`)
-                    currentToolUse = {
-                        type: "tool_use",
-                        name: toolName as DlineDefaultTool,
-                        params: {},
-                        partial: true,
-                        ts: getTs(`tool:${toolOpenTagStart}`),
-                        ...identity,
-                        isNativeToolCall: false,
-                    }
-                    currentToolUseStart = currentCharIndex + 1
-                    startedNewTool = true
-                    break
-                }
-            }
-
-            if (startedNewTool) {
-                continue
-            }
-
-            if (!currentTextContent) {
-                currentTextContentStart = currentCharIndex
-                currentTextContent = {
-                    type: "text",
-                    content: "",
-                    partial: true,
-                    ts: getTs(`text:${currentTextContentStart}`),
-                }
-            }
-        }
-    }
-
-    // --- Finalization after loop ---
-    if (currentToolUse && currentParamName) {
-        if (currentParamName !== "path" && currentParamName !== "absolutePath") {
-            currentToolUse.params[currentParamName] = assistantMessage.slice(currentParamValueStart).trim()
-        }
-    }
-
-    if (currentToolUse) {
-        contentBlocks.push(currentToolUse)
-    } else if (currentTextContent) {
-        currentTextContent.content = assistantMessage.slice(currentTextContentStart).trim()
-        if (currentTextContent.content.length > 0) {
-            contentBlocks.push(currentTextContent)
-        }
-    }
-
-    return contentBlocks
+    parser.append(assistantMessage, { text, tool })
+    const unfinished = parser.partial()
+    if (unfinished) tool(unfinished)
+    return blocks
 }

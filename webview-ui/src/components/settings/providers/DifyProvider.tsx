@@ -2,6 +2,7 @@
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 
 interface DifyProviderProps {
@@ -20,28 +21,20 @@ export const DifyProvider = ({
 }: DifyProviderProps) => {
     const { t } = useUiTranslation()
     return (
-        <div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <DebouncedTextField
-                    initialValue={profile.baseUrl || ""}
-                    onChange={(value) => onUpdate({ baseUrl: value })}
-                    placeholder={t("settings.ui.enterBaseUrl")}
-                    style={{ width: "100%", marginBottom: 10 }}
-                    type="text">
-                    <span style={{ fontWeight: 500 }}>{t("settings.ui.baseUrl")}</span>
-                </DebouncedTextField>
-                <ApiKeyField
-                    initialValue={profile.apiKey}
-                    onChange={(value) => onUpdate({ apiKey: value })}
-                    providerName="Dify"
-                />
-                <div style={{ fontSize: "12px", color: "var(--vscode-descriptionForeground)", marginTop: "5px" }}>
-                    <p>{t("settings.ui.dify.help")}</p>
-                    <p style={{ marginTop: "8px" }}>
-                        <strong>{t("settings.ui.note")}</strong> {t("settings.ui.dify.modelHelp")}
-                    </p>
-                </div>
-            </div>
-        </div>
+        <ProviderForm>
+            <DebouncedTextField
+                initialValue={profile.baseUrl || ""}
+                onChange={(value) => onUpdate({ baseUrl: value })}
+                placeholder={t("settings.ui.enterBaseUrl")}
+                style={{ width: "100%" }}
+                type="text">
+                <span style={{ fontWeight: 500 }}>{t("settings.ui.baseUrl")}</span>
+            </DebouncedTextField>
+            <ApiKeyField initialValue={profile.apiKey} onChange={(value) => onUpdate({ apiKey: value })} providerName="Dify" />
+            <p className="text-xs text-description">{t("settings.ui.dify.help")}</p>
+            <p className="text-xs text-description">
+                <strong>{t("settings.ui.note")}</strong> {t("settings.ui.dify.modelHelp")}
+            </p>
+        </ProviderForm>
     )
 }

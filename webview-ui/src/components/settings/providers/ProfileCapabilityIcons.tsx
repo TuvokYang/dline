@@ -1,4 +1,5 @@
 import { type ModelCapabilities, ServerTool } from "@shared/proto/dline/models/metadata"
+import { BrowserIcon } from "@/components/browser/BrowserIcon"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
@@ -64,18 +65,6 @@ function PromptCacheIcon() {
             />
             <path d="M13.15 10.15a2.75 2.75 0 1 0-.05 2.6" stroke="currentColor" strokeLinecap="round" strokeWidth="1.25" />
             <path d="M11.85 8.75h1.5v1.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.25" />
-        </svg>
-    )
-}
-
-function BrowserIcon() {
-    return (
-        <svg aria-hidden="true" className="size-4 shrink-0" fill="none" viewBox="0 0 16 16">
-            <rect height="11.5" rx="2" stroke="currentColor" strokeWidth="1.25" width="12.5" x="1.75" y="2.25" />
-            <path d="M1.75 5.25h12.5" stroke="currentColor" strokeWidth="1.25" />
-            <circle cx="3.45" cy="3.78" fill="currentColor" r=".46" />
-            <circle cx="5.05" cy="3.78" fill="currentColor" r=".46" />
-            <path d="M4 8h8M4 10.5h5.5" stroke="currentColor" strokeLinecap="round" strokeWidth="1.25" />
         </svg>
     )
 }

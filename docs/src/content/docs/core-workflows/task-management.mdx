@@ -42,7 +42,13 @@ The **×** (**Close Task**) on the right of the task header closes the current t
 
 ### Focus Chain
 
-**Focus Chain** is on by default (**Settings → Features → Focus Chain**, "Maintain context focus across interactions"). When it is on, Dline keeps a to-do list for the task below the task header: the current item, completed/total count, and an expandable full list.
+**Focus Chain** is on by default (**Settings → Features → Focus Chain**). With the Standard prompt profile, the task header shows the current item, completed count, and progress bar. Select the checklist to open it downward without moving the conversation. Select it again, click outside, or press `Esc` to close it upward.
+
+The overlay uses up to about 80% of the space between its top edge and the input area. When content overflows, the current list and history share one scrollbar. Past lists are slightly dimmer than checked items in the current list. Hovering highlights the text, status icons, and background of just that group. Click the list content to open the current task's checklist file.
+
+A new checklist shows its start time. Checking the last item adds the end time, which stays with that list when it moves to history. Replacing an unfinished list ends it at replacement without marking its remaining items complete. Reopening a task preserves recorded times. Older entries without a start time show only their recorded end.
+
+Dline instructs the model to track independently verifiable outcomes rather than individual file edits. The next call that supports progress updates should report a change to the current item or its completion status without waiting for a reminder. Changes to scope, acceptance criteria, or order require immediate review of the list. Restructuring an unfinished list still requires approval.
 
 ## Task history
 

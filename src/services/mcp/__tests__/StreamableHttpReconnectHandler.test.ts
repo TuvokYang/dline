@@ -79,6 +79,23 @@ describe("StreamableHttpReconnectHandler", () => {
         handler.attemptCount.should.equal(0)
     })
 
+    it("leaves a disabled server untouched when a pending backoff completes", async () => {
+        const server = makeConnection()
+        const callbacks = makeCallbacks(server)
+        const observer = makeObserver()
+        callbacks.stubs.delay.mockImplementation(async () => {
+            server.server.disabled = true
+            server.server.status = "disconnected"
+        })
+
+        await new StreamableHttpReconnectHandler("test-server", callbacks, TEST_CONFIG, observer).handleError(new Error("lost"))
+
+        callbacks.stubs.deleteConnection.mock.calls.length.should.equal(0)
+        callbacks.stubs.connectToServer.mock.calls.length.should.equal(0)
+        server.server.status.should.equal("disconnected")
+        observer.record.mock.calls.at(-1)?.[0].outcome.should.equal("skipped_disabled")
+    })
+
     it("should skip reconnect when server is already connecting", async () => {
         const conn = makeConnection({ status: "connecting" })
         const cbs = makeCallbacks(conn)

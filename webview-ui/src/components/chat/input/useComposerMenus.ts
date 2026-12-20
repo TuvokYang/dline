@@ -2,7 +2,7 @@ import { DEFAULT_CHAT_INPUT_SEND_SHORTCUT } from "@shared/ChatInputSendShortcut"
 import type { InputSemanticCatalog } from "@shared/input-semantics/catalog"
 import type { SemanticTrigger } from "@shared/input-semantics/lexer"
 import { EmptyRequest, StringRequest } from "@shared/proto/dline/common"
-import { FileSearchRequest, FileSearchType, type GitCommit, type RefreshedDlineToggles } from "@shared/proto/dline/file"
+import { FileSearchRequest, FileSearchType, type GitCommit } from "@shared/proto/dline/file"
 import type { SlashCommand } from "@shared/slashCommands"
 import type React from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -89,8 +89,8 @@ function useSlashCommandSources(workflowDescriptions: Record<string, string>, av
     )
     return useMemo<SlashCommandSources>(
         () => ({
-            localWorkflowToggles: snapshot?.localWorkflowToggles ?? state.localWorkflowToggles,
-            globalWorkflowToggles: snapshot?.globalWorkflowToggles ?? state.globalWorkflowToggles,
+            localWorkflowToggles: { ...state.localWorkflowToggles, ...snapshot?.localWorkflowToggles },
+            globalWorkflowToggles: { ...state.globalWorkflowToggles, ...snapshot?.globalWorkflowToggles },
             remoteWorkflowToggles: snapshot?.remoteWorkflowToggles ?? state.remoteWorkflowToggles,
             remoteWorkflows: state.remoteConfigSettings?.remoteGlobalWorkflows,
             mcpServers,
@@ -153,14 +153,7 @@ function useCloseOnOutsideClick(open: boolean, containerRef: React.RefObject<HTM
  */
 export function useComposerMenus({ engine, catalog, onPicked }: ComposerMenusOptions): ComposerMenus {
     const { t } = useUiTranslation()
-    const {
-        chatInputSendShortcut,
-        setLocalWorkflowToggles,
-        setGlobalWorkflowToggles,
-        setLocalSkillsToggles,
-        setGlobalSkillsToggles,
-    } = useExtensionState()
-    const { reconcile: reconcileCapabilityToggles } = useTaskCapabilityToggles()
+    const { chatInputSendShortcut, capabilityFiles } = useExtensionState()
     const { segments, selection } = useComposerState(engine)
 
     const caret = selectionRange(selection).end
@@ -213,57 +206,30 @@ export function useComposerMenus({ engine, catalog, onPicked }: ComposerMenusOpt
         if (slashIndex >= slashEntries.length) setSlashIndex(Math.max(0, slashEntries.length - 1))
     }, [slashEntries.length, slashIndex])
 
-    const refreshSlashCommandMetadata = useCallback(async () => {
-        const response = await SlashServiceClient.getAvailableSlashCommands(EmptyRequest.create({}))
-        const descriptions: Record<string, string> = {}
-        const skills: SlashCommand[] = []
-        for (const command of response.commands) {
-            if (command.section === "workflow" && command.description) descriptions[command.name] = command.description
-            else if (command.section === "skill")
-                skills.push({ name: command.name, description: command.description || undefined, section: "skill" })
-        }
-        setWorkflowDescriptions(descriptions)
-        setAvailableSkillCommands(skills)
-    }, [])
+    // A file edit can change a description without changing the command identities.
     useEffect(() => {
-        void refreshSlashCommandMetadata().catch(() => {})
-    }, [refreshSlashCommandMetadata])
-
-    // Rediscover workflows and skills whenever the menu opens, so newly added files are pickable at once.
-    useEffect(() => {
-        if (!slashOpen) return
-        FileServiceClient.refreshRules({} as EmptyRequest)
-            .then(async (response: RefreshedDlineToggles) => {
-                void reconcileCapabilityToggles({
-                    ...(response.localWorkflowToggles?.toggles && {
-                        localWorkflowToggles: response.localWorkflowToggles.toggles,
-                    }),
-                    ...(response.globalWorkflowToggles?.toggles && {
-                        globalWorkflowToggles: response.globalWorkflowToggles.toggles,
-                    }),
-                    ...(response.localSkillsToggles?.toggles && { localSkillsToggles: response.localSkillsToggles.toggles }),
-                    ...(response.globalSkillsToggles?.toggles && { globalSkillsToggles: response.globalSkillsToggles.toggles }),
-                })
-                if (response.localWorkflowToggles?.toggles) setLocalWorkflowToggles(response.localWorkflowToggles.toggles)
-                if (response.globalWorkflowToggles?.toggles) setGlobalWorkflowToggles(response.globalWorkflowToggles.toggles)
-                if (response.localSkillsToggles?.toggles) setLocalSkillsToggles(response.localSkillsToggles.toggles)
-                if (response.globalSkillsToggles?.toggles) setGlobalSkillsToggles(response.globalSkillsToggles.toggles)
-                // Rediscovery publishes a new catalog revision when capabilities changed.
-                await Promise.all([
-                    refreshSlashCommandMetadata(),
-                    SlashServiceClient.getInputSemanticCatalog(EmptyRequest.create({})),
-                ])
+        if (!capabilityFiles?.revision) return
+        let active = true
+        SlashServiceClient.getAvailableSlashCommands(EmptyRequest.create({}))
+            .then(({ commands }) => {
+                if (!active) return
+                const descriptions: Record<string, string> = {}
+                const skills: SlashCommand[] = []
+                for (const command of commands) {
+                    if (command.section === "workflow" && command.description) descriptions[command.name] = command.description
+                    else if (command.section === "skill")
+                        skills.push({ name: command.name, description: command.description || undefined, section: "skill" })
+                }
+                setWorkflowDescriptions(descriptions)
+                setAvailableSkillCommands(skills)
             })
-            .catch(() => {})
-    }, [
-        slashOpen,
-        reconcileCapabilityToggles,
-        refreshSlashCommandMetadata,
-        setGlobalSkillsToggles,
-        setGlobalWorkflowToggles,
-        setLocalSkillsToggles,
-        setLocalWorkflowToggles,
-    ])
+            .catch((error) => {
+                if (active) console.error("Failed to read command metadata", error)
+            })
+        return () => {
+            active = false
+        }
+    }, [capabilityFiles?.revision, catalog.revision])
 
     /** Replace the trigger text with the picked atom; false when nothing was written. */
     const writePick = useCallback(

@@ -1,8 +1,9 @@
 import { EXPLICIT_INSTRUCTIONS_SECTION, TURN_END_TOOL_RULES } from "../../system/toolUseGuidelines"
+import { COMMAND_USE_POLICY } from "../../system/toolUseIndex"
 
 export const STANDARD_TOOL_USE_PREFIX = `TOOL USE
 
-You have access to a set of tools that are executed upon the user's approval.`
+You have access to a set of tools. Follow each tool's calling and approval rules.`
 
 export const STANDARD_PARALLEL_TOOL_USE =
     " You may use multiple tools in a single response when the operations are independent (e.g., reading several files, searching in parallel). For dependent operations where one result informs the next, use tools sequentially."
@@ -13,11 +14,7 @@ export const STANDARD_TOOL_USE_SUFFIX = ` You will receive the results of all to
 
 Use read_file, search_files, list_files, list_code_definition_names, and find_references for reading and searching files. Use replace_in_file and write_to_file for creating and editing files. These dedicated tools make the intended paths, read scope, and modification boundary explicit, keeping the work reviewable and reducing unintended changes.
 
-Do not use command-line tools or scripting languages for file reading, searching, creation, or editing by default. If an operation cannot be completed through the dedicated file tools, stop the affected operation, explain that the available file-tool capability is insufficient, and wait for the user to decide whether command-line use is authorized. Do not work around the limitation on your own.
-
-The user may explicitly authorize command-line tools to complete a task specified by the user. Only when that authorization is given may execute_command be used to complete the specified task. Do not infer command-line authorization from a general request, apply it to another task, or retain it after the specified task ends.
-
-Command-line authorization changes only the permitted tool choice. Keep the existing task scope, risk assessment, requires_approval decision, and all separately required operation authorizations unchanged.
+${COMMAND_USE_POLICY}
 
 Include at least one tool call in each response except when an \`<explicit_instructions>\` block defines a different response format. Choose the proper tool for each situation:
 - Standalone conversation or questions that should hand control back to the user: qna_respond

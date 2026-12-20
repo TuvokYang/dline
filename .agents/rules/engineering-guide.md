@@ -109,7 +109,7 @@ A spec should express the real behavior and fix the owning cause. Avoid invented
 
 ### Growing and pruning the suite
 
-- Add a case when it catches a credible regression that existing cases would miss. Extend an existing scenario when it already reaches the right state. Use the lowest layer that can observe the failure and reserve Functional E2E for behavior that needs the real VS Code host. Keep changes within agreed suite-size and runtime budgets. When the suite grows, identify the new behavior or boundary covered and account for added runtime or host launches.
+- Add a case when it catches a credible regression that existing cases would miss. Extend an existing scenario when it already reaches the right state. Use the lowest layer that can observe the failure. For a small feature or requirement change that needs real VS Code coverage, default to a focused test in `src/test/e2e/dev/`. Add to Functional only when a lasting, release-critical or shared host regression warrants the cost; keep Daily Work for essential end-to-end journeys. Keep changes within agreed suite-size and runtime budgets, and account for added cases or launches.
 - Review individual cases and parameter rows in the affected area. Remove self-confirming probes and duplicated coverage once the surviving scenario has the same guarantee. Move any unique assertion into an appropriate scenario and verify that scenario before removing the old entry. Preserve distinct failure, permission, security, recovery, persistence, protocol, timing, and release boundaries. Keep independent cases visible to the runner. Measure reductions with normal collection, including existing skips, and file isolation.
 - Keep Vitest dependencies local to the tested boundary. Prefer direct or type-only imports where applicable. If a suite already substitutes a heavy dependency, isolate it in that suite and keep real integration coverage at the owning layer. For suite-wide performance work, compare complete collection totals and command wall time at the same worker cap.
 
@@ -124,7 +124,7 @@ A spec should express the real behavior and fix the owning cause. Avoid invented
 
 Load `use-vitest` for execution/snapshot methods and `use-e2e` for host integration and diagnostics.
 
-E2E evidence must match the changed boundary. Focused functional tests are for stable regressions; full functional runs only in production validation or on explicit request. Dev fault-injection and pressure/soak are not routine CI/release gates. Follow `repository-and-release` for per-publisher VSIX evidence, `use-e2e` for fixture and run examples, and `e2e-validation` for the validation procedure. Diagnose the first failed boundary before changing timeouts or broadening the run.
+E2E evidence must match the changed boundary. Full Functional runs only for production validation or explicit investigation. Dev and pressure/soak are not routine CI/release gates. Follow `repository-and-release` for per-publisher VSIX evidence, `use-e2e` for tiers, build modes, the dist lock, isolation and diagnostics, and `e2e-validation` for the validation procedure. Preserve active locks and artifacts, and diagnose the first failed boundary before changing timeouts or broadening the run.
 
 ## Type checking and emission
 
@@ -149,12 +149,6 @@ Model metadata authority remains in ModelRegistry, not a deleted static provider
 
 Responses API support is driven by API format and provider capabilities. Do not add an `isNextGenModelProvider()` branch or model-family prompt variant.
 
-## UI internationalization
-
-Load `implement-i18n` when adding UI translations, typed messages or language-reactive rendering. Model-visible text remains under `prompt-engineering.md`.
-
-Webview Chinese resource filenames use `zh_CN.ts` or `.zh_CN.ts`; runtime language tags and preference values remain `zh-CN`. Settings fields reuse `ProfileForm`/`ProfileField`: one form-owned field gap, consistent label/value typography, and margin-free, unclamped help text. Check actual Toolkit typography and narrow/wide geometry in the browser rather than relying on class assertions; do not change global chat paragraph styles to fix a settings field.
-
 ## Prompt and tool changes
 
 Follow `prompt-engineering` for model-visible contracts and canonical/i18n ownership. Load `reviewing-prompt-contracts` for review techniques, `add-new-tool` for implementation skills, and `integrate-new-tool` for the complete long integration workflow.
@@ -168,6 +162,13 @@ Standard advertises enabled capabilities with their loaders. Lite omits the skil
 ## State and storage keys
 
 Follow `storage` for owner, scope and authority before adding persistent state; load `changing-persistent-state` for mutation, migration and durability techniques. Keys, repositories and UI/Proto round trips must use their owning contracts rather than direct ExtensionContext persistence or ad-hoc files.
+
+## Configuration editing without snapback
+
+- Drive text inputs, selects, checkboxes and switches from the current draft or pending intent. Keep the last confirmed value separate. A background refresh, normalization response or older save acknowledgement must not reset a newer edit, selection, focus or cursor position.
+- Capture the actual value from the user event. Save the changed field or list member, identified by stable record and field identities; do not infer the edit by comparing a stale full form with a newer server snapshot. Apply the edit to the latest state under the owning repository's transaction. Reordering must not rewrite record values, and editing must not recreate a concurrently deleted record.
+- Resolve pending edits by request generation or revision. On a failed or unconfirmed save, show the failure and preserve the draft for retry, or explicitly reconcile to a fresh confirmed value. A transport timeout alone does not prove the write was rejected; read back before undoing it or retrying a non-idempotent change.
+- Verify the value while a read is delayed, after the save settles, and after reload. When multiple windows can edit the same store, force one older snapshot to arrive after a newer write and prove unrelated edits survive on disk. Cover rapid reversals and rejected writes where the control permits them. A click handler or an optimistic render alone is not persistence evidence.
 
 ## Loading, cancellation, and recovery UI
 

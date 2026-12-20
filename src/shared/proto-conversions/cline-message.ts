@@ -1,3 +1,4 @@
+import type { ResultInterval } from "@shared/chat/resultInterval"
 import {
     UiAsk as AppClineAsk,
     UiMessage as AppClineMessage,
@@ -19,6 +20,7 @@ import {
     type ImageGenerationPresentation as ProtoImageGenerationPresentation,
     ClineSay as ProtoSay,
     type SubmittedInput as ProtoSubmittedInput,
+    type ResultIntervalSummary,
 } from "@shared/proto/dline/ui"
 import { fromProtoSemanticResourceRef, toProtoSemanticResourceRef } from "@shared/proto-conversions/input-semantics/document"
 
@@ -161,6 +163,10 @@ function convertProtoEnumToClineAsk(ask: ProtoAsk): AppClineAsk | undefined {
     return mapping[ask]
 }
 
+// Both shell warnings share one wire enum. The suggestion has no body, so carry its
+// existing row kind there. Older readers still recognize a plain shell warning.
+const SHELL_SUGGESTION = "shell_integration_warning_with_suggestion"
+
 // Helper function to convert ProtoSay string to enum
 function convertClineSayToProtoEnum(say: AppClineSay | undefined): ProtoSay | undefined {
     if (!say) {
@@ -183,7 +189,7 @@ function convertClineSayToProtoEnum(say: AppClineSay | undefined): ProtoSay | un
         command_output: ProtoSay.COMMAND_OUTPUT_SAY,
         tool: ProtoSay.TOOL_SAY,
         shell_integration_warning: ProtoSay.SHELL_INTEGRATION_WARNING,
-        shell_integration_warning_with_suggestion: ProtoSay.SHELL_INTEGRATION_WARNING,
+        [SHELL_SUGGESTION]: ProtoSay.SHELL_INTEGRATION_WARNING,
         browser_action_launch: ProtoSay.BROWSER_ACTION_LAUNCH_SAY,
         browser_action: ProtoSay.BROWSER_ACTION,
         browser_action_result: ProtoSay.BROWSER_ACTION_RESULT,
@@ -289,6 +295,15 @@ function convertImageGenerationToProto(
     }
 }
 
+export function toResultSummary(interval: ResultInterval): ResultIntervalSummary {
+    return { ...interval, toolUsage: [...interval.toolUsage] }
+}
+
+export function fromResultSummary(summary?: ResultIntervalSummary): ResultInterval | undefined {
+    if (!summary?.requests || !summary.additional) return undefined
+    return { ...summary, requests: summary.requests, additional: summary.additional }
+}
+
 /**
  * Convert application UiMessage to proto UiMessage
  */
@@ -313,7 +328,7 @@ export function convertClineMessageToProto(message: AppClineMessage): ProtoCline
         type: message.type === "ask" ? ClineMessageType.ASK : ClineMessageType.SAY,
         ask: finalAskEnum,
         say: finalSayEnum,
-        text: message.text ?? "",
+        text: message.say === SHELL_SUGGESTION && !message.text ? SHELL_SUGGESTION : (message.text ?? ""),
         reasoning: message.reasoning ?? "",
         images: message.images ?? [],
         files: message.files ?? [],
@@ -322,6 +337,7 @@ export function convertClineMessageToProto(message: AppClineMessage): ProtoCline
         checkpointWorkspaceRoots: message.checkpointWorkspaceRoots ?? [],
         isCheckpointCheckedOut: message.isCheckpointCheckedOut ?? false,
         completionHasChanges: message.completionHasChanges ?? false,
+        resultInterval: message.resultInterval && toResultSummary(message.resultInterval),
         isOperationOutsideWorkspace: message.isOperationOutsideWorkspace ?? false,
         conversationHistoryIndex: message.conversationHistoryIndex ?? 0,
         conversationHistoryDeletedRange: message.conversationHistoryDeletedRange
@@ -384,6 +400,9 @@ export function convertProtoToClineMessage(protoMessage: ProtoClineMessage): App
         type: protoMessage.type === ClineMessageType.ASK ? "ask" : "say",
     }
 
+    if (protoMessage.resultInterval?.endedAt === message.ts) {
+        message.resultInterval = fromResultSummary(protoMessage.resultInterval)
+    }
     if (protoMessage.messageIndex !== undefined) {
         message.messageIndex = protoMessage.messageIndex
     }
@@ -404,8 +423,9 @@ export function convertProtoToClineMessage(protoMessage: ProtoClineMessage): App
         }
     }
 
-    // Convert other fields - preserve empty strings as they may be intentional
-    if (protoMessage.text !== "") {
+    if (message.say === "shell_integration_warning" && protoMessage.text === SHELL_SUGGESTION) {
+        message.say = SHELL_SUGGESTION
+    } else if (protoMessage.text !== "") {
         message.text = protoMessage.text
     }
     if (protoMessage.reasoning !== "") {

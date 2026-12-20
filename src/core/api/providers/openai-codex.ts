@@ -6,10 +6,12 @@ import {
     hashCompactionDiagnosticValue,
     isCompactionDevDiagnosticsEnabled,
 } from "@core/context/context-management/compaction-dev-diagnostics"
+import { discoverCodexModels } from "@core/model-registry/remote/codex-models"
 import { ModelInfo, OpenAiCodexModelId, openAiCodexDefaultModelId, openAiCodexModels } from "@shared/api"
 import { providerFetch } from "@shared/net"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { resolveOpenAIModel } from "@shared/providers/openai-model-info"
+import { PERSISTENT_REASONING_EFFORT, thinkingModeFacts } from "@shared/providers/openai-thinking-mode"
 import { normalizeOpenAiServiceTier } from "@shared/storage/types"
 import OpenAI from "openai"
 import type { ChatCompletionTool } from "openai/resources/chat/completions"
@@ -21,7 +23,7 @@ import { openAiCodexUsageClient, toAccountUsage } from "@/integrations/openai-co
 import { ExtensionRegistryInfo } from "@/registry"
 import { buildExternalBasicHeaders } from "@/services/EnvUtils"
 import { ClineStorageMessage, type HostedToolReplayProtocol } from "@/shared/messages/content"
-import { ApiFormat, ServerTool } from "@/shared/proto/dline/models/metadata"
+import { ApiFormat, ServerTool, type ThinkingConfig } from "@/shared/proto/dline/models/metadata"
 import { Logger } from "@/shared/services/Logger"
 import { redactDiagnosticString } from "@/shared/services/logging/safe-diagnostic-value"
 import { AccountUsage, type AccountUsageResetResult, ApiHandler, ApiHandlerContext, type ApiRequestOptions } from "../ApiHandler"
@@ -36,6 +38,7 @@ import { ApiStream } from "../transform/stream"
 import { blockingUsageQuota, type UsageLimitExhaustion, usageLimitFromQuota } from "../usage-limit"
 import { handleResponsesApiStreamResponse } from "../utils/responses_api_support"
 import { openAiCodexModelInfoSaneDefaults } from "./models/openai-codex"
+import { CodexPersistentClock } from "./openai-codex/persistent-clock"
 import { resolveCodexReasoning } from "./openai-codex/reasoning"
 import { canonicalizeOpenAiCodexResponseEvents } from "./openai-codex-response-events"
 
@@ -84,6 +87,7 @@ export class OpenAiCodexHandler extends ApiHandler {
     /** Latches if the Codex backend rejects HTTP requests that omit top-level `instructions`. */
     private codexDeveloperPromptRejected = false
     private readonly runtimeConfig = resolveOpenAiCodexRuntimeConfig()
+    private readonly persistentClock = new CodexPersistentClock()
 
     constructor(private ctx: ApiHandlerContext) {
         super()
@@ -417,10 +421,15 @@ export class OpenAiCodexHandler extends ApiHandler {
                     "Not authenticated with OpenAI Codex. Please sign in using the OpenAI Codex OAuth flow in settings.",
                 )
             }
+            const preset = await this.persistentPreset(model.id, credential, options, signal)
+            signal.throwIfAborted()
+            const persistent = preset && this.persistentClock.guidance(preset, options?.workStartedAt, Date.now())
             const useWebsocketMode = this.shouldUseWebsocketMode(this.getSelectedApiFormat())
             const replayHostedTools = declaredResponsesHostedToolNames(options?.serverTools)
             const { input: primaryInput, previousResponseId } = convertToOpenAIResponsesInput(messages, {
-                usePreviousResponseId: useWebsocketMode,
+                // Rebuild the active budget from the current root turn rather than repeatedly
+                // appending developer reminders to a server-side chain.
+                usePreviousResponseId: useWebsocketMode && !persistent,
                 replayHostedTools,
             })
             // When chaining with `previous_response_id`, keep a separate complete conversion so
@@ -453,6 +462,7 @@ export class OpenAiCodexHandler extends ApiHandler {
                 previousResponseId,
                 options,
                 resolveSystemPromptPlacement(previousResponseId),
+                persistent,
             )
             let fallbackRequestBody = this.buildRequestBody(
                 model,
@@ -462,6 +472,7 @@ export class OpenAiCodexHandler extends ApiHandler {
                 undefined,
                 options,
                 resolveSystemPromptPlacement(undefined),
+                persistent,
             )
             this.recordCodexCompactionDiagnostic({
                 requestKind: options?.generation?.purpose === "compaction" ? "compaction" : "ordinary",
@@ -511,6 +522,7 @@ export class OpenAiCodexHandler extends ApiHandler {
                             previousResponseId,
                             options,
                             "instructions",
+                            persistent,
                         )
                         fallbackRequestBody = this.buildRequestBody(
                             model,
@@ -520,6 +532,7 @@ export class OpenAiCodexHandler extends ApiHandler {
                             undefined,
                             options,
                             "instructions",
+                            persistent,
                         )
                         continue
                     }
@@ -547,6 +560,36 @@ export class OpenAiCodexHandler extends ApiHandler {
         }
     }
 
+    private async persistentPreset(
+        modelId: string,
+        credential: OpenAiCodexCredentialContext,
+        options: ApiRequestOptions | undefined,
+        signal: AbortSignal,
+    ): Promise<ThinkingConfig | undefined> {
+        if (
+            this.reasoningConfig?.effort !== PERSISTENT_REASONING_EFFORT ||
+            options?.generation?.purpose === "compaction" ||
+            options?.retryOwner === "subagent"
+        ) {
+            return undefined
+        }
+        const models = await discoverCodexModels(this.profileId, credential, { signal })
+        const capabilities = models[modelId]?.capabilities
+        if (
+            !this.usesResponsesApi() ||
+            !thinkingModeFacts(capabilities).persistentSupported ||
+            this.config?.capabilities?.supportsReasoning === false ||
+            this.config?.capabilities?.thinking?.supported === false ||
+            this.config?.capabilities?.thinking?.persistentSupported === false
+        ) {
+            throw Object.assign(
+                new Error("Persistent reasoning is not available for this model on the current OpenAI Codex account."),
+                { status: 400 },
+            )
+        }
+        return capabilities?.thinking
+    }
+
     private shouldUseWebsocketMode(apiFormat: ApiFormat = this.getSelectedApiFormat()): boolean {
         return apiFormat === ApiFormat.OPENAI_RESPONSES && this.config?.websocketEnabled === true
     }
@@ -559,8 +602,9 @@ export class OpenAiCodexHandler extends ApiHandler {
         previousResponseId?: string,
         options?: ApiRequestOptions,
         systemPromptPlacement?: OpenAIResponsesSystemPromptPlacement,
+        persistent?: string,
     ): any {
-        const reasoning = resolveCodexReasoning(model.info.capabilities, this.reasoningConfig)
+        const reasoning = resolveCodexReasoning(model.info.capabilities, this.reasoningConfig, persistent !== undefined)
         const includeReasoning = reasoning.enabled
         const hostedWebSearch = options?.serverTools?.includes(ServerTool.WEB_SEARCH) === true
         const responseTools: OpenAI.Responses.Tool[] = (tools ?? [])
@@ -574,10 +618,14 @@ export class OpenAiCodexHandler extends ApiHandler {
                 strict: tool.function.strict ?? true,
             }))
         if (hostedWebSearch) responseTools.push({ type: "web_search" })
+        const input = formattedInput as OpenAI.Responses.ResponseInput
+        const budgetMessage: OpenAI.Responses.EasyInputMessage | undefined = persistent
+            ? { type: "message", role: "developer", content: [{ type: "input_text", text: persistent }] }
+            : undefined
         const promptCache = projectOpenAIResponsesPromptCache({
             modelId: model.id,
             systemPrompt,
-            input: formattedInput as OpenAI.Responses.ResponseInput,
+            input: budgetMessage ? [...input, budgetMessage] : input,
             tools: responseTools,
             taskNamespace: options?.taskNamespace,
             ...(systemPromptPlacement ? { systemPromptPlacement } : {}),

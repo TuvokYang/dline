@@ -180,6 +180,37 @@ describe("DiffParser line matching", () => {
         expect(runDiff(block(["c"], ["C"]), crlf).newContent).to.equal("a\nb\nC")
     })
 
+    it("deletes a unique blank line but never a final line terminator or an arbitrary nonblank line", () => {
+        for (const blank of ["", " \t"]) {
+            const result = runDiff(block([""], []), `before\r\n${blank}\r\nafter`)
+            expect(result.blocks[0]).to.include({ startLine: 2, endLine: 2, matchedText: blank })
+            expect(result.newContent).to.equal("before\nafter")
+        }
+        expect(runDiff(block([""], []), "only\n").blocks[0].errorCode).to.equal("SEARCH_NOT_FOUND")
+        expect(runDiff(block([""], []), "\n").newContent).to.equal("")
+    })
+
+    it("uses real boundary blanks to disambiguate and includes them in overlap checks", () => {
+        const original = "\nA\nB\nA\nB\n\n"
+        const result = runDiff([block(["", "A"], ["A"]), block(["B", ""], ["B"])].join("\n"), original)
+        expect(result.newContent).to.equal("A\nB\nA\nB\n")
+        expect(result.blocks.map((b) => [b.startLine, b.endLine])).to.deep.equal([
+            [1, 2],
+            [5, 6],
+        ])
+        const overlap = runDiff([block(["A", ""], ["A"]), block(["", "B"], ["B"])].join("\n"), "A\n\nB")
+        expect(overlap.blocks[1].errorCode).to.equal("BLOCK_OVERLAP")
+    })
+
+    it("rejects repeated blanks and leaves a different prefix untouched when an exact legacy anchor exists", () => {
+        const source = "A\n\nA-long\n\n"
+        const ambiguous = runDiff(block([""], []), source)
+        expect(ambiguous.blocks[0].errorCode).to.equal("AMBIGUOUS_MATCH")
+        expect(ambiguous.blocks[0].errorMessage).to.include("lines 2, 4")
+        expect(ambiguous.newContent).to.equal(source)
+        expect(runDiff(block(["", "A"], ["B"]), source).newContent).to.equal("B\n\nA-long\n\n")
+    })
+
     it("normalizes CRLF diff lines and trims blank SEARCH boundary lines", () => {
         const crlfDiff = block(["", "b", ""], ["B"]).replace(/\n/g, "\r\n")
         const result = runDiff(crlfDiff, "a\r\nb\r\nc\r\n")
@@ -213,6 +244,16 @@ describe("DiffParser SKIP ranges", () => {
         expect(only.endLine).to.equal(7)
         expect(only.skippedLines).to.equal(3)
         expect(result.newContent).to.equal("const x = 1\n\nexport function keep() {\n}\n")
+    })
+
+    it("counts blank anchors on both sides of SKIP without dropping the inner constraints", () => {
+        const original = "\nhead\n\nkeep out\n\ntail\n\nnext"
+        const search = ["", "head", "", "....... SKIP", "", "tail", ""]
+        const result = runDiff(block(search, []), original)
+        expect(result.newContent).to.equal("next")
+        expect(result.blocks[0]).to.include({ startLine: 1, endLine: 7, skippedLines: 1 })
+        expect(runDiff(block(search, []), "head\nbody\ntail\n").newContent).to.equal("head\nbody\ntail\n")
+        expect(runDiff(block(["", "....... SKIP", "end"], []), "\nbody\nend\nnext").newContent).to.equal("next")
     })
 
     it("rejects a SKIP range when its tail matches multiple locations", () => {

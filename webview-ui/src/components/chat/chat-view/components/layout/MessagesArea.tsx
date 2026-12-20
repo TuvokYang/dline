@@ -13,6 +13,7 @@ import { ScrollReveal } from "@/components/chat/ScrollReveal"
 import { StickyUserMessage } from "@/components/chat/task-header/StickyUserMessage"
 import { TrajectoryRailOverlay } from "@/components/chat/trajectory/TrajectoryRailOverlay"
 import type { TrajectoryTurn } from "@/components/chat/trajectory/trajectory-model"
+import { viewScroll } from "@/components/common/viewScroll"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { preferHeldCopies } from "@/context/messageWindowSync"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -37,7 +38,7 @@ import {
 import { buildMessageRowKey, getBottomFollowIntent, mergeMessageWindow } from "../../utils/messageWindowUtils"
 import { advanceRowCoordinate, ROW_INDEX_BASE, type RowCoordinate } from "../../utils/rowCoordinate"
 import { LAYOUT_SETTLE_RETRY_MS } from "../../utils/scrollArbiter"
-import { nestedScrollerConsumesWheel } from "../../utils/scrollUtils"
+import { nestedScrollerConsumesWheel, scrollToBottomEdge } from "../../utils/scrollUtils"
 import { ROW_SOURCE_INDEX_ATTRIBUTE } from "../../utils/viewportRowAnchor"
 import { decideWindowGrowth, SCROLL_SETTLE_MS } from "../../utils/windowGrowthTiming"
 import { createMessageRenderer, rowSourceIndex } from "../messages/MessageRenderer"
@@ -83,6 +84,7 @@ const EMPTY_PLACEHOLDER_MSG: UiMessage = { ts: -1, type: "__empty_placeholder__"
 
 interface MessagesAreaProps {
     task: UiMessage
+    takeTaskFocus?: () => number | undefined
     groupedMessages: (UiMessage | UiMessage[])[]
     modifiedMessages: UiMessage[]
     scrollBehavior: ScrollBehavior
@@ -124,6 +126,7 @@ function createTailMessageSnapshot(message: UiMessage | undefined): TailMessageS
 
 export const MessagesArea: React.FC<MessagesAreaProps> = ({
     task,
+    takeTaskFocus,
     groupedMessages,
     modifiedMessages,
     scrollBehavior,
@@ -423,17 +426,6 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         [currentMessageWindow, renderRows.length],
     )
 
-    const scrollToBottomLast = useCallback(
-        (behavior: "auto" | "smooth" = "auto") => {
-            virtuosoRef.current?.scrollToIndex({
-                index: "LAST",
-                align: "end",
-                behavior,
-            })
-        },
-        [virtuosoRef],
-    )
-
     const scrollToLoadedEdge = useCallback(
         (edge: ScrollEdge, behavior: "auto" | "smooth" = "auto", retryAfterLayout = false) => {
             if (renderRows.length === 0) return
@@ -444,7 +436,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
             requestProgrammaticScroll({
                 run: () => {
                     if (edge === "bottom") {
-                        scrollToBottomLast(behavior)
+                        scrollToBottomEdge(virtuosoRef, behavior)
                         return
                     }
                     scrollToRowOffset(index, align, behavior)
@@ -457,7 +449,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
                 isStillWanted: () => edge === "top" || !disableAutoScrollRef.current,
             })
         },
-        [disableAutoScrollRef, renderRows.length, requestProgrammaticScroll, scrollToBottomLast, scrollToRowOffset],
+        [disableAutoScrollRef, renderRows.length, requestProgrammaticScroll, scrollToRowOffset, virtuosoRef],
     )
 
     const handleMeasuredLayoutChange = useCallback(() => {
@@ -472,7 +464,8 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
 
     useEffect(() => {
         if (!scroller) return
-        // Input/header changes resize this element without resizing window.
+        // Composer and header changes matter only when the viewport actually resizes.
+        // Observing the editor separately can schedule a second scroll on every streamed render.
         const observer = new ResizeObserver(handleMeasuredLayoutChange)
         observer.observe(scroller)
         return () => observer.disconnect()
@@ -902,6 +895,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
     const findRowOffsetByTargetRef = useRef(findRowOffsetByTarget)
     findRowOffsetByTargetRef.current = findRowOffsetByTarget
 
+    const { setExpandedFolds, setExpandedRows } = chatState
     const scrollToMessage = useCallback(
         (target: MessageJumpTarget, behavior: "auto" | "smooth", align: JumpAlign, isStillWanted: () => boolean) => {
             // Only a row the list has laid out has a measured position. A smooth scroll towards
@@ -914,18 +908,35 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
                     : row === undefined
                       ? undefined
                       : `[${ROW_SOURCE_INDEX_ATTRIBUTE}="${rowSourceIndex(row)}"]`
-            const smooth = behavior === "smooth" && selector !== undefined && scroller?.querySelector(selector) != null
+            const focus = align === "focus"
+            if (focus && typeof target === "number" && row) {
+                if (isActivityFold(row)) setExpandedFolds((previous) => ({ ...previous, [row._activityFoldId]: true }))
+                setExpandedRows((previous) => ({ ...previous, [target]: true }))
+            }
+            const smooth = !focus && behavior === "smooth" && selector !== undefined && scroller?.querySelector(selector) != null
             requestProgrammaticScroll({
                 run: () => {
                     const rowOffset = findRowOffsetByTargetRef.current(target)
-                    if (rowOffset >= 0) scrollToRowOffset(rowOffset, align, smooth ? "smooth" : "auto")
+                    if (rowOffset < 0) return
+                    // A fold occupies one virtual row. Once its children mount, align the actual member.
+                    const member = focus && selector ? scroller?.querySelector(`[data-fold-id] ${selector}`) : undefined
+                    if (member) member.scrollIntoView({ block: "center", behavior: "auto" })
+                    else scrollToRowOffset(rowOffset, focus ? "center" : align, smooth ? "smooth" : "auto")
                 },
                 priority: smooth ? "user" : "layout",
                 retryDelaysMs: smooth ? undefined : LAYOUT_SETTLE_RETRY_MS,
                 isStillWanted,
             })
         },
-        [findRowOffsetByTarget, renderRows, requestProgrammaticScroll, scrollToRowOffset, scroller],
+        [
+            findRowOffsetByTarget,
+            renderRows,
+            requestProgrammaticScroll,
+            scrollToRowOffset,
+            scroller,
+            setExpandedFolds,
+            setExpandedRows,
+        ],
     )
 
     const isMessageLoaded = useCallback(
@@ -971,6 +982,11 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         ],
     )
     const jumpToMessage = useJumpToMessage(jumpPort)
+    useEffect(() => {
+        if (isWebviewHidden || !scroller || !taskKey || !clineMessages.length) return
+        const ts = takeTaskFocus?.()
+        if (ts !== undefined) void jumpToMessage(ts, "focus")
+    }, [isWebviewHidden, scroller, taskKey, clineMessages.length, takeTaskFocus, jumpToMessage])
 
     const selectTrajectoryTurn = useCallback(
         (turn: TrajectoryTurn) => {
@@ -1146,11 +1162,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
 
     return (
         <div className="group/messages overflow-hidden flex flex-col h-full relative" style={FLOATING_CONTROL_LAYOUT_STYLE}>
-            <div
-                className={cn(
-                    "pointer-events-none absolute top-0 left-0 right-0 z-10 pl-[15px] pr-[14px] bg-background",
-                    scrolledPastUserMessage && "pb-2",
-                )}>
+            <div className="pointer-events-none absolute inset-x-3.5 top-0 z-10">
                 <StickyUserMessage
                     isVisible={!!scrolledPastUserMessage}
                     lastUserMessage={scrolledPastUserMessage}
@@ -1160,6 +1172,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
 
             <div className="grow flex relative [container-type:size] [container-name:chat-messages]" ref={scrollContainerRef}>
                 <Virtuoso
+                    {...viewScroll}
                     atBottomStateChange={(atBottom) => {
                         setIsAtBottom(atBottom)
                         isAtBottomRef.current = atBottom

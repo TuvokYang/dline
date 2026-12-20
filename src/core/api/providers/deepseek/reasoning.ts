@@ -1,17 +1,16 @@
 import type { ModelCapabilities, ThinkingConfig } from "@shared/proto/dline/models/metadata"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 
-type DeepSeekEffort = "low" | "high" | "max"
-
 export interface DeepSeekReasoning {
     supported: boolean
     enabled: boolean
-    effort?: DeepSeekEffort
+    effort?: string
 }
 
-function declaredEffort(value: string | undefined, thinking: ThinkingConfig): DeepSeekEffort | undefined {
+/** Any level the model declares is acceptable; the declaration is the only authority on its range. */
+function declaredEffort(value: string | undefined, thinking: ThinkingConfig): string | undefined {
     if (!value || !thinking.effortLevels?.includes(value)) return undefined
-    return value === "low" || value === "high" || value === "max" ? value : undefined
+    return value
 }
 
 /** Encode DeepSeek aliases and defaults only inside a declared effort-mode capability. */
@@ -25,7 +24,7 @@ export function resolveDeepSeekReasoning(
     }
     let preference = reasoning?.effort?.trim().toLowerCase()
     const disabled = reasoning?.enableThinking === false || preference === "none"
-    if (preference === "xhigh" || preference === "ultra") preference = "max"
+    if ((preference === "xhigh" || preference === "ultra") && thinking.effortLevels?.includes("max")) preference = "max"
     const explicitEffort = declaredEffort(preference, thinking)
     // An explicit empty legacy config leaves thinking off; an absent config follows the declaration.
     const requested = reasoning?.enableThinking ?? (reasoning ? explicitEffort !== undefined : thinking.defaultEnabled === true)

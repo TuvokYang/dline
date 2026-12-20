@@ -1,5 +1,6 @@
 import type { ToggleMcpServerRequest } from "@shared/proto/dline/mcp"
 import { McpServers } from "@shared/proto/dline/mcp"
+import { HostProvider } from "@/hosts/host-provider"
 import { Logger } from "@/shared/services/Logger"
 import { convertMcpServersToProtoMcpServers } from "../../../shared/proto-conversions/mcp/mcp-server-conversion"
 import type { Controller } from "../index"
@@ -13,7 +14,8 @@ import { sendMcpServersUpdate } from "./subscribeToMcpServers"
  */
 export async function toggleMcpServer(controller: Controller, request: ToggleMcpServerRequest): Promise<McpServers> {
     try {
-        if (controller.stateManager.hasWorkspaceScope) {
+        const workspaceOnly = !request.globalSettings && (await HostProvider.workspace.getWorkspacePaths({})).paths.length > 0
+        if (workspaceOnly) {
             controller.setWorkspaceMcpServerEnabled(request.serverName, !request.disabled)
             await sendMcpServersUpdate()
         } else {

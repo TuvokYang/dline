@@ -1,18 +1,25 @@
+import { OpenAiCodexModelsRequest } from "@shared/proto/dline/models"
 import { ApiFormat, type ModelCapabilities, type ModelPricing } from "@shared/proto/dline/models/metadata"
+import type { ImageGenerationProfile } from "@shared/proto/dline/profile"
 import { OpenAiCodexProviderConfig } from "@shared/proto/dline/provider/openai_codex"
 import { resolveApiFormat } from "@shared/providers/api-format"
 import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { inheritModelInfo } from "@shared/providers/model-inheritance"
 import { resolveOpenAIModel } from "@shared/providers/openai-model-info"
+import { thinkingModeFacts } from "@shared/providers/openai-thinking-mode"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
+import { type ReactNode, useCallback, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { ModelsServiceClient } from "@/services/grpc-client"
 import { ApiFormatSelector } from "../common/ApiFormatSelector"
 import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
 import OpenAIServiceTierSelector from "../OpenAIServiceTierSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
+import { ImageSourceSettings } from "./ImageSourceSettings"
 import { OpenAiCodexOAuthControl } from "./OpenAiCodexOAuthControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModelOptions } from "./useProviderModelOptions"
@@ -21,6 +28,8 @@ interface OpenAiCodexProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
     profile: ApiProfile
+    imageProfiles?: readonly ImageGenerationProfile[]
+    webTools?: ReactNode
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -34,26 +43,62 @@ function getCodexConfig(profile: ApiProfile): OpenAiCodexProviderConfig {
     return profile.openaiCodex ?? OpenAiCodexProviderConfig.create()
 }
 
-export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpdate }: OpenAiCodexProviderProps) => {
+export const OpenAiCodexProvider = ({
+    showModelOptions,
+    isPopup,
+    profile,
+    imageProfiles,
+    webTools,
+    onUpdate,
+}: OpenAiCodexProviderProps) => {
     const { t } = useUiTranslation()
     const pc = getCodexConfig(profile)
+    const [authenticatedProfile, setAuthenticatedProfile] = useState<string>()
+    const authenticated = authenticatedProfile === profile.id
+    const onAuthenticatedChange = useCallback(
+        (ready: boolean) => setAuthenticatedProfile(ready ? profile.id : undefined),
+        [profile.id],
+    )
+    const listModels = useCallback(
+        async (forceRefresh: boolean) => {
+            const result = await ModelsServiceClient.refreshOpenAiCodexModels(
+                OpenAiCodexModelsRequest.create({ profileId: profile.id, forceRefresh }),
+            )
+            return result.models
+        },
+        [profile.id],
+    )
     const {
         models,
         defaultModelId,
         modelInfoSaneDefaults,
         options: modelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
+        discoveredModels,
     } = useProviderModelOptions({
         providerId: "openai-codex",
         profileId: profile.id,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
+        listModels,
+        listingEnabled: authenticated && showModelOptions,
         selectedModelId: resolveProfileModelId(profile),
     })
     const modelId = resolveProfileModelId(profile, { defaultModelId })
     const registryModel = models[modelId]
-    const rawModel = profile.modelInfo?.id === modelId ? profile.modelInfo : registryModel
+    const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
+    const accountModel = discoveredModels[modelId]
+    const localModel = registryModel ?? matchingModel
+    const declared = accountModel?.capabilities
+    const rawModel =
+        localModel && declared
+            ? {
+                  ...localModel,
+                  capabilities: mergeCapabilities(localModel.capabilities, {
+                      thinking: declared.thinking,
+                      supportsReasoning: declared.supportsReasoning,
+                  }),
+              }
+            : (localModel ?? accountModel)
     // Retain the declared layer for help attribution; inherited effort levels are
     // declarations too, even when they equal the generic compatibility choices.
     const declaredModel = inheritModelInfo(modelId, rawModel, models, "gpt")
@@ -72,6 +117,10 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
     const apiFormats = supportedApiFormats.length > 0 ? supportedApiFormats : [ApiFormat.OPENAI_RESPONSES]
     const selectedApiFormat = resolveApiFormat(pc.apiFormat, { apiFormats }, ApiFormat.OPENAI_RESPONSES)
     const websocketEnabled = selectedApiFormat === ApiFormat.OPENAI_RESPONSES && pc.websocketEnabled === true
+    const persistentSupported =
+        selectedApiFormat === ApiFormat.OPENAI_RESPONSES &&
+        thinkingModeFacts(accountModel?.capabilities).persistentSupported === true &&
+        thinkingModeFacts(modelInfo.capabilities).persistentSupported === true
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
         onUpdate({ openaiCodex: { ...pc, capabilities: mergeCapabilities(pc.capabilities, updates) } })
     }
@@ -79,16 +128,16 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
         onUpdate({ openaiCodex: { ...pc, pricing: mergePricing(pc.pricing, updates) } })
     }
     return (
-        <div className="flex flex-col gap-4">
-            <OpenAiCodexOAuthControl profileId={profile.id} />
+        <ProviderForm>
+            <OpenAiCodexOAuthControl onAuthenticatedChange={onAuthenticatedChange} profileId={profile.id} />
             {showModelOptions && (
                 <>
                     <ModelAutocomplete
                         models={modelOptions}
                         onChange={(value) => onUpdate({ modelId: value, modelInfo: models[value] })}
-                        onOpen={refreshRemoteModels}
                         optionOrigins={optionOrigins}
                         placeholder={t("settings.ui.searchCustomModel")}
+                        refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
                     <ApiFormatSelector
@@ -134,6 +183,9 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
                             minBudget={thinking?.minBudget}
                             mode={effortSupported ? "effort-only" : "budget-only"}
                             onReasoningConfigUpdate={(reasoning) => onUpdate({ openaiCodex: { ...pc, reasoning } })}
+                            persistentDescription={t("settings.ui.codexPersistentHelp")}
+                            persistentPreference="effort"
+                            persistentSupported={persistentSupported}
                             reasoningConfig={pc.reasoning}
                             showModeSelector={false}
                         />
@@ -147,16 +199,28 @@ export const OpenAiCodexProvider = ({ showModelOptions, isPopup, profile, onUpda
                         serviceTierEnabled={pc.serviceTierEnabled !== false}
                     />
                     <ModelConfiguration
+                        apiFormat={selectedApiFormat}
                         capabilities={pc.capabilities}
+                        capabilityControls={
+                            <>
+                                {webTools}
+                                <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
+                            </>
+                        }
                         defaults={baseModel}
-                        fields={{ capabilities: ["contextWindow", "maxTokens"] }}
+                        fields={{ capabilities: ["contextWindow", "maxTokens", "supportsTools"] }}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onPricingUpdate={handlePricingUpdate}
                         pricing={pc.pricing}
                     />
-                    <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
+                    <ModelInfoView
+                        apiFormat={selectedApiFormat}
+                        isPopup={isPopup}
+                        modelInfo={modelInfo}
+                        selectedModelId={modelId}
+                    />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

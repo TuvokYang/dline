@@ -145,7 +145,7 @@ folderE2e(
             await closeCurrentTask(sidebar)
         })
 
-        await folderE2e.step("expanded command output is capped at 80vh and remains scrollable", async () => {
+        await folderE2e.step("the command card stays within 80% of the message area and its output scrolls", async () => {
             server.resetOpenAiMock()
 
             const outputPrefix = "E2E_COMMAND_LAYOUT_LINE_"
@@ -195,7 +195,8 @@ folderE2e(
             const expandedCommandRow = sidebar.getByTestId("command-card").last()
             const outputScroll = expandedCommandRow.getByTestId("command-output-scroll")
             await expect(outputScroll).toBeVisible()
-            await expect(expandedCommandRow.getByTestId("expand-handle")).toBeVisible()
+            const outputToggle = expandedCommandRow.getByTestId("command-output").getByTestId("expand-handle")
+            await expect(outputToggle).toBeVisible()
 
             const collapsedMetrics = await outputScroll.evaluate((element) => ({
                 className: element.className,
@@ -209,21 +210,26 @@ folderE2e(
             expect(collapsedMetrics.overflowY).toBe("auto")
             expect(collapsedMetrics.scrollHeight).toBeGreaterThan(collapsedMetrics.clientHeight)
 
-            await expandedCommandRow.getByTestId("expand-handle").click()
+            await outputToggle.click()
+            await expect(outputToggle).toHaveAttribute("aria-expanded", "true")
             await expect
                 .poll(() => outputScroll.evaluate((element) => Number.parseFloat(getComputedStyle(element).maxHeight)))
                 .toBeGreaterThan(120)
             const expandedMetrics = await outputScroll.evaluate((element) => ({
-                className: element.className,
                 maxHeight: getComputedStyle(element).maxHeight,
                 overflowY: getComputedStyle(element).overflowY,
                 clientHeight: element.clientHeight,
                 scrollHeight: element.scrollHeight,
-                viewportHeight: window.innerHeight,
             }))
+            const area = await expandedCommandRow.evaluate((card) => {
+                const scroller = card.closest('[data-virtuoso-scroller="true"]')
+                if (!scroller) throw new Error("Command card is outside the message area")
+                return { height: scroller.getBoundingClientRect().height, card: card.getBoundingClientRect().height }
+            })
             expect(expandedMetrics.overflowY).toBe("auto")
             expect(expandedMetrics.scrollHeight).toBeGreaterThan(expandedMetrics.clientHeight)
-            expect(Number.parseFloat(expandedMetrics.maxHeight)).toBeCloseTo(expandedMetrics.viewportHeight * 0.8, 0)
+            expect(Number.parseFloat(expandedMetrics.maxHeight)).toBeCloseTo(area.height * 0.8, 0)
+            expect(area.card).toBeLessThanOrEqual(area.height * 0.8 + 0.5)
             expect(await outputScroll.getByText(`${outputPrefix}0`, { exact: false }).count()).toBeGreaterThan(0)
 
             const screenshotPath = testInfo.outputPath("command-output-expanded.png")

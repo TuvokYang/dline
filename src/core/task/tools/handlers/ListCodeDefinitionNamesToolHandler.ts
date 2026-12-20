@@ -46,7 +46,7 @@ export class ListCodeDefinitionNamesToolHandler implements IFullyManagedTool {
         const relDirPath: string | undefined = block.params.path
 
         // Extract provider using the proven pattern from ReportBugHandler
-        const apiConfig = config.services.stateManager.getApiConfiguration()
+        const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
         const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
         const provider = resolveProvider(apiConfig, currentMode)
 

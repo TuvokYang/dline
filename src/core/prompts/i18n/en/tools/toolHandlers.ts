@@ -7,20 +7,23 @@ const prompts: Record<string, string> = {
     generationLoopChannelText: "the same text",
     generationLoopChannelReasoning: "the same reasoning",
     awayActive:
-        "Away Mode is active for this task. The user is temporarily unavailable. Continue the requested work using your best judgment and available tools. Do not pause for a question, plan approval, or report acknowledgment. Keep the existing task scope, instructions, permissions, and verification requirements. Complete only when the entire requested outcome is verified.",
+        "Away Mode is active. Continue the user's task using the decisions and permissions already given in this conversation. Choose routine implementation details yourself and perform necessary in-scope project work, including local commands and verification, without asking again. Call a work tool, not a plain-text status reply. The user cannot answer questions, plans or reports now. Respect explicit limits and tool restrictions. Access outside the workspace still needs explicit authorization, including through commands. If a step genuinely needs a new decision, continue independent work first. Never repeat a blocked request or a finished check to stay busy. Complete only after verifying the requested outcome.",
     awaySubagents:
         "Available subagents may help with independent research or review within their advertised capabilities and the task scope.",
     awayExited:
         "Away Mode has ended. Disregard the earlier Away Mode directions to proceed without user input. Follow the normal task rules and interaction requirements again, including asking the user when those rules require a decision.",
     awayFeedback:
-        "The user is away. Continue with the best approach in your judgment, within the existing task scope and instructions.",
-    awayAskTimeout: "The user has not responded. Continue with the best approach in your judgment.",
+        "The user is away and trusts your judgment. Use the project's code, conventions and the user's earlier preferences to decide and continue the next necessary step. Stay within the authorized task and the agreed plan. Do not add unrelated work or substantially change direction. When subagents are available and permitted, use independent reviews to check the approach and the finished work. Do not repeat or rephrase the question, switch to another hand-back tool, or reply in plain text. This notice grants no new permissions.",
+    awayAskTimeout: "The user has not responded.",
     awayCommandTimeout:
-        "No approval response was received before the deadline. This command was not approved and must not run. For operations inside the workspace that the user has already authorized, do not request approval again. This does not authorize new or unapproved operations.",
+        "The user is away. No approval response was received before the deadline. The command did not run. Reassess whether approval is necessary based on the command's actual effects. For routine operations inside the workspace that the user has already authorized and that are necessary to continue this task, default to requires_approval=false. Do not delete files outside the project, access external secrets or private data, or perform other operations that require additional permission. Never bypass a restriction by changing the flag. If approval is still required, leave that step pending and continue other authorized work.",
     interruptedCommand:
         "This command was interrupted while waiting for a decision and was not executed. Reassess the current task before proposing further work.",
     interactionFeedbackRecorded: "The user response was received. Its content follows this tool result.",
     toolError: "The tool execution failed with the following error:\n<error>\n@ERROR@\n</error>",
+    noToolsAway: `[ERROR] No tool call was received. Use a work tool now, not plain text or a request for a user response. Continue from the established facts and prior authorizations. Do not redo completed work. Use \`attempt_completion\` only for a fully verified result.
+
+@TOOL_REMINDER@`,
     noToolsUsed: `[ERROR] You did not use a tool in your previous response! Please retry with a tool use.
 
 @TOOL_REMINDER@
@@ -74,6 +77,8 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
     yoloAutoRespond: '[YOLO MODE] Auto-responding to question: "@QUESTION@"',
     yoloToolResult:
         '[YOLO MODE: User input is not available in non-interactive mode. You must use available tools (read_file, list_files, search_files, etc.) to gather the information you need instead of asking the user. Proceed with using tools to find the answer to your question: "@QUESTION@"]',
+    invalidFollowup:
+        "Question not sent. Retry ask_followup_question with one non-blank question and options as a JSON array of 2–5 non-blank strings the user can send as replies.",
     askFollowupNotificationSubtitle: "Dline has a question...",
 
     // MakePlanHandler
@@ -129,6 +134,15 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
         "The editable GitHub issue form was opened. Attachments were not uploaded by Dline; the user must add them in the GitHub form before submitting.",
     reportBugCancelled: "The user cancelled the bug report preview. No GitHub issue or support authorization was opened.",
 
+    filesystemInvalid: "Invalid or missing filesystem_operation parameter: @PARAM@. Check the operation's permitted arguments.",
+    filesystemResult: "Filesystem operation result: @RESULT@",
+    previewResult: "UI preview result: @RESULT@",
+    previewError:
+        "UI preview request did not return a result [@CODE@]. If a save was interrupted, do not assume it was published or discarded.",
+    filesystemNotApproved: "The filesystem operation has no verified approval for its paths. Nothing was changed.",
+    filesystemActionChanged:
+        "[filesystem_action_changed] Resolving path aliases changed the approved action between a move and a rename. Nothing was changed. Verify the source and destination before submitting a new call.",
+
     // ApprovedToolBoundary
     toolScopeWidened:
         "[scope_widened] Tool execution was refused because the canonical target escapes the scope approved for this call. Retry with the canonical external path so the correct approval can be requested.",
@@ -150,6 +164,11 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
     writeToFileApproachChange: "This has happened multiple times — Dline will try a different approach.",
     writeToFileNotUpdated: "The file was not updated, and maintains its original contents.",
     writeToFileNotCreated: "The file was not created.",
+
+    // UseMcpToolHandler / AccessMcpResourceHandler
+    mcpServerNotConnected: "MCP server '@SERVER_NAME@' is not connected. Check the server in MCP settings, then retry.",
+    mcpServerAuthorizationFailed:
+        "MCP server '@SERVER_NAME@' authorization failed. Re-authenticate the server in MCP settings, then retry.",
 }
 
 export default prompts

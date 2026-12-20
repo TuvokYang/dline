@@ -1,9 +1,10 @@
-import { Popover, PopoverContent, PopoverTrigger } from "@components/ui/popover"
+import { Popover, PopoverTrigger } from "@components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@components/ui/tooltip"
 import { OPENAI_SERVICE_TIER_OPTIONS, type OpenAiServiceTier } from "@shared/storage/types"
 import { CheckIcon } from "lucide-react"
 import { useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { ComposerMenu, ComposerMenuTitle } from "./ComposerMenu"
 import { SERVICE_TIER_ICONS } from "./ServiceTierIcons"
 
 interface TaskServiceTierControlProps {
@@ -15,7 +16,6 @@ interface TaskServiceTierControlProps {
 export function TaskServiceTierControl({ onSelect, value }: TaskServiceTierControlProps) {
     const { t } = useUiTranslation()
     const [open, setOpen] = useState(false)
-    const [hoveredTier, setHoveredTier] = useState<OpenAiServiceTier>()
     const ServiceTierIcon = SERVICE_TIER_ICONS[value ?? "auto"]
     const serviceTierLabel = value ? t(`chatInput.tier.${value}`) : t("chatInput.tier.none")
 
@@ -53,48 +53,21 @@ export function TaskServiceTierControl({ onSelect, value }: TaskServiceTierContr
                 </TooltipTrigger>
             </Tooltip>
 
-            <PopoverContent
-                align="start"
-                aria-label={t("chatInput.tier.options")}
-                className="min-w-56 overflow-hidden p-0 text-xs"
-                role="listbox"
-                side="top"
-                sideOffset={4}
-                style={{
-                    background: "var(--vscode-dropdown-background)",
-                    borderColor: "var(--vscode-dropdown-border)",
-                    color: "var(--vscode-foreground)",
-                }}>
-                <div
-                    className="px-3 py-2 text-xs font-medium"
-                    style={{ borderBottom: "1px solid var(--vscode-dropdown-border)" }}>
-                    {t("chatInput.tier.title")}
-                </div>
+            <ComposerMenu aria-label={t("chatInput.tier.options")} className="min-w-56" role="listbox">
+                <ComposerMenuTitle>{t("chatInput.tier.title")}</ComposerMenuTitle>
                 {OPENAI_SERVICE_TIER_OPTIONS.map((tier) => {
                     const selected = value === tier
-                    const hovered = hoveredTier === tier
                     const OptionIcon = SERVICE_TIER_ICONS[tier]
                     return (
                         <div
                             aria-selected={selected}
-                            className="flex cursor-pointer items-center px-3 py-2 text-xs leading-none transition-colors"
+                            className="composer-option flex cursor-pointer items-center border-b border-dropdown-border px-3 py-2 text-xs leading-none transition-colors last:border-0"
                             key={tier}
                             onClick={() => selectTier(tier)}
                             onKeyDown={(event) => {
                                 if (event.key === "Enter" || event.key === " ") selectTier(tier)
                             }}
-                            onMouseEnter={() => setHoveredTier(tier)}
-                            onMouseLeave={() => setHoveredTier(undefined)}
                             role="option"
-                            style={{
-                                borderBottom: "1px solid var(--vscode-dropdown-border)",
-                                background: selected
-                                    ? "var(--vscode-list-activeSelectionBackground)"
-                                    : hovered
-                                      ? "var(--vscode-list-hoverBackground)"
-                                      : "transparent",
-                                transition: "background 0.1s ease",
-                            }}
                             tabIndex={0}
                             title={t(`chatInput.tier.description.${tier}`)}>
                             <span
@@ -119,7 +92,7 @@ export function TaskServiceTierControl({ onSelect, value }: TaskServiceTierContr
                         </div>
                     )
                 })}
-            </PopoverContent>
+            </ComposerMenu>
         </Popover>
     )
 }

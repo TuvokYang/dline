@@ -1,5 +1,6 @@
-import { TriangleIcon } from "lucide-react"
+import { ChevronDownIcon } from "lucide-react"
 import { memo } from "react"
+import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 
 interface ExpandHandleProps {
@@ -12,17 +13,21 @@ interface ExpandHandleProps {
  * Reusable expand/collapse handle component
  * Used by CompletionOutput, PlanCompletionOutput, CommandOutput, etc.
  */
-const ExpandHandle = memo(({ isExpanded, onToggle, className = "bg-accent" }: ExpandHandleProps) => {
+const ExpandHandle = memo(({ isExpanded, onToggle, className }: ExpandHandleProps) => {
+    const { t } = useUiTranslation()
     return (
-        <div
+        <button
+            aria-expanded={isExpanded}
+            aria-label={t(isExpanded ? "chatRows.common.collapse" : "chatRows.common.expand")}
             className={cn(
-                "absolute -bottom-2 left-1/2 z-10 transform -translate-x-1/2 flex justify-center items-center px-5 py-0.5 cursor-pointer bg-description transition-opacity border border-none rounded-b-sm shrink-0 pointer-events-auto",
+                "flex h-5 w-full cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-foreground hover:bg-toolbar-hover focus-visible:-outline-offset-1",
                 className,
             )}
             data-testid="expand-handle"
-            onClick={onToggle}>
-            <TriangleIcon className={cn("text-black fill-black", isExpanded ? "rotate-0" : "rotate-180")} size={8} />
-        </div>
+            onClick={onToggle}
+            type="button">
+            <ChevronDownIcon aria-hidden="true" className={cn("size-4 max-h-full", isExpanded && "rotate-180")} />
+        </button>
     )
 })
 

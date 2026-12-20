@@ -4,6 +4,7 @@ import path from "node:path"
 import type { McpServer } from "@shared/mcp"
 import { createTaskCapabilityToggles } from "@shared/TaskCapabilityToggles"
 import { describe, expect, it, vi } from "vitest"
+import { taskApiResolver } from "@/test/task-api-resolver"
 import type { SubagentCapabilitySelection } from "../subagent/SubagentCapabilitySelection"
 import type { TaskConfig } from "../types/TaskConfig"
 import { LoadCapabilityService } from "./LoadCapabilityService"
@@ -19,6 +20,7 @@ vi.mock("@/services/telemetry", () => ({ telemetryService: telemetryMocks }))
 function createConfig(remoteWorkflowEnabled: boolean, remoteSkillEnabled = true): TaskConfig {
     return {
         cwd: "E:/workspace/project",
+        taskId: "skill-task",
         ulid: "task-123",
         capabilityToggles: createTaskCapabilityToggles({
             remoteWorkflowToggles: { "review-release": remoteWorkflowEnabled },
@@ -50,7 +52,11 @@ function createConfig(remoteWorkflowEnabled: boolean, remoteSkillEnabled = true)
                 }),
                 getGlobalStateKey: vi.fn().mockReturnValue({ "review-release": true }),
                 getGlobalSettingsKey: vi.fn((key: string) => (key === "mode" ? "act" : {})),
-                getApiConfiguration: vi.fn().mockReturnValue({ actModeProfile: "test-profile" }),
+                resolveApiConfiguration: taskApiResolver("skill-task", {
+                    configuration: { actModeProfile: "test-profile" },
+                    sources: { actModeProfile: "task" },
+                    usedFallback: false,
+                }),
                 getWorkspaceStateKey: vi.fn().mockReturnValue({}),
             },
         },

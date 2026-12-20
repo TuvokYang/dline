@@ -4,10 +4,12 @@ import { ChevronDownIcon, ChevronRightIcon, SearchIcon, TriangleAlertIcon } from
 import { useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import HostedCallDeferredNotice from "./HostedCallDeferredNotice"
+import { ToolBody } from "./ToolBody"
 import ToolCardHeader from "./ToolCardHeader"
+import WebRequest from "./WebRequest"
 
 interface WebSearchRowProps {
-    messageType: "ask" | "say"
+    pendingApproval: boolean
     query?: string
     webSearch?: UiSayTool["webSearch"]
 }
@@ -35,7 +37,7 @@ function resultTitle(title: string | undefined, url: string): string {
     }
 }
 
-const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
+const WebSearchRow = ({ pendingApproval, query, webSearch }: WebSearchRowProps) => {
     const { t } = useUiTranslation()
     const source = webSearch?.source
     const sourceSuffix =
@@ -48,30 +50,32 @@ const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
     const operation = webSearch?.operation
     const operationTitle =
         operation?.type === "open_page"
-            ? t("chatRows.webSearch.title.openPage", { ask: messageType === "ask" })
+            ? t("chatRows.webSearch.title.openPage", { ask: pendingApproval })
             : operation?.type === "find_in_page"
-              ? t("chatRows.webSearch.title.findInPage", { ask: messageType === "ask" })
-              : t("chatRows.webSearch.title.search", { ask: messageType === "ask" })
+              ? t("chatRows.webSearch.title.findInPage", { ask: pendingApproval })
+              : t("chatRows.webSearch.title.search", { ask: pendingApproval })
     const operationDetails = operationLines(operation, webSearch?.query || query)
     const items = webSearch?.items ?? []
     const [detailsExpanded, setDetailsExpanded] = useState(false)
     const toggleDetails = () => setDetailsExpanded((expanded) => !expanded)
 
     return (
-        <div className="flex max-h-[40vh] flex-col overflow-hidden pr-1" data-testid="web-search-card">
-            <ToolCardHeader
-                expansion={items.length > 0 ? { expanded: detailsExpanded, onToggle: toggleDetails } : undefined}
-                icon={<SearchIcon className="size-2 rotate-90" />}
-                testId="web-search-header"
-                title={operationTitle}
-            />
-            <div className="flex min-h-0 flex-1 flex-col space-y-2 overflow-hidden rounded-xs border border-editor-group-border bg-code px-2.5 py-[9px] select-text">
-                {sourceLabel && <div className="text-xs font-semibold text-description">{sourceLabel}</div>}
-                {operationDetails.map((detail, index) => (
-                    <div className="ph-no-capture break-words" key={`${index}:${detail}`}>
-                        {detail}
-                    </div>
-                ))}
+        <ToolCardHeader
+            error={webSearch?.error}
+            icon={<SearchIcon className="size-4" />}
+            kind="web-search"
+            pendingApproval={pendingApproval}
+            status={webSearch?.status}
+            target={operationDetails.join(" · ")}
+            title={operationTitle}>
+            <ToolBody className="gap-[inherit]">
+                <WebRequest kind="web-search" pendingApproval={pendingApproval} source={sourceLabel}>
+                    {operationDetails.map((detail, index) => (
+                        <div className="whitespace-pre-wrap" key={`${index}:${detail}`}>
+                            {detail}
+                        </div>
+                    ))}
+                </WebRequest>
                 {webSearch?.status === "deferred" && <HostedCallDeferredNotice action="search" testId="web-search-deferred" />}
                 {webSearch?.notice && (
                     <div
@@ -81,12 +85,6 @@ const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
                         <span className="break-words text-xs">{webSearch.notice}</span>
                     </div>
                 )}
-                {webSearch?.error && (
-                    <div className="flex items-start gap-2 rounded border border-error/40 bg-error/10 p-2 text-error">
-                        <TriangleAlertIcon className="mt-0.5 size-3 shrink-0" />
-                        <span className="ph-no-capture break-words text-xs">{webSearch.error}</span>
-                    </div>
-                )}
                 {items.length > 0 && (
                     <>
                         <button
@@ -94,7 +92,7 @@ const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
                             aria-label={
                                 detailsExpanded ? t("chatRows.webSearch.collapseResults") : t("chatRows.webSearch.expandResults")
                             }
-                            className="flex w-full cursor-pointer items-center gap-1 border-0 border-t border-editor-widget-border/50 bg-transparent pt-2 text-left text-xs text-description"
+                            className="flex w-full shrink-0 cursor-pointer items-center gap-1 border-0 border-t border-editor-widget-border/50 bg-transparent pt-2 text-left text-xs text-description aria-expanded:border-b aria-expanded:pb-1.5"
                             data-testid="web-search-details-toggle"
                             onClick={toggleDetails}
                             type="button">
@@ -105,14 +103,12 @@ const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
                             )}
                             <span>
                                 {detailsExpanded
-                                    ? t("chatRows.webSearch.hideResults")
+                                    ? t("chatRows.webSearch.hideResults", { count: items.length })
                                     : t("chatRows.webSearch.showResults", { count: items.length })}
                             </span>
                         </button>
                         {detailsExpanded && (
-                            <div
-                                className="min-h-0 flex-1 space-y-2 overflow-y-auto border-t border-editor-widget-border/50 pt-2"
-                                data-testid="web-search-results">
+                            <div className="tool-result min-h-7 space-y-2 overscroll-contain" data-testid="web-search-results">
                                 {items.map((item) => (
                                     <div className="space-y-0.5" key={item.url}>
                                         <div className="font-medium ph-no-capture break-words">
@@ -130,8 +126,8 @@ const WebSearchRow = ({ messageType, query, webSearch }: WebSearchRowProps) => {
                         )}
                     </>
                 )}
-            </div>
-        </div>
+            </ToolBody>
+        </ToolCardHeader>
     )
 }
 

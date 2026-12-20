@@ -31,6 +31,7 @@ export class StandaloneTerminalRegistry {
 
         const terminalInfo: TerminalInfo = {
             id: id,
+            taskId: options.taskId,
             terminal: terminal as ITerminal,
             busy: false,
             lastCommand: "",

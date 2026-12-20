@@ -1,15 +1,11 @@
 import type { TaskActivityEvent } from "@shared/proto/dline/task"
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleXIcon, LoaderCircleIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
+import { statusTone, ToolStatusIcon } from "../ToolPresentation"
+import { SubagentWorkSection } from "./SubagentWorkSection"
 import { buildSubagentToolSteps, type SubagentToolStep } from "./subagent-activity-model"
-
-function ToolStatusIcon({ status }: { status: SubagentToolStep["status"] }) {
-    if (status === "started") return <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-link" />
-    if (status === "failed") return <CircleXIcon className="size-3 shrink-0 text-error" />
-    return <CheckIcon className="size-3 shrink-0 text-success" />
-}
 
 type SubagentToolDetailsMode = "none" | "inline"
 
@@ -26,6 +22,7 @@ function ToolStep({
 }) {
     const { t } = useUiTranslation()
     const [expanded, setExpanded] = useState(false)
+    const status = step.status === "started" ? "running" : step.status
     const statusLabel =
         step.status === "started"
             ? t("chatRows.common.status.running")
@@ -48,8 +45,11 @@ function ToolStep({
                 onClick={() => canExpandDetails && setExpanded((value) => !value)}
                 type="button">
                 <span className="w-4 shrink-0 text-right font-mono text-[10px] text-description tabular-nums">{index + 1}</span>
-                <ToolStatusIcon status={step.status} />
-                <span className="min-w-0 shrink-0 font-mono font-medium" data-testid="subagent-tool-step-name">
+                <ToolStatusIcon status={status} />
+                <span
+                    className="min-w-0 truncate font-mono font-medium"
+                    data-testid="subagent-tool-step-name"
+                    title={step.toolName}>
                     {step.toolName}
                 </span>
                 {summary && (
@@ -64,7 +64,7 @@ function ToolStep({
                     className="ml-auto flex shrink-0 items-center gap-1 text-[10px] text-description"
                     data-testid="subagent-tool-step-status">
                     {step.durationMs !== undefined && <span>{step.durationMs}ms</span>}
-                    <span>{statusLabel}</span>
+                    <span className={statusTone(status)}>{statusLabel}</span>
                     {canExpandDetails &&
                         (expanded ? <ChevronDownIcon className="size-3" /> : <ChevronRightIcon className="size-3" />)}
                 </span>
@@ -74,7 +74,7 @@ function ToolStep({
                     className="ml-7 min-w-0 border-l border-editor-group-border pl-2 pb-1 text-[11px]"
                     data-testid="subagent-tool-step-details">
                     {step.resultText && (
-                        <pre className="m-0 max-h-[160px] overflow-auto whitespace-pre-wrap break-words font-mono text-foreground/80">
+                        <pre className="m-0 whitespace-pre-wrap wrap-anywhere font-mono text-foreground/80">
                             {step.resultText}
                         </pre>
                     )}
@@ -92,7 +92,8 @@ export function SubagentToolTimeline({
     compact = false,
     className,
     detailsMode = "inline",
-    showHeader = true,
+    expanded,
+    onToggle,
 }: {
     events?: TaskActivityEvent[]
     steps?: readonly SubagentToolStep[]
@@ -100,24 +101,28 @@ export function SubagentToolTimeline({
     compact?: boolean
     className?: string
     detailsMode?: SubagentToolDetailsMode
-    showHeader?: boolean
+    expanded?: boolean
+    onToggle?: () => void
 }) {
     const { t } = useUiTranslation()
+    const [localExpanded, setLocalExpanded] = useState(true)
+    const open = expanded ?? localExpanded
     const projectedSteps = useMemo(() => steps ?? buildSubagentToolSteps(events, currentAttempt), [steps, events, currentAttempt])
     if (projectedSteps.length === 0) return null
 
     return (
-        <div className={cn("min-w-0", className)} data-testid="subagent-tool-timeline">
-            {showHeader && (
-                <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-description">
-                    <span>{t("chatRows.common.tools", { count: projectedSteps.length })}</span>
-                </div>
-            )}
-            <ol className={cn("m-0 list-none p-0", !compact && "space-y-0.5")}>
+        <SubagentWorkSection
+            ariaLabel={t(open ? "chatRows.subagent.collapseTools" : "chatRows.subagent.expandTools")}
+            contentClassName={className}
+            expanded={open}
+            onToggle={onToggle ?? (() => setLocalExpanded((value) => !value))}
+            scrollTestId="subagent-tools-scroll"
+            title={t("chatRows.subagent.section.tools", { count: projectedSteps.length })}>
+            <ol className={cn("m-0 min-w-0 list-none p-0", !compact && "space-y-0.5")} data-testid="subagent-tool-timeline">
                 {projectedSteps.map((step, index) => (
                     <ToolStep compact={compact} detailsMode={detailsMode} index={index} key={step.toolCallId} step={step} />
                 ))}
             </ol>
-        </div>
+        </SubagentWorkSection>
     )
 }

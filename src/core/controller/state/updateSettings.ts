@@ -8,9 +8,15 @@ import {
     MIN_AUTO_CONDENSE_TRIGGER_PERCENT,
 } from "@shared/auto-condense"
 import { resolveMaxParallelSubagents, resolveMaxParallelToolCalls } from "@shared/concurrency-limits"
+import {
+    DISABLED_ENVIRONMENT_RESET_INTERVAL,
+    isValidEnvironmentResetInterval,
+    MAX_ENVIRONMENT_RESET_INTERVAL,
+} from "@shared/environment-reset"
+import { focusPatch, focusSettings } from "@shared/FocusChainSettings"
 import { Empty } from "@shared/proto/dline/common"
 import { PlanActMode, McpDisplayMode as ProtoMcpDisplayMode, UpdateSettingsRequest } from "@shared/proto/dline/state"
-import type { SettingsKey } from "@shared/storage/state-keys"
+import type { Settings, SettingsKey } from "@shared/storage/state-keys"
 import { TelemetrySetting } from "@shared/TelemetrySetting"
 import { isUiLanguagePreference } from "@shared/UiLanguage"
 import { isLocalSearchEngineId } from "@shared/web-search"
@@ -72,6 +78,14 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             throw new Error(`Unsupported local web search engine: ${localWebSearchEngine}`)
         }
 
+        const focus = request.focusChainPatch ?? request.focusChainSettings
+        const focusEdit = focus && focusPatch(focus)
+        const { environmentResetInterval } = request
+        if (environmentResetInterval !== undefined && !isValidEnvironmentResetInterval(environmentResetInterval)) {
+            throw new Error(
+                `Environment reset interval must be an integer from ${DISABLED_ENVIRONMENT_RESET_INTERVAL} to ${MAX_ENVIRONMENT_RESET_INTERVAL} turns`,
+            )
+        }
         const shouldUpdateMinReserve = request.autoCondenseMinReserveTokens !== undefined
         const shouldUpdateMaxReserve = request.autoCondenseMaxReserveTokens !== undefined
         let resolvedMinReserveTokens: number | undefined
@@ -157,9 +171,10 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         }
 
         // Update plan/act separate models setting. An active Task must collapse
-        // its split bindings before the global unified-mode default is published.
+        // its split bindings before the workspace unified-mode default is published.
         if (request.planActSeparateModelsSetting !== undefined) {
-            const wasSeparate = controller.stateManager.getCanonicalSettingsKey("planActSeparateModelsSetting")
+            const wasSeparate = controller.stateManager.getWorkspaceSettingsKey("planActSeparateModelsSetting")
+            const workspaceBindings: Partial<Settings> = {}
             if (wasSeparate && !request.planActSeparateModelsSetting && controller.task) {
                 const settings = controller.task.owners.settings
                 const profileId = settings.mode === "plan" ? settings.planModeProfileId : settings.actModeProfileId
@@ -170,14 +185,15 @@ export async function updateSettings(controller: Controller, request: UpdateSett
                 const binding = { profileId: profileId ?? profileName, profileName }
                 settings.setProfileIdentityBindings({ plan: binding, act: binding })
                 await controller.task.owners.api.rebuild({ abortPrevious: true })
-                controller.stateManager.setGlobalStateBatch({
-                    planModeProfileId: profileId,
-                    planModeProfile: profileName,
-                    actModeProfileId: profileId,
-                    actModeProfile: profileName,
-                })
+                workspaceBindings.planModeProfileId = profileId
+                workspaceBindings.planModeProfile = profileName
+                workspaceBindings.actModeProfileId = profileId
+                workspaceBindings.actModeProfile = profileName
             }
-            controller.stateManager.setGlobalState("planActSeparateModelsSetting", request.planActSeparateModelsSetting)
+            await controller.stateManager.mutateWorkspaceDefaults(() => ({
+                ...workspaceBindings,
+                planActSeparateModelsSetting: request.planActSeparateModelsSetting,
+            }))
         }
 
         // Update checkpoints setting
@@ -212,7 +228,7 @@ export async function updateSettings(controller: Controller, request: UpdateSett
 
         if (request.mode !== undefined) {
             const mode = request.mode === PlanActMode.PLAN ? "plan" : "act"
-            controller.stateManager.setGlobalState("mode", mode)
+            await controller.stateManager.mutateWorkspaceDefaults(() => ({ mode }))
         }
 
         if (request.preferredLanguage !== undefined) {
@@ -316,6 +332,14 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             controller.stateManager.setGlobalState("imageGenerationEnabled", request.imageGenerationEnabled)
         }
 
+        if (request.speechInputEnabled !== undefined) {
+            controller.stateManager.setGlobalState("speechInputEnabled", request.speechInputEnabled)
+        }
+        if (request.speechProfileId !== undefined) {
+            // An empty selection returns to the automatic first available Profile.
+            controller.stateManager.setGlobalState("speechProfileId", request.speechProfileId.trim() || undefined)
+        }
+
         // Update Web Tools settings. Credentials must remain in Secret Storage.
         if (request.clineWebToolsEnabled !== undefined) {
             if (controller.task) {
@@ -411,24 +435,17 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             controller.stateManager.setGlobalState("autoCondenseMaxReserveTokens", resolvedMaxReserveTokens)
         }
 
-        // Update focus chain settings
-        if (request.focusChainSettings !== undefined) {
-            {
-                const currentSettings = controller.stateManager.getGlobalSettingsKey("focusChainSettings")
-                const wasEnabled = currentSettings?.enabled ?? false
-                const isEnabled = request.focusChainSettings.enabled
+        if (environmentResetInterval !== undefined) {
+            controller.stateManager.setGlobalState("environmentResetInterval", environmentResetInterval)
+        }
 
-                const focusChainSettings = {
-                    enabled: isEnabled,
-                    remindClineInterval: request.focusChainSettings.remindClineInterval,
-                }
-                controller.stateManager.setGlobalState("focusChainSettings", focusChainSettings)
-
-                // Capture telemetry when setting changes
-                if (wasEnabled !== isEnabled) {
-                    telemetryService.captureFocusChainToggle(isEnabled)
-                }
-            }
+        if (focusEdit && Object.keys(focusEdit).length) {
+            let toggled = false
+            const saved = await controller.stateManager.mutateGlobalSettingsKey("focusChainSettings", (latest) => {
+                toggled = focusEdit.enabled !== undefined && latest.enabled !== focusEdit.enabled
+                return { ...focusSettings(latest), ...focusEdit }
+            })
+            if (toggled) telemetryService.captureFocusChainToggle(saved.enabled)
         }
 
         // Update custom prompt choice
@@ -490,22 +507,6 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             controller.stateManager.setGlobalState("multiRootEnabled", !!request.multiRootEnabled)
         }
 
-        if (request.nativeToolCallEnabled !== undefined) {
-            controller.stateManager.setGlobalState("nativeToolCallEnabled", !!request.nativeToolCallEnabled)
-            if (controller.task) {
-                telemetryService.captureFeatureToggle(
-                    controller.task.owners.identity.taskIncarnationId,
-                    "native-tool-call",
-                    request.nativeToolCallEnabled,
-                    controller.task.owners.api.current().getModel().id,
-                )
-            }
-        }
-
-        if (request.enableParallelToolCalling !== undefined) {
-            controller.stateManager.setGlobalState("enableParallelToolCalling", !!request.enableParallelToolCalling)
-        }
-
         // Clamp on the way in as well as on the way out. Storing an out-of-range
         // value would leave the persisted document disagreeing with every reader
         // of it, and a later build that widened the range would silently adopt a
@@ -513,7 +514,7 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         if (request.maxParallelToolCalls !== undefined) {
             controller.stateManager.setGlobalState(
                 "maxParallelToolCalls",
-                resolveMaxParallelToolCalls(request.maxParallelToolCalls, true),
+                resolveMaxParallelToolCalls(request.maxParallelToolCalls),
             )
             controller.task?.owners.toolExecution.notifyToolConcurrencyLimitChanged()
         }
@@ -578,36 +579,40 @@ export async function updateSettings(controller: Controller, request: UpdateSett
             imageProfile: request.imageProfile,
         })
         const didChangeProfile = request.planModeProfile !== undefined || request.actModeProfile !== undefined
+        const profileUpdates: Partial<Settings> = {}
         if (request.planModeProfile !== undefined) {
-            controller.stateManager.setGlobalState("planModeProfile", request.planModeProfile)
+            profileUpdates.planModeProfile = request.planModeProfile
         }
         if (request.actModeProfile !== undefined) {
             Logger.info("[updateSettings] setting actModeProfile=", request.actModeProfile)
-            controller.stateManager.setGlobalState("actModeProfile", request.actModeProfile)
+            profileUpdates.actModeProfile = request.actModeProfile
         }
         if (request.imageProfileId !== undefined) {
-            controller.stateManager.setGlobalState("imageProfileId", request.imageProfileId)
+            profileUpdates.imageProfileId = request.imageProfileId
         }
         if (request.imageProfile !== undefined) {
-            controller.stateManager.setGlobalState("imageProfile", request.imageProfile)
+            profileUpdates.imageProfile = request.imageProfile
         }
 
         // Synchronize profiles when unified mode is active (planActSeparateModelsSetting = false)
         if (didChangeProfile) {
-            const separateModels = controller.stateManager.getGlobalSettingsKey("planActSeparateModelsSetting")
+            const separateModels = controller.stateManager.getWorkspaceSettingsKey("planActSeparateModelsSetting")
 
             if (separateModels === false) {
                 // Unified mode: synchronize both profiles to the same value
                 const newProfile = request.planModeProfile || request.actModeProfile
                 if (newProfile) {
                     Logger.info("[updateSettings] Unified mode: synchronizing both profiles to", newProfile)
-                    controller.stateManager.setGlobalState("planModeProfile", newProfile)
-                    controller.stateManager.setGlobalState("actModeProfile", newProfile)
+                    profileUpdates.planModeProfile = newProfile
+                    profileUpdates.actModeProfile = newProfile
                 }
             }
 
-            // Global profile changes are welcome/new-task defaults only. Existing
+            // Profile defaults belong to the bound workspace document. Existing
             // tasks retain their task-local bindings and handlers unchanged.
+        }
+        if (Object.keys(profileUpdates).length > 0) {
+            await controller.stateManager.mutateWorkspaceDefaults(() => profileUpdates)
         }
 
         // A successful Settings RPC is a durable commit boundary. Reconfigure
@@ -616,6 +621,7 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         const flushStartedAt = performance.now()
         await controller.stateManager.flushPendingState()
         const flushMs = Math.round(performance.now() - flushStartedAt)
+        if (request.mcpEnabled !== undefined) controller.mcpHub.refreshMcpUsage()
         const configureStartedAt = performance.now()
         if (!isUiLanguageOnly) await controller.configureGlobalComponents()
         const configureMs = Math.round(performance.now() - configureStartedAt)
@@ -630,7 +636,7 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         // `onSyncExternalChange` only covers commits observed from another
         // process, so a local RPC would otherwise never invalidate.
         const publishStartedAt = performance.now()
-        if (controller.task && settingsAffectPromptFreshness(fields as SettingsKey[])) {
+        if (controller.task && (focusEdit?.enabled !== undefined || settingsAffectPromptFreshness(fields as SettingsKey[]))) {
             await controller.task.owners.prompt.flush("settings")
         } else {
             await controller.postStateToWebview()

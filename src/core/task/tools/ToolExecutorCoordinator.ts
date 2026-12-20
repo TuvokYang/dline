@@ -3,8 +3,12 @@ import { formatResponse } from "@core/prompts/responses"
 import { CLINE_MCP_TOOL_IDENTIFIER } from "@/shared/mcp"
 import { Logger } from "@/shared/services/Logger"
 import { DlineDefaultTool } from "@/shared/tools"
-import { prepareRegisteredToolAdmission, type ToolAdmissionSnapshot } from "../executors/tool/ToolAdmissionRegistry"
-import type { ToolApprovalPresentation, ToolPreflightResult, ToolSideEffect } from "../executors/tool/ToolPreflight"
+import {
+    prepareRegisteredToolAdmission,
+    type RegisteredToolAdmissionInput,
+    type ToolAdmissionSnapshot,
+} from "../executors/tool/ToolAdmissionRegistry"
+import type { ToolApprovalPresentation, ToolPreflightResult } from "../executors/tool/ToolPreflight"
 import { rejectToolCall } from "../executors/tool/ToolPreflight"
 import {
     authorizeExplicitToolExecution,
@@ -19,6 +23,7 @@ import { AskFollowupQuestionToolHandler } from "./handlers/AskFollowupQuestionTo
 import { AttemptCompletionHandler } from "./handlers/AttemptCompletionHandler"
 import { BrowserToolHandler } from "./handlers/BrowserToolHandler"
 import { ExecuteCommandToolHandler } from "./handlers/ExecuteCommandToolHandler"
+import { FilesystemOperationToolHandler } from "./handlers/FilesystemOperationToolHandler"
 import { FindReferencesHandler } from "./handlers/FindReferencesHandler"
 import { FocusChainHandler } from "./handlers/FocusChainHandler"
 import { GenerateExplanationToolHandler } from "./handlers/GenerateExplanationToolHandler"
@@ -33,7 +38,9 @@ import { NewTaskHandler } from "./handlers/NewTaskHandler"
 import { PhaseReportHandler } from "./handlers/PhaseReportHandler"
 import { QnaRespondHandler } from "./handlers/QnaRespondHandler"
 import { ReadFileToolHandler } from "./handlers/ReadFileToolHandler"
+import { ReadUiPreviewToolHandler } from "./handlers/ReadUiPreviewToolHandler"
 import { RenameSymbolHandler } from "./handlers/RenameSymbolHandler"
+import { RenderUiToolHandler } from "./handlers/RenderUiToolHandler"
 import { ReplaceTextHandler } from "./handlers/ReplaceTextHandler"
 import { ReportBugHandler } from "./handlers/ReportBugHandler"
 import { SearchFilesToolHandler } from "./handlers/SearchFilesToolHandler"
@@ -113,6 +120,7 @@ const WORKSPACE_MUTATION_TOOLS = new Set<DlineDefaultTool>([
     DlineDefaultTool.FILE_EDIT,
     DlineDefaultTool.NEW_RULE,
     DlineDefaultTool.APPLY_PATCH,
+    DlineDefaultTool.FILESYSTEM_OPERATION,
     DlineDefaultTool.REPLACE_TEXT,
     DlineDefaultTool.RENAME,
 ])
@@ -252,6 +260,10 @@ export class ToolExecutorCoordinator {
         [DlineDefaultTool.NEW_RULE]: (v: ToolValidator) =>
             new SharedToolHandler(DlineDefaultTool.NEW_RULE, new WriteToFileToolHandler(v)),
         [DlineDefaultTool.APPLY_PATCH]: (_v: ToolValidator) => new ApplyPatchHandler(_v),
+        [DlineDefaultTool.FILESYSTEM_OPERATION]: () => new FilesystemOperationToolHandler(),
+        [DlineDefaultTool.PREVIEW]: () => new RenderUiToolHandler(),
+        [DlineDefaultTool.LEGACY_RENDER_UI]: () => undefined,
+        [DlineDefaultTool.READ_UI_PREVIEW]: () => new ReadUiPreviewToolHandler(),
         [DlineDefaultTool.GENERATE_EXPLANATION]: (_v: ToolValidator) => new GenerateExplanationToolHandler(),
         [DlineDefaultTool.GENERATE_IMAGE]: (_v: ToolValidator) => new GenerateImageToolHandler(),
         [DlineDefaultTool.USE_SUBAGENT]: (_v: ToolValidator) => new UseSubagentToolHandler(),
@@ -321,7 +333,7 @@ export class ToolExecutorCoordinator {
     prepareAdmission<T>(
         block: ToolUse,
         snapshot: ToolAdmissionSnapshot,
-        run: ToolSideEffect<T>,
+        run: RegisteredToolAdmissionInput<T>["run"],
         snapshotProvider?: () => ToolAdmissionSnapshot,
     ): ToolPreflightResult<T> {
         const canonicalToolName = this.canonicalToolName(block.name)
@@ -339,8 +351,8 @@ export class ToolExecutorCoordinator {
                       snapshot.settings.enableNotifications,
                   )
                 : undefined
-        const observedRun = snapshot.inheritsApproval
-            ? () =>
+        const observedRun: RegisteredToolAdmissionInput<T>["run"] = snapshot.inheritsApproval
+            ? (filesystem) =>
                   new ToolExecutionObservation({
                       taskId: snapshot.taskId,
                       toolName: canonicalToolName,
@@ -348,7 +360,7 @@ export class ToolExecutorCoordinator {
                       native: false,
                       scope: "subagent",
                       parent: "ambient",
-                  }).run(run)
+                  }).run(() => run(filesystem))
             : run
         return prepareRegisteredToolAdmission({
             canonicalToolName: canonicalToolName as DlineDefaultTool,
@@ -390,6 +402,7 @@ export class ToolExecutorCoordinator {
         if (toolName === DlineDefaultTool.LEGACY_ACT_MODE_RESPOND) return DlineDefaultTool.WORKING_RESPOND
         // status_update was renamed to phase_report in the same way.
         if (toolName === DlineDefaultTool.LEGACY_STATUS_UPDATE) return DlineDefaultTool.PHASE_REPORT
+        if (toolName === DlineDefaultTool.LEGACY_RENDER_UI) return DlineDefaultTool.PREVIEW
         return toolName
     }
 

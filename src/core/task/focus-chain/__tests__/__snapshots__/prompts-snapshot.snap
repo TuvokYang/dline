@@ -12,7 +12,7 @@ Use `task_progress` only when completion state or the current work changes:
 - You may report exactly one existing `- [ ]` item by itself to identify the current work.
 - When reporting completed items, you may append exactly one existing `- [ ]` item to identify the next current work.
 - Omit `task_progress` when neither completion state nor current work changed.
-- Complete items in strict order. Use `change_todo_list` with user approval to change list structure.
+- Complete items in strict order. When the task changes, you MUST reconcile the list immediately. If scope or order requires a structural change, request approval with `change_todo_list` before the changed work. Preserve valid completions and pending outcomes.
 
 ### attemptCompletionBlocked
 ATTEMPT_COMPLETION BLOCKED — The TODO list still has unchecked items.
@@ -50,7 +50,10 @@ Complete items in strict order FIRST. If the plan needs to change, use change_to
 
 ACT MODE is active. In the next tool call that supports `task_progress`, create the initial TODO list with a `# Title`, optional `## Section` headings, and at least one non-empty `- [ ]` item.
 
+Name one verifiable result per item. Separate independent outcomes, not the files or commands needed to achieve each one.
+
 After creation:
+- Update as soon as work advances or the task changes; do not wait for a reminder.
 - Follow the stored item text and order exactly.
 - Report only newly completed exact `- [x]` items. You may also report one exact `- [ ]` item, either by itself to identify the current work or after completed items to identify the next work.
 - Use `change_todo_list` with user approval to change the list structure.
@@ -81,7 +84,10 @@ Use `task_progress` only when completion state or the current work changes:
 - You may report exactly one existing `- [ ]` item by itself to identify the current work.
 - When reporting completed items, you may append exactly one existing `- [ ]` item to identify the next current work.
 - Omit `task_progress` when neither completion state nor current work changed.
-- Complete items in strict order. Use `change_todo_list` with user approval to change list structure.
+- Complete items in strict order. When the task changes, you MUST reconcile the list immediately. If scope or order requires a structural change, request approval with `change_todo_list` before the changed work. Preserve valid completions and pending outcomes.
+
+### progressCheck
+<focus_chain_reminder kind="progress">Check for verified outcomes that are not yet marked complete. Strongly prefer including the exact task_progress update with your next tool call that supports it. If nothing changed, omit the parameter and continue working. Never mark unfinished work complete just to satisfy this reminder.</focus_chain_reminder>
 
 ### recommended
 # TODO LIST RECOMMENDED
@@ -91,31 +97,21 @@ When starting a multi-step task, create a TODO list through `task_progress` with
 
 Create the initial TODO list through `task_progress`. Pass the complete list once, with a `# Title`, optional `## Section` headings, and at least one non-empty `- [ ]` item. Afterward, report only exact existing items whose completion state or current-work selection changed.
 
-**Example initial creation:**
+Use one item per independently verifiable outcome, not one broad phase or one item per file. Example:
 ```
-# Implement feature X
-## Analyze
-- [ ] Review existing code
-- [ ] Identify affected modules
-## Implement
-- [ ] Write core logic
-- [ ] Add error handling
-## Verify
-- [ ] Run tests
-- [ ] Check edge cases
+# Save workspace settings
+- [ ] Keep unsaved edits visible during refresh
+- [ ] Restore saved values after reopening the workspace
+- [ ] Verify a failed save preserves the draft for retry
 ```
 
-**After initial creation, report only exact existing items whose completion or current-work state changed:**
+After confirming the first result and starting the next:
 ```
-- [x] Review existing code
-- [x] Identify affected modules
-- [ ] Write core logic
+- [x] Keep unsaved edits visible during refresh
+- [ ] Restore saved values after reopening the workspace
 ```
 
-A single exact unchecked item may be sent by itself to identify the current work:
-```
-- [ ] Add error handling
-```
+If the task changes, update immediately. Use `change_todo_list` for structural changes to an unfinished list.
 
 ### reminder
 
@@ -124,7 +120,7 @@ Use `task_progress` only when completion state or the current work changes:
 - You may report exactly one existing `- [ ]` item by itself to identify the current work.
 - When reporting completed items, you may append exactly one existing `- [ ]` item to identify the next current work.
 - Omit `task_progress` when neither completion state nor current work changed.
-- Complete items in strict order. Use `change_todo_list` with user approval to change list structure.
+- Complete items in strict order. When the task changes, you MUST reconcile the list immediately. If scope or order requires a structural change, request approval with `change_todo_list` before the changed work. Preserve valid completions and pending outcomes.
 
 ### skipOrderRejected
 TODO list update rejected. Complete items in order. You marked a later item complete while an earlier item remains unchecked. This is the second order violation, so the update was not applied.
@@ -138,6 +134,9 @@ To change the order, use change_todo_list to get user authorization. Continue re
 
 ### skipOrderWarning
 TODO list warning. You marked a later item complete while an earlier item remains unchecked. The update was accepted once; the next order violation will be rejected. Use `change_todo_list` with user approval if the order must change.
+
+### slowItem
+<focus_chain_reminder kind="slow_item">30-minute check-in on the current TODO: Is progress on track? If so, skip the report and keep moving. If progress has slowed, use phase_report to briefly explain the cause and your next step. If a self-imposed requirement is causing the delay, drop it, revisit the user's earlier requests and project conventions, and choose a faster approach. Continue working in the same turn.</focus_chain_reminder>
 
 ### tamperingRejected
 TODO list update rejected. The submitted `task_progress` changes the stored list structure while unchecked items remain. Continue from the stored TODO list and report only exact existing items whose completion state or current-work selection changed. Use `change_todo_list` with user approval to change the structure.

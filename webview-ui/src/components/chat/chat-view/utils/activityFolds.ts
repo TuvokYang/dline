@@ -9,6 +9,7 @@ import {
     isBrowserSession,
     isExplorationRun,
 } from "./chatRowKinds"
+import { isRoundStartCheckpoint } from "./checkpointRows"
 import { groupExplorationRounds } from "./explorationRuns"
 import { type FoldContext, failedWorkKind, failedWorkUnits, isFoldableWorkEnd, rowState } from "./foldContext"
 import type { FoldUsageByRequest } from "./foldUsageBinding"
@@ -37,7 +38,8 @@ export const STANDARD_FOLD: FoldOptions = { level: "none" }
  * - `rounds`: which request rounds one block may hold. `single` keeps a block
  *   inside one round; `any` lets it merge finished rounds the way the coarser
  *   levels always have.
- * - `userTurnOnly`: whether nothing before the first user message of a run folds.
+ * - `turnScope`: whether a block needs an explicit user row, can continue a
+ *   turn that began before the loaded window, or needs no turn at all.
  * - `cutsAtAssistant`: whether prose and assistant updates end the block they
  *   would otherwise join.
  * - `splitsCrossRoundRuns`: whether a row whose own members span several rounds
@@ -46,15 +48,15 @@ export const STANDARD_FOLD: FoldOptions = { level: "none" }
  */
 interface FoldPolicy {
     readonly rounds: "single" | "any"
-    readonly userTurnOnly: boolean
+    readonly turnScope: "explicit" | "window" | "any"
     readonly cutsAtAssistant: boolean
     readonly splitsCrossRoundRuns: boolean
 }
 
 export const FOLD_POLICIES: Record<Exclude<AggressiveRenderingLevel, "none">, FoldPolicy> = {
-    round: { rounds: "single", userTurnOnly: true, cutsAtAssistant: true, splitsCrossRoundRuns: true },
-    message_segment: { rounds: "any", userTurnOnly: false, cutsAtAssistant: true, splitsCrossRoundRuns: false },
-    user_turn: { rounds: "any", userTurnOnly: true, cutsAtAssistant: false, splitsCrossRoundRuns: false },
+    round: { rounds: "single", turnScope: "explicit", cutsAtAssistant: true, splitsCrossRoundRuns: true },
+    message_segment: { rounds: "any", turnScope: "any", cutsAtAssistant: true, splitsCrossRoundRuns: false },
+    user_turn: { rounds: "any", turnScope: "window", cutsAtAssistant: false, splitsCrossRoundRuns: false },
 }
 
 /** Whether a level's blocks keep to one request round. */
@@ -93,6 +95,13 @@ export function foldActivity(rows: ChatRow[], options: FoldOptions, context: Fol
     const classes = prepared.map((row, index) => classifyFoldRow(row, index === prepared.length - 1, options, context))
     const rounds = roundOfRows(prepared, classes, context)
     const ended = endedRows(prepared, classes, rounds)
+    // A completed round-start marker is independently restorable even while
+    // the following request is live. Splitters still stay outside the block.
+    if (options.level === "user_turn") {
+        prepared.forEach((row, index) => {
+            if (!Array.isArray(row) && isRoundStartCheckpoint(row)) ended[index] = true
+        })
+    }
     const spans = foldingSpans(classes, rounds, ended, policy)
     const kind = options.level === "user_turn" ? "turn" : "segment"
     const folded = applySpans(prepared, spans, (span) => buildFold(prepared.slice(span.start, span.end), kind, context))
@@ -185,10 +194,12 @@ function splitMixedExplorationRuns(rows: ChatRow[], options: FoldOptions, contex
     if (!rows.some(isExplorationRun)) return rows
     const units = splitCrossRoundRuns(rows)
     const classes = units.map((row, index) => classifyFoldRow(row, index === units.length - 1, options, context))
-    const ended = endedRows(units, classes, roundOfRows(units, classes, context))
+    const rounds = roundOfRows(units, classes, context)
+    const ended = endedRows(units, classes, rounds)
     const finished = new Set<number>()
     units.forEach((row, index) => {
         if (classes[index] !== "activity" || !ended[index]) return
+        if (options.level === "user_turn" && rounds[index] === 0) return
         for (const member of Array.isArray(row) ? row : [row]) finished.add(member.ts)
     })
     return rows.flatMap((row) => {
@@ -198,12 +209,21 @@ function splitMixedExplorationRuns(rows: ChatRow[], options: FoldOptions, contex
                 .flatMap((entry) => (Array.isArray(entry) ? entry : [entry]))
                 .every((member) => finished.has(member.ts)),
         )
-        if (complete.every((value) => value === complete[0])) return [row]
+        const separateMarkers = options.level === "user_turn" && row._rounds.some((r, i) => r.checkpoint && !complete[i])
+        if (!separateMarkers && complete.every((value) => value === complete[0])) return [row]
         const result: ChatRow[] = []
         let start = 0
         for (let end = 1; end <= row._rounds.length; end += 1) {
             if (end < row._rounds.length && complete[end] === complete[start]) continue
-            result.push(...groupExplorationRounds(row._rounds.slice(start, end)))
+            const slice = row._rounds.slice(start, end)
+            if (separateMarkers && !complete[start]) {
+                // An exploration row renders its own first marker. Give the fold
+                // step ownership of that marker without copying it into both rows.
+                for (const round of slice) {
+                    if (round.checkpoint) result.push(round.checkpoint)
+                    result.push(...round.entries)
+                }
+            } else result.push(...groupExplorationRounds(slice))
             start = end
         }
         return result
@@ -226,18 +246,18 @@ export function classifyFoldRow(row: ChatRow, isLastRow: boolean, options: FoldO
     if (isUserRow(row)) return "user"
     if (isTurnEndRow(row)) return "turn_end"
     if (isSplitterMessage(row, options, context) || (isLastRow && row.type === "ask")) return "splitter"
-    if (isAssistantMessage(row)) return "assistant"
+    if (row.say === "tool" || row.ask === "tool") {
+        const name = toolName(row)
+        // A preview is a user-facing result with its own manual disclosure.
+        if (name === "uiPreview") return "splitter"
+        if (row.type === "say" && name && ASSISTANT_TOOLS.has(name)) return "assistant"
+    }
+    if (row.type === "say" && row.say === "text") return "assistant"
     return "activity"
 }
 
 function isUserRow(message: UiMessage): boolean {
     return message.type === "say" && (message.say === "task" || message.say === "user_feedback")
-}
-
-function isAssistantMessage(message: UiMessage): boolean {
-    if (message.type !== "say") return false
-    if (message.say === "text") return true
-    return message.say === "tool" && ASSISTANT_TOOLS.has(toolName(message) ?? "")
 }
 
 function toolName(message: UiMessage): string | undefined {
@@ -372,7 +392,9 @@ function foldingSpans(
     const spans: Span[] = []
     let start = -1
     let blockRound = 0
-    let inUserTurn = false
+    // The title can be outside the list, and pagination can omit the user row.
+    // Round zero still protects the incomplete leading request below.
+    let inUserTurn = policy.turnScope === "window"
     // A block is kept even when it holds only a restore point: the reader must be
     // able to reach that checkpoint, and a turn whose work was a single marker
     // would otherwise lose its Restore control behind no block at all.
@@ -388,11 +410,8 @@ function foldingSpans(
             inUserTurn = kind === "user"
             continue
         }
-        const eligible = policy.cutsAtAssistant
-            ? kind === "activity" && (!policy.userTurnOnly || inUserTurn)
-            : policy.userTurnOnly
-              ? inUserTurn && isFoldable(kind)
-              : isFoldable(kind)
+        const eligible =
+            (policy.turnScope === "any" || inUserTurn) && (policy.cutsAtAssistant ? kind === "activity" : isFoldable(kind))
         if (!eligible || !ended[index] || rounds[index] === 0) {
             close(index)
             continue

@@ -21,6 +21,10 @@ The **Auto-approve:** bar sits directly above the chat input. Clicking it opens 
 | └ **Read all files** | Reading files outside the workspace | Off |
 | **Edit project files** | Creating and editing files in the workspace | Off |
 | └ **Edit all files** | Creating and editing files outside the workspace | Off |
+| **Create, copy, move or rename project files** | Filesystem tool operations to create, copy, move, or rename entries in the project | Off |
+| └ **Create, copy, move or rename all files** | Allow these operations to involve paths outside the project | Off |
+| **Delete project files** | Filesystem tool deletion within the project; overwriting an existing destination also requires the matching file operation permission | Off |
+| └ **Delete all files** | Allow deletion outside the project | Off |
 | **Execute safe commands** | Commands the model marks as safe | On |
 | └ **Execute all commands** | Every command | Off |
 | **Use the browser** | Browser automation | Off |
@@ -56,14 +60,15 @@ The `DLINE_COMMAND_PERMISSIONS` environment variable configures allow and deny r
 
 ## Notifications
 
-**Enable notifications** at the bottom of the menu is off by default and notes "Notifications may show abbreviated tool details for safety and privacy." When it is on, Dline sends system notifications when:
+Turn on **Enable notifications** at the bottom of the auto-approve menu. It is off by default. This setting does not grant approval. For local and remote tasks, a visible Dline view in the foreground VS Code window can show a quick review card without switching tasks.
 
-- an action needs your approval;
-- a task completes;
-- Dline asks you a question;
-- an auto-approved command has been running for more than 30 seconds.
+- **Approval needed**: Check the project and action, including the command and working directory when shown. Add an optional note, then choose **Approve** or **Reject**. Either choice sends the note to the requesting task.
+- **Reply needed**: Type any additional details first. Selecting one option immediately sends it with your text. For a free-form reply, open the task.
+- Hover over the summary or focus it with the keyboard to see the task ID, full text, and any checklist. **Focus task** opens the original message. Focusing, collapsing, or dismissing a card does not answer it.
 
-Whether notifications appear depends on your operating system settings.
+When desktop VS Code is in the background or minimized, Dline first tries a local desktop banner if permission is already granted. Click it to open the card. If the view or banner is unavailable, look for **Quick review** in a VS Code window notification. System settings can suppress banners. If a submission is not confirmed, check the original task before retrying.
+
+Local task completion keeps the native notification, including click-to-focus on Windows. For a remote task, the completion alert goes to the connected VS Code client, not the server. Use **View task** in the window notification or click the completion banner to open the result.
 
 ## YOLO mode
 

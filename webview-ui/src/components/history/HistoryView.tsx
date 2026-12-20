@@ -5,6 +5,7 @@ import Fuse from "fuse.js"
 import { FunnelIcon } from "lucide-react"
 import { memo, useCallback, useEffect, useMemo, useState } from "react"
 import { GroupedVirtuoso } from "react-virtuoso"
+import { viewScroll } from "@/components/common/viewScroll"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
 import { useExtensionState } from "@/context/ExtensionStateContext"
@@ -327,7 +328,7 @@ const HistoryView = ({ onDone }: HistoryViewProps) => {
     )
 
     return (
-        <div className="fixed overflow-hidden inset-0 flex flex-col w-full">
+        <main className="view-column fixed inset-0 flex flex-col overflow-hidden">
             {/* HEADER */}
             <ViewHeader environment={environment} onDone={onDone} title={t("shell.history.title")} />
 
@@ -430,6 +431,7 @@ const HistoryView = ({ onDone }: HistoryViewProps) => {
             {/* HISTORY ITEMS */}
             <div className="flex-grow overflow-y-auto m-0 w-full py-2">
                 <GroupedVirtuoso
+                    {...viewScroll}
                     className="flex-grow overflow-y-scroll"
                     groupContent={(index) => (
                         <div className="px-4 py-2 text-xs font-bold uppercase tracking-wide sticky top-0 z-10 text-description bg-sidebar-background border-b-border-panel">
@@ -496,7 +498,7 @@ const HistoryView = ({ onDone }: HistoryViewProps) => {
                     </Button>
                 )}
             </div>
-        </div>
+        </main>
     )
 }
 

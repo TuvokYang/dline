@@ -1,9 +1,9 @@
 /**
  * OpenRouter `GET /v1/models`.
  *
- * The catalog is fully derived from the listing, so it replaces the stored one
- * rather than overlaying it. OpenRouter publishes prices as per-token strings
- * and reports modality instead of explicit capability flags.
+ * Declared listing fields overlay the stored per-model metadata; capabilities
+ * the listing omits remain local. OpenRouter publishes prices as per-token
+ * strings and reports modality instead of explicit capability flags.
  *
  * Vendor-specific corrections (restricted context windows, cache prices the
  * listing omits, the `:1m` Sonnet variants) live in the handler's post-process
@@ -11,7 +11,7 @@
  */
 
 import { flatMeteredPricing } from "@shared/providers/pricing-shape"
-import type { ModelCapabilities, ModelPricing } from "@shared/providers/types"
+import type { ModelCapabilities, ModelInfo, ModelPricing } from "@shared/providers/types"
 import type { ProviderModelReconciliationMode } from "../../provider-model-reconciliation"
 import { isRecord, ModelListingSource, readPerMillionPrice, readPositiveNumber, readString } from "../model-listing-source"
 
@@ -24,15 +24,19 @@ function readSupportedParameters(raw: unknown): string[] {
 }
 
 /** OpenRouter reports modality either as `"text+image->text"` or as a list of modalities. */
-function supportsImageModality(raw: unknown): boolean {
+function supportsImageModality(raw: unknown, readInputModalities = false): boolean | undefined {
     if (!isRecord(raw) || !isRecord(raw.architecture)) {
-        return false
+        return undefined
     }
     const modality = raw.architecture.modality
     if (typeof modality === "string") {
         return modality.includes("image")
     }
-    return Array.isArray(modality) && modality.some((value) => typeof value === "string" && value.includes("image"))
+    if (Array.isArray(modality)) {
+        return modality.some((value) => typeof value === "string" && value.includes("image"))
+    }
+    const inputs = readInputModalities ? raw.architecture.input_modalities : undefined
+    return Array.isArray(inputs) ? inputs.includes("image") : undefined
 }
 
 // Vendors that republish an OpenRouter-shaped catalog subclass this, so the
@@ -75,7 +79,7 @@ export class OpenRouterModelSource extends ModelListingSource {
         return {
             maxTokens: this.readMaxTokens(raw) ?? 0,
             contextWindow: this.readContextWindow(raw) ?? 0,
-            supportsImages: supportsImageModality(raw),
+            supportsImages: supportsImageModality(raw) ?? false,
             // The listing states no cache flag, so the capability stays unresolved
             // here and the product default applies. Writing `false` would deny
             // caching for every model this source publishes.
@@ -101,4 +105,31 @@ export class OpenRouterModelSource extends ModelListingSource {
     }
 }
 
-export const openRouterModelSource = new OpenRouterModelSource()
+// Cline reuses the wire-format reader above, not OpenRouter's public-catalog policy.
+class PublicOpenRouterModelSource extends OpenRouterModelSource {
+    readonly publicCatalog = true
+    override readonly reconciliation: ProviderModelReconciliationMode = "overlay-remote"
+
+    protected override toModelInfo(raw: unknown, modelId: string): ModelInfo {
+        return {
+            ...super.toModelInfo(raw, modelId),
+            name: readString(raw, "name"),
+            description: readString(raw, "description"),
+        }
+    }
+
+    protected override readCapabilities(raw: unknown): ModelCapabilities {
+        return {
+            ...super.readCapabilities(raw),
+            maxTokens: this.readMaxTokens(raw),
+            contextWindow: this.readContextWindow(raw),
+            supportsImages: supportsImageModality(raw, true),
+            supportsTools:
+                isRecord(raw) && Array.isArray(raw.supported_parameters)
+                    ? readSupportedParameters(raw).includes("tools")
+                    : undefined,
+        }
+    }
+}
+
+export const openRouterModelSource = new PublicOpenRouterModelSource()

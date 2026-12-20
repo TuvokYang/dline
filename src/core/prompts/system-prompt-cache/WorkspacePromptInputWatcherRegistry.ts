@@ -1,5 +1,6 @@
 import path from "node:path"
 import { getRuleSourceCache } from "@core/context/instructions/user-instructions/RuleSourceCache"
+import { getWorkspaceCapabilityCatalogRegistry } from "@core/prompts/capabilities/WorkspaceCapabilityCatalog"
 import { Logger } from "@shared/services/Logger"
 import type { ChokidarOptions } from "chokidar"
 import type { PathWatcher } from "@/services/file-watch/watchPaths"
@@ -120,8 +121,9 @@ export class WorkspacePromptInputWatcherRegistry {
     ): WorkspaceWatcherEntry {
         const subscribers = new Set<WatcherSubscriber>([firstSubscriber])
         const trackedPathSubscribers = new Map<string, Set<WatcherSubscriber>>()
+        const cwd = path.resolve(request.cwd)
         const watcher = new PromptInputFileWatcher({
-            taskId: `workspace:${path.resolve(request.cwd)}`,
+            taskId: `workspace:${cwd}`,
             cwd: request.cwd,
             globalRulesDirectory: request.globalRulesDirectory,
             workflowDirectories: request.workflowDirectories,
@@ -133,6 +135,10 @@ export class WorkspacePromptInputWatcherRegistry {
                     // subscribed to this warm watcher, so edits between tasks never leave stale
                     // snapshots or directory listings behind.
                     getRuleSourceCache().invalidateChange(change.absolutePath)
+                }
+                // Invalidate once, including the gap between two panel or task subscriptions.
+                if (change.kind !== "rule" && change.kind !== "scoped_agents") {
+                    getWorkspaceCapabilityCatalogRegistry().invalidateWorkspace(cwd, change)
                 }
                 const recipients =
                     change.kind === "scoped_agents"

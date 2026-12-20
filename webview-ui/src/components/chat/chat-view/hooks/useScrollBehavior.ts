@@ -6,7 +6,7 @@ import { ListRange, VirtuosoHandle } from "react-virtuoso"
 import { type RowExpansionOrigin, ScrollBehavior } from "../types/chatTypes"
 import { findGroupedMessageByTs, resolveMessageRowExpanded, toggleMessageRowExpansion } from "../utils/messageUtils"
 import { createScrollArbiter, LAYOUT_SETTLE_RETRY_MS, type ScrollRequest } from "../utils/scrollArbiter"
-import { nestedScrollerConsumesWheel } from "../utils/scrollUtils"
+import { nestedScrollerConsumesWheel, scrollToBottomEdge } from "../utils/scrollUtils"
 
 // Height of the sticky user message header (padding + content)
 const STICKY_HEADER_HEIGHT = 32
@@ -160,30 +160,10 @@ export function useScrollBehavior(
         // Range changed callback - we now use scroll position instead
         // but keep this for potential future use
     }, [])
-    // Refs for computing the last rendered Virtuoso row index.
-    // The chat can group many messages into one row, so scroll targets must use
-    // rendered row offsets instead of message indexes or totalMessageCount.
-    const groupedLenRef = useRef(groupedMessages.length)
-    groupedLenRef.current = groupedMessages.length
 
-    const getLastRenderedRowIndex = useCallback(() => {
-        const len = groupedLenRef.current
-        return len - 1
+    const performScrollToBottom = useCallback((behavior: "auto" | "smooth") => {
+        scrollToBottomEdge(virtuosoRef, behavior)
     }, [])
-
-    const performScrollToBottom = useCallback(
-        (behavior: "auto" | "smooth") => {
-            const lastIdx = getLastRenderedRowIndex()
-            if (lastIdx >= 0) {
-                virtuosoRef.current?.scrollToIndex({
-                    index: lastIdx,
-                    align: "end",
-                    behavior,
-                })
-            }
-        },
-        [getLastRenderedRowIndex],
-    )
 
     // User-initiated smooth scroll (e.g., to-bottom button). Automatic
     // streaming scrolls use instant behavior to avoid competing animations.
@@ -350,7 +330,7 @@ export function useScrollBehavior(
         (ts: number, origin: RowExpansionOrigin = "user") => {
             const location = findGroupedMessageByTs(groupedMessages, ts)
             const message = location?.message
-            const isCollapsing = resolveMessageRowExpanded(message, expandedRows)
+            const isCollapsing = resolveMessageRowExpanded(message, expandedRows, messages)
             const lastGroup = groupedMessages.at(-1)
             const isLast = location?.groupIndex === groupedMessages.length - 1
             const isSecondToLast = location?.groupIndex === groupedMessages.length - 2
@@ -361,7 +341,7 @@ export function useScrollBehavior(
                 lastGroup?.say === "api_req_started" &&
                 !expandedRows[lastGroup.ts]
 
-            setExpandedRows((prev) => toggleMessageRowExpansion(message, prev))
+            setExpandedRows((prev) => toggleMessageRowExpansion(message, prev, messages))
 
             // A reader who expands a row takes the viewport. A row that expands
             // itself does not: a reopened task's still-"running" command did, and
@@ -387,7 +367,7 @@ export function useScrollBehavior(
             }
             // When expanding, don't scroll - let the element expand in place
         },
-        [groupedMessages, expandedRows, scrollToBottomAuto, isAtBottom, setExpandedRows],
+        [groupedMessages, expandedRows, messages, scrollToBottomAuto, isAtBottom, setExpandedRows],
     )
 
     // A fold is only toggled by the reader, who takes the viewport before the

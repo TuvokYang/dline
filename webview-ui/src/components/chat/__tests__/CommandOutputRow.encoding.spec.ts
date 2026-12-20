@@ -10,12 +10,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import {
-    getCommandEnvironmentLabel,
-    getCommandOutputSummary,
-    sanitizeCommandOutput,
-    stripCommandPromptArtifacts,
-} from "../command-output"
+import { getCommandEnvironmentLabel, sanitizeCommandOutput, stripCommandPromptArtifacts } from "../command-output"
 
 const sanitizeControlChars = sanitizeCommandOutput
 
@@ -139,18 +134,7 @@ describe("CommandOutputRow encoding — control char sanitization", () => {
         })
     })
 
-    describe("collapsed output summary", () => {
-        it("uses the final visible carriage-return segment and strips ANSI without losing Unicode", () => {
-            const input =
-                "first line\r\nold progress\r\x1b[31m最终_🚀\x1b[0m\tCOLUMN\b\n📋 Output is being logged to: C:\\Temp\\command.log\n"
-
-            expect(getCommandOutputSummary(input)).toBe("最终_🚀→   COLUMN⌫")
-        })
-
-        it("returns undefined when output has no visible line", () => {
-            expect(getCommandOutputSummary("\r\n \r\n")).toBeUndefined()
-        })
-
+    describe("terminal environment labels", () => {
         it("moves the latest terminal environment prompt out of command output", () => {
             const basePrompt = "\x1b]0;C:\\Windows\\powershell.exe\x1b\\\x1b[0m(base) \x1b[0m"
             const projectPrompt = "\u009d0;C:\\Windows\\powershell.exe\u009c\x1b[0m(project) \x1b[0m"
@@ -158,7 +142,6 @@ describe("CommandOutputRow encoding — control char sanitization", () => {
 
             expect(getCommandEnvironmentLabel(output)).toBe("project")
             expect(stripCommandPromptArtifacts(output)).toBe("first\nresult\n")
-            expect(getCommandOutputSummary(output)).toBe("result")
         })
 
         it("preserves ordinary parenthesized command output", () => {
@@ -166,7 +149,6 @@ describe("CommandOutputRow encoding — control char sanitization", () => {
 
             expect(getCommandEnvironmentLabel(output)).toBeUndefined()
             expect(stripCommandPromptArtifacts(output)).toBe(output)
-            expect(getCommandOutputSummary(output)).toBe("(project)")
         })
     })
 })

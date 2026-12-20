@@ -76,10 +76,10 @@ function ConfigurationFixture({ profileCapabilities, profilePricing, tiersEnable
     )
 }
 
-/** The Model Configuration disclosure is collapsed by default, as in settings. */
+/** The pricing disclosure is collapsed by default, as in settings. */
 const openConfiguration = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     const canvas = within(canvasElement)
-    const disclosure = canvas.getByRole("button", { name: /Model Configuration/i })
+    const disclosure = canvas.getByRole("button", { name: "Pricing Configuration" })
     await userEvent.click(disclosure)
     await expect(disclosure).toHaveAttribute("aria-expanded", "true")
 }

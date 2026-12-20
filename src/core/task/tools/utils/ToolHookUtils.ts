@@ -94,7 +94,7 @@ export class ToolHookUtils {
             messageStateHandler: config.messageState,
             taskId: config.taskId,
             hooksEnabled,
-            model: getHookModelContext(config.api, config.services.stateManager),
+            model: getHookModelContext(config.api, config.services.stateManager, config.taskId),
             toolName: block.name,
             pendingToolInfo,
         })

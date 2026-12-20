@@ -1,12 +1,15 @@
 import { AGGRESSIVE_RENDERING_LABELS, type AggressiveRenderingLevel } from "@shared/AggressiveRendering"
 import type { UiMessage } from "@shared/ExtensionMessage"
+import type { LoadCapabilityKind, LoadCapabilityStatus } from "@shared/load-capabilities"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useEffect, useMemo, useState } from "react"
+import { expect, userEvent, within } from "storybook/test"
+import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import type { MessageHandlers } from "../../types/chatTypes"
 import { isActivityFold } from "../../utils/chatRowKinds"
 import { groupChatRows } from "../../utils/messageUtils"
 import { rowIdentity } from "../../utils/rowCoordinate"
-import { liveTwoTurnSteps } from "./activityFoldStoryFixtures"
+import { completion, finishedRequest, liveTwoTurnSteps, userFeedback, userTask } from "./activityFoldStoryFixtures"
 import { createMessageRenderer } from "./MessageRenderer"
 
 const messageHandlers: MessageHandlers = {
@@ -168,3 +171,129 @@ export const Standard: Story = { name: "1 · Standard (no folding)", args: { lev
 export const RequestRounds: Story = { name: "2 · Fold activity within each request round", args: { level: "round" } }
 export const MessageSegments: Story = { name: "3 · Fold activity between messages", args: { level: "message_segment" } }
 export const WholeTurn: Story = { name: "4 · Fold the whole turn into one block", args: { level: "user_turn" } }
+
+function capability(ts: number, kind: LoadCapabilityKind, name: string, status: LoadCapabilityStatus = "completed"): UiMessage {
+    return {
+        ts,
+        type: "say",
+        say: "tool",
+        partial: status === "loading",
+        text: JSON.stringify({
+            tool: "loadCapability",
+            kind,
+            name,
+            status,
+            error: status === "failed" ? "Skill unavailable" : undefined,
+        }),
+    }
+}
+
+const capabilityTranscript: UiMessage[] = [
+    userTask(1, "Load skills and workflows, then check the page."),
+    finishedRequest(2),
+    capability(3, "skill", "review"),
+    capability(4, "skill", "review", "failed"),
+    capability(5, "skill", "audit"),
+    capability(6, "skill", "review"),
+    capability(7, "workflow", "publish"),
+    capability(8, "workflow", "publish"),
+    capability(9, "workflow", "triage"),
+    finishedRequest(10),
+    { ts: 11, type: "say", say: "browser_action_launch", text: "https://example.test/" },
+    { ts: 12, type: "say", say: "browser_action_result", text: JSON.stringify({ currentUrl: "https://example.test/" }) },
+    { ts: 13, type: "say", say: "browser_action", text: JSON.stringify({ action: "close" }) },
+    completion(14, "Page checked."),
+    userFeedback(15, "Load only the review skill."),
+    finishedRequest(16),
+    capability(17, "skill", "review"),
+    completion(18, "Review instructions loaded."),
+]
+
+function CapabilitySummaryFixture() {
+    const [language, setLanguage] = useState<"en" | "zh-CN">("zh-CN")
+    return (
+        <UiLanguageProvider language={language}>
+            <button onClick={() => setLanguage((current) => (current === "zh-CN" ? "en" : "zh-CN"))} type="button">
+                Switch language
+            </button>
+            <ConversationRows level="user_turn" messages={capabilityTranscript} />
+        </UiLanguageProvider>
+    )
+}
+
+export const CapabilitySummary: Story = {
+    render: () => <CapabilitySummaryFixture />,
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement)
+        const failed = canvas.getByRole("button", { name: /2 个技能（4 次调用，1 次失败）/ })
+        await expect(failed).toHaveTextContent("2 个工作流")
+        await expect(failed).toHaveTextContent("2 次浏览器操作")
+        await expect(failed).not.toHaveTextContent("其他操作")
+        await expect(canvas.getByRole("button", { name: /1 个技能（1 次调用）/ })).toBeVisible()
+        await userEvent.click(failed)
+        await expect(canvas.getByText("Skill unavailable", { exact: true })).toBeVisible()
+        await userEvent.click(canvas.getByRole("button", { name: "Switch language" }))
+        const english = canvas.getByRole("button", { name: /2 skills \(4 calls, 1 failed\)/ })
+        await expect(english).toHaveAttribute("aria-expanded", "true")
+        await expect(english).toHaveTextContent("2 workflows")
+        await expect(english).toHaveTextContent("2 browser actions")
+        await expect(canvas.getByRole("button", { name: /1 skill \(1 call\)/ })).toBeVisible()
+        await userEvent.click(canvas.getByRole("button", { name: "Switch language" }))
+        await expect(failed).toHaveAttribute("aria-expanded", "true")
+        await userEvent.click(failed)
+        await expect(canvas.getByText("Skill unavailable", { exact: true })).not.toBeInTheDocument()
+    },
+}
+
+const todoTranscript: UiMessage[] = [
+    userTask(1, "Revise the checklist."),
+    finishedRequest(2),
+    {
+        ts: 3,
+        type: "say",
+        say: "tool",
+        text: JSON.stringify({ tool: "focusChainChanged", path: "# Review\n- [ ] Inspect files", content: "Add inspection" }),
+    },
+    completion(4, "Inspection added."),
+    userFeedback(5, "Include testing."),
+    finishedRequest(6),
+    {
+        ts: 7,
+        type: "ask",
+        ask: "change_todo_list",
+        text: JSON.stringify({ plan: "# Review\n[+] - [ ] Run checks\n[-] - [ ] Publish", reason: "Add checks" }),
+    },
+    completion(8, "Checks added."),
+    userFeedback(9, "Review one more change."),
+    finishedRequest(10),
+    {
+        ts: 11,
+        type: "ask",
+        ask: "change_todo_list",
+        text: JSON.stringify({ plan: "# Review\n- [ ] Review results", reason: "Review checks" }),
+    },
+]
+
+export const TodoChanges: Story = {
+    render: () => (
+        <UiLanguageProvider language="zh-CN">
+            <ConversationRows level="user_turn" messages={todoTranscript} />
+        </UiLanguageProvider>
+    ),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement)
+        const summaries = canvas.getAllByRole("button", { name: /1 次待办变更/ })
+        await expect(summaries).toHaveLength(2)
+        for (const summary of summaries) {
+            await expect(summary).not.toHaveTextContent("其他操作")
+            await userEvent.click(summary)
+        }
+        await expect(canvas.getByText("已自动批准")).toBeVisible()
+        await userEvent.click(canvas.getByText("Add inspection"))
+        await expect(canvas.getByText("Inspect files")).toBeVisible()
+        await userEvent.click(canvas.getByText("Add checks"))
+        await expect(canvas.getByText("Run checks")).toBeVisible()
+        await expect(canvas.getByText("Publish")).toBeVisible()
+        await expect(canvas.getByText("Review checks")).toBeVisible()
+    },
+}

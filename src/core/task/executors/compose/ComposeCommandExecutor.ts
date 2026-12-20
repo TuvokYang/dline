@@ -1,3 +1,4 @@
+import { prioritizeInput } from "@core/IdlePreparation"
 import { Logger } from "@shared/services/Logger"
 import type {
     Command,
@@ -23,6 +24,7 @@ import {
 import type { RetainedInputPresentationCommit } from "./RetainedInputPresentationPort"
 
 export interface ComposeRoundInput {
+    readonly generation?: number
     readonly turnId?: string
     readonly admittedEntryIds: readonly string[]
     readonly queueDelivery?: InputQueueDeliveryReservation
@@ -91,7 +93,9 @@ export class ComposeCommandExecutor implements CommandExecutor, HaltParticipant 
         if (this.fencedHaltId) return Promise.resolve()
         if (this.active.size > 0) return Promise.reject(new Error("Compose execution is already active"))
         const controller = new AbortController()
-        const completion = this.run(command, controller).finally(() => this.active.delete(command.commandId))
+        const compose = () => this.run(command, controller)
+        const work = command.queueDelivery ? prioritizeInput(compose) : compose()
+        const completion = work.finally(() => this.active.delete(command.commandId))
         this.active.set(command.commandId, { controller, completion })
         return completion
     }
@@ -126,6 +130,7 @@ export class ComposeCommandExecutor implements CommandExecutor, HaltParticipant 
 
     private async run(command: ComposeRoundCommand, controller: AbortController): Promise<void> {
         const input: ComposeRoundInput = {
+            generation: command.generation,
             turnId: command.turnId,
             admittedEntryIds: command.admittedEntryIds,
             ...(command.queueDelivery === undefined ? {} : { queueDelivery: command.queueDelivery }),

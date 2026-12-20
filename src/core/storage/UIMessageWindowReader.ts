@@ -3,7 +3,7 @@ import type { UiMessage } from "@/shared/ExtensionMessage"
 import type { InstanceLayout } from "./instance"
 import { readLegacyUiMessages } from "./messages/importLegacyUiMessages"
 import { openStoredUiMessageRows } from "./messages/openUiMessageRows"
-import type { UiMessageRowStore } from "./messages/UiMessageRowStore"
+import type { UiMessageCommitHead, UiMessageRowStore } from "./messages/UiMessageRowStore"
 import type { UiMessageRecord } from "./messages/UiMessageRows"
 
 export interface UIMessageWindowPage {
@@ -48,6 +48,7 @@ interface WindowSource {
     /** Whether row positions are the ones the task's `messages.db` gives them. */
     readonly canonicalIndexes: boolean
     read(start: number, end: number): Promise<UiMessage[]>
+    findFirstTask(): Promise<UiMessage | undefined>
     getBySourceIndex(sourceIndex: number): Promise<UiMessage | undefined>
     findByTimestamp(timestamp: number): Promise<UiMessage | undefined>
     /** Position of the last row stored with `timestamp`, the one the chat shows for it. */
@@ -61,8 +62,8 @@ class RowSource implements WindowSource {
     readonly canonicalIndexes = true
 
     constructor(
-        private readonly rows: UiMessageRowStore,
-        readonly count: number,
+        readonly rows: UiMessageRowStore,
+        public count: number,
     ) {}
 
     async read(start: number, end: number): Promise<UiMessage[]> {
@@ -70,6 +71,10 @@ class RowSource implements WindowSource {
             ...normalizeStoredCheckpointMessage(record.message),
             messageIndex: record.ordinal,
         }))
+    }
+
+    async findFirstTask(): Promise<UiMessage | undefined> {
+        return normalizeRow(await this.rows.findFirstTask(this.count))
     }
 
     async getBySourceIndex(sourceIndex: number): Promise<UiMessage | undefined> {
@@ -123,6 +128,10 @@ class LegacySource implements WindowSource {
         return this.messages.slice(start, end)
     }
 
+    async findFirstTask(): Promise<UiMessage | undefined> {
+        return this.messages.find((message) => message.say === "task")
+    }
+
     async getBySourceIndex(_sourceIndex: number): Promise<UiMessage | undefined> {
         return undefined
     }
@@ -156,11 +165,12 @@ async function openLegacySource(instanceRoot: string): Promise<LegacySource> {
  *
  * Rows come from `messages.db` one page at a time, so a long history is never held
  * whole. The reader never writes: a task that still only has a legacy file is read
- * from that file and imported later by the task's own writer. The message count is
- * fixed when the reader opens.
+ * from that file and imported later by the task's own writer. A page refreshes
+ * the stored count when the commit log moves.
  */
 export class UIMessageWindowReader {
     private closed = false
+    private tail?: { head: UiMessageCommitHead; page: UIMessageWindowPage }
 
     private constructor(private readonly source: WindowSource) {}
 
@@ -194,21 +204,79 @@ export class UIMessageWindowReader {
         return this.source.canonicalIndexes
     }
 
-    async getLatest(limit: number): Promise<UiMessage[]> {
-        return (await this.getPage(-1, limit)).messages
+    /** Prefer the original task over hook output, retaining the first-row fallback for untitled histories. */
+    async getTaskTitle(): Promise<UiMessage | undefined> {
+        this.assertOpen()
+        if (this.count === 0) return undefined
+        return (await this.source.findFirstTask()) ?? (await this.source.read(0, 1))[0]
     }
 
-    async getPage(referenceIndex: number, count: number): Promise<UIMessageWindowPage> {
+    async getLatest(limit: number): Promise<UiMessage[]> {
+        return (await this.readPage(-1, limit, undefined, true)).messages
+    }
+
+    /** Read without claiming a writer. Legacy rows are reconciled by the lock holder after import. */
+    async *pendingCommands(ids: ReadonlySet<string>, signal: AbortSignal) {
+        const source = this.source
+        if (!(source instanceof RowSource)) return
+        const count = await source.rows.count()
+        for (let start = 0; start < count && !signal.aborted; start += 128) {
+            const rows = await source.rows.pendingCommands(start, start + 128)
+            const matches = rows.filter((row) => row.activityId !== null && ids.has(row.activityId))
+            if (matches.length && !signal.aborted) yield matches
+            if (start + 128 < count) await new Promise<void>((resolve) => setImmediate(resolve))
+        }
+    }
+
+    invalidateTail(): void {
+        this.tail = undefined
+    }
+
+    async getPage(referenceIndex: number, count: number, synthetic?: UiMessage): Promise<UIMessageWindowPage> {
+        return this.readPage(referenceIndex, count, synthetic, false)
+    }
+
+    private async readPage(
+        reference: number,
+        count: number,
+        synthetic: UiMessage | undefined,
+        prime: boolean,
+    ): Promise<UIMessageWindowPage> {
         this.assertOpen()
-        const totalCount = this.count
-        const pageSize = Math.max(0, Math.trunc(count))
-        const startIndex =
-            referenceIndex === -1
-                ? Math.max(0, totalCount - pageSize)
-                : Math.max(0, Math.min(Math.trunc(referenceIndex), totalCount))
-        const endIndex = Math.min(startIndex + pageSize, totalCount)
-        const messages = endIndex > startIndex ? await this.source.read(startIndex, endIndex) : []
-        return { messages, totalCount, startIndex }
+        const source = this.source
+        const cached = this.tail
+        this.tail = undefined
+        const size = Math.max(0, Math.trunc(count))
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const rows = source instanceof RowSource ? source.rows : undefined
+            const head = await rows?.commitLog.head()
+            const stable = head?.logId && cached?.head.logId === head.logId && cached.head.headSeq === head.headSeq
+            const durable = stable ? cached.page.totalCount : rows ? await rows.count() : source.count
+            const totalCount = durable + (synthetic ? 1 : 0)
+            const startIndex =
+                reference === -1 ? Math.max(0, totalCount - size) : Math.max(0, Math.min(Math.trunc(reference), totalCount))
+            const end = Math.min(startIndex + size, durable)
+            const hit =
+                stable && startIndex >= cached.page.startIndex && end <= cached.page.startIndex + cached.page.messages.length
+            const messages = hit
+                ? cached.page.messages.slice(startIndex - cached.page.startIndex, end - cached.page.startIndex)
+                : end > startIndex
+                  ? await source.read(startIndex, end)
+                  : []
+            if (!hit && rows && head) {
+                const after = await rows.commitLog.head()
+                if (after.logId !== head.logId || after.headSeq !== head.headSeq) continue
+            }
+            this.assertOpen()
+            if (source instanceof RowSource) source.count = durable
+            if (prime && head?.logId && messages.length === end - startIndex) {
+                this.tail = { head, page: { messages: messages.slice(), startIndex, totalCount: durable } }
+            }
+            if (synthetic && startIndex <= durable && startIndex + size > durable) messages.push(synthetic)
+            return { messages, totalCount, startIndex }
+        }
+        // The Webview retries a missing window. Never return a torn pair of rows and attachments.
+        return { messages: [], totalCount: this.count + (synthetic ? 1 : 0), startIndex: 0 }
     }
 
     /** One committed source row; legacy file/page positions are deliberately not accepted. */
@@ -243,6 +311,7 @@ export class UIMessageWindowReader {
     async close(): Promise<void> {
         if (this.closed) return
         this.closed = true
+        this.invalidateTail()
         await this.source.close()
     }
 

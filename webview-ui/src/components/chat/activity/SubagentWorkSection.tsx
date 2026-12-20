@@ -10,7 +10,6 @@ interface SubagentWorkSectionProps {
     scrollTestId: string
     children: ReactNode
     contentClassName?: string
-    scrollable?: boolean
 }
 
 export function SubagentWorkSection({
@@ -21,17 +20,12 @@ export function SubagentWorkSection({
     scrollTestId,
     children,
     contentClassName,
-    scrollable = true,
 }: SubagentWorkSectionProps) {
     return (
         <section
             className={cn(
                 "min-w-0 border-t border-editor-group-border/50",
-                expanded && "flex flex-col overflow-hidden",
-                expanded && !scrollable && "min-h-[24px] shrink-0",
-                // Reserve body space so long siblings cannot shrink a section to its header.
-                expanded && scrollable && "min-h-[56px] flex-[0_1_auto]",
-                !expanded && "shrink-0",
+                expanded ? "flex min-h-[56px] flex-col" : "shrink-0",
             )}>
             <button
                 aria-expanded={expanded}
@@ -48,11 +42,7 @@ export function SubagentWorkSection({
             </button>
             {expanded && (
                 <div
-                    className={cn(
-                        "overflow-x-hidden px-1 pb-1",
-                        scrollable && "min-h-0 flex-1 overflow-y-auto",
-                        contentClassName,
-                    )}
+                    className={cn("subagent-section min-w-0 px-1 mb-1 wrap-anywhere", contentClassName)}
                     data-testid={scrollTestId}>
                     {children}
                 </div>

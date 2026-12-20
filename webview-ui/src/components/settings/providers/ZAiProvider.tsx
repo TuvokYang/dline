@@ -7,6 +7,7 @@ import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelAutocomplete } from "../common/ModelAutocomplete"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { DropdownContainer } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModelOptions } from "./useProviderModelOptions"
 import { useProviderModels } from "./useProviderModels"
@@ -32,9 +33,10 @@ export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ZA
         defaultModelId: zaiDefaultModelId,
         options: zaiModelOptions,
         optionOrigins,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: resolveProfileCatalogKey(profile),
+        listingEnabled: showModelOptions,
         profileId: profile.id,
         baseUrl: profile.baseUrl,
         apiKey: profile.apiKey,
@@ -63,7 +65,7 @@ export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ZA
     }
 
     return (
-        <div>
+        <ProviderForm>
             <DropdownContainer className="dropdown-container" style={{ position: "inherit" }}>
                 <label htmlFor="zai-entrypoint">
                     <span style={{ fontWeight: 500, marginTop: 5 }}>{t("settings.ui.zai.entrypoint")}</span>
@@ -100,14 +102,14 @@ export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ZA
                             const nextModel = zaiModels[newModelId]
                             onUpdate({ modelId: newModelId, ...(nextModel ? { modelInfo: nextModel } : {}) })
                         }}
-                        onOpen={refreshRemoteModels}
                         optionOrigins={optionOrigins}
                         placeholder={t("settings.ui.searchCustomModel")}
+                        refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

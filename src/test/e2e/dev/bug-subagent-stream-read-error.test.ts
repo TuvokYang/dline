@@ -13,7 +13,7 @@ async function writeResponsesSubagent(workspaceDir: string, agentName: string): 
         path.join(directory, `${agentName}.yml`),
         `---
 name: ${agentName}
-description: Reproduces an upstream Responses stream_read_error before observable output.
+description: Reproduces transient Responses stream failures.
 tools:
   - attempt_completion
 profile: ${E2E_PROFILE_NAMES.mockOpenAiResponses}
@@ -187,7 +187,7 @@ e2e(
         await showOutput.click()
         const output = subagentCard.getByTestId("subagent-output-scroll")
         await expect(output.getByTestId("subagent-retry-attempt")).toHaveCount(1)
-        await expect(output).toContainText("total 5s")
+        await expect(output).toContainText("total 3s")
         await expect(output).toContainText(childResult)
 
         const childConsumptions = server.getMockConsumptions("openai-compatible-responses")
@@ -222,13 +222,14 @@ e2e(
 )
 
 e2e(
-    "Subagent stream_read_error diagnostic exits the attempt after observable output and exposes Retry",
-    async ({ helper, server, sidebar, userDataDir, workspaceDir }, testInfo) => {
-        e2e.setTimeout(120_000)
+    "Subagent recovers after five terminated streams without committing their draft output",
+    async ({ helper, server, sidebar, userDataDir, workspaceDir }) => {
+        e2e.setTimeout(180_000)
         const agentName = "e2e-stream-read-error-visible-output"
         const childTask = "E2E_STREAM_READ_ERROR_VISIBLE_OUTPUT_CHILD"
         const partialResult = "E2E_STREAM_READ_ERROR_PARTIAL_OUTPUT"
-        const recoveredResult = "E2E_STREAM_READ_ERROR_MANUAL_RETRY_RECOVERED"
+        const prematureResult = "E2E_SUBAGENT_INCOMPLETE_TOOL_CALL"
+        const recoveredResult = "E2E_STREAM_READ_ERROR_AUTOMATIC_RETRY_RECOVERED"
         await writeResponsesSubagent(workspaceDir, agentName)
 
         await helper.signin(sidebar)
@@ -241,41 +242,48 @@ e2e(
                 arguments: {
                     agent_name: agentName,
                     task: childTask,
-                    context: "Expose the partial stream, then wait for a manual Retry.",
-                    timeout: 90,
+                    context: "Recover from the interrupted streams and return the diagnostic marker.",
+                    timeout: 120,
                 },
             },
             {
                 type: "tool",
                 id: "call_visible_output_stream_error_ready",
-                name: "qna_respond",
-                arguments: { response: "E2E_STREAM_READ_ERROR_DIRECT_EXIT_OBSERVED" },
+                name: "attempt_completion",
+                arguments: { result: "E2E_AUTOMATIC_RETRY_OBSERVED" },
                 expectedToolResults: [
                     {
                         callId: "call_visible_output_stream_error_subagent",
-                        contentIncludes: "stopped without producing a result",
+                        contentIncludes: recoveredResult,
                     },
                 ],
-                expectedRequestIncludes: ["Retry control"],
+                expectedRequestExcludes: [partialResult, prematureResult],
             },
         )
         server.enqueueResponses(
             "openai-compatible-responses",
-            {
-                type: "responses-stream-error",
+            ...Array.from({ length: 5 }, (_, index) => ({
+                type: "responses-stream-error" as const,
                 status: 502,
                 code: "stream_read_error",
-                message: "stream_read_error",
+                message: "terminated",
                 failureCode: "upstream_error",
-                failureMessage: "Upstream request failed after partial output",
+                failureMessage: "terminated",
                 prefixText: partialResult,
-                requestId: "req_e2e_visible_output_stream_read_error",
-            },
+                prefixTool: {
+                    id: `call_discarded_${index}`,
+                    name: "attempt_completion",
+                    arguments: { result: prematureResult },
+                },
+                requestId: `req_e2e_terminated_${index}`,
+                expectedRequestExcludes: [partialResult, prematureResult],
+            })),
             {
                 type: "tool",
                 id: "call_visible_output_stream_error_child_complete",
                 name: "attempt_completion",
                 arguments: { result: recoveredResult },
+                expectedRequestExcludes: [partialResult, prematureResult],
             },
         )
 
@@ -284,50 +292,27 @@ e2e(
         const subagentCard = subagentCardByTask(sidebar, childTask)
         await expect(approveButton.or(subagentCard)).toBeVisible({ timeout: 60_000 })
         if (await approveButton.isVisible()) await approveButton.click()
-        await expect(sidebar.getByText("E2E_STREAM_READ_ERROR_DIRECT_EXIT_OBSERVED", { exact: true })).toBeVisible({
-            timeout: 60_000,
+        await expect(sidebar.getByText("E2E_AUTOMATIC_RETRY_OBSERVED", { exact: true }).last()).toBeVisible({
+            timeout: 120_000,
         })
 
         await expect(subagentCard).toBeVisible()
-        const retryButton = subagentCard.getByRole("button", { name: "Retry", exact: true })
-        await expect(retryButton).toBeVisible()
         await openSubagentCard(subagentCard)
         const showOutput = subagentCard.getByRole("button", { name: "Show subagent output", exact: true })
         await expect(showOutput).toBeVisible()
         await showOutput.click()
         const output = subagentCard.getByTestId("subagent-output-scroll")
-        await expect(output).toContainText("stream_read_error")
-        await expect(output.getByTestId("subagent-retry-attempt")).toHaveCount(0)
-        expect(server.getMockConsumptions("openai-compatible-responses")).toHaveLength(1)
-        await subagentCard.screenshot({ path: testInfo.outputPath("subagent-stream-read-error-direct-exit.png") })
-
-        await retryButton.click()
-        await expect(output).toContainText(recoveredResult, { timeout: 60_000 })
+        await expect(output).toContainText(recoveredResult)
+        await expect(output).not.toContainText(partialResult)
+        await expect(output).not.toContainText(prematureResult)
+        await expect(output.getByTestId("subagent-retry-attempt")).toHaveCount(5)
         await expect(subagentCard.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0)
         const childConsumptions = server.getMockConsumptions("openai-compatible-responses")
-        expect(childConsumptions).toHaveLength(2)
-        expect(childConsumptions.map(({ responseType }) => responseType)).toEqual(["responses-stream-error", "tool"])
+        expect(childConsumptions.map(({ responseType }) => responseType)).toEqual([
+            ...Array(5).fill("responses-stream-error"),
+            "tool",
+        ])
         expect(childConsumptions.every(({ contractError }) => contractError === undefined)).toBe(true)
-
-        const reportPath = testInfo.outputPath("subagent-stream-read-error-direct-exit.json")
-        await writeFile(
-            reportPath,
-            `${JSON.stringify(
-                {
-                    automaticRetryRowsBeforeManualRetry: 0,
-                    childRequestCountBeforeManualRetry: 1,
-                    childRequestCountAfterManualRetry: childConsumptions.length,
-                    responseTypes: childConsumptions.map(({ responseType }) => responseType),
-                },
-                null,
-                2,
-            )}\n`,
-            "utf8",
-        )
-        await testInfo.attach("subagent-stream-read-error-direct-exit", {
-            path: reportPath,
-            contentType: "application/json",
-        })
-        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, [/stream_read_error/, /upstream_error/])
+        await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, [/terminated/, /stream_read_error/, /upstream_error/])
     },
 )

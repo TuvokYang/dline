@@ -7,6 +7,7 @@ import {
     TerminalInfo as ITerminalInfo,
     ITerminalManager,
     TerminalProcessResultPromise as ITerminalProcessResultPromise,
+    TerminalAcquisition,
     TerminalCommandExecutionOptions,
     TerminalLaunchConfiguration,
     TerminalManagerConfiguration,
@@ -17,6 +18,7 @@ import { recordDiagnostic } from "@/services/telemetry/instrumentation/diagnosti
 import { markPerfPhase, recordPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
+import { prepareHistory } from "./VscodeTerminalHistory"
 import {
     type VscodeTerminalLease,
     VscodeTerminalPool,
@@ -140,7 +142,6 @@ export class VscodeTerminalManager implements ITerminalManager {
     private hasAppliedConfiguration = false
     private readonly shellPathsByProfile = new Map<string, string | undefined>()
     private readonly leases = new Map<number, VscodeTerminalLease>()
-    private readonly coldFallbackTerminalIds = new Set<number>()
 
     constructor(private readonly pool?: VscodeTerminalPool) {
         if (pool) return
@@ -220,6 +221,8 @@ export class VscodeTerminalManager implements ITerminalManager {
         return arePathsEqual(currentCwd, targetCwd)
     }
 
+    private readonly commandOwner = Symbol("terminal manager")
+
     runCommand(
         terminalInfo: ITerminalInfo,
         command: string,
@@ -243,12 +246,17 @@ export class VscodeTerminalManager implements ITerminalManager {
                     `[TerminalPerf] phase=process_start terminalId=${vscodeTerminalInfo.id} capability=${capability} waitMs=${Math.round(processStartedAt - requestedAt)}`,
                 )
             }
-            process.run(vscodeTerminalInfo.terminal, command, options)
+            // Cold shells share the existing integration wait. The first submission may
+            // be a project startup script; prepare it before attaching a command reader.
+            const run = () => process.run(vscodeTerminalInfo.terminal, command, options)
+            const running = vscodeTerminalInfo.pendingHistorySetup ? prepareHistory(vscodeTerminalInfo).then(run) : run()
+            void running.catch((error) => process.emit("error", error))
         }
 
         vscodeTerminalInfo.busy = true
         vscodeTerminalInfo.lastCommand = command
-        const process = new VscodeTerminalProcess()
+        vscodeTerminalInfo.commandOwner = this.commandOwner
+        const process = new VscodeTerminalProcess(vscodeTerminalInfo.shellPath ?? vscode.env.shell)
         this.processes.set(vscodeTerminalInfo.id, process)
         this.processesByTerminal.set(vscodeTerminalInfo.terminal, process)
         this.pool?.registerProcess(vscodeTerminalInfo, process)
@@ -281,7 +289,6 @@ export class VscodeTerminalManager implements ITerminalManager {
                       ? "completion_unverified"
                       : undefined,
             )
-            this.disposeColdFallback(vscodeTerminalInfo)
         })
 
         // if shell integration is not available, remove terminal so it does not get reused as it may be running a long-running process
@@ -290,9 +297,7 @@ export class VscodeTerminalManager implements ITerminalManager {
                 terminalId: vscodeTerminalInfo.id,
                 capability: "no_shell_integration",
             })
-            // The timing above says how long the wait cost; this says what the
-            // system lost. Without shell integration there is no authoritative
-            // exit code, so the terminal is retired instead of reused.
+            // A recovered exit marker proves one result, not that the shell is safe to reuse.
             recordDiagnostic(DiagnosticDomain.Terminal, "shell_integration_unavailable", DiagnosticOutcome.Degraded, {
                 terminalId: vscodeTerminalInfo.id,
             })
@@ -375,36 +380,52 @@ export class VscodeTerminalManager implements ITerminalManager {
         return mergePromise(process, promise)
     }
 
-    async getOrCreateTerminal(cwd: string, launchConfiguration?: TerminalLaunchConfiguration): Promise<ITerminalInfo> {
-        const preparation = this.createPoolPreparation(cwd, launchConfiguration)
-        let forceColdCreate = false
-        if (this.pool && preparation) {
+    async getOrCreateTerminal(
+        cwd: string,
+        launchConfiguration?: TerminalLaunchConfiguration,
+        request?: TerminalAcquisition,
+    ): Promise<ITerminalInfo> {
+        const expectedShellPath = this.getConfiguredShellPath(this.defaultTerminalProfile)
+        if (this.pool) {
+            if (!request) throw new Error("A pooled terminal requires a task identity")
+            const preparation = this.createPoolPreparation(cwd, launchConfiguration)
+            if (preparation) {
+                try {
+                    const reuse = this.terminalReuseEnabled ? "reusable" : "consume"
+                    const lease = await this.pool.acquire(preparation, cwd, reuse, request)
+                    return this.bindLease(lease, "warm_pool")
+                } catch (error) {
+                    request.signal.throwIfAborted()
+                    const reason = classifyWarmAcquireFailure(error)
+                    recordDiagnostic(DiagnosticDomain.Terminal, "warm_pool_miss", DiagnosticOutcome.Degraded, { reason })
+                    if (
+                        reason === "capacity_reached" ||
+                        reason === "pool_disposed" ||
+                        reason === "partition_draining" ||
+                        reason === "initialization_failed"
+                    ) {
+                        throw error
+                    }
+                    Logger.warn("[TerminalPool] operation=fallback reason=warm_acquire_failed")
+                }
+            }
+            const lease = await this.pool.acquireCold(cwd, expectedShellPath, launchConfiguration, request)
             try {
-                const lease = await this.pool.acquire(preparation, cwd, this.terminalReuseEnabled ? "reusable" : "consume")
-                this.leases.set(lease.terminalInfo.id, lease)
-                this.terminalIds.add(lease.terminalInfo.id)
-                // A warm hit costs orders of magnitude less than a cold start, so
-                // the caller has to be able to separate the two when it measures
-                // how long acquiring a terminal took.
-                lease.terminalInfo.acquisitionSource = "warm_pool"
-                return lease.terminalInfo as unknown as ITerminalInfo
+                request.signal.throwIfAborted()
+                // Startup commands finish before the user's command owns the manager's release hook.
+                await this.initializeTerminal(lease.terminalInfo, launchConfiguration)
+                request.signal.throwIfAborted()
+                if (lease.terminalInfo.terminal.exitStatus !== undefined) throw new Error("Terminal closed during initialization")
+                return this.bindLease(lease, "cold_start")
             } catch (error) {
-                forceColdCreate = true
-                // The pool exists and was asked for a terminal but could not
-                // supply one, so this command pays the full cold start. Without
-                // this the fallback was visible only in a log line, which left
-                // the warm pool's hit rate unmeasurable.
-                recordDiagnostic(DiagnosticDomain.Terminal, "warm_pool_miss", DiagnosticOutcome.Degraded, {
-                    reason: classifyWarmAcquireFailure(error),
-                })
-                Logger.warn("[TerminalPool] operation=fallback reason=warm_acquire_failed")
+                await this.pool.release(lease, { healthy: false })
+                throw error
             }
         }
 
-        const terminals = forceColdCreate
-            ? []
-            : TerminalRegistry.getAllTerminals().filter((terminal) => !this.pool?.ownsTerminal?.(terminal))
-        const expectedShellPath = this.getConfiguredShellPath(this.defaultTerminalProfile)
+        const terminals = TerminalRegistry.getAllTerminals().filter(
+            (entry) => entry.taskId === request?.taskId && (request !== undefined || this.terminalIds.has(entry.id)),
+        )
         const expectedConfigurationId = launchConfiguration?.configurationId
 
         // Find available terminal from our pool first (created for this task).
@@ -490,9 +511,17 @@ export class VscodeTerminalManager implements ITerminalManager {
         }
 
         // If all terminals are busy or don't match shell profile, create a new one with the configured shell
-        const newTerminalInfo = TerminalRegistry.createTerminal(cwd, expectedShellPath, launchConfiguration)
+        const newTerminalInfo = TerminalRegistry.createTerminal(cwd, expectedShellPath, launchConfiguration, request?.taskId)
         this.terminalIds.add(newTerminalInfo.id)
         newTerminalInfo.acquisitionSource = "cold_start"
+        await this.initializeTerminal(newTerminalInfo, launchConfiguration)
+        return newTerminalInfo as unknown as ITerminalInfo
+    }
+
+    private async initializeTerminal(
+        newTerminalInfo: TerminalInfo,
+        launchConfiguration?: TerminalLaunchConfiguration,
+    ): Promise<void> {
         if (launchConfiguration?.initializationCommand) {
             try {
                 await this.runCommand(newTerminalInfo as unknown as ITerminalInfo, launchConfiguration.initializationCommand)
@@ -506,22 +535,31 @@ export class VscodeTerminalManager implements ITerminalManager {
                 }
             }
         }
-        if (forceColdCreate) {
-            this.coldFallbackTerminalIds.add(newTerminalInfo.id)
-        }
-        // Cast to ITerminalInfo for interface compatibility
-        return newTerminalInfo as unknown as ITerminalInfo
     }
 
-    async ensureWarm(cwd: string, launchConfiguration?: TerminalLaunchConfiguration): Promise<void> {
+    private bindLease(lease: VscodeTerminalLease, source: "warm_pool" | "cold_start"): ITerminalInfo {
+        this.leases.set(lease.terminalInfo.id, lease)
+        this.terminalIds.add(lease.terminalInfo.id)
+        lease.terminalInfo.acquisitionSource = source
+        return lease.terminalInfo as unknown as ITerminalInfo
+    }
+
+    async releaseUnused(terminal: ITerminalInfo): Promise<void> {
+        await this.releaseLease(terminal.id, true)
+    }
+
+    async ensureWarm(cwd: string, launchConfiguration?: TerminalLaunchConfiguration, taskId?: string): Promise<void> {
         const preparation = this.createPoolPreparation(cwd, launchConfiguration)
-        if (this.pool && preparation) await this.pool.ensureWarm(preparation)
+        if (this.pool && preparation) await this.pool.ensureWarm({ ...preparation, taskId })
     }
 
     getTerminals(busy: boolean): { id: number; lastCommand: string }[] {
         return Array.from(this.terminalIds)
             .map((id) => TerminalRegistry.getTerminal(id))
-            .filter((t): t is TerminalInfo => t !== undefined && t.busy === busy)
+            .filter(
+                (t): t is TerminalInfo =>
+                    t !== undefined && t.busy === busy && (!this.pool || t.commandOwner === this.commandOwner),
+            )
             .map((t) => ({ id: t.id, lastCommand: t.lastCommand }))
     }
 
@@ -662,15 +700,11 @@ export class VscodeTerminalManager implements ITerminalManager {
         const lease = this.leases.get(terminalId)
         if (!lease || !this.pool) return
         this.leases.delete(terminalId)
+        if (lease.reusePolicy === "consume") {
+            this.terminalIds.delete(terminalId)
+            this.processes.delete(terminalId)
+        }
         await this.pool.release(lease, { healthy, reason })
-    }
-
-    private disposeColdFallback(terminalInfo: TerminalInfo): void {
-        if (!this.coldFallbackTerminalIds.delete(terminalInfo.id)) return
-        terminalInfo.terminal.dispose()
-        TerminalRegistry.removeTerminal(terminalInfo.id)
-        this.terminalIds.delete(terminalInfo.id)
-        this.processes.delete(terminalInfo.id)
     }
 
     /** Resolve the shell path Dline owns for a profile without changing non-Windows default behavior. */

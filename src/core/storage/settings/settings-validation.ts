@@ -4,6 +4,11 @@ import {
     MIN_AUTO_CONDENSE_TRIGGER_PERCENT,
 } from "@shared/auto-condense"
 import type { AwayRevocations } from "@shared/away"
+import {
+    DISABLED_ENVIRONMENT_RESET_INTERVAL,
+    isValidEnvironmentResetInterval,
+    MAX_ENVIRONMENT_RESET_INTERVAL,
+} from "@shared/environment-reset"
 import type { Settings } from "@shared/storage/state-keys"
 import { AWAY_REVOCATIONS_KEY, INITIAL_AWAY_REVOCATIONS, parseAwayRevocations } from "./away-revocations"
 import {
@@ -99,5 +104,12 @@ export function validateSettings(values: Settings): void {
         (!Number.isSafeInteger(maxContext) || maxContext < 0 || maxContext > MAX_AUTO_CONDENSE_CONTEXT_TOKENS)
     ) {
         throw new Error(`Auto-compact maximum context must be an integer from 0 to ${MAX_AUTO_CONDENSE_CONTEXT_TOKENS} tokens`)
+    }
+
+    const environmentResetInterval = values.environmentResetInterval
+    if (environmentResetInterval !== undefined && !isValidEnvironmentResetInterval(environmentResetInterval)) {
+        throw new Error(
+            `Environment reset interval must be an integer from ${DISABLED_ENVIRONMENT_RESET_INTERVAL} to ${MAX_ENVIRONMENT_RESET_INTERVAL} turns`,
+        )
     }
 }

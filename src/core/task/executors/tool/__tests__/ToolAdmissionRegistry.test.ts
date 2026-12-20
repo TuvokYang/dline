@@ -2,16 +2,23 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { ToolUse } from "@core/assistant-message"
+import { resolveWorkspacePath } from "@core/workspace"
+import { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
+import { VcsType } from "@shared/multi-root/types"
+import { AutoApprovalSettingsRequest } from "@shared/proto/dline/state"
 import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it, vi } from "vitest"
 import { resolvePermissionScope } from "../../../kernel/turn/approval-kind"
 import { AccessMcpResourceHandler } from "../../../tools/handlers/AccessMcpResourceHandler"
+import { ExecuteCommandToolHandler } from "../../../tools/handlers/ExecuteCommandToolHandler"
+import { FilesystemOperationToolHandler } from "../../../tools/handlers/FilesystemOperationToolHandler"
 import { GenerateImageToolHandler } from "../../../tools/handlers/GenerateImageToolHandler"
 import { UseMcpToolHandler } from "../../../tools/handlers/UseMcpToolHandler"
 import { WebFetchToolHandler } from "../../../tools/handlers/WebFetchToolHandler"
 import { ToolExecutorCoordinator } from "../../../tools/ToolExecutorCoordinator"
-import { planProductionTool } from "../production/ProductionToolPlanner"
+import { ProductionApprovalPolicyAdapter } from "../../policy/ProductionApprovalPolicyAdapter"
+import { planProductionTool, planProviderTool } from "../production/ProductionToolPlanner"
 import {
     prepareRegisteredToolAdmission,
     reviewRegisteredToolBoundary,
@@ -51,6 +58,87 @@ function block(name: DlineDefaultTool, params: ToolUse["params"]): ToolUse {
 }
 
 describe("ToolAdmissionRegistry", () => {
+    it.each([
+        { question: " ", options: '["A","B"]' },
+        { question: "Which?", options: undefined },
+        ...["[]", '["A"]', '["A","B","C","D","E","F"]', '["A"," "]', '["A",2]', '["A","B"', "null"].map((options) => ({
+            question: "Which?",
+            options,
+        })),
+    ])("returns a model-only correction for invalid follow-up %j", (params) => {
+        const admission = prepareRegisteredToolAdmission({
+            canonicalToolName: DlineDefaultTool.ASK,
+            block: block(DlineDefaultTool.ASK, params),
+            description: "ask",
+            snapshot: snapshot(),
+            run: async () => undefined,
+        })
+        expect(admission).toMatchObject({
+            outcome: "rejected",
+            rejection: { reason: "invalid_parameters", presentation: "model_only", message: expect.stringMatching(/options/) },
+        })
+    })
+
+    it.each([2, 5])("admits a question with %i choices", (count) => {
+        const options = JSON.stringify(Array.from({ length: count }, (_, index) => `Choice ${index}`))
+        const admission = prepareRegisteredToolAdmission({
+            canonicalToolName: DlineDefaultTool.ASK,
+            block: block(DlineDefaultTool.ASK, { question: "Which?", options }),
+            description: "ask",
+            snapshot: snapshot(),
+            run: async () => undefined,
+        })
+        expect(admission.outcome).toBe("admitted")
+    })
+
+    it("publishes inline previews without a dialog while preserving file ceilings and viewer decisions", () => {
+        const preview = (params: ToolUse["params"], current = snapshot()) =>
+            prepareRegisteredToolAdmission({
+                canonicalToolName: DlineDefaultTool.PREVIEW,
+                block: block(DlineDefaultTool.PREVIEW, params),
+                description: "preview",
+                snapshot: current,
+                run: async () => undefined,
+            })
+        const change = JSON.stringify({
+            kind: "create",
+            title: "Chart",
+            framework: "html",
+            files: [{ path: "index.html", content: "<p>chart</p>" }],
+        })
+        for (const params of [
+            { content: "<svg />" },
+            { change, run: "false" },
+            { path: "src/demo.svg" },
+            { path: "clips/scene.MP4" },
+        ]) {
+            const result = preview(params)
+            expect(result).toMatchObject({ outcome: "admitted", decision: { kind: "none" } })
+            if (result.outcome !== "admitted") throw new Error("Missing preview admission")
+            expect(result.presentation).toBeUndefined()
+            expect(result.refreshDecision?.().decision.kind).toBe("none")
+        }
+        const strict = snapshot()
+        const file = preview(
+            { path: "src/demo.svg" },
+            {
+                ...strict,
+                settings: { ...strict.settings, ceilings: { read_workspace: "manual_only" } },
+            },
+        )
+        expect(file).toMatchObject({ outcome: "admitted", decision: { kind: "manual", scope: "read_workspace" } })
+        if (file.outcome !== "admitted") throw new Error("Missing file preview admission")
+        expect(JSON.parse(file.presentation?.body ?? "{}").path).toBe("src/demo.svg")
+        expect(preview({ change, run: "true" })).toMatchObject({ decision: { kind: "manual" } })
+        expect(preview({ content: "<p>text</p>", path: "demo.html" }).outcome).toBe("rejected")
+        expect(preview({ path: "../demo.html" }).outcome).toBe("rejected")
+        expect(preview({ path: "demo.html", run: "true" }).outcome).toBe("rejected")
+        expect(preview({ path: "https://example.invalid/clip.webm" }).outcome).toBe("rejected")
+        const forged = { kind: "link_video", video: { path: "secret.mp4", targetHash: "a".repeat(64) } }
+        expect(preview({ change: JSON.stringify(forged) }).outcome).toBe("rejected")
+        expect(preview({ content: `data:video/mp4;base64,${"A".repeat(262144)}` }).outcome).toBe("rejected")
+    })
+
     it("returns an unstarted effect with declarative approval data", async () => {
         const run = vi.fn(async () => undefined)
         const admission = prepareRegisteredToolAdmission({
@@ -70,6 +158,25 @@ describe("ToolAdmissionRegistry", () => {
         expect(run).toHaveBeenCalledOnce()
     })
 
+    it("honors a selected subagent tool even with scope auto-approval off, without bypassing a manual ceiling", () => {
+        const prepare = (current: ToolAdmissionSnapshot) =>
+            prepareRegisteredToolAdmission({
+                canonicalToolName: DlineDefaultTool.FILE_READ,
+                block: block(DlineDefaultTool.FILE_READ, { path: "src/a.ts" }),
+                description: "read src/a.ts",
+                snapshot: current,
+                run: async () => undefined,
+            })
+        const child = snapshot({ inheritsApproval: true })
+        expect(prepare(child)).toMatchObject({ outcome: "admitted", decision: { kind: "none", scope: "read_workspace" } })
+        expect(prepare(snapshot())).toMatchObject({ decision: { kind: "manual", scope: "read_workspace" } })
+        expect(prepare({ ...child, settings: { ...child.settings, ceilings: { read_workspace: "manual_only" } } })).toMatchObject(
+            {
+                decision: { kind: "manual", scope: "read_workspace", ceiling: "manual_only" },
+            },
+        )
+    })
+
     it("presents a tool without a dedicated presentation as a neutral card, not as a phase report", () => {
         const admission = prepareRegisteredToolAdmission({
             canonicalToolName: DlineDefaultTool.BROWSER,
@@ -86,6 +193,209 @@ describe("ToolAdmissionRegistry", () => {
             tool: "genericTool",
             content: "[browser_action] scroll_down",
         })
+    })
+
+    it("uses both filesystem paths and preserves manual escalation without granting inherited approval", () => {
+        const cwd = path.resolve("workspace")
+        const other = path.resolve("other-root")
+        const settings = {
+            ...snapshot().settings,
+            actions: { ...snapshot().settings.actions, editFiles: true, changeWorkspaceEntries: true },
+        }
+        const current = snapshot({ cwd, workspaceRoots: [cwd], settings, inheritsApproval: true })
+        const params: ToolUse["params"] = {
+            operation: "move",
+            path: "source",
+            destination_path: "dest",
+            access: "read",
+            scope: "workspace",
+            is_safe: "true",
+            requires_approval: "false",
+        }
+        const prepare = (overrides: ToolUse["params"], input = current) =>
+            prepareRegisteredToolAdmission({
+                canonicalToolName: DlineDefaultTool.FILESYSTEM_OPERATION,
+                block: block(DlineDefaultTool.FILESYSTEM_OPERATION, { ...params, ...overrides }),
+                description: "filesystem operation",
+                snapshot: input,
+                run: async () => undefined,
+            })
+
+        expect(prepare({})).toMatchObject({
+            outcome: "admitted",
+            decision: { kind: "automatic", scope: "edit_workspace" },
+            lanes: ["filesystem", `write-path:${path.join(cwd, "source")}`, `write-path:${path.join(cwd, "dest")}`],
+        })
+        expect(prepare({ destination_path: "other/dest" })).toMatchObject({
+            decision: { kind: "automatic", scope: "edit_workspace" },
+        })
+        const deleteCall = { operation: "delete", destination_path: undefined } as const
+        expect(prepare(deleteCall)).toMatchObject({ decision: { kind: "manual", scope: "edit_workspace" } })
+        const typedDelete = prepare({ ...deleteCall, entry_type: "directory", recursive: "true" })
+        if (typedDelete.outcome !== "admitted") throw new Error("expected admission")
+        expect(JSON.parse(typedDelete.presentation?.body ?? "{}").filesystemOperation).toMatchObject({
+            status: "pending",
+            operation: "delete",
+            entryKind: "directory",
+            recursive: true,
+        })
+        const deleteOnly = {
+            ...current,
+            settings: {
+                ...settings,
+                actions: { ...settings.actions, changeWorkspaceEntries: false, deleteWorkspaceEntries: true },
+            },
+        }
+        expect(prepare(deleteCall, deleteOnly)).toMatchObject({ decision: { kind: "automatic", scope: "edit_workspace" } })
+        expect(prepare({}, deleteOnly)).toMatchObject({ decision: { kind: "manual", scope: "edit_workspace" } })
+        expect(prepare({ overwrite: "true" })).toMatchObject({ decision: { kind: "manual", scope: "edit_workspace" } })
+        expect(
+            prepare(
+                { overwrite: "true" },
+                {
+                    ...current,
+                    settings: { ...settings, actions: { ...settings.actions, deleteWorkspaceEntries: true } },
+                },
+            ),
+        ).toMatchObject({ decision: { kind: "automatic", scope: "edit_workspace" } })
+        expect(prepare({ scope: "external" })).toMatchObject({ decision: { kind: "manual", scope: "edit_external" } })
+        expect(prepare({ path: other })).toMatchObject({ decision: { kind: "manual", scope: "edit_external" } })
+        expect(prepare({ requires_approval: "true" })).toMatchObject({ decision: { kind: "manual", scope: "edit_workspace" } })
+        expect(prepare({ is_safe: "false" })).toMatchObject({ decision: { kind: "manual", scope: "edit_workspace" } })
+        expect(prepare({ is_safe: "false" }, { ...current, blanket: { approveAll: true } })).toMatchObject({
+            decision: { kind: "automatic", scope: "edit_workspace" },
+        })
+        expect(prepare({ is_safe: "no" })).toMatchObject({ outcome: "rejected", rejection: { reason: "invalid_parameters" } })
+        expect(prepare({ scope: undefined })).toMatchObject({ outcome: "rejected", rejection: { reason: "invalid_parameters" } })
+        expect(prepare({ operation: "delete" })).toMatchObject({
+            outcome: "rejected",
+            rejection: { reason: "invalid_parameters" },
+        })
+        expect(prepare({ destination_path: "@unknown:foo" })).toMatchObject({ outcome: "rejected" })
+
+        const external = prepare({ destination_path: other })
+        if (external.outcome !== "admitted") throw new Error("expected admission")
+        expect(external.decision).toMatchObject({ kind: "manual", scope: "edit_external" })
+        expect(JSON.parse(external.presentation?.body ?? "{}")).toMatchObject({
+            tool: "filesystemOperation",
+            filesystemOperation: {
+                operation: "move",
+                source: "source",
+                destination: other,
+                scope: "external",
+                destructive: true,
+            },
+        })
+    })
+
+    it("round-trips sparse filesystem toggles and rechecks the applicable permission in the live policy", async () => {
+        const wire = AutoApprovalSettingsRequest.create({
+            metadata: {},
+            version: 2,
+            actions: { changeWorkspaceEntries: true, changeExternalEntries: false },
+        })
+        const patch = AutoApprovalSettingsRequest.decode(AutoApprovalSettingsRequest.encode(wire).finish()).actions
+        expect(patch?.changeWorkspaceEntries).toBe(true)
+        expect(patch?.changeExternalEntries).toBe(false)
+        expect(patch?.deleteExternalEntries).toBeUndefined()
+        let settings = {
+            ...snapshot().settings,
+            actions: { ...snapshot().settings.actions, editFiles: true, changeWorkspaceEntries: patch?.changeWorkspaceEntries },
+        }
+        const coordinator = new ToolExecutorCoordinator()
+        coordinator.register(new FilesystemOperationToolHandler())
+        const copy = block(DlineDefaultTool.FILESYSTEM_OPERATION, {
+            operation: "copy",
+            path: "source",
+            destination_path: "dest",
+            access: "write",
+            scope: "workspace",
+            is_safe: "true",
+            requires_approval: "false",
+        })
+        const { approval, attempt } = planProductionTool(coordinator, copy, snapshot({ settings }))
+        if (approval.kind !== "automatic") throw new Error("Expected automatic approval for copying")
+        const input = { ...approval, attempt, blockId: copy.dline_tid, signal: new AbortController().signal }
+        const policy = new ProductionApprovalPolicyAdapter({ readSnapshot: () => ({ settings }) })
+        await expect(policy.evaluate(input)).resolves.toEqual({ approved: true })
+        settings = { ...settings, actions: { ...settings.actions, changeWorkspaceEntries: false } }
+        await expect(policy.evaluate(input)).resolves.toEqual({ approved: false })
+        expect(planProductionTool(coordinator, copy, snapshot({ settings })).approval.kind).toBe("manual")
+    })
+
+    it.each([
+        { operation: "delete", path: "tmp/probe.js", entry_type: "file" },
+        { operation: "delete", path: "tmp/fixtures", entry_type: "directory", recursive: "true" },
+        { operation: "move", path: "docs/a", destination_path: "archive/a", overwrite: "true" },
+    ] as const)("rechecks workspace deletion permission for $operation $path", async (params) => {
+        const coordinator = new ToolExecutorCoordinator()
+        coordinator.register(new FilesystemOperationToolHandler())
+        const call = block(DlineDefaultTool.FILESYSTEM_OPERATION, {
+            ...params,
+            access: "write",
+            scope: "workspace",
+            is_safe: "true",
+            requires_approval: "false",
+        })
+        const current = snapshot()
+        const actions = {
+            ...current.settings.actions,
+            editFiles: false,
+            changeWorkspaceEntries: true,
+            deleteWorkspaceEntries: true,
+        }
+        const settings = { ...current.settings, actions }
+        const plan = () => planProductionTool(coordinator, call, snapshot({ settings }))
+        const { approval, attempt } = plan()
+        if (approval.kind !== "automatic") throw new Error("Expected the matching workspace permissions to grant approval")
+        const policy = new ProductionApprovalPolicyAdapter({ readSnapshot: () => ({ settings }) })
+        const input = { ...approval, attempt, blockId: call.dline_tid, signal: new AbortController().signal }
+        await expect(policy.evaluate(input)).resolves.toEqual({ approved: true })
+        settings.actions = { ...actions, deleteWorkspaceEntries: false }
+        expect(plan().approval.kind).toBe("manual")
+        await expect(policy.evaluate(input)).resolves.toEqual({ approved: false })
+    })
+
+    it("allows an approved operation on the link entry but not through a link outside the approved root", async () => {
+        const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "dline-fs-admission-"))
+        const cwd = path.join(sandbox, "workspace")
+        const external = path.join(sandbox, "external")
+        try {
+            await fs.mkdir(cwd)
+            await fs.mkdir(external)
+            await fs.symlink(external, path.join(cwd, "ref"), process.platform === "win32" ? "junction" : "dir")
+            const current = snapshot({ cwd, workspaceRoots: [cwd] })
+            const tool = DlineDefaultTool.FILESYSTEM_OPERATION
+            const remove = block(tool, {
+                operation: "delete",
+                path: "ref",
+                access: "write",
+                scope: "workspace",
+                is_safe: "false",
+                requires_approval: "true",
+            })
+            await expect(reviewRegisteredToolBoundary(remove, tool, current)).resolves.toMatchObject({
+                outcome: "approved",
+                canonicalPaths: [path.join(cwd, "ref")],
+            })
+            const inside = { ...remove, params: { ...remove.params, path: path.join("ref", "inside") } }
+            const run = vi.fn(async () => undefined)
+            const admission = prepareRegisteredToolAdmission({
+                canonicalToolName: tool,
+                block: inside,
+                description: "delete",
+                snapshot: current,
+                run,
+            })
+            expect(admission).toMatchObject({ outcome: "admitted", decision: { kind: "manual", scope: "edit_workspace" } })
+            if (admission.outcome !== "admitted") throw new Error("expected admission")
+            expect(run).not.toHaveBeenCalled()
+            await expect(admission.run()).rejects.toMatchObject({ code: "scope_widened" })
+            expect(run).not.toHaveBeenCalled()
+            expect((await fs.lstat(path.join(cwd, "ref"))).isSymbolicLink()).toBe(true)
+        } finally {
+            await fs.rm(sandbox, { recursive: true, force: true })
+        }
     })
 
     it("uses the image handler's typed presentation for manual approval", () => {
@@ -595,6 +905,75 @@ describe("ToolAdmissionRegistry", () => {
 
         expect(result).toMatchObject({ outcome: "admitted", decision: { kind: "manual", scope, ceiling: "manual_only" } })
         expect(run).not.toHaveBeenCalled()
+    })
+
+    it("pins only unqualified commands before admission and never grants an external default", async () => {
+        const coordinator = new ToolExecutorCoordinator()
+        coordinator.register(new ExecuteCommandToolHandler())
+        const cwd = path.resolve("project")
+        const other = path.resolve("other")
+        const linked = path.resolve("linked")
+        const state = snapshot({ cwd, workspaceRoots: [cwd, other], blanket: { approveAll: true }, isMultiRootEnabled: true })
+        const call = block(DlineDefaultTool.BASH, { command: "echo ok", requires_approval: "false" })
+        const seen: Array<string | undefined> = []
+        const read = (input: ToolUse) => {
+            seen.push(input.params.workdirectory)
+            return state
+        }
+        const first = planProviderTool(coordinator, call, read, linked)
+        const next = await planProviderTool(coordinator, call, read, other)
+        const pending = await first
+        expect(pending.approval).toMatchObject({ kind: "manual", presentationWorkingDirectory: linked })
+        expect(pending.executionInput?.workdirectory).toBe(linked)
+        expect(next.approval.kind).toBe("automatic")
+        expect(next.executionInput?.workdirectory).toBe(other)
+        expect(call.params.workdirectory).toBeUndefined()
+        for (const params of [{ workdirectory: "explicit" }, { command: "@other:echo ok" }]) {
+            const explicit = { ...call, params: { ...call.params, ...params } }
+            expect((await planProviderTool(coordinator, explicit, read, linked)).executionInput).toBeUndefined()
+        }
+        expect(seen).toEqual([linked, other, "explicit", undefined])
+        const hinted = (name: string) => ({ ...call, params: { ...call.params, command: `@${name}:echo ok` } })
+        const unknown = await planProviderTool(coordinator, hinted("missing"), read, linked)
+        expect(unknown.approval).toMatchObject({ kind: "manual", presentationWorkingDirectory: linked })
+        expect((await planProviderTool(coordinator, hinted("other"), read, linked)).approval.kind).toBe("automatic")
+    })
+
+    it("resolves selected roots, external trees and explicit paths identically at admission and execution", async () => {
+        const primary = path.resolve("project")
+        const other = path.resolve("other")
+        const linked = path.resolve("linked")
+        const roots = [primary, other].map((dir) => ({ name: path.basename(dir), path: dir, vcs: VcsType.Git }))
+        const manager = new WorkspaceRootManager(roots)
+        for (const [cwd, target, expected, scope] of [
+            [other, "item", path.join(other, "item"), "read_workspace"],
+            [linked, "item", path.join(linked, "item"), "read_external"],
+            [linked, "@project:item", path.join(primary, "item"), "read_workspace"],
+            [other, path.join(linked, "item"), path.join(linked, "item"), "read_external"],
+        ]) {
+            const tool = block(DlineDefaultTool.FILE_READ, { path: target })
+            const state = snapshot({
+                cwd,
+                workspaceRoots: [primary, other],
+                workspaceRootEntries: roots,
+                primaryWorkspaceRoot: primary,
+                isMultiRootEnabled: true,
+            })
+            const admission = prepareRegisteredToolAdmission({
+                canonicalToolName: DlineDefaultTool.FILE_READ,
+                block: tool,
+                snapshot: state,
+                description: "read",
+                run: async () => undefined,
+            })
+            expect(admission).toMatchObject({ outcome: "admitted", decision: { scope } })
+            expect(resolveWorkspacePath({ cwd, workspaceManager: manager, isMultiRootEnabled: true }, target)).toMatchObject({
+                absolutePath: expected,
+            })
+            const boundary = await reviewRegisteredToolBoundary(tool, DlineDefaultTool.FILE_READ, state)
+            expect(boundary).toMatchObject({ outcome: "approved", canonicalPaths: [expected] })
+        }
+        expect(manager.getPrimaryRoot()?.path).toBe(primary)
     })
 
     it("projects the lexical command workdirectory before target I/O", () => {

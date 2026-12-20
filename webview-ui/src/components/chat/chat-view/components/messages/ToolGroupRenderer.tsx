@@ -304,7 +304,7 @@ export const ToolGroupRenderer = memo(({ messages, allMessages, isLastGroup, sho
     }
 
     return (
-        <div className={cn("px-4 py-2 ml-1 text-description")}>
+        <div className="max-w-(--chat-card-width) px-4 py-2 text-description">
             {showSummary && <div className="text-[13px] text-description font-semibold mb-1">{summary}:</div>}
 
             {/* Content - unified list of completed + active tools */}

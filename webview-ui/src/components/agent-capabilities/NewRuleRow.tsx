@@ -203,20 +203,8 @@ const NewRuleRow: React.FC<NewRuleRowProps> = ({ isGlobal, ruleType, existingHoo
     }
 
     return (
-        <div
-            className={cn("mb-2.5 transition-all duration-300 ease-in-out", {
-                "opacity-100": isExpanded,
-                "opacity-70 hover:opacity-100": !isExpanded,
-            })}
-            onClick={() => !isExpanded && ruleType !== "hook" && setIsExpanded(true)}
-            ref={componentRef}>
-            <div
-                className={cn(
-                    "flex items-center px-2 py-4 rounded bg-input-background transition-all duration-300 ease-in-out h-5",
-                    {
-                        "shadow-sm": isExpanded,
-                    },
-                )}>
+        <div className="mb-2.5" onClick={() => !isExpanded && ruleType !== "hook" && setIsExpanded(true)} ref={componentRef}>
+            <div className="capability-field flex h-8 items-center rounded px-2">
                 {ruleType === "hook" ? (
                     <>
                         <label className="sr-only" htmlFor="hook-type-select">
@@ -230,7 +218,7 @@ const NewRuleRow: React.FC<NewRuleRowProps> = ({ isGlobal, ruleType, existingHoo
                         <select
                             aria-describedby="hook-select-description"
                             aria-label={t("capabilities.new.selectHook")}
-                            className="flex-1 bg-input-background text-input-foreground border-0 outline-0 rounded focus:outline-none focus:ring-0 focus:border-transparent px-2 cursor-pointer"
+                            className="min-w-0 flex-1 cursor-pointer rounded border-0 bg-transparent px-2 outline-none disabled:cursor-not-allowed"
                             disabled={availableHookTypes.length === 0}
                             id="hook-type-select"
                             onChange={(e) => {
@@ -260,11 +248,11 @@ const NewRuleRow: React.FC<NewRuleRowProps> = ({ isGlobal, ruleType, existingHoo
                         </select>
                     </>
                 ) : (
-                    <form className="flex flex-1 items-center" onSubmit={handleSubmit}>
+                    <form className="flex min-w-0 flex-1 items-center" onSubmit={handleSubmit}>
                         <input
                             aria-label={newLabel}
                             className={cn(
-                                "flex-1 bg-input-background text-input-foreground border-0 outline-0 rounded focus:outline-none focus:ring-0 focus:border-transparent",
+                                "min-w-0 flex-1 rounded border-0 bg-transparent outline-none placeholder:text-foreground/80",
                                 {
                                     italic: !isExpanded,
                                 },

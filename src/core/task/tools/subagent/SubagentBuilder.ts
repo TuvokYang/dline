@@ -71,7 +71,7 @@ function resolveProfileSelectionFromProfiles(
  * Dline's native subagent runner and Mode B delegated ACP runner select identical Profiles.
  */
 export function resolveSubagentProfileSelection(baseConfig: TaskConfig, agentConfig?: AgentConfig): SubagentProfileSelection {
-    const apiConfiguration = baseConfig.services.stateManager.getApiConfigurationForTask(baseConfig.taskId)
+    const apiConfiguration = baseConfig.services.stateManager.resolveApiConfiguration(baseConfig.taskId).configuration
     const profiles = readApiProfiles()
     return resolveProfileSelectionFromProfiles(
         profiles,
@@ -119,7 +119,9 @@ export class SubagentBuilder {
             this.agentConfig.toolsExplicitlyNarrowed === true,
         )
 
-        const apiConfiguration = this.baseConfig.services.stateManager.getApiConfigurationForTask(this.baseConfig.taskId)
+        const apiConfiguration = this.baseConfig.services.stateManager.resolveApiConfiguration(
+            this.baseConfig.taskId,
+        ).configuration
         const profileSelection = resolveSubagentProfileSelection(this.baseConfig, this.agentConfig)
         this.profileName = profileSelection.profileName
         this.profileId = profileSelection.profileId

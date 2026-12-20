@@ -65,15 +65,14 @@ class ControllerCapabilityInventory implements CapabilityInventoryPort {
         return capabilityInventoryFrom(commands, this.controller.getMcpServersForOwner())
     }
 
-    /**
-     * Run the shared capability scan.
-     *
-     * `refreshRules` already coalesces concurrent callers, so a submission that
-     * races the capability panel joins the in-flight scan. A failed scan must not
-     * block admission; listing then falls back to the stored toggles.
-     */
+    /** A cold submission may precede Webview hydration. Join the controller's preparation in that case. */
     private async scanCapabilities(): Promise<void> {
         try {
+            if (!this.controller.capabilityPanel) await this.controller.ensureWorkspaceManager?.()
+            if (this.controller.capabilityPanel) {
+                await this.controller.capabilityPanel.readSources()
+                return
+            }
             await refreshRules(this.controller, EmptyRequest.create({}))
         } catch (error) {
             Logger.warn(`[InputSemanticCatalog] capability discovery failed: ${error}`)

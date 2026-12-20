@@ -106,7 +106,7 @@ export function convertApiConfigurationToProto(config: ApiConfiguration): ProtoA
         ulid: config.ulid,
         requestTimeoutMs: config.requestTimeoutMs,
         openAiHeaders: {},
-        // NOTE: planModeProfile / actModeProfile / enableParallelToolCalling
+        // NOTE: planModeProfile / actModeProfile
         // are stored as Settings and forwarded via state proto, not apiConfiguration proto.
     }
 }
@@ -118,7 +118,7 @@ export function convertProtoToApiConfiguration(protoConfig: ProtoApiConfiguratio
     return {
         ulid: protoConfig.ulid,
         requestTimeoutMs: protoConfig.requestTimeoutMs,
-        // NOTE: planModeProfile / actModeProfile / enableParallelToolCalling
+        // NOTE: planModeProfile / actModeProfile
         // are stored as Settings and forwarded via state proto, not apiConfiguration proto.
     }
 }

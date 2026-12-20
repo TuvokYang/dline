@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util"
 import { validateModelPricing } from "@core/api/billing"
 import { ModelRegistry } from "@core/model-registry/ModelRegistry"
 import { OrchestratorController } from "@core/orchestrator/OrchestratorController"
+import { applyCatalogMutation } from "@core/profiles/ProfileCatalogRepository"
 import { getProfileCatalogRepository } from "@core/profiles/profile-catalog-runtime"
 import {
     advanceProfileCatalogRevision,
@@ -81,14 +82,7 @@ async function publishCommittedCatalog(controller: Controller, previous: ApiProf
     await orchestrator.profileChanges.publish(previous, profiles)
 }
 
-async function updateApiProfilesImpl(controller: Controller, request: UpdateApiProfilesRequest): Promise<Empty> {
-    const requested = (request.profiles || []).map(normalizeApiProfile)
-    const registry = ModelRegistry.getInstance()
-    if (!registry.isInitialized) await registry.reload()
-    applyRegistryModelDefaults(requested)
-
-    const repository = await getProfileCatalogRepository()
-    const baseline = getProfileCatalogBaseline(controller) ?? (await repository.initialize())
+function validatePricingEdits(baseline: readonly ApiProfile[], requested: readonly ApiProfile[]): void {
     // Validate only explicit edits. An untouched legacy declaration must not
     // prevent an unrelated Profile change; removing an override inherits catalog pricing.
     for (const profile of requested) {
@@ -100,10 +94,32 @@ async function updateApiProfilesImpl(controller: Controller, request: UpdateApiP
             throw new Error(`Invalid pricing: ${issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")}`)
         }
     }
+}
+
+async function updateApiProfilesImpl(controller: Controller, request: UpdateApiProfilesRequest): Promise<Empty> {
+    const requested = request.profiles.map(normalizeApiProfile)
+    const registry = ModelRegistry.getInstance()
+    if (!registry.isInitialized) await registry.reload()
+    const repository = await getProfileCatalogRepository()
+    const mutation = request.mutation
+    const legacyBaseline = mutation ? undefined : (getProfileCatalogBaseline(controller) ?? (await repository.initialize()))
+    if (legacyBaseline) {
+        applyRegistryModelDefaults(requested)
+        validatePricingEdits(legacyBaseline, requested)
+    }
     let previous: ApiProfile[]
     let profiles: ApiProfile[]
     try {
-        const commit = await repository.mutate(baseline, requested)
+        const commit = mutation
+            ? await repository.transact((latest) => {
+                  const changed = applyCatalogMutation(latest, requested, mutation)
+                  const editedId = mutation.update?.profileId ?? mutation.createProfileId
+                  const next = changed.map((entry) => (entry.id === editedId ? normalizeApiProfile(entry) : entry))
+                  validatePricingEdits(latest, next)
+                  if (editedId !== undefined) applyRegistryModelDefaults(next.filter(({ id }) => id === editedId))
+                  return next
+              })
+            : await repository.mutate(legacyBaseline ?? [], requested)
         previous = commit.previous
         profiles = commit.profiles
     } catch (error) {
@@ -119,7 +135,12 @@ async function updateApiProfilesImpl(controller: Controller, request: UpdateApiP
         throw new Error("Profile Catalog was saved, but OpenAI Codex OAuth cleanup could not be completed")
     }
 
-    const keyChanges = buildApiKeyChanges(previous, profiles, new Set(request.clearApiKeyProfileIds))
+    const clearKeyIds = mutation
+        ? request.clearApiKeyProfileIds.filter(
+              (id) => id === mutation.update?.profileId && mutation.update.fields.includes("apiKey"),
+          )
+        : request.clearApiKeyProfileIds
+    const keyChanges = buildApiKeyChanges(previous, profiles, new Set(clearKeyIds))
     try {
         await setApiKeysBatch(keyChanges)
     } catch (error) {

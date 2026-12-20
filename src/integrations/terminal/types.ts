@@ -8,6 +8,7 @@ import type { CommandExecutionMode, CommandStatus } from "@shared/ExtensionMessa
 import type { ClineToolResponseContent } from "@shared/messages"
 import type { EventEmitter } from "events"
 import type { WindowsProcessTreeProvider } from "./process-tree"
+import type { BackgroundShellPool } from "./standalone/BackgroundShellPool"
 
 // =============================================================================
 // Terminal Process Types
@@ -24,6 +25,8 @@ export interface TerminalCompletionDetails {
 }
 
 export interface TerminalCommandExecutionOptions {
+    /** Only sendText on a one-shot shell needs a scrollback boundary. */
+    fallback?: () => { token: string; command: string }
     /** Token emitted by the wrapped command to identify its own completion marker. */
     completionMarkerToken?: string
 }
@@ -40,7 +43,8 @@ export interface TerminalProcessEvents {
     continue: []
     completed: [details?: TerminalCompletionDetails]
     error: [error: Error]
-    no_shell_integration: []
+    /** Recovery requires both a verified exit code and output isolated to the current command. */
+    no_shell_integration: [recovery: "complete" | "incomplete"]
 }
 
 /**
@@ -111,6 +115,8 @@ export interface ITerminalProcess extends EventEmitter<TerminalProcessEvents> {
  * Represents a terminal instance with its metadata and state.
  */
 export interface TerminalInfo {
+    /** Reusable terminals never move between task identities. */
+    readonly taskId?: string
     /** Unique identifier for the terminal */
     id: number
     /** The underlying terminal instance */
@@ -204,7 +210,10 @@ export type TerminalProcessResultPromise = Promise<void> &
         /** Listen for error events */
         on(event: "error", listener: (error: Error) => void): TerminalProcessResultPromise
         /** Listen for no shell integration event */
-        on(event: "no_shell_integration", listener: () => void): TerminalProcessResultPromise
+        on(
+            event: "no_shell_integration",
+            listener: (...args: TerminalProcessEvents["no_shell_integration"]) => void,
+        ): TerminalProcessResultPromise
         /** Listen once for any event */
         once(event: string, listener: (...args: any[]) => void): TerminalProcessResultPromise
     }
@@ -231,7 +240,14 @@ export interface ITerminalManager {
      * @param cwd The working directory for the terminal
      * @returns The terminal info for an available terminal
      */
-    getOrCreateTerminal(cwd: string, launchConfiguration?: TerminalLaunchConfiguration): Promise<TerminalInfo>
+    getOrCreateTerminal(
+        cwd: string,
+        launchConfiguration?: TerminalLaunchConfiguration,
+        acquisition?: TerminalAcquisition,
+    ): Promise<TerminalInfo>
+
+    /** Return a terminal acquired for a command that never reached runCommand. */
+    releaseUnused?(terminal: TerminalInfo): Promise<void>
 
     /** Non-blockingly establish the configured standby watermark when supported. */
     ensureWarm?(cwd: string, launchConfiguration?: TerminalLaunchConfiguration): Promise<void>
@@ -284,6 +300,7 @@ export interface ITerminalManager {
  * Options for creating a standalone terminal.
  */
 export interface StandaloneTerminalOptions {
+    readonly taskId?: string
     /** Terminal name */
     name?: string
     /** Working directory */
@@ -294,6 +311,12 @@ export interface StandaloneTerminalOptions {
     environment?: Readonly<Record<string, string | null>>
     /** Identity of the project shell environment used by this terminal. */
     configurationId?: string
+}
+
+/** A capacity request belongs to one task, not to a workspace or a shell profile. */
+export interface TerminalAcquisition {
+    readonly taskId: string
+    readonly signal: AbortSignal
 }
 
 export interface TerminalLaunchConfiguration {
@@ -551,6 +574,7 @@ export interface CommandExecutorConfig {
     terminalConfiguration: TerminalManagerConfiguration
     /** Host-owned Windows process discovery for hidden child-process commands. */
     windowsProcessTreeProvider?: WindowsProcessTreeProvider
+    backgroundShellPool?: BackgroundShellPool
 }
 
 /** Alias for backwards compatibility */
@@ -594,8 +618,8 @@ export interface OrchestrationOptions {
     onOutputFrame?: (frame: readonly TerminalOutputLine[]) => void | Promise<void>
     /** @deprecated Use onOutputFrame for bounded runtime work. */
     onOutputLine?: (line: string, stream: TerminalOutputStream) => void
-    /** Whether to show shell integration warning with suggestion */
-    showShellIntegrationSuggestion?: boolean
+    /** Record an unsuppressed recovery failure and choose whether to suggest background execution. */
+    shouldSuggestBackground?: () => boolean
     /**
      * Callback invoked when user clicks "Proceed While Running".
      * Used to start background command tracking in the terminal manager.

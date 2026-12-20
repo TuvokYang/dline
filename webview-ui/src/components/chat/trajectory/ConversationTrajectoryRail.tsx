@@ -7,6 +7,7 @@ import {
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
+import { ToolUsageList } from "../ToolUsageList"
 import type { TrajectoryAttempt, TrajectoryTurn } from "./trajectory-model"
 import {
     edgeFadeMask,
@@ -159,10 +160,13 @@ function TrajectoryBar({ turn, turnNumber, attemptNumber, active, onSelect, prev
             <HoverCardContent
                 align="end"
                 arrowClassName="hidden"
-                className="pointer-events-auto w-60 border-foreground/10 bg-code/50 p-0 backdrop-blur-md"
+                className="pointer-events-auto max-h-(--radix-hover-card-content-available-height) w-60 max-w-(--radix-hover-card-content-available-width) overflow-y-auto overscroll-contain border-foreground/10 bg-code/50 p-0 backdrop-blur-md"
+                collisionBoundary={previewContainer}
+                collisionPadding={8}
                 portalContainer={previewContainer}
                 side="left"
-                sideOffset={10}>
+                sideOffset={10}
+                sticky="always">
                 <TrajectoryTurnPreview attemptNumber={attemptNumber} turn={turn} turnNumber={turnNumber} />
             </HoverCardContent>
         </HoverCard>
@@ -190,16 +194,7 @@ function TrajectoryTurnPreview({ turn, turnNumber, attemptNumber }: TrajectoryTu
                 // The summary is secondary to the message, so it sits back behind it.
                 <div className="flex flex-col gap-1 border-t border-foreground/10 pt-2 opacity-60">
                     <span className="text-description">{t("chatInput.trajectory.rounds", { count: turn.rounds })}</span>
-                    {turn.toolUsage.length > 0 && (
-                        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-                            {turn.toolUsage.map(({ tool, count }) => (
-                                <li className="flex items-baseline justify-between gap-3 font-mono" key={tool}>
-                                    <span className="min-w-0 truncate text-foreground">{tool}</span>
-                                    <span className="shrink-0 text-description tabular-nums">{count}</span>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
+                    {turn.toolUsage.length > 0 && <ToolUsageList usage={turn.toolUsage} />}
                 </div>
             )}
         </div>

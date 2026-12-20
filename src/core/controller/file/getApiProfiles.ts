@@ -7,6 +7,7 @@
 import { anthropicModels } from "@core/api/providers/models/anthropic"
 import { ModelRegistry } from "@core/model-registry/ModelRegistry"
 import { recordProfileCatalogBaseline } from "@core/profiles/profile-catalog-state"
+import { upgradeAzureProfile } from "@core/profiles/upgrade-azure-profile"
 import { FileLock } from "@core/storage/backend/jsonl/FileLock"
 import { getDlineDataDir, getDlineHomePath } from "@core/storage/disk"
 import {
@@ -70,8 +71,9 @@ const API_PROFILES_FILE = "api_profiles.json"
  * 4: move a Profile stored against a retired catalog provider id onto the
  *    provider that owns that catalog.
  * 5: consume deprecated pricing envelopes; write only currency and strategy.
+ * 6: split Azure resource profiles from ordinary OpenAI-compatible profiles.
  */
-const CURRENT_PROFILE_SCHEMA_VERSION = 5
+const CURRENT_PROFILE_SCHEMA_VERSION = 6
 
 /**
  * Bring one stored profile up to the current storage revision.
@@ -95,6 +97,7 @@ function upgradeProfileSchema(profile: ApiProfile): boolean {
             Object.assign(profile, { [String(providerKey)]: withProviderConfigField(config, "disabledServerTools", []) })
         }
     }
+    if (revision < 6) upgradeAzureProfile(profile)
     profile.schemaVersion = CURRENT_PROFILE_SCHEMA_VERSION
     return true
 }
@@ -728,8 +731,7 @@ export function applyRegistryModelDefaults(profiles: ApiProfile[]): boolean {
         }
 
         if (
-            (profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION ||
-                profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API) &&
+            profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API &&
             !profile.imageModelId &&
             providerModels?.defaultImageModelId
         ) {
@@ -925,13 +927,22 @@ export async function getApiProfiles(controller: Controller, _request: EmptyRequ
             // read serves the hydrated in-memory Catalog without waking the watcher.
             if (await cleanRewriteApiProfiles(raw, profiles)) registryModelInfoRepairedPaths.add(filePath)
         }
-        // Flush any pending globalState writes before ensureProfileDefaults
-        // reads planModeProfile/actModeProfile, so it sees the latest values
-        // and doesn't incorrectly reset to the provider default.
-        stageStartedAt = performance.now()
-        await controller.stateManager.flushPendingState()
-        const firstFlushMs = Math.round(performance.now() - stageStartedAt)
-        const defaultsChanged = ensureProfileDefaults(controller, profiles)
+        // Settings mutations update the cache synchronously. A read with both
+        // bindings intact has no write to order against unrelated pending state.
+        const config = controller.stateManager.getGlobalApiConfiguration()
+        const matches = (id?: string, name?: string) => !!id && profiles.some((entry) => entry.id === id && entry.name === name)
+        let firstFlushMs = 0
+        let defaultsChanged = false
+        if (
+            !matches(config.planModeProfileId, config.planModeProfile) ||
+            !matches(config.actModeProfileId, config.actModeProfile)
+        ) {
+            // Re-read the defaults after the barrier before making any repair.
+            stageStartedAt = performance.now()
+            await controller.stateManager.flushPendingState()
+            firstFlushMs = Math.round(performance.now() - stageStartedAt)
+            defaultsChanged = ensureProfileDefaults(controller, profiles)
+        }
         // Only post state to webview if defaults actually changed (Bug fix:
         // posting on every read causes excessive webview re-renders and
         // contributes to updateApiProfiles call storms).
@@ -1015,7 +1026,7 @@ export async function getApiProfiles(controller: Controller, _request: EmptyRequ
  * so Task admission can fail closed instead of silently selecting a fallback.
  */
 function ensureProfileDefaults(controller: Controller, profiles: ApiProfile[]): boolean {
-    const apiConfig = controller.stateManager.getApiConfiguration()
+    const apiConfig = controller.stateManager.getGlobalApiConfiguration()
 
     let lastUsedProvider: string | undefined
     try {

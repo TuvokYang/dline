@@ -3,6 +3,7 @@ import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
 
@@ -21,13 +22,13 @@ interface MistralProviderProps {
  * All data sourced from ApiProfile.
  */
 export const MistralProvider = ({ showModelOptions, isPopup: _isPopup, profile, onUpdate }: MistralProviderProps) => {
-    const { models: mistralModels, defaultModelId: mistralDefaultModelId } = useProviderModels("mistral")
+    const { models: mistralModels, defaultModelId: mistralDefaultModelId, catalogRefresh } = useProviderModels("mistral")
 
     const modelInfo = resolveProfileModelInfo(profile, { models: mistralModels, defaultModelId: mistralDefaultModelId })
     const modelId = modelInfo.id
 
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(value) => onUpdate({ apiKey: value })}
@@ -42,12 +43,13 @@ export const MistralProvider = ({ showModelOptions, isPopup: _isPopup, profile, 
                         onChange={(e: any) =>
                             onUpdate({ modelId: e.target.value, modelInfo: mistralModels[e.target.value] as any })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
 
                     <ModelInfoView isPopup={_isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

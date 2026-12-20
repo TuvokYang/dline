@@ -3,6 +3,7 @@ import type { UiMessage } from "@shared/ExtensionMessage"
 import * as path from "path"
 import { Controller } from "@/core/controller"
 import { StateManager } from "@/core/storage/StateManager"
+import { measureEdit } from "@/services/telemetry/instrumentation/file-edit"
 import { Logger } from "@/shared/services/Logger"
 import { getCwd } from "@/utils/path"
 import type { FileMetadataEntry } from "./ContextTrackerTypes"
@@ -203,7 +204,9 @@ export class FileContextTracker {
             }
 
             metadata.files_in_context.push(newEntry)
-            await saveTaskMetadata(taskId, metadata)
+            const persist = () => saveTaskMetadata(taskId, metadata)
+            if (source === "cline_edited") await measureEdit("context_persist", persist, taskId)
+            else await persist()
         } catch (error) {
             Logger.error("Failed to add file to metadata:", error)
         }

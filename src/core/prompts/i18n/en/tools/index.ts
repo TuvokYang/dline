@@ -7,6 +7,7 @@ import askFollowupQuestion from "./askFollowupQuestion"
 import attemptCompletion from "./attemptCompletion"
 import browserAction from "./browserAction"
 import executeCommand from "./executeCommand"
+import filesystemOperation from "./filesystemOperation"
 import findReferences from "./findReferences"
 import generateExplanation from "./generateExplanation"
 import generateImage from "./generateImage"
@@ -28,6 +29,7 @@ import searchFiles from "./searchFiles"
 import spawnTask from "./spawnTask"
 import subagent from "./subagent"
 import toolHandlers from "./toolHandlers"
+import uiPreview from "./uiPreview"
 import useMcpTool from "./useMcpTool"
 import webFetch from "./webFetch"
 import webSearch from "./webSearch"
@@ -62,6 +64,7 @@ export const toolPromptModules = [
         invalidPath: createRuntimeContract("PATH"),
         outsideWorkspace: createRuntimeContract("PATH"),
     }),
+    defineLegacyModule("filesystemOperation", "tools", filesystemOperation),
     defineLegacyModule("generateExplanation", "tools", generateExplanation),
     defineLegacyModule("generateImage", "tools", generateImage),
     defineLegacyModule("generateReport", "tools", generateReport),
@@ -137,7 +140,14 @@ export const toolPromptModules = [
         contextBudgetFinalResult: createRuntimeContract("FINAL_RESULT_TOKENS"),
     }),
     defineLegacyModule("toolHandlers", "tools", toolHandlers, {
+        filesystemInvalid: createRuntimeContract("PARAM"),
+        filesystemResult: createRuntimeContract("RESULT"),
+        previewResult: createRuntimeContract("RESULT"),
+        previewError: createRuntimeContract("CODE"),
         toolError: createRuntimeContract("ERROR"),
+        mcpServerNotConnected: createRuntimeContract("SERVER_NAME"),
+        mcpServerAuthorizationFailed: createRuntimeContract("SERVER_NAME"),
+        noToolsAway: createRuntimeContract("TOOL_REMINDER"),
         noToolsUsed: createRuntimeContract("TOOL_REMINDER"),
         newTaskDeclinedFeedback: createRuntimeContract("FEEDBACK"),
         missingToolParameterError: createRuntimeContract("PARAM_NAME", "TOOL_REMINDER"),
@@ -157,6 +167,7 @@ export const toolPromptModules = [
         invalidMcpToolArgumentError: createRuntimeContract("SERVER_NAME", "TOOL_NAME"),
     }),
     defineLegacyModule("webFetch", "tools", webFetch),
+    defineLegacyModule("uiPreview", "tools", uiPreview),
     defineLegacyModule("webSearch", "tools", webSearch),
     defineLegacyModule("workingRespond", "tools", workingRespond),
     defineLegacyModule("xmlProjection", "tools", xmlProjection, {

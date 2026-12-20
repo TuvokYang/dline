@@ -7,30 +7,17 @@ import { VirtuosoHandle } from "react-virtuoso"
 
 const SCROLL_EDGE_EPSILON_PX = 1
 
-/**
- * Create a debounced smooth scroll function
- */
-export function createSmoothScrollToBottom(virtuosoRef: React.RefObject<VirtuosoHandle>) {
-    return debounce(
-        () => {
-            virtuosoRef.current?.scrollTo({
-                top: Number.MAX_SAFE_INTEGER,
-                behavior: "smooth",
-            })
-        },
-        10,
-        { immediate: true },
-    )
+/** Let the scroller clamp to its real edge. A last-index estimate can lag the DOM during streaming. */
+export function scrollToBottomEdge(virtuosoRef: React.RefObject<VirtuosoHandle>, behavior: "auto" | "smooth") {
+    virtuosoRef.current?.scrollTo({ top: Number.MAX_SAFE_INTEGER, behavior })
 }
 
-/**
- * Scroll to bottom with auto behavior
- */
+export function createSmoothScrollToBottom(virtuosoRef: React.RefObject<VirtuosoHandle>) {
+    return debounce(() => scrollToBottomEdge(virtuosoRef, "smooth"), 10, { immediate: true })
+}
+
 export function scrollToBottomAuto(virtuosoRef: React.RefObject<VirtuosoHandle>) {
-    virtuosoRef.current?.scrollTo({
-        top: Number.MAX_SAFE_INTEGER,
-        behavior: "auto", // instant causes crash
-    })
+    scrollToBottomEdge(virtuosoRef, "auto")
 }
 
 /**

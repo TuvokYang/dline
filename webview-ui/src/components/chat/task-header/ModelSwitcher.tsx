@@ -1,13 +1,14 @@
 import type { ApiProfile } from "@shared/proto/dline/profile"
-import { CheckIcon, SettingsIcon } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { BoxIcon, CheckIcon, ChevronDownIcon, SettingsIcon } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
 import { useApiProfiles } from "@/components/settings/providers/useApiProfiles"
 import { updateSetting } from "@/components/settings/utils/settingsHandlers"
+import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip"
+import { ComposerMenu } from "../input/ComposerMenu"
 import type { TransitionDraftComposer, TransitionDraftContent } from "../mode-switch/transitionDraft"
 import { ProfileSwitchDialog } from "../profile-switch/ProfileSwitchDialog"
 import { useProfileSwitch } from "../profile-switch/useProfileSwitch"
@@ -29,9 +30,7 @@ type ModeTab = "act" | "plan"
 interface ProfileMenuRowProps {
     profile: ApiProfile
     selected: boolean
-    hovered: boolean
     onSelect: (profileId: string) => void
-    onHover: (profileId: string | null) => void
 }
 
 /**
@@ -42,7 +41,7 @@ interface ProfileMenuRowProps {
  * provider-owned capability declaration reading identically in both surfaces
  * instead of the list silently falling back to the Profile's inline metadata.
  */
-function ProfileMenuRow({ profile, selected, hovered, onSelect, onHover }: ProfileMenuRowProps) {
+function ProfileMenuRow({ profile, selected, onSelect }: ProfileMenuRowProps) {
     const { t } = useUiTranslation()
     const name = profile.name || `${profile.provider}:${profile.modelId}` || t("chatInput.profile.unnamed")
     const facts = useModelProfileFacts(profile, name)
@@ -50,22 +49,12 @@ function ProfileMenuRow({ profile, selected, hovered, onSelect, onHover }: Profi
     return (
         <div
             aria-selected={selected}
-            className="flex items-center px-3 py-2 cursor-pointer transition-colors"
+            className="composer-option flex cursor-pointer items-center px-3 py-2 transition-colors"
             onClick={() => onSelect(profile.id)}
             onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") onSelect(profile.id)
             }}
-            onMouseEnter={() => onHover(profile.id)}
-            onMouseLeave={() => onHover(null)}
             role="option"
-            style={{
-                background: selected
-                    ? "var(--vscode-list-activeSelectionBackground)"
-                    : hovered
-                      ? "var(--vscode-list-hoverBackground)"
-                      : "transparent",
-                transition: "background 0.1s ease",
-            }}
             tabIndex={0}
             title={modelProfileFactsText(facts, t)}>
             {/* Check circle */}
@@ -85,12 +74,13 @@ function ProfileMenuRow({ profile, selected, hovered, onSelect, onHover }: Profi
                 <span className="text-xs truncate block" style={{ color: "var(--vscode-foreground)" }} title={name}>
                     {name}
                 </span>
-                <span className="text-[10px] block" style={{ color: "var(--vscode-descriptionForeground)" }}>
+                <span className={selected ? "block text-[10px] text-foreground" : "block text-[10px] text-description"}>
                     {profile.usedFor.length > 0
                         ? profile.usedFor
                               .map((usage) => {
                                   if (usage === "act" || usage === "plan") return t(`chatInput.mode.${usage}`)
-                                  if (usage === "subagents" || usage === "image") return t(`chatInput.profile.usage.${usage}`)
+                                  if (usage === "subagents" || usage === "image" || usage === "speech")
+                                      return t(`chatInput.profile.usage.${usage}`)
                                   return usage
                               })
                               .join(", ")
@@ -120,10 +110,6 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
     const { profiles, loaded, error, addProfile, selectProfile, selectProfiles } = useApiProfiles()
     const [open, setOpen] = useState(false)
     const [activeTab, setActiveTab] = useState<ModeTab>(mode || "act")
-    const [menuPosition, setMenuPosition] = useState<{ left: number; bottom: number }>()
-    const containerRef = useRef<HTMLDivElement>(null)
-    const menuRef = useRef<HTMLDivElement>(null)
-    const [hoveredId, setHoveredId] = useState<string | null>(null)
 
     // A completed Task can remain open and accept another turn even when its
     // history item or title message is temporarily absent from the state window.
@@ -134,30 +120,6 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
     useEffect(() => {
         if (!open) setActiveTab(mode || "act")
     }, [mode, open])
-
-    useEffect(() => {
-        if (!open) return
-        const updateMenuPosition = (): void => {
-            const anchor = containerRef.current?.getBoundingClientRect()
-            if (!anchor) return
-            setMenuPosition({ left: anchor.left, bottom: window.innerHeight - anchor.top + 4 })
-        }
-        const handlePointerDown = (event: PointerEvent): void => {
-            const target = event.target
-            if (target instanceof Node && !containerRef.current?.contains(target) && !menuRef.current?.contains(target)) {
-                setOpen(false)
-            }
-        }
-        updateMenuPosition()
-        document.addEventListener("pointerdown", handlePointerDown)
-        window.addEventListener("resize", updateMenuPosition)
-        window.addEventListener("scroll", updateMenuPosition, true)
-        return () => {
-            document.removeEventListener("pointerdown", handlePointerDown)
-            window.removeEventListener("resize", updateMenuPosition)
-            window.removeEventListener("scroll", updateMenuPosition, true)
-        }
-    }, [open])
 
     // Resolve currently selected Profile identity and legacy display name per mode.
     const planProfileId = apiConfiguration?.planModeProfileId
@@ -254,10 +216,7 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
     }, [profiles, planActSeparateModelsSetting, activeTab])
 
     return (
-        <div
-            className="flex h-[18.5px] min-w-0 items-center"
-            ref={containerRef}
-            style={{ flex: "1 1 auto", position: "relative", zIndex: open ? 50 : undefined }}>
+        <div className="relative flex h-[18.5px] min-w-0 flex-auto items-center">
             <ProfileSwitchDialog
                 onCancel={profileSwitchFlow.cancelSwitch}
                 onConfirm={profileSwitchFlow.confirmSwitch}
@@ -268,55 +227,47 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
                 }}
                 state={profileSwitch ?? { phase: "idle" }}
             />
-            <Tooltip>
-                {!open && (
-                    <TooltipContent side="top">
-                        <div className="flex min-w-0 flex-col gap-1">
-                            {detailLine && <span className="break-words whitespace-pre-line">{detailLine}</span>}
-                            <ModelProfileTooltip facts={tooltipFacts} />
-                        </div>
-                    </TooltipContent>
-                )}
-                <TooltipTrigger asChild>
-                    <button
-                        aria-label={t("chatInput.profile.selectModel")}
-                        className="chat-input-control-outline inline-flex h-[18.5px] w-full min-w-0 cursor-pointer items-center overflow-hidden rounded-sm border-0 bg-toolbar-hover px-1 py-0 text-left text-xs font-medium leading-[18px] text-foreground shadow-none transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60"
-                        onClick={() => {
-                            if (displayState.kind === "create") {
+            <Popover onOpenChange={setOpen} open={open}>
+                <Tooltip>
+                    {!open && (
+                        <TooltipContent side="top">
+                            <div className="flex min-w-0 flex-col gap-1">
+                                {detailLine && <span className="break-words whitespace-pre-line">{detailLine}</span>}
+                                <ModelProfileTooltip facts={tooltipFacts} />
+                            </div>
+                        </TooltipContent>
+                    )}
+                    <TooltipTrigger asChild>
+                        <PopoverTrigger
+                            aria-label={t("chatInput.profile.selectModel")}
+                            className="chat-input-control-outline inline-flex h-[18.5px] w-full min-w-[18.5px] cursor-pointer items-center gap-1 overflow-hidden rounded-sm border-0 bg-transparent px-1 py-0 text-left text-xs font-medium leading-[18px] text-foreground shadow-none hover:bg-toolbar-hover focus-visible:bg-toolbar-hover @max-[310px]/composer:justify-center @max-[310px]/composer:px-0"
+                            onClick={(event) => {
+                                if (displayState.kind !== "create") return
+                                event.preventDefault()
                                 handleCreateProfile()
-                                return
-                            }
-                            if (open) {
-                                setOpen(false)
-                                return
-                            }
-                            const anchor = containerRef.current?.getBoundingClientRect()
-                            if (anchor) setMenuPosition({ left: anchor.left, bottom: window.innerHeight - anchor.top + 4 })
-                            setOpen(true)
-                        }}
-                        type="button">
-                        <span
-                            className="inline-flex h-full min-w-0 flex-1 items-center truncate text-center"
-                            data-chat-input-profile-text>
-                            {profileSwitchFlow.statusText
-                                ? t("chatInput.profile.status", { profile: displayLine, status: profileSwitchFlow.statusText })
-                                : displayLine}
-                        </span>
-                    </button>
-                </TooltipTrigger>
-            </Tooltip>
-
-            {open &&
-                menuPosition &&
-                createPortal(
-                    <div
-                        className="fixed z-[2000] flex max-h-[360px] min-w-[280px] flex-col overflow-hidden rounded border border-editor-group-border bg-menu text-menu-foreground shadow-lg"
-                        data-testid="profile-menu"
-                        ref={menuRef}
-                        style={{
-                            bottom: menuPosition.bottom,
-                            left: menuPosition.left,
-                        }}>
+                            }}
+                            type="button">
+                            <BoxIcon aria-hidden="true" className="hidden size-[15px] shrink-0 @max-[310px]/composer:block" />
+                            <span className="min-w-0 truncate @max-[310px]/composer:sr-only" data-chat-input-profile-text>
+                                {profileSwitchFlow.statusText
+                                    ? t("chatInput.profile.status", {
+                                          profile: displayLine,
+                                          status: profileSwitchFlow.statusText,
+                                      })
+                                    : displayLine}
+                            </span>
+                            {displayState.kind !== "create" && (
+                                <ChevronDownIcon
+                                    aria-hidden="true"
+                                    className="size-3 shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none @max-[310px]/composer:hidden"
+                                    style={{ transform: open ? "rotate(180deg)" : "rotate(0deg)" }}
+                                />
+                            )}
+                        </PopoverTrigger>
+                    </TooltipTrigger>
+                </Tooltip>
+                <ComposerMenu aria-label={t("chatInput.profile.available")} className="w-[320px]" data-testid="profile-menu">
+                    <div className="flex max-h-[min(360px,70vh,var(--radix-popover-content-available-height))] flex-col">
                         {/* Title row with separation toggle */}
                         <div className="flex shrink-0 items-center justify-between border-b border-editor-group-border px-3 py-2">
                             <span className="text-xs font-medium" style={{ color: "var(--vscode-foreground)" }}>
@@ -394,9 +345,7 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
                             ) : (
                                 visibleProfiles.map((profile) => (
                                     <ProfileMenuRow
-                                        hovered={hoveredId === profile.id}
                                         key={profile.id}
-                                        onHover={setHoveredId}
                                         onSelect={handleSelect}
                                         profile={profile}
                                         selected={isSelected(profile)}
@@ -404,9 +353,9 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
                                 ))
                             )}
                         </div>
-                    </div>,
-                    document.body,
-                )}
+                    </div>
+                </ComposerMenu>
+            </Popover>
         </div>
     )
 }

@@ -1,5 +1,20 @@
-import { InstanceDatabase, InstanceLayout, instanceDatabaseExists, openInstanceStorage } from "../instance"
-import { UiMessageRowStore, UiMessageRowsMissing } from "./UiMessageRowStore"
+import { InstanceBackend, InstanceDatabase, InstanceLayout, instanceDatabaseExists, openInstanceStorage } from "../instance"
+import { HistoryReadPool } from "./HistoryReadPool"
+import { type SnapshotReader, UiMessageRowStore, UiMessageRowsMissing } from "./UiMessageRowStore"
+
+let readers: HistoryReadPool | undefined
+
+/** The extension owns the worker lifetime. Other hosts use the same paged reader locally. */
+export function installHistoryReaders(workerPath: string) {
+    const pool = new HistoryReadPool(workerPath)
+    readers = pool
+    return {
+        dispose() {
+            if (readers === pool) readers = undefined
+            pool.dispose()
+        },
+    }
+}
 
 /** The only module that writes `messages.db`: the chat store of the open task. */
 export const UI_MESSAGE_WRITER = "ui-message-projection"
@@ -20,7 +35,13 @@ export async function openUiMessageRows(instanceRoot: string, owner: string): Pr
     try {
         const database = await storage.openDatabase(InstanceDatabase.Messages, owner)
         const collections = owner === UI_MESSAGE_WRITER ? "create" : "existing"
-        return await UiMessageRowStore.open(database, () => storage.close(), instanceRoot, collections)
+        const pool = readers
+        let snapshot: SnapshotReader | undefined
+        if (pool && storage.openBackends().get(InstanceDatabase.Messages) === InstanceBackend.Sqlite) {
+            const location = storage.layout.database(InstanceDatabase.Messages)
+            snapshot = (head) => storage.withReader(() => pool.read({ location, head }))
+        }
+        return await UiMessageRowStore.open(database, () => storage.close(), instanceRoot, collections, snapshot)
     } catch (error) {
         await storage.close().catch(() => undefined)
         throw error

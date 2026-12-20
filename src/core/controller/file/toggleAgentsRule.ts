@@ -34,6 +34,7 @@ export async function toggleAgentsRule(controller: Controller, request: ToggleAg
         enabled,
     )
 
+    controller.capabilityPanel?.preferencesChanged()
     return ClineRulesToggles.create({
         toggles: agentsToggles as Record<string, boolean>,
     })

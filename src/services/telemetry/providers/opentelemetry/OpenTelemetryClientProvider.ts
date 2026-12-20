@@ -174,7 +174,7 @@ export class OpenTelemetryClientProvider {
                         scheduledDelayMillis: this.config?.logBatchTimeout || 5000,
                     }
 
-                    processors.push(new BatchLogRecordProcessor(exporter, batchConfig))
+                    processors.push(new BatchLogRecordProcessor({ exporter, ...batchConfig }))
                     this.logProcessors = processors
 
                     Logger.debug(

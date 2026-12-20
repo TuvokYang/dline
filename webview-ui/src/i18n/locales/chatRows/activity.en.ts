@@ -1,3 +1,5 @@
+import { appName } from "@shared/brand/product"
+
 /** Product-owned copy of the command, activity, browser and context-transition surfaces. */
 export const activityEn = {
     "chatRows.command.status.running": "Running",
@@ -9,32 +11,42 @@ export const activityEn = {
     "chatRows.command.status.completed": "Completed",
     "chatRows.command.status.skipped": "Skipped",
     "chatRows.command.requestsApproval": "The model has determined this command requires explicit approval.",
-    "chatRows.command.logNotice": "📋 Output is being logged to:",
+    "chatRows.command.logNotice": "Output log path:",
+    "chatRows.command.noOutput": "No output yet",
+    "chatRows.command.currentDirectory": "Current working directory:",
+    "chatRows.command.noDirectory": "Working directory not recorded",
     "chatRows.activity.filters.active": "Active",
+    "chatRows.activity.filters.completed": "Completed",
     "chatRows.activity.filters.all": "All",
     "chatRows.activity.filters.subagents": "Subagents",
     "chatRows.activity.filters.commands": "Commands",
+    "chatRows.activity.filters.mcp": "MCP",
+    "chatRows.activity.filters.skills": "Skills",
+    "chatRows.activity.filters.workflows": "Workflows",
     "chatRows.activity.empty": "No matching activities.",
     "chatRows.activity.environmentTitle": ({ environment }: { environment: string }) => `Environment: ${environment}`,
-    "chatRows.activity.commandTimeoutTitle": "Command timeout",
     "chatRows.activity.commandTimeoutAria": ({ timeout }: { timeout: string }) => `Command timeout: ${timeout}`,
+    "chatRows.activity.mcpTimeoutAria": ({ timeout }: { timeout: string }) => `MCP timeout: ${timeout}`,
     "chatRows.activity.tabs.work": "Work",
     "chatRows.activity.tabs.activities": "Activities",
     "chatRows.subagent.title": ({
         phase,
         count,
+        name,
     }: {
-        phase: "approval" | "pending" | "running" | "completed" | "failed" | "timeout" | "cancelled"
+        phase: "approval" | "pending" | "running" | "completed" | "finished" | "failed" | "timeout" | "cancelled"
         count: number
+        name?: string
     }) => {
         const singular = count === 1
         switch (phase) {
             case "approval":
-                return singular ? "Dline wants to use a subagent:" : "Dline wants to use subagents:"
+                return singular ? `${appName} wants to use a subagent:` : `${appName} wants to use subagents:`
             case "running":
-                return singular ? "Dline is using a subagent:" : "Dline is using subagents:"
+                return singular ? "Using a subagent" : "Using subagents"
+            case "finished":
             case "completed":
-                return singular ? "Subagent completed:" : "Subagents completed:"
+                return name ? `Used subagent: ${name}` : "Used subagents:"
             case "failed":
                 return singular ? "Subagent failed:" : "Subagents failed:"
             case "timeout":
@@ -45,6 +57,14 @@ export const activityEn = {
                 return singular ? "Subagent task:" : "Subagent tasks:"
         }
     },
+    "chatRows.subagent.count": ({
+        count,
+        status,
+    }: {
+        count: number
+        status: "completed" | "failed" | "running" | "pending" | "timeout" | "cancelled" | "interrupted"
+    }) => `${count} ${status === "timeout" ? "timed out" : status}`,
+    "chatRows.subagent.copy": "Copy subagent task and output",
     "chatRows.subagent.cancelAll": "Cancel all",
     "chatRows.subagent.expandStatus": "Expand subagent status",
     "chatRows.subagent.collapseStatus": "Collapse subagent status",
@@ -83,18 +103,14 @@ export const activityEn = {
     "chatRows.subagent.runtime.model": "Model",
     "chatRows.subagent.runtime.api": "API",
     "chatRows.subagent.runtime.thinking": "Thinking",
-    // The deadline applied to the run, kept short because it sits beside the
-    // other runtime facts on one line.
-    "chatRows.subagent.runtime.timeoutMinutes": ({ minutes }: { minutes: string }) => `Timeout ${minutes}m`,
-    "chatRows.subagent.runtime.timeoutSeconds": ({ seconds }: { seconds: string }) => `Timeout ${seconds}s`,
     "chatRows.subagent.runtime.timeoutAria": ({ duration }: { duration: string }) => `Applied subagent timeout: ${duration}`,
     "chatRows.subagent.runtime.thinkingEnabled": "enabled",
     "chatRows.subagent.runtime.thinkingDisabled": "disabled",
     "chatRows.subagent.runtime.value": ({ label, value }: { label: string; value: string }) => `${label}: ${value}`,
-    "chatRows.browser.phase.awaitingApproval": "Dline wants to use the browser",
+    "chatRows.browser.phase.awaitingApproval": `${appName} wants to use the browser`,
     "chatRows.browser.phase.declined": "Browser launch not approved",
-    "chatRows.browser.phase.running": "Dline is using the browser",
-    "chatRows.browser.phase.completed": "Dline used the browser",
+    "chatRows.browser.phase.running": "Browser session running",
+    "chatRows.browser.phase.completed": "Browser session completed",
     "chatRows.browser.phase.interrupted": "Browser session interrupted",
     "chatRows.browser.phase.failed": "Browser session failed",
     "chatRows.browser.action.launch": ({ url }: { url: string }) => `Launch browser at ${url}`,
@@ -175,18 +191,17 @@ export const activityEn = {
     "chatRows.usage.refreshFailed": "Provider usage could not be refreshed.",
     "chatRows.usage.queryFailed": "Usage lookup failed",
     "chatRows.usage.resetFailed": "The Provider rate-limit reset could not be completed.",
-    "chatRows.tips.doubleCheck":
-        'Enable "Double-Check Completion" in settings to have Dline verify its work before finishing a task.',
-    "chatRows.tips.rules": "Add a .clinerules file to your project root to give Dline project-specific instructions.",
-    "chatRows.tips.planMode": "Switch to Plan Mode to discuss and plan an approach before Dline takes action.",
+    "chatRows.tips.doubleCheck": `Enable "Double-Check Completion" in settings to have ${appName} verify its work before finishing a task.`,
+    "chatRows.tips.rules": `Add a .clinerules file to your project root to give ${appName} project-specific instructions.`,
+    "chatRows.tips.planMode": `Switch to Plan Mode to discuss and plan an approach before ${appName} takes action.`,
     "chatRows.tips.mentions": "Use @ in the chat input to add files, folders, or URLs as context for your task.",
-    "chatRows.tips.mcp": "Set up MCP Servers to give Dline access to external tools and APIs.",
-    "chatRows.tips.checkpoints": "Dline creates checkpoints after changes — you can always restore to a previous state.",
+    "chatRows.tips.mcp": `Set up MCP Servers to give ${appName} access to external tools and APIs.`,
+    "chatRows.tips.checkpoints": `${appName} creates checkpoints after changes — you can always restore to a previous state.`,
     "chatRows.tips.compact": "Use /compact to condense long conversations and free up context window space.",
     "chatRows.tips.autoApprove": "Enable auto-approve for read-only tools like file reads to speed up exploration.",
-    "chatRows.tips.quote": "Use the quote button to select text from Dline's response and reference it in your reply.",
-    "chatRows.tips.images": "You can drag and drop images into the chat to share screenshots with Dline.",
-    "chatRows.tips.browser": "Dline can browse websites — ask it to test your local dev server in the browser.",
+    "chatRows.tips.quote": `Use the quote button to select text from ${appName}'s response and reference it in your reply.`,
+    "chatRows.tips.images": `You can drag and drop images into the chat to share screenshots with ${appName}.`,
+    "chatRows.tips.browser": `${appName} can browse websites — ask it to test your local dev server in the browser.`,
     "chatRows.tips.reportBug": "Use /reportbug to quickly file a GitHub issue with diagnostic context included.",
     "chatRows.tips.disable": 'You can disable these tips in Settings → Features → "Feature Tips".',
     "chatRows.env.workspace": "Workspace",

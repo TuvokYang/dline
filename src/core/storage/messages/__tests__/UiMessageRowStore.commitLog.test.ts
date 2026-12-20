@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { build } from "esbuild"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { UiMessage } from "@/shared/ExtensionMessage"
 import { Logger } from "@/shared/services/Logger"
@@ -10,6 +11,8 @@ import { asc } from "../../backend/api/UnifyStoreQuery"
 import { closeInstanceStoragesUnder, ensureInstanceLayout, InstanceDatabase, openInstanceStorage } from "../../instance"
 import { databaseLocation, INSTANCE_BACKEND_ENV, InstanceBackend } from "../../instance/InstanceBackends"
 import { InstanceLayout } from "../../instance/InstanceLayout"
+import { UIMessage } from "../../UIMessage"
+import { HistoryReadPool } from "../HistoryReadPool"
 import { importLegacyUiMessages } from "../importLegacyUiMessages"
 import { openStoredUiMessageRows, UI_MESSAGE_READER, UI_MESSAGE_WRITER } from "../openUiMessageRows"
 import { subscribeUiMessageCommits, UiMessageRowStore } from "../UiMessageRowStore"
@@ -71,6 +74,111 @@ function countingReads(database: TransactionalUnifyStoreDatabase, counter: ReadC
     }
 }
 
+describe("SQLite history snapshots", () => {
+    let root: string
+
+    beforeEach(async () => {
+        root = await mkdtemp(path.join(os.tmpdir(), "dline-readers-"))
+        vi.stubEnv(INSTANCE_BACKEND_ENV, InstanceBackend.Sqlite)
+    })
+
+    afterEach(async () => {
+        await closeInstanceStoragesUnder(root)
+        vi.unstubAllEnvs()
+        await rm(root, { recursive: true, force: true })
+    })
+
+    it("loads ordered rows and attachments off-thread but rejects a same-length replacement before publication", async () => {
+        const worker = path.join(root, "reader.cjs")
+        await build({
+            entryPoints: [path.resolve(__dirname, "../HistoryWorker.ts")],
+            bundle: true,
+            platform: "node",
+            outfile: worker,
+        })
+        const pool = new HistoryReadPool(worker)
+        const storage = openInstanceStorage(root)
+        const database = await storage.openDatabase(InstanceDatabase.Messages, UI_MESSAGE_WRITER)
+        const location = storage.layout.database(InstanceDatabase.Messages)
+        const items = rows(1100)
+        items[129] = record(129, say(items[129].ts, "before", { files: ["one", "two"] }))
+        const updated = record(129, say(items[129].ts, "after", { images: ["image"] }))
+        let snapshot: UiMessageRecord[] | undefined
+        const store = await UiMessageRowStore.open(
+            database,
+            () => storage.close(),
+            root,
+            "create",
+            async (head) => {
+                snapshot = await pool.read({ location, head })
+                await store.replaceAll([...items.slice(0, 129), updated, ...items.slice(130)])
+                return snapshot
+            },
+        )
+        try {
+            await store.insert(items)
+            const original = await store.commitLog.head()
+            const result = await store.query()
+            expect(snapshot).toEqual(items)
+            expect(result.records[129]).toEqual(updated)
+            expect(await pool.read({ location, head: original })).toBeUndefined()
+            expect((await pool.read({ location, head: await store.commitLog.head() }))?.[129]).toEqual(updated)
+        } finally {
+            pool.dispose()
+            await store.close()
+        }
+    })
+
+    it("falls back to committed data if the worker exits before replying", async () => {
+        const worker = path.join(root, "exit.cjs")
+        await writeFile(
+            worker,
+            `require('node:worker_threads').parentPort.postMessage({kind: 'page', records: [{ordinal: 9000}]}); process.exit(0)`,
+        )
+        const pool = new HistoryReadPool(worker)
+        const storage = openInstanceStorage(root)
+        const database = await storage.openDatabase(InstanceDatabase.Messages, UI_MESSAGE_WRITER)
+        const location = storage.layout.database(InstanceDatabase.Messages)
+        const items = rows(1024)
+        const store = await UiMessageRowStore.open(
+            database,
+            () => storage.close(),
+            root,
+            "create",
+            (head) => storage.withReader(() => pool.read({ location, head })),
+        )
+        try {
+            await store.insert(items)
+            expect((await store.query()).records).toEqual(items)
+        } finally {
+            pool.dispose()
+            await store.close()
+        }
+    })
+
+    it("holds task deletion until auxiliary readers release and refuses late admission", async () => {
+        const storage = openInstanceStorage(root)
+        let release!: () => void
+        const barrier = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        const reading = storage.withReader(() => barrier)
+        let closed = false
+        const closing = closeInstanceStoragesUnder(root).then(() => {
+            closed = true
+        })
+        try {
+            await expect(storage.withReader(async () => undefined)).rejects.toThrow(/closed/)
+            await new Promise<void>((resolve) => setImmediate(resolve))
+            expect(closed).toBe(false)
+        } finally {
+            release()
+            await Promise.all([reading, closing])
+        }
+        expect(closed).toBe(true)
+    })
+})
+
 describe.each([InstanceBackend.Sqlite, InstanceBackend.Jsonl])("UiMessageRowStore commit log on %s", (backend) => {
     let documentsRoot: string
 
@@ -125,6 +233,106 @@ describe.each([InstanceBackend.Sqlite, InstanceBackend.Jsonl])("UiMessageRowStor
             await storage.close()
         }
     }
+
+    it("reuses only the stable committed tail and refreshes row identity and count across another handle", async () => {
+        const { store } = await open("window-tail")
+        const original = rows(205)
+        await store.insert(original)
+        const reader = await UIMessage.openWindow("window-tail")
+        const read = vi.spyOn(UiMessageRowStore.prototype, "readRange")
+        try {
+            await reader.getLatest(200)
+            const synthetic = say(9999, "synthetic")
+            const page = await reader.getPage(-1, 200, synthetic)
+            expect(page.startIndex).toBe(6)
+            expect(page.messages[0].messageIndex).toBe(6)
+            expect(page.messages.at(-1)).toEqual(synthetic)
+            expect(page.messages.at(-1)?.messageIndex).toBeUndefined()
+            expect(read).toHaveBeenCalledTimes(1)
+            await reader.getLatest(200)
+            await store.replaceAll([...original.slice(0, -1), record(204, say(3040, "updated"))])
+            expect((await reader.getPage(-1, 1)).messages[0]).toMatchObject({ messageIndex: 204, text: "updated" })
+            await reader.getLatest(200)
+            await store.insert([record(205, say(3050, "new"))])
+            expect(await reader.getPage(-1, 1)).toMatchObject({ totalCount: 206, startIndex: 205, messages: [{ text: "new" }] })
+            expect((await reader.getPage(0, 1)).messages[0]).toMatchObject({ messageIndex: 0, ts: 1000 })
+        } finally {
+            await reader.close()
+            await store.close()
+        }
+    })
+
+    it("yields between committed batches and never combines revisions or assigns transient source positions", async () => {
+        const { store } = await open("ordered")
+        const items = rows(310)
+        await store.insert(items)
+        let yielded = false
+        setImmediate(() => {
+            yielded = true
+        })
+        const result = await store.query()
+        expect(yielded).toBe(true)
+        expect(result.records.map((row) => row.ts)).toEqual(items.map((row) => row.ts))
+        await store.insert([record(310, say(1000, "duplicate"))])
+        expect(await store.sourceOrdinals([1000, 1010, 1000, 8888])).toEqual(
+            new Map([
+                [1000, 310],
+                [1010, 1],
+            ]),
+        )
+        await store.close()
+    })
+
+    it("rechecks interrupted activity identity in the commit and preserves attachments, completed rows and cancellation", async () => {
+        const { store } = await open("commands")
+        const commands = ["a", "b", "c"].map((activityId, i) =>
+            record(i, say(10 + i, "cmd", { activityId, commandStatus: "running", files: ["file.txt"] })),
+        )
+        await store.insert(commands)
+        const pending = await store.pendingCommands(0, 3)
+        await store.replaceAll([
+            commands[0],
+            record(1, say(11, "replacement", { activityId: "other", commandStatus: "running" })),
+            record(2, say(12, "finished", { activityId: "c", commandStatus: "completed" })),
+        ])
+        const before = await store.commitLog.head()
+        await store.settleCommands(pending, AbortSignal.abort())
+        expect(await store.commitLog.head()).toEqual(before)
+        const signal = new AbortController().signal
+        await store.settleCommands(pending, signal)
+        await store.settleCommands(pending, signal)
+        expect((await store.commitLog.head()).headSeq).toBe(before.headSeq + 1)
+        expect((await store.readRange(0, 3)).map((row) => row.message)).toMatchObject([
+            { commandStatus: "interrupted", files: ["file.txt"] },
+            { commandStatus: "running" },
+            { commandStatus: "completed" },
+        ])
+        await store.close()
+    })
+
+    it("reopens the first task with its attachments and index after startup hooks leave the visible window", async () => {
+        const taskId = "task-after-hooks"
+        const { store } = await open(taskId)
+        const title = say(40, "Review README.md", { say: "task", files: ["README.md"] })
+        await store.insert([
+            record(0, say(10, "TaskStart", { say: "hook_status" })),
+            record(1, say(20, "starting", { say: "hook_output_stream" })),
+            record(2, say(30, "done", { say: "hook_output_stream" })),
+            record(3, title),
+            record(4, say(50, "Later task", { say: "task" })),
+            ...rows(201, 5),
+        ])
+        await store.close()
+
+        const reader = await UIMessage.openWindow(taskId)
+        try {
+            expect((await reader.getLatest(200))[0].messageIndex).toBe(6)
+            expect(await reader.getTaskTitle()).toMatchObject({ ...title, messageIndex: 3 })
+            expect((await reader.getPage(0, 1)).messages[0].say).toBe("hook_status")
+        } finally {
+            await reader.close()
+        }
+    })
 
     it("reads a history written before the commit log as an empty log and leaves its schema unchanged", async () => {
         const root = await writeCollections("task-before-log", async (database) => {

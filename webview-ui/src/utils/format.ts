@@ -17,15 +17,16 @@ export function formatLargeNumber(num: number): string {
  * Compact token count shared by the task header and usage surfaces:
  * `950`, `12.3K`, `4.56M`, `1.25B`.
  */
-export function formatTokenMetric(tokens: number): string {
-    if (tokens >= 1_000_000_000) {
-        return `${(tokens / 1_000_000_000).toFixed(2)}B`
+export function formatTokenMetric(tokens: number, style: "compact" | "detail" = "compact"): string {
+    const detailed = style === "detail"
+    if (tokens >= 1_000_000_000 || (detailed && tokens >= 999_999_500)) {
+        return `${(tokens / 1_000_000_000).toFixed(detailed ? 3 : 2)}B`
     }
     if (tokens >= 1_000_000) {
-        return `${(tokens / 1_000_000).toFixed(2)}M`
+        return `${(tokens / 1_000_000).toFixed(detailed ? 3 : 2)}M`
     }
     if (tokens >= 1_000) {
-        return `${(tokens / 1_000).toFixed(1)}K`
+        return detailed ? `${(tokens / 1_000).toFixed(3)}k` : `${(tokens / 1_000).toFixed(1)}K`
     }
     return tokens.toString()
 }
@@ -70,6 +71,27 @@ export function formatTimestamp(timestamp: string): string {
     })
 
     return dateFormatter.format(date)
+}
+
+const twoDigits = (value: number) => String(value).padStart(2, "0")
+
+export function localDateTime(date: Date): string {
+    const day = [date.getFullYear(), twoDigits(date.getMonth() + 1), twoDigits(date.getDate())].join("-")
+    const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(twoDigits).join(":")
+    return `${day} ${time}`
+}
+
+/** Render the local clock and the UTC offset that applies at this instant. */
+export function formatLocalTimestamp(timestamp: string): string | undefined {
+    const date = new Date(timestamp)
+    if (!Number.isFinite(date.getTime())) return undefined
+
+    const offset = -date.getTimezoneOffset()
+    const sign = offset < 0 ? "-" : "+"
+    const hours = Math.floor(Math.abs(offset) / 60)
+    const minutes = Math.abs(offset) % 60
+
+    return `${localDateTime(date)} (UTC ${sign}${hours}${minutes ? `:${twoDigits(minutes)}` : ""})`
 }
 
 export function formatSize(bytes?: number) {

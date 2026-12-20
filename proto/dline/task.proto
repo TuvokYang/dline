@@ -58,8 +58,12 @@ service TaskService {
   rpc explainChanges(ExplainChangesRequest) returns (Empty);
   // Fetches messages for virtual scrolling
   rpc fetchMessage(FetchMessageRequest) returns (FetchMessageResponse);
+  // Summarize an interval whose opening boundary is outside the visible page.
+  rpc getResultInterval(GetResultIntervalRequest) returns (GetResultIntervalResponse);
   // Opens an existing task in a new Editor Tab window
   rpc openTaskInNewWindow(StringRequest) returns (Empty);
+  // Opens a saved UI preview in an editor tab without opening another Task.
+  rpc openUiPreview(OpenUiPreviewRequest) returns (Empty);
   // Spawns a new sub-task from the parent task's context
   rpc spawnTask(SpawnTaskRequest) returns (SpawnTaskResponse);
   // Manually refreshes the frozen system prompt cache for a task
@@ -153,6 +157,8 @@ enum TaskRateMetricsResolution {
   TASK_RATE_METRICS_RESOLUTION_HOUR = 2;
   TASK_RATE_METRICS_RESOLUTION_DAY = 3;
   TASK_RATE_METRICS_RESOLUTION_ROUND = 4;
+  // One main-task aggregate by send start, with logical requests distinct from attempts.
+  TASK_RATE_METRICS_RESOLUTION_RESULT = 5;
 }
 
 enum TaskRateTokenQuality {
@@ -184,6 +190,18 @@ enum TaskRateRoundStatus {
   TASK_RATE_ROUND_STATUS_FAILED = 2;
   TASK_RATE_ROUND_STATUS_CANCELLED = 3;
   TASK_RATE_ROUND_STATUS_ABORTED = 4;
+}
+
+message GetResultIntervalRequest {
+  string task_id = 1;
+  string task_instance_id = 2;
+  int64 result_ts = 3;
+}
+
+message GetResultIntervalResponse {
+  string task_id = 1;
+  string task_instance_id = 2;
+  optional ResultIntervalSummary interval = 3;
 }
 
 message GetTaskRateMetricsRequest {
@@ -348,6 +366,12 @@ message ToggleInputMode {
   string entry_id = 1;
 }
 
+// Set delivery eligibility without changing the entry's mode or position.
+message SetInputPaused {
+  string entry_id = 1;
+  bool paused = 2;
+}
+
 // Moves one entry to an explicit position, which is also its delivery order
 message ReorderInput {
   string entry_id = 1;
@@ -386,6 +410,7 @@ message MutateInputQueueRequest {
     CommitInputEdit commit_edit = 6;
     CancelInputEdit cancel_edit = 7;
     RemoveInput remove = 8;
+    SetInputPaused set_paused = 9;
   }
 }
 
@@ -416,6 +441,13 @@ message ExplainChangesRequest {
 }
 
 // Request for fetching messages (for virtual scrolling)
+message OpenUiPreviewRequest {
+  string task_id = 1;
+  string task_instance_id = 2;
+  string preview_id = 3;
+  string version_id = 4;
+}
+
 message FetchMessageRequest {
   Metadata metadata = 1;
   // Index in this opening's served message sequence, including the initial task at 0.

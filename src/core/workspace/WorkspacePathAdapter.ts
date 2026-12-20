@@ -77,22 +77,11 @@ export class WorkspacePathAdapter {
                 return path.join(root.path, rel)
             }
 
-            Logger.warn(`[WorkspacePathAdapter] Workspace hint '${workspaceHint}' not found, using primary workspace`)
+            Logger.warn(`[WorkspacePathAdapter] Workspace hint '${workspaceHint}' not found, using task directory`)
         }
 
-        // Default to primary workspace
-        const primaryRoot = manager.getPrimaryRoot()
-        if (primaryRoot) {
-            // If no relative path specified, return the workspace root itself
-            if (!rel) {
-                return primaryRoot.path
-            }
-            return path.join(primaryRoot.path, rel)
-        }
-
-        // Fallback to cwd if no roots (shouldn't happen, but defensive)
-        Logger.warn(`[WorkspacePathAdapter] No workspace roots found, falling back to cwd`)
-        return resolveWorkspacePath(this.config.cwd, rel, "WorkspacePathAdapter-fallback") as string
+        // The invocation's base may be a linked worktree. It is not another permission root.
+        return path.resolve(this.config.cwd, rel)
     }
 
     /**

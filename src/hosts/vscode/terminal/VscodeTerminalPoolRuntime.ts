@@ -6,6 +6,7 @@ import { recordPerfPhase } from "@/services/telemetry/instrumentation/duration-r
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
 import { arePathsEqual } from "@/utils/path"
+import { prepareHistory } from "./VscodeTerminalHistory"
 import type { VscodeTerminalPoolPreparation, VscodeTerminalPoolRuntime } from "./VscodeTerminalPool"
 import { type TerminalInfo, TerminalRegistry } from "./VscodeTerminalRegistry"
 
@@ -37,16 +38,22 @@ export class DefaultVscodeTerminalPoolRuntime implements VscodeTerminalPoolRunti
         cwd: string,
         shellPath: string | undefined,
         launchConfiguration: TerminalLaunchConfiguration | undefined,
+        taskId?: string,
     ): TerminalInfo {
-        return TerminalRegistry.createTerminal(cwd, shellPath, launchConfiguration)
+        return TerminalRegistry.createTerminal(cwd, shellPath, launchConfiguration, taskId)
     }
 
-    async prepareTerminal(
-        terminal: TerminalInfo,
-        _preparation: VscodeTerminalPoolPreparation,
-        launchConfiguration: TerminalLaunchConfiguration,
-    ): Promise<void> {
+    async prepareTerminal(terminal: TerminalInfo, _preparation: VscodeTerminalPoolPreparation): Promise<void> {
         await this.activateInBackground(terminal)
+    }
+
+    async initializeTerminal(
+        terminal: TerminalInfo,
+        launchConfiguration: TerminalLaunchConfiguration,
+        signal?: AbortSignal,
+    ): Promise<void> {
+        await prepareHistory(terminal)
+        signal?.throwIfAborted()
         if (launchConfiguration.initializationCommand) {
             await this.executeInternal(terminal, launchConfiguration.initializationCommand)
             if (launchConfiguration.initializationDiagnosticsPath) {
@@ -65,7 +72,7 @@ export class DefaultVscodeTerminalPoolRuntime implements VscodeTerminalPoolRunti
      */
     private async activateInBackground(terminal: TerminalInfo): Promise<void> {
         const reveal = setTimeout(() => {
-            if (terminal.terminal.shellIntegration?.executeCommand !== undefined) return
+            if (this.isTerminalClosed(terminal) || terminal.terminal.shellIntegration?.executeCommand !== undefined) return
             Logger.debug(
                 `[TerminalPool] Revealing terminal ${terminal.id} after ${this.backgroundActivationGraceMs}ms without shell integration`,
             )
@@ -130,7 +137,13 @@ export class DefaultVscodeTerminalPoolRuntime implements VscodeTerminalPoolRunti
                 `[TerminalPerf] phase=${phase}_process_started terminalId=${terminal.id} durationMs=${Math.round(performance.now() - startedAt)} timeoutMs=${timeoutMs}`,
             )
         }
-        await pWaitFor(() => terminal.terminal.shellIntegration?.executeCommand !== undefined, { timeout: timeoutMs })
+        await pWaitFor(
+            () => {
+                if (this.isTerminalClosed(terminal)) throw new Error("Terminal closed before shell integration")
+                return terminal.terminal.shellIntegration?.executeCommand !== undefined
+            },
+            { timeout: timeoutMs },
+        )
         recordPerfPhase(PerfDomain.TerminalPool, "warm_shell_integration_ready", performance.now() - startedAt, {
             terminalId: terminal.id,
             preparation: phase,

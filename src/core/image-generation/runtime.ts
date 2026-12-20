@@ -60,11 +60,11 @@ export function createImageProfileResolver(
 ): ImageProfileResolver {
     return createBoundImageProfileResolver(
         () => {
-            const configuration = stateManager.getApiConfigurationForTask(binding.taskId)
+            const configuration = stateManager.resolveApiConfiguration(binding.taskId).configuration
             return binding.getCurrentMode() === "plan" ? configuration.planModeProfileId : configuration.actModeProfileId
         },
         () => {
-            const configuration = stateManager.getApiConfigurationForTask(binding.taskId)
+            const configuration = stateManager.resolveApiConfiguration(binding.taskId).configuration
             return binding.getCurrentMode() === "plan" ? configuration.planModeProfile : configuration.actModeProfile
         },
     )
@@ -102,7 +102,7 @@ export function createImageGenerationRuntime(options: CreateImageGenerationRunti
                 ...config,
                 client: new OpenAiCodexHostedResponsesClient({
                     profileId: config.profile.id,
-                    workspaceId: options.stateManager.getApiConfigurationForTask(options.taskId).workspaceId,
+                    workspaceId: options.stateManager.resolveApiConfiguration(options.taskId).configuration.workspaceId,
                     threadId: options.ulid ?? options.taskId,
                 }),
             }),

@@ -1,4 +1,5 @@
 import * as path from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { formatResponse } from "@core/prompts/responses"
 import { workspaceResolver } from "@core/workspace"
 import { createDirectoriesForFile } from "@utils/fs"
@@ -8,6 +9,7 @@ import * as fs from "fs/promises"
 import * as iconv from "iconv-lite"
 import { HostProvider } from "@/hosts/host-provider"
 import { diagnosticsToProblemsString, getNewDiagnostics } from "@/integrations/diagnostics"
+import { measureEdit } from "@/services/telemetry/instrumentation/file-edit"
 import { DiagnosticSeverity, FileDiagnostics } from "@/shared/proto/dline"
 import { Logger } from "@/shared/services/Logger"
 import { detectEncoding } from "../misc/extract-text"
@@ -21,6 +23,7 @@ export abstract class DiffViewProvider {
     private createdDirs: string[] = []
     protected documentWasOpen = false
     private preDiagnostics: FileDiagnostics[] = []
+    private editTaskId?: string
     protected relPath?: string
     protected absolutePath?: string
     protected fileEncoding = "utf8"
@@ -36,8 +39,9 @@ export abstract class DiffViewProvider {
      *   undefined → WILL OVERWRITE file as empty via fs.writeFile(path, "").
      * Always ensure editType is properly set to "modify" or "create" before calling.
      */
-    public async open(relPath: string, options?: { displayPath?: string }): Promise<void> {
+    public async open(relPath: string, options?: { displayPath?: string; taskId?: string }): Promise<void> {
         this.isEditing = true
+        this.editTaskId = options?.taskId
         const cwd = await getCwd()
         const absolutePathResolved = workspaceResolver.resolveWorkspacePath(cwd, relPath, "DiffViewProvider.open.absolutePath")
         this.absolutePath = typeof absolutePathResolved === "string" ? absolutePathResolved : absolutePathResolved.absolutePath
@@ -64,7 +68,12 @@ export abstract class DiffViewProvider {
             await fs.writeFile(this.absolutePath, "")
         }
         // get diagnostics before editing the file, we'll compare to diagnostics after editing to see if cline needs to fix anything
-        this.preDiagnostics = (await HostProvider.workspace.getDiagnostics({})).fileDiagnostics
+        const diagnostics = await measureEdit(
+            "diagnostics_before",
+            () => HostProvider.workspace.getDiagnostics({}),
+            this.editTaskId,
+        )
+        this.preDiagnostics = diagnostics.fileDiagnostics
         await this.openDiffEditor()
         await this.scrollEditorToLine(0)
         this.streamedLines = []
@@ -366,17 +375,20 @@ export abstract class DiffViewProvider {
             }
         }
 
-        const saved = await this.saveDocument()
-        if (!saved) {
-            throw new Error(`Failed to save document: ${this.absolutePath}`)
-        }
+        await measureEdit(
+            "document_save",
+            async () => {
+                if (!(await this.saveDocument())) throw new Error(`Failed to save document: ${this.absolutePath}`)
+            },
+            this.editTaskId,
+        )
         // get text after save in case there is any auto-formatting done by the editor
         const postSaveContent = (await this.getDocumentText()) || ""
 
         await this.showFile(this.absolutePath)
         await this.closeAllDiffViews()
 
-        const newProblems = await this.getNewDiagnosticProblems()
+        const newProblems = await measureEdit("diagnostics_after", () => this.getNewDiagnosticProblems(), this.editTaskId)
         const newProblemsMessage =
             newProblems.length > 0 ? `\n\nNew problems detected after saving the file:\n${newProblems}` : ""
 
@@ -474,6 +486,8 @@ export abstract class DiffViewProvider {
         if (!this.isEditing) {
             return
         }
+        // Allow a visual diff editor to finish displaying the final update.
+        await delay(300)
         const currentContent = (await this.getDocumentText()) || ""
         const diffs = diff.diffLines(this.originalContent || "", currentContent)
         let lineCount = 0
@@ -530,6 +544,7 @@ export abstract class DiffViewProvider {
         this.absolutePath = undefined
         this.relPath = undefined
         this.preDiagnostics = []
+        this.editTaskId = undefined
 
         this.originalContent = undefined
         this.fileEncoding = "utf8"

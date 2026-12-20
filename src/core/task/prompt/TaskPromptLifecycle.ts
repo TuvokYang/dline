@@ -1,4 +1,4 @@
-import { getRuleSourceCache } from "@core/context/instructions/user-instructions/RuleSourceCache"
+import { cancelPreparation } from "@core/IdlePreparation"
 import type { IgnoreController } from "@core/ignore/IgnoreController"
 import {
     getWorkspaceCapabilityCatalogRegistry,
@@ -44,6 +44,12 @@ export class TaskPromptLifecycle {
     private watcherInitialization?: Promise<void>
     private disposed = false
     private pendingRefreshReason?: SystemPromptRefreshReason
+    private revision = 0
+    private refreshSequence = 0
+
+    get version(): number {
+        return this.revision
+    }
 
     constructor(private readonly options: TaskPromptLifecycleOptions) {
         this.cache = new SystemPromptCacheService({ taskId: options.taskId })
@@ -62,6 +68,8 @@ export class TaskPromptLifecycle {
     }
 
     beginDispose(): void {
+        cancelPreparation(this)
+        this.revision++
         this.disposed = true
         this.invalidations.dispose()
         this.capabilitySubscription.dispose()
@@ -73,6 +81,10 @@ export class TaskPromptLifecycle {
         const watcher = this.watcher
         this.watcher = undefined
         await watcher?.dispose()
+    }
+
+    get frozen(): FrozenSystemPromptCache | undefined {
+        return this.disposed ? undefined : this.cache.current
     }
 
     getFreshness(): PromptFreshnessSnapshot {
@@ -88,20 +100,25 @@ export class TaskPromptLifecycle {
     }
 
     requestRefresh(reason: SystemPromptRefreshReason): void {
+        this.refreshSequence++
+        this.revision++
         this.pendingRefreshReason = reason
     }
 
     invalidate(source: PromptFreshnessInvalidationSource): void {
+        this.revision++
         this.invalidations.invalidate(source)
     }
 
     flush(source: PromptFreshnessInvalidationSource): Promise<void> {
+        this.revision++
         return this.invalidations.flush(source)
     }
 
     async refreshManual(): Promise<void> {
         const promptContext = await this.options.buildPromptContext()
         await this.cache.refresh({ promptContext, reason: "manual" })
+        this.revision++
         await this.options.publishState()
     }
 
@@ -127,6 +144,7 @@ export class TaskPromptLifecycle {
     }
 
     async resolvePrompt(promptContext: SystemPromptContext, preview: boolean): Promise<FrozenSystemPromptCache> {
+        const sequence = this.refreshSequence
         const refreshReason = preview ? undefined : this.pendingRefreshReason
         if (!refreshReason) return this.cache.getOrCreate({ promptContext })
         try {
@@ -135,7 +153,7 @@ export class TaskPromptLifecycle {
             Logger.warn(`[Task ${this.options.taskId}] Failed to refresh frozen system prompt after ${refreshReason}:`, error)
             return this.cache.getOrCreate({ promptContext })
         } finally {
-            if (!preview) this.pendingRefreshReason = undefined
+            if (sequence === this.refreshSequence) this.pendingRefreshReason = undefined
         }
     }
 
@@ -151,18 +169,9 @@ export class TaskPromptLifecycle {
                 skillDirectories: getSkillsDirectoriesForScan(this.options.cwd).map((directory) => directory.path),
                 subagentDirectories: getSubagentsScanDirectories(this.options.cwd).map((directory) => directory.path),
                 invalidate: (change) => {
-                    if (change.kind === "rule" || change.kind === "scoped_agents") {
-                        // Drop the changed rule's cached bytes and any listing or subtree the report
-                        // could have altered, so the next build re-reads exactly the affected
-                        // sources and leaves unrelated rule snapshots intact.
-                        getRuleSourceCache().invalidateChange(change.absolutePath)
-                        this.invalidate("prompt_input_file")
-                        return
-                    }
-                    if (change.kind === "workflow") {
-                        getRuleSourceCache().invalidateChange(change.absolutePath)
-                    }
-                    getWorkspaceCapabilityCatalogRegistry().invalidateWorkspace(this.options.cwd, change)
+                    // The shared watcher updates file caches before notification. Catalog changes
+                    // reach the task via the capability subscription after the new snapshot is ready.
+                    if (change.kind === "rule" || change.kind === "scoped_agents") this.invalidate("prompt_input_file")
                 },
                 shouldIgnoreDirectory: (absolutePath) => this.options.ignoreController.shouldIgnoreDirectory(absolutePath),
             })

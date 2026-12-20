@@ -3,6 +3,7 @@ import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { BaseUrlField } from "../common/BaseUrlField"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 
@@ -25,7 +26,7 @@ export const OcaProvider = ({ showModelOptions, profile, onUpdate }: OcaProvider
     const effortSupported = thinkingSupported && thinking?.mode === "effort"
     const budgetSupported = thinkingSupported && thinking?.mode === "budget"
     return (
-        <div>
+        <ProviderForm>
             <BaseUrlField
                 initialValue={profile.baseUrl}
                 label={t("settings.ui.oca.baseUrl")}
@@ -54,6 +55,6 @@ export const OcaProvider = ({ showModelOptions, profile, onUpdate }: OcaProvider
                     showModeSelector={false}
                 />
             )}
-        </div>
+        </ProviderForm>
     )
 }

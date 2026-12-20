@@ -355,6 +355,12 @@ export const allProviderModels: Record<string, ProviderModelsConfig> = {
         imageModels: openAIImageModels,
         defaultImageModelId: openAIDefaultImageModelId,
     },
+    "azure-openai": {
+        provider: "azure-openai",
+        providerName: "Azure OpenAI",
+        billingMode: "token",
+        models: emptyModels,
+    },
     ollama: {
         provider: "ollama",
         providerName: "Ollama",

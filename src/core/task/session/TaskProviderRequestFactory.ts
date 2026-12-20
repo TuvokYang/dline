@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto"
 import type { ToolUse } from "@core/assistant-message"
+import { prepareWhenIdle } from "@core/IdlePreparation"
 import { readSystemPromptComposition } from "@core/prompts/generators/system-prompt-composition"
 import { ToolPromptGenerator } from "@core/prompts/generators/ToolPromptGenerator"
+import { getPrompt } from "@core/prompts/i18n"
 import { resolveFrozenPromptRuntime } from "@core/prompts/system-prompt-cache/FrozenPromptRuntime"
 import type { StateManager } from "@core/storage/StateManager"
 import { DEFAULT_API_PROVIDER } from "@shared/api"
@@ -10,6 +12,8 @@ import { ServerTool } from "@shared/proto/dline/models/metadata"
 import { DlineDefaultTool } from "@shared/tools"
 import { startPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
+import { estimateDurableComposition } from "../ContextWindowIndicatorProjection"
+import { describeDirectory } from "../environment/EnvironmentManager"
 import type { ConversationViewEntry, JournalConversationView } from "../executors/provider/service/JournalConversationView"
 import type { ProviderJournalMessageMaterializer } from "../executors/provider/service/ProviderJournalMessageMaterializer"
 import type {
@@ -20,11 +24,12 @@ import type {
     ProviderRequestScope,
 } from "../executors/provider/service/ProviderRequest"
 import type { ProductionToolHandlerRuntime } from "../executors/tool/production/ProductionToolHandlerRuntime"
-import { planProductionTool } from "../executors/tool/production/ProductionToolPlanner"
+import { planProviderTool } from "../executors/tool/production/ProductionToolPlanner"
 import type { ToolAdmissionSnapshot } from "../executors/tool/ToolAdmissionRegistry"
 import type { TaskTurnAuthority } from "../explicit-instructions/TurnAuthority"
 import type { ExplicitInstructionDeclaration } from "../explicit-instructions/types"
 import type { TaskState } from "../kernel"
+import { materialPlanId } from "../kernel/round-material"
 import { deriveNewTaskFeedbackContinuationFromConversation } from "../new-task/new-task-continuation"
 import { admittedDeclarationsOf, locateRestoredNewTaskApproval } from "../new-task/restored-new-task-approval"
 import type { TaskPromptContextOwner } from "../prompt/TaskPromptContextOwner"
@@ -35,30 +40,55 @@ import type { TaskPayloadStore } from "../stores"
 import type { ProviderDraftEnvelope } from "../stores/payload/TaskPayloadEnvelopes"
 import type { TaskStateManager } from "../TaskStateManager"
 import type { TaskApiHandlerOwner } from "./TaskApiHandlerOwner"
+import type { TaskCommandDirectory } from "./TaskCommandDirectory"
 
-interface RequestFrameCandidate {
-    readonly frame: ProviderRequestFrame
-    readonly api: ReturnType<TaskApiHandlerOwner["current"]>
-    readonly mode: TaskStateManager["mode"]
-    readonly customPrompt: string | undefined
-    readonly webToolsEnabled: boolean
-    readonly imageGenerationEnabled: boolean
+type Prefix = Omit<ProviderRequestFrame, "api">
+type PreviewRound = Parameters<NonNullable<ProviderRequestFramePort["bindPreview"]>>[1]
+
+interface PrefixIdentity {
+    readonly key: string
+    readonly frozen: TaskPromptLifecycle["frozen"]
+}
+
+interface WarmPrefix extends PrefixIdentity {
+    readonly prefix: Prefix
+    readonly attempt: AbortSignal
+    readonly generation: number
+}
+
+interface RequestFrameCandidate extends PrefixIdentity {
+    readonly prefix: Prefix
+    readonly round: PreviewRound
+    readonly through: number
+    readonly measuredCount: number
+    readonly environment?: string
+}
+
+function matchesTail(candidate: RequestFrameCandidate, messages: ClineStorageMessage[]): boolean {
+    if (messages.length !== candidate.measuredCount) return false
+    if (candidate.environment === undefined) return true
+    const tail = messages.at(-1)?.content
+    return Array.isArray(tail) && tail.length === 1 && tail[0].type === "text" && tail[0].text === candidate.environment
 }
 
 export interface TaskProviderRequestFactoryOptions {
+    readonly taskIncarnationId: string
+    readonly generation: () => number
+    readonly recheck: (frame: ProviderRequestFrame, messages: ClineStorageMessage[]) => void
     readonly taskId: string
     readonly stateManager: StateManager
     readonly settings: TaskStateManager
     readonly api: TaskApiHandlerOwner
     readonly promptContext: TaskPromptContextOwner
     readonly prompt: TaskPromptLifecycle
+    readonly directory?: TaskCommandDirectory
     /** The task's conversation, held in memory and read through the draft's position. */
     readonly conversation: JournalConversationView
     /** Reads the one-shot authority the round's admitted inputs carry. */
     readonly messages: ProviderJournalMessageMaterializer
     readonly authority: TaskTurnAuthority
     readonly tools: ProductionToolHandlerRuntime
-    readonly readAdmissionSnapshot: (block: ToolUse) => ToolAdmissionSnapshot | Promise<ToolAdmissionSnapshot>
+    readonly readAdmissionSnapshot: (block: ToolUse, cwd?: string) => ToolAdmissionSnapshot | Promise<ToolAdmissionSnapshot>
     /** The same predicate the prompt and tool execution use, so all three route Web tools alike. */
     readonly usesNativeToolCalls: NativeToolCallsPredicate
 }
@@ -66,6 +96,8 @@ export interface TaskProviderRequestFactoryOptions {
 /** Freezes one provider request from task-scoped owners and durable journal content. */
 export class TaskProviderRequestFactory implements ProviderRequestFactory, ProviderRequestFramePort {
     private frameCandidate: RequestFrameCandidate | undefined
+    private readonly previews = new WeakMap<ProviderRequestFrame, PrefixIdentity>()
+    private warm?: WarmPrefix
 
     constructor(private readonly options: TaskProviderRequestFactoryOptions) {}
 
@@ -85,9 +117,17 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
         // A request serves the Profile as it is persisted now: the Catalog, its
         // secret, or the model's window may have changed since the handler was built.
         if (signal.aborted) throw signal.reason
+        const preview = this.frameCandidate
+        this.frameCandidate = undefined
         await this.rebuildApi()
-        const frame = await this.requestFrame(signal)
+        signal.throwIfAborted()
+        const candidate = preview && this.matchesDraft(preview, draft) ? preview : undefined
+        const frame = await this.requestFrame(signal, candidate)
         const [messages, entries] = await Promise.all([this.conversationOf(draft), this.conversationEntriesOf(draft)])
+        signal.throwIfAborted()
+        if ((!candidate || !matchesTail(candidate, messages)) && frame.api.getProviderId?.() !== "unavailable") {
+            this.options.recheck(frame, messages)
+        }
         const turnId = draft.turnId ?? randomUUID()
         const authority = this.grantFromEvidence(
             turnId,
@@ -99,6 +139,10 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
             ...frame,
             messages,
             turnId,
+            onTransport: (attempt) => {
+                if (candidate?.frozen) this.schedulePrefix(candidate, frame, attempt)
+            },
+            ...(draft.workStartedAt === undefined ? {} : { options: { ...frame.options, workStartedAt: draft.workStartedAt } }),
             ...(authority === undefined ? {} : { authority }),
             modelInfo: {
                 modelId: frame.api.getModel().id,
@@ -108,8 +152,13 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
             // Every Profile, Mode or configuration change ends in a handler rebuild,
             // so handler identity is what tells whether this projection still applies.
             isCurrent: () => this.options.api.current() === frame.api,
-            planTool: async (tool: ToolUse) =>
-                planProductionTool(this.options.tools.coordinator, tool, await this.options.readAdmissionSnapshot(tool)),
+            planTool: (tool) =>
+                planProviderTool(
+                    this.options.tools.coordinator,
+                    tool,
+                    this.options.readAdmissionSnapshot,
+                    draft.workingDirectory,
+                ),
         }
     }
 
@@ -184,14 +233,13 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
      * still hold, otherwise a fresh build. `reused` records which one happened,
      * because a discarded preview means the prompt was built twice this round.
      */
-    private async requestFrame(signal: AbortSignal): Promise<ProviderRequestFrame> {
-        const candidate = this.takeFrameCandidate()
+    private async requestFrame(signal: AbortSignal, candidate?: RequestFrameCandidate): Promise<ProviderRequestFrame> {
         const span = startPerfPhase(PerfDomain.TurnPrepare, "frame_build", {
             taskId: this.options.taskId,
             reused: candidate !== undefined,
         })
         try {
-            return candidate ?? (await this.buildFrame(signal, false))
+            return candidate ? { ...candidate.prefix, api: this.options.api.current() } : await this.buildFrame(signal, false)
         } finally {
             span.stop()
         }
@@ -218,55 +266,124 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
      */
     async frame(signal: AbortSignal, scope?: ProviderRequestScope): Promise<ProviderRequestFrame> {
         if (scope) return this.buildFrame(signal, true, scope)
-        const before = this.frameInputs()
-        const pendingRefresh = this.options.prompt.getPendingRefreshReason()
-        const frame = await this.buildFrame(signal, true)
-        const after = this.frameInputs()
+        signal.throwIfAborted()
+        const before = this.prefixKey()
+        const warm = this.warm
         if (
-            !pendingRefresh &&
-            !this.options.prompt.getPendingRefreshReason() &&
-            this.sameFrameInputs(before, after) &&
-            frame.api === after.api
+            warm &&
+            !warm.attempt.aborted &&
+            warm.generation === this.options.generation() &&
+            warm.frozen === this.options.prompt.frozen &&
+            warm.key === before &&
+            !this.options.prompt.getPendingRefreshReason()
         ) {
-            this.frameCandidate = { frame, ...after }
-        } else {
-            this.frameCandidate = undefined
+            const frame = { ...warm.prefix, tools: warm.prefix.tools?.slice(), api: this.options.api.current() }
+            this.previews.set(frame, { key: before, frozen: warm.frozen })
+            return frame
+        }
+        this.warm = undefined
+        const frame = await this.buildFrame(signal, true)
+        if (!this.options.prompt.getPendingRefreshReason() && before === this.prefixKey()) {
+            this.previews.set(frame, { key: before, frozen: this.options.prompt.frozen })
         }
         return frame
     }
 
-    private takeFrameCandidate(): ProviderRequestFrame | undefined {
-        const candidate = this.frameCandidate
-        this.frameCandidate = undefined
-        if (!candidate || this.options.prompt.getPendingRefreshReason()) return undefined
-        return this.sameFrameInputs(candidate, this.frameInputs()) ? candidate.frame : undefined
+    private schedulePrefix(candidate: RequestFrameCandidate, frame: ProviderRequestFrame, attempt: AbortSignal): void {
+        const { prompt } = this.options
+        prepareWhenIdle(prompt, () => {
+            const { key, frozen, round } = candidate
+            if (
+                attempt.aborted ||
+                !frozen ||
+                frozen !== prompt.frozen ||
+                prompt.getPendingRefreshReason() ||
+                this.options.api.current() !== frame.api ||
+                round.generation !== this.options.generation() ||
+                key !== this.prefixKey()
+            )
+                return
+            if (
+                this.warm?.key === key &&
+                !this.warm.attempt.aborted &&
+                this.warm.frozen === frozen &&
+                this.warm.generation === round.generation
+            )
+                return
+            // Never retain a handler, a turn grant, a draft, or conditional rule inputs in the warm slot.
+            const tools = new ToolPromptGenerator().filterCachedDefaultTools(frozen.tools ?? undefined)?.slice()
+            const systemPrompt = frozen.text + this.directorySuffix()
+            const durableComposition = estimateDurableComposition({
+                providerId: frame.api.getProviderId?.(),
+                modelId: frame.api.getModel().id,
+                systemPromptComposition: frame.systemPromptComposition,
+                providerInput: { systemPrompt, tools, messages: [], serverTools: frame.options?.serverTools ?? [] },
+            })
+            const prefix = { ...candidate.prefix, systemPrompt, tools, durableComposition }
+            this.warm = { prefix, attempt, generation: round.generation, key, frozen }
+        })
     }
 
-    private frameInputs(): Omit<RequestFrameCandidate, "frame"> {
-        return {
-            api: this.options.api.current(),
-            mode: this.options.settings.mode,
-            customPrompt: this.options.stateManager.getGlobalSettingsKey("customPrompt"),
-            webToolsEnabled: this.options.stateManager.getGlobalSettingsKey("clineWebToolsEnabled") === true,
-            imageGenerationEnabled: this.options.stateManager.getCanonicalSettingsKey("imageGenerationEnabled") === true,
-        }
+    bindPreview(
+        frame: ProviderRequestFrame,
+        round: PreviewRound,
+        draft: ProviderDraftEnvelope,
+        measuredCount: number,
+        environment?: string,
+    ): void {
+        const identity = this.previews.get(frame)
+        if (
+            !identity ||
+            !draft.journalThrough ||
+            round.planId !== draft.materialPlan?.id ||
+            round.planId !== materialPlanId(round.commandId)
+        )
+            return
+        const { api: _api, ...prefix } = frame
+        this.frameCandidate = { prefix, ...identity, round, through: draft.journalThrough.seq, measuredCount, environment }
     }
 
-    private sameFrameInputs(left: Omit<RequestFrameCandidate, "frame">, right: Omit<RequestFrameCandidate, "frame">): boolean {
+    private matchesDraft(candidate: RequestFrameCandidate, draft: ProviderDraftEnvelope): boolean {
         return (
-            left.api === right.api &&
-            left.mode === right.mode &&
-            left.customPrompt === right.customPrompt &&
-            left.webToolsEnabled === right.webToolsEnabled &&
-            left.imageGenerationEnabled === right.imageGenerationEnabled
+            candidate.through === draft.journalThrough?.seq &&
+            candidate.round.generation === this.options.generation() &&
+            candidate.round.planId === draft.materialPlan?.id &&
+            candidate.frozen === this.options.prompt.frozen &&
+            !this.options.prompt.getPendingRefreshReason() &&
+            candidate.key === this.prefixKey()
         )
     }
 
-    private async buildFrame(signal: AbortSignal, preview: boolean, scope?: ProviderRequestScope): Promise<ProviderRequestFrame> {
-        if (signal.aborted) throw signal.reason
-        const api = scope?.api ?? this.options.api.current()
-        const requestScope = createRequestApiScope(
-            api,
+    private prefixKey(): string {
+        const scope = this.requestScope()
+        const { model, providerId, mode, customPrompt } = scope.providerInfo
+        const settings = this.options.stateManager
+        return JSON.stringify([
+            this.options.taskIncarnationId,
+            this.options.api.profileId,
+            providerId,
+            mode,
+            customPrompt,
+            model.id,
+            model.info.capabilities,
+            scope.selectedApiFormat,
+            this.options.usesNativeToolCalls(scope.providerInfo),
+            scope.webToolsEnabled,
+            scope.webSearchRoutingPlan,
+            scope.hostedImageGenerationPlan,
+            this.options.prompt.version,
+            this.options.directory?.contextLocation,
+            this.options.settings.taskCapabilityToggles,
+            settings.getGlobalSettingsKey("subagentsEnabled"),
+            settings.getGlobalSettingsKey("mcpEnabled"),
+            settings.getGlobalSettingsKey("mcpToolsOnDemandEnabled"),
+            settings.getGlobalSettingsKey("browserSettings")?.disableToolUse,
+        ])
+    }
+
+    private requestScope(scope?: ProviderRequestScope) {
+        return createRequestApiScope(
+            scope?.api ?? this.options.api.current(),
             scope?.mode ?? this.options.settings.mode,
             this.options.stateManager.getGlobalSettingsKey("customPrompt"),
             this.options.stateManager.getGlobalSettingsKey("clineWebToolsEnabled") === true,
@@ -274,6 +391,17 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
             this.options.stateManager.getCanonicalSettingsKey("imageGenerationEnabled") === true,
             this.options.usesNativeToolCalls,
         )
+    }
+
+    private directorySuffix(): string {
+        const location = this.options.directory?.contextLocation
+        return location ? `\n\n${describeDirectory(location)}\n${getPrompt("runtimeEnvironment", "taskDirectoryRule")}` : ""
+    }
+
+    private async buildFrame(signal: AbortSignal, preview: boolean, scope?: ProviderRequestScope): Promise<ProviderRequestFrame> {
+        signal.throwIfAborted()
+        const requestScope = this.requestScope(scope)
+        const { api } = requestScope
         const context = await this.options.promptContext.build(
             requestScope.providerInfo,
             requestScope.webToolsEnabled,
@@ -285,16 +413,23 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
         const selectedTools = new ToolPromptGenerator().generateToolsForRequest(
             context.promptProfile,
             context,
-            this.options.prompt.getLastTools(),
+            frozen.tools ?? this.options.prompt.getLastTools(),
         )
         const tools = selectedTools ? [...selectedTools] : undefined
         const serverTools = Object.freeze([
             ...new Set([...runtime.webSearchRoutingPlan.serverTools, ...requestScope.hostedImageGenerationPlan.serverTools]),
         ])
-        const systemPromptComposition = readSystemPromptComposition(frozen.composition)
+        // Keep the opening's prefix out of the durable prompt cache. Only a successful
+        // compaction advances contextLocation; ordinary changes travel in the journal.
+        const suffix = this.directorySuffix()
+        const composition = readSystemPromptComposition(frozen.composition)
+        const systemPromptComposition = composition && {
+            ...composition,
+            totalBytes: composition.totalBytes + Buffer.byteLength(suffix, "utf8"),
+        }
         return {
             api,
-            systemPrompt: frozen.text,
+            systemPrompt: frozen.text + suffix,
             tools,
             options: { serverTools, taskNamespace: this.options.taskId, retryOwner: "task" },
             nativeTools: Boolean(tools?.length),
@@ -318,8 +453,7 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
                     modelId: api.getModel().id,
                 },
             },
-            // The frozen prompt already resolved the setting against provider
-            // capability; scheduling must agree with what the model was told.
+            // Schedule the turn according to the same policy as its frozen prompt.
             mode: runtime.parallelToolsEnabled ? "parallel" : "serial",
             profile: context.promptProfile,
             ...(systemPromptComposition ? { systemPromptComposition } : {}),

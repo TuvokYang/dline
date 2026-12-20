@@ -38,7 +38,7 @@ These are not style preferences; they reflect Dline's Task loop and `[TURN-END]`
    When context exceeds 85% (or < 50K tokens remain), shrink read scope per step and avoid launching new `use_subagent` / `use_subagents`
    research workers (keep subagents strictly for bounded internal read-only tasks; never register them on the bus).
 
-## Work through the bus, then wait in the foreground
+## Stay on the bus throughout the assignment
 
 Every report, execution update and coordination request goes through the bus to your coordinator. Direct point-to-point traffic to a peer is
 allowed only when the coordinator has explicitly permitted that exchange; without that permission a peer message is a protocol breach you
@@ -64,16 +64,11 @@ run is not evidence. `verdict` and `dismiss` belong to the coordinator, not to y
 
 ### Stay reachable while you work
 
-There are two different waits, and using the wrong one costs you either your reachability or your turn:
+**Always keep one independent background listener running for your role.** This includes implementation, review, idle periods, `release`, recovery and every foreground wait. It receives your private channel and all groups, including corrections and new proposals while you wait. A foreground `wait` never starts, replaces, pauses or stops that listener.
 
-| Need | Command | What it does (`execute_command` settings) |
-|---|---|---|
-| Wait for a question, engineering authorization or review decision | `$BUS wait --as P01 --after <request-seq> --reply-to <request-seq> --reason "<what you need>"` | Run in the foreground with `background: false`, `synchronous: true`, `timeout: 0`. The result includes the decision and its reason. |
-| Keep receiving while you implement | `bus-daemon.mjs --bus <bus> --as P01` | Runs in **Dline background mode** (`background: true`, `timeout: 0`), appends new messages to a file, keeps your turn free for work. |
-
-Reach for `wait` when the next step genuinely cannot start without the reply: an approval, a contract name, a verdict on a rejected
-batch. Reach for the daemon when you have work to do and only want to notice a message that arrives meanwhile (including `dismiss` when the
-coordinator stands your task down).
+1. At startup and recovery check `$BUS presence --as P01`. Reuse a healthy daemon. Start a missing one as below and retain its `function_id`; do not duplicate a live PID. Check `current` between steps, when background output changes and before and after each wait. Act on coordinator corrections promptly.
+2. Only when blocked, **also** run `$BUS wait --as P01 --after <request-seq> --reply-to <request-seq> --reason "<what you need>"` in a separate foreground command (`background: false`, `synchronous: true`, `timeout: 0`). For idle standby use `--after <last-handled-private-seq>` without `--reply-to`.
+3. `wait` checks the resident listener before and throughout the wait. Exit 4 means delivery is unavailable, not a decision. Restore the daemon, verify `presence`, read `current`, then resume the original unresolved request using the same sequence. `probe` is a bounded diagnostic, not a standby mode.
 
 Use `ask` for information, `request-authorization` for a scoped engineering decision, and `request-review` for feedback. Send the item, revision and body. The send may run in the foreground or background. Use its committed sequence number for `--reply-to` when waiting. For example, `deny-work` carries the coordinator's reason and completes that request. User and tool approvals still use Dline's normal approval flow.
 
@@ -86,7 +81,7 @@ $BUS unwait --as P01 --reason "the port name arrived; no longer blocked"
 ```
 
 `--to <role>` for anyone but yourself is refused with exit 2 — releasing a peer's wait would take their message away. When the
-coordinator ends yours, `wait` prints the `unwait` reason and returns exit 6. Read the reason before choosing your next action.
+coordinator ends yours, `wait` returns exit 6. Read `current` and the reason, acknowledge the new direction and keep the daemon running. An interruption or unrelated message cannot authorize work or settle a pending review.
 
 ```bash
 BUS_DIR="<bus>"
@@ -98,10 +93,9 @@ DAEMON=".agents/skills/coordinating-domain-tasks/scripts/bus-daemon.mjs"
 # LANE_FOREGROUND_TERMINAL, so never batch it with another execute_command call.
 node $DAEMON --bus $BUS_DIR --as P01 --interval 1000
 
-# Prove it is actually listening before you do anything else. The status file is the fact;
-# a domain that only says it is on the bus has not started a listener.
+# Require a fresh heartbeat and live PID, not a waiting marker.
 node .agents/skills/coordinating-domain-tasks/scripts/bus.mjs --bus $BUS_DIR presence --as P01
-# must print "P01: listening pid=..."; "stopped" / "stale" / "never started" all mean not started
+# Require exit 0 and "P01: listening pid=...". Resolve a stale live process before restarting.
 
 # whatever you were asked to prove, then read what arrived — through the CLI
 $BUS current --as P01        # prints each delivered message in full: kind, from->to, item, body
@@ -112,8 +106,7 @@ The daemon decides nothing and does not end your turn: it appends each not-yet-e
 `stream/<role>.md` in `seq` order and maintains `stream/<role>.status.json`. That is the current-message file: it holds the newest messages
 and moves the oldest ones out, still whole, into `stream/<role>.history.jsonl`, so nothing is dropped and every read arrives complete. It
 resumes from `stream/<role>.cursor`, so restarting it does not replay messages you already handled. It watches your channel and every group,
-tagging each message with its `channel`, so a daemon started once covers both. Stop it by writing `stream/<role>.stop` (or calling `kill_command(function_id)`) after `dismiss`, or
-pass `--once` to drain what is already there and exit.
+tagging each message with its `channel`, so a daemon started once covers both. Never use `--once` or an idle exit for residency. Stop only after `dismiss` and `may-finish` exit 0.
 
 **Read messages through the CLI, not through the files.** `bus wait` and `bus current --as <role>` print the message itself — kind, sender,
 item, and the whole body — so acting on it needs no parsing step. `stream/<role>.md` holds the same text on disk already formatted to read,

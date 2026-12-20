@@ -14,6 +14,10 @@ Only these branch roles are stable:
 
 A remote name is never a branch role. Names such as `origin`, `upstream`, or any custom alias are not trusted facts.
 
+### Commit messages
+
+Keep version numbers and versioned tag names out of every commit subject and body, including preparation, squash, merge and back-merge messages. Describe the actual changes. Review generated messages before committing; do not copy version headings, tags or versioned branch names into the message. Tags, manifests and release notes carry the version. The production squash subject follows §7.
+
 ## 2. Dynamic repository and remote discovery
 
 Before proposing any Git or pull-request write, establish the current branch, working-tree changes, remote fetch/push URLs, upstream and tracking state. `create-pull-request` and `release` contain the operation-specific discovery commands.
@@ -128,7 +132,7 @@ Promotion may be proposed only when the integrated `dev` candidate's required ch
 
 ## 7. Promotion from dev to main
 
-`main` keeps one squash commit per release, titled `release: dev <short-dev-sha>` and never carrying the `dev` history. The subject must not contain a version number: the tag identifies the release, and a versioned subject repeats it in every `git log` line. The subject names the promoted candidate, so failed or repeated attempts stay distinguishable.
+`main` keeps one squash commit per release, titled `release: dev <short-dev-sha>` and never carrying the `dev` history. Use the verified candidate's abbreviated SHA to distinguish promotion attempts. Summarize the user-visible changes in the body under the commit-message rule in §1.
 
 Instead, promotion follows this exact order on `main`:
 

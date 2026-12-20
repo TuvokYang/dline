@@ -1,4 +1,5 @@
-import { ApiHandlerModel, ApiProviderInfo } from "@core/api"
+import type { ApiHandlerModel, ApiProviderInfo } from "@core/api"
+import { nativeToolSupport } from "@shared/providers/api-format"
 
 export const GEMINI_FLASH_MAX_OUTPUT_TOKENS = 8_192
 
@@ -71,14 +72,9 @@ export function parsePrice(priceString: string | undefined): number {
     return parsed * 1_000_000
 }
 
-/**
- * Determines whether the selected model will use API-native tool calling.
- * @param providerInfo The provider and model information
- * @param enableNativeToolCalls Whether native tool calling was requested
- * @returns True only when native calling is requested and explicitly supported by ModelInfo
- */
-export function isNativeToolCallingConfig(providerInfo: ApiProviderInfo, enableNativeToolCalls: boolean): boolean {
-    return enableNativeToolCalls && providerInfo.model.info.capabilities?.supportsTools === true
+/** Use the handler's negotiated format, not another format offered by the same model. */
+export function isNativeToolCallingConfig({ model, selectedApiFormat }: ApiProviderInfo): boolean {
+    return nativeToolSupport(model.info.capabilities?.supportsTools, selectedApiFormat ?? model.info.apiFormats?.[0]) === true
 }
 
 /**

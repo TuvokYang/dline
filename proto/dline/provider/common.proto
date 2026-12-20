@@ -11,6 +11,10 @@ message ReasoningConfig {
   // How reasoning content is returned by providers that expose the choice.
   // Unset means the field is omitted from the request and the provider default applies.
   optional string display = 4;
+  // Persistent reasoning deadline for providers that expose the mode.
+  // Unset keeps standard reasoning; a set value replaces effort for the request
+  // because the provider rejects both together.
+  optional string persistent_deadline = 5;
 }
 
 // Per-profile policy for choosing between Dline's local web tool executors

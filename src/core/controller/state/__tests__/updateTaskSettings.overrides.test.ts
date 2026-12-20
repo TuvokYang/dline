@@ -40,7 +40,7 @@ function createController() {
     const setTaskSettingsBatch = vi.fn()
     const setTaskSettings = vi.fn()
     const clearTaskSetting = vi.fn()
-    const flushPendingState = vi.fn(async () => {
+    const flushTaskSettings = vi.fn(async () => {
         order.push("flush")
     })
     const rebuildApiHandler = vi.fn(async () => {
@@ -52,26 +52,32 @@ function createController() {
     const postStateToWebview = vi.fn(async () => {
         order.push("post")
     })
-    const getApiConfigurationForTask = vi.fn(() => ({
-        planModeProfileId: "profile-1",
-        planModeProfile: "OpenAI profile",
-        actModeProfileId: "profile-1",
-        actModeProfile: "OpenAI profile",
+    const resolveApiConfiguration = vi.fn(() => ({
+        configuration: {
+            planModeProfileId: "profile-1",
+            planModeProfile: "OpenAI profile",
+            actModeProfileId: "profile-1",
+            actModeProfile: "OpenAI profile",
+        },
+        sources: {},
+        usedFallback: false,
     }))
     const controller = {
         stateManager: {
             setTaskSettingsBatch,
             setTaskSettings,
             clearTaskSetting,
-            flushPendingState,
-            getApiConfigurationForTask,
+            flushTaskSettings,
+            resolveApiConfiguration,
             getGlobalSettingsKey: vi.fn((key: string) => {
                 if (key === "autoApprovalSettings") return { actions: {} }
                 if (key === "browserSettings") return { viewport: { width: 900, height: 600 } }
                 if (key === "mode") return "act"
                 return undefined
             }),
+            getSettingsKeyForTask: vi.fn((key: string) => (key === "mode" ? "act" : undefined)),
         },
+        syncTaskMcp: vi.fn(),
         task: createSessionFixture({
             taskId: "task-1",
             owners: {
@@ -86,9 +92,9 @@ function createController() {
     return {
         clearTaskSetting,
         controller,
-        flushPendingState,
+        flushTaskSettings,
         flushPromptFreshnessInvalidation,
-        getApiConfigurationForTask,
+        resolveApiConfiguration,
         order,
         postStateToWebview,
         rebuildApiHandler,
@@ -136,7 +142,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
         expect(fixture.setTaskSettings).toHaveBeenCalledWith("task-1", "actModeReasoningOverrideEffort", "high")
         expect(fixture.setTaskSettings).toHaveBeenCalledWith("task-1", "actModeServiceTierOverrideKind", "tier")
         expect(fixture.setTaskSettings).toHaveBeenCalledWith("task-1", "actModeServiceTierOverrideTier", "priority")
-        expect(fixture.flushPendingState).toHaveBeenCalledOnce()
+        expect(fixture.flushTaskSettings).toHaveBeenCalledOnce()
         expect(fixture.rebuildApiHandler).toHaveBeenCalledOnce()
         expect(fixture.rebuildApiHandler).toHaveBeenCalledWith({ abortPrevious: false })
         expect(fixture.order).toEqual(["flush", "rebuild", "post"])
@@ -165,7 +171,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
         ).rejects.toThrow("at least 17")
         expect(fixture.setTaskSettings).not.toHaveBeenCalled()
         expect(fixture.setTaskSettingsBatch).not.toHaveBeenCalled()
-        expect(fixture.flushPendingState).not.toHaveBeenCalled()
+        expect(fixture.flushTaskSettings).not.toHaveBeenCalled()
         expect(fixture.rebuildApiHandler).not.toHaveBeenCalled()
     })
 
@@ -188,17 +194,21 @@ describe("updateTaskSettings Task runtime overrides", () => {
 
         expect(fixture.setTaskSettings).not.toHaveBeenCalled()
         expect(fixture.setTaskSettingsBatch).not.toHaveBeenCalled()
-        expect(fixture.flushPendingState).not.toHaveBeenCalled()
+        expect(fixture.flushTaskSettings).not.toHaveBeenCalled()
         expect(fixture.rebuildApiHandler).not.toHaveBeenCalled()
     })
 
     it("uses the stable Profile ID when the compatibility name is stale", async () => {
         const fixture = createController()
-        fixture.getApiConfigurationForTask.mockReturnValue({
-            planModeProfileId: "profile-1",
-            planModeProfile: "OpenAI profile",
-            actModeProfileId: "profile-1",
-            actModeProfile: "stale-profile-name",
+        fixture.resolveApiConfiguration.mockReturnValue({
+            configuration: {
+                planModeProfileId: "profile-1",
+                planModeProfile: "OpenAI profile",
+                actModeProfileId: "profile-1",
+                actModeProfile: "stale-profile-name",
+            },
+            sources: {},
+            usedFallback: false,
         })
         findEnabledProfileByName.mockReturnValue(undefined)
 
@@ -243,7 +253,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
         ]) {
             expect(fixture.clearTaskSetting).toHaveBeenCalledWith("task-1", key)
         }
-        expect(fixture.flushPendingState).toHaveBeenCalledOnce()
+        expect(fixture.flushTaskSettings).toHaveBeenCalledOnce()
         expect(fixture.rebuildApiHandler).toHaveBeenCalledOnce()
     })
 
@@ -265,7 +275,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
 
         expect(fixture.setTaskSettings).not.toHaveBeenCalled()
         expect(fixture.setTaskSettingsBatch).not.toHaveBeenCalled()
-        expect(fixture.flushPendingState).not.toHaveBeenCalled()
+        expect(fixture.flushTaskSettings).not.toHaveBeenCalled()
         expect(fixture.postStateToWebview).not.toHaveBeenCalled()
     })
 
@@ -284,7 +294,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
         )
 
         expect(fixture.setTaskSettings).toHaveBeenCalledWith("task-1", "actModeServiceTierOverrideTier", "flex")
-        expect(fixture.flushPendingState).toHaveBeenCalledOnce()
+        expect(fixture.flushTaskSettings).toHaveBeenCalledOnce()
         expect(fixture.rebuildApiHandler).toHaveBeenCalledOnce()
         expect(fixture.rebuildApiHandler).toHaveBeenCalledWith({ abortPrevious: false })
         expect(fixture.postStateToWebview).toHaveBeenCalledOnce()
@@ -293,7 +303,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
     it("does not rebuild or publish when durable persistence fails", async () => {
         const fixture = createController()
         getProfileModelInfo.mockReturnValue({ capabilities: { thinking: { supported: true, mode: "budget", maxBudget: 8_192 } } })
-        fixture.flushPendingState.mockRejectedValueOnce(new Error("durable Task write failed"))
+        fixture.flushTaskSettings.mockRejectedValueOnce(new Error("durable Task write failed"))
 
         await expect(
             updateTaskSettings(
@@ -307,6 +317,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
                 }),
             ),
         ).rejects.toThrow("durable Task write failed")
+        expect(fixture.flushTaskSettings).toHaveBeenCalledWith("task-1")
 
         expect(fixture.rebuildApiHandler).not.toHaveBeenCalled()
         expect(fixture.postStateToWebview).not.toHaveBeenCalled()
@@ -328,6 +339,8 @@ describe("updateTaskSettings Task runtime overrides", () => {
             UpdateTaskSettingsRequest.create({ taskId: "task-1", settings: { taskCapabilityToggles } }),
         )
 
+        expect(fixture.flushTaskSettings).toHaveBeenCalledWith("task-1")
+        expect(fixture.controller.syncTaskMcp).toHaveBeenCalledOnce()
         expect(fixture.flushPromptFreshnessInvalidation).toHaveBeenCalledWith("task_capability_toggle")
         expect(fixture.order).toEqual(["flush", "freshness"])
         expect(fixture.postStateToWebview).not.toHaveBeenCalled()
@@ -342,6 +355,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
             UpdateTaskSettingsRequest.create({ taskId: "task-2", settings: { taskCapabilityToggles } }),
         )
 
+        expect(fixture.flushTaskSettings).toHaveBeenCalledWith("task-2")
         expect(fixture.flushPromptFreshnessInvalidation).not.toHaveBeenCalled()
         expect(fixture.order).toEqual(["flush", "post"])
     })

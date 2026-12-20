@@ -152,7 +152,7 @@ export class LoadCapabilityService {
         }
 
         const source = content.path.startsWith("remote:") ? "remote" : content.source
-        const apiConfig = config.services.stateManager.getApiConfiguration()
+        const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
         const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
         const provider = resolveProvider(apiConfig, currentMode)
         const globalCount = skills.filter((skill) => skill.source === "global").length

@@ -22,11 +22,11 @@ import { writeCommandRowFacts } from "@shared/commandRow"
 import type { UiAsk, UiMessage, UiSay } from "@shared/ExtensionMessage"
 import { type SubmittedInputRow, submittedRowFields } from "@shared/input-semantics/submitted-input"
 import type { ClineContent } from "@shared/messages/content"
-import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
 import { Logger } from "@shared/services/Logger"
 import type { DlineDefaultTool } from "@shared/tools"
 import type { ClineAskResponse } from "@shared/WebviewMessage"
 import { sendPartialMessageEvent } from "../../ui/subscribeToPartialMessage"
+import { liveMessage } from "../getResultInterval"
 
 export interface ControllerTaskCallbacksOwnerOptions {
     readonly controller: Controller
@@ -40,6 +40,7 @@ export interface ControllerTaskCallbacksOwnerOptions {
     readonly nextPresentationId: PresentationIdSequence
     readonly api: TaskApiHandlerOwner
     readonly toolState: DefaultToolHandlerState
+    readonly canWrite: () => boolean
     readonly createBrowser: () => BrowserSession
     /**
      * Receive accepted checklist changes, so usage can count item-level TODO work.
@@ -122,6 +123,7 @@ export class ControllerTaskCallbacksOwner {
             postStateToWebview: () => options.controller.postStateToWebview({ immediate: true }),
             say: (...args) => this.say(...args),
             focusChainSettings: options.stateManager.getGlobalSettingsKey("focusChainSettings"),
+            canWrite: options.canWrite,
             requestsSinceProgress: () => {
                 const rows = options.messages.clineMessages
                 let lastProgress = rows.length - 1
@@ -138,10 +140,24 @@ export class ControllerTaskCallbacksOwner {
         })
         this.focusChainInstructions = {
             ready: () => this.focusChain.ready(),
+            setWorking: (working) => this.focusChain.setWorking(working),
+            stopClock: () => this.focusChain.stopClock(),
             beginRequest: (requestId) => this.focusChain.beginRequest(requestId),
             project: (projectionOptions) => this.focusChain.projectInstructions(projectionOptions),
         }
         this.callbacks = {
+            holdToolRow: async (row, existingTs) => {
+                const ts = existingTs ?? options.nextPresentationId()
+                const held = options.messages.holdClineMessage({
+                    ts,
+                    type: "say",
+                    ask: undefined,
+                    say: "tool",
+                    text: JSON.stringify(row),
+                })
+                await this.publishRow(held, `running tool row ${ts}`)
+                return ts
+            },
             say: (...args) => this.say(...args),
             sayUserReply: (row) => this.sayUserReply(row),
             ask: (...args) => this.ask(...args),
@@ -220,13 +236,12 @@ export class ControllerTaskCallbacksOwner {
     /** Deliver one in-memory row to the active surface without making delivery its durability boundary. */
     private async publishRow(row: UiMessage, description: string): Promise<void> {
         const opening = { taskId: this.options.taskId, taskInstanceId: this.options.taskInstanceId }
-        await sendPartialMessageEvent(this.options.controller, convertClineMessageToProto(row), opening).catch(
-            (error: unknown) => {
-                Logger.warn(
-                    `[Task ${this.options.taskId}] Could not publish ${description}: ${error instanceof Error ? error.message : String(error)}`,
-                )
-            },
-        )
+        const { controller } = this.options
+        await sendPartialMessageEvent(controller, liveMessage(controller, opening, row), opening).catch((error: unknown) => {
+            Logger.warn(
+                `[Task ${this.options.taskId}] Could not publish ${description}: ${error instanceof Error ? error.message : String(error)}`,
+            )
+        })
     }
 
     /**
@@ -260,7 +275,7 @@ export class ControllerTaskCallbacksOwner {
     }
 
     async dispose(): Promise<void> {
-        this.focusChain.dispose()
+        await this.focusChain.dispose()
         await this.browser.dispose()
     }
 
@@ -472,7 +487,7 @@ export class ControllerTaskCallbacksOwner {
             messageStateHandler: this.options.messages,
             taskId: this.options.taskId,
             hooksEnabled: getHooksEnabledSafe(this.options.stateManager.getGlobalSettingsKey("hooksEnabled")),
-            model: getHookModelContext(this.options.api.current(), this.options.stateManager),
+            model: getHookModelContext(this.options.api.current(), this.options.stateManager, this.options.taskId),
         })
     }
 

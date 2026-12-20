@@ -6,7 +6,15 @@ import type { ModelInfo } from "@shared/api"
 import { ApiFormat, type PriceSet, PricingDayRule, ServerTool } from "@shared/proto/dline/models/metadata"
 import { timeOfDayPricing } from "./pricing"
 
+/** Thinking effort levels the vendor documents; a refreshed listing carries each model's own set. */
 export const DEEPSEEK_REASONING_EFFORT_OPTIONS = ["low", "high", "max"] as const
+
+/**
+ * Window and output limits published by `GET https://api.deepseek.com/models`
+ * (verified 2026-12-14; both v4-pro and flash report these values).
+ */
+const DEEPSEEK_CONTEXT_WINDOW = 1_048_576
+const DEEPSEEK_MAX_OUTPUT_TOKENS = 393_216
 
 /**
  * The windows the seller bills at the full rate instead of the default.
@@ -86,8 +94,8 @@ export const deepSeekModels: Record<string, ModelInfo> = {
         name: "deepseek-v4-pro",
         capabilities: {
             supportsTools: true,
-            maxTokens: 384_000,
-            contextWindow: 1_000_000,
+            maxTokens: DEEPSEEK_MAX_OUTPUT_TOKENS,
+            contextWindow: DEEPSEEK_CONTEXT_WINDOW,
             supportsImages: false,
             supportsPromptCache: true,
             supportsReasoning: true,
@@ -107,8 +115,8 @@ export const deepSeekModels: Record<string, ModelInfo> = {
         name: "deepseek-flash",
         capabilities: {
             supportsTools: true,
-            maxTokens: 384_000,
-            contextWindow: 1_000_000,
+            maxTokens: DEEPSEEK_MAX_OUTPUT_TOKENS,
+            contextWindow: DEEPSEEK_CONTEXT_WINDOW,
             supportsImages: true,
             supportsPromptCache: true,
             supportsReasoning: true,

@@ -4,14 +4,20 @@ import { toProtoSemanticResourceRef } from "@shared/proto-conversions/input-sema
 import { useEffect, useState } from "react"
 import { FileServiceClient } from "@/services/grpc-client"
 
-/**
- * Thumbnail object URLs by content hash.
- *
- * A thumbnail depends only on the bytes, so a resource that was cut and
- * pasted, queued, or adopted by the task under a new owner reuses the image
- * its first chip loaded. URLs live for the Webview session: a chip that
- * re-renders must still find the image it showed.
- */
+/** A draft and its adopted task can have identical bytes but different read permissions. */
+function thumbnailKey(ref: SemanticResourceRef): string {
+    const owner = ref.owner.kind === "draft" ? ref.owner.draftId : ref.owner.taskId
+    return JSON.stringify([
+        ref.owner.kind,
+        owner,
+        ref.resourceId,
+        ref.generation,
+        ref.expectedContentHash,
+        ref.mediaType,
+        ref.byteLength,
+    ])
+}
+
 const thumbnails = new Map<string, Promise<string | undefined>>()
 /** Thumbnails already loaded, read synchronously so a remounted chip draws its image at once. */
 const resolved = new Map<string, string>()
@@ -30,7 +36,7 @@ function isImageRef(ref: SemanticResourceRef): boolean {
  */
 export function loadResourceThumbnail(ref: SemanticResourceRef): Promise<string | undefined> {
     if (!isImageRef(ref)) return Promise.resolve(undefined)
-    const key = ref.expectedContentHash
+    const key = thumbnailKey(ref)
     const cached = thumbnails.get(key)
     if (cached) return cached
     const draftId = ref.owner.kind === "draft" ? ref.owner.draftId : ""
@@ -60,7 +66,7 @@ export function loadResourceThumbnail(ref: SemanticResourceRef): Promise<string 
 /**
  * The thumbnail of an image resource, once loaded; undefined without one.
  *
- * Keyed by the content hash, not the reference object: a message row rebuilds
+ * Keyed by stable reference fields, not the reference object: a message row rebuilds
  * its references on every update, and reloading on each one flipped the chip
  * between its icon and its image. In a virtualized list that height change
  * re-measured the row and moved the scroll position on every redraw, so a long
@@ -68,9 +74,9 @@ export function loadResourceThumbnail(ref: SemanticResourceRef): Promise<string 
  * first render for the same reason.
  */
 export function useResourceThumbnail(ref: SemanticResourceRef | undefined): string | undefined {
-    const key = ref && isImageRef(ref) ? ref.expectedContentHash : undefined
+    const key = ref && isImageRef(ref) ? thumbnailKey(ref) : undefined
     const [loaded, setLoaded] = useState<{ readonly key: string; readonly url: string | undefined }>()
-    // biome-ignore lint/correctness/useExhaustiveDependencies: the content hash identifies the bytes; a re-created reference to the same bytes must not reload.
+    // biome-ignore lint/correctness/useExhaustiveDependencies: the key includes all claims; a re-created equivalent ref must not reload.
     useEffect(() => {
         if (!ref || key === undefined || resolved.has(key)) return
         let current = true

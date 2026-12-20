@@ -1,0 +1,26 @@
+.provider-form {
+    --profile-field-gap: 8px;
+    --profile-group-gap: 12px;
+
+    display: flex;
+    flex-direction: column;
+    gap: var(--profile-field-gap);
+    min-width: 0;
+    width: 100%;
+}
+
+/* A semantic group gets more separation without adding margins to its fields. */
+.provider-form > :is(.profile-section, .profile-disclosure, .profile-model-picker):not(:first-child),
+.provider-form > :is(.profile-section, .profile-disclosure) + :not(.profile-section, .profile-disclosure) {
+    margin-block-start: calc(var(--profile-group-gap) - var(--profile-field-gap));
+}
+
+/* Direct help text sits in the layout's field gap rather than adding its own margin. */
+.provider-form > p {
+    margin-block: 0 !important;
+}
+
+/* Adjacent disclosure headings are one stack; their content still has field spacing. */
+.provider-form > .profile-disclosure + .profile-disclosure {
+    margin-block-start: 0;
+}

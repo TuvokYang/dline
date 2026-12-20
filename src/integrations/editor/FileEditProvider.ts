@@ -25,7 +25,11 @@ export class FileEditProvider extends DiffViewProvider {
         this.documentContent = this.originalContent || ""
     }
 
-    override async open(relPath: string, options?: { displayPath?: string }): Promise<void> {
+    override async scrollToFirstDiff(): Promise<void> {
+        // There is no editor to wait for and no need to compute a line diff.
+    }
+
+    override async open(relPath: string, options?: { displayPath?: string; taskId?: string }): Promise<void> {
         await super.open(relPath, options)
         this.documentContent = this.originalContent || ""
     }

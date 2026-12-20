@@ -273,7 +273,7 @@ function quotePowerShell(value: string): string {
     return `'${value.replaceAll("'", "''")}'`
 }
 
-function quotePosix(value: string): string {
+export function quotePosix(value: string): string {
     return `'${value.replaceAll("'", `'"'"'`)}'`
 }
 

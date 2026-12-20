@@ -2,6 +2,7 @@ import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModels } from "./useProviderModels"
 
@@ -13,11 +14,11 @@ interface CerebrasProviderProps {
 }
 
 export const CerebrasProvider = ({ showModelOptions, isPopup, profile, onUpdate }: CerebrasProviderProps) => {
-    const { models, defaultModelId } = useProviderModels("cerebras")
+    const { models, defaultModelId, catalogRefresh } = useProviderModels("cerebras")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
-        <div>
+        <ProviderForm>
             <ApiKeyField
                 initialValue={profile.apiKey}
                 onChange={(v) => onUpdate({ apiKey: v })}
@@ -34,11 +35,12 @@ export const CerebrasProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                                 modelInfo: models[(e.target as HTMLSelectElement).value],
                             })
                         }
+                        refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
-        </div>
+        </ProviderForm>
     )
 }

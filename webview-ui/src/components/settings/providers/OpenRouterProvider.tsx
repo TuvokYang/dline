@@ -7,6 +7,8 @@ import { formatCurrencyAmount } from "@/utils/currency"
 import { useOpenRouterKeyInfo } from "../../ui/hooks/useOpenRouterKeyInfo"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import OpenRouterModelPicker from "../OpenRouterModelPicker"
+import { ProfileSection } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 
 /** OpenRouter bills key credit in US dollars, independent of the selected model. */
@@ -71,8 +73,8 @@ export const OpenRouterProvider = ({ showModelOptions, isPopup, profile, onUpdat
     const apiKey = profile.apiKey
 
     return (
-        <div>
-            <div>
+        <ProviderForm>
+            <ProfileSection>
                 <DebouncedTextField
                     initialValue={apiKey}
                     onChange={(value) => onUpdate({ apiKey: value })}
@@ -87,30 +89,23 @@ export const OpenRouterProvider = ({ showModelOptions, isPopup, profile, onUpdat
                 {!apiKey && (
                     <VSCodeButton
                         appearance="secondary"
+                        className="self-start"
                         onClick={async () => {
                             try {
                                 await AccountServiceClient.openrouterAuthClicked(EmptyRequest.create())
                             } catch (error) {
                                 console.error("Failed to open OpenRouter auth:", error)
                             }
-                        }}
-                        style={{ margin: "5px 0 0 0" }}>
+                        }}>
                         {t("settings.ui.openrouter.getKey")}
                     </VSCodeButton>
                 )}
-                <p
-                    style={{
-                        fontSize: "12px",
-                        marginTop: "5px",
-                        color: "var(--vscode-descriptionForeground)",
-                    }}>
-                    {t("settings.ui.keyHelp")}
-                </p>
-            </div>
+                <p className="m-0 text-xs text-description">{t("settings.ui.keyHelp")}</p>
+            </ProfileSection>
 
             {showModelOptions && (
                 <OpenRouterModelPicker isPopup={isPopup} onUpdate={onUpdate} profile={profile} showProviderRouting={true} />
             )}
-        </div>
+        </ProviderForm>
     )
 }

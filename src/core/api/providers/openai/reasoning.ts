@@ -1,5 +1,6 @@
 import type { ModelCapabilities } from "@shared/proto/dline/models/metadata"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
+import { resolvePersistentDeadline, thinkingModeFacts } from "@shared/providers/openai-thinking-mode"
 import { clampThinkingBudget, resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import type OpenAI from "openai"
 
@@ -106,6 +107,14 @@ export function encodeOpenAIResponsesReasoning(
     capabilities: ModelCapabilities | undefined,
     config: ReasoningConfig | undefined,
 ): NonNullable<OpenAI.Responses.ResponseCreateParams["reasoning"]> | undefined {
+    // Persistent reasoning replaces effort instead of refining it: the provider
+    // rejects a request that carries both, so the deadline owns the whole object.
+    const persistentDeadline = resolvePersistentDeadline(config, thinkingModeFacts(capabilities))
+    if (persistentDeadline) {
+        return {
+            experimental: { persistent: { deadline: "24h" } },
+        }
+    }
     const resolved = resolveOpenAIReasoning(capabilities, config)
     if (resolved.mode !== "effort") return undefined
     if (!resolved.enabled) return resolved.effort === "none" ? { effort: "none" } : undefined

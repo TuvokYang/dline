@@ -6,14 +6,16 @@ import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@share
 import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { CheckCircle2Icon, CircleDashedIcon, LoaderIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react"
-import { useCallback, useEffect, useId, useMemo, useState } from "react"
+import { CheckCircle2Icon, CircleDashedIcon, LoaderIcon, TriangleAlertIcon } from "lucide-react"
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { AccountServiceClient } from "@/services/grpc-client"
 import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelConfiguration } from "../common/ModelConfiguration"
 import { ModelInfoView } from "../common/ModelInfoView"
+import { ModelRefreshButton } from "../common/ModelRefreshButton"
 import { ProfileActionRow, ProfileField, ProfileNotice, ProfileSection } from "../profile-ui"
+import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { ProviderUsage } from "./ProviderUsage"
@@ -30,6 +32,7 @@ interface AntigravityProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
     profile: ApiProfile
+    webTools?: ReactNode
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
@@ -48,6 +51,7 @@ export const AntigravityProvider = ({
     showModelOptions,
     isPopup,
     profile,
+    webTools,
     onUpdate: onUpdateProfile,
 }: AntigravityProviderProps) => {
     const { t } = useUiTranslation()
@@ -112,10 +116,11 @@ export const AntigravityProvider = ({
         models,
         options: modelOptions,
         defaultModelId: catalogDefaultModelId,
-        refreshRemoteModels,
+        modelRefresh,
     } = useProviderModelOptions({
         providerId: "antigravity",
         profileId: profile.id,
+        checkOnOpen: showModelOptions && authState?.status === AntigravityAuthStatus.ANTIGRAVITY_AUTH_STATUS_SIGNED_IN,
         selectedModelId: resolveProfileModelId(profile),
     })
 
@@ -186,7 +191,7 @@ export const AntigravityProvider = ({
             setAuthNotice(res.message?.trim() || undefined)
             await refreshAuthStatus()
             if (res.status === AntigravityAuthStatus.ANTIGRAVITY_AUTH_STATUS_SIGNED_IN) {
-                refreshRemoteModels()
+                modelRefresh.onRefresh()
             }
         } catch (error) {
             setAuthNotice(error instanceof Error ? error.message : String(error))
@@ -247,7 +252,7 @@ export const AntigravityProvider = ({
     const busy = checkingAuth || signingIn || signingOut
 
     return (
-        <div className="flex w-full min-w-0 flex-col gap-3">
+        <ProviderForm>
             <ProfileSection aria-label={t("settings.ui.auth.antigravitySection")}>
                 <div className="min-w-0 rounded-xs border border-editor-widget-border/60 bg-toolbar-hover/20 p-2">
                     <ProfileActionRow className="justify-between gap-2">
@@ -373,7 +378,8 @@ export const AntigravityProvider = ({
                                                 : { modelInfo: undefined }),
                                         })
                                     }}
-                                    onFocus={() => refreshRemoteModels()}
+                                    onFocus={modelRefresh.onOpen}
+                                    onPointerDown={modelRefresh.onOpen}
                                     value={selectedModelId}>
                                     <option value="">{t("settings.ui.selectModel")}</option>
                                     {modelEntries.map((model) => (
@@ -382,14 +388,11 @@ export const AntigravityProvider = ({
                                         </option>
                                     ))}
                                 </select>
-                                <button
-                                    aria-label={t("settings.ui.antigravity.refreshModels")}
-                                    className={SECONDARY_BUTTON_CLASS}
-                                    onClick={() => refreshRemoteModels()}
-                                    title={t("settings.ui.antigravity.refreshModels")}
-                                    type="button">
-                                    <RefreshCwIcon className="inline size-3.5" />
-                                </button>
+                                <ModelRefreshButton
+                                    label={t("settings.ui.antigravity.refreshModels")}
+                                    onRefresh={modelRefresh.onRefresh}
+                                    refreshing={modelRefresh.refreshing}
+                                />
                             </div>
                         </ProfileField>
                     )}
@@ -407,6 +410,7 @@ export const AntigravityProvider = ({
 
                     <ModelConfiguration
                         capabilities={isModeA ? config.capabilities : undefined}
+                        capabilityControls={isModeA ? webTools : undefined}
                         defaults={baseModel}
                         fields={{
                             capabilities: isModeA ? ["contextWindow", "maxTokens"] : [],
@@ -469,6 +473,6 @@ export const AntigravityProvider = ({
                     <span>{t("settings.ui.antigravity.disableTelemetry")}</span>
                 </label>
             </div>
-        </div>
+        </ProviderForm>
     )
 }

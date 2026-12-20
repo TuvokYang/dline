@@ -12,7 +12,10 @@ import type { Controller } from "../index"
  */
 export async function restartMcpServer(controller: Controller, request: StringRequest): Promise<McpServers> {
     try {
-        await controller.mcpHub?.restartConnectionRPC(request.value)
+        const server = controller.mcpHub.getAllServersForOwner(controller.mcpOwnerId).find(({ name }) => name === request.value)
+        if (server && server.disabled !== true) {
+            await controller.mcpHub?.restartConnectionRPC(request.value)
+        }
         const mcpServers = await controller.getLatestMcpServersForOwner()
 
         // Convert from McpServer[] to ProtoMcpServer[] ensuring all required fields are set

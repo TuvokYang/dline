@@ -75,6 +75,7 @@ export async function toggleClineRule(controller: Controller, request: ToggleCli
     const globalToggles = controller.stateManager.getGlobalSettingsKey("globalClineRulesToggles")
     const remoteToggles = controller.stateManager.getGlobalStateKey("remoteRulesToggles")
 
+    controller.capabilityPanel?.preferencesChanged()
     return ToggleClineRules.create({
         globalClineRulesToggles: { toggles: globalToggles },
         localClineRulesToggles: { toggles: localToggles },

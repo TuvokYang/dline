@@ -47,13 +47,13 @@ const AutoApproveMenuItem = ({ action, isChecked, onToggle, showIcon = true, dis
             <CheckboxWrapper $disabled={disabled} className="w-full" onClick={onChange}>
                 <VSCodeCheckbox checked={checked} disabled={disabled}>
                     <div className="w-full flex text-sm items-center justify-start text-foreground gap-2">
-                        {showIcon && <span className={`codicon ${action.icon} icon`} />}
+                        {showIcon && <span aria-hidden="true" className={`codicon ${action.icon} icon`} />}
                         <span className="label">{autoApproveText(action, "label", t)}</span>
                     </div>
                 </VSCodeCheckbox>
             </CheckboxWrapper>
             {action.subAction && (
-                <SubOptionAnimateIn inert={!checked ? "" : undefined} show={checked}>
+                <SubOptionAnimateIn aria-hidden={!checked} inert={!checked ? "" : undefined} show={checked}>
                     <AutoApproveMenuItem action={action.subAction} isChecked={isChecked} onToggle={onToggle} />
                 </SubOptionAnimateIn>
             )}

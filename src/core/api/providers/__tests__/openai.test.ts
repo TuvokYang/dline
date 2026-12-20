@@ -2,6 +2,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { ApiHandler, type ProviderAttemptObserver, type ProviderAttemptTerminalStatus } from "@core/api/ApiHandler"
+import * as codexModels from "@core/model-registry/remote/codex-models"
 import { OpenAiCodexProfileAuthRepository } from "@core/storage/secrets/OpenAiCodexProfileAuthRepository"
 import { ApiFormat, type ModelCapabilities, ServerTool } from "@shared/proto/dline/models/metadata"
 import { ApiProfile, ImageGenerationSource } from "@shared/proto/dline/profile"
@@ -274,9 +275,17 @@ describe("OpenAiHandler", () => {
 
     it.each([
         { modelId: "gpt-5.4", config: undefined, expected: { effort: "none" } },
+        { modelId: "gpt-5.4", config: { enableThinking: true }, expected: { effort: "xhigh", summary: "auto" } },
         { modelId: "gpt-5.6-sol", config: { effort: "max" }, expected: { effort: "max", summary: "auto" } },
-        { modelId: "gpt-6.1-sol", config: undefined, expected: { effort: "medium", summary: "auto" } },
+        { modelId: "gpt-6.1-sol", config: undefined, expected: { effort: "xhigh", summary: "auto" } },
+        { modelId: "gpt-6.2-sol", config: undefined, expected: { effort: "xhigh", summary: "auto" } },
+        { modelId: "gpt-6.2-sol", config: { effort: "high" }, expected: { effort: "high", summary: "auto" } },
         { modelId: "gpt-5.5-pro", config: { enableThinking: false }, expected: { summary: "auto" } },
+        {
+            modelId: "gpt-6.3-astra",
+            config: { persistentDeadline: "24h" },
+            expected: { experimental: { persistent: { deadline: "24h" } } },
+        },
     ])("encodes the bundled $modelId default or legal preference in a real Responses request", async ({
         modelId,
         config,
@@ -298,6 +307,47 @@ describe("OpenAiHandler", () => {
         expect(create.mock.calls[0][0].reasoning).to.deep.equal(expected)
     })
 
+    it("runs persistent reasoning in the background with the hosted clock", async () => {
+        const handler = new OpenAiHandler({
+            profile: ApiProfile.create({
+                provider: "openai",
+                modelId: "gpt-6.3-astra",
+                modelInfo: openAiModels["gpt-6.3-astra"],
+                openai: { apiFormat: ApiFormat.OPENAI_RESPONSES, reasoning: { persistentDeadline: "24h" } },
+            }),
+            mode: "act",
+        })
+        const create = vi.fn().mockResolvedValue(createAsyncIterable())
+        vi.spyOn(handler as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({ responses: { create } })
+        for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hi" }])) {
+        }
+        const body = create.mock.calls[0][0]
+        expect(body.background).to.equal(true)
+        expect(body.tools).to.deep.include({ type: "clock" })
+        // The provider rejects effort alongside persistent reasoning.
+        expect(body.reasoning.effort).to.equal(undefined)
+    })
+
+    it("keeps the standard effort request out of background mode", async () => {
+        const handler = new OpenAiHandler({
+            profile: ApiProfile.create({
+                provider: "openai",
+                modelId: "gpt-6.3-astra",
+                modelInfo: openAiModels["gpt-6.3-astra"],
+                openai: { apiFormat: ApiFormat.OPENAI_RESPONSES, reasoning: { effort: "high" } },
+            }),
+            mode: "act",
+        })
+        const create = vi.fn().mockResolvedValue(createAsyncIterable())
+        vi.spyOn(handler as unknown as { ensureClient: () => unknown }, "ensureClient").mockReturnValue({ responses: { create } })
+        for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hi" }])) {
+        }
+        const body = create.mock.calls[0][0]
+        expect(body.background).to.equal(undefined)
+        expect(body.tools ?? []).to.not.deep.include({ type: "clock" })
+        expect(body.reasoning).to.deep.equal({ effort: "high", summary: "auto" })
+    })
+
     describe("createMessage", () => {
         it("disables SDK retries so Dline owns the retry policy", () => {
             const handler = new OpenAiHandler({
@@ -305,23 +355,6 @@ describe("OpenAiHandler", () => {
                     provider: "openai",
                     apiKey: "test-api-key",
                     modelId: "custom-openai-compatible-model",
-                }),
-                mode: "act",
-            })
-
-            const client = (handler as unknown as { ensureClient: () => OpenAI }).ensureClient()
-
-            expect(client.maxRetries).to.equal(0)
-        })
-
-        it("disables Azure SDK retries so Dline owns the retry policy", () => {
-            const handler = new OpenAiHandler({
-                profile: ApiProfile.create({
-                    provider: "openai",
-                    apiKey: "test-api-key",
-                    baseUrl: "https://dline-e2e.openai.azure.com/openai",
-                    modelId: "azure-model",
-                    openai: OpenAiProviderConfig.create({ azureApiVersion: "2025-04-01-preview" }),
                 }),
                 mode: "act",
             })
@@ -1454,6 +1487,73 @@ describe("OpenAiHandler", () => {
 })
 
 describe("OpenAiCodexHandler request configuration", () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it("uses the account's persistent preset and keeps the deadline through a tool continuation", async () => {
+        const id = "gpt-6.3-astra"
+        const start = Date.parse("2026-12-15T01:00:00Z")
+        const handler = new OpenAiCodexHandler({
+            profile: ApiProfile.create({
+                id: "codex-persistent",
+                provider: "openai-codex",
+                modelId: id,
+                openaiCodex: { reasoning: { effort: "persistent" } },
+            }),
+            mode: "act",
+        })
+        vi.spyOn(openAiCodexOAuthManager, "getCredentialContext").mockResolvedValue({
+            accessToken: "test-token",
+            accountId: "test-account",
+            expires: start + 60_000,
+        })
+        vi.spyOn(codexModels, "discoverCodexModels").mockResolvedValue({
+            [id]: {
+                id,
+                capabilities: {
+                    thinking: { supported: true, mode: "effort", persistentSupported: true, persistentBudgetSeconds: 3600 },
+                },
+            },
+        })
+        const create = vi.fn((_body: OpenAI.Responses.ResponseCreateParamsStreaming) => createAsyncIterable())
+        Object.assign(handler, { client: { responses: { create } } })
+        const user: ClineStorageMessage = { role: "user", content: "Verify the result" }
+        const call: ClineStorageMessage = {
+            role: "assistant",
+            content: [{ type: "tool_use", function_id: "call_1", dline_tid: "check-1", name: "check_result", input: {} }],
+        }
+        const result: ClineStorageMessage = {
+            role: "user",
+            content: [{ type: "tool_result", function_id: "call_1", dline_tid: "check-1", content: "OK" }],
+        }
+
+        for (const messages of [[user], [user, call, result]]) {
+            for await (const _chunk of handler.createMessage("system", messages, undefined, { workStartedAt: start })) {
+                // Consume the stream so the handler sends its actual request.
+            }
+        }
+
+        expect(create.mock.calls).to.have.length(2)
+        for (const [body] of create.mock.calls) {
+            expect(body.reasoning).to.deep.equal({ effort: "disabled" })
+            expect(body.store).to.equal(false)
+            expect(body.include).to.deep.equal(["reasoning.encrypted_content"])
+            expect(JSON.stringify(body.input)).to.include("2026-12-15 02:00:00 UTC")
+        }
+        expect(create.mock.calls[1][0].input).to.deep.include({ type: "function_call_output", call_id: "call_1", output: "OK" })
+
+        vi.mocked(codexModels.discoverCodexModels).mockResolvedValue({ [id]: { id } })
+        let rejected: unknown
+        try {
+            for await (const _chunk of handler.createMessage("system", [user], undefined, { workStartedAt: start })) {
+            }
+        } catch (error) {
+            rejected = error
+        }
+        expect(rejected).to.have.property("status", 400)
+        expect(create.mock.calls).to.have.length(2)
+    })
     it("adds service tier to the shared SDK and fallback request body", () => {
         const handler = new OpenAiCodexHandler({
             profile: ApiProfile.create({

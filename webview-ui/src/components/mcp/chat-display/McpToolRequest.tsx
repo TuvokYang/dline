@@ -8,7 +8,7 @@ interface McpToolRequestProps {
     description: string
     /** Raw JSON arguments of the call. Absent or `{}` renders no arguments block. */
     argumentsJson?: string
-    /** With a response below, the details keep at most 30vh so the response always has room. */
+    /** Once the response arrives, share the available height with it. */
     hasResponse: boolean
 }
 
@@ -17,7 +17,7 @@ type ArgumentsView = { kind: "fields"; fields: [string, string][] } | { kind: "r
 const EDITOR_FONT = { fontFamily: "var(--vscode-editor-font-family, monospace)" }
 
 /** Shared frame of the description and arguments boxes. */
-const DETAILS_FRAME = "m-0 rounded-xs border border-(--vscode-editorGroup-border) p-2 text-[12px]"
+const DETAILS_FRAME = "m-0 rounded-sm bg-foreground/5 p-2 text-[12px] wrap-anywhere"
 
 /** String values are shown verbatim; JSON would escape their quotes as `\"`. */
 function formatArgumentValue(value: unknown): string {
@@ -53,7 +53,7 @@ function McpToolArguments({ argumentsJson }: { argumentsJson: string }) {
     }
     return (
         <dl
-            className={cn(DETAILS_FRAME, "grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1")}
+            className={cn(DETAILS_FRAME, "grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-3 gap-y-1")}
             data-testid="mcp-tool-arguments"
             style={EDITOR_FONT}>
             {view.fields.map(([name, value]) => (
@@ -77,6 +77,7 @@ function DetailsHeading({ children }: { children: string }) {
 const McpToolRequest = ({ toolName, description, argumentsJson, hasResponse }: McpToolRequestProps) => {
     const { t } = useUiTranslation()
     const [isExpanded, setIsExpanded] = useState(true)
+    const [showArguments, setShowArguments] = useState(true)
     const hasArguments = !!argumentsJson && argumentsJson !== "{}"
     const hasDetails = !!description || hasArguments
     const showDetails = hasDetails && isExpanded
@@ -105,10 +106,7 @@ const McpToolRequest = ({ toolName, description, argumentsJson, hasResponse }: M
             </button>
             {showDetails && (
                 <div
-                    className={cn(
-                        "themed-scrollbar min-h-0 overflow-y-auto overscroll-x-contain px-2.5 pb-2",
-                        hasResponse && "max-h-[30vh] shrink-0",
-                    )}
+                    className={cn("themed-scrollbar px-2.5", hasResponse ? "tool-request mb-1" : "tool-result mb-2")}
                     data-testid="mcp-request-body">
                     {description && (
                         <div>
@@ -122,8 +120,19 @@ const McpToolRequest = ({ toolName, description, argumentsJson, hasResponse }: M
                     )}
                     {hasArguments && argumentsJson && (
                         <div className={cn(description && "mt-2")}>
-                            <DetailsHeading>{t("capabilities.mcp.arguments")}</DetailsHeading>
-                            <McpToolArguments argumentsJson={argumentsJson} />
+                            <button
+                                aria-expanded={showArguments}
+                                className={cn(
+                                    "flex w-full cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1 py-1 text-left text-foreground hover:bg-toolbar-hover",
+                                    showArguments && "mb-1",
+                                )}
+                                data-testid="mcp-arguments-toggle"
+                                onClick={() => setShowArguments((value) => !value)}
+                                type="button">
+                                <ChevronRightIcon aria-hidden="true" className={cn("size-2", showArguments && "rotate-90")} />
+                                {t("capabilities.mcp.arguments")}
+                            </button>
+                            {showArguments && <McpToolArguments argumentsJson={argumentsJson} />}
                         </div>
                     )}
                 </div>

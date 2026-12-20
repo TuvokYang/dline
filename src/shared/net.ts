@@ -97,6 +97,7 @@ import OpenAI, { ClientOptions as OpenAIClientOptions } from "openai"
 import { EnvHttpProxyAgent, setGlobalDispatcher, fetch as undiciFetch } from "undici"
 import { buildExternalBasicHeaders } from "@/services/EnvUtils"
 import {
+    notifyProviderHandoff,
     observeProviderResponse,
     providerAttemptIdentityFromFetch,
     withProviderAttemptIdentity,
@@ -134,7 +135,15 @@ export const fetch: typeof globalThis.fetch = (() => {
 /** Fetch transport reserved for model sends observed inside a Provider attempt scope. */
 export const providerFetch: typeof globalThis.fetch = (input, init) => {
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
-    const send = () => observeProviderResponse(() => fetch(input, init), signal ? { signal } : {})
+    const send = () =>
+        observeProviderResponse(
+            () => {
+                const pending = fetch(input, init)
+                if (!signal?.aborted) notifyProviderHandoff()
+                return pending
+            },
+            signal ? { signal } : {},
+        )
     const identity = providerAttemptIdentityFromFetch(init)
     return identity ? withProviderAttemptIdentity(identity, send) : send()
 }

@@ -1,3 +1,8 @@
+import {
+    FILESYSTEM_APPROVAL_KEYS,
+    type FilesystemApprovalAction,
+    type FilesystemApprovalActions,
+} from "@shared/AutoApprovalSettings"
 import { KERNEL_CONVERSATIONAL_TOOL_IDS, KernelToolId } from "./tool-identities"
 
 export interface AutoApprovalSettingsLike {
@@ -13,7 +18,7 @@ export interface AutoApprovalSettingsLike {
         useMcp?: boolean
         generateImages?: boolean
         focusChain?: boolean
-    }
+    } & FilesystemApprovalActions
 }
 
 /**
@@ -83,12 +88,21 @@ export interface ApprovalDecision {
 export interface PermissionScopeContext {
     /** Canonical command workspace fact, present only under an effective task Away grant. */
     awayCommand?: "workspace" | "external"
+    /** Only a preview sourced from a file needs the file-read policy. */
+    readsPreviewFile?: boolean
+    /** A validated inline publication, never a request to start the desktop viewer. */
+    passivePreview?: boolean
     /** True when the call's target lies outside every workspace root. */
     isExternalPath?: boolean
+    /** Selecting a linked worktree is not permission to run commands outside the workspace. */
+    usesCommandDefault?: boolean
     /** True when the command matched the safe-command classifier. */
     isSafeCommand?: boolean
     /** Optional tool-local gate applied in addition to its permission-scope toggle. */
     isToolAutoApproveEnabled?: boolean
+    /** Tree operation facts; deliberately independent of legacy text editing toggles. */
+    filesystemAction?: FilesystemApprovalAction
+    filesystemOverwrite?: boolean
 }
 
 /** Scopes whose ceiling the user may configure. */
@@ -209,6 +223,7 @@ const EDIT_TOOLS: ReadonlySet<KernelToolId> = new Set([
     KernelToolId.FILE_EDIT,
     KernelToolId.NEW_RULE,
     KernelToolId.APPLY_PATCH,
+    KernelToolId.FILESYSTEM_OPERATION,
     KernelToolId.REPLACE_TEXT,
     KernelToolId.RENAME,
 ])
@@ -225,6 +240,7 @@ const DIRECT_SCOPES: Partial<Record<KernelToolId, PermissionScope>> = {
     [KernelToolId.LOAD_MCP]: "mcp",
     [KernelToolId.KILL_COMMAND]: "terminate_command",
     [KernelToolId.GENERATE_IMAGE]: "generate_image",
+    [KernelToolId.READ_UI_PREVIEW]: "read_workspace",
     [KernelToolId.TODO]: "focus_chain",
     [KernelToolId.CHANGE_TODO_LIST]: "focus_chain",
     [KernelToolId.NEW_TASK]: "subagent",
@@ -243,7 +259,7 @@ const DIRECT_SCOPES: Partial<Record<KernelToolId, PermissionScope>> = {
 export function resolvePermissionScope(toolName: string, context: PermissionScopeContext = {}): PermissionScope {
     const tool = toolName as KernelToolId
 
-    if (READ_TOOLS.has(tool)) {
+    if (READ_TOOLS.has(tool) || (tool === KernelToolId.PREVIEW && context.readsPreviewFile)) {
         return context.isExternalPath ? "read_external" : "read_workspace"
     }
     if (EDIT_TOOLS.has(tool)) {
@@ -313,6 +329,17 @@ function isScopeToggledOn(scope: PermissionScope, settings: AutoApprovalSettings
     }
 }
 
+function isFilesystemToggledOn(settings: AutoApprovalSettingsLike, context?: PermissionScopeContext): boolean {
+    const action = context?.filesystemAction
+    if (!action) return false
+    const scope = context?.isExternalPath ? "external" : "workspace"
+    const permission = action === "delete" ? "delete" : "change"
+    return (
+        settings.actions[FILESYSTEM_APPROVAL_KEYS[permission][scope]] === true &&
+        (context?.filesystemOverwrite !== true || settings.actions[FILESYSTEM_APPROVAL_KEYS.delete[scope]] === true)
+    )
+}
+
 /** Inputs to one approval decision. */
 export interface ApprovalKindInput {
     toolName: string
@@ -362,6 +389,9 @@ export function resolveApprovalKind(input: ApprovalKindInput): ApprovalDecision 
     const scope = resolvePermissionScope(input.toolName, input.context)
     const ceiling = resolveApprovalCeiling(scope, input.ceilings)
 
+    if (tool === KernelToolId.BASH && input.context?.usesCommandDefault && input.context.isExternalPath) {
+        return { kind: "manual", scope, ceiling: "manual_only" }
+    }
     if (tool === KernelToolId.BASH && input.context?.awayCommand)
         return {
             kind: input.context.awayCommand === "external" ? "manual" : "none",
@@ -374,12 +404,19 @@ export function resolveApprovalKind(input: ApprovalKindInput): ApprovalDecision 
     if (input.inheritsApproval === true) {
         return { kind: "none", scope, ceiling }
     }
+    if (tool === KernelToolId.PREVIEW && input.context?.passivePreview && !input.context.isExternalPath) {
+        return { kind: "none", scope, ceiling }
+    }
     if (ownsItsInteraction(tool) || withdrawsAnApprovedEffect(tool)) {
         return { kind: "none", scope, ceiling }
     }
 
     const blanketGrants = input.blanket?.yoloMode === true || input.blanket?.approveAll === true
-    const scopedToggleGrants = input.context?.isToolAutoApproveEnabled !== false && isScopeToggledOn(scope, input.settings)
+    const scopeToggledOn =
+        tool === KernelToolId.FILESYSTEM_OPERATION
+            ? isFilesystemToggledOn(input.settings, input.context)
+            : isScopeToggledOn(scope, input.settings)
+    const scopedToggleGrants = input.context?.isToolAutoApproveEnabled !== false && scopeToggledOn
     if (blanketGrants || scopedToggleGrants) {
         return { kind: "automatic", scope, ceiling }
     }

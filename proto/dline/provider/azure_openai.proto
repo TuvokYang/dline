@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package dline.provider;
+
+import "dline/models/metadata.proto";
+import "dline/provider/common.proto";
+import "dline/provider/openai.proto";
+
+message AzureOpenAiProviderConfig {
+  // Use Microsoft Entra ID instead of the Azure resource key.
+  bool use_entra_id = 1;
+  // Absent means the v1 endpoint. Present selects the versioned legacy API.
+  optional string legacy_api_version = 2;
+  optional dline.models.ApiFormat api_format = 3;
+  map<string, string> open_ai_headers = 4;
+  ReasoningConfig reasoning = 5;
+  dline.models.ModelCapabilities capabilities = 6;
+  dline.models.ModelPricing pricing = 7;
+  optional bool enable_long_context = 8;
+  optional bool pricing_tiers_enabled = 9;
+  optional double temperature = 10;
+  bool stream_include_usage = 11;
+  optional string service_tier = 12;
+  optional bool service_tier_enabled = 13;
+  optional uint32 stream_idle_timeout_seconds = 14;
+  OpenAiPromptCacheMode prompt_cache_mode = 15;
+  repeated dline.models.ServerTool disabled_server_tools = 16;
+  // Preserves the transport choice made by existing Azure profiles.
+  optional bool websocket_enabled = 17;
+}

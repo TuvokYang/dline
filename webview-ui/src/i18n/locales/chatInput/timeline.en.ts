@@ -1,3 +1,6 @@
+import type { FilesystemApprovalAction } from "@shared/AutoApprovalSettings"
+import { appName } from "@shared/brand/product"
+
 const plural = (count: number, singular: string, pluralForm = `${singular}s`) => `${count} ${count === 1 ? singular : pluralForm}`
 type ScaleArgs = { count: number; files?: number; truncated: boolean }
 const scale = ({ count, files, truncated }: ScaleArgs, singular: string, pluralForm: string) => {
@@ -7,10 +10,16 @@ const scale = ({ count, files, truncated }: ScaleArgs, singular: string, pluralF
 type ReadArgs = { path: string; start?: number; end?: number; pending?: boolean }
 
 export const timelineEn = {
+    "chatInput.location.workspace": "Workspace",
+    "chatInput.location.loading": "Loading worktrees…",
+    "chatInput.location.saving": "Switching working directory…",
+    "chatInput.location.failed": "Could not confirm the working directory. Reopen the menu to retry.",
+    "chatInput.location.worktree": "Git worktree",
+    "chatInput.location.scope": "Switch the workspace for this task.",
     "chatInput.welcome.current": ({ label, branch }: { label: string; branch: string }) => `${label} ${branch}`,
     "chatInput.welcome.currentLabel": "Current:",
     "chatInput.welcome.detached": "detached HEAD",
-    "chatInput.welcome.worktrees": "View and manage git worktrees. Great for running parallel Dline tasks.",
+    "chatInput.welcome.worktrees": `View and manage git worktrees. Great for running parallel ${appName} tasks.`,
     "chatInput.timeline.collapseAll": "Collapse all activity",
     "chatInput.timeline.expandAll": "Expand all activity",
     "chatInput.timeline.bottom": "Scroll to bottom",
@@ -27,11 +36,31 @@ export const timelineEn = {
     "chatInput.fold.work.command": ({ count }: { count: number }) => plural(count, "cmd"),
     "chatInput.fold.work.subagent": ({ count }: { count: number }) => plural(count, "subagent"),
     "chatInput.fold.work.web": ({ count }: { count: number }) => `${count} web tools`,
-    "chatInput.fold.work.browser": ({ count }: { count: number }) => plural(count, "browser"),
+    "chatInput.fold.work.browser": ({ count }: { count: number }) => plural(count, "browser action"),
     "chatInput.fold.work.compaction": ({ count }: { count: number }) => plural(count, "context compaction"),
+    "chatInput.fold.work.todo": ({ count }: { count: number }) => plural(count, "to-do change"),
     "chatInput.fold.work.other": ({ count }: { count: number }) => plural(count, "other"),
+    "chatInput.fold.filesystem": ({
+        operations,
+        failed,
+        cancelled,
+    }: {
+        operations: ReadonlyMap<FilesystemApprovalAction, number>
+        failed: number
+        cancelled: number
+    }) => {
+        const labels = { create: "creation", delete: "deletion", move: "move", rename: "rename", copy: "copy" }
+        const work = Array.from(operations, ([action, count]) =>
+            plural(count, labels[action], action === "copy" ? "copies" : undefined),
+        )
+        const outcomes = [failed && `${failed} failed`, cancelled && `${cancelled} cancelled`].filter(Boolean)
+        return `${work.join(", ")}${outcomes.length ? ` (${outcomes.join(", ")})` : ""}`
+    },
     "chatInput.fold.mcp": ({ servers, tools, failed }: { servers: number; tools: number; failed: number }) =>
-        `${servers} MCP (${plural(tools, "tool")}, ${failed} failed)`,
+        `${servers} MCP (${plural(tools, "tool")}${failed > 0 ? `, ${failed} failed` : ""})`,
+    "chatInput.fold.skills": ({ count, calls, failed }: { count: number; calls: number; failed: number }) =>
+        `${plural(count, "skill")} (${plural(calls, "call")}${failed ? `, ${failed} failed` : ""})`,
+    "chatInput.fold.workflows": ({ count }: { count: number }) => plural(count, "workflow"),
     "chatInput.fold.thoughts": ({ count }: { count: number }) => plural(count, "thought"),
     "chatInput.fold.checkpoints": ({ count }: { count: number }) => plural(count, "checkpoint"),
     "chatInput.fold.messages": ({ count }: { count: number }) => plural(count, "message"),
@@ -115,7 +144,9 @@ export const timelineEn = {
             search ? `performed ${plural(search, "search", "searches")}` : "",
             refs ? `found ${plural(refs, "reference")}` : "",
         ].filter(Boolean)
-        return parts.length ? `Dline${read || list ? " read " : " "}${parts.join(", ")}` : "Context"
+        if (!parts.length) return "Context"
+        const summary = parts.join(", ")
+        return read || list ? `Read ${summary}` : summary[0].toUpperCase() + summary.slice(1)
     },
     "chatInput.tool.exploration": ({ tools, thoughts, rounds }: { tools: string; thoughts: number; rounds: number }) =>
         [tools, thoughts > 0 ? plural(thoughts, "thought") : "", rounds > 1 ? `${rounds} rounds` : ""]
