@@ -16,13 +16,13 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
   number of items. Unit tests enforce both.
 -->
 
-## Unreleased
+## 0.15.0
 
-- **Dictate a draft** and review the transcript before sending it.
-- **Enable image generation** in Capability Configuration and choose a source for each Profile.
-- **Manage MCP**: hover for status, reconnect or authorize in the quick menu, and toggle workspace servers in settings.
-- **Preview media and HTML** in VS Code, or view PNGs, SVGs, and videos directly in chat cards.
-- **Follow live updates** without the chat bouncing as replies and compaction summaries stream, or scroll up to keep your place.
+- **Wait less across tasks**: send messages, switch Profiles, and reopen long chats faster while other tasks run.
+- **Keep terminals separate**: VS Code reuses a terminal only within a task, so other tasks don’t inherit its shell or output.
+- **Act on notifications**: handle approvals and answer follow-ups for local and remote tasks in your current Dline view.
+- **Dictate a draft** with a Profile that supports transcription, then review or edit the text before sending.
+- **Preview media and prototypes**: see images and videos in chat or review HTML revisions in VS Code.
 
 ## 0.14.5
 
