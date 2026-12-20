@@ -32,8 +32,10 @@ export function resolveTagTests(runs, { repository, sha, tag }) {
     return { status: "ready", id: latest.id, attempt: latest.run_attempt }
 }
 
-// Poll every 30 seconds for up to 330 minutes, below the release workflow's outer deadline.
-export async function awaitTagTests(context, ports, attempts = 660) {
+// Include the tag's own source checks and leave time for downloads before the job deadline.
+export const POLL_MINUTES = 350
+const POLL_SECONDS = 30
+export async function awaitTagTests(context, ports, attempts = (POLL_MINUTES * 60) / POLL_SECONDS) {
     for (let attempt = 0; attempt < attempts; attempt++) {
         const gate = resolveTagTests(await ports.listRuns(), context)
         if (gate.status === "ready") {
@@ -176,7 +178,7 @@ async function main(env, mode, filename) {
             ).flatMap((page) => page.workflow_runs),
         listJobs: ({ id, attempt }) =>
             githubPages(repository, `actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`).flatMap((page) => page.jobs),
-        pause: () => setTimeout(30_000),
+        pause: () => setTimeout(POLL_SECONDS * 1000),
     })
     verify()
     writeOutputs(env, {

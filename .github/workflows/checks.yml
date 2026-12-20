@@ -43,6 +43,10 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             base="origin/$BASE_REF"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            # Tag pushes can replace an unreachable object. Cover all untagged main commits.
+            base=$(git describe --first-parent --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0 HEAD^)
+            [[ "$base" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid production base: $base"; exit 1; }
           elif [[ -n "$BEFORE_SHA" && ! "$BEFORE_SHA" =~ ^0+$ ]]; then
             base="$BEFORE_SHA"
           else

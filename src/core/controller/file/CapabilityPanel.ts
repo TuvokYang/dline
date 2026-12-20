@@ -38,7 +38,8 @@ type Section = "rules" | "sources" | "hooks" | "shell"
 export class CapabilityPanel {
     readonly shell = new ShellDocuments()
     private prompts?: PromptInputWatcherSubscription
-    private auxiliary?: PathWatcher
+    private hookWatch?: PathWatcher
+    private shellWatch?: PathWatcher
     private hooks?: HooksToggles
     private tools?: ToolGroup[]
     private candidates?: SubagentCapabilityCatalog
@@ -94,22 +95,43 @@ export class CapabilityPanel {
         void this.shell.read(root).catch(() => Logger.warn("[CapabilityPanel] Shell configuration unavailable"))
     }
 
-    private async watch() {
-        const global = getDlineDocumentsPathSync()
-        const hooks = [path.join(global, "hooks"), ...this.roots.map((root) => path.join(root, GlobalFileNames.hooksDir))]
+    private watchShell() {
+        if (!this.roots.length) return
         const profiles = new Map(this.roots.map((root) => [path.resolve(root, CONFIG_RELATIVE_PATH), root]))
+        // A missing file below a missing directory cannot anchor the filesystem watcher.
+        // Start at the workspace, pruning everything except the path to the shell config.
+        const allowed = new Set<string>()
+        for (const [file, root] of profiles) {
+            allowed.add(path.resolve(root))
+            allowed.add(path.dirname(file))
+            allowed.add(file)
+        }
         const changed = (file: string) => {
             const root = profiles.get(path.resolve(file))
-            if (root) {
-                this.shell.invalidate(root)
-                this.warmShell(root)
-                this.schedule("shell")
-            } else {
-                this.schedule("hooks")
-            }
+            if (!root || this.disposed) return
+            this.shell.invalidate(root)
+            this.warmShell(root)
+            this.schedule("shell")
         }
-        this.auxiliary = watchPaths([...hooks, ...profiles.keys()], { ignoreInitial: true, atomic: true })
-            .on("error", (error) => Logger.error("[CapabilityPanel] Hook or environment watch failed", error))
+        this.shellWatch = watchPaths(this.roots, {
+            ignoreInitial: true,
+            atomic: true,
+            ignored: (file) => !allowed.has(path.resolve(file)),
+            awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 25 },
+        })
+            .on("error", (error) => Logger.error("[CapabilityPanel] Environment watch failed", error))
+            .on("add", changed)
+            .on("change", changed)
+            .on("unlink", changed)
+    }
+
+    private async watch() {
+        this.watchShell()
+        const global = getDlineDocumentsPathSync()
+        const hooks = [path.join(global, "hooks"), ...this.roots.map((root) => path.join(root, GlobalFileNames.hooksDir))]
+        const changed = () => this.schedule("hooks")
+        this.hookWatch = watchPaths(hooks, { ignoreInitial: true, atomic: true })
+            .on("error", (error) => Logger.error("[CapabilityPanel] Hook watch failed", error))
             .on("add", changed)
             .on("change", changed)
             .on("unlink", changed)
@@ -218,6 +240,6 @@ export class CapabilityPanel {
     async dispose() {
         this.disposed = true
         this.pending.clear()
-        await Promise.all([this.prompts?.dispose(), this.auxiliary?.close()])
+        await Promise.all([this.prompts?.dispose(), this.hookWatch?.close(), this.shellWatch?.close()])
     }
 }

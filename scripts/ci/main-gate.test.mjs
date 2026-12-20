@@ -1,19 +1,16 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { assertMainChecks, assertTagHead, awaitMainGate, resolveMainGate } from "./main-gate.mjs"
+import { assertMainChecks, assertTagHead, verifyProduction } from "./main-gate.mjs"
 
 const sha = "a".repeat(40)
-const context = { repository: "example/project", sha }
-const run = {
-    id: 10,
-    run_attempt: 1,
-    path: ".github/workflows/test-main.yml",
-    event: "push",
-    head_branch: "main",
-    head_sha: sha,
-    head_repository: { full_name: context.repository },
-    status: "completed",
-    conclusion: "success",
+const env = {
+    GITHUB_REPOSITORY: "example/project",
+    GITHUB_EVENT_NAME: "push",
+    GITHUB_REF_NAME: "v2.4.0",
+    GITHUB_REF: "refs/tags/v2.4.0",
+    GITHUB_SHA: sha,
+    GITHUB_RUN_ID: "10",
+    GITHUB_RUN_ATTEMPT: "2",
 }
 const jobs = [
     "TypeScript",
@@ -22,27 +19,43 @@ const jobs = [
     ...["backend-task", "backend-prompts", "backend-core", "backend", "webview"].map((project) => `Vitest (${project})`),
 ].map((name) => ({ name: `Main source checks / ${name}`, conclusion: "success" }))
 
-test("production reuses only an exact successful main push, not dev or a tag's old Tests", () => {
-    assert.deepEqual(resolveMainGate([run], context), { status: "ready", id: 10, attempt: 1 })
-    for (const invalid of [
-        { path: ".github/workflows/test.yml" },
-        { event: "pull_request" },
-        { head_branch: "dev" },
-        { head_sha: "b".repeat(40) },
-        { head_repository: { full_name: "fork/project" } },
-    ]) {
-        assert.deepEqual(resolveMainGate([{ ...run, ...invalid }], context), { status: "waiting" })
+function fixture({ main = sha, tagged = sha, results = jobs } = {}) {
+    const calls = []
+    return {
+        calls,
+        head: sha,
+        version: "2.4.0",
+        request(repository, endpoint) {
+            assert.equal(repository, "example/project")
+            calls.push(endpoint)
+            if (endpoint === "git/ref/heads/main") return [{ object: { sha: main } }]
+            if (endpoint === "commits/v2.4.0") return [{ sha: tagged }]
+            if (endpoint === "actions/runs/10/attempts/2/jobs?per_page=100")
+                return [{ jobs: results.slice(0, 3) }, { jobs: results.slice(3) }]
+            assert.fail(`Unexpected request: ${endpoint}`)
+        },
+    }
+}
+
+test("the tag admits source checks with no branch run, then requires this exact attempt before packaging", () => {
+    for (const stage of ["tag", "checks"]) {
+        const ports = fixture()
+        assert.deepEqual(verifyProduction(env, stage, ports), { tag: "v2.4.0", version: "2.4.0", sha })
+        const expected = ["git/ref/heads/main", "commits/v2.4.0"]
+        if (stage === "checks") expected.push("actions/runs/10/attempts/2/jobs?per_page=100")
+        assert.deepEqual(ports.calls, expected)
     }
 })
 
-test("a newer failed or running main run cannot be hidden by older success", () => {
-    for (const conclusion of ["failure", "cancelled", "skipped", "timed_out"]) {
-        assert.throws(() => resolveMainGate([run, { ...run, id: 11, conclusion }], context), /blocked/)
-    }
-    assert.deepEqual(resolveMainGate([run, { ...run, id: 11, status: "in_progress", conclusion: null }], context), {
-        status: "waiting",
-    })
-    assert.throws(() => resolveMainGate([{ ...run, run_attempt: 0 }], context), /identity/)
+test("ordinary branches, PRs, mismatched checkouts and versions cannot start production checks", () => {
+    for (const invalid of [
+        { GITHUB_EVENT_NAME: "pull_request" },
+        { GITHUB_REF: "refs/heads/main" },
+        { GITHUB_REF: "refs/tags/v2.4.1" },
+        { GITHUB_SHA: "b".repeat(40) },
+    ])
+        assert.throws(() => verifyProduction({ ...env, ...invalid }, "tag", fixture()))
+    assert.throws(() => verifyProduction(env, "tag", { ...fixture(), version: "2.4.1" }), /package version/)
 })
 
 test("every base check must succeed; skipped, missing and duplicate results are not success", () => {
@@ -57,48 +70,28 @@ test("every base check must succeed; skipped, missing and duplicate results are 
     }
 })
 
-test("tag arriving before Main Tests completes waits for that run without starting any workflow", async () => {
-    const seen = []
-    const states = [[], [{ ...run, status: "in_progress" }], [run]]
-    const gate = await awaitMainGate(
-        context,
-        {
-            listRuns: async () => states.shift(),
-            listJobs: async (gate) => {
-                seen.push(gate)
-                return jobs
-            },
-            pause: async () => {
-                seen.push("wait")
-            },
-        },
-        3,
-    )
-    assert.deepEqual(seen, ["wait", "wait", { status: "ready", id: 10, attempt: 1 }])
-    assert.equal(gate.id, 10)
+test("tag or main movement blocks both the initial check and packaging", () => {
+    for (const stage of ["tag", "checks"]) {
+        for (const ref of ["main", "tagged"])
+            assert.throws(() => verifyProduction(env, stage, fixture({ [ref]: "b".repeat(40) })), /current main head/)
+    }
 })
 
-test("tag arriving after Main Tests succeeds reuses immediately", async () => {
-    const gate = await awaitMainGate(context, {
-        listRuns: async () => [run],
-        listJobs: async () => jobs,
-        pause: async () => assert.fail("must not wait"),
-    })
-    assert.equal(gate.id, run.id)
+test("invalid attempt identity or incomplete source results cannot admit either package", () => {
+    for (const invalid of [{ GITHUB_RUN_ID: "" }, { GITHUB_RUN_ATTEMPT: "0" }])
+        assert.throws(() => verifyProduction({ ...env, ...invalid }, "checks", fixture()), /identity/)
+    for (const conclusion of ["failure", "cancelled", "skipped", "timed_out", null]) {
+        const results = [...jobs.slice(0, -1), { ...jobs.at(-1), conclusion }]
+        assert.throws(() => verifyProduction(env, "checks", fixture({ results })), /successful result/)
+    }
 })
 
-test("missing evidence times out and API failures propagate instead of dispatching replacement checks", async () => {
-    let waits = 0
-    await assert.rejects(awaitMainGate(context, { listRuns: async () => [], pause: async () => waits++ }, 2), /Timed out/)
-    assert.equal(waits, 1)
-    await assert.rejects(
-        awaitMainGate(context, {
-            listRuns: async () => {
-                throw new Error("API unavailable")
-            },
-        }),
-        /API unavailable/,
-    )
+test("API failures propagate instead of dispatching replacement checks", () => {
+    const ports = fixture()
+    ports.request = () => {
+        throw new Error("API unavailable")
+    }
+    assert.throws(() => verifyProduction(env, "checks", ports), /API unavailable/)
 })
 
 test("only a production tag at the current exact main SHA admits production E2E", () => {
