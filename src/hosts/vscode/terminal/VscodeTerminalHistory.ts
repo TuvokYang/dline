@@ -1,4 +1,5 @@
 import { Logger } from "@/shared/services/Logger"
+import { prepareBash } from "./BashSession"
 import { preparePowerShell } from "./PowerShellStatus"
 import type { TerminalInfo } from "./VscodeTerminalRegistry"
 
@@ -12,7 +13,8 @@ export async function prepareHistory(info: TerminalInfo): Promise<void> {
     info.pendingHistorySetup = undefined
     const { terminal } = info
     if (terminal.shellIntegration?.executeCommand) {
-        const initialization = preparePowerShell(terminal, command, HISTORY_TIMEOUT_MS)
+        const initialization =
+            preparePowerShell(terminal, command, HISTORY_TIMEOUT_MS) ?? prepareBash(terminal, command, HISTORY_TIMEOUT_MS)
         if (initialization) return initialization
     }
     try {

@@ -3,6 +3,7 @@ import { historySetup } from "@/integrations/terminal/shell-history"
 import { terminalName } from "@/integrations/terminal/terminal-name"
 import type { TerminalAcquisitionSource, TerminalLaunchConfiguration } from "@/integrations/terminal/types"
 import { ExtensionRegistryInfo } from "@/registry"
+import { bashSession } from "./BashSession"
 import { powerShellStatus } from "./PowerShellStatus"
 
 export interface TerminalInfo {
@@ -43,7 +44,7 @@ export class TerminalRegistry {
     ): TerminalInfo {
         const shell = shellPath ?? vscode.env.shell ?? ""
         const history = historySetup(shell, launchConfiguration?.environment?.WSLENV)
-        const status = launchConfiguration?.profileId ? powerShellStatus(shell) : undefined
+        const status = launchConfiguration?.profileId ? (powerShellStatus(shell) ?? bashSession(shell)) : undefined
         const terminalOptions: vscode.TerminalOptions = {
             cwd,
             name: terminalName(taskId),

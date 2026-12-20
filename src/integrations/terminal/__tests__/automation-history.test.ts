@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 import { EventEmitter } from "node:events"
+import { existsSync } from "node:fs"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { TerminalOptions } from "vscode"
@@ -7,7 +8,7 @@ import { VscodeTerminalManager } from "@/hosts/vscode/terminal/VscodeTerminalMan
 import { VscodeTerminalPool } from "@/hosts/vscode/terminal/VscodeTerminalPool"
 import { DefaultVscodeTerminalPoolRuntime } from "@/hosts/vscode/terminal/VscodeTerminalPoolRuntime"
 import { convertClineMessageToProto, convertProtoToClineMessage } from "@/shared/proto-conversions/cline-message"
-import { WINDOWS_POWERSHELL_7_PATH, WINDOWS_POWERSHELL_LEGACY_PATH } from "@/utils/shell"
+import * as shells from "@/utils/shell"
 import { CommandExecutor } from "../CommandExecutor"
 import { StandaloneTerminal } from "../standalone/StandaloneTerminal"
 import { StandaloneTerminalProcess } from "../standalone/StandaloneTerminalProcess"
@@ -57,6 +58,7 @@ afterEach(() => {
     capture.mockReset()
     spawn.mockReset()
     vi.unstubAllEnvs()
+    vi.restoreAllMocks()
     vi.useRealTimers()
 })
 
@@ -237,8 +239,8 @@ describe("VS Code command recovery without shell integration", () => {
 describe("automation terminal history", () => {
     it.each([
         "powershell",
-        WINDOWS_POWERSHELL_7_PATH,
-        WINDOWS_POWERSHELL_LEGACY_PATH,
+        shells.WINDOWS_POWERSHELL_7_PATH,
+        shells.WINDOWS_POWERSHELL_LEGACY_PATH,
     ])("prepares %s before project startup without overriding the shell arguments", async (path) => {
         const { warm, submissions } = host()
         const options = await warm(path, { TOOLCHAIN: "local" })
@@ -277,7 +279,7 @@ ${setup}
             "-EncodedCommand",
             Buffer.from(script, "utf16le").toString("base64"),
         ]
-        const result = await promisify(execFile)(WINDOWS_POWERSHELL_LEGACY_PATH, args, {
+        const result = await promisify(execFile)(shells.WINDOWS_POWERSHELL_LEGACY_PATH, args, {
             cwd: process.env.DLINE_DIR,
             timeout: 5_000,
         })
@@ -386,6 +388,88 @@ ${setup}
     })
 
     const bash = process.platform === "win32" ? process.env.DLINE_TEST_BASH : "/bin/bash"
+    it.runIf(bash)("binds wrapped Bash lines by session and submission even when the exit precedes output delivery", async () => {
+        const { manager, terminal } = host()
+        const profileId = "bash"
+        vi.spyOn(shells, "getShellForProfile").mockReturnValue("/bin/bash")
+        manager.configure({ ...manager.getConfiguration(), defaultTerminalProfile: profileId })
+        const sent: string[] = []
+        const runBash = (text: string) => {
+            const { env } = createTerminal.mock.calls[0][0]
+            const run = promisify(execFile)(bash!, ["--noprofile", "--norc"], {
+                cwd: process.env.DLINE_DIR,
+                env: { ...process.env, ...env, HOME: process.env.DLINE_DIR },
+                timeout: 5_000,
+            })
+            run.child.stdin?.end(`${text}\n`)
+            return run
+        }
+        let setup = ""
+        const tab = {
+            ...terminal,
+            sendText(line: string) {
+                if (setup) {
+                    sent.push(line)
+                    return
+                }
+                setup = line.slice(0, line.lastIndexOf(";"))
+                void runBash(line).then(() => shellEvents.emit("end", { terminal: tab, exitCode: 0 }))
+            },
+        }
+        createTerminal.mockReturnValue(tab)
+        const launch = { workspaceRoot: cwd, profileId, environmentFingerprint: "wrapped" }
+        const command = `printf '%s\\n' '${"123456789".repeat(12)}'; (exit 7)`
+        let previous: unknown
+        for (const width of [60, 86]) {
+            const info = await manager.getOrCreateTerminal(cwd, launch, request)
+            const result = manager.runCommand(info, command)
+            const lines: string[] = []
+            result.on("line", (line) => lines.push(line))
+            await result.started
+            const line = sent.at(-1)!
+            const output = runBash(`${setup}\n${line}`).catch((error: { code: number; stdout: string }) => {
+                expect(error.code).toBe(7)
+                return { stdout: error.stdout }
+            })
+            const root = createTerminal.mock.calls[0][0].env?.DLINE_BASH_SESSION
+            expect(root).toBeTruthy()
+            const unrelated = {
+                commandLine: { value: "exit 7" },
+                async *read() {
+                    yield "unrelated\r\n"
+                },
+            }
+            shellEvents.emit("start", { terminal: tab, execution: unrelated })
+            shellEvents.emit("end", { terminal: tab, execution: unrelated, exitCode: 0 })
+            const proof = `${root}.${sent.length}.log`
+            if (width === 60) {
+                await output
+                await vi.waitFor(() => expect(existsSync(proof)).toBe(false))
+            }
+            if (previous) {
+                shellEvents.emit("start", { terminal: tab, execution: previous })
+                shellEvents.emit("end", { terminal: tab, execution: previous, exitCode: 0 })
+            }
+            const execution = {
+                commandLine: { value: width === 60 ? line.slice(-width) : line.trim().slice(0, width) },
+                async *read() {
+                    const { stdout } = await output
+                    yield stdout.slice(0, 8)
+                    yield stdout.slice(8)
+                },
+            }
+            shellEvents.emit("start", { terminal: tab, execution })
+            shellEvents.emit("end", { terminal: tab, execution, exitCode: 7 })
+            await Promise.all([result, output])
+            previous = execution
+            expect(existsSync(proof)).toBe(false)
+            expect(lines.filter(Boolean)).toEqual(["123456789".repeat(12)])
+            expect(result.getCompletionDetails?.().exitCode).toBe(7)
+        }
+        expect(sent).toHaveLength(2)
+        expect(createTerminal).toHaveBeenCalledOnce()
+    })
+
     it.runIf(bash)("reports each full Bash command to shell integration but retains none at the prompt", async () => {
         const { warm, submissions } = host()
         const options = await warm("/bin/bash")
