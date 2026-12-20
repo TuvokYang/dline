@@ -192,6 +192,7 @@ folderE2e(
         await folderHost.closeOpenTask()
         await page.setViewportSize({ width: 1200, height: 800 })
         const subagentTask = "E2E_SUBAGENT_RENDERING_TASK"
+        const childOutput = `E2E_SUBAGENT_RENDERING_CHILD_DONE\n${"Result line\n".repeat(64)}E2E_OUTPUT_END`
         const subagentContext = [
             "Inspect the workspace in the exact order requested.",
             "Keep this second context line hidden until the user expands it.",
@@ -229,7 +230,7 @@ folderE2e(
                 type: "tool",
                 id: "call_subagent_rendering_complete",
                 name: "attempt_completion",
-                arguments: { result: "E2E_SUBAGENT_RENDERING_CHILD_DONE" },
+                arguments: { result: childOutput },
                 expectedToolResults: [{ callId: "call_subagent_rendering_list", contentIncludes: "README.md" }],
             },
             {
@@ -265,9 +266,6 @@ folderE2e(
         await expect(subagentCard.getByTestId("subagent-item-body")).toHaveCount(0)
         await openSubagentCard(subagentCard)
 
-        // TODO(BUGFIX-049): the Task block layout contract predates the
-        // SubagentStatusRow popover rework and no longer matches the rendered DOM.
-        // Redefine it against the current component before re-enabling.
         await expect(subagentCard.getByRole("heading", { name: subagentTask, exact: true })).toBeVisible()
 
         const context = subagentCard.getByTestId("subagent-context")
@@ -332,13 +330,7 @@ folderE2e(
             expect.stringContaining("attempt_completion"),
         ])
         await expect(subagentCard.getByRole("button", { name: "Collapse subagent tools", exact: true })).toHaveCount(1)
-        const toolsScroll = subagentCard.getByTestId("subagent-tools-scroll")
-        expect(
-            await toolsScroll.evaluate((element) => {
-                const style = getComputedStyle(element)
-                return { overflowX: style.overflowX, overflowY: style.overflowY }
-            }),
-        ).toEqual({ overflowX: "hidden", overflowY: "auto" })
+        await expect(toolRows.last()).toBeVisible()
 
         // The output section stays collapsed until requested, and is ordered after Tools.
         const showOutput = subagentCard.getByRole("button", { name: "Show subagent output", exact: true })
@@ -353,30 +345,6 @@ folderE2e(
             }),
         ).toBe(true)
 
-        // The list bounds the complete subagent collection at 60vh and owns outer scrolling.
-        const itemsContainer = sidebar.getByTestId("subagent-list-scroll")
-        const itemsLayout = await itemsContainer.evaluate((element) => {
-            const style = getComputedStyle(element)
-            return {
-                maxHeight: Number.parseFloat(style.maxHeight),
-                overflowY: style.overflowY,
-                viewportHeight: window.innerHeight,
-            }
-        })
-        expect(itemsLayout.overflowY).toBe("auto")
-        expect(itemsLayout.maxHeight).toBeCloseTo(itemsLayout.viewportHeight * 0.6, 0)
-        // The card is bounded by max(30vh, 240px) so its sections remain readable in short windows.
-        const cardLayout = await subagentCard.evaluate((element) => {
-            const style = getComputedStyle(element)
-            return {
-                maxHeight: Number.parseFloat(style.maxHeight),
-                overflowY: style.overflowY,
-                viewportHeight: window.innerHeight,
-            }
-        })
-        expect(cardLayout.overflowY).toBe("hidden")
-        expect(cardLayout.maxHeight).toBeCloseTo(Math.max(cardLayout.viewportHeight * 0.3, 240), 0)
-
         await showOutput.click()
         const output = subagentCard.getByTestId("subagent-output")
         expect(
@@ -388,13 +356,33 @@ folderE2e(
             }),
         ).toBe(true)
         await expect(output).toContainText("E2E_SUBAGENT_RENDERING_CHILD_DONE")
-        expect(
-            await subagentCard.getByTestId("subagent-output-scroll").evaluate((element) => {
-                const style = getComputedStyle(element)
-                return { overflowX: style.overflowX, overflowY: style.overflowY }
-            }),
-        ).toEqual({ overflowX: "hidden", overflowY: "auto" })
+        await expect(output).toContainText("E2E_OUTPUT_END")
+        // Short lists scroll the entire item; tall lists leave its header in place.
+        for (const height of [700, 1100]) {
+            await page.setViewportSize({ width: 1200, height })
+            await expect
+                .poll(() =>
+                    subagentCard.evaluate((card) => {
+                        const list = card.closest('[data-virtuoso-scroller="true"]')
+                        const section = card.querySelector<HTMLElement>('[data-testid="subagent-output-scroll"]')
+                        if (!list || !section) throw new Error("Subagent output is outside the message area")
+                        const short = list.clientHeight < 390
+                        const owner = short ? card : section
+                        owner.scrollTop = owner.scrollHeight
+                        return {
+                            short,
+                            bounded: card.getBoundingClientRect().height <= list.getBoundingClientRect().height * 0.8 + 1,
+                            fits: [card, section].every((node) => node.scrollWidth <= node.clientWidth + 1),
+                            scrollable: getComputedStyle(owner).overflowY === "auto" && owner.scrollTop > 0,
+                            atEnd: owner.scrollHeight - owner.scrollTop - owner.clientHeight <= 1,
+                            nested: short && section.scrollHeight > section.clientHeight + 1,
+                        }
+                    }),
+                )
+                .toEqual({ short: height === 700, bounded: true, fits: true, scrollable: true, atEnd: true, nested: false })
+        }
         await captureRegion(folderHost.app, subagentCard, e2e.info().outputPath("subagent-bounded-sections.png"))
+        await page.setViewportSize({ width: 1200, height: 800 })
         await folderHost.expectNoNewDlineErrors()
     },
 )

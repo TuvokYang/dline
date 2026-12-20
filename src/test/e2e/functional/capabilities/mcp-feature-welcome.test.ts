@@ -6,6 +6,7 @@ import { expectComposerPlaceholder, expectComposerText } from "@e2e/utils/compos
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { closeElectronHost, quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { captureRegion } from "@e2e/utils/region-screenshot"
+import { setAutoApproveAction } from "@e2e/utils/task-tool-fixture"
 import { expect, type Frame, type Page, type TestInfo } from "@playwright/test"
 import type { ElectronApplication } from "playwright"
 
@@ -336,17 +337,6 @@ async function selectResponses(sidebar: Frame): Promise<void> {
     await expect(model).toHaveText(E2E_PROFILE_NAMES.mockOpenAiResponses)
 }
 
-async function setGlobalApproval(sidebar: Frame, enabled: boolean): Promise<void> {
-    const label = "Use MCP servers"
-    await sidebar.getByLabel("Open auto-approve settings").click()
-    const checkbox = sidebar.locator("vscode-checkbox").filter({ hasText: label })
-    await expect(checkbox).toHaveCount(1)
-    const checked = () => checkbox.evaluate((element) => Boolean((element as HTMLInputElement).checked))
-    if ((await checked()) !== enabled) await sidebar.getByText(label, { exact: true }).click()
-    await expect.poll(checked).toBe(enabled)
-    await sidebar.getByLabel("Close auto-approve settings").click()
-}
-
 async function openToolApproval(sidebar: Frame) {
     await openMcpConfigure(sidebar)
     const row = sidebar.getByText(APPROVAL_SERVER, { exact: true }).filter({ visible: true })
@@ -407,7 +397,7 @@ async function approveEcho(sidebar: Frame, server: ClineApiServerMock, requestCo
 }
 
 async function checkGlobalGate(sidebar: Frame, server: ClineApiServerMock, docsDir: string): Promise<void> {
-    await setGlobalApproval(sidebar, false)
+    await setAutoApproveAction(sidebar, "Use MCP servers", false)
     const { checked } = await openToolApproval(sidebar)
     // Without an explicit per-tool grant the tool stays denied by default.
     await expect.poll(checked).toBe(false)
@@ -424,7 +414,7 @@ async function checkGlobalGate(sidebar: Frame, server: ClineApiServerMock, docsD
 }
 
 async function checkToolGate(sidebar: Frame, server: ClineApiServerMock, docsDir: string): Promise<void> {
-    await setGlobalApproval(sidebar, true)
+    await setAutoApproveAction(sidebar, "Use MCP servers", true)
     const allowed = await openToolApproval(sidebar)
     await expect.poll(allowed.checked).toBe(false)
     await allowed.checkbox.focus()

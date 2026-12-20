@@ -39,12 +39,16 @@
 - Running MCP calls show elapsed time and timeout limits and stay collapsed across panel switches and incoming results if you folded them.
 - Subagent MCP tool selection groups tools by server.
 - Chat and Activities share command and subagent status and controls, and summaries count calls and failures by file operation and list checklist changes separately.
+- In narrow sidebars, Activities gives the command environment name and execution mode their own line.
+- In short message areas, trajectory previews leave room for the expand and scroll buttons.
+- Environment settings refresh on file changes and recheck external updates received during a save without replacing newer drafts.
 - File operations expand while running and collapse on completion by default, with line numbers and change markers in expanded edits.
 - Narrow sidebars prioritize input, output, and cache hit rate, keep the toolbar on one line, and fit menus to the composer.
 - The context bar renames “Durable” to “Cache prefix” and shows percentages in the details and compaction dialog.
 - Follow-up questions offer 2–5 choices, accept typed answers, and include all choices when copied.
 - Checklists show total and per-item work time, pause timing while waiting for a reply, and retain start and end times after archival and reopening.
 - Focus Chain can remind the model to review progress by round or active time and check for delays on long-running items without pausing the task.
+- Dline-specific changes use Apache 2.0-NC with its No Claude exclusion, while the original Cline code retains its Apache 2.0 license.
 
 ### Fixed
 - Output card borders and scroll positions no longer jump repeatedly as consecutive commands finish.

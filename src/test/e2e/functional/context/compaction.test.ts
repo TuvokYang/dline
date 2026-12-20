@@ -1574,10 +1574,15 @@ e2e(
             const sidebar = await openSidebar(app, helper)
             await sendTask(sidebar, "E2E_NO_COMPLETE_TURN_TASK")
 
-            await expect(sidebar.getByText("Conversation Compaction Failed", { exact: true }).last()).toBeVisible()
-            await expect(
-                sidebar.getByText("No complete logical turn is available for context compaction.", { exact: false }).last(),
-            ).toBeVisible()
+            const failure = sidebar.getByTestId("compaction-error-box")
+            const reason = "No complete logical turn is available for context compaction."
+            await expect(failure.getByText("Conversation Compaction Failed", { exact: true })).toBeVisible()
+            const disclosure = failure.getByRole("button", { name: `Conversation Compaction Failed: ${reason}`, exact: true })
+            if (await disclosure.isVisible()) {
+                if ((await disclosure.getAttribute("aria-expanded")) === "false") await disclosure.click()
+                await expect(disclosure).toHaveAttribute("aria-expanded", "true")
+            }
+            await expect(failure.getByText(reason, { exact: true }).filter({ visible: true })).toBeVisible()
             expect(server.getRequestCount("openai-compatible-responses")).toBe(0)
             await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, [/No complete logical turn/i])
         } finally {

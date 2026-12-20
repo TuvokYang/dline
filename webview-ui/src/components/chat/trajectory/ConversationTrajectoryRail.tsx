@@ -62,11 +62,9 @@ export function ConversationTrajectoryRail({
     if (attempts.length === 0) return null
 
     const fadeMask = edgeFadeMask(edges)
-    // Keep the preview in the floating interaction group, outside the rail's scrolling/backdrop container.
-    const previewContainer =
-        rail?.closest<HTMLElement>('[class~="group/floating"]') ??
-        rail?.closest<HTMLElement>('[class~="group/messages"]') ??
-        undefined
+    // The rail's grid cell excludes the floating buttons even when they sit side by side.
+    // Keep the portal inside the hover group, but outside the scrollable rail itself.
+    const previewContainer = rail?.parentElement ?? undefined
 
     const releaseFocus = (event: FocusEvent<HTMLElement>) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setEngaged(false)

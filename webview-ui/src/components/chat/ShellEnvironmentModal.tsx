@@ -168,7 +168,7 @@ export function useShellEnvironment(isActive: boolean) {
     const loadSequence = useRef(0)
     const loadedSelection = useRef("")
     const savedDrafts = useRef(new Map<string, string>())
-    const savingProfiles = useRef(new Set<string>())
+    const savingProfiles = useRef(new Map<string, Promise<ShellEnvironmentProfile>>())
     const editorRef = useRef(editor)
     const condaEnvironmentRef = useRef("")
     editorRef.current = editor
@@ -191,6 +191,11 @@ export function useShellEnvironment(isActive: boolean) {
             setError(null)
             setStatus(null)
         }
+        // A file notification can be the only signal for an external edit between the write
+        // and its acknowledgement. Read after that save; the save owner reports any failure.
+        const saving = sync && savingProfiles.current.get(editorProfileKey(editorRef.current))
+        const saved = saving ? await saving.catch(() => undefined) : undefined
+        if (sequence !== loadSequence.current || (saving && !saved)) return
         try {
             const response = await FileServiceClient.getShellEnvironmentProfile(
                 ShellEnvironmentProfileRequest.create({ workspacePath, profile }),
@@ -200,7 +205,7 @@ export function useShellEnvironment(isActive: boolean) {
                     const current = editorRef.current
                     const key = editorProfileKey(current)
                     if (savingProfiles.current.has(key) || savedDrafts.current.get(key) !== editorDraftKey(current)) return
-                    if (current.sourceContent === response.sourceContent) return
+                    if ((saved?.sourceContent ?? current.sourceContent) === response.sourceContent) return
                     setStatus("synced")
                 }
                 setError(null)
@@ -257,11 +262,12 @@ export function useShellEnvironment(isActive: boolean) {
         const draftKey = editorDraftKey(draft)
         if (!profileKey || savedDrafts.current.get(profileKey) === draftKey || savingProfiles.current.has(profileKey)) return
 
-        savingProfiles.current.add(profileKey)
         setError(null)
         setStatus("saving")
         try {
-            const response = await FileServiceClient.updateShellEnvironmentProfile(createUpdateRequest(draft))
+            const saving = FileServiceClient.updateShellEnvironmentProfile(createUpdateRequest(draft))
+            savingProfiles.current.set(profileKey, saving)
+            const response = await saving
             savedDrafts.current.set(profileKey, draftKey)
             setEditor((current) => {
                 if (editorProfileKey(current) !== profileKey) return current

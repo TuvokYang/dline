@@ -198,4 +198,4 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## License
 
-[Apache 2.0](LICENSE)
+Dline-specific changes use [Apache 2.0-NC](LICENSE), a modified license with a No Claude exclusion in Section 10. The original Cline code retains its [Apache 2.0 license and copyright notice](LICENSES/Cline-Apache-2.0.txt).
