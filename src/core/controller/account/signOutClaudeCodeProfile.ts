@@ -1,3 +1,4 @@
+import { workspaceAccountUsageService } from "@core/account-usage/WorkspaceAccountUsageService"
 import type { ClaudeCodeProfileRequest } from "@shared/proto/dline/account"
 import { Empty } from "@shared/proto/dline/common"
 import { claudeCodeOAuthManager } from "@/integrations/anthropic-claude-code/oauth"
@@ -13,6 +14,7 @@ export async function signOutClaudeCodeProfile(controller: Controller, request: 
         logClaudeCodeOAuthFailure("sign out", error)
         throw new Error("Claude Code sign-out could not be completed.")
     }
+    workspaceAccountUsageService.invalidateProfile(profile.id)
     await controller.postStateToWebview()
     return Empty.create()
 }

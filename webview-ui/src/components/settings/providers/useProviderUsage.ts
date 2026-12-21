@@ -6,21 +6,6 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { AccountServiceClient } from "@/services/grpc-client"
 
-export const USAGE_POLL_INTERVAL_MS = 60_000
-
-export interface ProviderUsageOptions {
-    /**
-     * How often to re-read the snapshot, or `null` to read it only on demand.
-     *
-     * A provider whose usage endpoint is billed against the same subscription
-     * that serves conversations opts out of the timer, matching the handler's
-     * own polling declaration. On demand also means no read on mount: the
-     * Controller already reads such a Profile once when it becomes active, so
-     * the panel shows that published snapshot and reads only on refresh.
-     */
-    readonly pollIntervalMs?: number | null
-}
-
 export interface ProviderUsageState {
     readonly usage?: AccountUsageData
     readonly loading: boolean
@@ -32,143 +17,108 @@ export interface ProviderUsageState {
     readonly consumeResetCredit: (creditId: string) => Promise<AccountUsageResetResult | undefined>
 }
 
-/**
- * A snapshot this panel read itself, bound to the Controller snapshot that was
- * current when it arrived. Once the Controller publishes a different snapshot
- * for the same Profile, that one is newer and the local read is discarded.
- */
-interface LocalUsageRead {
-    readonly profileId: string
-    readonly publishedAtRead: AccountUsageData | undefined
-    readonly value: AccountUsageData
-}
-
-/** Profile-scoped client for the shared provider usage capability. */
-export function useProviderUsage(profileId: string, enabled: boolean, options: ProviderUsageOptions = {}): ProviderUsageState {
+/** One stream per mounted view; scheduling and account identity belong to the host. */
+export function useProviderUsage(profileId: string, enabled: boolean): ProviderUsageState {
     const { t } = useUiTranslation()
-    const pollIntervalMs = options.pollIntervalMs === undefined ? USAGE_POLL_INTERVAL_MS : options.pollIntervalMs
-    const readsOnDemand = pollIntervalMs === null
     const { accountUsage } = useExtensionState()
-    const publishedUsage = accountUsage?.profileId === profileId ? accountUsage : undefined
-    const [localRead, setLocalRead] = useState<LocalUsageRead>()
-    const publishedRef = useRef(publishedUsage)
-    publishedRef.current = publishedUsage
-    const usage =
-        localRead && localRead.profileId === profileId && localRead.publishedAtRead === publishedUsage
-            ? localRead.value
-            : publishedUsage
-    const setUsage = useCallback((value: AccountUsageData | undefined) => {
-        setLocalRead(value?.profileId ? { profileId: value.profileId, publishedAtRead: publishedRef.current, value } : undefined)
-    }, [])
+    const [reading, setReading] = useState<{ id: string; value?: AccountUsageData }>()
+    const usage = reading?.id === profileId ? reading.value : accountUsage?.profileId === profileId ? accountUsage : undefined
     const [loading, setLoading] = useState(false)
     const [refreshing, setRefreshing] = useState(false)
     const [resetting, setResetting] = useState(false)
     const [error, setError] = useState<"settings.ui.usage.loadError">()
     const [resetError, setResetError] = useState<"settings.ui.usage.resetError">()
-    const [pollingStopped, setPollingStopped] = useState(false)
-    const profileRef = useRef(profileId)
-    const usageRef = useRef<AccountUsageData>()
-    const requestSequence = useRef(0)
-    const mounted = useRef(true)
-    profileRef.current = profileId
-    usageRef.current = usage
+    const generation = useRef(0)
+    const revision = useRef(0)
 
     useEffect(() => {
-        mounted.current = true
-        return () => {
-            mounted.current = false
-            requestSequence.current += 1
-        }
-    }, [])
-
-    const refresh = useCallback(async (): Promise<AccountUsageData | undefined> => {
-        if (!enabled) return undefined
-        const requestProfileId = profileId
-        const sequence = ++requestSequence.current
-        setError(undefined)
-        if (usageRef.current === undefined) setLoading(true)
-        else setRefreshing(true)
-        try {
-            const response = await AccountServiceClient.getProviderUsage(
-                ProviderUsageRequest.create({ profileId: requestProfileId }),
-            )
-            const nextUsage = protoToAccountUsage(response)
-            if (!mounted.current || sequence !== requestSequence.current || nextUsage?.profileId !== profileRef.current) {
-                return undefined
-            }
-            setUsage(nextUsage)
-            // A read that succeeds proves the credential and the network are
-            // working again, so a timer stopped by an earlier failure resumes.
-            setPollingStopped(false)
-            return nextUsage
-        } catch {
-            if (mounted.current && sequence === requestSequence.current && profileRef.current === requestProfileId) {
-                setError("settings.ui.usage.loadError")
-                // A failed read is most often a rejected credential, which a timer
-                // cannot resolve. Repeating it would spend the account's own
-                // request budget on an outcome that only signing in again fixes,
-                // so recovery is left to the explicit refresh.
-                setPollingStopped(true)
-            }
-            return undefined
-        } finally {
-            if (mounted.current && sequence === requestSequence.current) {
-                setLoading(false)
-                setRefreshing(false)
-            }
-        }
-    }, [enabled, profileId, setUsage])
-
-    useEffect(() => {
-        requestSequence.current += 1
-        usageRef.current = undefined
-        setUsage(undefined)
+        const current = ++generation.current
+        setReading(undefined)
         setError(undefined)
         setResetError(undefined)
         setLoading(false)
         setRefreshing(false)
-        setPollingStopped(false)
-        // Mounting is not a reason to spend a metered read: the panel remounts on
-        // every expand and tab switch, which is what kept re-reading usage.
-        if (!enabled || readsOnDemand) return
-        void refresh()
-    }, [enabled, readsOnDemand, refresh])
+        setResetting(false)
+        if (!enabled || !profileId) return
+        const failed = () => {
+            if (generation.current === current) setError("settings.ui.usage.loadError")
+        }
+        let unsubscribe: (() => void) | undefined
+        try {
+            unsubscribe = AccountServiceClient.subscribeToProviderUsage(ProviderUsageRequest.create({ profileId }), {
+                onResponse: (response) => {
+                    if (generation.current !== current || (response.profileId && response.profileId !== profileId)) return
+                    revision.current++
+                    const value = response.profileId ? protoToAccountUsage(response) : undefined
+                    setReading({ id: profileId, value })
+                    if (value?.retrievedAt && !value.lastError) setError(undefined)
+                },
+                onError: failed,
+                onComplete: failed,
+            })
+        } catch {
+            failed()
+        }
+        return () => {
+            generation.current++
+            unsubscribe?.()
+        }
+    }, [enabled, profileId])
 
-    useEffect(() => {
-        if (!enabled || pollingStopped || pollIntervalMs === null) return
-        const interval = window.setInterval(() => void refresh(), pollIntervalMs)
-        return () => window.clearInterval(interval)
-    }, [enabled, pollingStopped, pollIntervalMs, refresh])
+    const refresh = useCallback(async (): Promise<AccountUsageData | undefined> => {
+        if (!enabled || !profileId || loading || refreshing) return undefined
+        const current = generation.current
+        const before = revision.current
+        if (usage) setRefreshing(true)
+        else setLoading(true)
+        try {
+            const response = await AccountServiceClient.getProviderUsage(ProviderUsageRequest.create({ profileId }))
+            const next = protoToAccountUsage(response)
+            if (generation.current !== current || next?.profileId !== profileId) return undefined
+            if (revision.current === before) {
+                setReading({ id: profileId, value: next })
+                if (next.retrievedAt && !next.lastError) setError(undefined)
+            }
+            return next
+        } catch {
+            if (generation.current === current && revision.current === before) setError("settings.ui.usage.loadError")
+            return undefined
+        } finally {
+            if (generation.current === current) {
+                setLoading(false)
+                setRefreshing(false)
+            }
+        }
+    }, [enabled, profileId, loading, refreshing, usage])
 
     const consumeResetCredit = useCallback(
         async (creditId: string): Promise<AccountUsageResetResult | undefined> => {
             if (!enabled || resetting) return undefined
             const normalizedCreditId = creditId.trim()
             if (normalizedCreditId.length === 0) return undefined
-            const requestProfileId = profileId
+            const current = generation.current
+            const before = revision.current
             setResetError(undefined)
             setResetting(true)
             try {
                 const result = await AccountServiceClient.consumeAccountUsageResetCredit(
                     AccountUsageResetCreditRequest.create({
-                        profileId: requestProfileId,
+                        profileId,
                         creditId: normalizedCreditId,
                     }),
                 )
-                if (!mounted.current || profileRef.current !== result.profileId) return undefined
-                const nextUsage = protoToAccountUsage(result.usage)
-                if (nextUsage) setUsage(nextUsage)
+                if (generation.current !== current || profileId !== result.profileId) return undefined
+                const value = protoToAccountUsage(result.usage)
+                if (value?.profileId === profileId && revision.current === before) setReading({ id: profileId, value })
                 return result
             } catch {
-                if (mounted.current && profileRef.current === requestProfileId) {
-                    setResetError("settings.ui.usage.resetError")
-                }
+                if (generation.current === current) setResetError("settings.ui.usage.resetError")
                 return undefined
             } finally {
-                if (mounted.current && profileRef.current === requestProfileId) setResetting(false)
+                if (generation.current === current) setResetting(false)
             }
         },
-        [enabled, profileId, resetting, setUsage],
+        [enabled, profileId, resetting],
     )
 
     return {

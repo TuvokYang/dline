@@ -349,7 +349,10 @@ export class OpenAiCodexHandler extends ApiHandler {
         const controller = new AbortController()
         this.accountUsageController = controller
         try {
-            return toAccountUsage(await openAiCodexUsageClient.getUsage(this.profileId, { signal: controller.signal }))
+            const snapshot = await openAiCodexUsageClient.getUsage(this.profileId, { signal: controller.signal })
+            // Only missing credentials suspend polling. An unreadable response must be retried.
+            if (!snapshot) return undefined
+            return toAccountUsage(snapshot) ?? { currency: "", lastError: "Codex returned no usable account usage data" }
         } finally {
             if (this.accountUsageController === controller) {
                 this.accountUsageController = undefined

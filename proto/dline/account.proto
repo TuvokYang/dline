@@ -51,6 +51,9 @@ service AccountService {
   // Returns the shared usage capability for one explicit Profile.
   rpc getProviderUsage(ProviderUsageRequest) returns (AccountUsage);
 
+  // Observe one Profile without initiating a manual read. An empty message clears a previous binding.
+  rpc subscribeToProviderUsage(ProviderUsageRequest) returns (stream AccountUsage);
+
   // Consumes one provider-owned reset credit through the shared usage capability.
   rpc consumeAccountUsageResetCredit(AccountUsageResetCreditRequest) returns (AccountUsageResetResult);
 

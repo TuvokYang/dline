@@ -72,6 +72,7 @@ const meta = {
         const listModels = ModelsServiceClient.refreshOpenAiCodexModels
         const getAuth = AccountServiceClient.getOpenAiCodexAuthStatus
         const getUsage = AccountServiceClient.getProviderUsage
+        const subscribe = AccountServiceClient.subscribeToProviderUsage
         const accountRequest = AccountServiceClient.makeUnaryRequest
         // Astra is declared by the mock account, not the general provider catalog.
         ModelsServiceClient.getAvailableModels = async () => AvailableModelsResponse.create()
@@ -83,6 +84,10 @@ const meta = {
                 account: { accountId: "storybook", displayName: "Storybook Demo", accountType: "plus" },
             })
         AccountServiceClient.getProviderUsage = async () => AccountUsage.create(accountUsageToProto(usage))
+        AccountServiceClient.subscribeToProviderUsage = (_, callbacks) => {
+            callbacks.onResponse(AccountUsage.create(accountUsageToProto(usage)))
+            return () => undefined
+        }
         AccountServiceClient.makeUnaryRequest = async () => {
             throw new Error("Account actions are disabled in this offline Storybook fixture.")
         }
@@ -91,6 +96,7 @@ const meta = {
             ModelsServiceClient.refreshOpenAiCodexModels = listModels
             AccountServiceClient.getOpenAiCodexAuthStatus = getAuth
             AccountServiceClient.getProviderUsage = getUsage
+            AccountServiceClient.subscribeToProviderUsage = subscribe
             AccountServiceClient.makeUnaryRequest = accountRequest
         }
     },

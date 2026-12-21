@@ -200,7 +200,7 @@ describe("AntigravityHandler (Mode A)", () => {
 
         expect(handler.getProviderId()).toBe("antigravity")
         expect(handler.getSelectedApiFormat()).toBe(ApiFormat.ACP)
-        expect(handler.supportsAccountUsagePolling).toBe(false)
+        expect(handler.supportsAccountUsagePolling).toBe(true)
         const model = handler.getModel()
         expect(model.id).toBe("default")
         expect(model.info.apiFormats).toEqual([ApiFormat.ACP])
@@ -727,6 +727,22 @@ describe("AntigravityHandler (Mode A)", () => {
         expect(turn4Text).toContain("turn=1")
         expect(turn4Text).toContain("[closed=2]")
     })
+
+    it("distinguishes unavailable CLI prerequisites and sign-in from a transient usage probe error", async () => {
+        const handler = new AntigravityHandler({ profile: buildProfile(), mode: "act" })
+        const missing = new AntigravityHandler({
+            profile: buildProfile({}, { binaryPath: `${FAKE_SERVER_PATH}.missing` }),
+            mode: "act",
+        })
+        await expect(missing.getAccountUsage()).resolves.toMatchObject({ isAvailable: false })
+        process.env.FAKE_AGY_VERSION = "1.5.4"
+        await expect(handler.getAccountUsage()).resolves.toMatchObject({ isAvailable: false })
+        process.env.FAKE_AGY_VERSION = "invalid"
+        await expect(handler.getAccountUsage()).rejects.toThrow()
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "auth_required_terminal"
+        await expect(handler.getAccountUsage()).resolves.toMatchObject({ isAvailable: false })
+    }, 15_000)
 
     it("fetches model-scoped account quotas via agy usage --json and resolves model-accurate default effort levels", async () => {
         process.env.FAKE_AGY_VERSION = "1.6.0"

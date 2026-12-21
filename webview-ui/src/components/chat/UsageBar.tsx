@@ -102,6 +102,10 @@ export const UsageBar = () => {
     }, [activeProfileId, matchedAccountUsage?.profileId])
 
     useEffect(() => {
+        if (matchedAccountUsage?.retrievedAt && !matchedAccountUsage.lastError) setRefreshError(undefined)
+    }, [matchedAccountUsage?.retrievedAt, matchedAccountUsage?.lastError])
+
+    useEffect(() => {
         if (!open) return
         const updateMenuPosition = (): void => {
             const anchor = containerRef.current?.getBoundingClientRect()
@@ -151,7 +155,10 @@ export const UsageBar = () => {
           : undefined
     // A failed read that has no numbers yet still has to say so: hiding the bar is
     // what made a failed lookup look like the account surface had been removed.
-    const summary = quotaSummary ?? (usage.lastError ? t("chatRows.usage.queryFailed") : undefined)
+    const failure = usage.lastError || refreshError ? t("chatRows.usage.queryFailed") : undefined
+    const summary = failure
+        ? [quotaSummary, failure].filter(Boolean).join(" · ")
+        : (quotaSummary ?? (usage.providerId === "claude-code" ? t("chatRows.usage.heading") : undefined))
     if (!summary) return null
 
     const refresh = async () => {
@@ -160,7 +167,6 @@ export const UsageBar = () => {
         const sourceUsage = matchedAccountUsage
         if (!sourceUsage || sourceUsage.profileId !== requestProfileId) return
         const sequence = ++refreshSequence.current
-        setRefreshError(undefined)
         setRefreshing(true)
         try {
             const response = await AccountServiceClient.getProviderUsage(
@@ -175,6 +181,7 @@ export const UsageBar = () => {
                 return
             }
             setRefreshOverlay({ source: sourceUsage, value: nextUsage })
+            if (!nextUsage.lastError && nextUsage.retrievedAt) setRefreshError(undefined)
         } catch {
             if (sequence === refreshSequence.current && accountUsageRef.current === sourceUsage) {
                 setRefreshError("refreshFailed")

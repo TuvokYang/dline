@@ -1,6 +1,7 @@
 import type { AccountUsageData } from "@shared/ExtensionMessage"
 import { OpenAiCodexAuthStatus, type OpenAiCodexAuthStatusResponse } from "@shared/proto/dline/account"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { AccountUsage } from "@shared/proto/dline/state"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { UsageBar } from "@/components/chat/UsageBar"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
@@ -11,6 +12,8 @@ const mocks = vi.hoisted(() => ({
     accountUsage: undefined as AccountUsageData | undefined,
     getOpenAiCodexAuthStatus: vi.fn<() => Promise<OpenAiCodexAuthStatusResponse>>(),
     getProviderUsage: vi.fn(),
+    cancel: vi.fn(),
+    subscribe: vi.fn<(request: { profileId: string }, callbacks: { onResponse: (usage: AccountUsage) => void }) => () => void>(),
 }))
 
 vi.mock("@/context/ExtensionStateContext", () => ({
@@ -25,6 +28,7 @@ vi.mock("@/services/grpc-client", () => ({
     AccountServiceClient: {
         getOpenAiCodexAuthStatus: () => mocks.getOpenAiCodexAuthStatus(),
         getProviderUsage: () => mocks.getProviderUsage(),
+        subscribeToProviderUsage: mocks.subscribe,
         startOpenAiCodexSignIn: vi.fn(),
         completeOpenAiCodexCallbackUri: vi.fn(),
         importOpenAiCodexCredentialJson: vi.fn(),
@@ -54,7 +58,7 @@ function renderUsageSurfaces(usage: AccountUsageData) {
     return render(
         <UiLanguageProvider language="en">
             <UsageBar />
-            <ProviderUsage enabled pollIntervalMs={null} profileId="profile-usage" />
+            <ProviderUsage enabled profileId="profile-usage" />
         </UiLanguageProvider>,
     )
 }
@@ -64,6 +68,46 @@ describe("Provider usage summary and Codex plan presentation", () => {
         vi.clearAllMocks()
         mocks.accountUsage = undefined
         mocks.getProviderUsage.mockResolvedValue({})
+        mocks.subscribe.mockReturnValue(mocks.cancel)
+    })
+
+    it("observes another Profile, retains data on failure, recovers and unsubscribes without a unary request", () => {
+        const card = (id: string) => (
+            <UiLanguageProvider language="en">
+                <ProviderUsage enabled profileId={id} />
+            </UiLanguageProvider>
+        )
+        const { rerender, unmount } = render(card("other"))
+        const [request, stream] = mocks.subscribe.mock.calls[0]
+        expect(request.profileId).toBe("other")
+        const value = { profileId: "other", currency: "USD", remainingBalance: 42, retrievedAt: new Date().toISOString() }
+        act(() => stream.onResponse(AccountUsage.create({ ...value, lastError: "offline" })))
+        expect(screen.getByText(/42/)).toBeVisible()
+        expect(screen.getByRole("status")).toHaveTextContent("Usage lookup failed")
+        act(() => stream.onResponse(AccountUsage.create({ ...value, remainingBalance: 31 })))
+        expect(screen.queryByRole("status")).toBeNull()
+        expect(screen.getByText(/31/)).toBeVisible()
+        rerender(card("next"))
+        expect(mocks.cancel).toHaveBeenCalledTimes(1)
+        act(() => stream.onResponse(AccountUsage.create(value)))
+        expect(screen.queryByText(/42/)).toBeNull()
+        expect(mocks.getProviderUsage).not.toHaveBeenCalled()
+        unmount()
+        expect(mocks.cancel).toHaveBeenCalledTimes(2)
+    })
+
+    it("offers manual refresh before a Claude reading, without any automatic query", async () => {
+        renderUsageSurfaces({ profileId: "profile-usage", providerId: "claude-code", currency: "", isAvailable: false })
+        expect(mocks.getProviderUsage).not.toHaveBeenCalled()
+        const trigger = screen.getByRole("button", { name: "Provider usage" })
+        expect(trigger).not.toHaveTextContent("0%")
+        fireEvent.click(trigger)
+        expect(mocks.getProviderUsage).not.toHaveBeenCalled()
+        mocks.getProviderUsage.mockResolvedValueOnce(AccountUsage.create({ profileId: "profile-usage", lastError: "offline" }))
+        const menu = screen.getByRole("dialog")
+        fireEvent.click(within(menu).getByRole("button", { name: "Refresh Provider usage" }))
+        await waitFor(() => expect(trigger).toHaveTextContent("Usage lookup failed"))
+        expect(mocks.getProviderUsage).toHaveBeenCalledOnce()
     })
 
     it.each([
@@ -171,7 +215,7 @@ describe("Provider usage summary and Codex plan presentation", () => {
         })
 
         expect(screen.getByRole("button", { name: "Provider usage" })).toHaveTextContent("Usage lookup failed")
-        const settingsTrigger = screen.getByRole("button", { name: /Usage Usage lookup failed; retrying/i })
+        const settingsTrigger = screen.getByRole("button", { name: /^Usage Usage lookup failed$/i })
         expect(settingsTrigger).not.toBeDisabled()
         expect(screen.getByText("Antigravity usage query timed out after 15s.")).toBeVisible()
 
@@ -191,7 +235,7 @@ describe("Provider usage summary and Codex plan presentation", () => {
             lastAttemptAt: new Date().toISOString(),
         })
 
-        expect(screen.getByRole("button", { name: "Provider usage" })).toHaveTextContent("5h: 75%")
+        expect(screen.getByRole("button", { name: "Provider usage" })).toHaveTextContent("5h: 75% · Usage lookup failed")
         expect(screen.getByText(/2m ago/i)).toBeVisible()
 
         fireEvent.click(screen.getByRole("button", { name: "Usage Antigravity 5h 75%" }))

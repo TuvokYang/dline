@@ -11,20 +11,31 @@ For providers that report account usage, Dline shows a usage chip in the input t
 
 | Provider | What is shown | How it is read |
 |---|---|---|
-| **OpenAI Codex** (ChatGPT sign-in) | Quota windows such as `5 hour` and `7 day`, plus reset cards when the account has them | Automatically about every 60 seconds while the Dline view is visible, or on demand with **Refresh** |
-| **Claude Code** (Claude sign-in) | Quota windows such as `5 hour`, `This week`, and per-model weekly limits | Once per Profile, then on demand with **Refresh** |
-| **DeepSeek** | Remaining account balance | Every 60 seconds while the Dline view is visible |
+| **OpenAI Codex** (ChatGPT sign-in) | Quota windows and available reset cards | Automatic or manual |
+| **Claude Code** (Claude sign-in) | Five-hour, weekly, and per-model quotas | **Refresh** only, including the first reading |
+| **DeepSeek** | Remaining account balance | Automatic or manual |
+| **Antigravity** (`agy`) | Quota windows for the selected model | Automatic or manual |
+| **OpenCode Go, Go Plus, Go Teams** | Subscription quota windows | Automatic or manual |
 
-Automatic refresh of OpenAI Codex usage and DeepSeek balance pauses while the Dline view is hidden and resumes when it becomes visible again. Claude Code usage queries consume subscription quota, so they are not polled on a timer; after the first reading, use **Refresh** to update them manually.
+OpenCode Console does not provide a usage query. OpenRouter shows the key balance in the Profile editor, next to the API key field.
 
-OpenRouter shows its key balance in the Profile editor, next to the API key field, rather than in the toolbar.
+## Refresh and recovery
+
+Chat, Settings and task panels in the same workspace and extension host share one request and one schedule per Profile. Different Profiles are independent even if they use the same account. A visible view starts the first automatic read immediately. After a successful read, the next one normally runs in **60–72 seconds**. **Refresh** requests a reading immediately or joins an ongoing read.
+
+On failure, **Usage lookup failed** appears alongside the last successful values and their original timestamp. Only a successful reading replaces them. All nonzero delays start when the request finishes and include an independent random increase of 0–20%.
+
+- Automatic retries wait **15–18**, **60–72**, then **120–144 seconds**. The sequence repeats without an extra delay. An ordinary success restarts the sequence, but does not erase accumulated failures.
+- The tenth accumulated failure starts slow refresh every **300–360 seconds**. Three consecutive successful scheduled reads restore normal refresh. A failure resets that streak. Manual failures count, but manual successes do not advance the streak.
+- Automatic reads pause when all views using that Profile are hidden. On return, only the remaining delay applies; an overdue read runs immediately. If the CLI is missing or too old, or sign-in is required, fix that first and refresh manually.
+- **Claude Code never queries usage automatically**, including on opening, switching back and after a failure. Use the Usage menu or Settings to refresh.
 
 ## Reading the chip
 
 - For subscriptions, the chip shows the remaining percentage of one window, for example `5h: 72%`. The five-hour window is preferred while it is in use; if another window is exhausted, that window is shown instead because it is the one blocking requests.
 - For balance accounts, the chip shows the balance in the provider's currency.
 - Windows whose data cannot be read are skipped rather than shown as `0%`.
-- The chip is hidden when the active Profile reports no usage, and on very narrow panels.
+- Very narrow panels can hide the chip. Claude Code offers a manual entry before the first reading. An initial query failure is shown without inventing a zero balance.
 
 Hover the chip to preview every window with its remaining percentage, progress bar, and reset time. Select it to open **Usage**, which adds a **Refresh** button and, for Codex, the list of reset cards.
 
@@ -33,5 +44,5 @@ Hover the chip to preview every window with its remaining percentage, progress b
 When an OpenAI Codex account has rate-limit reset cards, the **Usage** panel lists them with their expiry. Choosing a card asks for confirmation and then resets the eligible windows. The result, for example which windows were reset, appears in the panel.
 
 <Aside>
-Usage is attached to a Profile. Switching the Profile or mode clears the previous reading and loads the one for the new Profile.
+Switching Profiles shows only the selected Profile's reading. Changing mode without changing Profile does not restart its timer.
 </Aside>

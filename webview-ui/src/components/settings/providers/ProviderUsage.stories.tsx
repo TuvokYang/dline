@@ -2,6 +2,7 @@ import type { AccountUsageData } from "@shared/ExtensionMessage"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { expect, userEvent, within } from "storybook/test"
 import { createStorybookDecorator } from "@/config/StorybookDecorator"
+import { AccountServiceClient } from "@/services/grpc-client"
 import { ProviderUsage } from "./ProviderUsage"
 import {
     balanceUsageFixture,
@@ -20,15 +21,13 @@ import {
 /**
  * The settings-page usage card, framed like the Provider section it sits in.
  *
- * Stories render in on-demand mode so the card shows the snapshot the backend
- * published for the active Profile instead of calling the RPC, which has no
- * backend in Storybook.
+ * The decorator supplies the initial snapshot; no host is available here.
  */
 function ProviderUsageCardFixture({ title }: { title: string }) {
     return (
         <div className="flex w-[360px] flex-col rounded-xs border border-editor-widget-border p-3">
             <span className="text-sm font-medium text-foreground">{title}</span>
-            <ProviderUsage enabled pollIntervalMs={null} profileId="profile-story" />
+            <ProviderUsage enabled profileId="profile-story" />
         </div>
     )
 }
@@ -46,6 +45,13 @@ const expandCard: Story["play"] = async ({ canvasElement }) => {
 const meta = {
     title: "Settings/Providers/ProviderUsage",
     component: ProviderUsageCardFixture,
+    beforeEach: () => {
+        const subscribe = AccountServiceClient.subscribeToProviderUsage
+        AccountServiceClient.subscribeToProviderUsage = () => () => undefined
+        return () => {
+            AccountServiceClient.subscribeToProviderUsage = subscribe
+        }
+    },
     parameters: { layout: "fullscreen" },
 } satisfies Meta<typeof ProviderUsageCardFixture>
 

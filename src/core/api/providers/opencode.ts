@@ -591,8 +591,9 @@ export class OpenCodeHandler extends ApiHandler {
                 signal: controller.signal,
             })
             if (!response.ok) {
-                Logger.warn(`[OpenCode] Usage API failed: ${response.status}`)
-                return undefined
+                await response.body?.cancel().catch(() => undefined)
+                if (response.status === 401 || response.status === 403) return { currency: "", isAvailable: false }
+                return { currency: "", lastError: `Usage request failed (HTTP ${response.status})` }
             }
             const windows = parseOpenCodeUsage(await response.json())
             if (!windows) return undefined
@@ -604,12 +605,8 @@ export class OpenCodeHandler extends ApiHandler {
                 quotas: windows,
                 retrievedAt: new Date().toISOString(),
             }
-        } catch (error) {
-            // An aborted read is the poll being replaced, not a failure worth reporting.
-            if (!controller.signal.aborted) {
-                Logger.warn(`[OpenCode] Usage API error: ${error instanceof Error ? error.message : String(error)}`)
-            }
-            return undefined
+        } catch {
+            return { currency: "", lastError: controller.signal.aborted ? "Usage request timed out" : "Usage request failed" }
         } finally {
             clearTimeout(timeout)
             if (this.accountUsageController === controller) this.accountUsageController = undefined

@@ -11,7 +11,6 @@ import { fetch } from "@/shared/net"
 import { ApiFormat, ServerTool } from "@/shared/proto/dline/models/metadata"
 import { prioritizeApiFormat, resolveApiFormat } from "@/shared/providers/api-format"
 import { resolveProfileModelId } from "@/shared/providers/profile-model-info"
-import { Logger } from "@/shared/services/Logger"
 import { AccountUsage, ApiHandler, ApiHandlerContext, type ApiRequestOptions } from "../ApiHandler"
 import { withRetry } from "../retry"
 import { getOpenAIChatOutputLimitError } from "../stream/OutputLimitExceededError"
@@ -390,8 +389,9 @@ export class DeepSeekHandler extends ApiHandler {
                 signal: accountUsageController.signal,
             })
             if (!balanceResp.ok) {
-                Logger.warn(`[DeepSeek] Balance API failed: ${balanceResp.status}`)
-                return undefined
+                await balanceResp.body?.cancel().catch(() => undefined)
+                if (balanceResp.status === 401 || balanceResp.status === 403) return { currency: "", isAvailable: false }
+                return { currency: "", lastError: `Balance request failed (HTTP ${balanceResp.status})` }
             }
             const balanceData = (await balanceResp.json()) as {
                 is_available: boolean
@@ -415,9 +415,11 @@ export class DeepSeekHandler extends ApiHandler {
                 isAvailable: balanceData.is_available,
                 local: await readLocalUsageSnapshot(this.ctx.profile.id),
             }
-        } catch (e) {
-            Logger.warn(`[DeepSeek] getAccountUsage error: ${e}`)
-            return undefined
+        } catch {
+            return {
+                currency: "",
+                lastError: accountUsageController.signal.aborted ? "Balance request timed out" : "Balance request failed",
+            }
         } finally {
             clearTimeout(timeout)
             if (this.accountUsageController === accountUsageController) {

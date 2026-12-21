@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process"
 import os from "node:os"
 import type { AccountUsageData, AccountUsageQuotaData } from "@/shared/ExtensionMessage"
 import { probeAntigravityBinary, spawnAntigravityProcess, terminateProcessTree } from "./binary"
-import { isAuthRequiredError, sanitizeAcpText } from "./protocol-client"
+import { sanitizeAcpText } from "./protocol-client"
 
 const DEFAULT_USAGE_TIMEOUT_MS = 15_000
 const FIVE_HOUR_SECONDS = 5 * 60 * 60
@@ -223,7 +223,11 @@ export async function fetchAntigravityUsage(options: FetchAntigravityUsageOption
     if (options.signal?.aborted) {
         throw createAbortError()
     }
-    if (!probe.found || !probe.binaryPath || !probe.meetsMinVersion) {
+    if (!probe.binaryPath) return undefined
+    if (!probe.meetsMinVersion) {
+        // A resolved executable with no version failed to start, timed out or returned invalid output.
+        // Only a known unsupported version is a permanent prerequisite failure.
+        if (!probe.version) throw new Error("Antigravity CLI version check failed before the usage query.")
         return undefined
     }
 
@@ -307,9 +311,8 @@ export async function fetchAntigravityUsage(options: FetchAntigravityUsageOption
             cleanupAbortListener()
             if (code !== 0) {
                 const detail = sanitizeAcpText(stderr)
-                // Signed-out accounts have no usage to poll; return undefined instead of
-                // triggering an endless query-failure retry loop.
-                if (detail && isAuthRequiredError(new Error(detail))) {
+                // CLI stderr is plain text, not an ACP error carrying a numeric error code.
+                if (/^authentication required[.!]?$/im.test(detail)) {
                     resolve(undefined)
                     return
                 }

@@ -37,6 +37,7 @@
 - Model lists support manual refresh and reuse cached results after restart, refreshing automatically on open only when missing or expired.
 - OpenAI defaults to GPT-6.2 Sol and uses `xhigh` on supported models when thinking is enabled without a selected effort.
 - The DeepSeek model list can show capabilities reported by the provider.
+- Chat and Settings share usage refresh per Profile in each workspace, normally every 60–72 seconds for Antigravity, DeepSeek, OpenCode Go plans and Codex, and only on demand for Claude Code.
 - Capability Configuration groups Web Tools and image sources and retains each Profile’s bindings when image generation is off.
 - MCP settings control workspace server defaults, and opening a window or restoring a task skips automatic startup when MCP or the server is disabled by default.
 - Disabling an MCP server for a workspace or task leaves established shared connections available to other tasks.
@@ -70,3 +71,4 @@
 - OpenAI image-only models no longer appear in the chat model list and can be selected separately under the image source.
 - Responses streams record usage across terminal event types.
 - Quota reset times use the local time zone.
+- Antigravity usage queries now retry after temporary failures and show the error alongside the last reading and its timestamp.

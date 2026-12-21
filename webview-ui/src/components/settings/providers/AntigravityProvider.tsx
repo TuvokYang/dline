@@ -304,7 +304,7 @@ export const AntigravityProvider = ({
                         </ProfileNotice>
                     ) : null}
                     <p className="mt-2 mb-0 text-xs text-description">{t("settings.ui.auth.antigravityZeroTokenNote")}</p>
-                    {isSignedIn ? <ProviderUsage enabled pollIntervalMs={null} profileId={profile.id} /> : null}
+                    {isSignedIn ? <ProviderUsage enabled profileId={profile.id} /> : null}
                 </div>
             </ProfileSection>
 

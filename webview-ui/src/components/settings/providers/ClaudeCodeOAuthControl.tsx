@@ -144,10 +144,8 @@ export function ClaudeCodeOAuthControl({ profileId }: { profileId: string }) {
                         {accountEmail && accountEmail !== accountName ? (
                             <div className="mt-0.5 truncate">{accountEmail}</div>
                         ) : null}
-                        {/* The subscription usage endpoint is billed against the same
-						    account that serves conversations, so this panel reads it on
-						    demand only, matching the handler's polling opt-out. */}
-                        <ProviderUsage enabled pollIntervalMs={null} profileId={profileId} />
+                        {/* The shared service allows this subscription to read usage only on manual refresh. */}
+                        <ProviderUsage enabled profileId={profileId} />
                     </div>
                 ) : null}
             </div>
