@@ -1,5 +1,5 @@
 import type { ToolUse } from "@core/assistant-message"
-import { inlineMedia, mediaSource } from "@shared/ui-preview"
+import { inlineMedia, mediaSource } from "@shared/preview"
 import { FILE_BYTES, isPreviewPath, type PreviewChange, previewChange, revisionId, virtualPath } from "./PreviewData"
 
 const MAX_EDIT_JSON = 3 * 1024 * 1024
@@ -53,7 +53,13 @@ function lineOf(value: unknown): number | undefined {
     return Number.isSafeInteger(line) ? line : undefined
 }
 
+/** A version path is virtual. Never fall back to a host read on a partial reference. */
+export function isPreviewRead(params: ToolUse["params"]): boolean {
+    return [params.preview_id, params.version_id, params.start_line, params.end_line].some((value) => value !== undefined)
+}
+
 export function parsePreviewRead(params: ToolUse["params"]) {
+    if (params.content !== undefined || params.change !== undefined || params.run !== undefined) return undefined
     const previewId = revisionId.safeParse(params.preview_id)
     const versionId = revisionId.safeParse(params.version_id)
     if (!previewId.success || !versionId.success) return undefined

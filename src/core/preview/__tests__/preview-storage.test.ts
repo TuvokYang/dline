@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { InstanceLayout } from "@core/storage/instance"
@@ -34,7 +34,7 @@ function ref({ previewId, versionId }: PreviewSummary) {
     return { previewId, versionId }
 }
 
-describe("task UI preview revisions and working copies", () => {
+describe("task preview revisions and working copies", () => {
     let root: string
     let layout: InstanceLayout
     let lease: AbortController
@@ -52,6 +52,22 @@ describe("task UI preview revisions and working copies", () => {
         await service.drain()
         vi.restoreAllMocks()
         await rm(root, { force: true, recursive: true })
+    })
+
+    it("reopens legacy revisions and drafts and keeps both versions after a new publication", async () => {
+        const first = await service.commit(INITIAL, "original")
+        const draft = { previewId: first.previewId, baseId: first.versionId, files: INITIAL.files }
+        await service.saveDraft(draft)
+        await service.drain()
+        const artifacts = path.join(layout.root, "artifacts")
+        await rename(path.join(artifacts, "previews"), path.join(artifacts, "ui-previews"))
+        await rename(path.join(layout.root, "preview-private"), path.join(layout.root, "ui-preview-private"))
+        const next = new PreviewService(layout, "task-1", { canWrite: () => true })
+        await expect(next.loadDraft(first.previewId)).resolves.toEqual(draft)
+        const second = await next.commit(update(first, "Next"), "second")
+        const history = new PreviewService(layout, "task-1")
+        await expect(history.readFile(ref(first), PAGE)).resolves.toEqual(INITIAL.files[0])
+        await expect(history.readFile(ref(second), PAGE)).resolves.toMatchObject({ content: "Next" })
     })
 
     it("retains each source snapshot and branches only on an explicit request", async () => {
@@ -133,12 +149,12 @@ describe("task UI preview revisions and working copies", () => {
         const original = await service.commit(INITIAL, "call-1")
         const signal = new AbortController()
         const write = atomic.writeFileAtomic
-        const published = path.join(layout.root, "artifacts", "ui-previews")
+        const published = path.join(layout.root, "artifacts", "previews")
         const diskBefore = await readFile(path.join(published, "versions.json"), "utf8")
         let privateStage: { file: string; json: string } | undefined
         const spy = vi.spyOn(atomic, "writeFileAtomic").mockImplementationOnce(async (file, data, options) => {
             await write(file, data, options)
-            expect(file.startsWith(`${path.join(layout.root, "ui-preview-private")}${path.sep}`)).toBe(true)
+            expect(file.startsWith(`${path.join(layout.root, "preview-private")}${path.sep}`)).toBe(true)
             expect(await readdir(published)).toEqual(["versions.json"])
             expect(await readFile(path.join(published, "versions.json"), "utf8")).toBe(diskBefore)
             privateStage = { file, json: await readFile(file, "utf8") }
@@ -164,7 +180,7 @@ describe("task UI preview revisions and working copies", () => {
         const draft = { previewId: saved.previewId, baseId: saved.versionId, files: [{ path: PAGE, content: "Private draft" }] }
         await service.saveDraft(draft)
         await expect(service.loadDraft(saved.previewId)).resolves.toEqual(draft)
-        const published = path.join(layout.root, "artifacts", "ui-previews")
+        const published = path.join(layout.root, "artifacts", "previews")
         expect(await readdir(published)).toEqual(["versions.json"])
         expect(await readFile(path.join(published, "versions.json"), "utf8")).not.toContain("Private draft")
         await expect(service.readFile(ref(saved), PAGE)).resolves.toEqual(INITIAL.files[0])
@@ -225,7 +241,7 @@ describe("task UI preview revisions and working copies", () => {
 
     it("reports published corruption instead of resetting or returning unchecked source", async () => {
         const saved = await service.commit(INITIAL, "call-1")
-        const target = path.join(layout.root, "artifacts", "ui-previews", "versions.json")
+        const target = path.join(layout.root, "artifacts", "previews", "versions.json")
         const text = await readFile(target, "utf8")
         await writeFile(target, text.replace("First revision", "corrupted value"), "utf8")
         await expect(service.readFile(ref(saved), PAGE)).rejects.toMatchObject({ code: "storage_invalid" })

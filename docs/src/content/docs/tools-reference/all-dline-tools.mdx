@@ -68,15 +68,20 @@ With **Web Tools** on, some providers use their own hosted web search or fetch. 
 | `generate_report` | Submit a structured report for review | Standard, Lite |
 | `attempt_completion` | Submit the final result of the task | Standard, Lite |
 | `change_todo_list` | Ask the user to approve replacing the current to-do list | Standard only; **Focus Chain** is on |
-| `preview` | Save a new version of media or UI source in this task and add a chat card | Standard main tasks only |
-| `read_ui_preview` | List files or read text by preview and version ID, without accessing drafts or the workspace | Standard main tasks only |
+| `preview` | Preview media or interactive HTML in chat, or read a saved preview version in this task by ID | Standard main tasks only |
 
 ### Previews and card media
 
-Select **Preview** on a card to inspect a saved version in VS Code. The `change` parameter of `preview` is a JSON string. To create a version, specify `kind: "create"`, `title`, `framework: "html"`, and `files`. Each virtual file has a relative `path` and text `content`, limited to 256 KiB per encoded file.
+Inline previews appear in chat without opening an editor. Select **Open preview in editor** (the square with a diagonal arrow at the top right of the card) to inspect that version in VS Code. The same button works after you collapse the card or close the editor.
+
+Choose a file under **Files**, select **Save**, and confirm the name and location in the system dialog. The dialog starts in the current workspace and remembers the last save location in that panel. Save writes the selected file's current contents, including unpublished edits. For a multi-file prototype, save the HTML, CSS, and scripts separately. Cancelling leaves the destination untouched. **New version** keeps your edits in the task history without exporting a file.
+
+To create a preview, supply exactly one of `content`, `path`, or `change`. Use `content` for a single document or `path` for a workspace file subject to file permissions. The `change` parameter is a JSON string. To create a version, specify `kind: "create"`, `title`, `framework: "html"`, and `files`. Each virtual file has a relative `path` and text `content`, limited to 256 KiB per encoded file.
+
+To list the files in a published version, pass both `preview_id` and `version_id`. Add a virtual `path` to read that file's text. This operation cannot read drafts or workspace files and returns only metadata for linked videos.
 
 - Supply one `.svg` file as SVG source or a data URL, or one `.png`, `.webm`, or `.mp4` file as a matching Base64 data URL. You control video playback, and decoding depends on the host.
-- HTML starts at `index.html` with scripts and styles in the same version. Saving alone does not run it. Select **Run** or approve a `run: true` request to run the page in an isolated frame.
+- HTML starts at `index.html` with scripts and styles in the same version. You can interact with new previews directly in an isolated chat frame without external resources. Older static cards remain read-only.
 - Replies, plans, reports, and completion cards support `![description](data:image/png;base64,…)`. Substitute `image/svg+xml`, `video/webm`, or `video/mp4` and provide the actual data to embed other media. A closed `svg` fence also displays as an image. Cards do not execute raw HTML, and external images still require consent.
 
 ## Capabilities and delegation

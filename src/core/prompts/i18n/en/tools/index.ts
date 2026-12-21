@@ -20,6 +20,7 @@ import loadMcpDocumentation from "./loadMcpDocumentation"
 import loadMcpDocumentationTool from "./loadMcpDocumentationTool"
 import makePlan from "./makePlan"
 import phaseReport from "./phaseReport"
+import preview from "./preview"
 import qnaRespond from "./qnaRespond"
 import readFile from "./readFile"
 import rename from "./rename"
@@ -29,7 +30,6 @@ import searchFiles from "./searchFiles"
 import spawnTask from "./spawnTask"
 import subagent from "./subagent"
 import toolHandlers from "./toolHandlers"
-import uiPreview from "./uiPreview"
 import useMcpTool from "./useMcpTool"
 import webFetch from "./webFetch"
 import webSearch from "./webSearch"
@@ -168,7 +168,7 @@ export const toolPromptModules = [
         invalidMcpToolArgumentError: createRuntimeContract("SERVER_NAME", "TOOL_NAME"),
     }),
     defineLegacyModule("webFetch", "tools", webFetch),
-    defineLegacyModule("uiPreview", "tools", uiPreview),
+    defineLegacyModule("preview", "tools", preview),
     defineLegacyModule("webSearch", "tools", webSearch),
     defineLegacyModule("workingRespond", "tools", workingRespond),
     defineLegacyModule("xmlProjection", "tools", xmlProjection, {

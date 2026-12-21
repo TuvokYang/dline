@@ -29,7 +29,6 @@ export const STANDARD_TOOL_IDS = [
     DlineDefaultTool.APPLY_PATCH,
     DlineDefaultTool.FILESYSTEM_OPERATION,
     DlineDefaultTool.PREVIEW,
-    DlineDefaultTool.READ_UI_PREVIEW,
     DlineDefaultTool.SPAWN_TASK,
     DlineDefaultTool.CHANGE_TODO_LIST,
     DlineDefaultTool.USE_SUBAGENT,

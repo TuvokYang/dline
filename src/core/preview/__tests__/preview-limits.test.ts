@@ -1,5 +1,5 @@
 import { get } from "node:http"
-import { serveVideo } from "@hosts/vscode/ui-preview/VideoServer"
+import { serveVideo } from "@hosts/vscode/preview/VideoServer"
 import { describe, expect, it, vi } from "vitest"
 import { withPreviewFile } from "../WorkspacePreview"
 

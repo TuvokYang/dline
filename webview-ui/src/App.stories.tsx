@@ -1402,7 +1402,7 @@ export const TaskLayout: Story = {
             spyOn(UiServiceClient, "openImageArtifact").mockResolvedValue({}),
             spyOn(UiServiceClient, "getImageArtifact").mockResolvedValue(sampleImage),
             spyOn(UiServiceClient, "getImagePreview").mockResolvedValue(sampleImage),
-            spyOn(TaskServiceClient, "openUiPreview").mockResolvedValue({}),
+            spyOn(TaskServiceClient, "openPreview").mockResolvedValue({}),
             spyOn(FileServiceClient, "openImage").mockResolvedValue({}),
             spyOn(FileServiceClient, "copyToClipboard").mockResolvedValue({}),
         ]

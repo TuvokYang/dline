@@ -1,4 +1,4 @@
-import { VIDEO_ROUTE, type VideoCommand, type VideoReply, type VideoResult } from "@shared/ui-preview"
+import { VIDEO_ROUTE, type VideoCommand, type VideoReply, type VideoResult } from "@shared/preview"
 import { useEffect, useState } from "react"
 import { PLATFORM_CONFIG, PlatformType } from "@/config/platform.config"
 

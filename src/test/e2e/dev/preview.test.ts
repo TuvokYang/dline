@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
+import path from "node:path"
 import { folderE2e } from "@e2e/utils/folder-host"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import { snapshotTaskIds, waitForNewTaskId, waitForTaskRelease } from "@e2e/utils/task-instance-store"
@@ -16,7 +17,7 @@ document.querySelector('#update').addEventListener('click', () => {
 });`
 const SECOND = "<h2>Second version</h2>"
 const DRAFT = "<h2>未提交的修改</h2>"
-const TASK = "Save a UI preview with an HTML source file."
+const TASK = "Save a preview with an HTML source file."
 
 function previewEditor(page: Page) {
     return page
@@ -25,9 +26,10 @@ function previewEditor(page: Page) {
         .frameLocator("iframe#active-frame")
 }
 
-folderE2e("restores the saved UI preview and working copy without running", async ({ folderHost, helper, server }) => {
+folderE2e("restores the saved preview and working copy without running", async ({ folderHost, helper, server }) => {
     folderE2e.setTimeout(180_000)
     const { page, sidebar, workspaceDir } = folderHost
+    await page.bringToFront()
     const workspaceEntries = (await readdir(workspaceDir)).sort()
     server.resetOpenAiMock()
     server.enqueueOpenAiResponses(
@@ -52,26 +54,49 @@ folderE2e("restores the saved UI preview and working copy without running", asyn
             type: "tool",
             id: "call_preview_done",
             name: "attempt_completion",
-            arguments: { result: "Saved the UI preview revision." },
+            arguments: { result: "Saved the preview revision." },
         },
     )
     const taskIds = await snapshotTaskIds(folderHost.dlineDocsDir)
     await sendTask(sidebar, TASK)
     const taskId = await waitForNewTaskId(folderHost.dlineDocsDir, taskIds)
-    const open = sidebar.getByTestId("ui-preview-card").getByRole("button", { name: "Preview", exact: true })
+    const open = sidebar.getByTestId("preview-card").getByRole("button", { name: "Open preview in editor", exact: true })
+    const completion = sidebar.getByText("Saved the preview revision.")
+    await expect(completion).toBeVisible()
+    await completion.hover()
+    await page.mouse.wheel(0, -240)
+    await expect(open).toBeInViewport({ ratio: 1 })
     await expect(open).toBeEnabled()
     await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
+    const inline = sidebar.getByTestId("preview-card").frameLocator("iframe")
+    await expect(inline.locator("#host-api")).toHaveText("undefined")
+    await expect(inline.getByRole("heading", { name: "First version" })).toHaveCSS("color", "rgb(18, 52, 86)")
+    const chatNote = inline.getByRole("textbox", { name: "Note" })
+    await chatNote.fill("In chat")
+    await expect(chatNote).toHaveValue("In chat")
+    await inline.getByRole("button", { name: "Update" }).click()
+    await expect(inline.locator("output")).toHaveText("In chat")
+    await expect(page.getByRole("tab", { name: new RegExp(TITLE) })).toHaveCount(0)
+    await expect(open).toBeInViewport()
     await open.click()
 
     const editor = previewEditor(page)
     const tab = page.getByRole("tab", { name: new RegExp(TITLE) })
     const source = editor.getByRole("textbox", { name: "Source" })
-    const save = editor.getByRole("button", { name: "Save new version" })
+    const save = editor.getByRole("button", { name: "Save selected file" })
+    const publish = editor.getByRole("button", { name: "Create a new preview version" })
     await expect(save).toHaveText("Save")
     await expect(tab).toHaveCount(1)
+    await expect(editor.frameLocator("#preview iframe").getByRole("heading", { name: "First version" })).toBeVisible()
+    const bottomGap = await editor
+        .locator("#preview iframe")
+        .evaluate((node) => innerHeight - node.getBoundingClientRect().bottom)
+    expect(Math.abs(bottomGap)).toBeLessThanOrEqual(12)
+    await editor.getByRole("button", { name: "Stop", exact: true }).click()
+    await expect(editor.getByRole("button", { name: "Run", exact: true })).toBeEnabled()
+    await editor.getByRole("button", { name: "Source", exact: true }).press("Enter")
     await expect(source).toHaveValue(FIRST)
     await expect(editor.getByRole("button", { name: /workspace|original project|project reference/i })).toHaveCount(0)
-    await expect(editor.getByRole("heading", { name: "First version" })).toHaveCount(0)
     await editor.getByRole("button", { name: "Preview", exact: true }).press("Enter")
     const viewport = editor.getByRole("region", { name: "Preview", exact: true })
     const layoutWidth = await editor.getByRole("main").evaluate((main) => main.clientWidth)
@@ -102,8 +127,34 @@ folderE2e("restores the saved UI preview and working copy without running", asyn
     await stop.press("Enter")
     await expect(viewport.locator("iframe")).toHaveCount(0)
 
-    await source.fill(SECOND)
-    await save.click()
+    // Exercise the full Webview and HostBridge route, substituting only the OS modal in this test process.
+    const destination = path.join(folderHost.dlineDir, "exported.html")
+    await folderHost.app.evaluate(({ dialog }, filePath) => {
+        const original = dialog.showSaveDialog
+        Reflect.set(dialog, "restorePreviewPicker", () => {
+            dialog.showSaveDialog = original
+            Reflect.deleteProperty(dialog, "restorePreviewPicker")
+            Reflect.deleteProperty(dialog, "previewDefault")
+        })
+        dialog.showSaveDialog = async (...args) => {
+            const options = args.at(-1)
+            if (options && "defaultPath" in options) Reflect.set(dialog, "previewDefault", options.defaultPath)
+            return { canceled: false, filePath }
+        }
+    }, destination)
+    try {
+        await expect(save).toBeEnabled()
+        await source.fill(SECOND)
+        await save.click()
+        await expect(editor.getByRole("status")).toContainText(destination, { ignoreCase: process.platform === "win32" })
+        const suggested = await folderHost.app.evaluate(({ dialog }) => Reflect.get(dialog, "previewDefault"))
+        expect(path.relative(workspaceDir, suggested)).toBe("index.html")
+        expect(await readFile(destination, "utf8")).toBe(SECOND)
+        await expect(editor.getByRole("combobox", { name: "Version" }).getByRole("option")).toHaveCount(1)
+    } finally {
+        await folderHost.app.evaluate(({ dialog }) => Reflect.get(dialog, "restorePreviewPicker")())
+    }
+    await publish.click()
     await expect(editor.getByRole("combobox", { name: "Version" }).getByRole("option")).toHaveCount(2)
     await expect(source).toHaveValue(SECOND)
     await source.fill(DRAFT)
@@ -111,7 +162,8 @@ folderE2e("restores the saved UI preview and working copy without running", asyn
     await expect(tab).toHaveCount(1)
     await expect(source).toHaveValue(FIRST)
     await expect(source).not.toBeEditable()
-    await expect(save).toBeDisabled()
+    await expect(publish).toBeDisabled()
+    await expect(save).toBeEnabled()
     const workingCopy = editor.getByRole("button", { name: "Open draft" })
     await expect(workingCopy).toHaveText("Draft")
     await workingCopy.click()
@@ -119,7 +171,7 @@ folderE2e("restores the saved UI preview and working copy without running", asyn
 
     await tab.click({ button: "middle" })
     await expect(tab).toHaveCount(0)
-    await expect(sidebar.getByText("Saved the UI preview revision.")).toBeVisible()
+    await expect(sidebar.getByText("Saved the preview revision.")).toBeVisible()
     await open.click()
     await expect(source).toHaveValue(FIRST)
     await expect(workingCopy).toBeEnabled()
@@ -170,7 +222,10 @@ folderE2e("restores the saved UI preview and working copy without running", asyn
     const restored = await helper.getSidebar(page)
     folderHost.sidebar = restored
     await restored.getByText(TASK, { exact: true }).last().click()
-    const openRestored = restored.getByTestId("ui-preview-card").getByRole("button", { name: "Preview", exact: true })
+    const openRestored = restored.getByTestId("preview-card").getByRole("button", { name: "Open preview in editor", exact: true })
+    await restored.getByText("Saved the preview revision.").hover()
+    await page.mouse.wheel(0, -240)
+    await expect(openRestored).toBeInViewport()
     await openRestored.click()
     const reopened = previewEditor(page)
     const restoredSource = reopened.getByRole("textbox", { name: "Source" })
@@ -199,52 +254,37 @@ folderE2e("restores the saved UI preview and working copy without running", asyn
     expect((await readdir(workspaceDir)).sort()).toEqual(workspaceEntries)
 })
 
-e2e("runs the model's HTML preview only after approval", async ({ helper, server, sidebar, page }) => {
+e2e("publishes SVG in chat and opens its editor only on request, even when folded", async ({ helper, server, sidebar, page }) => {
+    await page.bringToFront()
     await helper.signin(sidebar)
     server.resetOpenAiMock()
-    const denied = "Denied preview fixture"
-    const allowed = "Approved preview fixture"
-    const request = (id: string, title: string) => ({
-        type: "tool" as const,
-        id,
-        name: "preview",
-        arguments: {
-            run: true,
-            change: JSON.stringify({
-                kind: "create",
-                title,
-                framework: "html",
-                files: [
-                    {
-                        path: "index.html",
-                        content:
-                            '<p id="result">Not started</p><script>document.querySelector("#result").textContent = "Started"</script>',
-                    },
-                ],
-            }),
+    server.enqueueOpenAiResponses(
+        {
+            type: "tool",
+            id: "call_preview_svg",
+            name: "preview",
+            arguments: { content: '<svg viewBox="0 0 100 80"><circle cx="50" cy="40" r="20"/></svg>', run: true },
         },
-    })
-    server.enqueueOpenAiResponses(request("call_denied_preview", denied), request("call_approved_preview", allowed), {
-        type: "tool",
-        id: "call_preview_run_done",
-        name: "attempt_completion",
-        arguments: { result: "Preview approval checked." },
-    })
-    await sendTask(sidebar, "Request running a preview.")
-    const approve = sidebar.getByText("Approve", { exact: true })
-    const deniedTab = page.getByRole("tab", { name: denied })
-    const allowedTab = page.getByRole("tab", { name: allowed })
-    await expect(approve).toBeVisible()
-    await expect(deniedTab).toHaveCount(0)
-    await sidebar.getByText("Reject", { exact: true }).click()
-    await expect.poll(() => server.openAiRequestCount).toBeGreaterThan(1)
-    await expect(approve).toBeVisible()
-    await expect(deniedTab).toHaveCount(0)
-    await expect(allowedTab).toHaveCount(0)
-    await approve.click()
-    await expect(allowedTab).toBeVisible()
-    await expect(deniedTab).toHaveCount(0)
+        { type: "tool", id: "call_done", name: "attempt_completion", arguments: { result: "SVG published." } },
+    )
+    await sendTask(sidebar, "Show an SVG preview.")
+    const card = sidebar.getByTestId("preview-card")
+    const tab = page.getByRole("tab", { name: /preview\.svg/ })
+    await expect(card.getByRole("img")).toBeVisible()
+    await expect(sidebar.getByText("SVG published.", { exact: true })).toBeVisible()
+    await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
+    await expect(tab).toHaveCount(0)
+    await expect(card.getByRole("link")).toHaveCount(0)
+    const open = card.getByRole("button", { name: "Open preview in editor" })
+    await open.click()
     const editor = previewEditor(page)
-    await expect(editor.frameLocator("#preview iframe").locator("#result")).toHaveText("Started")
-    await expect(sidebar.getByTestId("ui-preview-card")).toHaveCount(1)
+    await expect(editor.getByRole("img")).toBeVisible()
+    const version = await editor.getByRole("combobox", { name: "Version" }).inputValue()
+    await tab.click({ button: "middle" })
+    await expect(tab).toHaveCount(0)
+    await card.getByTestId("preview-header").click()
+    await expect(card.getByRole("img")).toBeHidden()
+    await open.click()
+    await expect(editor.getByRole("combobox", { name: "Version" })).toHaveValue(version)
+    await expect(editor.getByRole("img")).toBeVisible()
 })

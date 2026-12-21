@@ -46,7 +46,7 @@ export const KernelToolId = {
     FILESYSTEM_OPERATION: "filesystem_operation",
     PREVIEW: "preview",
     LEGACY_RENDER_UI: "render_ui",
-    READ_UI_PREVIEW: "read_ui_preview",
+    LEGACY_READ_PREVIEW: "read_ui_preview",
 } as const
 
 export type KernelToolId = (typeof KernelToolId)[keyof typeof KernelToolId]

@@ -107,7 +107,7 @@ describe("Standard/Lite transport and capability behavior matrix", () => {
         expect(result.warnings).toEqual([])
         expect(exposes(result, transport, "read_file")).toBe(true)
         expect(exposes(result, transport, "preview")).toBe(profile === PromptProfile.Standard)
-        expect(exposes(result, transport, "read_ui_preview")).toBe(profile === PromptProfile.Standard)
+        expect(exposes(result, transport, "read_ui_preview")).toBe(false)
         expect(exposes(result, transport, "render_ui")).toBe(false)
         expect(exposes(result, transport, "execute_command")).toBe(true)
         expect(exposes(result, transport, "filesystem_operation")).toBe(profile === PromptProfile.Standard)

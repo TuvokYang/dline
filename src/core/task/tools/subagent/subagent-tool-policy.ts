@@ -52,7 +52,7 @@ export function isForbiddenSubagentTool(tool: string): boolean {
     if (
         tool === DlineDefaultTool.PREVIEW ||
         tool === DlineDefaultTool.LEGACY_RENDER_UI ||
-        tool === DlineDefaultTool.READ_UI_PREVIEW
+        tool === DlineDefaultTool.LEGACY_READ_PREVIEW
     ) {
         return true
     }

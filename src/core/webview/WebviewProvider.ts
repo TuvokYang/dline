@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto"
 import path from "node:path"
 import { Controller } from "@core/controller/index"
 import { envFlagEnabled } from "@shared/env"
-import { VIDEO_ROUTE } from "@shared/ui-preview"
+import { VIDEO_ROUTE } from "@shared/preview"
+import { PREVIEW_BOOTSTRAP } from "@shared/preview-bootstrap"
 import axios from "axios"
 import { readFile } from "fs/promises"
 import { HostProvider } from "@/hosts/host-provider"
@@ -10,6 +12,8 @@ import { ShowMessageType } from "@/shared/proto/dline/host/window"
 import { Logger } from "@/shared/services/Logger"
 import { getNonce } from "./getNonce"
 import { WebviewProviderRegistry } from "./WebviewProviderRegistry"
+
+const previewHash = `'sha256-${createHash("sha256").update(PREVIEW_BOOTSTRAP).digest("base64")}'`
 
 export function shouldUseWebviewHmr(
     extensionMode: number,
@@ -200,7 +204,7 @@ export abstract class WebviewProvider {
 					img-src ${this.getCspSource()} https: data: blob:;
 					media-src ${this.getCspSource()} https: data: blob: http://127.0.0.1:*${VIDEO_ROUTE};
 					frame-src about:;
-					script-src 'nonce-${nonce}' 'unsafe-eval';">
+					script-src 'nonce-${nonce}' 'unsafe-eval' ${previewHash};">
 				<title>Dline</title>
 			</head>
 			<body>
@@ -286,7 +290,7 @@ export abstract class WebviewProvider {
             `img-src ${this.getCspSource()} https: data: blob:`,
             `media-src ${this.getCspSource()} https: data: blob: http://127.0.0.1:*${VIDEO_ROUTE} http://${localServerUrl} http://0.0.0.0:${localPort}`,
             "frame-src about:",
-            `script-src 'unsafe-eval' https://* http://${localServerUrl} http://0.0.0.0:${localPort} 'nonce-${nonce}'`,
+            `script-src 'unsafe-eval' https://* http://${localServerUrl} http://0.0.0.0:${localPort} 'nonce-${nonce}' ${previewHash}`,
             `connect-src https://* ws://${localServerUrl} ws://0.0.0.0:${localPort} http://${localServerUrl} http://0.0.0.0:${localPort}`,
         ]
 

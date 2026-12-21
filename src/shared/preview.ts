@@ -4,7 +4,7 @@ export interface VideoIssue {
     readonly path: string
 }
 
-export type UiPreviewMessage = UiPreviewCard | VideoIssue
+export type PreviewMessage = PreviewCard | VideoIssue
 
 /** Ephemeral desktop transport. Never serialize a reply into chat, task or panel state. */
 export interface VideoRequest {
@@ -21,7 +21,7 @@ export type VideoResult = { url: string; format: "mp4" | "webm" } | { error: Vid
 export type VideoReply = { type: "dlineVideo"; requestId: string; result: VideoResult }
 export const VIDEO_ROUTE = "/dline-video/"
 
-export interface UiPreviewCard {
+export interface PreviewCard {
     readonly previewId: string
     readonly versionId: string
     readonly title: string
@@ -42,11 +42,16 @@ export interface PreviewFrames {
 export type InlinePreview =
     | { kind: "linked_video"; path: string }
     | { kind: "media"; src: string; poster?: string; frames?: PreviewFrames }
-    | { kind: "html"; html: string; styles: { path: string; content: string }[] }
+    | { kind: "html"; html: string; styles: PreviewAsset[]; scripts?: PreviewAsset[] }
 
-/** Keep source-only frameworks and separate scripts out of the passive chat surface. */
+interface PreviewAsset {
+    path: string
+    content: string
+}
+
+/** An absent script list identifies a historical, passive HTML snapshot. */
 export function inlinePreview(
-    preview: Pick<UiPreviewCard, "framework" | "mediaFormat">,
+    preview: Pick<PreviewCard, "framework" | "mediaFormat">,
     files: readonly { path: string; content: string }[],
 ): InlinePreview | undefined {
     if (preview.framework !== "html") return undefined
@@ -56,7 +61,12 @@ export function inlinePreview(
     }
     const entry = files.find((file) => file.path === "index.html")
     if (!entry) return undefined
-    return { kind: "html", html: entry.content, styles: files.filter((file) => file.path.endsWith(".css")) }
+    return {
+        kind: "html",
+        html: entry.content,
+        styles: files.filter((file) => /\.css$/i.test(file.path)),
+        scripts: files.filter((file) => /\.js$/i.test(file.path)),
+    }
 }
 
 const mediaTypes = {
@@ -69,7 +79,7 @@ const mediaTypes = {
 export type MediaFormat = keyof typeof mediaTypes
 
 /** A standalone media file is a browser document, not a new storage framework. */
-export function standaloneFormat(revision: Pick<UiPreviewCard, "framework"> & { files: readonly { path: string }[] }) {
+export function standaloneFormat(revision: Pick<PreviewCard, "framework"> & { files: readonly { path: string }[] }) {
     if (revision.framework !== "html" || revision.files.length !== 1) return undefined
     const extension = /\.([a-z0-9]+)$/i.exec(revision.files[0].path)?.[1].toLowerCase()
     return extension && Object.hasOwn(mediaTypes, extension) ? (extension as MediaFormat) : undefined
@@ -85,6 +95,20 @@ export function inlineMedia(source: string): MediaFormat | undefined {
     if (!format) return undefined
     const payload = source.slice(comma + 1)
     return payload.length % 4 === 0 && /^[a-z0-9+/]+={0,2}$/i.test(payload) ? format : undefined
+}
+
+/** Export the selected source, decoding media transport URLs only for matching media files. */
+export function previewBytes(file: PreviewAsset): Uint8Array<ArrayBuffer> {
+    const format = standaloneFormat({ framework: "html", files: [file] })
+    const content = file.content.trim()
+    if (!format || (format === "svg" && !content.startsWith("data:"))) return new TextEncoder().encode(file.content)
+    if (inlineMedia(content) !== format) throw new Error("Invalid preview media for the selected file.")
+    const comma = content.indexOf(",")
+    const payload = content.slice(comma + 1)
+    if (content.slice(0, comma).toLowerCase().endsWith(";base64")) {
+        return Uint8Array.from(atob(payload), (character) => character.charCodeAt(0))
+    }
+    return new TextEncoder().encode(decodeURIComponent(payload))
 }
 
 export function mediaSource(format: MediaFormat, content: string): string | undefined {

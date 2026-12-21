@@ -68,15 +68,20 @@ import { Aside } from "@astrojs/starlight/components"
 | `generate_report` | 提交结构化报告供用户审阅 | Standard、Lite |
 | `attempt_completion` | 提交任务的最终结果 | Standard、Lite |
 | `change_todo_list` | 请求用户批准替换当前的待办清单 | 仅 Standard；开启 **Focus Chain** |
-| `preview` | 将媒体或界面源码作为当前任务的新版本保存，并在聊天中显示预览卡片 | 仅 Standard 主任务 |
-| `read_ui_preview` | 按预览 ID 和版本 ID 列出文件或读取指定文件的文本，不读取草稿或工作区 | 仅 Standard 主任务 |
+| `preview` | 在聊天中预览媒体或交互式 HTML，也可按 ID 读取当前任务已保存的预览版本 | 仅 Standard 主任务 |
 
 ### 预览与卡片媒体
 
-点击卡片上的「预览」可在 VS Code 中查看已保存的版本。`preview` 的 `change` 是 JSON 字符串：创建时指定 `kind: "create"`、`title`、`framework: "html"` 和 `files`。每个虚拟文件包含相对路径 `path` 和文本 `content`，编码后每个文件最多 256 KiB。
+内联预览直接显示在聊天中，不会自动打开编辑器。点击卡片右上角的方框斜箭头「在编辑器中打开预览」即可查看该版本。即使收起卡片或关闭编辑器，也能用同一按钮重新打开。
+
+在编辑器的「文件」列表选择一个文件，点击「保存」，在系统对话框中确认文件名和位置。首次默认定位到当前工作区，之后在同一面板中沿用上次保存的位置。保存会写出所选文件的当前内容，包括尚未发布的修改。多文件原型需要分别保存 HTML、CSS 和脚本。取消不会写入目标文件。「新建版本」则把修改保留在任务历史中，不会导出文件。
+
+创建预览时，`content`、`path` 和 `change` 三选一。`content` 接收单个文档，`path` 指向工作区内的文件，仍受文件权限限制。`change` 是 JSON 字符串，创建时指定 `kind: "create"`、`title`、`framework: "html"` 和 `files`。每个虚拟文件包含相对路径 `path` 和文本 `content`，编码后每个文件最多 256 KiB。
+
+读取已发布版本时，同时传入 `preview_id` 和 `version_id` 可列出文件，再加虚拟 `path` 可读取该文件的文本。此时不访问草稿或工作区，链接的视频只返回元数据。
 
 - 单个 `.svg` 文件可用 SVG 源码或数据 URL；单个 `.png`、`.webm` 或 `.mp4` 文件使用匹配格式的 Base64 数据 URL。视频由你手动播放，解码能力取决于宿主。
-- HTML 以 `index.html` 为入口，脚本和样式保存在同一版本。默认只保存；点击「运行」或批准 `run: true` 的运行请求后，HTML 在隔离框中运行。
+- HTML 以 `index.html` 为入口，脚本和样式保存在同一版本。新预览可以直接在聊天卡片的隔离页面中交互，不加载外部资源。旧的静态卡片仍然只读。
 - 回复、计划、报告和完成卡片支持 `![说明](data:image/png;base64,…)`。将媒体类型替换为 `image/svg+xml`、`video/webm` 或 `video/mp4`，并填写真实数据即可嵌入相应媒体。完整的 `svg` 代码块也会显示为图片。卡片不执行原始 HTML，外部图片仍须确认后加载。
 
 ## 能力与委派

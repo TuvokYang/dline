@@ -1,7 +1,7 @@
 import type { Controller } from "@core/controller"
 import { openVideo } from "@core/controller/task/openVideo"
-import { PreviewError, revisionId } from "@core/ui-preview/PreviewData"
-import type { VideoCommand, VideoReply, VideoRequest, VideoResult } from "@shared/ui-preview"
+import { PreviewError, revisionId } from "@core/preview/PreviewData"
+import type { VideoCommand, VideoReply, VideoRequest, VideoResult } from "@shared/preview"
 import { z } from "zod"
 import { serveVideo } from "./VideoServer"
 

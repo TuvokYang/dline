@@ -249,7 +249,7 @@ export function classifyFoldRow(row: ChatRow, isLastRow: boolean, options: FoldO
     if (row.say === "tool" || row.ask === "tool") {
         const name = toolName(row)
         // A preview is a user-facing result with its own manual disclosure.
-        if (name === "uiPreview") return "splitter"
+        if (name === "preview" || name === "uiPreview") return "splitter"
         if (row.type === "say" && name && ASSISTANT_TOOLS.has(name)) return "assistant"
     }
     if (row.type === "say" && row.say === "text") return "assistant"

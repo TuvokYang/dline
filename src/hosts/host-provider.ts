@@ -1,7 +1,8 @@
 import type { TaskFocusTarget } from "@shared/ExtensionMessage"
 import type { WorkspaceLocation } from "@shared/multi-root/types"
 import type { UiLanguage } from "@shared/UiLanguage"
-import type { PreviewService } from "@/core/ui-preview/PreviewService"
+import type { PreviewFile } from "@/core/preview/PreviewData"
+import type { PreviewService } from "@/core/preview/PreviewService"
 import { WebviewProvider } from "@/core/webview"
 import { CommentReviewController } from "@/integrations/editor/CommentReviewController"
 import { DiffViewProvider } from "@/integrations/editor/DiffViewProvider"
@@ -17,8 +18,8 @@ export interface OpenPreviewPanel {
     readonly title: string
     readonly language: UiLanguage
     readonly previews: Pick<PreviewService, "editorSnapshot" | "isWritable" | "saveDraft" | "commit">
-    /** Present only on the initial show for an already-approved model request. */
-    readonly runWhenReady?: () => boolean
+    /** Only the native picker can authorize a destination. A cancelled picker returns no path. */
+    saveFile(file: PreviewFile, previousPath: string | undefined, signal: AbortSignal): Promise<string | undefined>
     continueWith(versionId: string): Promise<void>
 }
 

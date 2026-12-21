@@ -741,7 +741,7 @@ export interface TaskViewState {
 export interface UiSayTool {
     todoApproval?: "manual" | "automatic"
     filesystemOperation?: import("./filesystem-operation").FilesystemOperationPresentation
-    uiPreview?: import("./ui-preview").UiPreviewMessage
+    preview?: import("./preview").PreviewMessage
     tool:
         | "editedExistingFile"
         | "newFileCreated"
@@ -766,7 +766,7 @@ export interface UiSayTool {
         | "killCommand"
         | "generateImage"
         | "filesystemOperation"
-        | "uiPreview"
+        | "preview"
         /** A tool without a dedicated presentation; its approval shows a neutral card. */
         | "genericTool"
     path?: string

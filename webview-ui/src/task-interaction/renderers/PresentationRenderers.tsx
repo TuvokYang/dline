@@ -52,7 +52,7 @@ const TOOL_APPROVAL_TITLES = {
     killCommand: "chatInput.approval.killCommand",
     generateImage: "chatInput.approval.generateImage",
     filesystemOperation: "chatInput.approval.genericTool",
-    uiPreview: "chatInput.approval.genericTool",
+    preview: "chatInput.approval.genericTool",
     genericTool: "chatInput.approval.genericTool",
 } as const satisfies Record<UiSayTool["tool"], string>
 

@@ -1,9 +1,9 @@
 import type { FileHandle } from "node:fs/promises"
 import path from "node:path"
 import type { ToolUse } from "@core/assistant-message"
-import { previewDocument } from "@core/ui-preview/PreviewCall"
-import { FILE_BYTES, PreviewError, type Publication, videoFormat } from "@core/ui-preview/PreviewData"
-import { withPreviewFile } from "@core/ui-preview/WorkspacePreview"
+import { previewDocument } from "@core/preview/PreviewCall"
+import { FILE_BYTES, PreviewError, type Publication, videoFormat } from "@core/preview/PreviewData"
+import { withPreviewFile } from "@core/preview/WorkspacePreview"
 import type { TaskConfig } from "../types/TaskConfig"
 import { ToolHookUtils } from "../utils/ToolHookUtils"
 

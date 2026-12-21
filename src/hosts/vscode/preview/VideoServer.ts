@@ -3,9 +3,9 @@ import { once } from "node:events"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { pipeline } from "node:stream/promises"
 import type { PlaybackSource } from "@core/controller/task/openVideo"
-import { PreviewError } from "@core/ui-preview/PreviewData"
-import type { PreviewSource } from "@core/ui-preview/WorkspacePreview"
-import { VIDEO_ROUTE } from "@shared/ui-preview"
+import { PreviewError } from "@core/preview/PreviewData"
+import type { PreviewSource } from "@core/preview/WorkspacePreview"
+import { VIDEO_ROUTE } from "@shared/preview"
 
 const LOOPBACK = "127.0.0.1"
 const BUFFER_SIZE = 64 * 1024

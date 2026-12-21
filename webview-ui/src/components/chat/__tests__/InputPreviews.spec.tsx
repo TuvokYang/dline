@@ -10,6 +10,8 @@ import { StickyUserMessage } from "../task-header/StickyUserMessage"
 import TaskHeader from "../task-header/TaskHeader"
 
 const read = vi.hoisted(() => vi.fn())
+const openResource = vi.hoisted(() => vi.fn().mockResolvedValue({}))
+const openImage = vi.hoisted(() => vi.fn().mockResolvedValue({}))
 const state = vi.hoisted(() => ({
     expandTaskHeader: false,
     setExpandTaskHeader: vi.fn(),
@@ -17,7 +19,9 @@ const state = vi.hoisted(() => ({
     taskViewState: { taskId: "task", taskInstanceId: "opening" },
 }))
 vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => state }))
-vi.mock("@/services/grpc-client", () => ({ FileServiceClient: { readInputResourceImage: read } }))
+vi.mock("@/services/grpc-client", () => ({
+    FileServiceClient: { readInputResourceImage: read, openInputResource: openResource, openImage },
+}))
 vi.mock("@/config/platform.config", () => ({ PLATFORM_CONFIG: { type: 0 }, PlatformType: { VSCODE: 0 } }))
 vi.mock("../task-header/ContextWindow", () => ({ default: () => null }))
 vi.mock("../task-header/SpawnedTasksBar", () => ({ default: () => null }))
@@ -45,8 +49,16 @@ function documentOf(ref: SemanticResourceRef): SemanticInputDocument {
         resources: [ref],
     }
 }
-function queue(ref: SemanticResourceRef, syncing: boolean) {
-    const entry = { id: "one", text: "check", images: [], files: [], syncing, semanticInput: documentOf(ref) }
+const legacy = "data:image/png;base64,AQID"
+function queue(ref: SemanticResourceRef | undefined, syncing: boolean) {
+    const entry = {
+        id: "one",
+        text: "check",
+        images: [legacy, "https://example.invalid/image.png"],
+        files: [],
+        syncing,
+        semanticInput: ref && documentOf(ref),
+    }
     return (
         <InputQueuePanel
             entries={[{ ...entry, mode: "steering" }]}
@@ -99,8 +111,28 @@ it("shows the queued image in place and keeps the sync guard until acknowledgeme
     expect(screen.getByTestId("input-queue-edit-one")).toBeDisabled()
     view.rerender(queue({ ...image }, false))
     expect(screen.getByTestId("input-queue-edit-one")).toBeEnabled()
-    expect(body.querySelectorAll("img")).toHaveLength(1)
+    expect(screen.getByTestId("input-queue-entry-one").querySelectorAll("img")).toHaveLength(1)
+    const photo = screen.getByRole("img", { name: "shot.png" })
+    await user.hover(photo.closest("button")!)
+    expect(await screen.findByRole("tooltip")).toHaveAccessibleName(/shot.png/)
+    await user.click(photo)
+    expect(openResource.mock.calls[0][0].ref).toMatchObject({ resourceId: image.resourceId, generation: image.generation })
+    expect(openImage).not.toHaveBeenCalled()
     expect(read).toHaveBeenCalledTimes(1)
+})
+
+it("previews a legacy data image without loading URLs or treating it as a task resource", async () => {
+    const user = userEvent.setup()
+    render(queue(undefined, false))
+    await user.click(screen.getByTestId("input-queue-toggle"))
+    const row = screen.getByTestId("input-queue-entry-one")
+    expect(row.querySelectorAll("img")).toHaveLength(1)
+    const photo = row.querySelector("img")!
+    expect(photo).toHaveAttribute("src", legacy)
+    await user.click(photo)
+    expect(openImage).toHaveBeenCalledWith(expect.objectContaining({ value: legacy }))
+    expect(read).not.toHaveBeenCalled()
+    expect(screen.getByTestId("input-queue-remove-one")).toBeEnabled()
 })
 
 it("retries a failed draft preview when a retained queue entry receives its task reference", async () => {

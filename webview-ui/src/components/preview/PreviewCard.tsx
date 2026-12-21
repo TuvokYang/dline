@@ -1,6 +1,7 @@
-import type { InlinePreview, UiPreviewCard as PreviewCard, UiPreviewMessage, VideoResult } from "@shared/ui-preview"
+import type { InlinePreview, PreviewMessage, PreviewCard as PublishedPreview, VideoResult } from "@shared/preview"
+import { interactiveDocument } from "@shared/preview-bootstrap"
 import DOMPurify from "dompurify"
-import { EyeIcon, Maximize2Icon } from "lucide-react"
+import { ExternalLinkIcon, EyeIcon } from "lucide-react"
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { PreviewDisclosure } from "@/components/chat/PreviewDisclosure"
 import { toolIcon } from "@/components/chat/ToolPresentation"
@@ -11,7 +12,7 @@ import { TaskServiceClient } from "@/services/grpc-client"
 import { MediaPlayer, type PlaybackError } from "./MediaPlayer"
 import { useLinkedVideo } from "./useLinkedVideo"
 
-/** A passive snapshot never grants the script permission of the separate, approved editor run. */
+/** Do not upgrade historical passive snapshots to executable content. */
 function staticDocument({ html, styles }: Extract<InlinePreview, { kind: "html" }>) {
     const template = document.createElement("template")
     template.innerHTML = html
@@ -59,11 +60,11 @@ function VideoNotice({ message }: { message: string }) {
 }
 
 interface PreviewProps {
-    preview: UiPreviewMessage
+    preview: PreviewMessage
     expansion?: { expanded: boolean; onToggle: () => void }
 }
 
-export function UiPreviewCard(props: PreviewProps) {
+export function PreviewCard(props: PreviewProps) {
     const { preview } = props
     if ("previewId" in preview && preview.inline?.kind === "linked_video") {
         return <LinkedCard {...props} preview={preview} />
@@ -71,7 +72,7 @@ export function UiPreviewCard(props: PreviewProps) {
     return <PreviewContent {...props} key={"previewId" in preview ? preview.versionId : preview.path} />
 }
 
-function LinkedCard(props: PreviewProps & { preview: PreviewCard }) {
+function LinkedCard(props: PreviewProps & { preview: PublishedPreview }) {
     const { taskViewState } = useExtensionState()
     const taskId = taskViewState?.taskId ?? ""
     const taskInstanceId = taskViewState?.taskInstanceId ?? ""
@@ -90,7 +91,7 @@ function VideoOpening({
     taskInstanceId,
     preview,
     expansion,
-}: PreviewProps & { preview: PreviewCard; taskId: string; taskInstanceId: string }) {
+}: PreviewProps & { preview: PublishedPreview; taskId: string; taskInstanceId: string }) {
     const linked = useLinkedVideo(taskId, taskInstanceId, preview.previewId, preview.versionId)
     return <PreviewContent expansion={expansion} linked={linked} preview={preview} />
 }
@@ -100,6 +101,7 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
     const [open, setOpen] = useState(true)
     const [toolbar, setToolbar] = useState<HTMLSpanElement | null>(null)
     const [wide, setWide] = useState(false)
+    const [ratio, setRatio] = useState<number>()
     const card = useRef<HTMLElement>(null)
     const disclosure = expansion ?? { expanded: open, onToggle: () => setOpen(!open) }
     const published = "previewId" in preview ? preview : undefined
@@ -115,8 +117,16 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
     const missing = issue === "path_missing"
     const showTitle = title && title !== path && !(missing && title === path?.split(/[\\/]/).at(-1))
     const showPath = path && !missing && (disclosure.expanded || !pathIssue)
-    const html = useMemo(() => (inline?.kind === "html" ? staticDocument(inline) : undefined), [inline])
+    const [frameNonce] = useState(() => crypto.randomUUID())
+    const interactive = inline?.kind === "html" && Array.isArray(inline.scripts)
+    const html = useMemo(() => {
+        if (inline?.kind !== "html") return undefined
+        return interactive ? interactiveDocument(inline, frameNonce) : staticDocument(inline)
+    }, [inline, interactive, frameNonce])
     const playable = inline?.kind === "media" || inline?.kind === "linked_video"
+    const media = inline?.kind === "media" && typeof inline.src === "string" ? inline : undefined
+    const source = media?.src ?? (linked && "url" in linked ? linked : undefined)
+    const canDisplay = playbackError !== "unsupported" && playbackError !== "decode"
     useLayoutEffect(() => {
         const element = card.current
         if (!element || !playable) return
@@ -124,46 +134,61 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
         observer.observe(element)
         return () => observer.disconnect()
     }, [playable])
-    const controls = { toolbar: wide ? toolbar : null, expanded: disclosure.expanded, onError: setPlaybackError }
+    const controls = {
+        toolbar: wide && disclosure.expanded ? toolbar : null,
+        expanded: disclosure.expanded,
+        onError: setPlaybackError,
+        onRatio: setRatio,
+    }
     return (
-        <section className="group/preview min-w-0" data-testid="ui-preview-card" ref={card}>
+        <section
+            className="preview-card max-h-[60vh] min-w-0 overflow-auto"
+            data-testid="preview-card"
+            ref={card}
+            style={{ maxWidth: ratio && !issue ? `max(6rem, calc(var(--preview-height) * ${ratio}))` : undefined }}>
             <PreviewDisclosure
                 actions={
-                    published &&
-                    (!inline || disclosure.expanded) && (
+                    published && (
                         <>
-                            {playable && <span className="shrink-0 empty:hidden" ref={setToolbar} />}
+                            {playable && disclosure.expanded && <span className="shrink-0 empty:hidden" ref={setToolbar} />}
                             {inline?.kind !== "linked_video" && <EditorAction preview={published} />}
                         </>
                     )
                 }
+                bodyClassName="max-h-(--preview-height) overflow-auto"
                 expansion={inline || !published ? disclosure : undefined}
                 headerTestId="preview-header"
                 icon={<EyeIcon aria-hidden="true" className={toolIcon} />}
                 title={
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1 py-1">
-                        <span>{t("chatRows.uiPreview.open")}</span>
-                        <span className="text-xs text-description">{format?.toUpperCase()}</span>
-                        {showTitle && <span className="ph-no-capture min-w-0 wrap-anywhere">{title}</span>}
-                        {showPath && <bdi className="ph-no-capture min-w-0 text-xs text-description wrap-anywhere">{path}</bdi>}
+                    <span className="flex h-7 min-w-0 items-center gap-2 overflow-hidden text-sm leading-none whitespace-nowrap">
+                        <span className="shrink-0">{t("chatRows.preview.open")}</span>
+                        <span className="shrink-0 text-description">{format?.toUpperCase()}</span>
+                        {showTitle && (
+                            <span className="ph-no-capture truncate" title={title}>
+                                {title}
+                            </span>
+                        )}
+                        {showPath && (
+                            <bdi className="ph-no-capture truncate font-normal text-description" title={path}>
+                                {path}
+                            </bdi>
+                        )}
                         {!disclosure.expanded && notice}
                     </span>
                 }>
-                {published && inline?.kind === "media" && typeof inline.src === "string" ? (
+                {published && source && canDisplay ? (
                     <MediaPlayer
                         {...controls}
-                        frames={inline.frames}
-                        poster={inline.poster}
-                        src={inline.src}
+                        frames={media?.frames}
+                        poster={media?.poster}
+                        src={source}
                         title={published.title}
                     />
-                ) : published && linked && "url" in linked ? (
-                    <MediaPlayer {...controls} src={linked} title={published.title} />
                 ) : html ? (
                     <iframe
-                        className="block h-[min(22rem,50vh)] w-full border-0 bg-white"
+                        className="block h-(--preview-height) w-full border-0 bg-white"
                         referrerPolicy="no-referrer"
-                        sandbox=""
+                        sandbox={interactive ? "allow-scripts" : ""}
                         srcDoc={html}
                         title={published?.title}
                     />
@@ -174,7 +199,7 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
     )
 }
 
-function EditorAction({ preview }: { preview: PreviewCard }) {
+function EditorAction({ preview }: { preview: PublishedPreview }) {
     const { taskViewState } = useExtensionState()
     const { t } = useUiTranslation()
     const [opening, setOpening] = useState(false)
@@ -185,7 +210,7 @@ function EditorAction({ preview }: { preview: PreviewCard }) {
         setOpening(true)
         setFailed(false)
         try {
-            await TaskServiceClient.openUiPreview({
+            await TaskServiceClient.openPreview({
                 taskId: taskViewState.taskId,
                 taskInstanceId: taskViewState.taskInstanceId,
                 previewId: preview.previewId,
@@ -203,17 +228,17 @@ function EditorAction({ preview }: { preview: PreviewCard }) {
             <Tooltip>
                 <TooltipTrigger asChild>
                     <button
-                        aria-label={t("chatRows.uiPreview.open")}
-                        className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-sm border-0 bg-transparent p-0 text-description hover:bg-toolbar-hover"
+                        aria-label={t("chatRows.preview.openEditor")}
+                        className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-sm border-0 bg-transparent p-0 text-description hover:bg-toolbar-hover hover:text-foreground focus-visible:-outline-offset-1 disabled:cursor-default disabled:opacity-50"
                         disabled={opening || !taskViewState?.taskInstanceId}
                         onClick={() => void openEditor()}
                         type="button">
-                        <Maximize2Icon aria-hidden="true" className="size-3.5" />
+                        <ExternalLinkIcon aria-hidden="true" className="size-4" />
                     </button>
                 </TooltipTrigger>
-                <TooltipContent>{t("chatRows.uiPreview.open")}</TooltipContent>
+                <TooltipContent>{t("chatRows.preview.openEditor")}</TooltipContent>
             </Tooltip>
-            {failed && <span role="alert">{t("chatRows.uiPreview.openFailed")}</span>}
+            {failed && <span role="alert">{t("chatRows.preview.openFailed")}</span>}
         </>
     )
 }

@@ -58,7 +58,7 @@ const namespaces = [
     "toolUseGuidelines",
     "toolUseIndex",
     "toolUseTools",
-    "uiPreview",
+    "preview",
     "useMcpTool",
     "userAuthority",
     "userCommunication",

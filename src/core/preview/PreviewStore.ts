@@ -18,15 +18,20 @@ export class PreviewStore {
     private readonly privateDir: string
 
     constructor(
-        layout: InstanceLayout,
+        private readonly layout: InstanceLayout,
         private readonly taskId: string,
     ) {
-        this.publicDir = path.join(layout.root, "artifacts", "ui-previews")
-        this.privateDir = path.join(layout.root, "ui-preview-private")
+        this.publicDir = path.join(layout.root, "artifacts", "previews")
+        this.privateDir = path.join(layout.root, "preview-private")
     }
 
     async load(): Promise<PreviewDocument> {
-        const stored = await readBoundedJson(path.join(this.publicDir, "versions.json"))
+        // An old task is readable without migration. Its next publication includes the complete revision history.
+        const current = await readBoundedJson(path.join(this.publicDir, "versions.json"))
+        const stored =
+            current === undefined
+                ? await readBoundedJson(path.join(this.layout.root, "artifacts", "ui-previews", "versions.json"))
+                : current
         if (stored === undefined) return { schemaVersion: 1, taskId: this.taskId, revisions: [], blobs: {} }
         const parsed = previewDocument.safeParse(stored)
         if (!parsed.success || parsed.data.taskId !== this.taskId) {
@@ -61,7 +66,11 @@ export class PreviewStore {
     }
 
     async loadDraft(previewId: string): Promise<PreviewDraft | undefined> {
-        const value = await readBoundedJson(this.draftPath(previewId))
+        const current = await readBoundedJson(this.draftPath(previewId))
+        const value =
+            current === undefined
+                ? await readBoundedJson(path.join(this.layout.root, "ui-preview-private", "drafts", `${previewId}.json`))
+                : current
         if (value === undefined) return undefined
         const parsed = previewDraft.safeParse(value)
         if (!parsed.success || parsed.data.previewId !== previewId) {

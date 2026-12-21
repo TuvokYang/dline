@@ -1,33 +1,35 @@
 import type { ToolUse } from "@core/assistant-message"
+import { isPreviewRead, parsePreviewRender } from "@core/preview/PreviewCall"
+import { videoFormat } from "@core/preview/PreviewData"
+import type { PreviewCommit } from "@core/preview/PreviewRevisions"
 import { formatResponse } from "@core/prompts/responses"
-import { parsePreviewRender, parsePreviewRun } from "@core/ui-preview/PreviewCall"
-import { videoFormat } from "@core/ui-preview/PreviewData"
-import type { PreviewCommit } from "@core/ui-preview/PreviewRevisions"
 import type { UiSayTool } from "@shared/ExtensionMessage"
+import { inlinePreview, type PreviewMessage, standaloneFormat } from "@shared/preview"
 import { DlineDefaultTool } from "@shared/tools"
-import { inlinePreview, standaloneFormat, type UiPreviewMessage } from "@shared/ui-preview"
 import type { ToolHandlerResult } from "../ToolExecutionResult"
 import type { IToolHandler } from "../ToolExecutorCoordinator"
 import type { TaskConfig } from "../types/TaskConfig"
+import { readPreview } from "./PreviewRead"
 import { failPreview, previewErrorCode } from "./preview-failure"
 import { previewFile } from "./preview-file"
 
-async function showPreview(config: TaskConfig, block: ToolUse, uiPreview: UiPreviewMessage) {
-    const row: UiSayTool = { tool: "uiPreview", uiPreview }
+async function showPreview(config: TaskConfig, block: ToolUse, preview: PreviewMessage) {
+    const row: UiSayTool = { tool: "preview", preview }
     // A chat write cannot undo a published revision or replace the original failure.
     await config.callbacks.say("tool", JSON.stringify(row), undefined, undefined, false, block.ts).catch(() => undefined)
 }
 
-export class RenderUiToolHandler implements IToolHandler {
+export class PreviewToolHandler implements IToolHandler {
     readonly name = DlineDefaultTool.PREVIEW
 
     getDescription(block?: ToolUse): string {
         if (block?.params.path) return `[${this.name}] ${block.params.path}`
-        return parsePreviewRun(block?.params.run) === true ? `[${this.name}] run=true` : `[${this.name}]`
+        return `[${this.name}]`
     }
 
     async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         if (config.isSubagentExecution || !config.previews) return failPreview("unavailable")
+        if (isPreviewRead(block.params)) return readPreview(config, block)
         const request = parsePreviewRender(block.params)
         if (!request) return failPreview("invalid_input")
         const signal = config.taskState.operationSignal
@@ -65,17 +67,11 @@ export class RenderUiToolHandler implements IToolHandler {
         const entry = mediaFormat ? commit.files[0] : commit.files.find((file) => file.path === "index.html")
         const sourcePath = request.file ?? (block.params.change !== undefined ? entry?.path : undefined)
         await showPreview(config, block, { ...preview, sourcePath, inline: inlinePreview(preview, commit.files) })
-        if (!request.run) return formatResponse.previewResult({ status: "saved", ...preview, parentId })
-        // A recovered or replayed commit may report its existing revision but never start it again.
-        const requested =
-            commit.created &&
-            !signal?.aborted &&
-            (await config.callbacks.runPreview?.({ previewId, versionId }, signal).catch(() => false))
         return formatResponse.previewResult({
             status: "saved",
             ...preview,
             parentId,
-            run: requested ? "requested" : "not_started",
+            ...(request.run && { run: "not_started" }),
         })
     }
 }

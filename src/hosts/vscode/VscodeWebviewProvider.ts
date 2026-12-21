@@ -9,7 +9,7 @@ import type { ClineExtensionContext } from "@/shared/cline"
 import type { ExtensionMessage } from "@/shared/ExtensionMessage"
 import { Logger } from "@/shared/services/Logger"
 import { WebviewMessage } from "@/shared/WebviewMessage"
-import { VideoChannel } from "./ui-preview/VideoChannel"
+import { VideoChannel } from "./preview/VideoChannel"
 import { createVscodeWebviewLiveness } from "./webview/VscodeWebviewLiveness"
 import type { WebviewLivenessMonitor } from "./webview/WebviewLivenessMonitor"
 

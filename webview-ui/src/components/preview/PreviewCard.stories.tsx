@@ -1,15 +1,17 @@
+import { inlinePreview, mediaSource, previewBytes } from "@shared/preview"
 import type { UiLanguage } from "@shared/UiLanguage"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ExtensionStateContext, useExtensionState } from "@/context/ExtensionStateContext"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import { TaskServiceClient } from "@/services/grpc-client"
-import { uiPreviewDocument } from "../../../../src/hosts/vscode/ui-preview/UiPreviewDocument"
-import { previewLabels } from "../../../../src/hosts/vscode/ui-preview/UiPreviewLabels"
+import { previewDocument } from "../../../../src/hosts/vscode/preview/PreviewDocument"
+import { previewLabels } from "../../../../src/hosts/vscode/preview/PreviewLabels"
 import { StorybookThemes } from "../../../.storybook/themes"
-import { UiPreviewCard } from "./UiPreviewCard"
+import { PreviewCard } from "./PreviewCard"
+import { counter, cycle, type PreviewSample, recordSunset, sunset } from "./previewSamples"
 
-const TASK_ID = "ui-preview-story"
+const TASK_ID = "preview-story"
 const OPENING_ID = "story-opening"
 const PREVIEW_ID = "story-prototype"
 const INITIAL = "11111111-original"
@@ -36,6 +38,17 @@ function notesFixture(title: string): Map<string, string> {
     ])
 }
 
+/** Storybook runs without HostBridge, so only the browser can choose the download destination. */
+function downloadFile(path: string, content: string) {
+    const bytes = previewBytes({ path, content })
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }))
+    const link = document.createElement("a")
+    link.href = url
+    link.download = path.split("/").at(-1)!
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 function storyDocument(nonce: string) {
     const script = `<script nonce="${nonce}">`
     const bridge = `${script}
@@ -49,7 +62,7 @@ function storyDocument(nonce: string) {
             document.body.classList.toggle('vscode-dark', !data.light);
         });
     </script>`
-    return uiPreviewDocument(nonce).replace(script, `${bridge}\n${script}`)
+    return previewDocument(nonce).replace(script, `${bridge}\n${script}`)
 }
 
 function sendTheme(frame: HTMLIFrameElement | null, theme: Theme) {
@@ -61,13 +74,22 @@ function PreviewStory({
     cardWidth,
     readOnly,
     theme = "dark",
+    sample,
 }: {
+    sample?: PreviewSample
     language: UiLanguage
     cardWidth: number
     readOnly: boolean
     theme?: Theme
 }) {
     const base = useExtensionState()
+    const initial = useMemo(
+        () =>
+            sample ? new Map<string, string>([[sample.path, sample.content], ...(sample.assets ?? [])]) : notesFixture("Notes"),
+        [sample],
+    )
+    const title = sample?.path ?? TITLE
+    const preview = { title, previewId: PREVIEW_ID, versionId: INITIAL, framework: "html", mediaFormat: sample?.format } as const
     const [visible, setVisible] = useState(false)
     const frame = useRef<HTMLIFrameElement>(null)
     const channel = useMemo(() => crypto.randomUUID(), [])
@@ -76,12 +98,11 @@ function PreviewStory({
     palette.current = theme
     useEffect(() => sendTheme(frame.current, theme), [theme])
     useEffect(() => {
-        const versions = new Map([
-            [INITIAL, notesFixture("Notes")],
-            [LATEST, notesFixture("My notes")],
-        ])
-        let draftBase = LATEST
-        let draft = notesFixture("My drafts")
+        const versions = new Map([[INITIAL, initial]])
+        if (!sample) versions.set(LATEST, notesFixture("My notes"))
+        let draftBase = sample ? INITIAL : LATEST
+        let draft = sample ? new Map(initial) : notesFixture("My drafts")
+        let hasDraft = !sample
         let selected = INITIAL
         let epoch = -1
         const files = (values: Map<string, string>) => Array.from(values, ([path, content]) => ({ path, content }))
@@ -97,14 +118,15 @@ function PreviewStory({
                     kind: "document",
                     channel,
                     epoch: ++epoch,
-                    title: TITLE,
+                    title,
                     framework: "html",
+                    media: sample?.format && { format: sample.format, src: mediaSource(sample.format, source.get(sample.path)!) },
                     versionId: selected,
                     versions: [...versions.keys()],
                     files: files(source),
                     writable: !readOnly,
-                    draftBaseId: readOnly ? undefined : draftBase,
-                    draftFiles: !readOnly && selected === draftBase ? files(draft) : undefined,
+                    draftBaseId: !readOnly && hasDraft ? draftBase : undefined,
+                    draftFiles: !readOnly && hasDraft && selected === draftBase ? files(draft) : undefined,
                     labels,
                 },
                 "*",
@@ -130,6 +152,7 @@ function PreviewStory({
                 case "edit":
                     if (!readOnly && selected === draftBase && draft.has(data.path) && typeof data.content === "string") {
                         draft.set(data.path, data.content)
+                        hasDraft = true
                     }
                     break
                 case "continueVersion":
@@ -147,6 +170,21 @@ function PreviewStory({
                         "*",
                     )
                     break
+                case "save": {
+                    const current = !readOnly && selected === draftBase ? draft : versions.get(selected)
+                    const content = current?.get(data.path)
+                    let text = labels.saveFailed
+                    if (content !== undefined) {
+                        try {
+                            downloadFile(data.path, content)
+                            text = language === "zh-CN" ? "已请求浏览器下载文件。" : "Browser download requested."
+                        } catch {
+                            text = labels.saveFailed
+                        }
+                    }
+                    frame.current.contentWindow?.postMessage({ kind: "status", channel, epoch, text, writable: !readOnly }, "*")
+                    break
+                }
                 case "publish":
                     if (!readOnly && selected === draftBase) {
                         selected = `${String(versions.size + 1).padStart(8, "0")}-saved`
@@ -159,7 +197,7 @@ function PreviewStory({
             }
         }
 
-        const original = TaskServiceClient.openUiPreview
+        const original = TaskServiceClient.openPreview
         const open: typeof original = async (request) => {
             if (request.taskId !== TASK_ID) return original(request)
             if (request.taskInstanceId !== OPENING_ID || request.previewId !== PREVIEW_ID || !versions.has(request.versionId)) {
@@ -171,12 +209,12 @@ function PreviewStory({
             return {}
         }
         window.addEventListener("message", receive)
-        TaskServiceClient.openUiPreview = open
+        TaskServiceClient.openPreview = open
         return () => {
             window.removeEventListener("message", receive)
-            if (TaskServiceClient.openUiPreview === open) TaskServiceClient.openUiPreview = original
+            if (TaskServiceClient.openPreview === open) TaskServiceClient.openPreview = original
         }
-    }, [channel, language, readOnly])
+    }, [channel, initial, language, readOnly, sample, title])
 
     return (
         <ExtensionStateContext.Provider
@@ -196,17 +234,30 @@ function PreviewStory({
                     <div
                         className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,230px),1fr))] gap-2"
                         style={{ maxWidth: cardWidth }}>
-                        <UiPreviewCard preview={{ title: TITLE, previewId: PREVIEW_ID, versionId: INITIAL, framework: "html" }} />
-                        <UiPreviewCard preview={{ title: TITLE, previewId: PREVIEW_ID, versionId: LATEST, framework: "html" }} />
+                        <PreviewCard
+                            preview={{
+                                ...preview,
+                                inline: inlinePreview(
+                                    preview,
+                                    Array.from(initial, ([path, content]) => ({ path, content })),
+                                ),
+                            }}
+                        />
+                        {!sample && <PreviewCard preview={{ ...preview, versionId: LATEST }} />}
                     </div>
                     {visible ? (
-                        <iframe
-                            className="block h-[min(760px,80vh)] w-full min-w-0 border border-editor-group-border"
-                            ref={frame}
-                            sandbox="allow-scripts"
-                            srcDoc={document}
-                            title={language === "zh-CN" ? "UI 预览编辑器" : "UI preview editor"}
-                        />
+                        <div className="fixed inset-0 z-40 flex flex-col bg-background">
+                            <button className="self-end px-3 py-1" onClick={() => setVisible(false)} type="button">
+                                {language === "zh-CN" ? "关闭编辑器" : "Close editor"}
+                            </button>
+                            <iframe
+                                className="block min-h-0 w-full min-w-0 flex-1 border-0"
+                                ref={frame}
+                                sandbox="allow-scripts"
+                                srcDoc={document}
+                                title={language === "zh-CN" ? "预览编辑器" : "Preview editor"}
+                            />
+                        </div>
                     ) : null}
                 </div>
             </UiLanguageProvider>
@@ -215,9 +266,11 @@ function PreviewStory({
 }
 
 const meta = {
-    title: "Chat/UI Preview",
+    title: "Chat/Preview",
     component: PreviewStory,
-    render: (args, { globals }) => <PreviewStory {...args} theme={globals.theme === "vs_light" ? "light" : "dark"} />,
+    render: (args, { globals, loaded }) => (
+        <PreviewStory {...args} sample={loaded.sample} theme={globals.theme === "vs_light" ? "light" : "dark"} />
+    ),
     args: { cardWidth: 960, language: "zh-CN", readOnly: false },
     parameters: { options: { showPanel: false } },
 } satisfies Meta<typeof PreviewStory>
@@ -225,6 +278,10 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+export const Svg: Story = { name: "SVG", loaders: [() => ({ sample: cycle })] }
+export const Image: Story = { name: "PNG", loaders: [() => ({ sample: sunset })] }
+export const Mp4: Story = { name: "MP4", loaders: [async () => ({ sample: await recordSunset() })] }
+export const Html: Story = { name: "HTML", loaders: [() => ({ sample: counter })] }
 export const Interactive: Story = {}
 export const Light: Story = { globals: { theme: "vs_light" } }
 export const Dark: Story = { globals: { theme: "vs_dark" } }

@@ -1,20 +1,21 @@
 import { randomBytes, randomUUID } from "node:crypto"
-import { type PreviewDraft, PreviewError } from "@core/ui-preview/PreviewData"
-import type { PreviewService } from "@core/ui-preview/PreviewService"
+import path from "node:path"
+import { type PreviewDraft, PreviewError } from "@core/preview/PreviewData"
+import type { PreviewService } from "@core/preview/PreviewService"
+import { mediaSource, standaloneFormat } from "@shared/preview"
 import { Logger } from "@shared/services/Logger"
-import { mediaSource, standaloneFormat } from "@shared/ui-preview"
 import * as vscode from "vscode"
 import type { OpenPreviewPanel } from "@/hosts/host-provider"
-import { uiPreviewDocument } from "./UiPreviewDocument"
-import { previewLabels } from "./UiPreviewLabels"
+import { previewDocument } from "./PreviewDocument"
+import { previewLabels } from "./PreviewLabels"
 
 const DRAFT_DELAY_MS = 250
-const VIEW_TYPE = "dline.uiPreview"
+const VIEW_TYPE = "dline.preview"
 
 type Snapshot = Awaited<ReturnType<PreviewService["editorSnapshot"]>>
 
 /** One editor tab per task and prototype, without a Task or Controller of its own. */
-export class UiPreviewPanels {
+export class PreviewPanels {
     private readonly openPanels = new Map<string, PreviewPanel>()
 
     async open(input: OpenPreviewPanel): Promise<void> {
@@ -46,6 +47,8 @@ class PreviewPanel {
     private pending: Promise<void> = Promise.resolve()
     private draft?: PreviewDraft
     private draftTimer?: ReturnType<typeof setTimeout>
+    private readonly lifetime = new AbortController()
+    private lastSave?: { file: string; destination: string }
 
     constructor(
         private readonly panel: vscode.WebviewPanel,
@@ -58,6 +61,7 @@ class PreviewPanel {
         })
         panel.onDidDispose(() => {
             this.closed = true
+            this.lifetime.abort()
             receiver.dispose()
             void this.enqueue(async () => {
                 try {
@@ -67,7 +71,7 @@ class PreviewPanel {
                 }
             })
         })
-        panel.webview.html = uiPreviewDocument(this.channel)
+        panel.webview.html = previewDocument(this.channel)
     }
 
     async reveal(input: OpenPreviewPanel): Promise<boolean> {
@@ -77,7 +81,7 @@ class PreviewPanel {
             if (this.closed) return false
             this.input = input
             this.panel.reveal()
-            if (this.ready) await this.show(input.versionId, { runWhenReady: input.runWhenReady })
+            if (this.ready) await this.show(input.versionId)
             return !this.closed
         })
         this.pending = result.then(
@@ -96,11 +100,15 @@ class PreviewPanel {
         if (message.kind === "ready") {
             if (this.ready) return
             this.ready = true
-            await this.show(this.input.versionId, { runWhenReady: this.input.runWhenReady })
+            await this.show(this.input.versionId)
             return
         }
         const current = this.snapshot
         if (!current || message.epoch !== this.epoch) return
+        if (message.kind === "save") {
+            await this.saveFile(current, message.path)
+            return
+        }
         if (message.kind === "continueVersion") {
             await this.input.continueWith(current.revision.versionId)
             await this.status(previewLabels(this.input.language).continued)
@@ -120,6 +128,33 @@ class PreviewPanel {
         } else if (message.kind === "publish") {
             await this.publish(current, message.derive === true)
         }
+    }
+
+    private workingFiles(snapshot: Snapshot) {
+        const draft = this.draft ?? snapshot.draft
+        return draft?.baseId === snapshot.revision.versionId ? draft.files : snapshot.files
+    }
+
+    private async saveFile(snapshot: Snapshot, selection: unknown): Promise<void> {
+        // The panel selects a virtual file, never the host destination or arbitrary bytes.
+        const file = this.workingFiles(snapshot).find((entry) => entry.path === selection)
+        if (!file) throw new PreviewError("invalid_input", "Select a file in this revision.")
+        const last = this.lastSave
+        let suggestion: string | undefined
+        if (last) {
+            suggestion =
+                last.file === file.path ? last.destination : path.join(path.dirname(last.destination), path.basename(file.path))
+        }
+        const labels = previewLabels(this.input.language)
+        let destination: string | undefined
+        try {
+            destination = await this.input.saveFile(file, suggestion, this.lifetime.signal)
+        } catch {
+            await this.status(labels.saveFailed)
+            return
+        }
+        if (destination) this.lastSave = { file: file.path, destination }
+        await this.status(destination ? `${labels.fileSaved} ${destination}` : labels.saveCancelled)
     }
 
     private async publish(current: Snapshot, derive: boolean): Promise<void> {
@@ -144,7 +179,7 @@ class PreviewPanel {
         await this.show(saved.versionId, { afterPublish: true })
     }
 
-    private async show(versionId: string, display: { afterPublish?: boolean; runWhenReady?: () => boolean } = {}): Promise<void> {
+    private async show(versionId: string, display: { afterPublish?: boolean } = {}): Promise<void> {
         const ref = { previewId: this.input.previewId, versionId }
         const snapshot = await this.input.previews.editorSnapshot(ref)
         if (display.afterPublish && snapshot.draft) {
@@ -157,7 +192,7 @@ class PreviewPanel {
             }
         }
         if (this.closed) return
-        this.input = { ...this.input, versionId, runWhenReady: undefined }
+        this.input = { ...this.input, versionId }
         this.snapshot = snapshot
         const writable = this.input.previews.isWritable()
         const draft = writable ? snapshot.draft : undefined
@@ -169,7 +204,6 @@ class PreviewPanel {
             title: snapshot.revision.title,
             framework: snapshot.revision.framework,
             media: format && { format, src: mediaSource(format, snapshot.files[0].content) },
-            run: display.runWhenReady?.() === true,
             versionId,
             versions: snapshot.versions,
             files: snapshot.files,
@@ -182,7 +216,7 @@ class PreviewPanel {
 
     private edit(snapshot: Snapshot, path: string, content: string): void {
         const revision = snapshot.revision
-        const files = this.draft?.files ?? (snapshot.draft?.baseId === revision.versionId ? snapshot.draft.files : snapshot.files)
+        const files = this.workingFiles(snapshot)
         if (!files.some((file) => file.path === path)) return
         // A different version has its own working state; do not silently replace an older draft.
         if (snapshot.draft && snapshot.draft.baseId !== revision.versionId) return
@@ -210,14 +244,14 @@ class PreviewPanel {
         try {
             await this.panel.webview.postMessage({ ...message, channel: this.channel })
         } catch (error) {
-            if (!this.closed) Logger.warn("Failed to send a UI preview editor message", error)
+            if (!this.closed) Logger.warn("Failed to send a preview editor message", error)
         }
     }
 
     private async report(error: unknown): Promise<void> {
         const code = error instanceof PreviewError ? error.code : "unavailable"
         if (this.closed) {
-            Logger.warn(`Failed to finish a closing UI preview request (${code})`)
+            Logger.warn(`Failed to finish a closing preview request (${code})`)
             return
         }
         await this.status(previewLabels(this.input.language).requestFailed(code))

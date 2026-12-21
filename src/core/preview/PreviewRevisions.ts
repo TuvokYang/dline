@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import path from "node:path"
-import { mediaSource, standaloneFormat } from "@shared/ui-preview"
+import { mediaSource, standaloneFormat } from "@shared/preview"
 import {
     hashText,
     type PreviewChange,

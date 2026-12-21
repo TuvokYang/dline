@@ -91,7 +91,7 @@ describe("ToolAdmissionRegistry", () => {
         expect(admission.outcome).toBe("admitted")
     })
 
-    it("publishes inline previews without a dialog while preserving file ceilings and viewer decisions", () => {
+    it("publishes inline previews without a dialog while preserving file ceilings and virtual read boundaries", () => {
         const preview = (params: ToolUse["params"], current = snapshot()) =>
             prepareRegisteredToolAdmission({
                 canonicalToolName: DlineDefaultTool.PREVIEW,
@@ -108,6 +108,8 @@ describe("ToolAdmissionRegistry", () => {
         })
         for (const params of [
             { content: "<svg />" },
+            { content: "<svg />", run: "true" },
+            { change, run: "true" },
             { change, run: "false" },
             { path: "src/demo.svg" },
             { path: "clips/scene.MP4" },
@@ -129,7 +131,11 @@ describe("ToolAdmissionRegistry", () => {
         expect(file).toMatchObject({ outcome: "admitted", decision: { kind: "manual", scope: "read_workspace" } })
         if (file.outcome !== "admitted") throw new Error("Missing file preview admission")
         expect(JSON.parse(file.presentation?.body ?? "{}").path).toBe("src/demo.svg")
-        expect(preview({ change, run: "true" })).toMatchObject({ decision: { kind: "manual" } })
+        const ref = { preview_id: "f8d5eed3-da79-43f9-8e8b-21fe568fff38", version_id: "3293d510-db61-4f2f-b6db-a71ec2520c35" }
+        expect(preview({ ...ref, path: "index.html" })).toMatchObject({ decision: { scope: "read_workspace" } })
+        expect(preview({ preview_id: ref.preview_id, path: "demo.svg" }).outcome).toBe("rejected")
+        expect(preview({ ...ref, content: "<svg/>" }).outcome).toBe("rejected")
+        expect(preview({ ...ref, change }).outcome).toBe("rejected")
         expect(preview({ content: "<p>text</p>", path: "demo.html" }).outcome).toBe("rejected")
         expect(preview({ path: "../demo.html" }).outcome).toBe("rejected")
         expect(preview({ path: "demo.html", run: "true" }).outcome).toBe("rejected")

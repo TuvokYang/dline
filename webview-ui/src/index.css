@@ -259,6 +259,29 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         overscroll-behavior-x: contain;
     }
 
+    /* Subtract the fixed header, and in chat also account for the row's top padding. */
+    .preview-card {
+        --preview-height: max(0px, calc(60vh - var(--spacing) * 7));
+    }
+
+    .chat-card-viewport .preview-card {
+        --preview-height: min(60vh - var(--spacing) * 7, max(10vh, 80cqh - var(--spacing) * 9.5));
+    }
+
+    /* Keep ultrawide content intact when the minimum playback area is taller than the picture. */
+    .preview-media {
+        display: block;
+        width: 100%;
+        height: auto;
+        min-height: min(10vh, var(--preview-height));
+        max-height: var(--preview-height);
+        object-fit: contain;
+    }
+
+    video.preview-media {
+        aspect-ratio: auto 16 / 9;
+    }
+
     /* Each open section needs space for its label and at least one line.
        In short lists let the item scroll as a whole, including its metadata. */
     .subagent-sections .subagent-section {

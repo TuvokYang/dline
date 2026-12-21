@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useState } from "react"
 import { userEvent, within } from "storybook/test"
+import { sunset } from "@/components/preview/previewSamples"
 import { createStorybookDecorator } from "@/config/StorybookDecorator"
 import { layoutWorkspaces } from "@/config/storybook/layoutWorkspaces"
 import AutoApproveBar from "../auto-approve-menu/AutoApproveBar"
@@ -14,7 +15,7 @@ import { InputQueuePanel, type InputQueuePanelEntry } from "./InputQueuePanel"
 
 const ENTRIES: InputQueuePanelEntry[] = [
     { id: "a", text: "Check whether the otel collector kept the crash exit logs", images: [], files: [], mode: "queued" },
-    { id: "b", text: "Then summarise the restart timeline in the report", images: [], files: [], mode: "steering" },
+    { id: "b", text: "Check the colors in this screenshot", images: [sunset.content], files: [], mode: "steering" },
     { id: "c", text: "Keep the existing dashboards untouched", images: [], files: [], mode: "queued" },
 ]
 

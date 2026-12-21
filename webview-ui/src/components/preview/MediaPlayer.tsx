@@ -1,7 +1,7 @@
-import { inlineMedia, type PreviewFrames, type VideoResult } from "@shared/ui-preview"
+import { inlineMedia, type PreviewFrames, type VideoResult } from "@shared/preview"
 import DOMPurify from "dompurify"
 import { PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, Volume2Icon, VolumeXIcon } from "lucide-react"
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { InlineMedia } from "@/components/common/InlineMedia"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -13,6 +13,7 @@ export type PlaybackError = "decode" | "failed" | "unsupported"
 interface PlayerProps {
     src: string | Extract<VideoResult, { url: string }>
     onError: (error?: PlaybackError) => void
+    onRatio: (ratio: number) => void
     title: string
     poster?: string
     frames?: PreviewFrames
@@ -71,16 +72,33 @@ function animatedSvg(src: string) {
     if (!/<animate(?:Transform|Motion)?\b|@keyframes\b/i.test(svg)) return undefined
     const fragment = DOMPurify.sanitize(svg, {
         USE_PROFILES: { svg: true, svgFilters: true },
-        ADD_TAGS: ["animate", "animateTransform", "animateMotion", "style"],
-        ADD_ATTR: ["attributeName", "repeatCount", "dur", "values", "from", "to", "begin", "path"],
-        FORBID_TAGS: ["script", "foreignObject", "a", "set", "image", "use"],
-        FORBID_ATTR: ["href", "xlink:href"],
+        ADD_TAGS: ["animate", "animateTransform", "animateMotion", "style", "use"],
+        ADD_ATTR: ["attributeName", "repeatCount", "dur", "values", "from", "to", "begin", "path", "additive"],
+        FORBID_TAGS: ["script", "foreignObject", "a", "set", "image"],
         RETURN_DOM_FRAGMENT: true,
     })
     const root = fragment.querySelector("svg")
     if (!root) return undefined
+    // Permit only local definitions. SMIL must not retarget references after sanitization.
+    for (const node of root.querySelectorAll("*")) {
+        if (/href$/i.test(node.getAttribute("attributeName")?.trim() ?? "")) node.remove()
+        for (const name of ["href", "xlink:href"]) {
+            const value = node.getAttribute(name)
+            if (value !== null && !/^#[\w.:-]+$/.test(value)) node.removeAttribute(name)
+        }
+    }
+    const box = root
+        .getAttribute("viewBox")
+        ?.trim()
+        .split(/[\s,]+/)
+        .map(Number)
+    const width = box?.[2] ?? Number.parseFloat(root.getAttribute("width") ?? "")
+    const height = box?.[3] ?? Number.parseFloat(root.getAttribute("height") ?? "")
+    const ratio = width > 0 && height > 0 && Number.isFinite(width / height) ? width / height : 2
+    if (!box && width > 0 && height > 0) root.setAttribute("viewBox", `0 0 ${width} ${height}`)
     const policy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
-    return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><style>body{margin:0}svg{display:block;width:100vw;height:100vh}</style>${root.outerHTML}`
+    const html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><style>body{margin:0}body>svg{display:block;width:100vw;height:100vh}</style>${root.outerHTML}`
+    return { html, ratio }
 }
 
 function blobSource(src: string) {
@@ -106,7 +124,7 @@ function useVideoSource(src: PlayerProps["src"], enabled: boolean) {
     return video
 }
 
-export function MediaPlayer({ src, title, poster, frames, toolbar, expanded, onError }: PlayerProps) {
+export function MediaPlayer({ src, title, poster, frames, toolbar, expanded, onError, onRatio }: PlayerProps) {
     const { t } = useUiTranslation()
     const frame = useRef<HTMLIFrameElement>(null)
     const [playing, setPlaying] = useState(false)
@@ -115,6 +133,9 @@ export function MediaPlayer({ src, title, poster, frames, toolbar, expanded, onE
     const [time, setTime] = useState(0)
     const format = typeof src === "string" ? inlineMedia(src) : src.format
     const animation = useMemo(() => (format === "svg" && typeof src === "string" ? animatedSvg(src) : undefined), [format, src])
+    useLayoutEffect(() => {
+        if (animation) onRatio(animation.ratio)
+    }, [animation, onRatio])
     const [fallback, setFallback] = useState(false)
     const video = useVideoSource(src, !fallback && (format === "mp4" || format === "webm"))
     const position = useRef(0)
@@ -177,7 +198,7 @@ export function MediaPlayer({ src, title, poster, frames, toolbar, expanded, onE
     }, [expanded, video, updateSvg])
 
     if (typeof src === "string" && !animation && format !== "mp4" && format !== "webm") {
-        return <InlineMedia alt={title} src={src} />
+        return <InlineMedia alt={title} onRatio={onRatio} src={src} />
     }
 
     function playback(play: boolean, rewind = false) {
@@ -221,32 +242,37 @@ export function MediaPlayer({ src, title, poster, frames, toolbar, expanded, onE
         <div className="group/player relative min-w-0" data-testid="preview-player">
             {animation ? (
                 <iframe
-                    className="block h-[min(18rem,45vh)] w-full border-0"
+                    className="preview-media border-0"
                     onLoad={() => updateSvg(false, true)}
                     ref={frame}
                     referrerPolicy="no-referrer"
                     sandbox="allow-same-origin"
-                    srcDoc={animation}
+                    srcDoc={animation.html}
+                    style={{ aspectRatio: animation.ratio }}
                     title={title}
                 />
             ) : fallback && frames ? (
                 <img
                     alt={title}
-                    className="block max-h-[55vh] min-h-32 w-full object-contain"
+                    className="preview-media"
                     data-testid="preview-keyframe"
                     onError={() => onError("decode")}
+                    onLoad={({ currentTarget }) => onRatio(currentTarget.naturalWidth / currentTarget.naturalHeight)}
                     src={frames.images[Math.min(frames.images.length - 1, Math.floor(time / frames.interval))]}
                 />
             ) : (
                 <video
                     aria-label={title}
-                    className="block max-h-[55vh] min-h-32 w-full object-contain"
+                    className="preview-media"
                     muted={muted}
                     onDurationChange={({ currentTarget }) => {
                         if (Number.isFinite(currentTarget.duration)) setDuration(currentTarget.duration)
                     }}
                     onEnded={() => setPlaying(false)}
                     onError={({ currentTarget }) => loadFailed(currentTarget.error?.code)}
+                    onLoadedMetadata={({ currentTarget }) => {
+                        if (currentTarget.videoHeight) onRatio(currentTarget.videoWidth / currentTarget.videoHeight)
+                    }}
                     onPause={() => setPlaying(false)}
                     onPlay={() => setPlaying(true)}
                     onTimeUpdate={({ currentTarget }) => setTime(currentTarget.currentTime)}

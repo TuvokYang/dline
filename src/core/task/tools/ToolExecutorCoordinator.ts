@@ -36,11 +36,11 @@ import { LoadMcpDocumentationHandler } from "./handlers/LoadMcpDocumentationHand
 import { MakePlanHandler } from "./handlers/MakePlanHandler"
 import { NewTaskHandler } from "./handlers/NewTaskHandler"
 import { PhaseReportHandler } from "./handlers/PhaseReportHandler"
+import { ReadPreviewToolHandler } from "./handlers/PreviewRead"
+import { PreviewToolHandler } from "./handlers/PreviewToolHandler"
 import { QnaRespondHandler } from "./handlers/QnaRespondHandler"
 import { ReadFileToolHandler } from "./handlers/ReadFileToolHandler"
-import { ReadUiPreviewToolHandler } from "./handlers/ReadUiPreviewToolHandler"
 import { RenameSymbolHandler } from "./handlers/RenameSymbolHandler"
-import { RenderUiToolHandler } from "./handlers/RenderUiToolHandler"
 import { ReplaceTextHandler } from "./handlers/ReplaceTextHandler"
 import { ReportBugHandler } from "./handlers/ReportBugHandler"
 import { SearchFilesToolHandler } from "./handlers/SearchFilesToolHandler"
@@ -261,9 +261,9 @@ export class ToolExecutorCoordinator {
             new SharedToolHandler(DlineDefaultTool.NEW_RULE, new WriteToFileToolHandler(v)),
         [DlineDefaultTool.APPLY_PATCH]: (_v: ToolValidator) => new ApplyPatchHandler(_v),
         [DlineDefaultTool.FILESYSTEM_OPERATION]: () => new FilesystemOperationToolHandler(),
-        [DlineDefaultTool.PREVIEW]: () => new RenderUiToolHandler(),
+        [DlineDefaultTool.PREVIEW]: () => new PreviewToolHandler(),
         [DlineDefaultTool.LEGACY_RENDER_UI]: () => undefined,
-        [DlineDefaultTool.READ_UI_PREVIEW]: () => new ReadUiPreviewToolHandler(),
+        [DlineDefaultTool.LEGACY_READ_PREVIEW]: () => new ReadPreviewToolHandler(),
         [DlineDefaultTool.GENERATE_EXPLANATION]: (_v: ToolValidator) => new GenerateExplanationToolHandler(),
         [DlineDefaultTool.GENERATE_IMAGE]: (_v: ToolValidator) => new GenerateImageToolHandler(),
         [DlineDefaultTool.USE_SUBAGENT]: (_v: ToolValidator) => new UseSubagentToolHandler(),

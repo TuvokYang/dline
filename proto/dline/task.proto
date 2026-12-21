@@ -64,8 +64,8 @@ service TaskService {
   rpc getResultInterval(GetResultIntervalRequest) returns (GetResultIntervalResponse);
   // Opens an existing task in a new Editor Tab window
   rpc openTaskInNewWindow(StringRequest) returns (Empty);
-  // Opens a saved UI preview in an editor tab without opening another Task.
-  rpc openUiPreview(OpenUiPreviewRequest) returns (Empty);
+  // Opens a saved preview in an editor tab without opening another Task.
+  rpc openPreview(OpenPreviewRequest) returns (Empty);
   // Spawns a new sub-task from the parent task's context
   rpc spawnTask(SpawnTaskRequest) returns (SpawnTaskResponse);
   // Manually refreshes the frozen system prompt cache for a task
@@ -486,14 +486,14 @@ message ExplainChangesRequest {
   int64 message_ts = 2;
 }
 
-// Request for fetching messages (for virtual scrolling)
-message OpenUiPreviewRequest {
+message OpenPreviewRequest {
   string task_id = 1;
   string task_instance_id = 2;
   string preview_id = 3;
   string version_id = 4;
 }
 
+// Request for fetching messages (for virtual scrolling)
 message FetchMessageRequest {
   Metadata metadata = 1;
   // Index in this opening's served message sequence, including the initial task at 0.

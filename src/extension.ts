@@ -48,6 +48,7 @@ import { workspaceResolver } from "./core/workspace"
 import { findMatchingNotebookCell, getContextForCommand, showWebview } from "./hosts/vscode/commandUtils"
 import { abortCommitGeneration, generateCommitMsg } from "./hosts/vscode/commit-message-generator"
 import { registerClineOutputChannel } from "./hosts/vscode/hostbridge/environment/debugLog"
+import { PreviewPanels } from "./hosts/vscode/preview/PreviewPanel"
 import {
     disposeVscodeCommentReviewController,
     getVscodeCommentReviewController,
@@ -58,7 +59,6 @@ import { VscodeTerminalManager } from "./hosts/vscode/terminal/VscodeTerminalMan
 import { VscodeTerminalPool } from "./hosts/vscode/terminal/VscodeTerminalPool"
 import { DefaultVscodeTerminalPoolRuntime } from "./hosts/vscode/terminal/VscodeTerminalPoolRuntime"
 import { VscodeWindowsProcessTreeProvider } from "./hosts/vscode/terminal/VscodeWindowsProcessTreeProvider"
-import { UiPreviewPanels } from "./hosts/vscode/ui-preview/UiPreviewPanel"
 import { VscodeDiffViewProvider } from "./hosts/vscode/VscodeDiffViewProvider"
 import { VscodeWebviewProvider } from "./hosts/vscode/VscodeWebviewProvider"
 import { VscodeWorkspaceTreeWatch } from "./hosts/vscode/VscodeWorkspaceTreeWatch"
@@ -902,7 +902,7 @@ function setupHostProvider(context: ExtensionContext) {
         }
     }
     if (vscode.env.uiKind === vscode.UIKind.Desktop) {
-        const previews = new UiPreviewPanels()
+        const previews = new PreviewPanels()
         HostProvider.get().openPreviewPanel = (input) => previews.open(input)
         context.subscriptions.push(previews)
     }

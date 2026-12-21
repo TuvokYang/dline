@@ -153,7 +153,7 @@ const meta = {
         const file = spyOn(FileServiceClient, "openFileRelativePath").mockResolvedValue({})
         const image = spyOn(UiServiceClient, "getImageArtifact").mockResolvedValue(sampleImage)
         const preview = spyOn(UiServiceClient, "getImagePreview").mockResolvedValue(sampleImage)
-        const editor = spyOn(TaskServiceClient, "openUiPreview").mockResolvedValue({})
+        const editor = spyOn(TaskServiceClient, "openPreview").mockResolvedValue({})
         return () => {
             restore()
             log.mockRestore()

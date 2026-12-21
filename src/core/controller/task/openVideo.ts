@@ -1,9 +1,9 @@
+import { PreviewError, videoFormat } from "@core/preview/PreviewData"
+import { PreviewService } from "@core/preview/PreviewService"
+import { type PreviewSource, withPreviewFile } from "@core/preview/WorkspacePreview"
 import { resolveInstanceLayout } from "@core/storage/instance"
-import { PreviewError, videoFormat } from "@core/ui-preview/PreviewData"
-import { PreviewService } from "@core/ui-preview/PreviewService"
-import { type PreviewSource, withPreviewFile } from "@core/ui-preview/WorkspacePreview"
 import { isMultiRootEnabled } from "@core/workspace/multi-root-utils"
-import type { VideoRequest } from "@shared/ui-preview"
+import type { VideoRequest } from "@shared/preview"
 import type { Controller } from ".."
 import { currentOpening } from "./opened-task"
 

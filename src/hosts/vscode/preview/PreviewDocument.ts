@@ -1,7 +1,7 @@
-import { previewFrameScript } from "./UiPreviewFrame"
+import { previewFrameScript } from "./PreviewFrame"
 
 /** Editor chrome owns the VS Code bridge; generated scripts run only in the preview frame. */
-export function uiPreviewDocument(nonce: string): string {
+export function previewDocument(nonce: string): string {
     return `<!doctype html>
 <html>
 <head>
@@ -9,7 +9,10 @@ export function uiPreviewDocument(nonce: string): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' data:; style-src 'unsafe-inline' data:; img-src data:; media-src data:; frame-src about:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style nonce="${nonce}">
-body { padding: 16px; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: var(--vscode-font-size, 13px) var(--vscode-font-family, sans-serif); }
+body { box-sizing: border-box; height: 100vh; margin: 0; padding: 10px; display: flex; flex-direction: column; color: var(--vscode-foreground); background: var(--vscode-editor-background); font: var(--vscode-font-size, 13px) var(--vscode-font-family, sans-serif); }
+h1 { font-size: 1.1em; margin: 0 0 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+body > :not(main) { flex: none; }
+main { flex: 1; min-height: 0; }
 html:has(> body.vscode-light), html:has(> body.vscode-high-contrast-light) { color-scheme: light; }
 html:has(> body.vscode-dark), html:has(> body.vscode-high-contrast) { color-scheme: dark; }
 header, nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
@@ -27,16 +30,16 @@ nav button:hover:not(:disabled), .icon-button:hover:not(:disabled) { background:
 nav button[aria-pressed="true"] { background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); border-color: var(--vscode-contrastActiveBorder, transparent); }
 .icon-button { display: inline-grid; place-items: center; padding: 0; inline-size: 26px; }
 #runToggle:not([data-running="true"]) [data-glyph="stop"], #runToggle[data-running="true"] [data-glyph="play"] { display: none; }
-main[data-view="split"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-textarea { font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); width: 100%; min-height: 60vh; box-sizing: border-box; resize: vertical; padding: 10px; color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); border: 1px solid var(--vscode-editorGroup-border); }
-#preview { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; border: 1px solid var(--vscode-editorGroup-border); min-height: 160px; padding: 12px; }
+main[data-view="split"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 10px; }
+textarea { display: block; font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); width: 100%; height: 100%; min-height: 0; box-sizing: border-box; resize: none; padding: 10px; color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); border: 1px solid var(--vscode-editorGroup-border); }
+#preview { box-sizing: border-box; inline-size: 100%; block-size: 100%; min-inline-size: 0; min-block-size: 0; overflow: auto; }
 #preview.mobile { inline-size: min(100%, 390px); margin-inline: auto; }
-#preview:has(iframe) { padding: 0; }
-#preview iframe { display: block; inline-size: 100%; block-size: 60vh; border: 0; background: white; }
-#preview :is(img, video) { display: block; max-inline-size: 100%; max-block-size: 75vh; margin-inline: auto; }
+#preview :is(iframe, img, video) { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; border: 0; }
+#preview iframe { background: white; }
 [hidden] { display: none !important; }
-#status { color: var(--vscode-descriptionForeground); min-height: 1.4em; }
-@media (max-width: 720px) { main[data-view="split"] { grid-template-columns: 1fr; } }
+#status { color: var(--vscode-descriptionForeground); margin: 0 0 8px; overflow-wrap: anywhere; }
+#status:empty { display: none; }
+@media (max-width: 720px) { main[data-view="split"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); } }
 </style>
 </head>
 <body>
@@ -51,7 +54,8 @@ textarea { font-family: var(--vscode-editor-font-family); font-size: var(--vscod
     </button>
 </div>
 <label><span id="fileLabel"></span> <select id="files"></select></label>
-<button id="draft" hidden></button><button id="save" class="primary" disabled></button><button id="derive" class="primary" hidden></button>
+<button id="save" class="primary" disabled></button><button id="draft" hidden></button>
+<button id="publish" disabled></button><button id="derive" hidden></button>
 </header>
 <nav id="controls">
 <button id="sourceView" aria-pressed="true"></button><button id="previewView" aria-pressed="false"></button><button id="splitView" aria-pressed="false"></button>
@@ -119,8 +123,9 @@ function showFiles(next) {
 function setBusy(value) {
     busy = value;
     el('source').readOnly = busy || !editable;
-    el('save').disabled = busy || !editable || !onLatest;
-    el('derive').disabled = busy;
+    el('save').disabled = busy;
+    el('files').disabled = busy;
+    updateVersionActions();
     el('versions').disabled = busy;
     el('draft').disabled = busy;
     el('continueVersion').disabled = busy;
@@ -172,9 +177,16 @@ function runSelected() {
         el('status').textContent = error.message === 'entry_missing' ? labels.entryMissing : labels.resourceMissing;
     }
 }
+function hasChanges() {
+    return files.some((file, index) => saved[index]?.content !== file.content);
+}
+function updateVersionActions() {
+    const disabled = busy || !editable || !hasChanges();
+    el('publish').disabled = disabled || !onLatest;
+    el('derive').disabled = disabled || onLatest;
+}
 function applyEdits(derive) {
-    if (!editable || busy) return;
-    if (!files.some((file, index) => saved[index]?.content !== file.content)) return;
+    if (!editable || busy || !hasChanges()) return;
     setBusy(true);
     post('publish', { derive });
 }
@@ -182,6 +194,7 @@ function changeFile() {
     const file = files.find(file => file.path === el('files').value);
     if (!file) return;
     file.content = el('source').value;
+    updateVersionActions();
     post('edit', { path: file.path, content: file.content });
 }
 window.addEventListener('message', ({ data }) => {
@@ -221,12 +234,14 @@ window.addEventListener('message', ({ data }) => {
     el('status').textContent = otherDraft ? labels.otherDraft : (data.writable ? '' : labels.readOnly);
     el('draft').hidden = !otherDraft;
     el('derive').hidden = !editable || onLatest;
-    setBusy(false);
+    el('publish').hidden = editable && !onLatest;
     saved = data.files;
     options(el('versions'), data.versions.slice().reverse(), value => value.slice(0, 8), data.versionId);
     showFiles((data.draftFiles ?? saved).map(file => ({ ...file })));
+    setBusy(false);
     if (data.media) showMedia(data.media, data.title);
-    else if (data.run === true) runSelected();
+    else if (canRun && data.writable && !data.draftBaseId && epoch === 0) runSelected();
+    else if (data.draftBaseId && el('layout').dataset.view === 'preview') setView('source');
 });
 el('files').addEventListener('change', showFile);
 el('versions').addEventListener('change', () => {
@@ -242,7 +257,12 @@ el('continueVersion').addEventListener('click', () => {
     setBusy(true);
     post('continueVersion');
 });
-el('save').addEventListener('click', () => applyEdits(false));
+el('save').addEventListener('click', () => {
+    if (busy || !el('files').value) return;
+    setBusy(true);
+    post('save', { path: el('files').value });
+});
+el('publish').addEventListener('click', () => applyEdits(false));
 el('derive').addEventListener('click', () => applyEdits(true));
 el('sourceView').addEventListener('click', () => setView('source'));
 el('previewView').addEventListener('click', () => setView('preview'));

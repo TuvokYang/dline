@@ -1,6 +1,6 @@
 import { formatLocalFileLinkTarget, normalizeLocalPath, parseAbsoluteLocalLink } from "@shared/file-link"
+import { inlineMedia, mediaSource } from "@shared/preview"
 import { StringRequest } from "@shared/proto/dline/common"
-import { inlineMedia, mediaSource } from "@shared/ui-preview"
 import { marked } from "marked"
 import type { Root } from "mdast"
 import type { ComponentProps } from "react"
