@@ -10,19 +10,13 @@ import {
     type TaskNoticeResult,
 } from "@shared/proto/dline/ui"
 import { Logger } from "@shared/services/Logger"
-
-export interface DesktopReviews {
-    show(notice: TaskNotice, act: (request: TaskNoticeRequest) => Promise<TaskNoticeResult>, closed: () => void): Promise<void>
-    retire(id: string, mode: Mode): void
-    dispose(): void
-}
+import type { DesktopDelivery } from "./DesktopDelivery"
 
 export interface NoticeHost {
-    readonly reviews?: DesktopReviews
-    reviewUnavailable?(target: TaskFocusTarget, message: string): Promise<void>
+    readonly native?: DesktopDelivery
     readonly remote?: string
     readonly desktop: boolean
-    focused(): boolean
+    focused(): boolean | Promise<boolean>
     language(): string
     recipient(accept: (controller: Controller) => boolean, visibleOnly: boolean): Controller | undefined
     focus(target: TaskFocusTarget): Promise<void>
@@ -77,38 +71,58 @@ export class WindowNotices {
             if (oldest) this.retire(oldest, Mode.EXPIRED)
         }
         this.entries.set(entry.id, entry)
-        if (review && this.host.reviews) {
-            // A review belongs to the native surface, never a Webview subscription.
-            const id = entry.id
-            entry.mode = Mode.CARD
-            const notice = TaskNotice.create({ id, mode: Mode.CARD, card: review.card })
-            void this.host.reviews
-                .show(
-                    notice,
-                    (request) => this.reviewAction(entry, id, request),
-                    () => {
-                        if (entry.id === id) this.retire(entry)
-                    },
-                )
-                .catch(() => {
-                    if (this.entries.get(id) !== entry) return
-                    this.retire(entry)
-                    Logger.warn("[Notifications] Could not display the interactive system notification")
-                    if (review.current()) {
-                        void this.host.reviewUnavailable?.(target, body).catch(() => {
-                            Logger.warn("[Notifications] Could not display the system notification")
-                        })
-                    }
-                })
+        if (this.host.native) {
+            this.deliverNative(entry, this.host.native, review ? Mode.CARD : Mode.DESKTOP)
         } else {
-            const recipient =
-                this.host.desktop && !this.host.focused()
-                    ? this.host.recipient((candidate) => this.streams.has(candidate), false)
-                    : undefined
-            if (recipient) this.deliverBanner(entry, recipient)
-            else this.fallback(entry)
+            void this.deliverClient(entry).catch(() => this.fallback(entry))
         }
         return () => this.retire(entry, Mode.RESOLVED)
+    }
+
+    private async deliverClient(entry: Entry): Promise<void> {
+        const state = this.host.desktop ? this.host.focused() : true
+        const focused = typeof state === "boolean" ? state : await state
+        if (this.entries.get(entry.id) !== entry) return
+        const recipient = focused ? undefined : this.host.recipient((candidate) => this.streams.has(candidate), false)
+        if (recipient) this.deliverBanner(entry, recipient)
+        else this.fallback(entry)
+    }
+
+    private deliverNative(entry: Entry, delivery: DesktopDelivery, mode: Mode.CARD | Mode.DESKTOP): void {
+        const { id, review } = entry
+        entry.mode = mode
+        const notice = TaskNotice.create({
+            id,
+            mode,
+            title: review ? "Dline" : entry.action,
+            body: entry.body,
+            card: mode === Mode.CARD ? review?.card : undefined,
+        })
+        void delivery
+            .show(
+                notice,
+                (request) => {
+                    if (request.id !== id || this.entries.get(id) !== entry) return Promise.resolve(stale)
+                    if (mode === Mode.CARD) return this.reviewAction(entry, id, request)
+                    // Plain reminders are never an approval surface, even for a live review.
+                    return request.action === Action.FOCUS ? this.open(entry) : Promise.resolve(invalid)
+                },
+                () => {
+                    if (this.entries.get(id) === entry) this.retire(entry)
+                },
+            )
+            .catch(() => {
+                if (this.entries.get(id) !== entry) return
+                if (mode === Mode.CARD && review?.current()) {
+                    this.retire(entry)
+                    Logger.warn("[Notifications] Interactive delivery failed; sending a view-only desktop notice")
+                    entry.id = randomUUID()
+                    this.entries.set(entry.id, entry)
+                    this.deliverNative(entry, delivery, Mode.DESKTOP)
+                } else {
+                    this.fallback(entry)
+                }
+            })
     }
 
     private deliverBanner(entry: Entry, controller: Controller): void {
@@ -139,10 +153,13 @@ export class WindowNotices {
         this.entries.delete(entry.id)
         entry.id = randomUUID()
         this.entries.set(entry.id, entry)
+        const zh = this.host.language() === "zh-CN"
+        const action = entry.review || this.host.native ? (zh ? "查看任务" : "View task") : entry.action
+        const body = this.host.native && !entry.review ? (zh ? "Dline：任务已完成" : "Dline: Task completed") : entry.body
         void this.host
-            .prompt(entry.body, entry.review ? (this.host.language() === "zh-CN" ? "查看任务" : "View task") : entry.action)
+            .prompt(body, action)
             .then(async (chosen) => {
-                if (chosen) await this.open(entry)
+                if (chosen && (!entry.review || entry.review.current())) await this.open(entry)
                 else this.retire(entry)
             })
             .catch(() => {
@@ -215,8 +232,7 @@ export class WindowNotices {
 
     private stopDelivery(entry: Entry, mode = Mode.WITHDRAW): void {
         this.confirm(entry)
-        // The submitting surface gets the precise result from its RPC, not an early 'handled elsewhere'.
-        if (entry.mode === Mode.CARD) this.host.reviews?.retire(entry.id, mode)
+        if (!entry.recipient) this.host.native?.retire(entry.id, mode)
         const send = entry.recipient && this.streams.get(entry.recipient)
         entry.recipient = undefined
         entry.mode = undefined
@@ -244,6 +260,5 @@ export class WindowNotices {
     dispose(): void {
         for (const entry of this.entries.values()) this.retire(entry)
         this.streams.clear()
-        this.host.reviews?.dispose()
     }
 }

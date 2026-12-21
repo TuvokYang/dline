@@ -105,7 +105,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }
     setupHostProvider(context)
     const taskFocus = new TaskFocusManager(context.extension.id)
-    const taskNotices = createTaskNotices(context, taskFocus)
+    const taskNotices = await createTaskNotices(context, taskFocus)
     HostProvider.get().taskNotices = taskNotices
     context.subscriptions.push(taskFocus, taskNotices)
     if (IS_DEV && !IS_E2E && DEV_WORKSPACE_FOLDER) {
@@ -306,9 +306,6 @@ export async function activate(context: vscode.ExtensionContext) {
     })()
     context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(DIFF_VIEW_URI_SCHEME, diffContentProvider))
 
-    if (vscode.env.uiKind === vscode.UIKind.Desktop) {
-        HostProvider.get().taskNotificationUri = (target) => taskFocus.createLink(target)
-    }
     const handleUri = async (uri: vscode.Uri) => {
         if (await taskFocus.handleUri(uri)) return
         const url = decodeURIComponent(uri.toString())

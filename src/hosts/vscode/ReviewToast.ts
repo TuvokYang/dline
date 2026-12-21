@@ -29,8 +29,14 @@ function fitsApproval(value: string): boolean {
     return cells <= 2 * LINE_CELLS
 }
 
-export interface ReviewToast {
+export interface NoticeContent {
     xml: string
+    title: string
+    body: string
+    buttons?: { id: string; label: string }[]
+}
+
+export interface ReviewToast extends NoticeContent {
     kind: "question" | "approval" | "focus"
     choices: number
 }
@@ -42,7 +48,7 @@ export interface ToastActivation {
     replyMode?: string
 }
 
-export function reviewToast(card: TaskNoticeCard, language: string): ReviewToast {
+export function reviewToast(card: TaskNoticeCard, language: string, platform: NodeJS.Platform): ReviewToast {
     const zh = language === "zh-CN"
     const question = card.question !== undefined
     const status = question ? (zh ? "待回复" : "Reply needed") : zh ? "待批准" : "Approval needed"
@@ -51,12 +57,10 @@ export function reviewToast(card: TaskNoticeCard, language: string): ReviewToast
         const texts = [title, ...lines].map((line) => `<text>${xml(line)}</text>`).join("")
         return `<toast launch="focus" duration="long"><visual><binding template="ToastGeneric">${texts}</binding></visual>${actions}</toast>`
     }
-    const focus = (): ReviewToast => ({
-        xml: render([zh ? "点击通知，在原任务中查看完整内容并处理。" : "Open the original task to review the full request."]),
-        kind: "focus",
-        choices: 0,
-    })
+    const instruction = zh ? "点击通知，在原任务中查看完整内容并处理。" : "Open the original task to review the full request."
+    const focus = (): ReviewToast => ({ xml: render([instruction]), title, body: instruction, kind: "focus", choices: 0 })
     let payload: string
+    let body: string
     if (card.question !== undefined) {
         if (card.options.length < 2 || card.options.length > MAX_CHOICES || card.question.length > MAX_XML_BYTES) return focus()
         if (
@@ -67,6 +71,14 @@ export function reviewToast(card: TaskNoticeCard, language: string): ReviewToast
             return focus()
         const prompt = readable(card.question)
         if (!prompt) return focus()
+        if (platform !== "win32") {
+            // Button-only surfaces must not silently omit an option or shorten an answer.
+            if (card.options.length > 3 || !card.options.every(fitsApproval) || !fitsApproval(prompt)) return focus()
+            const buttons = card.options.map((label, index) => ({ id: `choice:${index}`, label }))
+            if (platform === "darwin") buttons.push({ id: "reply-text", label: zh ? "文字回复" : "Reply with text" })
+            return { xml: "", title, body: prompt, buttons, kind: "question", choices: card.options.length }
+        }
+        body = prompt
         const items = card.options.map((label, index) => `<selection id="${index}" content="${xml(label)}"/>`).join("")
         // Windows caps each selector at five entries. Never displace an original answer.
         const full = card.options.length === MAX_CHOICES
@@ -82,19 +94,46 @@ export function reviewToast(card: TaskNoticeCard, language: string): ReviewToast
     } else {
         const lines = card.command !== undefined ? [card.directory ?? "", card.command] : [card.tool ?? "", card.detail ?? ""]
         if (card.reason || !lines.every(fitsApproval)) return focus()
+        body = lines.join("\n")
+        if (platform !== "win32") {
+            const buttons = [
+                { id: "reject", label: zh ? "拒绝" : "Reject" },
+                { id: "approve", label: zh ? "批准" : "Approve" },
+            ]
+            return { xml: "", title, body, buttons, kind: "approval", choices: 0 }
+        }
         const note = `<input id="note" type="text" placeHolderContent="${zh ? "补充说明（可选）" : "Additional details (optional)"}"/>`
         const reject = `<action content="${zh ? "拒绝" : "Reject"}" arguments="reject"/>`
         const approve = `<action content="${zh ? "批准" : "Approve"}" arguments="approve"/>`
         payload = render(lines, `<actions>${note}${reject}${approve}</actions>`)
     }
     if (Buffer.byteLength(payload) > MAX_XML_BYTES) return focus()
-    return { xml: payload, kind: question ? "question" : "approval", choices: card.options.length }
+    return { xml: payload, title, body, kind: question ? "question" : "approval", choices: card.options.length }
+}
+
+/** Completion and delivery fallback are navigation-only; never put decisions in a legacy template. */
+export function textToast(title: string, body: string): ReviewToast {
+    const heading = xml(title.slice(0, 100))
+    const message = xml(body.slice(0, 600))
+    return {
+        kind: "focus",
+        choices: 0,
+        title: title.slice(0, 100),
+        body: body.slice(0, 600),
+        xml: `<toast launch="focus"><visual><binding template="ToastText02"><text id="1">${heading}</text><text id="2">${message}</text></binding></visual></toast>`,
+    }
 }
 
 /** Never accept a target, a choice label or a decision not offered by this exact toast. */
 export function toastRequest(id: string, toast: ReviewToast, input: ToastActivation): TaskNoticeRequest | undefined {
     const { action, choice, text, replyMode } = input
     if (action === "focus") return { id, action: Action.FOCUS }
+    if (toast.buttons) {
+        if (choice !== undefined || replyMode !== undefined || !toast.buttons.some((button) => button.id === action)) return
+        if (action === "reply-text") return text.trim() ? { id, action: Action.REPLY, text } : undefined
+        if (text) return
+        if (action.startsWith("choice:")) return { id, action: Action.REPLY, option: Number(action.slice(7)) }
+    }
     if (toast.kind === "approval" && choice === undefined && replyMode === undefined) {
         if (action === "reject") return { id, action: Action.REJECT, text }
         if (action === "approve") return { id, action: Action.APPROVE, text }

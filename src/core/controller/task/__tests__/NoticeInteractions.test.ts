@@ -5,6 +5,7 @@ import type { ActiveTaskSession } from "@core/task/session/ActiveTaskSession"
 import { TaskShell } from "@core/task/shell/TaskShell"
 import { InMemoryTaskPayloadStore } from "@core/task/stores/InMemoryRuntimeStores"
 import { projectCanonicalTaskView } from "@core/task/view/canonical/projectCanonicalTaskView"
+import { BridgeDelivery } from "@integrations/notifications/DesktopDelivery"
 import { WindowNotices } from "@integrations/notifications/WindowNotices"
 import {
     TaskNoticeRequest_Action as Action,
@@ -15,7 +16,7 @@ import {
 } from "@shared/proto/dline/ui"
 import { load } from "cheerio"
 import { expect, it, vi } from "vitest"
-import { WindowsReviews } from "@/hosts/vscode/WindowsReviews"
+import { DesktopReviews } from "@/hosts/vscode/DesktopReviews"
 import type { Controller } from "../.."
 import { DialogNotices } from "../DialogNotices"
 
@@ -31,7 +32,7 @@ function setup(remote?: string) {
         language: () => "en",
         focused: () => true,
         recipient: () => undefined,
-        reviews: {
+        native: {
             async show(event, submit) {
                 messages.push(event)
                 handlers.set(event.id, submit)
@@ -39,7 +40,6 @@ function setup(remote?: string) {
             retire(id, mode) {
                 messages.push(TaskNotice.create({ id, mode }))
             },
-            dispose: () => handlers.clear(),
         },
         prompt: async () => false,
     })
@@ -228,11 +228,11 @@ it("keeps a model choice literal and rejects forged, duplicate and stale replies
 function nativeReview(approval: boolean, options?: string[]) {
     const { notices: base, focus } = setup()
     const activation = deferred<{ action: string; choice?: string; text: string; replyMode?: string }>()
-    const send = vi.fn<ConstructorParameters<typeof WindowsReviews>[1]>(() => activation.promise)
-    const reviews = new WindowsReviews(base.host.language, send)
-    const show = vi.spyOn(reviews, "show")
+    const send = vi.fn<ConstructorParameters<typeof DesktopReviews>[1]>(() => activation.promise)
+    const native = new BridgeDelivery(new DesktopReviews(base.host.language, send))
+    const show = vi.spyOn(native, "show")
     const prompt = vi.fn(async () => false)
-    const notices = new WindowNotices({ ...base.host, reviews, prompt })
+    const notices = new WindowNotices({ ...base.host, native, prompt })
     const task = opening(notices, "source", approval, false, options)
     task.commit()
     task.commit()
@@ -419,10 +419,10 @@ it("waits for the durable question row and publishes it once", () => {
 
 it("keeps commands without a directory focus-only and small structured tools readable", async () => {
     const { notices: base } = setup()
-    const send = vi.fn<ConstructorParameters<typeof WindowsReviews>[1]>(async () => ({ action: "approve", text: "" }))
-    const reviews = new WindowsReviews(base.host.language, send)
-    const show = vi.spyOn(reviews, "show")
-    const notices = new WindowNotices({ ...base.host, reviews })
+    const send = vi.fn<ConstructorParameters<typeof DesktopReviews>[1]>(async () => ({ action: "approve", text: "" }))
+    const native = new BridgeDelivery(new DesktopReviews(base.host.language, send))
+    const show = vi.spyOn(native, "show")
+    const notices = new WindowNotices({ ...base.host, native })
     const incomplete = opening(notices, "incomplete", true)
     incomplete.row.commandWorkingDirectory = undefined
     incomplete.commit()

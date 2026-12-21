@@ -174,7 +174,7 @@ export const composerEn = {
     "chatInput.auto.docs": "Docs",
     "chatInput.auto.notifications": "Enable notifications",
     "chatInput.auto.notificationLocation":
-        "Local Windows alerts can show task details. PowerShell temporarily registers the Dline name and icon for this user until the last alert closes.",
+        "System notifications may show task details. Windows registers the Dline name and icon temporarily until the last host releases the notification module normally.",
     "chatInput.auto.readFiles.label": "Read project files",
     "chatInput.auto.readFiles.short": "Read",
     "chatInput.auto.readFilesExternally.label": "Read all files",

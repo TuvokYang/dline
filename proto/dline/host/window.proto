@@ -2,6 +2,9 @@ syntax = "proto3";
 
 package dline.host;
 
+import "dline/common.proto";
+import "dline/ui.proto";
+
 option go_package = "github.com/cline/grpc-go/host";
 option java_multiple_files = true;
 option java_package = "bot.dline.host.proto";
@@ -16,6 +19,20 @@ service WindowService {
 
   // Shows a notification.
   rpc showMessage(ShowMessageRequest) returns (SelectedResponse);
+
+  // A host-owned OS notification. Only CARD and DESKTOP can be sent. The
+  // unary call ends with one correlated action, dismissal or delivery outcome.
+  // No task link, markup or executable action is supplied by the caller.
+  rpc showDesktopNotice(dline.TaskNotice) returns (dline.TaskNoticeRequest);
+
+  // Idempotently retire one pending notification by its opaque id.
+  rpc withdrawDesktopNotice(dline.StringRequest) returns (dline.Empty);
+
+  // Reports the client environment without exposing editor objects or executable paths.
+  rpc getNoticeEnvironment(dline.Empty) returns (NoticeEnvironment);
+
+  // Only the trusted window coordinator resolves a receipt to this target.
+  rpc focusNotice(NoticeTarget) returns (dline.Empty);
 
   // Prompts the user for input and returns the response.
   rpc showInputBox(ShowInputBoxRequest) returns (ShowInputBoxResponse);
@@ -37,6 +54,19 @@ service WindowService {
 
   // Returns information about the current editor
   rpc getActiveEditor(GetActiveEditorRequest) returns (GetActiveEditorResponse);
+}
+
+message NoticeEnvironment {
+  bool desktop = 1;
+  bool focused = 2;
+  bool native = 3;
+  optional string remote = 4;
+  string language = 5;
+}
+
+message NoticeTarget {
+  string task_id = 1;
+  optional int64 message_ts = 2;
 }
 
 message ShowTextDocumentRequest {

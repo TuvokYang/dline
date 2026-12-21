@@ -66,9 +66,11 @@ The `DLINE_COMMAND_PERMISSIONS` environment variable configures allow and deny r
 
 ## Notifications
 
-Turn on **Enable notifications** at the bottom of the auto-approve menu. It is off by default and does not grant approval. On a local Windows desktop host, Dline requests system notifications for standard approvals and follow-up questions. The workspace, task title, question, options, or operation details may appear on the desktop and in Notification Center. Handle special requests such as starting a new task or changing the checklist in the original task.
+Turn on **Enable notifications** at the bottom of the auto-approve menu. It is off by default and does not grant approval. The workspace, task title, operation details, question, options, and results may appear on the desktop or in Notification Center. Handle special requests such as starting a task or changing the checklist in the original task.
 
-Interactive notifications use Windows PowerShell. On demand, Dline creates a volatile per-user registry key, `HKCU\Software\Classes\AppUserModelId\Dline.TaskReview`, containing only the display name and icon path. It does not overwrite an unrelated existing key. The last notification releases the key; if the process is forcibly stopped, Windows discards any remaining volatile key when it unloads the user hive. Notifications wait up to 15 minutes and can no longer submit after the task ends or the request expires.
+On local Windows, macOS, and Linux desktops, x64 and ARM64 extension hosts load a precompiled module at activation. No local compilation is needed. Approvals, questions, and completions share a worker. Each notification accepts actions for up to 15 minutes. Dismissing one leaves other tasks' notifications active.
+
+On Windows, the first interactive notification uses a volatile per-user registry key, `HKCU\Software\Classes\AppUserModelId\Dline.TaskReview`. Dline writes only the display name and icon path and does not overwrite an unrelated key. When the last host using this identity releases the module normally, Dline removes only its own unchanged key. A forced shutdown can leave the key in place until Windows unloads the user hive.
 
 Expand the Windows notification. If interactive controls are available:
 
@@ -76,9 +78,11 @@ Expand the Windows notification. If interactive controls are available:
 - **Approval needed**: Check the workspace and the full operation, add an optional note, then choose **Reject** or **Approve**. If the operation does not fit in the notification, review and handle it in the original task.
 - Select the notification body to return to the original task and message. Questions appear as plain text; open the task for full Markdown. Collapsing, dismissing, or letting a notification expire does not answer or approve it.
 
-The task must still be active and writable. Windows may store a notification without displaying a banner or may not return an activation. If controls are missing, no notification appears, or the task is still waiting after submission, check the original task before retrying. On other platforms or remote extension hosts, use the alert to return to the original task. No desktop window starts on the remote server.
+On macOS, the first notification may prompt for permission. Action buttons and a separate text reply are available when the host has a usable app identity and the notification delegate is free. Linux requires a desktop session with a D-Bus notification service. Buttons and clicks depend on the desktop environment. Both platforms offer buttons for up to three short choices. For more complex questions, select the notification body to return to the task.
 
-Local task completion keeps the native notification, including click-to-focus on Windows. For a remote task, the completion alert goes to the connected VS Code client, not the server. Use **View task** in the window notification or click the completion banner to open the result.
+You can submit only while the task is active and writable and the request is still pending. If interactive delivery fails explicitly, Dline tries one text-only reminder. If the reminder or a completion notification also fails explicitly, VS Code offers **View task** in the lower right. Clicking the body or **View task** never approves or answers.
+
+The system may suppress banners, omit click events, or keep the window in the background. If the task is still waiting, check its state before submitting again. Remote task alerts go to the connected VS Code client. The remote server does not load a desktop notification module.
 
 ## YOLO mode
 

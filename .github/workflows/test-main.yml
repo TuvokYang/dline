@@ -49,9 +49,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/main-gate.mjs checks
 
+  notifier:
+    name: Native notifications
+    needs: verify-checks
+    uses: ./.github/workflows/notifier.yml
+
   package:
     name: Package production VSIX
-    needs: verify-checks
+    needs: [verify-checks, notifier]
     uses: ./.github/workflows/package.yml
     with:
       profile: release
@@ -60,7 +65,7 @@ jobs:
 
   package-marketplace:
     name: Package production Marketplace VSIX
-    needs: verify-checks
+    needs: [verify-checks, notifier]
     uses: ./.github/workflows/package.yml
     with:
       profile: release

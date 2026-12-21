@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto"
 import type { TaskFocusTarget } from "@shared/ExtensionMessage"
+import { TaskNotice_Mode as Mode, TaskNotice } from "@shared/proto/dline/ui"
 import { execa } from "execa"
 import { platform } from "os"
 import { HostProvider } from "@/hosts/host-provider"
@@ -37,14 +39,6 @@ function escapeAppleScriptString(value: string): string {
     return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
 }
 
-export function escapePowerShellSingleQuotedString(value: string): string {
-    return value.replace(/'/g, "''")
-}
-
-export function encodePowerShellCommand(command: string): string {
-    return Buffer.from(command, "utf16le").toString("base64")
-}
-
 function abbreviateNotificationMessage(message: string, maxLength: number): string {
     const normalizedMessage = message.replace(/\s+/g, " ").trim()
     if (normalizedMessage.length <= maxLength) {
@@ -62,39 +56,6 @@ export function createApprovalNotificationMessage(options: ApprovalNotificationO
     return `${abbreviatedMessage}${suffix}`
 }
 
-/**
- * Note: `title` is not rendered on Windows because the ToastText02 template only exposes
- * two text slots, which we use for subtitle (id=1) and message (id=2).
- */
-export function buildWindowsToastNotificationScript(options: NotificationOptions, launchUri?: string): string {
-    const { subtitle = "", message } = options
-    const safeSubtitle = escapePowerShellSingleQuotedString(subtitle)
-    const safeMessage = escapePowerShellSingleQuotedString(message)
-    const activation = launchUri
-        ? `$xml.DocumentElement.SetAttribute('activationType', 'protocol')
-    $xml.DocumentElement.SetAttribute('launch', '${escapePowerShellSingleQuotedString(launchUri)}')`
-        : ""
-
-    return `
-    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-
-    $subtitle = '${safeSubtitle}'
-    $message = '${safeMessage}'
-
-    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-    $xml.LoadXml('<toast><visual><binding template="ToastText02"><text id="1"></text><text id="2"></text></binding></visual></toast>')
-
-    ${activation}
-    $textNodes = $xml.GetElementsByTagName('text')
-    $textNodes.Item(0).InnerText = $subtitle
-    $textNodes.Item(1).InnerText = $message
-
-    $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('${NOTIFICATION_APP_ID}').Show($toast)
-    `
-}
-
 async function showMacOSNotification(options: NotificationOptions): Promise<void> {
     const { title, subtitle = "", message } = options
 
@@ -104,28 +65,6 @@ async function showMacOSNotification(options: NotificationOptions): Promise<void
         await execaImpl("osascript", ["-e", script])
     } catch (error) {
         throw new Error(`Failed to show macOS notification: ${error}`)
-    }
-}
-
-async function notificationLink(target?: TaskFocusTarget): Promise<string | undefined> {
-    if (!target || !HostProvider.isInitialized()) return undefined
-    try {
-        return await HostProvider.get().taskNotificationUri?.(target)
-    } catch {
-        Logger.warn("[Notifications] Task link unavailable; sending a text-only notification")
-        return undefined
-    }
-}
-
-async function showWindowsNotification(options: NotificationOptions): Promise<void> {
-    const script = buildWindowsToastNotificationScript(options, await notificationLink(options.target))
-    const encodedScript = encodePowerShellCommand(script)
-
-    try {
-        await execaImpl("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodedScript])
-    } catch {
-        // Process errors include the complete encoded message and its activation link.
-        throw new Error("Failed to show Windows notification")
     }
 }
 
@@ -153,6 +92,22 @@ export async function showSystemNotification(options: NotificationOptions): Prom
         const notices = HostProvider.isInitialized() ? HostProvider.get().taskNotices : undefined
         // Interactive questions are announced from the durable dialog, not the handler's preview.
         if (notices && options.kind === "followup") return
+        if (notices?.host.native) {
+            const heading = options.subtitle || title
+            if (options.target) notices.publish(options.target, message, heading)
+            else {
+                // An untargeted alert cannot open a task or submit an interaction.
+                const alert = TaskNotice.create({ id: randomUUID(), mode: Mode.DESKTOP, title: heading, body: message })
+                void notices.host.native
+                    .show(
+                        alert,
+                        async () => ({ accepted: false, result: "no_target" }),
+                        () => {},
+                    )
+                    .catch(() => Logger.warn("[Notifications] Desktop alert unavailable"))
+            }
+            return
+        }
         if (notices?.host.remote) {
             const zh = notices.host.language() === "zh-CN"
             if (options.target) {
@@ -174,7 +129,7 @@ export async function showSystemNotification(options: NotificationOptions): Prom
                 await showMacOSNotification(normalizedOptions)
                 break
             case "win32":
-                await showWindowsNotification(normalizedOptions)
+                Logger.warn("[Notifications] Windows desktop host unavailable")
                 break
             case "linux":
                 await showLinuxNotification(normalizedOptions)

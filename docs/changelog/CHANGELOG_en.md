@@ -6,8 +6,8 @@
 - Choose a workspace folder or Git worktree in the composer for the current task without changing other tasks’ working directories.
 - Pause or resume delivery of individual queued messages and keep paused messages on hold when you reopen the task.
 - Refresh model suggestions and select a model or enter a custom ID for Plan or Act in the composer, retaining the choice when reopening the task without changing the Profile or other tasks.
-- With notifications enabled, interactive alerts on local Windows hosts let you approve or reject actions, choose an answer, or type a reply, with optional notes.
-- On local Windows desktops, click the body of an approval, question, or completion notification to return to its task and message; text-only fallback reminders are for navigation only.
+- With notifications enabled, handle short approvals and questions from system alerts on supported Windows, macOS, and Linux desktops, with controls that vary by platform.
+- Click the notification body to return to the original task and message, or use View task in the lower right of VS Code after an explicit native delivery failure.
 - Enable voice input and select a Profile that supports transcription to dictate a draft, edit it, and send it manually.
 - View images, play videos, and interact with HTML prototypes in chat cards, then use the top-right arrow to reopen a saved version in VS Code.
 - Save the selected preview file to disk from the editor using a system dialog that starts in the current workspace.
@@ -23,6 +23,7 @@
 ### Changed
 - Sending messages, steering a running task, and switching Profiles take less time when several tasks share a workspace.
 - Reopening a long conversation makes earlier messages and task controls available sooner.
+- The checkpoint initialization notice now appears after 30 seconds instead of 15, with its text in the current interface language.
 - With reuse enabled, VS Code opens one terminal on demand named `Dline` followed by the task ID, reuses it only within that task, and lets you cancel commands waiting for it.
 - With reuse enabled, Background Exec keeps three processes on standby and replaces each after a single command.
 - Automated commands stay out of manual session history in supported shells.
@@ -40,6 +41,7 @@
 - OpenAI defaults to GPT-6.2 Sol and uses `xhigh` on supported models when thinking is enabled without a selected effort.
 - The DeepSeek model list can show capabilities reported by the provider.
 - Chat and Settings share usage refresh per Profile in each workspace, normally every 60–72 seconds for Antigravity, DeepSeek, OpenCode Go plans and Codex, and only on demand for Claude Code.
+- The chat toolbar shows only the usage reading and stays blank if the first lookup fails; hover over or click the usage area to see errors.
 - Capability Configuration groups Web Tools and image sources and retains each Profile’s bindings when image generation is off.
 - MCP settings control workspace server defaults, and opening a window or restoring a task skips automatic startup when MCP or the server is disabled by default.
 - Disabling an MCP server for a workspace or task leaves established shared connections available to other tasks.
@@ -65,6 +67,7 @@
 - Chat follows streaming replies and compaction summaries and holds your place when you scroll up.
 - Image thumbnails appear again in the input queue and task header.
 - Reopened tasks can use Explain Changes on a completion card even without a running session.
+- Reopening a task now loads earlier messages when the last page alone leaves too little content to scroll.
 - Checkpoints no longer miss edits that preserve file size and modification time when file notifications are unavailable.
 - Opening a task no longer initializes checkpoints or shows past errors, and current initialization failures show the full message with a working retry action.
 - Number input arrows in Settings now follow the editor theme without a white patch in dark mode.

@@ -157,7 +157,7 @@ export const composerZhCN = {
     "chatInput.auto.docs": "文档",
     "chatInput.auto.notifications": "启用通知",
     "chatInput.auto.notificationLocation":
-        "本机 Windows 通知可能显示任务详情。PowerShell 会在当前用户注册表中临时登记 Dline 名称和图标，最后一条通知结束后清理。",
+        "系统通知可能显示任务详情。Windows 交互通知会临时登记 Dline 名称和图标，最后一个宿主正常释放通知模块时清理。",
     "chatInput.auto.readFiles.label": "读取项目文件",
     "chatInput.auto.readFiles.short": "读取",
     "chatInput.auto.readFilesExternally.label": "读取所有文件",

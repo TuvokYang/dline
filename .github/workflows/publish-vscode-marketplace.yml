@@ -76,9 +76,16 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$tag_sha" >> "$GITHUB_OUTPUT"
 
+  notifier:
+    name: Native notifications
+    needs: validate
+    uses: ./.github/workflows/notifier.yml
+    with:
+      source_ref: ${{ needs.validate.outputs.commit_sha }}
+
   package:
     name: Build fresh production VSIX
-    needs: validate
+    needs: [validate, notifier]
     uses: ./.github/workflows/package.yml
     with:
       profile: release
@@ -93,7 +100,7 @@ jobs:
 
   package-marketplace:
     name: Build fresh Marketplace production VSIX
-    needs: validate
+    needs: [validate, notifier]
     uses: ./.github/workflows/package.yml
     with:
       profile: release

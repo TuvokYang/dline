@@ -8,8 +8,9 @@ import {
 import { load } from "cheerio"
 import { afterEach, expect, it, vi } from "vitest"
 import { HostProvider } from "@/hosts/host-provider"
-import { WindowsReviews } from "@/hosts/vscode/WindowsReviews"
+import { DesktopReviews } from "@/hosts/vscode/DesktopReviews"
 import { setNotificationExecaForTesting, showSystemNotification } from ".."
+import { BridgeDelivery } from "../DesktopDelivery"
 import { type NoticeHost, WindowNotices } from "../WindowNotices"
 
 const target = { taskId: "source", messageTs: 43 }
@@ -65,7 +66,7 @@ it.each([true, false])("delivers the full review only to the desktop whether foc
     const { messages, host } = setup()
     host.focused = () => focused
     const show = vi.fn(async () => {})
-    const desktop = new WindowNotices({ ...host, reviews: { show, retire: vi.fn(), dispose: vi.fn() } })
+    const desktop = new WindowNotices({ ...host, native: { show, retire: vi.fn() } })
     desktop.subscribe(receiver, async (notice) => {
         messages.push(notice)
     })
@@ -84,15 +85,20 @@ it.each([true, false])("delivers the full review only to the desktop whether foc
 
 it("falls back only to a native task link before delivery, never to an editor prompt or a decision", async () => {
     const { host } = setup()
-    const reviewUnavailable = vi.fn(async () => {})
-    const reviews = new WindowsReviews(host.language, async () => {
-        throw new Error("launch failed")
+    const send = vi.fn<ConstructorParameters<typeof DesktopReviews>[1]>(async (payload) => {
+        if (!payload.basic) throw new Error("launch failed")
+        return { action: "", text: "" }
     })
-    const notices = new WindowNotices({ ...host, reviews, reviewUnavailable })
+    const native = new BridgeDelivery(new DesktopReviews(host.language, send))
+    const notices = new WindowNotices({ ...host, native })
     const respond = vi.fn()
     const card = TaskNoticeCard.create({ taskId: target.taskId, question: "Where?", options: ["A", "B"] })
     notices.publish(target, "review", "show", { owner: second, current: () => true, respond, card })
-    await vi.waitFor(() => expect(reviewUnavailable).toHaveBeenCalledExactlyOnceWith(target, "review"))
+    await vi.waitFor(() => expect(host.focus).toHaveBeenCalledExactlyOnceWith(target))
+    expect(send.mock.calls.map(([payload]) => payload.basic)).toEqual([false, true])
+    const $ = load(send.mock.calls[1][0].xml, { xml: true })
+    expect($("binding text").last().text()).toBe("review")
+    expect($("input,action")).toHaveLength(0)
     expect(host.prompt).not.toHaveBeenCalled()
     expect(respond).not.toHaveBeenCalled()
     notices.dispose()
@@ -100,10 +106,10 @@ it("falls back only to a native task link before delivery, never to an editor pr
 
 it("does not offer or accept approval on a notification that cannot present the whole command", async () => {
     const { host } = setup()
-    const send = vi.fn<ConstructorParameters<typeof WindowsReviews>[1]>(async () => ({ action: "approve", text: "" }))
-    const reviews = new WindowsReviews(host.language, send)
-    const show = vi.spyOn(reviews, "show")
-    const notices = new WindowNotices({ ...host, reviews })
+    const send = vi.fn<ConstructorParameters<typeof DesktopReviews>[1]>(async () => ({ action: "approve", text: "" }))
+    const native = new BridgeDelivery(new DesktopReviews(host.language, send))
+    const show = vi.spyOn(native, "show")
+    const notices = new WindowNotices({ ...host, native })
     const respond = vi.fn()
     const card = TaskNoticeCard.create({ taskId: target.taskId, directory: "/app", command: "npm test " + "x".repeat(300) })
     notices.publish(target, "review", "show", { owner: second, current: () => true, respond, card })

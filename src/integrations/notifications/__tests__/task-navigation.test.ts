@@ -1,7 +1,6 @@
 import type { TaskFocusTarget } from "@shared/ExtensionMessage"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { Uri } from "vscode"
-import { HostProvider } from "@/hosts/host-provider"
 import { TaskFocusManager } from "@/hosts/vscode/TaskFocusManager"
 import { setNotificationPlatformForTesting, showSystemNotification } from ".."
 
@@ -31,7 +30,7 @@ const host = vi.hoisted(() => {
         dispose = vi.fn()
     }
     const send = vi.fn<(_file: string, _args: string[]) => Promise<void>>()
-    return { Panel, views, history, send, sidebarFocus: vi.fn() }
+    return { Panel, views, history, send, sidebarFocus: vi.fn(), raise: vi.fn(async (_uri: Uri) => true) }
 })
 
 vi.mock("execa", () => ({ execa: host.send }))
@@ -41,7 +40,9 @@ vi.mock("@/core/webview/WebviewProviderRegistry", () => ({
 }))
 vi.mock("@/hosts/vscode/VscodeWebviewPanelProvider", () => ({ VscodeWebviewPanelProvider: host.Panel }))
 vi.mock("vscode", () => ({
+    window: { state: { focused: false } },
     env: {
+        openExternal: host.raise,
         uriScheme: "test-editor",
         asExternalUri: async (uri: Uri) => ({
             ...uri,
@@ -61,28 +62,16 @@ beforeEach(() => {
     host.history.length = 0
     vi.clearAllMocks()
     manager = new TaskFocusManager(extensionId)
-    HostProvider.get().taskNotificationUri = (target) => manager.createLink(target)
     setNotificationPlatformForTesting(() => "win32")
 })
 
 afterEach(() => {
     manager.dispose()
-    delete HostProvider.get().taskNotificationUri
     setNotificationPlatformForTesting(null)
 })
 
-async function notification(target?: TaskFocusTarget) {
-    await showSystemNotification({ target, message: "fixture's text" })
-    const [file, args] = host.send.mock.calls.at(-1)!
-    expect(file).toBe("powershell")
-    return Buffer.from(args[args.indexOf("-EncodedCommand") + 1], "base64").toString("utf16le")
-}
-
 async function clickTarget(target: TaskFocusTarget) {
-    const script = await notification(target)
-    expect(script).toContain("SetAttribute('activationType', 'protocol')")
-    const launch = script.match(/SetAttribute\('launch', '([^']+)'\)/)?.[1]
-    if (!launch) throw new Error("No notification launch target")
+    const launch = await manager.createLink(target)
     const url = new URL(launch)
     expect(url.searchParams.get("windowId")).toBe("5")
     expect(launch).not.toContain(target.taskId)
@@ -104,6 +93,22 @@ it("reveals the source editor and row instead of a visible history copy or anoth
     expect(other.panel.reveal).not.toHaveBeenCalled()
     expect(host.sidebarFocus).not.toHaveBeenCalled()
     expect(host.views).toHaveLength(3)
+})
+
+it.each([true, false])("selects the originating task once even when foreground activation returns %s", async (opened) => {
+    const sidebar = new host.Panel()
+    sidebar.current = "unrelated"
+    const panel = new host.Panel()
+    panel.current = source.taskId
+    host.raise.mockResolvedValueOnce(opened)
+    await manager.activate(source)
+    const uri = host.raise.mock.calls[0][0]
+    expect(uri.toString()).not.toContain(source.taskId)
+    expect(new URL(uri.toString()).searchParams.get("windowId")).toBe("5")
+    if (opened) await manager.handleUri(uri)
+    expect(panel.panel.reveal).toHaveBeenCalledExactlyOnceWith(3, false)
+    expect(panel.controller.requestTaskFocus).toHaveBeenCalledExactlyOnceWith(source)
+    expect(host.sidebarFocus).not.toHaveBeenCalled()
 })
 
 it("keeps two positions independent and never routes another host's link or an unrelated URI", async () => {
@@ -142,13 +147,7 @@ it("opens a closed task once without replacing the sidebar and ignores deleted t
     expect(sidebar.current).toBe("unrelated")
 })
 
-it("keeps a text-only toast when a link is absent or fails", async () => {
-    HostProvider.get().taskNotificationUri = async () => {
-        throw new Error("link unavailable")
-    }
-    for (const target of [undefined, source]) {
-        const script = await notification(target)
-        expect(script).not.toContain("activationType")
-        expect(script).toContain("CreateToastNotifier('Dline').Show($toast)")
-    }
+it("does not spawn a Windows shell when no native host is bound", async () => {
+    for (const target of [undefined, source]) await showSystemNotification({ target, message: "fixture" })
+    expect(host.send).not.toHaveBeenCalled()
 })

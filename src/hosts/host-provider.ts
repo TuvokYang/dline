@@ -1,4 +1,3 @@
-import type { TaskFocusTarget } from "@shared/ExtensionMessage"
 import type { WorkspaceLocation } from "@shared/multi-root/types"
 import type { UiLanguage } from "@shared/UiLanguage"
 import type { PreviewFile } from "@/core/preview/PreviewData"
@@ -41,7 +40,6 @@ export class HostProvider {
 
     createWebviewProvider: WebviewProviderCreator
     openPreviewPanel?: (input: OpenPreviewPanel) => Promise<void>
-    taskNotificationUri?: (target: TaskFocusTarget) => Promise<string>
     taskNotices?: import("@integrations/notifications/WindowNotices").WindowNotices
     /** Read-only worktree metadata for the open roots of one controller. */
     watchWorkspaceGit?: (

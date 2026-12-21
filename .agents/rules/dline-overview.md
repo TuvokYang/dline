@@ -44,7 +44,7 @@ graph TD
 - `src/hosts/vscode/` owns the current host implementations, including Webview, terminal, diff, review, and generated host-bridge handlers.
 - Proto host contracts and generated bridge files support typed host communication. Standalone projections are reserved for the future independent executable even though they are not part of the current release gate.
 
-Keep VS Code API calls at the host/integration boundary. Current extension changes must preserve host-neutral contracts, but they do not require standalone acceptance work unless the task explicitly includes the future executable.
+Route new editor capabilities through generated HostBridge services. Task, controller, and integration code must use host-neutral clients, not import `vscode`, access Electron internals, or introduce direct editor callbacks on `HostProvider`. Keep VS Code calls in the VS Code host implementations and extension lifecycle wiring. For notifications, use `WindowService` for environment, native delivery, withdrawal, fallback messages, and focus. The originating coordinator owns the target and allowed actions, not the native module or the Webview. Preserve these contracts for the future independent executable; no standalone acceptance work is required unless explicitly requested.
 
 ## Webview lifecycle and transport
 

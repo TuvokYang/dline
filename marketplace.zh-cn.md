@@ -77,7 +77,7 @@ Dline 的以下特性确保它能胜任复杂多任务编程工作：
 
 自动批准设置是全局的，不是每个任务各有一份。开启文件编辑或命令的自动批准前，请确认你接受对应操作的影响。
 
-**启用通知**为可选项。本机 Windows 桌面上的交互通知使用 Windows PowerShell，并临时创建当前用户的注册表项 `HKCU\Software\Classes\AppUserModelId\Dline.TaskReview` 来显示 Dline 名称和图标。最后一条通知结束后，Dline 清理自己创建的项。进程被强制终止时，该项可能保留到 Windows 卸载用户注册表配置单元。任务详情可能显示在通知中心。
+**启用通知**为可选项。Dline 在本机 Windows、macOS 和 Linux 桌面使用预编译的原生模块。控件取决于宿主和通知权限，系统通知可能显示任务详情。Windows 交互通知使用当前用户的临时注册表项 `HKCU\Software\Classes\AppUserModelId\Dline.TaskReview` 显示名称和图标。最后一个使用该项的宿主正常释放模块时，只清理自己创建且未被改动的项。强制终止后，该项可能保留到 Windows 卸载用户注册表配置单元。
 
 项目中的 `.agentignore` 可以限制 Dline 工具扫描、读取、写入或使用哪些路径。它不是操作系统沙箱，也不能保证任意终端命令或外部工具都无法接触敏感文件。
 
