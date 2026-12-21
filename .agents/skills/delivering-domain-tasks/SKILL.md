@@ -72,7 +72,7 @@ run is not evidence. `verdict` and `dismiss` belong to the coordinator, not to y
 
 Use `ask` for information, `request-authorization` for a scoped engineering decision, and `request-review` for feedback. Send the item, revision and body. The send may run in the foreground or background. Use its committed sequence number for `--reply-to` when waiting. For example, `deny-work` carries the coordinator's reason and completes that request. User and tool approvals still use Dline's normal approval flow.
 
-The channel records your wait reason. Every ten minutes your resident listener delivers a reminder to your role while the request remains open. The foreground wait keeps running through reminders and unrelated traffic.
+The channel records your wait reason. Ten-minute reminders and unrelated traffic neither end nor extend a foreground `wait`. The bus returns exit 3 after 25 minutes even with command `timeout: 0`. Read `current`, act on new instructions, then resume the same unresolved wait with the original sequence, reply filter and reason if still blocked. Expiry does not cancel the request or stop the listener. Do not repost the request or send keepalives. `--timeout` applies only to `probe`.
 
 Only the coordinator may end your wait from outside. You may end your own:
 

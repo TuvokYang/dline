@@ -178,6 +178,8 @@ Use the requested review cadence. For a 20-minute cadence, compare with the prev
 ## Keep the coordinator able to act
 
 Keep working while any action is available. Only when fully blocked, use a separate foreground `$BUS wait --as coordinator --reason "waiting for domain requests"` (`background: false`, `synchronous: true`, `timeout: 0`). Never narrow it to one group or peer. Keep the background daemon running.
+The bus caps each foreground `wait` at 25 minutes, independent of the command tool's `timeout: 0`. Exit 3 returns control without consuming a message, cancelling a request or advancing a cursor. Read `current`, handle actionable work, then resume the same wait only if still blocked. Do not send keepalives or restart the listener. `--timeout` applies only to `probe`.
+
 Run bus commands sequentially. At resumption and between meaningful work batches:
 
 1. Check `$BUS waiting --as coordinator --pending` and read new direct messages for every active domain, including evidence without a wait. Use each channel's own sequence.
