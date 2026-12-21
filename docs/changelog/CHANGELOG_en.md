@@ -7,9 +7,10 @@
 - Pause or resume delivery of individual queued messages and keep paused messages on hold when you reopen the task.
 - Refresh model suggestions and select a model or enter a custom ID for Plan or Act in the composer, retaining the choice when reopening the task without changing the Profile or other tasks.
 - With notifications enabled, interactive alerts on local Windows hosts let you approve or reject actions, choose an answer, or type a reply, with optional notes.
-- On Windows, select a local completion notification to return to its task and message.
+- On local Windows desktops, click the body of an approval, question, or completion notification to return to its task and message; text-only fallback reminders are for navigation only.
 - Enable voice input and select a Profile that supports transcription to dictate a draft, edit it, and send it manually.
-- View revisions of PNGs, SVGs, and HTML prototypes in VS Code and see images and videos directly in chat cards.
+- View images, play videos, and interact with HTML prototypes in chat cards, then use the top-right arrow to reopen a saved version in VS Code.
+- Save the selected preview file to disk from the editor using a system dialog that starts in the current workspace.
 - Play approved MP4 and WebM files up to 1 GB directly from the workspace without copying the video.
 - The file tool can create, copy, move, or delete files and folders under your approval settings and requests the system trash for deletions without falling back to permanent removal.
 - File operation cards show a model-reported risk warning on the right without letting that flag alone block enabled workspace auto-approval.
@@ -28,6 +29,7 @@
 - Windows PowerShell pre-command failures now report the entry index and exit code or error category in the log.
 - Long commands show the expand arrow beside the text, and long output uses a semicircular button at the bottom center of the pane to reduce empty space.
 - The queue count, steering indicator, and arrow are vertically centered between the toolbar and the input box.
+- Queued images appear as thumbnails you can hover over to enlarge or click to open.
 - With VS Code shell integration active, Bash and Windows PowerShell cards show each command’s output and exit code without printing exit-code delimiters in the terminal.
 - Independent tool calls can run in parallel subject to approvals and a concurrency limit you can adjust in Settings.
 - Context Manager groups compaction, checklist, and environment settings and defaults to sending only environment changes until a full refresh after compaction.
