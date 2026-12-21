@@ -50,6 +50,20 @@ const openDetails: Story["play"] = async ({ canvasElement }) => {
 /** Codex chip: rolling windows, shown as "5h" and "7d". */
 export const RemainingCapacity: Story = {}
 
+export const FirstLookupFailure: Story = {
+    decorators: withUsage({
+        profileId: codexUsageFixture.profileId,
+        providerId: codexUsageFixture.providerId,
+        currency: "",
+        isAvailable: false,
+        lastError: "Provider offline",
+    }),
+}
+
+export const PreservedReading: Story = {
+    decorators: withUsage({ ...codexUsageFixture, lastError: "Provider offline" }),
+}
+
 /** Codex tooltip: plan, both windows, the next reset card and the reading age. */
 export const CodexTooltip: Story = { play: hoverChip }
 

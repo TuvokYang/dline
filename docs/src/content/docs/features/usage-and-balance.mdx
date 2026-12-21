@@ -23,7 +23,9 @@ OpenCode Console does not provide a usage query. OpenRouter shows the key balanc
 
 Chat, Settings and task panels in the same workspace and extension host share one request and one schedule per Profile. Different Profiles are independent even if they use the same account. A visible view starts the first automatic read immediately. After a successful read, the next one normally runs in **60–72 seconds**. **Refresh** requests a reading immediately or joins an ongoing read.
 
-On failure, **Usage lookup failed** appears alongside the last successful values and their original timestamp. Only a successful reading replaces them. All nonzero delays start when the request finishes and include an independent random increase of 0–20%.
+If a lookup fails, the input toolbar keeps only the last successful reading. The usage area stays blank if the first lookup fails. Hover over or click the area to see the error and the time of the last successful reading, if available. The next successful lookup updates the reading and clears the error.
+
+All nonzero delays start when the request finishes and include an independent random increase of 0–20%.
 
 - Automatic retries wait **15–18**, **60–72**, then **120–144 seconds**. The sequence repeats without an extra delay. An ordinary success restarts the sequence, but does not erase accumulated failures.
 - The tenth accumulated failure starts slow refresh every **300–360 seconds**. Three consecutive successful scheduled reads restore normal refresh. A failure resets that streak. Manual failures count, but manual successes do not advance the streak.
@@ -35,7 +37,7 @@ On failure, **Usage lookup failed** appears alongside the last successful values
 - For subscriptions, the chip shows the remaining percentage of one window, for example `5h: 72%`. The five-hour window is preferred while it is in use; if another window is exhausted, that window is shown instead because it is the one blocking requests.
 - For balance accounts, the chip shows the balance in the provider's currency.
 - Windows whose data cannot be read are skipped rather than shown as `0%`.
-- Very narrow panels can hide the chip. Claude Code offers a manual entry before the first reading. An initial query failure is shown without inventing a zero balance.
+- Very narrow panels can hide the chip. You can request the first Claude Code reading manually in Settings.
 
 Hover the chip to preview every window with its remaining percentage, progress bar, and reset time. Select it to open **Usage**, which adds a **Refresh** button and, for Codex, the list of reset cards.
 

@@ -110,7 +110,7 @@ Opening a task or reading its history does not initialize Git checkpoints or sho
 | No workspace is open | "No workspace detected. Please open Dline in a workspace to use checkpoints." |
 | The workspace root is exactly your home, Desktop, Documents, or Downloads folder | Checkpoints are unavailable ("Cannot use checkpoints in … directory"); open a specific project folder instead |
 | Multi-root workspace | Initialization runs per root. Ready roots can save snapshots even if another root fails. If no root is ready, the header shows the initialization failure. |
-| Slow initialization | After 15 seconds Dline suggests the repository may be large; if it never finishes, it reports an initialization timeout |
+| Slow initialization | After 30 seconds, the task header shows a notice in the current interface language. Initialization continues and the notice clears on success. A timeout is reported separately as a failure. |
 | Initialization failed | Read the full error in the task header. After fixing the cause, select **Retry Checkpoints**. The button shows **Retrying…** while the attempt runs. The banner clears on success or shows the new error on failure. **Checkpoint settings** opens Settings. |
 
 ## Storage and cleanup

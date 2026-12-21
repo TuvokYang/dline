@@ -47,6 +47,7 @@ export const headerEn = {
     "chatInput.checkpoint.instructions": "See instructions",
     "chatInput.checkpoint.failed": "Checkpoint initialization failed",
     "chatInput.checkpoint.warning": "Checkpoint warning",
+    "chatInput.checkpoint.slowStart": `Checkpoints are taking longer than expected to initialize. If you're working in a large repository, consider reopening ${appName} in a project that uses Git or disabling checkpoints.`,
     "chatInput.cache.warming": ({ round, target }: { round: number; target: number }) =>
         `Prompt cache warming (${round}/${target})`,
     "chatInput.cache.checking": `${appName} is checking whether cached input grows across requests.`,

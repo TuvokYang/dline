@@ -29,7 +29,7 @@ import {
 } from "@shared/checkpoints"
 import { combineApiRequests } from "@shared/combineApiRequests"
 import { combineCommandSequences } from "@shared/combineCommandSequences"
-import { type CheckpointSource, UiApiReqInfo, UiMessage, UiSay } from "@shared/ExtensionMessage"
+import { CHECKPOINT_SLOW_START, type CheckpointSource, UiApiReqInfo, UiMessage, UiSay } from "@shared/ExtensionMessage"
 import { getApiMetrics } from "@shared/getApiMetrics"
 import { HistoryItem } from "@shared/HistoryItem"
 import { ClineCheckpointRestore } from "@shared/WebviewMessage"
@@ -66,6 +66,9 @@ import { WorkspaceChangeFeed } from "./WorkspaceChangeFeed"
  * file removed mid-flight; a run of them means no restore point is produced.
  */
 const CHECKPOINT_STAGING_FAILURE_ALERT_THRESHOLD = 3
+
+/** A pending notice does not interrupt initialization or consume a retry. */
+const CHECKPOINT_WARNING_DELAY_MS = 30_000
 
 /** Prefix identifying the message this manager raises for staging failures. */
 const STAGING_FAILURE_MESSAGE_PREFIX = "Checkpoints could not record"
@@ -1704,20 +1707,12 @@ export class TaskCheckpointManager implements ICheckpointManager {
      * Internal method to actually create the checkpoint tracker
      */
     private async initializeCheckpointTracker(forceRetry = false): Promise<CheckpointTracker | undefined> {
-        // Warning Timer - If checkpoints take a while to initialize, show a warning message
-        let checkpointsWarningTimer: NodeJS.Timeout | null = null
-        let checkpointsWarningShown = false
+        const warningTimer = setTimeout(() => {
+            if (this.state.checkpointTracker || this.state.initializationFailure) return
+            void this.setcheckpointManagerErrorMessage(CHECKPOINT_SLOW_START)
+        }, CHECKPOINT_WARNING_DELAY_MS)
 
         try {
-            checkpointsWarningTimer = setTimeout(async () => {
-                if (!checkpointsWarningShown) {
-                    checkpointsWarningShown = true
-                    await this.setcheckpointManagerErrorMessage(
-                        "Checkpoints are taking longer than expected to initialize. Working in a large repository? Consider re-opening Dline in a project that uses git, or disabling checkpoints.",
-                    )
-                }
-            }, 15_000)
-
             const coordinator = this.getOrCreateCheckpointUnitCoordinator()
             if (coordinator) {
                 await pTimeout(coordinator.initialize(forceRetry), {
@@ -1807,11 +1802,7 @@ export class TaskCheckpointManager implements ICheckpointManager {
             }
             return undefined
         } finally {
-            // Always clean up the timer to prevent memory leaks
-            if (checkpointsWarningTimer) {
-                clearTimeout(checkpointsWarningTimer)
-                checkpointsWarningTimer = null
-            }
+            clearTimeout(warningTimer)
         }
     }
 

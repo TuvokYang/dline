@@ -48,6 +48,7 @@ export const headerZhCN = {
     "chatInput.checkpoint.instructions": "查看说明",
     "chatInput.checkpoint.failed": "检查点初始化失败",
     "chatInput.checkpoint.warning": "检查点提醒",
+    "chatInput.checkpoint.slowStart": `检查点初始化比预期耗时更长。如果仓库较大，可以在使用 Git 的项目中重新打开 ${appName}，或在设置中关闭检查点。`,
     "chatInput.cache.warming": ({ round, target }) => `提示词缓存预热中（${round}/${target}）`,
     "chatInput.cache.checking": `${appName} 正在检查缓存输入是否随请求增长。`,
     "chatInput.cache.low": "接近上下文限制时提示词缓存命中率偏低",

@@ -1,3 +1,4 @@
+import { CHECKPOINT_SLOW_START } from "@shared/ExtensionMessage"
 import { CheckpointRetryRequest } from "@shared/proto/dline/checkpoints"
 import { useState } from "react"
 import { TargetLink } from "@/components/common/TargetLink"
@@ -51,7 +52,9 @@ export const CheckpointError: React.FC<CheckpointErrorProps> = ({
                 title={t(retry ? "chatInput.checkpoint.failed" : "chatInput.checkpoint.warning")}
                 variant={retry ? "danger" : "warning"}>
                 <AlertDescription className="max-h-[30vh] min-w-0 overflow-y-auto overscroll-contain whitespace-pre-wrap wrap-anywhere leading-5">
-                    {checkpointManagerErrorMessage}
+                    {checkpointManagerErrorMessage === CHECKPOINT_SLOW_START
+                        ? t("chatInput.checkpoint.slowStart")
+                        : checkpointManagerErrorMessage}
                 </AlertDescription>
                 {refused && retry === "available" && <span role="status">{t("chatInput.checkpoint.notConfirmed")}</span>}
                 <div className="flex flex-wrap items-center justify-end gap-2">

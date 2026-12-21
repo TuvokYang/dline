@@ -74,6 +74,9 @@ export const DEFAULT_PLATFORM = "unknown"
 
 export const COMMAND_CANCEL_TOKEN = "__cline_command_cancel__"
 
+/** Transient checkpoint notice. Other checkpoint messages carry raw diagnostics. */
+export const CHECKPOINT_SLOW_START = "checkpoint.initializing_slowly"
+
 /** Canonical lifecycle status for a command timeline message. */
 export type CommandStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "skipped" | "interrupted"
 

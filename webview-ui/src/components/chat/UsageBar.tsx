@@ -153,13 +153,14 @@ export const UsageBar = () => {
         : !usage.planType && usage.remainingBalance !== undefined
           ? formatCurrencyAmount(usage.remainingBalance, usage.currency)
           : undefined
-    // A failed read that has no numbers yet still has to say so: hiding the bar is
-    // what made a failed lookup look like the account surface had been removed.
-    const failure = usage.lastError || refreshError ? t("chatRows.usage.queryFailed") : undefined
-    const summary = failure
-        ? [quotaSummary, failure].filter(Boolean).join(" · ")
-        : (quotaSummary ?? (usage.providerId === "claude-code" ? t("chatRows.usage.heading") : undefined))
-    if (!summary) return null
+    // Leave the trigger blank but reachable for retries and manual-only first reads.
+    if (!quotaSummary && !usage.lastError && !refreshError && usage.providerId !== "claude-code") return null
+
+    const refreshNotice = refreshError ? (
+        <div className="mb-2 text-error" role="alert">
+            {t(USAGE_FAILURE_KEYS[refreshError])}
+        </div>
+    ) : null
 
     const refresh = async () => {
         if (!usage.profileId || refreshing) return
@@ -229,13 +230,15 @@ export const UsageBar = () => {
                 {!open && tooltipOpen ? (
                     <TooltipContent
                         align="end"
-                        className="w-72 overflow-visible border-dropdown-border text-foreground"
+                        arrowClassName="border-transparent"
+                        className="w-72 overflow-visible border-transparent text-foreground"
                         contentClassName="block w-full p-0"
                         contentTag="div"
                         data-usage-surface="preview"
                         side="top"
                         sideOffset={4}>
                         <div className="w-full p-3">
+                            {refreshNotice}
                             <ProviderUsageDetails
                                 consumeResetCredit={ignoreResetCredit}
                                 resetCreditsDisplay="summary"
@@ -251,12 +254,12 @@ export const UsageBar = () => {
                         aria-expanded={open}
                         aria-haspopup="dialog"
                         aria-label={t("chatRows.usage.trigger")}
-                        className="chat-input-control-outline inline-flex h-[18.5px] shrink-0 cursor-pointer items-center rounded-sm border-0 bg-toolbar-hover px-1 py-0 text-xs font-medium leading-[18px] text-foreground shadow-none"
+                        className="chat-input-control-outline inline-flex h-[18.5px] min-w-[18.5px] shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent px-1 py-0 text-xs font-medium leading-[18px] text-foreground shadow-none"
                         data-chat-input-slot="provider-usage"
                         onClick={handleDetailsClick}
                         onPointerDownCapture={() => setTooltipOpen(false)}
                         type="button">
-                        {summary}
+                        {quotaSummary}
                     </button>
                 </TooltipTrigger>
             </Tooltip>
@@ -264,7 +267,7 @@ export const UsageBar = () => {
                 ? createPortal(
                       <div
                           aria-label={t("chatRows.usage.details")}
-                          className="fixed z-[2000] flex flex-col overflow-hidden rounded border border-editor-group-border bg-menu text-menu-foreground shadow-lg"
+                          className="fixed z-[2000] flex flex-col overflow-hidden rounded border border-editor-group-border bg-(--tooltip-surface) text-foreground shadow-lg"
                           data-slot="click-menu-content"
                           data-usage-surface="details"
                           ref={menuRef}
@@ -294,11 +297,7 @@ export const UsageBar = () => {
                               </button>
                           </div>
                           <div className="min-h-0 overflow-y-auto p-3">
-                              {refreshError ? (
-                                  <div className="mb-2 text-error" role="alert">
-                                      {t(USAGE_FAILURE_KEYS[refreshError])}
-                                  </div>
-                              ) : null}
+                              {refreshNotice}
                               <ProviderUsageDetails
                                   consumeResetCredit={consumeResetCredit}
                                   resetError={resetError ? t(USAGE_FAILURE_KEYS[resetError]) : undefined}

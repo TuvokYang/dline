@@ -5,6 +5,7 @@ import { ensureInstanceLayout } from "@core/storage/instance"
 import { openUiMessageRows, UI_MESSAGE_WRITER } from "@core/storage/messages/openUiMessageRows"
 import { deferred } from "@core/task/runtime/deferred"
 import { DefaultToolHandlerState } from "@core/task/tools/state/ToolHandlerState"
+import { CHECKPOINT_SLOW_START } from "@shared/ExtensionMessage"
 import { CheckpointRetryRequest } from "@shared/proto/dline/checkpoints"
 import { afterEach, expect, it, vi } from "vitest"
 import { createTaskCheckpointManager } from ".."
@@ -67,6 +68,36 @@ it("opens a previous failure without touching Git and initializes only when a re
         })
     } finally {
         await history.dispose()
+        await manager.dispose()
+    }
+})
+
+it("warns only after 30 seconds of pending initialization and keeps the original checkpoint request alive", async () => {
+    const { manager, create, publish } = opening()
+    const delayed = deferred<CheckpointTracker>()
+    const tracker = {
+        commit: async () => "b".repeat(40),
+        getConsecutiveStagingFailures: () => 0,
+    } as unknown as CheckpointTracker
+    create.mockReturnValueOnce(delayed.promise)
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const pending = manager.commit()
+    try {
+        await vi.advanceTimersByTimeAsync(29_999)
+        expect(manager.issue).toBeUndefined()
+        expect(publish).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(manager.issue?.message).toBe(CHECKPOINT_SLOW_START)
+        expect(manager.issue?.retry).toBeUndefined()
+        expect(publish).toHaveBeenCalledOnce()
+        delayed.resolve(tracker)
+        expect((await pending)?.hashes).toEqual(["b".repeat(40)])
+        expect(manager.issue).toBeUndefined()
+        expect(create).toHaveBeenCalledOnce()
+    } finally {
+        delayed.resolve(tracker)
+        vi.useRealTimers()
+        await pending
         await manager.dispose()
     }
 })
