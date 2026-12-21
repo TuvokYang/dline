@@ -516,7 +516,6 @@ export class MessageStateHandler extends EventEmitter<MessageStateHandlerEvents>
                 cwdOnTaskInitialization: cwd,
                 conversationHistoryDeletedRange: this.metadata.conversationHistoryDeletedRange,
                 isFavorited: this.taskIsFavorited,
-                checkpointManagerErrorMessage: this.metadata.checkpointManagerErrorMessage,
                 // Stored as the stopped baseline a reopen will draw: a request still
                 // in flight when the task closed never reaches the conversation.
                 contextWindowIndicator: readHistoryContextWindowIndicator(this.metadata.contextWindowIndicator, this.taskId),

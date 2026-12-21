@@ -301,8 +301,11 @@ describe("DefaultProductionToolExecutionService", () => {
                         },
                         callbacks: {
                             say,
-                            holdToolRow: async (row: { filesystemOperation: { status: string } }, ts: number) => {
-                                states.push(`${row.filesystemOperation.status}:${ts}`)
+                            holdToolRow: async (
+                                row: { filesystemOperation: { status: string; isSafe?: boolean } },
+                                ts: number,
+                            ) => {
+                                states.push(`${row.filesystemOperation.status}:${ts}:${row.filesystemOperation.isSafe}`)
                                 return ts
                             },
                             moveToTrash: (file: string) => fs.rename(file, path.join(cwd, "recycled")),
@@ -335,11 +338,12 @@ describe("DefaultProductionToolExecutionService", () => {
                 surface: createDeniedSurface("detached_domain"),
             })
 
-            expect(states).toEqual([`running:${approvalRow.ts}`, ...(cancel ? ["cancelled", "teardown"] : ["completed"])])
+            expect(states).toEqual([`running:${approvalRow.ts}:false`, ...(cancel ? ["cancelled", "teardown"] : ["completed"])])
             expect(say).toHaveBeenCalledWith("tool", expect.any(String), undefined, undefined, false, approvalRow.ts)
             expect(say.mock.calls).toHaveLength(1)
             expect(JSON.parse(say.mock.calls[0][1] ?? "{}").filesystemOperation).toMatchObject({
                 entryKind: "file",
+                isSafe: false,
                 counts: { removed: cancel ? 0 : 1 },
             })
             expect(state.didEditFile).toBe(!cancel)

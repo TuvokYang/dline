@@ -113,6 +113,7 @@ export interface ExtensionState {
     chatInputSendShortcut: ChatInputSendShortcut
     mode: Mode
     checkpointManagerErrorMessage?: string
+    checkpointRetry?: "available" | "running"
     /** Task description displayed in fixed header; sent once, never repeated */
     taskTitleMessage?: UiMessage
     /** Total count of body messages (excluding task) for virtuoso totalCount */

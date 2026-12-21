@@ -369,8 +369,12 @@ export function resolveTaskApiProfile(
     }
 
     const validity = validateProfile(fallback)
+    const recovered = withProfile(configuration, mode, fallback)
+    // No binding proves that a persisted model choice belongs to this fallback Profile.
+    if (mode === "plan") delete recovered.planModeModelOverride
+    else delete recovered.actModeModelOverride
     return {
-        configuration: withProfile(configuration, mode, fallback),
+        configuration: recovered,
         requestedProfile,
         resolvedProfile: fallback.name,
         resolvedProfileId: fallback.id,

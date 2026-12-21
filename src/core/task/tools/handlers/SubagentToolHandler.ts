@@ -1,8 +1,5 @@
 import fs from "node:fs/promises"
-import { resolveProvider } from "@core/api/provider-resolution"
 import type { ToolUse } from "@core/assistant-message"
-import { readApiProfiles } from "@core/controller/file/getApiProfiles"
-import { resolveProfileReference } from "@core/profiles/profile-binding"
 import { getPrompt } from "@core/prompts/i18n"
 import { formatResponse } from "@core/prompts/responses"
 import { SubagentStatusItem, UiAskUseSubagents, UiSaySubagentStatus, UiSubagentUsageInfo } from "@shared/ExtensionMessage"
@@ -14,13 +11,12 @@ import type { BackgroundHandoffResult } from "../../activity/TaskActivityStore"
 import { formatBackgroundSubagentDelivery, formatBackgroundSubagentResult } from "../../background/BackgroundContextInjector"
 import { cardText, usageLimitNotice } from "../../executors/provider/service/ProviderRequestReport"
 import {
-    type AgentBaseConfig,
     listEnabledAgentConfigs,
     parseAgentConfigFromYaml,
     type ResolveAgentConfigOptions,
     resolveAgentConfig,
 } from "../subagent/AgentConfigLoader"
-import { createSubagentRunner } from "../subagent/createSubagentRunner"
+import { type BoundSubagentRunner, createSubagentRunner } from "../subagent/createSubagentRunner"
 import { DEFAULT_SUBAGENT_NAME, isDefaultSubagentName } from "../subagent/DefaultSubagentConfig"
 import {
     applyProfileOverride,
@@ -39,6 +35,7 @@ import {
 } from "../subagent/SubagentExecutor"
 import { getSubagentFanoutBudget, type SubagentFanoutBudget, type SubagentSlot } from "../subagent/SubagentFanoutBudget"
 import { type SubagentBatchRecord, SubagentJobManager, type SubagentJobRecord } from "../subagent/SubagentJobManager"
+import { checkSubagentProfile } from "../subagent/SubagentProfile"
 import { parseUseSubagentRequest, parseUseSubagentsRequest } from "../subagent/SubagentRequestParser"
 import type { IFullyManagedTool, IPreparableToolHandler, ToolHandlerPreparationResult } from "../ToolExecutorCoordinator"
 import type { ToolResponse } from "../ToolResponse"
@@ -182,11 +179,7 @@ function getBatchResolvers(config: TaskConfig, resolvedPaths?: Map<string, strin
             if (resolved) resolvedPaths?.set(resolved.config.name, resolved.path)
             return resolved?.config
         },
-        isProfileUsable: (profileName) => {
-            const resolution = resolveProfileReference(readApiProfiles(), profileName)
-            if (resolution.status !== "resolved") return false
-            return resolution.profile.enabled && resolution.profile.usedFor.includes("subagents")
-        },
+        checkProfile: checkSubagentProfile,
         listAgentNames: () => getAvailableSubagentNames(config),
     }
 }
@@ -443,26 +436,29 @@ function statsFromActivity(config: TaskConfig, activityId: string): SubagentRunS
     }
 }
 
-/**
- * Rebuild the Profile binding a retained item ran with.
- *
- * Only an explicit per-item Profile is replayed. When the recipe merely
- * recorded the subagent's own YAML Profile, the current document is the better
- * source: reapplying a stale copy would pin the retry to a value the user may
- * since have changed.
- *
- * @param agentConfig Freshly resolved subagent config, absent for the default.
- * @param subagentName Effective subagent name.
- * @param profileName Profile recorded on the retry recipe.
- * @returns Config carrying the Profile the original run used.
- */
-function applyRecipeProfile(
-    agentConfig: AgentBaseConfig | undefined,
-    subagentName: string,
-    profileName: string | undefined,
-): AgentBaseConfig | undefined {
-    if (!profileName || profileName === agentConfig?.profile) return agentConfig
-    return applyProfileOverride(agentConfig ?? ({ name: subagentName } as AgentBaseConfig), profileName)
+/** A live retry reuses its runner, but not permission to use a now unavailable Profile. */
+function bindSubagentRetry(
+    config: TaskConfig,
+    jobId: string,
+    bound: BoundSubagentRunner | undefined,
+    beforeRetry?: () => void,
+): void {
+    const store = config.activityStore
+    if (!bound) {
+        store?.setRetry(jobId, undefined)
+        return
+    }
+    store?.setRetry(jobId, async () => {
+        const binding = checkSubagentProfile({ profile: bound.profileName }, bound.profileId)
+        if ("error" in binding) {
+            store.setRetryUnavailableReason(jobId, binding.error)
+            return false
+        }
+        beforeRetry?.()
+        store.setCancel(jobId, () => bound.runner.abort())
+        store.setFinish(jobId, () => bound.runner.requestFinish("user"))
+        return getSubagentJobManager(config).retryJob(jobId)
+    })
 }
 
 /** Rebind a persisted failed subagent activity to a fresh runner after Task reopen. */
@@ -484,34 +480,24 @@ export async function restoreSubagentActivityRetry(config: TaskConfig, activityI
         return false
     }
     const effectiveSubagentName = resolvedSubagent?.config.name ?? DEFAULT_SUBAGENT_NAME
-    // An explicitly recorded Profile must still be usable. Without this check
-    // the runner silently falls back to the parent Act Profile, so a retry of a
-    // deleted or disabled Profile would quietly run on a different model
-    // instead of telling the user why it cannot be replayed.
-    const overriddenProfile =
-        recipe.profileName && recipe.profileName !== resolvedSubagent?.config.profile ? recipe.profileName : undefined
-    if (overriddenProfile && !getBatchResolvers(config).isProfileUsable(overriddenProfile)) {
-        activityStore?.setRetryUnavailableReason(
-            activityId,
-            `Retry unavailable: API Profile '${overriddenProfile}' is no longer available or not enabled for subagents.`,
-        )
-        return false
-    }
-    // A batch item may have overridden the subagent's own Profile. Replaying
-    // from the subagent config alone would retry on a different model, so the
-    // recorded binding is reapplied before the runner is built.
-    const retryAgentConfig = applyRecipeProfile(resolvedSubagent?.config, effectiveSubagentName, recipe.profileName)
-    const runner = createSubagentRunner(config, effectiveSubagentName, retryAgentConfig, {
+    // The recorded binding wins over YAML. Neither may silently become a default run.
+    const retryAgentConfig = applyProfileOverride(resolvedSubagent?.config, recipe.profileName ?? recipe.profileId)
+    const bound = createSubagentRunner(config, effectiveSubagentName, retryAgentConfig, {
+        profileId: recipe.profileId,
         inheritTaskAbort: false,
         allowExplicitApproval: false,
         taskText: recipe.task,
         reloadCapabilityConfig: createCapabilityConfigReloader(resolvedSubagent?.path),
     })
+    if ("error" in bound) {
+        activityStore?.setRetryUnavailableReason(activityId, bound.error)
+        return false
+    }
     const entry: SubagentStatusItem = {
         index: 1,
         jobId: activityId,
         subagentName: effectiveSubagentName,
-        profileName: recipe.profileName,
+        profileName: bound.profileName,
         task: recipe.task,
         prompt: recipe.prompt,
         background: true,
@@ -525,18 +511,6 @@ export async function restoreSubagentActivityRetry(config: TaskConfig, activityI
         ...statsFromActivity(config, activityId),
     }
     const manager = getSubagentJobManager(config)
-    const bindRetry = (retryable: boolean) => {
-        activityStore?.setRetry(
-            activityId,
-            retryable
-                ? async () => {
-                      config.activityStore?.setCancel(activityId, () => runner.abort())
-                      config.activityStore?.setFinish(activityId, () => runner.requestFinish("user"))
-                      return manager.retryJob(activityId)
-                  }
-                : undefined,
-        )
-    }
     manager.retainRetryableJob({
         jobId: activityId,
         subagentName: effectiveSubagentName,
@@ -554,7 +528,7 @@ export async function restoreSubagentActivityRetry(config: TaskConfig, activityI
         // same task-scoped budget as a fresh batch; running it unbudgeted lets
         // several restored activities exceed the configured parallel limit.
         runner: () =>
-            runBudgetedSubagent(getSubagentFanoutBudget(config), config, runner, {
+            runBudgetedSubagent(getSubagentFanoutBudget(config), config, bound, {
                 prompt: recipe.prompt,
                 timeoutSeconds: recipe.timeoutSeconds,
                 onProgress: (update) => applyProgress(config, entry, update),
@@ -566,11 +540,11 @@ export async function restoreSubagentActivityRetry(config: TaskConfig, activityI
             entry.finishedAt = jobRecord.finishedAt
             if (jobRecord.stats) applyStats(entry, jobRecord.stats)
             updateActivityFromEntry(config, entry)
-            bindRetry(jobRecord.retryable === true)
+            bindSubagentRetry(config, activityId, jobRecord.retryable ? bound : undefined)
             await publishSubagentSettlement(config, jobRecord)
         },
     })
-    bindRetry(true)
+    bindSubagentRetry(config, activityId, bound)
     return activityStore?.isRetryable(activityId) === true
 }
 
@@ -578,11 +552,9 @@ function createSubagentActivity(
     config: TaskConfig,
     entry: SubagentStatusItem,
     executionMode: "foreground" | "background",
-    cancel: () => Promise<void>,
+    bound: BoundSubagentRunner,
     parentActivityId?: string,
     continueInBackground?: () => Promise<BackgroundHandoffResult>,
-    finish?: () => Promise<boolean>,
-    retry?: () => Promise<boolean>,
     backgroundGroupIds?: string[],
 ): void {
     if (!entry.jobId) return
@@ -603,17 +575,17 @@ function createSubagentActivity(
             kind: "subagent",
             schemaVersion: 1,
             subagentName: entry.subagentName,
-            profileName: entry.profileName,
+            profileName: bound.profileName,
+            profileId: bound.profileId,
             task: entry.task || entry.prompt,
             prompt: entry.prompt,
             timeoutSeconds: entry.timeoutSeconds || 0,
-            retryable: Boolean(retry),
+            retryable: false,
         },
-        cancel,
+        cancel: () => bound.runner.abort(),
         continueInBackground,
         backgroundGroupIds,
-        finish,
-        retry,
+        finish: () => bound.runner.requestFinish("user"),
     })
 }
 
@@ -725,9 +697,7 @@ async function presentSubagentUse(
     toolName: DlineDefaultTool,
     approvalBody: string,
 ): Promise<void> {
-    const apiConfig = config.services.stateManager.resolveApiConfiguration(config.taskId).configuration
-    const currentMode = config.services.stateManager.getGlobalSettingsKey("mode")
-    const provider = resolveProvider(apiConfig, currentMode)
+    const provider = config.api.getProviderId?.()
     const outcome = config.admissionOutcome
     await config.callbacks.say("use_subagents", approvalBody, undefined, undefined, false, block.ts)
     captureToolTelemetry(config, toolName, provider, outcome === undefined, true, block.isNativeToolCall)
@@ -743,18 +713,15 @@ async function presentSubagentUse(
  * abandoned tool still holds.
  *
  * @param budget Task-scoped subagent budget.
- * @param poolInstance Identifies the budget in telemetry. The task's ulid,
- *   because one gate is shared by every fan-out in the task including nested
- *   ones; keying by view would count the same state several times. It stays in
- *   memory and is never exported as a metric label.
- * @param runner Runner for this item.
+ * @param config Parent task sharing this budget.
+ * @param bound Runner and its optional explicit Profile binding.
  * @param options Prompt, timeout, progress and start notification.
  * @returns Terminal execution result, including a refusal reported as failure.
  */
 async function runBudgetedSubagent(
     budget: SubagentFanoutBudget,
     config: TaskConfig,
-    runner: SubagentRunnerLike,
+    bound: BoundSubagentRunner,
     options: {
         prompt: string
         timeoutSeconds: number
@@ -762,7 +729,10 @@ async function runBudgetedSubagent(
         onStarted?: () => void
     },
 ): Promise<SubagentExecResult> {
+    const { runner } = bound
     const poolInstance = config.ulid
+    const prior = budget.state()
+    const wasQueued = prior.queued > 0 || prior.running >= prior.limit
     const admissionRequestedAt = Date.now()
     const admission = await budget.acquire()
     if (!admission.admitted) {
@@ -781,8 +751,12 @@ async function runBudgetedSubagent(
         queued: budgetState.queued,
         limit: budgetState.limit,
     })
-    options.onStarted?.()
     try {
+        if (wasQueued && bound.profileName) {
+            const binding = checkSubagentProfile({ profile: bound.profileName }, bound.profileId)
+            if ("error" in binding) return { status: "failed", error: binding.error, stats: emptyStats() }
+        }
+        options.onStarted?.()
         const result = await runSubagent({
             runner,
             prompt: options.prompt,
@@ -888,6 +862,7 @@ interface PreparedSingleSubagentExecution {
     request: ReturnType<typeof parseUseSubagentRequest>
     resolvedSubagent: Awaited<ReturnType<typeof resolveAgentConfig>>
     effectiveSubagentName: string
+    profileId?: string
     approvalBody: string
 }
 
@@ -958,6 +933,8 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
             }
         }
         const effectiveSubagentName = resolvedSubagent?.config.name ?? DEFAULT_SUBAGENT_NAME
+        const binding = checkSubagentProfile(resolvedSubagent?.config)
+        if ("error" in binding) return { outcome: "rejected", message: binding.error }
         const approvalBody = JSON.stringify({
             kind: "single",
             prompts: [request.task],
@@ -971,6 +948,7 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
             request,
             resolvedSubagent,
             effectiveSubagentName,
+            profileId: binding.profile?.id,
             approvalBody,
         })
         return { outcome: "prepared", presentation: { ask: "tool", body: approvalBody, notify: false } }
@@ -998,10 +976,20 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
         const { request, resolvedSubagent, effectiveSubagentName, approvalBody } = prepared
         await presentSubagentUse(config, block, this.name, approvalBody)
 
+        let isContinuedInBackground = false
+        const bound = createSubagentRunner(config, effectiveSubagentName, resolvedSubagent?.config, {
+            profileId: prepared.profileId,
+            inheritTaskAbort: !request.options.background,
+            allowExplicitApproval: request.options.background ? false : () => !isContinuedInBackground,
+            taskText: request.task,
+            reloadCapabilityConfig: createCapabilityConfigReloader(resolvedSubagent?.path),
+        })
+        if ("error" in bound) return formatResponse.toolError(bound.error)
         const entry: SubagentStatusItem = {
             index: 1,
             prompt: request.prompt,
             subagentName: effectiveSubagentName,
+            profileName: bound.profileName,
             task: request.task,
             context: request.context,
             background: request.options.background,
@@ -1014,19 +1002,13 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
         if (request.options.background) {
             // A background job outlives the turn that started it; its own job
             // cancellation, not the parent turn's abort, ends it.
-            const runner = createSubagentRunner(config, effectiveSubagentName, resolvedSubagent?.config, {
-                inheritTaskAbort: false,
-                allowExplicitApproval: false,
-                taskText: request.task,
-                reloadCapabilityConfig: createCapabilityConfigReloader(resolvedSubagent?.path),
-            })
             const job = getSubagentJobManager(config).startJob({
                 subagentName: effectiveSubagentName,
                 task: request.task,
                 prompt: request.prompt,
                 timeoutSeconds: request.options.timeoutSeconds,
                 runner: () =>
-                    runBudgetedSubagent(getSubagentFanoutBudget(config), config, runner, {
+                    runBudgetedSubagent(getSubagentFanoutBudget(config), config, bound, {
                         prompt: request.prompt,
                         timeoutSeconds: request.options.timeoutSeconds,
                         onProgress: (update) => applyProgress(config, entry, update),
@@ -1034,15 +1016,7 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
                 onCreated: (jobRecord) => {
                     entry.jobId = jobRecord.jobId
                     entry.startedAt = jobRecord.startedAt
-                    createSubagentActivity(
-                        config,
-                        entry,
-                        "background",
-                        () => runner.abort(),
-                        undefined,
-                        undefined,
-                        () => runner.requestFinish("user"),
-                    )
+                    createSubagentActivity(config, entry, "background", bound)
                 },
                 onStatusChange: async (jobRecord) => {
                     entry.status = jobRecord.status
@@ -1051,16 +1025,7 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
                     if (jobRecord.stats) applyStats(entry, jobRecord.stats)
                     entry.finishedAt = jobRecord.finishedAt
                     updateActivityFromEntry(config, entry)
-                    config.activityStore?.setRetry?.(
-                        jobRecord.jobId,
-                        jobRecord.retryable
-                            ? async () => {
-                                  config.activityStore?.setCancel(jobRecord.jobId, () => runner.abort())
-                                  config.activityStore?.setFinish(jobRecord.jobId, () => runner.requestFinish("user"))
-                                  return getSubagentJobManager(config).retryJob(jobRecord.jobId)
-                              }
-                            : undefined,
-                    )
+                    bindSubagentRetry(config, jobRecord.jobId, jobRecord.retryable ? bound : undefined)
                     await config.callbacks.say(
                         "subagent",
                         JSON.stringify(
@@ -1097,12 +1062,6 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
 
         config.taskState.consecutiveMistakeCount = 0
         config.taskState.isExecutingSubagent = true
-        let isContinuedInBackground = false
-        const foregroundRunner = createSubagentRunner(config, effectiveSubagentName, resolvedSubagent?.config, {
-            allowExplicitApproval: () => !isContinuedInBackground,
-            taskText: request.task,
-            reloadCapabilityConfig: createCapabilityConfigReloader(resolvedSubagent?.path),
-        })
         let resolveHandoff: (() => void) | undefined
         const handoffPromise = new Promise<void>((resolve) => {
             resolveHandoff = resolve
@@ -1119,7 +1078,7 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
             timeoutSeconds: request.options.timeoutSeconds,
             runner: async () => {
                 try {
-                    const result = await runBudgetedSubagent(getSubagentFanoutBudget(config), config, foregroundRunner, {
+                    const result = await runBudgetedSubagent(getSubagentFanoutBudget(config), config, bound, {
                         prompt: request.prompt,
                         timeoutSeconds: request.options.timeoutSeconds,
                         onProgress: (update) => applyProgress(config, entry, update),
@@ -1139,43 +1098,35 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
             onCreated: (jobRecord) => {
                 entry.jobId = jobRecord.jobId
                 entry.startedAt = jobRecord.startedAt
-                createSubagentActivity(
-                    config,
-                    entry,
-                    "foreground",
-                    () => foregroundRunner.abort(),
-                    undefined,
-                    async () => {
-                        if (isContinuedInBackground || entry.status !== "running") return false
-                        isContinuedInBackground = true
-                        entry.background = true
-                        entry.backgroundHandoffAvailable = false
-                        try {
-                            await config.callbacks.say(
-                                "subagent",
-                                JSON.stringify(
-                                    buildStatusPayload("single", "running", [entry], {
-                                        background: true,
-                                        timeoutSeconds: request.options.timeoutSeconds,
-                                        jobId: foregroundJob.jobId,
-                                    }),
-                                ),
-                                undefined,
-                                undefined,
-                                false,
-                                block.ts,
-                            )
-                        } catch (error) {
-                            isContinuedInBackground = false
-                            entry.background = false
-                            entry.backgroundHandoffAvailable = true
-                            throw error
-                        }
-                        resolveHandoff?.()
-                        return true
-                    },
-                    () => foregroundRunner.requestFinish("user"),
-                )
+                createSubagentActivity(config, entry, "foreground", bound, undefined, async () => {
+                    if (isContinuedInBackground || entry.status !== "running") return false
+                    isContinuedInBackground = true
+                    entry.background = true
+                    entry.backgroundHandoffAvailable = false
+                    try {
+                        await config.callbacks.say(
+                            "subagent",
+                            JSON.stringify(
+                                buildStatusPayload("single", "running", [entry], {
+                                    background: true,
+                                    timeoutSeconds: request.options.timeoutSeconds,
+                                    jobId: foregroundJob.jobId,
+                                }),
+                            ),
+                            undefined,
+                            undefined,
+                            false,
+                            block.ts,
+                        )
+                    } catch (error) {
+                        isContinuedInBackground = false
+                        entry.background = false
+                        entry.backgroundHandoffAvailable = true
+                        throw error
+                    }
+                    resolveHandoff?.()
+                    return true
+                })
             },
             onStatusChange: async (jobRecord) => {
                 entry.status = jobRecord.status
@@ -1186,19 +1137,11 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
                 if (jobRecord.stats) applyStats(entry, jobRecord.stats)
                 entry.finishedAt = jobRecord.finishedAt
                 updateActivityFromEntry(config, entry)
-                config.activityStore?.setRetry?.(
-                    jobRecord.jobId,
-                    jobRecord.retryable
-                        ? async () => {
-                              isContinuedInBackground = true
-                              entry.background = true
-                              entry.backgroundHandoffAvailable = false
-                              config.activityStore?.setCancel(jobRecord.jobId, () => foregroundRunner.abort())
-                              config.activityStore?.setFinish(jobRecord.jobId, () => foregroundRunner.requestFinish("user"))
-                              return subagentJobManager.retryJob(jobRecord.jobId)
-                          }
-                        : undefined,
-                )
+                bindSubagentRetry(config, jobRecord.jobId, jobRecord.retryable ? bound : undefined, () => {
+                    isContinuedInBackground = true
+                    entry.background = true
+                    entry.backgroundHandoffAvailable = false
+                })
                 if (!isContinuedInBackground) return
                 await config.callbacks.say(
                     "subagent",
@@ -1379,8 +1322,27 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
         }
         if (!prepared) return formatResponse.toolError("Prepared subagent batch execution is unavailable.")
         this.preparedExecutions.delete(preparedExecutionKey(block))
-        const { request, batchId, capabilityConfigPaths, planned, rejected, approvalBody } = prepared
+        const { request, batchId, capabilityConfigPaths, rejected, approvalBody } = prepared
         await presentSubagentUse(config, block, this.name, approvalBody)
+        // Bind after approval. A revoked Profile must not cancel or renumber the other jobs.
+        const planned: PlannedSubagentItem[] = []
+        const runnersByJobId = new Map<string, BoundSubagentRunner>()
+        for (const item of prepared.planned) {
+            const bound = createSubagentRunner(config, item.subagentName, item.agentConfig, {
+                profileId: item.profileId,
+                inheritTaskAbort: !request.options.background,
+                allowExplicitApproval: false,
+                taskText: item.task,
+                reloadCapabilityConfig: createCapabilityConfigReloader(capabilityConfigPaths.get(item.subagentName)),
+            })
+            if ("error" in bound) {
+                rejected.push({ ...item, requestedName: item.subagentName, error: bound.error })
+                continue
+            }
+            planned.push(item)
+            runnersByJobId.set(item.jobId, bound)
+        }
+        if (planned.length === 0) return formatResponse.toolError(formatRejectedItems(rejected, true))
         config.taskState.consecutiveMistakeCount = 0
         const entries: SubagentStatusItem[] = planned.map((item) => ({
             index: item.index,
@@ -1399,25 +1361,12 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
             status: "pending",
             ...emptyStats(),
         }))
-        // Runners are addressed by job id: rejected items make the executing set
-        // sparse, so array position is not a usable identity.
-        const runnersByJobId = new Map<string, SubagentRunnerLike>(
-            planned.map((item) => [
-                item.jobId,
-                createSubagentRunner(config, item.subagentName, item.agentConfig, {
-                    inheritTaskAbort: !request.options.background,
-                    allowExplicitApproval: false,
-                    taskText: item.task,
-                    reloadCapabilityConfig: createCapabilityConfigReloader(capabilityConfigPaths.get(item.subagentName)),
-                }),
-            ]),
-        )
         const entriesByJobId = new Map<string, SubagentStatusItem>(entries.map((entry) => [entry.jobId as string, entry]))
         const budget = getSubagentFanoutBudget(config)
         if (request.options.background) {
             // The manager assigns its own job ids for background work, so the
             // planned id is only the key used to reach this item's runner here.
-            const runnerByBatchPosition = planned.map((item) => runnersByJobId.get(item.jobId) as SubagentRunnerLike)
+            const runnerByBatchPosition = planned.map((item) => runnersByJobId.get(item.jobId) as BoundSubagentRunner)
             const batch = getSubagentJobManager(config).startBatch({
                 timeoutSeconds: request.options.timeoutSeconds,
                 items: planned.map((item, position) => ({
@@ -1444,15 +1393,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                         entry.startedAt = batchRecord.startedAt
                         entriesByJobId.set(managedJobId, entry)
                         runnersByJobId.set(managedJobId, runner)
-                        createSubagentActivity(
-                            config,
-                            entry,
-                            "background",
-                            () => runner.abort(),
-                            batchRecord.batchJobId,
-                            undefined,
-                            () => runner.requestFinish("user"),
-                        )
+                        createSubagentActivity(config, entry, "background", runner, batchRecord.batchJobId)
                     })
                 },
                 onStatusChange: async (jobRecord, batchRecord) => {
@@ -1464,16 +1405,10 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                         if (jobRecord.stats) applyStats(entry, jobRecord.stats)
                         entry.finishedAt = jobRecord.finishedAt
                         updateActivityFromEntry(config, entry)
-                        const runner = runnersByJobId.get(jobRecord.jobId)
-                        config.activityStore?.setRetry?.(
+                        bindSubagentRetry(
+                            config,
                             jobRecord.jobId,
-                            jobRecord.retryable && runner
-                                ? async () => {
-                                      config.activityStore?.setCancel(jobRecord.jobId, () => runner.abort())
-                                      config.activityStore?.setFinish(jobRecord.jobId, () => runner.requestFinish("user"))
-                                      return getSubagentJobManager(config).retryJob(jobRecord.jobId)
-                                  }
-                                : undefined,
+                            jobRecord.retryable ? runnersByJobId.get(jobRecord.jobId) : undefined,
                         )
                     }
                     await config.callbacks.say(
@@ -1565,16 +1500,14 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
         }
         planned.forEach((item) => {
             const entry = entriesByJobId.get(item.jobId) as SubagentStatusItem
-            const runner = runnersByJobId.get(item.jobId) as SubagentRunnerLike
+            const bound = runnersByJobId.get(item.jobId) as BoundSubagentRunner
             createSubagentActivity(
                 config,
                 entry,
                 "foreground",
-                () => runner.abort(),
+                bound,
                 batchId,
                 continueBatchInBackground,
-                () => runner.requestFinish("user"),
-                undefined,
                 entries.flatMap((candidate) => (candidate.jobId ? [candidate.jobId] : [])),
             )
         })
@@ -1597,7 +1530,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
             Promise.all(
                 planned.map((item) => {
                     const entry = entriesByJobId.get(item.jobId) as SubagentStatusItem
-                    return runBudgetedSubagent(budget, config, runnersByJobId.get(item.jobId) as SubagentRunnerLike, {
+                    return runBudgetedSubagent(budget, config, runnersByJobId.get(item.jobId) as BoundSubagentRunner, {
                         prompt: item.prompt,
                         timeoutSeconds: item.timeoutSeconds,
                         onProgress: (update: SubagentProgressUpdate) => applyProgress(config, entry, update),
@@ -1645,7 +1578,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
             completedResults.forEach((result: SubagentExecResult, position) => {
                 const item = planned[position]
                 const entry = entriesByJobId.get(item.jobId) as SubagentStatusItem
-                const foregroundRunner = runnersByJobId.get(item.jobId) as SubagentRunnerLike
+                const bound = runnersByJobId.get(item.jobId) as BoundSubagentRunner
                 entry.status = result.status
                 entry.result = result.result
                 entry.error = result.error
@@ -1668,7 +1601,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                     startedAt: entry.startedAt ?? Date.now(),
                     result,
                     runner: () =>
-                        runBudgetedSubagent(budget, config, foregroundRunner, {
+                        runBudgetedSubagent(budget, config, bound, {
                             prompt: item.prompt,
                             timeoutSeconds: item.timeoutSeconds,
                             onProgress: (update: SubagentProgressUpdate) => applyProgress(config, entry, update),
@@ -1681,18 +1614,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                         if (jobRecord.stats) applyStats(entry, jobRecord.stats)
                         entry.finishedAt = jobRecord.finishedAt
                         updateActivityFromEntry(config, entry)
-                        config.activityStore?.setRetry?.(
-                            jobRecord.jobId,
-                            jobRecord.retryable
-                                ? async () => {
-                                      config.activityStore?.setCancel(jobRecord.jobId, () => foregroundRunner.abort())
-                                      config.activityStore?.setFinish(jobRecord.jobId, () =>
-                                          foregroundRunner.requestFinish("user"),
-                                      )
-                                      return retainedManager.retryJob(jobRecord.jobId)
-                                  }
-                                : undefined,
-                        )
+                        bindSubagentRetry(config, jobRecord.jobId, jobRecord.retryable ? bound : undefined)
                         await config.callbacks.say(
                             "subagent",
                             JSON.stringify(
@@ -1710,15 +1632,12 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                         await publishSubagentSettlement(config, jobRecord)
                     },
                 })
-                config.activityStore?.setRetry?.(entry.jobId, async () => {
+                bindSubagentRetry(config, entry.jobId, bound, () => {
                     entry.background = true
-                    config.activityStore?.update(entry.jobId as string, {
+                    config.activityStore?.update(item.jobId, {
                         executionMode: "background",
                         cancellationOwner: "explicit",
                     })
-                    config.activityStore?.setCancel(entry.jobId as string, () => foregroundRunner.abort())
-                    config.activityStore?.setFinish(entry.jobId as string, () => foregroundRunner.requestFinish("user"))
-                    return retainedManager.retryJob(entry.jobId as string)
                 })
             })
             const finalStatus: UiSaySubagentStatus["status"] = entries.some((entry) => entry.status === "timeout")

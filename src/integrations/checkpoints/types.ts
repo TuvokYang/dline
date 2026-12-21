@@ -96,6 +96,9 @@ export interface ConversationRewindPort {
  * multi-root workspaces; multi-root file operations go through its root coordinator.
  */
 export interface ICheckpointManager {
+    /** Absent on history displays. Warnings are not retryable failures. */
+    readonly issue?: { readonly message: string; readonly retry?: "available" | "running" }
+    startRetry?(): boolean
     saveCheckpoint(isAttemptCompletionMessage?: boolean, completionMessageTs?: number): Promise<void>
 
     restoreCheckpoint(messageTs: number, restoreType: any, offset?: number, editedText?: string): Promise<any>

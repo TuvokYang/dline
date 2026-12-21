@@ -4,7 +4,6 @@ import type { en } from "./sections.en"
 export const zhCN = {
     "settings.ui.features.agent": "代理",
     "settings.ui.features.editor": "编辑器",
-    "settings.ui.features.experimental": "实验性功能",
     "settings.ui.features.advanced": "高级",
     "settings.ui.features.subagents": "子代理",
     "settings.ui.features.subagentsHelp": "让 Dline 并行运行专注的子代理，为你探索代码库。",
@@ -156,11 +155,10 @@ export const zhCN = {
     "settings.ui.api.imageLoading": "正在加载图像配置…",
     "settings.ui.api.imageLoadError": "无法加载图像配置。",
     "settings.ui.about.reporting": "错误与用量报告",
-    "settings.ui.about.reportingHelp":
-        "开启用量与错误报告有助于统计 Provider 与模型性能、修复 Dline 的错误并提升性能。只有同时开启以下两项，才会接收实验性功能推送。",
-    "settings.ui.about.usageHelp": "汇总请求、Token、缓存、费用和模型统计信息。",
+    "settings.ui.about.reportingHelp": "只有同时开启用量报告和错误报告，设置中才会显示“实验性功能”。",
+    "settings.ui.about.usageHelp": "汇总请求、Token、缓存和模型统计信息，用于后续 Dline 软件用量的公开统计和排名。",
     "settings.ui.about.usage": "允许用量报告",
-    "settings.ui.about.errorHelp": "允许列表中的故障和运行时健康事件。",
+    "settings.ui.about.errorHelp": "允许运行错误和告警事件报告，用于提升 Dline 的稳定性。",
     "settings.ui.about.error": "允许错误报告",
     "settings.ui.about.privacyHelp":
         "所有报告数据均在发送前汇总和处理，绝不包含你的对话、提示、模型回复、源代码、文件或任何其他私有项目数据。",

@@ -4,7 +4,8 @@ import type { FilesystemOperationRequest, FilesystemScope } from "./types"
 interface FilesystemCall {
     readonly request: FilesystemOperationRequest
     readonly declaredScope: FilesystemScope
-    readonly allowScopedApproval: boolean
+    readonly isSafe: boolean
+    readonly requiresApproval: boolean
     readonly destructive: boolean
 }
 
@@ -51,7 +52,8 @@ export function parseFilesystemCall(params: Record<string, unknown>): Filesystem
     if (createParents === null) return { invalid: "create_parents" }
     const facts: Omit<FilesystemCall, "request"> = {
         declaredScope: scope,
-        allowScopedApproval: isSafe && !requiresApproval,
+        isSafe,
+        requiresApproval,
         destructive: operation === "delete" || operation === "move" || overwrite === true,
     }
 

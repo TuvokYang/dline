@@ -10,9 +10,14 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { StrictMode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
+import { UiServiceClient } from "@/services/grpc-client"
 import type { Callbacks } from "@/services/grpc-client-base"
 import { QuickReview } from "./QuickReview"
-import { QuickReviewNotices } from "./QuickReviewNotices"
+import { QuickReviewNotices as NoticeSurface } from "./QuickReviewNotices"
+
+function QuickReviewNotices() {
+    return <NoticeSurface client={UiServiceClient} desktop />
+}
 
 const rpc = vi.hoisted(() => ({ subscribe: vi.fn(), action: vi.fn(), unsubscribe: vi.fn() }))
 vi.mock("@/services/grpc-client", () => ({
@@ -138,6 +143,15 @@ afterEach(() => {
 })
 
 describe("task notice delivery boundary", () => {
+    it("never presents review overlays or accepts review deliveries inside an editor Webview", async () => {
+        render(<NoticeSurface client={UiServiceClient} />)
+        await act(async () => {})
+        await emit(approval("command"))
+        await emit(card("question"))
+        expect(screen.queryByRole("article")).toBeNull()
+        expect(requests(Action.RECEIVED)).toEqual([])
+    })
+
     it("keeps the designed card presentation RPC-free and registers only once in a mounted StrictMode shell", async () => {
         const preview = render(<QuickReview items={[]} onDismiss={vi.fn()} onFocusTask={vi.fn()} onSubmit={vi.fn()} />)
         expect(rpc.subscribe).not.toHaveBeenCalled()
@@ -243,6 +257,24 @@ describe("task notice delivery boundary", () => {
 })
 
 describe("quick review action boundary", () => {
+    it("renders Markdown questions without granting navigation, resource loads or approval to the prompt", async () => {
+        await mount()
+        await emit(
+            card("markdown", {
+                question:
+                    "**API** for `TaskService`\n\n- [Source](src/Task.ts#L2)\n- [Unsafe](javascript:bad)\n\n![Logo](https://example.invalid/a.png)",
+            }),
+        )
+        const article = screen.getByRole("article")
+        expect(article.querySelector("strong:not(header strong)")?.textContent).toBe("API")
+        expect(article.querySelector("code")?.textContent).toBe("TaskService")
+        expect(within(article).getAllByRole("listitem")).toHaveLength(2)
+        expect(article.querySelector("a, img, script")).toBeNull()
+        fireEvent.click(within(article).getByRole("button", { name: /Source/ }))
+        expect(requests(Action.FOCUS)).toEqual([{ id: "markdown", action: Action.FOCUS }])
+        expect(requests(Action.REPLY)).toEqual([])
+    })
+
     it("preserves per-notice drafts, disclosure and option identity across replay, visibility, locale and independent focus", async () => {
         const focused = deferred()
         const submitted = deferred()

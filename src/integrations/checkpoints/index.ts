@@ -242,7 +242,7 @@ interface CheckpointManagerInternalState {
     conversationHistoryDeletedRange?: [number, number]
     checkpointTracker?: CheckpointTracker
     checkpointUnitCoordinator?: CheckpointUnitCoordinator
-    /** What the task shows about checkpoints; a warning or a failure an earlier session persisted. */
+    /** Only a diagnostic produced by the current opening is actionable. */
     checkpointManagerErrorMessage?: string
     /**
      * Why this manager's own initialization failed. Only this stops further
@@ -303,6 +303,8 @@ export class TaskCheckpointManager implements ICheckpointManager {
     private readonly changes: WorkspaceChangeFeed | undefined
     /** Recursive observation is requested after provider wire and starts once the baseline tracker is ready. */
     private workspaceWatcherRequested = false
+    private pendingTracker?: Promise<CheckpointTracker | undefined>
+    private retrying = false
     private workspaceWatcherStarted = false
     /**
      * Set when the task incarnation releases its resources.
@@ -324,7 +326,7 @@ export class TaskCheckpointManager implements ICheckpointManager {
         this.services = services
         this.callbacks = Object.freeze(callbacks)
         this.taskState = services.taskState
-        this.state = { ...initialState }
+        this.state = { ...initialState, checkpointManagerErrorMessage: undefined }
         this.changes =
             config.enableCheckpoints && services.taskFileTracker ? new WorkspaceChangeFeed(services.taskFileTracker) : undefined
         const holdRow = callbacks.holdRow
@@ -1631,20 +1633,21 @@ export class TaskCheckpointManager implements ICheckpointManager {
     // State management - interfaces for updating internal state
     // ============================================================================
 
-    /**
-     * Checks for an active checkpoint tracker instance, creates if needed
-     * Uses promise-based synchronization to prevent race conditions when called concurrently
-     */
-    async retryCheckpointInitialization(): Promise<boolean> {
-        if (!this.config.enableCheckpoints) {
-            await this.setcheckpointManagerErrorMessage("Checkpoints are disabled in settings.")
-            return false
-        }
+    get issue(): ICheckpointManager["issue"] {
+        const message = this.state.checkpointManagerErrorMessage
+        if (!message || this.disposed) return undefined
+        return { message, retry: this.retrying ? "running" : this.state.initializationFailure ? "available" : undefined }
+    }
 
-        this.state.checkpointTracker = undefined
-        this.services.messageStateHandler.setCheckpointTracker(undefined)
-        const tracker = await this.checkpointTrackerCheckAndInit(true)
-        return tracker !== undefined
+    /** The unary caller only waits for admission, not for the Git operation. */
+    startRetry(): boolean {
+        if (!this.config.enableCheckpoints || this.issue?.retry !== "available" || this.state.checkpointTrackerInitPromise)
+            return false
+        this.retrying = true
+        void this.checkpointTrackerCheckAndInit(true).catch((error) => {
+            Logger.error("Checkpoint retry failed:", error)
+        })
+        return true
     }
 
     private formatCheckpointFailures(failures: ReadonlyArray<{ workspacePath: string; reason: string }>): string {
@@ -1669,12 +1672,8 @@ export class TaskCheckpointManager implements ICheckpointManager {
         if (this.state.checkpointTracker) {
             return this.state.checkpointTracker
         }
-        if (forceRetry) {
-            this.state.initializationFailure = undefined
-            await this.setcheckpointManagerErrorMessage(undefined)
-        } else if (this.state.initializationFailure) {
-            return undefined
-        }
+        if (this.disposed || !this.config.enableCheckpoints) return undefined
+        if (this.state.initializationFailure && !forceRetry) return undefined
 
         // If initialization is already in progress, wait for it to complete.
         // A slow-start warning is only a message, so callers keep waiting here
@@ -1684,7 +1683,9 @@ export class TaskCheckpointManager implements ICheckpointManager {
         }
 
         // Start initialization and store the promise to prevent concurrent attempts
+        this.state.initializationFailure = undefined
         this.state.checkpointTrackerInitPromise = this.initializeCheckpointTracker(forceRetry)
+        if (forceRetry) void this.setcheckpointManagerErrorMessage(this.state.checkpointManagerErrorMessage)
 
         try {
             const tracker = await this.state.checkpointTrackerInitPromise
@@ -1692,6 +1693,10 @@ export class TaskCheckpointManager implements ICheckpointManager {
         } finally {
             // Clear the promise once initialization is complete (success or failure)
             this.state.checkpointTrackerInitPromise = undefined
+            if (forceRetry) {
+                this.retrying = false
+                await this.setcheckpointManagerErrorMessage(this.state.checkpointManagerErrorMessage)
+            }
         }
     }
 
@@ -1724,6 +1729,7 @@ export class TaskCheckpointManager implements ICheckpointManager {
                     const details = coordinator.initializationFailures.map((failure) => failure.reason).join("; ")
                     throw new Error(details || "No workspace checkpoint tracker could be initialized")
                 }
+                if (this.disposed) return undefined
                 const tracker = coordinator.primaryTracker
                 this.state.checkpointTracker = tracker
                 this.services.messageStateHandler.setCheckpointTracker(tracker)
@@ -1736,23 +1742,16 @@ export class TaskCheckpointManager implements ICheckpointManager {
             const workspacePath = await this.getWorkspacePath()
             const createTracker = this.config.createCheckpointTracker ?? CheckpointTracker.create
 
-            // Single-flight across retry attempts: pTimeout only stops waiting, it
-            // cannot cancel the underlying Git work. Starting a second tracker
-            // after a timeout made both attempts fight for the same shadow-repo
-            // mutex and repeat the whole topology/baseline scan. A timed-out
-            // attempt therefore stays in flight and the retry waits on the same
-            // promise; only a real rejection clears it so the retry can start
-            // a fresh attempt.
-            let inFlightCreate: Promise<CheckpointTracker | undefined> | undefined
+            // A timeout stops waiting, not Git. Even a manual retry must join a live scan.
             const startOrReuseCreate = (): Promise<CheckpointTracker | undefined> => {
-                if (!inFlightCreate) {
+                if (!this.pendingTracker) {
                     const attempt = createTracker(this.task.taskId, this.config.enableCheckpoints, workspacePath)
-                    inFlightCreate = attempt
+                    this.pendingTracker = attempt
                     attempt.catch(() => {
-                        if (inFlightCreate === attempt) inFlightCreate = undefined
+                        if (this.pendingTracker === attempt) this.pendingTracker = undefined
                     })
                 }
-                return inFlightCreate
+                return this.pendingTracker
             }
 
             const tracker = await retryWithBackoff(
@@ -1776,6 +1775,9 @@ export class TaskCheckpointManager implements ICheckpointManager {
                 },
             )
 
+            this.pendingTracker = undefined
+            if (this.disposed) return undefined
+            if (!tracker) throw new Error("Checkpoint tracker was not created")
             // Inject the per-task file tracker so that subsequent checkpoint
             // commits stage only files modified by tool handlers (incremental
             // git add), avoiding expensive full-workspace scans.
@@ -1835,6 +1837,7 @@ export class TaskCheckpointManager implements ICheckpointManager {
      * Updates the checkpoint tracker error message and posts to webview
      */
     async setcheckpointManagerErrorMessage(errorMessage: string | undefined): Promise<void> {
+        if (this.disposed) return
         this.state.checkpointManagerErrorMessage = errorMessage
         this.taskState.checkpointManagerErrorMessage = errorMessage
         // Post state to webview so users can see the error message immediately

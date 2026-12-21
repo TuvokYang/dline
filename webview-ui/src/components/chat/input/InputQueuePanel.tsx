@@ -169,6 +169,7 @@ export function InputQueuePanel({
         return null
     }
 
+    const Chevron = expanded ? ChevronUpIcon : ChevronRightIcon
     const steeringCount = entries.filter((entry) => entry.mode === "steering").length
     const pausedCount = entries.filter((entry) => entry.paused).length
     const syncing = entries.some((entry) => entry.syncing)
@@ -180,23 +181,23 @@ export function InputQueuePanel({
     )
 
     return (
-        <div className="w-full min-w-0" data-testid="input-queue-root">
+        <div className="composer-queue w-full min-w-0 pb-1" data-testid="input-queue-root">
             <Popover onOpenChange={setExpanded} open={expanded}>
                 <PopoverTrigger asChild>
                     <button
                         aria-expanded={expanded}
-                        className="flex w-full items-center gap-1 appearance-none border-0 bg-transparent px-3.5 py-0.5 text-left text-xs text-(--vscode-foreground)"
+                        className="flex w-full items-center gap-1.5 appearance-none border-0 bg-transparent px-3 py-1 text-left text-xs text-(--vscode-foreground) [&>span]:leading-5"
                         data-testid="input-queue-toggle"
                         type="button">
-                        {expanded ? <ChevronUpIcon className="size-3" /> : <ChevronRightIcon className="size-3" />}
+                        <Chevron aria-hidden="true" className="size-[15px] shrink-0" />
                         <span>{t("chatInput.queue.count", { count: entries.length })}</span>
                         {steeringCount > 0 ? (
-                            <span className="ms-[1ch] leading-[14px]" style={{ color: STEERING_ACCENT }}>
+                            <span className="ms-[1ch]" style={{ color: STEERING_ACCENT }}>
                                 {t("chatInput.queue.steeringCount", { count: steeringCount })}
                             </span>
                         ) : null}
                         {pausedCount > 0 && (
-                            <span className="ms-[1ch] leading-[14px] text-(--queue-pause)">
+                            <span className="ms-[1ch] text-(--queue-pause)">
                                 {t("chatInput.queue.pausedCount", { count: pausedCount })}
                             </span>
                         )}

@@ -90,7 +90,6 @@ export class ControllerTaskCheckpointOwner {
                     taskInstanceId: options.taskInstanceId,
                 }),
             initialConversationHistoryDeletedRange: options.toolState.conversationHistoryDeletedRange,
-            initialCheckpointManagerErrorMessage: options.toolState.checkpointManagerErrorMessage,
             stateManager: options.stateManager,
         })
     }

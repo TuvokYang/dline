@@ -4,7 +4,6 @@ import { type ApiConfiguration, bedrockModels } from "@shared/api"
 import type { UiAsk, UiMessage, UiSayTool } from "@shared/ExtensionMessage"
 import { withChecklistTiming } from "@shared/focus-chain-utils"
 import type { HistoryItem } from "@shared/HistoryItem"
-import { ApiProfilesResponse } from "@shared/proto/dline/profile"
 import { SpeechProfilesResponse } from "@shared/proto/dline/speech"
 import {
     GetTaskRateMetricsResponse,
@@ -18,6 +17,7 @@ import { useEffect, useMemo, useState } from "react"
 import { expect, spyOn, userEvent, waitFor, within } from "storybook/test"
 import { ChatGrouping } from "@/components/chat/chat-view/hooks/useGroupedChatRows"
 import { type ChatStoryStateOverrides, createChatStoryState } from "@/config/storybook/chatStoryFixtures"
+import { mockLayoutModels } from "@/config/storybook/layoutModels"
 import { useLayoutTrajectory } from "@/config/storybook/layoutTrajectory"
 import { layoutWorkspaces } from "@/config/storybook/layoutWorkspaces"
 import { groupLayoutRows, sampleImage, toolCardTranscript } from "@/config/storybook/toolCardSamples"
@@ -1354,7 +1354,14 @@ function TaskLayoutPreview({ language = "zh-CN" }: { language?: "zh-CN" | "en" }
                 kind: settings?.actModeServiceTierOverrideKind,
                 tier: settings?.actModeServiceTierOverrideTier,
             })
-            if (tier) setConfiguration((current) => ({ ...current, actModeServiceTierOverride: tier }))
+            const act = settings?.actModeModelOverride
+            const plan = settings?.planModeModelOverride
+            setConfiguration((current) => ({
+                ...current,
+                ...(tier && { actModeServiceTierOverride: tier }),
+                ...(act !== undefined && { actModeModelOverride: act || undefined }),
+                ...(plan !== undefined && { planModeModelOverride: plan || undefined }),
+            }))
             return {}
         })
         return () => {
@@ -1384,34 +1391,7 @@ function TaskLayoutPreview({ language = "zh-CN" }: { language?: "zh-CN" | "en" }
 
 export const TaskLayout: Story = {
     beforeEach: () => {
-        const profiles = spyOn(FileServiceClient, "getApiProfiles").mockResolvedValue(
-            ApiProfilesResponse.create({
-                profiles: [
-                    {
-                        id: "layout-profile",
-                        name: "Codex",
-                        provider: "openai-codex",
-                        modelId: "layout-model",
-                        openaiCodex: { serviceTier: "auto", serviceTierEnabled: true, reasoning: { effort: "high" } },
-                        modelInfo: {
-                            id: "layout-model",
-                            capabilities: {
-                                contextWindow: 200_000,
-                                supportsReasoning: true,
-                                thinking: {
-                                    supported: true,
-                                    mode: "effort",
-                                    effortLevels: ["low", "medium", "high", "xhigh"],
-                                    defaultEffort: "high",
-                                },
-                            },
-                        },
-                        enabled: true,
-                        usedFor: ["act", "plan"],
-                    },
-                ],
-            }),
-        )
+        const restoreModels = mockLayoutModels()
         const speech = spyOn(SpeechServiceClient, "listSpeechProfiles").mockResolvedValue(
             SpeechProfilesResponse.create({ enabled: true, recorderAvailable: false }),
         )
@@ -1485,7 +1465,7 @@ export const TaskLayout: Story = {
             file.mockRestore()
             exists.mockRestore()
             metrics.mockRestore()
-            profiles.mockRestore()
+            restoreModels()
         }
     },
     decorators: [

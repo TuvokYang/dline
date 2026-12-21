@@ -77,6 +77,8 @@ Approve or reject tool requests, or use **Auto-approve** to allow action types s
 
 Auto-approval settings are global, not separate for each task. Before enabling automatic edits or commands, make sure you accept the effects of those actions.
 
+**Enable notifications** is optional. On local Windows desktops, interactive notifications use Windows PowerShell and a temporary per-user registry key (`HKCU\Software\Classes\AppUserModelId\Dline.TaskReview`) for the Dline name and icon. Dline removes its key when the last notification closes. A forced shutdown may leave it until Windows unloads the user hive. Task details can appear in Notification Center.
+
 A project `.agentignore` file can restrict which paths Dline's tools scan, read, write, or use. It is not an operating-system sandbox and cannot guarantee that arbitrary terminal commands or external tools cannot access sensitive files.
 
 When checkpoints are enabled and file snapshots are available, you can compare changes or restore the relevant files and conversation. File restoration overwrites later changes within its restore scope, including your own edits. Review the diff first.

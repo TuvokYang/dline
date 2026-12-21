@@ -53,7 +53,7 @@ function readContent(row: UiMessage, dialog: CanonicalDialogProjection): Partial
     }
     if (row.ask === "command") {
         const { command, workingDirectory } = readCommandRow(row)
-        return workingDirectory ? { command, directory: workingDirectory } : { tool: row.ask, detail: command }
+        return { command, directory: workingDirectory }
     }
     // Only the normal tool approval contract supports these buttons. Special dialogs
     // (new task, checklist changes, issue creation) keep their own controls.
@@ -61,12 +61,13 @@ function readContent(row: UiMessage, dialog: CanonicalDialogProjection): Partial
     if (!row.text.trimStart().startsWith("{")) return { tool: row.ask, detail: row.text }
     const presentation: unknown = JSON.parse(row.text)
     const name = presentation && typeof presentation === "object" && "tool" in presentation ? presentation.tool : undefined
-    return { tool: typeof name === "string" ? name : row.ask, detail: JSON.stringify(presentation, null, 2) }
+    return { tool: typeof name === "string" ? name : row.ask, detail: JSON.stringify(presentation) }
 }
 
 /** A quick reply is plain text, not a command composer. In particular a model option must never activate a slash command. */
 function note(text: string) {
-    if (!text) return undefined
+    // The dialog requires a draft even when the optional approval note is blank.
+    if (!text) return { text: "", images: [], files: [] }
     return {
         text,
         images: [],
@@ -86,7 +87,9 @@ function note(text: string) {
 function responseFor(card: TaskNoticeCard, request: TaskNoticeRequest) {
     const text = request.text?.trim() ?? ""
     if (card.question !== undefined) {
-        if (request.action !== Action.REPLY || request.option === undefined || !Number.isInteger(request.option)) return undefined
+        if (request.action !== Action.REPLY) return undefined
+        if (request.option === undefined) return text ? { actionId: "reply", draft: note(text) } : undefined
+        if (!Number.isInteger(request.option)) return undefined
         const choice = card.options[request.option]
         if (choice === undefined) return undefined
         return { actionId: "reply", draft: note(text ? `${choice}: ${text}` : choice) }
@@ -118,19 +121,22 @@ export class DialogNotices {
             if (!this.current(dialog)) return
             live.add(key)
             if (this.active.has(key)) return
-            // Observe only once, including when notifications were disabled at reveal.
-            this.active.set(key, () => {})
-            if (!this.owner.stateManager.getGlobalSettingsKey("autoApprovalSettings").enableNotifications) return
-            const release = this.publish(dialog)
-            if (release) this.active.set(key, release)
+            // Missing durable rows may arrive on the next commit. Disabled notices must never replay.
+            if (!this.owner.stateManager.getGlobalSettingsKey("autoApprovalSettings").enableNotifications) {
+                this.active.set(key, () => {})
+                return
+            }
+            try {
+                const release = this.publish(dialog)
+                if (release) this.active.set(key, release)
+            } catch {
+                // One malformed presentation must not withdraw other pending approvals.
+                this.active.set(key, () => {})
+                Logger.warn("[Notifications] Failed to present a task dialog")
+            }
         }
-        try {
-            if (view.primary) inspect(view.primary)
-            for (const approval of view.approvals) inspect(approval)
-        } catch {
-            // An unavailable notification must not fail publication of the task itself.
-            Logger.warn("[Notifications] Failed to present a task dialog")
-        }
+        if (view.primary) inspect(view.primary)
+        for (const approval of view.approvals) inspect(approval)
         for (const [key, release] of this.active) {
             if (live.has(key)) continue
             this.active.delete(key)
@@ -207,7 +213,7 @@ export class DialogNotices {
             card,
             current: () =>
                 this.current(dialog) && this.owner.stateManager.getGlobalSettingsKey("autoApprovalSettings").enableNotifications,
-            respond: async (request) => {
+            respond: async (request, stillCurrent) => {
                 const response = responseFor(card, request)
                 if (!response) return { accepted: false, result: "invalid_action" }
                 return dispatchInteraction(
@@ -220,6 +226,7 @@ export class DialogNotices {
                         stateRevision: dialog.stateRevision,
                         ...response,
                     }),
+                    stillCurrent,
                 )
             },
         })

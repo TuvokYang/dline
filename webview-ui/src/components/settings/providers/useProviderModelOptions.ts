@@ -31,6 +31,7 @@ export interface ProviderModelOptions extends ProviderModelsResult {
      */
     optionOrigins: Record<string, ModelOptionOrigin>
     modelRefresh: ModelRefresh
+    listingError?: Error
 }
 
 export interface ProviderModelOptionsInput {
@@ -86,7 +87,11 @@ export function useProviderModelOptions({
         [apiKey, baseUrl, listModels, profileId, providerId],
     )
 
-    const { models: discovered, modelRefresh } = useModelProbe({
+    const {
+        models: discovered,
+        modelRefresh,
+        error: listingError,
+    } = useModelProbe({
         probe,
         credentialsKey: `${providerId}|${profileId ?? ""}|${baseUrl ?? ""}|${apiKey ?? ""}|${listingEnabled}`,
         openKey: checkOnOpen ? JSON.stringify([providerId, profileId]) : undefined,
@@ -115,5 +120,5 @@ export function useProviderModelOptions({
         return origins
     }, [catalog.models, discovered])
 
-    return { ...catalog, options, optionOrigins, modelRefresh, discoveredModels: discovered }
+    return { ...catalog, options, optionOrigins, modelRefresh, listingError, discoveredModels: discovered }
 }

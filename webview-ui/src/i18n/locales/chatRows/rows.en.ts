@@ -188,6 +188,8 @@ export const rowsEn = {
         return entryKind ? `${verbs[operation]} ${kinds[entryKind]}` : verbs[operation]
     },
     "chatRows.filesystem.truncated": "Clear file",
+    "chatRows.filesystem.risk": "Risky",
+    "chatRows.filesystem.riskSource": "The model flagged this operation as risky.",
     "chatRows.filesystem.pending": "Awaiting approval",
     "chatRows.filesystem.running": "Working",
     "chatRows.filesystem.skipped": "Skipped",

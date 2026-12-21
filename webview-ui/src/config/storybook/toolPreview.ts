@@ -71,7 +71,7 @@ const commandExamples = [
         `npm run test:watch -- ${testResults.map((line) => line.slice(5)).join(" ")}`,
         [...testResults, "Watching workspace changes…"].join("\n"),
     ],
-    ["completed", "foreground", "npm run test:unit", "Loading tests…\n12 passed"],
+    ["completed", "foreground", "npm run test:unit", [...testResults, `${testResults.length} passed`].join("\n")],
     ["failed", "foreground", "npm run test:connection", "Connection timed out"],
     ["cancelled", "background", "npm run preview", "Preview stopped"],
     ["interrupted", "background", "npm run test:integration", ""],

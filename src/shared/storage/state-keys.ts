@@ -181,6 +181,9 @@ const USER_SETTINGS_FIELDS = {
     taskMcpToggles: { default: {} as Record<string, boolean> },
     /** Serialized TaskCapabilityToggles snapshot. Only task settings use this field. */
     taskCapabilityToggles: { default: undefined as string | undefined },
+    /** Task-local model IDs. An absent override follows the bound Profile. */
+    planModeModelOverride: { default: undefined as string | undefined },
+    actModeModelOverride: { default: undefined as string | undefined },
     /** Task-local reasoning override fields. These never become global defaults. */
     planModeReasoningOverrideKind: { default: undefined as string | undefined },
     planModeReasoningOverrideEffort: { default: undefined as string | undefined },

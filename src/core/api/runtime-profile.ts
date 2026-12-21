@@ -1,5 +1,6 @@
 import type { ApiConfiguration } from "@shared/api"
 import type { ApiProfile } from "@shared/proto/dline/profile"
+import { taskModelId, withTaskModel } from "@shared/providers/task-model"
 import type { Mode } from "@shared/storage/types"
 import { applyTaskServiceTierOverride, validateTaskServiceTierOverride } from "@shared/task-provider-overrides"
 import { applyTaskReasoningOverride, resolveTaskThinkingConfig, validateTaskReasoningOverride } from "@shared/task-reasoning"
@@ -17,9 +18,10 @@ export function applyTaskRuntimeOverrides(profile: ApiProfile, configuration: Ap
     const serviceTierOverride =
         mode === "plan" ? configuration.planModeServiceTierOverride : configuration.actModeServiceTierOverride
 
-    let runtimeProfile = { ...profile }
+    const selected = withTaskModel(profile, taskModelId(configuration, mode))
+    const modelInfo = getProfileModelInfo(selected)
+    let runtimeProfile: ApiProfile = { ...selected, modelInfo }
     if (reasoningOverride) {
-        const modelInfo = getProfileModelInfo(profile)
         const validation = validateTaskReasoningOverride(reasoningOverride, resolveTaskThinkingConfig(modelInfo.capabilities))
         if (!validation.valid) throw new Error(validation.message)
         runtimeProfile = applyTaskReasoningOverride(runtimeProfile, validation.override)

@@ -5,7 +5,7 @@ description: 查看 Dline 当前灰度功能、开启全部遥测与宿主遥测
 
 import { Aside } from "@astrojs/starlight/components"
 
-本节介绍按批次开放的实验性功能。
+在**设置 → 关于**中同时开启**允许用量报告**和**允许错误报告**后，才会显示独立的**设置 → 实验性功能**页面。关闭任一报告会隐藏该页，但不会重置已保存的选择。部分功能还需要获得灰度资格。
 
 ## 参与条件
 
@@ -28,10 +28,10 @@ import { Aside } from "@astrojs/starlight/components"
 | 功能 | 实际设置入口 | 当前状态 |
 | --- | --- | --- |
 | Git 工作树（Worktrees） | **Settings → Features → Editor → Worktrees** | 为并行任务管理独立的 Git 工作树 |
-| 账户（Account） | **Settings → Features → Experimental → Account** | 账户登录、账户视图与账单入口的早期灰度 |
-| 工作区外文件检查点（External File Checkpoints） | **Settings → Features → Experimental → External File Checkpoints** | 预留选项，尚未接入工作区外文件恢复 |
+| 账户（Account） | **Settings → Experimental → Account** | 账户登录、账户视图与账单入口的早期灰度 |
+| 工作区外文件检查点（External File Checkpoints） | **Settings → Experimental → External File Checkpoints** | 预留选项，尚未接入工作区外文件恢复 |
 | [聊天折叠（Chat folding）](/zh-cn/features/chat-folding/) | **Settings → General → Chat folding** | 按所选级别聚合聊天中的活动记录 |
-| 离开模式（Away Mode） | **Settings → Features → Experimental → Away Mode** | 暂时无法回复时，让当前任务按已有范围继续工作 |
+| 离开模式（Away Mode） | **Settings → Experimental → Away Mode** | 暂时无法回复时，让当前任务按已有范围继续工作 |
 
 
 ## Git 工作树

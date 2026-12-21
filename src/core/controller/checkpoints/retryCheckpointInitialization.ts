@@ -1,16 +1,17 @@
-import { Boolean, EmptyRequest } from "@shared/proto/dline/common"
+import type { CheckpointRetryRequest } from "@shared/proto/dline/checkpoints"
+import { Boolean } from "@shared/proto/dline/common"
 import type { Controller } from "../index"
+import { currentOpening } from "../task/opened-task"
 
-export async function retryCheckpointInitialization(controller: Controller, _request: EmptyRequest): Promise<Boolean> {
-    const checkpointManager = controller.task?.owners.checkpoints
-    if (!checkpointManager || !("retryCheckpointInitialization" in checkpointManager)) {
+/** Never promote a history display or retarget a click from a previous opening. */
+export async function retryCheckpointInitialization(controller: Controller, request: CheckpointRetryRequest): Promise<Boolean> {
+    const task = controller.task
+    if (
+        !task?.writable ||
+        currentOpening(controller, request) !== task ||
+        !controller.stateManager.getGlobalSettingsKey("enableCheckpointsSetting")
+    ) {
         return Boolean.create({ value: false })
     }
-
-    const retry = checkpointManager.retryCheckpointInitialization
-    if (typeof retry !== "function") {
-        return Boolean.create({ value: false })
-    }
-
-    return Boolean.create({ value: await retry.call(checkpointManager) })
+    return Boolean.create({ value: task.owners.checkpoints?.startRetry?.() ?? false })
 }

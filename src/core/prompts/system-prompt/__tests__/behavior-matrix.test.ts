@@ -234,7 +234,8 @@ describe("Standard/Lite transport and capability behavior matrix", () => {
                 createParents: false,
             },
             declaredScope: "workspace",
-            allowScopedApproval: false,
+            isSafe: false,
+            requiresApproval: true,
             destructive: true,
         }
         expect(parseFilesystemCall(args)).toEqual(callFacts)

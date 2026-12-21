@@ -53,6 +53,14 @@ Act 模式下，Dline 可以创建和编辑文件、运行命令、执行测试�
 
 关闭该开关后，两种模式使用同一个 Profile。Profile 的创建和管理参见 [模型配置](/zh-cn/getting-started/authorizing-with-dline/)。
 
+### 只为当前任务更换模型
+
+打开可写任务，在输入栏点击**任务模型**（窄栏显示分层图标）。可以从列表选择，也可以直接输入模型 ID，按 Enter 或点击**应用**。即使列表没有其他模型，也能输入自定义 ID。实际可用性取决于当前 Profile 对应的服务和账号。
+
+点击**刷新模型**，按当前 Profile 所用的目录查询候选项。刷新不会提交或清空正在输入的 ID。并非所有提供商都支持列出模型；未列出的模型仍可手动输入。
+
+例如，在 Act 模式下选择另一个模型，从下一次 Act 请求起生效。正在进行的请求不会中断，Plan 模式、Profile 和其他任务也不受影响。重新打开该任务时仍会保留选择。选择**跟随 Profile**可恢复默认模型，换用其他 Profile 也会清除该模式下的临时选择。
+
 ## `/deep-planning`
 
 在输入框中输入 `/deep-planning` 可以让 Dline 在编码前进行更系统的规划。菜单中的说明是 “Create a comprehensive implementation plan before coding”。该命令会指示 Dline：
@@ -64,7 +72,7 @@ Act 模式下，Dline 可以创建和编辑文件、运行命令、执行测试�
 
 ## YOLO 模式下的例外
 
-如果在 **Settings → Features** 中开启了 **Yolo Mode**（默认关闭），Dline 在 Plan 模式下生成计划后会尝试自动切换到 Act 模式继续执行。详见[自动批准](/zh-cn/features/auto-approve/)。
+如果在**设置 → 实验性功能**中开启了 **Yolo Mode**（默认关闭），Dline 在 Plan 模式下生成计划后会尝试自动切换到 Act 模式继续执行。详见[自动批准](/zh-cn/features/auto-approve/)。
 
 ## 相关内容
 

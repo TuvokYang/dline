@@ -76,6 +76,29 @@ describe("file operation links in chat", () => {
         expect(details.queryAllByRole("link").map((node) => node.getAttribute("href"))).toEqual(targets)
     })
 
+    it("keeps a model risk warning separate from the operation outcome and available paths", () => {
+        const view = (status: FilesystemOperationPresentation["status"], isSafe?: boolean) => (
+            <UiLanguageProvider language="en">
+                <FilesystemOperationRow
+                    isExpanded={status === "pending"}
+                    onToggleExpand={vi.fn()}
+                    presentation={{ ...copy, operation: "move", destructive: true, status, isSafe }}
+                />
+            </UiLanguageProvider>
+        )
+        const { rerender } = render(view("pending", false))
+        expect(screen.getByRole("button", { expanded: true, name: /model flagged/i })).toBeVisible()
+        expect(screen.queryByRole("link")).toBeNull()
+        rerender(view("completed", false))
+        expect(screen.getByRole("button", { expanded: false, name: /model flagged/i })).toBeVisible()
+        expect(screen.getByRole("link")).toHaveAttribute("href", destination)
+        for (const isSafe of [true, undefined]) {
+            rerender(view("completed", isSafe))
+            expect(screen.getByRole("button")).not.toHaveAccessibleName(/model flagged/i)
+            expect(screen.getByRole("link")).toHaveAttribute("href", destination)
+        }
+    })
+
     it("explains a folded move failure and preserves the full code and source link in details", () => {
         const move = { ...copy, operation: "move", status: "failed", failureCode: "target_exists" } as const
         const view = (isExpanded: boolean, failureCode: string = move.failureCode) => (

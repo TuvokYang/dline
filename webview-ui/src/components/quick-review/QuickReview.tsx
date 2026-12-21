@@ -10,9 +10,12 @@ import {
     XIcon,
 } from "lucide-react"
 import { useId, useState } from "react"
+import ReactMarkdown from "react-markdown"
+import remarkGfm from "remark-gfm"
 import { ToolStatusIcon, toolIcon } from "@/components/chat/ToolPresentation"
 import { TaskHover } from "@/components/chat/task-header/TaskHover"
 import { NotificationBrand } from "@/components/common/NotificationBrand"
+import { TargetTooltip } from "@/components/common/TargetLink"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -137,13 +140,37 @@ function ApprovalReview({ content, busy, submit }: RequestProps<Command | Tool>)
     )
 }
 
-function QuestionReview({ content, busy, submit }: RequestProps<Question>) {
+function QuestionReview({ content, busy, submit, focus }: RequestProps<Question> & { focus: () => void }) {
     const { t } = useUiTranslation()
     const [optionId, setOptionId] = useState<string>()
     const [text, setText] = useState("")
     return (
         <>
-            <div className="ph-no-capture font-medium whitespace-pre-wrap wrap-anywhere">{content.prompt}</div>
+            <div className="ph-no-capture min-w-0 overflow-x-auto wrap-anywhere [&_p]:my-1 [&_p]:whitespace-pre-wrap [&_ul]:list-disc [&_ol]:list-decimal [&_ul]:pl-5 [&_ol]:pl-5 [&_code]:font-mono [&_pre]:whitespace-pre-wrap">
+                <ReactMarkdown
+                    components={{
+                        // This surface has approval authority. Never navigate it to model-supplied URLs.
+                        a: ({ href, children }) =>
+                            href ? (
+                                <TargetTooltip target={href}>
+                                    <button
+                                        className="cursor-pointer text-left text-link underline"
+                                        onClick={focus}
+                                        type="button">
+                                        {children}
+                                        <span className="sr-only"> · {t("quickReview.focus")}</span>
+                                    </button>
+                                </TargetTooltip>
+                            ) : (
+                                <>{children}</>
+                            ),
+                        img: ({ alt }) => <>{alt}</>,
+                    }}
+                    remarkPlugins={[remarkGfm]}
+                    skipHtml>
+                    {content.prompt}
+                </ReactMarkdown>
+            </div>
             <fieldset aria-label={t("quickReview.choose")} className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
                 {content.options.map(({ id, label }) => (
                     <button
@@ -263,7 +290,7 @@ function ReviewCard({ item, onSubmit, onDismiss, onFocusTask }: Omit<ReviewProps
                             </span>
                         )}
                         {content.kind === "question" ? (
-                            <QuestionReview busy={busy} content={content} submit={submit} />
+                            <QuestionReview busy={busy} content={content} focus={() => onFocusTask(item.id)} submit={submit} />
                         ) : (
                             <ApprovalReview busy={busy} content={content} submit={submit} />
                         )}

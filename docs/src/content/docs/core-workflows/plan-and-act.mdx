@@ -53,6 +53,14 @@ Plan and Act can use different Profiles (that is, different providers and models
 
 With the toggle off, both modes use the same Profile. To create and manage Profiles, see [Model configuration](/getting-started/authorizing-with-dline/).
 
+### Change the model for one task
+
+In an open, writable task, select **Task model** in the composer (the layers icon in narrow layouts). Pick a model from the list, or type a model ID and press Enter or select **Apply**. You can enter a custom ID even when no other models are listed. Availability depends on the service and account used by the current Profile.
+
+Select **Refresh models** to request suggestions for the current Profile’s catalog. Refreshing does not submit or clear the ID you are typing. Not all providers support listing models; you can still type an unlisted ID.
+
+For example, select a different model in Act. The next Act request uses your choice without interrupting a running request or changing Plan, the Profile, or other tasks. Reopening the task keeps the selection. Choose **Follow Profile** to use the Profile’s model again. Switching to another Profile clears the override for that mode.
+
 ## `/deep-planning`
 
 Type `/deep-planning` in the input box to have Dline plan more systematically before writing code. The menu describes it as "Create a comprehensive implementation plan before coding". The command instructs Dline to:
@@ -64,7 +72,7 @@ Type `/deep-planning` in the input box to have Dline plan more systematically be
 
 ## Exception: YOLO mode
 
-If **Yolo Mode** is on under **Settings → Features** (off by default), Dline tries to switch from Plan to Act automatically after creating a plan and continues executing. See [auto-approve](/features/auto-approve/).
+If **Yolo Mode** is on under **Settings → Experimental** (off by default), Dline tries to switch from Plan to Act automatically after creating a plan and continues executing. See [auto-approve](/features/auto-approve/).
 
 ## Related
 

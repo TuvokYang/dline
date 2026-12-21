@@ -11,13 +11,20 @@ import {
 } from "@shared/proto/dline/ui"
 import { Logger } from "@shared/services/Logger"
 
+export interface DesktopReviews {
+    show(notice: TaskNotice, act: (request: TaskNoticeRequest) => Promise<TaskNoticeResult>, closed: () => void): Promise<void>
+    retire(id: string, mode: Mode): void
+    dispose(): void
+}
+
 export interface NoticeHost {
+    readonly reviews?: DesktopReviews
+    reviewUnavailable?(target: TaskFocusTarget, message: string): Promise<void>
     readonly remote?: string
     readonly desktop: boolean
     focused(): boolean
     language(): string
     recipient(accept: (controller: Controller) => boolean, visibleOnly: boolean): Controller | undefined
-    reveal(): Promise<Controller | undefined>
     focus(target: TaskFocusTarget): Promise<void>
     prompt(body: string, action: string): Promise<boolean>
 }
@@ -26,7 +33,7 @@ export interface ReviewSource {
     readonly owner: Controller
     readonly card: TaskNoticeCard
     current(): boolean
-    respond(request: TaskNoticeRequest): Promise<TaskNoticeResult>
+    respond(request: TaskNoticeRequest, stillCurrent: () => boolean): Promise<TaskNoticeResult>
 }
 
 type Send = (notice: TaskNotice) => Promise<void>
@@ -58,11 +65,6 @@ export class WindowNotices {
 
     subscribe(controller: Controller, send: Send): () => void {
         this.streams.set(controller, send)
-        for (const entry of this.entries.values()) {
-            if (entry.recipient === controller && entry.mode === Mode.CARD && entry.review?.current()) {
-                this.deliver(entry, controller, Mode.CARD)
-            }
-        }
         return () => {
             if (this.streams.get(controller) === send) this.streams.delete(controller)
         }
@@ -75,35 +77,51 @@ export class WindowNotices {
             if (oldest) this.retire(oldest, Mode.EXPIRED)
         }
         this.entries.set(entry.id, entry)
-        const desktop = this.host.desktop && !this.host.focused()
-        const recipient = this.host.recipient((candidate) => this.streams.has(candidate), !desktop)
-        if (recipient && (desktop || review)) this.deliver(entry, recipient, desktop ? Mode.DESKTOP : Mode.CARD)
-        else this.fallback(entry)
+        if (review && this.host.reviews) {
+            // A review belongs to the native surface, never a Webview subscription.
+            const id = entry.id
+            entry.mode = Mode.CARD
+            const notice = TaskNotice.create({ id, mode: Mode.CARD, card: review.card })
+            void this.host.reviews
+                .show(
+                    notice,
+                    (request) => this.reviewAction(entry, id, request),
+                    () => {
+                        if (entry.id === id) this.retire(entry)
+                    },
+                )
+                .catch(() => {
+                    if (this.entries.get(id) !== entry) return
+                    this.retire(entry)
+                    Logger.warn("[Notifications] Could not display the interactive system notification")
+                    if (review.current()) {
+                        void this.host.reviewUnavailable?.(target, body).catch(() => {
+                            Logger.warn("[Notifications] Could not display the system notification")
+                        })
+                    }
+                })
+        } else {
+            const recipient =
+                this.host.desktop && !this.host.focused()
+                    ? this.host.recipient((candidate) => this.streams.has(candidate), false)
+                    : undefined
+            if (recipient) this.deliverBanner(entry, recipient)
+            else this.fallback(entry)
+        }
         return () => this.retire(entry, Mode.RESOLVED)
     }
 
-    private deliver(entry: Entry, controller: Controller, mode: Mode.CARD | Mode.DESKTOP): void {
+    private deliverBanner(entry: Entry, controller: Controller): void {
         const send = this.streams.get(controller)
         if (!send) {
             this.fallback(entry)
             return
         }
-        // A card on the same surface replaces its banner. WITHDRAW would tombstone its id.
-        if (entry.recipient === controller) this.confirm(entry)
-        else this.stopDelivery(entry)
         entry.recipient = controller
-        entry.mode = mode
+        entry.mode = Mode.DESKTOP
         const timer = setTimeout(() => this.fallback(entry), ACK_TIMEOUT_MS)
         entry.timeout = timer.unref()
-        const notice = TaskNotice.create({
-            id: entry.id,
-            mode,
-            title: "Dline",
-            body: entry.body,
-            // No remote clock comparison: the host owns the timeout and sends a withdrawal.
-            expiresAt: 0,
-            card: mode === Mode.CARD ? entry.review?.card : undefined,
-        })
+        const notice = TaskNotice.create({ id: entry.id, mode: Mode.DESKTOP, title: "Dline", body: entry.body })
         void send(notice).catch(() => {
             if (entry.timeout === timer) this.fallback(entry)
         })
@@ -122,7 +140,7 @@ export class WindowNotices {
         entry.id = randomUUID()
         this.entries.set(entry.id, entry)
         void this.host
-            .prompt(entry.body, entry.action)
+            .prompt(entry.body, entry.review ? (this.host.language() === "zh-CN" ? "查看任务" : "View task") : entry.action)
             .then(async (chosen) => {
                 if (chosen) await this.open(entry)
                 else this.retire(entry)
@@ -135,67 +153,34 @@ export class WindowNotices {
 
     private async open(entry: Entry): Promise<TaskNoticeResult> {
         if (!this.entries.has(entry.id)) return stale
-        if (!entry.review) {
-            this.retire(entry)
-            await this.host.focus(entry.target)
-            return accepted
-        }
-        const id = entry.id
-        let recipient = this.host.recipient((candidate) => this.streams.has(candidate), true)
-        if (!recipient) {
-            entry.timeout = setTimeout(() => this.fallback(entry), ACK_TIMEOUT_MS).unref()
-            try {
-                recipient = await this.host.reveal()
-            } catch {
-                Logger.warn("[Notifications] Could not reveal a quick review surface")
-            }
-        }
-        if (this.entries.get(id) !== entry) return stale
-        this.confirm(entry)
-        if (!entry.review.current()) {
-            this.retire(entry, Mode.EXPIRED)
-            return stale
-        }
-        if (!recipient) {
-            this.fallback(entry)
-            return stale
-        }
-        if (!this.streams.has(recipient)) {
-            // Focusing the sidebar may create its document. Its subscription completes the handoff.
-            this.stopDelivery(entry)
-            entry.recipient = recipient
-            entry.mode = Mode.CARD
-            entry.timeout = setTimeout(() => this.fallback(entry), ACK_TIMEOUT_MS).unref()
-            return accepted
-        }
-        this.deliver(entry, recipient, Mode.CARD)
+        this.retire(entry)
+        await this.host.focus(entry.target)
         return accepted
     }
 
     async act(controller: Controller, request: TaskNoticeRequest): Promise<TaskNoticeResult> {
         const entry = this.entries.get(request.id)
-        if (!entry || entry.recipient !== controller || !this.streams.has(controller)) return stale
-        if (entry.review && !entry.review.current()) {
+        if (!entry || entry.recipient !== controller || !this.streams.has(controller) || entry.mode !== Mode.DESKTOP) return stale
+        switch (request.action) {
+            case Action.SHOWN:
+                this.confirm(entry)
+                return accepted
+            case Action.UNAVAILABLE:
+                this.fallback(entry)
+                return accepted
+            case Action.OPEN:
+                return this.open(entry)
+            default:
+                return invalid
+        }
+    }
+
+    private async reviewAction(entry: Entry, id: string, request: TaskNoticeRequest): Promise<TaskNoticeResult> {
+        if (request.id !== id || this.entries.get(id) !== entry || entry.mode !== Mode.CARD || !entry.review) return stale
+        if (!entry.review.current()) {
             this.retire(entry, Mode.EXPIRED)
             return stale
         }
-        if (entry.mode === Mode.DESKTOP) {
-            switch (request.action) {
-                case Action.SHOWN:
-                    this.confirm(entry)
-                    return accepted
-                case Action.UNAVAILABLE:
-                    this.fallback(entry)
-                    return accepted
-                case Action.OPEN:
-                    this.confirm(entry)
-                    return this.open(entry)
-                default:
-                    return invalid
-            }
-        }
-        if (entry.mode !== Mode.CARD || !entry.review) return invalid
-        this.confirm(entry)
         switch (request.action) {
             case Action.RECEIVED:
                 return accepted
@@ -211,7 +196,8 @@ export class WindowNotices {
                 if (entry.submitting) return { accepted: false, result: "duplicate_response" }
                 entry.submitting = true
                 try {
-                    const result = await entry.review.respond(request)
+                    const review = entry.review
+                    const result = await review.respond(request, () => this.entries.get(id) === entry && review.current())
                     if (result.accepted || !entry.review.current()) this.retire(entry, Mode.RESOLVED)
                     return result
                 } finally {
@@ -230,7 +216,8 @@ export class WindowNotices {
     private stopDelivery(entry: Entry, mode = Mode.WITHDRAW): void {
         this.confirm(entry)
         // The submitting surface gets the precise result from its RPC, not an early 'handled elsewhere'.
-        const send = !(entry.submitting && mode === Mode.RESOLVED) && entry.recipient && this.streams.get(entry.recipient)
+        if (entry.mode === Mode.CARD) this.host.reviews?.retire(entry.id, mode)
+        const send = entry.recipient && this.streams.get(entry.recipient)
         entry.recipient = undefined
         entry.mode = undefined
         if (send) void send(TaskNotice.create({ id: entry.id, mode })).catch(() => undefined)
@@ -257,5 +244,6 @@ export class WindowNotices {
     dispose(): void {
         for (const entry of this.entries.values()) this.retire(entry)
         this.streams.clear()
+        this.host.reviews?.dispose()
     }
 }

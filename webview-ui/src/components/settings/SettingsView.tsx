@@ -3,6 +3,7 @@ import type { KeyValuePair } from "@shared/proto/dline/common"
 import { ResetStateRequest } from "@shared/proto/dline/state"
 import { UserOrganization } from "@shared/proto/index.dline"
 import {
+    Beaker,
     CheckCheck,
     FlaskConical,
     HardDriveDownload,
@@ -33,7 +34,7 @@ import ApiConfigurationSection from "./sections/ApiConfigurationSection"
 import BrowserSettingsSection from "./sections/BrowserSettingsSection"
 import ContextManagerSettingsSection from "./sections/ContextManagerSettingsSection"
 import DebugSection from "./sections/DebugSection"
-import FeatureSettingsSection from "./sections/FeatureSettingsSection"
+import FeatureSettingsSection, { ExperimentalSettingsSection } from "./sections/FeatureSettingsSection"
 import GeneralSettingsSection from "./sections/GeneralSettingsSection"
 import { RemoteConfigSection } from "./sections/RemoteConfigSection"
 import TerminalSettingsSection from "./sections/TerminalSettingsSection"
@@ -44,6 +45,7 @@ const IS_DEV = process.env.IS_DEV
 type SettingsTabID =
     | "api-config"
     | "features"
+    | "experimental"
     | "context-manager"
     | "browser"
     | "terminal"
@@ -74,6 +76,13 @@ export const SETTINGS_TABS: SettingsTab[] = [
         tooltipKey: "settings.features.tooltip",
         headingKey: "settings.features.heading",
         icon: CheckCheck,
+    },
+    {
+        id: "experimental",
+        nameKey: "settings.experimental.name",
+        tooltipKey: "settings.experimental.tooltip",
+        headingKey: "settings.experimental.heading",
+        icon: Beaker,
     },
     {
         id: "context-manager",
@@ -152,12 +161,17 @@ const renderSectionHeaderWithTranslation = (tabId: string, t: UiTranslator) => {
 }
 
 const SettingsView = ({ onDone, targetSection }: SettingsViewProps) => {
-    const { version, environment } = useExtensionState()
+    const { version, environment, usageReportingSetting, errorReportingSetting } = useExtensionState()
+    const showExperimental = usageReportingSetting === "enabled" && errorReportingSetting === "enabled"
     const { activeOrganization } = useClineAuth()
     const { t } = useUiTranslation()
     const renderSectionHeader = useCallback((tabId: string) => renderSectionHeaderWithTranslation(tabId, t), [t])
 
-    const [activeTab, setActiveTab] = useState<string>(targetSection || SETTINGS_TABS[0].id)
+    const [requestedTab, setActiveTab] = useState<string>(targetSection || SETTINGS_TABS[0].id)
+    const activeTab = requestedTab === "experimental" && !showExperimental ? "features" : requestedTab
+    useEffect(() => {
+        if (requestedTab !== activeTab) setActiveTab(activeTab)
+    }, [requestedTab, activeTab])
     const finishSettings = () => {
         collapseApiProfile()
         return onDone()
@@ -269,6 +283,8 @@ const SettingsView = ({ onDone, targetSection }: SettingsViewProps) => {
                 return <GeneralSettingsSection renderSectionHeader={renderSectionHeader} />
             case "features":
                 return <FeatureSettingsSection renderSectionHeader={renderSectionHeader} />
+            case "experimental":
+                return <ExperimentalSettingsSection renderSectionHeader={renderSectionHeader} />
             case "context-manager":
                 return <ContextManagerSettingsSection renderSectionHeader={renderSectionHeader} />
             case "browser":
@@ -300,7 +316,9 @@ const SettingsView = ({ onDone, targetSection }: SettingsViewProps) => {
                     className="shrink-0 flex flex-col overflow-y-auto border-r border-sidebar-background"
                     onValueChange={setActiveTab}
                     value={activeTab}>
-                    {SETTINGS_TABS.filter((tab) => !tab.hidden?.({ activeOrganization })).map(renderTabItem)}
+                    {SETTINGS_TABS.filter(
+                        (tab) => (tab.id !== "experimental" || showExperimental) && !tab.hidden?.({ activeOrganization }),
+                    ).map(renderTabItem)}
                 </TabList>
 
                 <TabContent className="flex-1 overflow-auto">{ActiveContent}</TabContent>

@@ -88,6 +88,13 @@ export const composerEn = {
     "chatInput.runtime.effort.high": "High",
     "chatInput.runtime.effort.xhigh": "Xhigh",
     "chatInput.runtime.effort.max": "Max",
+    "chatInput.runtime.model": "Task model",
+    "chatInput.runtime.modelInput": "Search or enter a model ID",
+    "chatInput.runtime.applyModel": "Apply",
+    "chatInput.runtime.refreshFailed": "Could not refresh models. Your input is unchanged.",
+    "chatInput.runtime.modelHint": ({ model }: { model: string }) =>
+        `Task model: ${model}. Applies to the next request in this mode only.`,
+    "chatInput.runtime.followProfile": ({ model }: { model: string }) => `Follow Profile (${model})`,
     "chatInput.runtime.thinkingOverride": "Task thinking override",
     "chatInput.runtime.thinkingOptions": "Task thinking override options",
     "chatInput.runtime.effortTitle": "Thinking level",
@@ -166,7 +173,7 @@ export const composerEn = {
     "chatInput.auto.docs": "Docs",
     "chatInput.auto.notifications": "Enable notifications",
     "chatInput.auto.notificationLocation":
-        "Review requests in Dline. In the background, desktop notifications are used when available.",
+        "Local Windows alerts can show task details. PowerShell temporarily registers the Dline name and icon for this user until the last alert closes.",
     "chatInput.auto.readFiles.label": "Read project files",
     "chatInput.auto.readFiles.short": "Read",
     "chatInput.auto.readFilesExternally.label": "Read all files",

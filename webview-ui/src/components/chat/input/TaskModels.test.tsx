@@ -1,0 +1,183 @@
+import { ApiProfile } from "@shared/proto/dline/profile"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { beforeAll, beforeEach, expect, it, vi } from "vitest"
+import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
+import { ChatInputRuntimeControls } from "./ChatInputRuntimeControls"
+
+const fixture = vi.hoisted(() => ({
+    taskId: "",
+    override: "",
+    locked: false,
+    mode: "plan",
+    provider: "deepseek",
+    single: false,
+    list: vi.fn(),
+    save: vi.fn(),
+}))
+vi.mock("@/context/ExtensionStateContext", () => ({
+    useExtensionState: () => ({
+        taskViewState: fixture.taskId ? { taskId: fixture.taskId } : undefined,
+        apiConfiguration: { planModeProfileId: "p", actModeProfileId: "p", planModeModelOverride: fixture.override || undefined },
+        mode: fixture.mode,
+        taskLockStatus: { isLocked: fixture.locked },
+    }),
+}))
+vi.mock("@/components/settings/providers/useApiProfiles", () => ({
+    useApiProfiles: () => ({
+        loaded: true,
+        profiles: [
+            ApiProfile.create({
+                id: "p",
+                enabled: true,
+                provider: fixture.provider,
+                modelId: "base",
+                baseUrl: "https://bound.invalid",
+                ...(fixture.provider === "opencode" && { opencode: { mode: 2 } }),
+            }),
+        ],
+    }),
+}))
+vi.mock("@/components/settings/providers/useProviderModels", () => ({
+    useProviderModels: () => ({
+        models: {
+            base: { id: "base" },
+            ...(!fixture.single && {
+                other: { id: "other", capabilities: { thinking: { supported: true, mode: "effort", effortLevels: ["high"] } } },
+            }),
+        },
+        defaultModelId: "base",
+    }),
+}))
+vi.mock("@/services/grpc-client", () => ({
+    StateServiceClient: { updateTaskSettings: fixture.save },
+    ModelsServiceClient: { refreshProviderModels: fixture.list },
+}))
+
+beforeAll(() => {
+    HTMLElement.prototype.scrollIntoView ??= vi.fn()
+    HTMLElement.prototype.hasPointerCapture ??= () => false
+})
+
+beforeEach(() => {
+    Object.assign(fixture, { taskId: "", override: "", locked: false, single: false, mode: "plan", provider: "deepseek" })
+    fixture.save.mockReset().mockResolvedValue({})
+    fixture.list.mockReset()
+})
+
+function controls(language: "en" | "zh-CN") {
+    return (
+        <UiLanguageProvider language={language}>
+            <ChatInputRuntimeControls profileControl={null} />
+        </UiLanguageProvider>
+    )
+}
+
+it("limits the model control to tasks, switches the selected mode's capabilities and clears the override", async () => {
+    const view = render(controls("en"))
+    expect(screen.queryByRole("combobox")).toBeNull()
+    fixture.taskId = "task-1"
+    view.rerender(controls("en"))
+    const trigger = screen.getByRole("combobox", { name: "Task model" })
+    expect(trigger).toHaveTextContent("base")
+    fireEvent.keyDown(trigger, { key: "Enter" })
+    fireEvent.keyDown(await screen.findByRole("option", { name: "other" }), { key: "Enter" })
+    await waitFor(() =>
+        expect(fixture.save).toHaveBeenCalledWith(
+            expect.objectContaining({ taskId: "task-1", settings: expect.objectContaining({ planModeModelOverride: "other" }) }),
+        ),
+    )
+    fixture.override = "other"
+    view.rerender(controls("zh-CN"))
+    const switched = screen.getByRole("combobox", { name: "任务模型" })
+    expect(switched).toHaveTextContent("other")
+    expect(screen.getByRole("combobox", { name: "任务思考覆盖设置" })).toBeVisible()
+    fireEvent.keyDown(switched, { key: "Enter" })
+    fireEvent.keyDown(await screen.findByRole("option", { name: /跟随 Profile/ }), { key: "Enter" })
+    await waitFor(() => expect(fixture.save.mock.calls.at(-1)?.[0].settings.planModeModelOverride).toBe(""))
+    fixture.override = ""
+    fixture.locked = true
+    view.rerender(controls("en"))
+    expect(screen.getByRole("combobox", { name: "Task model" })).toBeDisabled()
+    expect(screen.queryByRole("combobox", { name: "Task thinking override" })).toBeNull()
+})
+
+it("refreshes only the bound plan on demand and never overwrites an unfinished ID", async () => {
+    fixture.taskId = "refresh-task"
+    fixture.mode = "act"
+    fixture.provider = "opencode"
+    fixture.single = true
+    let finish!: (result: { values: string[] }) => void
+    fixture.list.mockReturnValueOnce(
+        new Promise((resolve) => {
+            finish = resolve
+        }),
+    )
+    render(controls("en"))
+    fireEvent.click(screen.getByRole("combobox", { name: "Task model" }))
+    const field = await screen.findByRole("combobox", { name: "Model ID" })
+    const refresh = screen.getByRole("button", { name: "Refresh models" })
+    expect(fixture.list).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: "vendor" } })
+    fireEvent.click(refresh)
+    await waitFor(() =>
+        expect(fixture.list).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                providerId: "opencode-go",
+                profileId: "p",
+                baseUrl: "https://bound.invalid",
+                forceRefresh: true,
+            }),
+        ),
+    )
+    expect(refresh).toBeDisabled()
+    fireEvent.change(field, { target: { value: "vendor/" } })
+    finish({ values: ["vendor/new"] })
+    const result = await screen.findByRole("option", { name: "vendor/new" })
+    expect(field).toHaveValue("vendor/")
+    expect(fixture.save).not.toHaveBeenCalled()
+    fixture.list.mockRejectedValueOnce(new Error("offline"))
+    fireEvent.click(refresh)
+    expect(await screen.findByRole("alert")).toBeVisible()
+    expect(field).toHaveValue("vendor/")
+    expect(result).toBeVisible()
+    fireEvent.click(result)
+    await waitFor(() =>
+        expect(fixture.save.mock.calls[0]?.[0]).toMatchObject({
+            taskId: "refresh-task",
+            settings: { actModeModelOverride: "vendor/new" },
+        }),
+    )
+})
+
+it("keeps a rejected custom ID for retry without a second catalog option and resets across modes", async () => {
+    fixture.taskId = "custom-task"
+    fixture.single = true
+    fixture.save.mockRejectedValueOnce(new Error("not saved"))
+    const view = render(controls("en"))
+    const trigger = screen.getByRole("combobox", { name: "Task model" })
+    fireEvent.click(trigger)
+    const field = await screen.findByRole("combobox", { name: "Model ID" })
+    fireEvent.change(field, { target: { value: "   " } })
+    fireEvent.keyDown(field, { key: "Enter" })
+    expect(fixture.save).not.toHaveBeenCalled()
+    const custom = "org/model:preview"
+    fireEvent.change(field, { target: { value: custom } })
+    fireEvent.keyDown(field, { key: "Enter" })
+    expect(await screen.findByRole("alert")).toBeVisible()
+    expect(field).toHaveValue(custom)
+    expect(trigger).toHaveTextContent("base")
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }))
+    await waitFor(() => expect(trigger).toHaveTextContent(custom))
+    expect(fixture.save.mock.calls.at(-1)?.[0]).toMatchObject({
+        taskId: "custom-task",
+        settings: { planModeModelOverride: custom },
+    })
+    expect(fixture.save.mock.calls.at(-1)?.[0].settings.actModeModelOverride).toBeUndefined()
+    fixture.override = custom
+    fixture.mode = "act"
+    view.rerender(controls("en"))
+    expect(screen.getByRole("combobox", { name: "Task model" })).toHaveTextContent("base")
+    fixture.mode = "plan"
+    view.rerender(controls("en"))
+    expect(screen.getByRole("combobox", { name: "Task model" })).toHaveTextContent(custom)
+})

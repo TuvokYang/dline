@@ -42,7 +42,6 @@ type BuildArgs = {
     publishMessage: (message: UiMessage) => Promise<void>
 
     initialConversationHistoryDeletedRange?: [number, number]
-    initialCheckpointManagerErrorMessage?: string
 
     stateManager: StateManager
 }
@@ -73,7 +72,6 @@ export function buildCheckpointManager(args: BuildArgs): ICheckpointManager {
         postStateToWebview,
         publishMessage,
         initialConversationHistoryDeletedRange,
-        initialCheckpointManagerErrorMessage,
         stateManager,
     } = args
 
@@ -105,7 +103,6 @@ export function buildCheckpointManager(args: BuildArgs): ICheckpointManager {
         },
         {
             conversationHistoryDeletedRange: initialConversationHistoryDeletedRange,
-            checkpointManagerErrorMessage: initialCheckpointManagerErrorMessage,
         },
     )
 }

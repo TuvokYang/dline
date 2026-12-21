@@ -35,6 +35,12 @@ The **Auto-approve:** bar sits directly above the chat input. Clicking it opens 
 
 In the menu, options marked └ belong to the row above: checking one also checks its parent, and unchecking the parent also unchecks it.
 
+### Files and directories in the workspace
+
+`filesystem_operation` uses the same toggles for files and directories. Moving and renaming use the file operation permission, deleting uses the deletion permission, and allowing overwrites requires both. Deleting a nonempty directory requires `recursive: true`. These toggles do not apply to terminal commands.
+
+When the model sets `is_safe: false`, the file operation card shows **Risky** on the right. This flag alone does not require manual approval inside the workspace. A separate confirmation request (`requires_approval: true`) still takes precedence over those toggles. Outside the workspace, scope toggles alone cannot approve a flagged operation. Changing a toggle does not approve a request that is already open.
+
 ![Checking Edit project files reveals the Edit all files sub-option, and the bar summary changes to Auto-approve: Read, Edit, Safe Commands, MCP](@docs-assets/ui/docs-auto-approve.gif)
 
 <Aside type="caution">
@@ -60,19 +66,23 @@ The `DLINE_COMMAND_PERMISSIONS` environment variable configures allow and deny r
 
 ## Notifications
 
-Turn on **Enable notifications** at the bottom of the auto-approve menu. It is off by default. This setting does not grant approval. For local and remote tasks, a visible Dline view in the foreground VS Code window can show a quick review card without switching tasks.
+Turn on **Enable notifications** at the bottom of the auto-approve menu. It is off by default and does not grant approval. On a local Windows desktop host, Dline requests system notifications for standard approvals and follow-up questions. The workspace, task title, question, options, or operation details may appear on the desktop and in Notification Center. Handle special requests such as starting a new task or changing the checklist in the original task.
 
-- **Approval needed**: Check the project and action, including the command and working directory when shown. Add an optional note, then choose **Approve** or **Reject**. Either choice sends the note to the requesting task.
-- **Reply needed**: Type any additional details first. Selecting one option immediately sends it with your text. For a free-form reply, open the task.
-- Hover over the summary or focus it with the keyboard to see the task ID, full text, and any checklist. **Focus task** opens the original message. Focusing, collapsing, or dismissing a card does not answer it.
+Interactive notifications use Windows PowerShell. On demand, Dline creates a volatile per-user registry key, `HKCU\Software\Classes\AppUserModelId\Dline.TaskReview`, containing only the display name and icon path. It does not overwrite an unrelated existing key. The last notification releases the key; if the process is forcibly stopped, Windows discards any remaining volatile key when it unloads the user hive. Notifications wait up to 15 minutes and can no longer submit after the task ends or the request expires.
 
-When desktop VS Code is in the background or minimized, Dline first tries a local desktop banner if permission is already granted. Click it to open the card. If the view or banner is unavailable, look for **Quick review** in a VS Code window notification. System settings can suppress banners. If a submission is not confirmed, check the original task before retrying.
+Expand the Windows notification. If interactive controls are available:
+
+- **Reply needed**: The dropdown selects the first option by default. Click **Reply** without typing to send just the choice. Adding a note sends `option: note`. To send only your text, select **Text only** and click **Reply**. For questions with five options, **Text only** is in a second dropdown.
+- **Approval needed**: Check the workspace and the full operation, add an optional note, then choose **Reject** or **Approve**. If the operation does not fit in the notification, review and handle it in the original task.
+- Select the notification body to return to the original task and message. Questions appear as plain text; open the task for full Markdown. Collapsing, dismissing, or letting a notification expire does not answer or approve it.
+
+The task must still be active and writable. Windows may store a notification without displaying a banner or may not return an activation. If controls are missing, no notification appears, or the task is still waiting after submission, check the original task before retrying. On other platforms or remote extension hosts, use the alert to return to the original task. No desktop window starts on the remote server.
 
 Local task completion keeps the native notification, including click-to-focus on Windows. For a remote task, the completion alert goes to the connected VS Code client, not the server. Use **View task** in the window notification or click the completion banner to open the result.
 
 ## YOLO mode
 
-**Yolo Mode** is in the experimental group under **Settings → Features** and is off by default. Its description reads: "Execute tasks without user's confirmation. Auto-switches from Plan to Act mode and disables the ask question tool. Use with extreme caution."
+**Yolo Mode** is off by default. Find it under **Settings → Experimental** when both reporting options are enabled in **Settings → About**. Hiding the page does not turn off a previously enabled setting.
 
 When it is on:
 

@@ -80,6 +80,15 @@ function PathLabel({ path, linked, compact = false }: { path: string; linked: bo
     )
 }
 
+function OperationHint({ text, id, warning }: { text: string; id?: string; warning?: boolean }) {
+    return (
+        <span className={cn("inline-flex min-w-0 items-center gap-1", warning && "shrink-0 text-warning")} id={id}>
+            <TriangleAlert aria-hidden="true" className="size-[1em] shrink-0" />
+            <span className={cn("truncate", warning && "@max-[280px]:sr-only")}>{text}</span>
+        </span>
+    )
+}
+
 interface RowProps {
     presentation: Operation
     isExpanded: boolean
@@ -96,6 +105,7 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
     const Icon = cleared ? FileMinus : operationIcon(presentation)
     const Chevron = isExpanded ? ChevronDown : ChevronRight
     const notice = pending && approvalNotice(presentation, t)
+    const risk = presentation.isSafe === false ? t("chatRows.filesystem.riskSource") : undefined
     const targets = fileTargets(presentation)
     const label = cleared ? t("chatRows.filesystem.truncated") : t("chatRows.filesystem.title", { operation, entryKind })
     const paths = destination ? `${source} → ${destination}` : source
@@ -104,7 +114,7 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
     const reasonId = useId()
     return (
         <section
-            className="file-edit-list min-w-0 overflow-hidden rounded-sm"
+            className="file-edit-list @container min-w-0 overflow-hidden rounded-sm"
             data-status={status}
             data-testid="filesystem-operation">
             <div
@@ -116,10 +126,10 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
                     aria-controls={isExpanded ? detailsId : undefined}
                     aria-describedby={reason ? reasonId : undefined}
                     aria-expanded={isExpanded}
-                    aria-label={`${label} ${paths} ${statusLabel}`}
+                    aria-label={[label, paths, statusLabel, risk].filter(Boolean).join(" ")}
                     className="flex shrink-0 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-medium text-foreground after:absolute after:inset-0 focus-visible:-outline-offset-2"
                     onClick={onToggleExpand}
-                    title={paths}
+                    title={risk ? `${paths}\n${risk}` : paths}
                     type="button">
                     <span className="flex shrink-0 items-center gap-1 p-0.5 text-description">
                         <Chevron aria-hidden="true" className="size-3.5" />
@@ -139,16 +149,12 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
                 <span
                     className={cn(
                         "inline-flex min-w-0 shrink-0 items-center gap-1 text-xs",
-                        reason && "max-w-[48%]",
+                        (reason || risk) && "max-w-[55%]",
                         statusTone(failed ? "failed" : status),
                     )}>
+                    {reason && <OperationHint id={reasonId} text={reason} />}
+                    {risk && <OperationHint text={t("chatRows.filesystem.risk")} warning />}
                     {status === "running" && <ToolStatusIcon status={status} />}
-                    {reason && (
-                        <span className="inline-flex min-w-0 items-center gap-1" id={reasonId}>
-                            <TriangleAlert aria-hidden="true" className="size-[1em] shrink-0" />
-                            <span className="truncate">{reason}</span>
-                        </span>
-                    )}
                     <span className="shrink-0">{statusLabel}</span>
                 </span>
             </div>

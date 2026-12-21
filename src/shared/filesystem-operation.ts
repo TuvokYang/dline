@@ -15,6 +15,8 @@ export interface FilesystemOperationPresentation {
     readonly recursive: boolean
     readonly overwrite: boolean
     readonly destructive: boolean
+    /** The model's risk assessment, absent on older rows. Not an approval decision. */
+    readonly isSafe?: boolean
     readonly status: "pending" | "running" | "completed" | "failed" | "partial" | "cancelled" | "skipped" | "interrupted"
     readonly counts?: {
         readonly created: number

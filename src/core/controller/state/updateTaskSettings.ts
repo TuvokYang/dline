@@ -14,6 +14,8 @@ import { prepareTaskRuntimeOverrideUpdate } from "./taskRuntimeOverrides"
 const GLOBAL_ONLY_SETTING_KEYS = new Set(["maxParallelToolCalls", "maxParallelSubagents", "uiLanguage"])
 
 const TASK_RUNTIME_OVERRIDE_KEYS = new Set([
+    "planModeModelOverride",
+    "actModeModelOverride",
     "planModeReasoningOverrideKind",
     "planModeReasoningOverrideEffort",
     "planModeThinkingBudgetTokens",
@@ -46,6 +48,19 @@ export async function updateTaskSettings(controller: Controller, request: Update
 
     let promptFreshnessPublished = false
     if (request.settings) {
+        const modelChanged =
+            request.settings.planModeModelOverride !== undefined || request.settings.actModeModelOverride !== undefined
+        if (modelChanged) {
+            if (!controller.task) {
+                const opening = controller.currentOpening()
+                if (opening?.taskId !== taskId || !(await controller.promoteHistoryDisplayForActivityControl(taskId, opening))) {
+                    throw new Error("The task is read-only or no longer open.")
+                }
+            }
+            // Promotion can lose the task lock to another window. Only its live owner may write.
+            const session = controller.task
+            if (session?.taskId !== taskId || !session.writable) throw new Error("The task is read-only or no longer open.")
+        }
         const taskCapabilityTogglesChanged = request.settings.taskCapabilityToggles !== undefined
         const hasTaskRuntimeOverrideUpdate = Object.entries(request.settings).some(
             ([key, value]) => value !== undefined && TASK_RUNTIME_OVERRIDE_KEYS.has(key),
@@ -163,7 +178,7 @@ export async function updateTaskSettings(controller: Controller, request: Update
 
         // Rebuild the active task's API handler exactly once when its runtime configuration changed.
         if (shouldRebuild && controller.task && controller.task.taskId === taskId) {
-            Logger.info("[updateTaskSettings] profile/mode/reasoning changed — rebuilding API handler", {
+            Logger.info("[updateTaskSettings] runtime configuration changed — rebuilding API handler", {
                 taskId,
                 planModeProfile: planModeProfile ?? "(unchanged)",
                 actModeProfile: actModeProfile ?? "(unchanged)",

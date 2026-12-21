@@ -4,13 +4,15 @@ import * as path from "path"
 import { getDlineDocumentsPath } from "@/core/storage/disk"
 import { Logger } from "@/shared/services/Logger"
 
-/**
- * Cleans up legacy checkpoints from task folders.
- * This is a one-time operation that runs when the extension is updated to use the new checkpoint system.
- *
- * @param globalStoragePath - Path to the extension's global storage
- */
-export async function cleanupLegacyCheckpoints(): Promise<void> {
+let cleanup: Promise<void> | undefined
+
+/** Schedule legacy maintenance once, only when a workspace actually needs a tracker. */
+export function cleanupLegacyCheckpoints(): Promise<void> {
+    cleanup ??= cleanLegacyFolders().catch((error) => Logger.error("Failed to clean up legacy checkpoints:", error))
+    return cleanup
+}
+
+async function cleanLegacyFolders(): Promise<void> {
     try {
         const tasksDir = path.join(await getDlineDocumentsPath(), "tasks")
 

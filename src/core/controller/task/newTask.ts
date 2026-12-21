@@ -24,6 +24,9 @@ export async function newTask(controller: Controller, request: NewTaskRequest): 
     const filteredTaskSettings: Partial<Settings> = Object.fromEntries(
         Object.entries({
             ...request.taskSettings,
+            // Model choices belong to an existing task and require its bound Profile's catalog.
+            planModeModelOverride: undefined,
+            actModeModelOverride: undefined,
             ...(request.taskSettings?.autoApprovalSettings && {
                 autoApprovalSettings: (() => {
                     // Merge with global settings to ensure complete settings for new task

@@ -15,9 +15,9 @@ export default {
     parentsInstruction: "Permit creation of missing parent directories for create, copy, or move. Defaults to false.",
     accessInstruction: "Declare write. Even if you declare read, this operation still requires write permission.",
     safeInstruction:
-        "Use true for a safe, authorized operation on known workspace targets, including moving a project file or removing a recoverable task-generated file. The operation name alone does not determine safety. Use false for uncertain scope, unexpected data loss, or destructive external changes. False blocks scope-based auto-approval.",
+        "Set false for risk of unexpected data loss, uncertain scope, or destructive external changes. Otherwise use true. Assess the actual targets, not the operation name. False flags risk in the file operation card. It does not block workspace Auto-Approve, but blocks scope-based auto-approval for external paths.",
     scopeInstruction:
         "Use external if either path is outside the workspace, otherwise workspace. Declaring workspace cannot reduce the actual scope.",
     approvalInstruction:
-        "Use false for routine authorized workspace work so the user's Auto-Approve settings decide. Use true when a separate confirmation is needed. False does not grant permission. Task-wide approval settings still apply.",
+        "Use false for authorized workspace operations, including moves and deletions, so the user's Auto-Approve settings decide. Use true only when separate confirmation is needed, not merely because is_safe is false. False does not grant permission. Task-wide approval settings still apply.",
 }

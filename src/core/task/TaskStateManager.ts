@@ -28,6 +28,7 @@ const TASK_PROFILE_MODE_FIELDS: Record<Mode, TaskProfileModeFields> = {
         profileId: "planModeProfileId",
         profileName: "planModeProfile",
         runtimeOverrides: [
+            "planModeModelOverride",
             "planModeReasoningOverrideKind",
             "planModeReasoningOverrideEffort",
             "planModeThinkingBudgetTokens",
@@ -39,6 +40,7 @@ const TASK_PROFILE_MODE_FIELDS: Record<Mode, TaskProfileModeFields> = {
         profileId: "actModeProfileId",
         profileName: "actModeProfile",
         runtimeOverrides: [
+            "actModeModelOverride",
             "actModeReasoningOverrideKind",
             "actModeReasoningOverrideEffort",
             "actModeThinkingBudgetTokens",

@@ -1,9 +1,12 @@
 import { createSessionFixture } from "@core/task/session/__fixtures__/active-task-session"
+import type { ApiConfiguration } from "@shared/api"
 import { ApiProfile } from "@shared/proto/dline/profile"
 import { UpdateTaskSettingsRequest } from "@shared/proto/dline/state"
+import { NewTaskRequest } from "@shared/proto/dline/task"
 import { createTaskCapabilityToggles, serializeTaskCapabilityToggles } from "@shared/TaskCapabilityToggles"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Controller } from "../.."
+import { newTask } from "../../task/newTask"
 import { updateTaskSettings } from "../updateTaskSettings"
 
 const { findEnabledProfileByName, getProfileModelInfo, readApiProfiles } = vi.hoisted(() => ({
@@ -11,6 +14,10 @@ const { findEnabledProfileByName, getProfileModelInfo, readApiProfiles } = vi.ho
     getProfileModelInfo: vi.fn(),
     readApiProfiles: vi.fn(),
 }))
+
+// Plain-text task creation needs neither a resource binding nor a workspace catalog.
+vi.mock("@core/input-semantics/OpeningDocumentBinding", () => ({ preflightOpeningDocument: vi.fn() }))
+vi.mock("../../slash/input-semantic-catalog", () => ({ inputSemanticCatalogService: vi.fn() }))
 
 vi.mock("@core/controller/file/getApiProfiles", () => ({
     findEnabledProfileByName,
@@ -58,7 +65,7 @@ function createController() {
             planModeProfile: "OpenAI profile",
             actModeProfileId: "profile-1",
             actModeProfile: "OpenAI profile",
-        },
+        } as ApiConfiguration,
         sources: {},
         usedFallback: false,
     }))
@@ -121,7 +128,95 @@ beforeEach(() => {
     })
 })
 
+afterEach(() => vi.restoreAllMocks())
+
 describe("updateTaskSettings Task runtime overrides", () => {
+    it("switches only the active mode, clears incompatible effort, and restores inheritance on an explicit empty ID", async () => {
+        const fixture = createController()
+        fixture.resolveApiConfiguration.mockReturnValue({
+            configuration: { actModeProfileId: "profile-1", actModeReasoningOverride: { kind: "effort", effort: "high" } },
+            sources: {},
+            usedFallback: false,
+        })
+        getProfileModelInfo.mockReturnValue({ capabilities: { supportsReasoning: false } })
+        const change = (actModeModelOverride: string) => {
+            const request = UpdateTaskSettingsRequest.create({ taskId: "task-1", settings: { actModeModelOverride } })
+            return updateTaskSettings(
+                fixture.controller,
+                UpdateTaskSettingsRequest.decode(UpdateTaskSettingsRequest.encode(request).finish()),
+            )
+        }
+        await expect(change("   ")).rejects.toThrow()
+        await expect(change("invalid\nmodel")).rejects.toThrow()
+        expect(fixture.order).toEqual([])
+        expect(fixture.setTaskSettings).not.toHaveBeenCalled()
+        await change("org/private-model:latest")
+        expect(fixture.setTaskSettings.mock.calls).toEqual([["task-1", "actModeModelOverride", "org/private-model:latest"]])
+        expect(fixture.clearTaskSetting).toHaveBeenCalledWith("task-1", "actModeReasoningOverrideKind")
+        expect(fixture.rebuildApiHandler).toHaveBeenCalledWith({ abortPrevious: false })
+        await change("")
+        expect(fixture.clearTaskSetting).toHaveBeenCalledWith("task-1", "actModeModelOverride")
+        expect(fixture.order).toEqual(["flush", "rebuild", "post", "flush", "rebuild", "post"])
+    })
+
+    it("requires a writable session after promoting a history display before changing its model", async () => {
+        const fixture = createController()
+        const { controller } = fixture
+        const opening = { taskId: "task-1" }
+        const owner = controller.task
+        const request = UpdateTaskSettingsRequest.create({ taskId: opening.taskId, settings: { planModeModelOverride: "" } })
+        let acquired = false
+        Object.assign(controller, {
+            task: undefined,
+            currentOpening: () => opening,
+            promoteHistoryDisplayForActivityControl: async (id: string, expected: unknown) => {
+                if (id !== opening.taskId || expected !== opening) return false
+                Object.assign(controller, { task: acquired ? owner : { ...owner, writable: false } })
+                return true
+            },
+        })
+        await expect(updateTaskSettings(controller, request)).rejects.toThrow(/read-only/)
+        expect(fixture.clearTaskSetting).not.toHaveBeenCalled()
+        expect(fixture.order).toEqual([])
+
+        Object.assign(controller, { task: undefined })
+        acquired = true
+        await updateTaskSettings(controller, request)
+        expect(fixture.clearTaskSetting).toHaveBeenCalledWith("task-1", "planModeModelOverride")
+        expect(fixture.order).toEqual(["flush", "rebuild", "post"])
+    })
+
+    it("retains the selected Profile but not task-specific models when starting another task", async () => {
+        const initTask = vi.fn<Controller["initTask"]>().mockResolvedValue("created")
+        const { controller } = createController()
+        await newTask(
+            Object.assign(controller, { initTask }),
+            NewTaskRequest.create({
+                text: "next",
+                taskSettings: { actModeProfile: "chosen", actModeModelOverride: "temporary", planModeModelOverride: "other" },
+            }),
+        )
+        const inherited = initTask.mock.calls[0][4]
+        expect(inherited?.actModeProfile).toBe("chosen")
+        expect(inherited).not.toHaveProperty("actModeModelOverride")
+        expect(inherited).not.toHaveProperty("planModeModelOverride")
+    })
+
+    it("refuses a stale model write from a different task before touching settings", async () => {
+        const fixture = createController()
+        await expect(
+            updateTaskSettings(
+                fixture.controller,
+                UpdateTaskSettingsRequest.create({
+                    taskId: "other",
+                    settings: { planModeModelOverride: "" },
+                }),
+            ),
+        ).rejects.toThrow(/no longer open/)
+        expect(fixture.clearTaskSetting).not.toHaveBeenCalled()
+        expect(fixture.order).toEqual([])
+    })
+
     it("validates, durably commits, and rebuilds the active handler exactly once", async () => {
         const fixture = createController()
 

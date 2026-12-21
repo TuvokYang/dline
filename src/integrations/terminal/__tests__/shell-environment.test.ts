@@ -287,6 +287,53 @@ describe("shell environment command builders", () => {
         },
     )
 
+    it.runIf(process.platform === "win32")(
+        "isolates pre-command failures, stderr and the main PowerShell exit code",
+        async () => {
+            const directory = await mkdtemp(path.join(os.tmpdir(), "dline-pre-command-"))
+            temporaryDirectories.push(directory)
+            const diagnosticsPath = path.join(directory, "diagnostics.log")
+            const command = buildShellEnvironmentCommand({
+                command: 'Write-Output "main:$fixture"; & $env:ComSpec /d /c "exit 7"',
+                preCommands: [
+                    '& $env:ComSpec /d /c "exit 17"',
+                    '& $env:ComSpec /d /c "echo benign 1>&2 & exit 0"',
+                    "NoSuchDlineCommand_ForTest 'sensitive-argument'",
+                    "throw 'sensitive-error'",
+                    "Write-Error 'sensitive-error'",
+                    "$fixture = 'ok' # trailing comment",
+                ],
+                postCommand: '& $env:ComSpec /d /c "exit 21"',
+                profile: "powershell-legacy",
+                platform: "win32",
+                diagnosticsPath,
+                completionMarkerToken: "fixture",
+                terminateShell: true,
+            })
+            const outcome = await execFileAsync(WINDOWS_POWERSHELL_LEGACY_PATH, [
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                command,
+            ]).catch((error: { code: number; stdout: string; stderr: string }) => error)
+            assert.equal("code" in outcome && outcome.code, 7)
+            assert.equal(outcome.stderr.trim(), "")
+            assert.deepEqual(outcome.stdout.trim().split(/\r?\n/), ["main:ok", "__DLINE_INTERNAL_COMMAND_EXIT__fixture:7"])
+            const logger = vi.spyOn(Logger, "error").mockImplementation(() => undefined)
+            await logShellEnvironmentDiagnostics(diagnosticsPath)
+            assert.deepEqual(
+                logger.mock.calls.map(([message]) => message),
+                [
+                    "[ShellEnvironment] preCommands[0] failed: native exit code 17",
+                    "[ShellEnvironment] preCommands[2] failed: command not found",
+                    "[ShellEnvironment] preCommands[3] failed: PowerShell OperationStopped",
+                    "[ShellEnvironment] preCommands[4] failed: Write-Error",
+                ],
+            )
+        },
+    )
+
     it("writes diagnostics through Logger.error and removes the internal file", async () => {
         const workspace = await createWorkspace("version: 1\n")
         const diagnosticsPath = path.join(workspace, "diagnostics.log")

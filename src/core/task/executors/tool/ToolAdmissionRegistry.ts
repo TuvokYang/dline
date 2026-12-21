@@ -365,12 +365,14 @@ function resolveScopeContext(
         const call = resolveFilesystemCall(block, snapshot)
         if ("invalid" in call) return { isExternalPath: true, isToolAutoApproveEnabled: false }
         const roots = workspaceRoots(snapshot)
+        const targets = filesystemPaths(call.request)
+        const isExternalPath =
+            call.declaredScope === "external" || targets.some((target) => !roots.some((root) => isPathInsideRoot(target, root)))
         return {
-            isExternalPath:
-                call.declaredScope === "external" ||
-                filesystemPaths(call.request).some((target) => !roots.some((root) => isPathInsideRoot(target, root))),
-            isToolAutoApproveEnabled: call.allowScopedApproval,
-            filesystemAction: filesystemAction(call.request.operation, filesystemPaths(call.request)),
+            isExternalPath,
+            // In the workspace, a risk warning is not a request for separate confirmation.
+            isToolAutoApproveEnabled: !call.requiresApproval && (!isExternalPath || call.isSafe),
+            filesystemAction: filesystemAction(call.request.operation, targets),
             filesystemOverwrite: "overwrite" in call.request && call.request.overwrite === true,
         }
     }
@@ -508,6 +510,7 @@ function filesystemPresentation(
         recursive: "recursive" in call.request && call.request.recursive === true,
         overwrite: "overwrite" in call.request && call.request.overwrite === true,
         destructive: call.destructive,
+        isSafe: call.isSafe,
         status: "pending",
     }
 }

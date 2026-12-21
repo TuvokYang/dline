@@ -5,8 +5,10 @@ import {
     type TaskNotice,
     TaskNoticeCard,
 } from "@shared/proto/dline/ui"
+import { load } from "cheerio"
 import { afterEach, expect, it, vi } from "vitest"
 import { HostProvider } from "@/hosts/host-provider"
+import { WindowsReviews } from "@/hosts/vscode/WindowsReviews"
 import { setNotificationExecaForTesting, showSystemNotification } from ".."
 import { type NoticeHost, WindowNotices } from "../WindowNotices"
 
@@ -21,7 +23,6 @@ function setup(remote?: string) {
         language: () => "en",
         focused: () => false,
         recipient: (accept) => [receiver, second].find(accept),
-        reveal: async () => receiver,
         focus: vi.fn(async () => undefined),
         prompt: vi.fn(async () => false),
     }
@@ -60,40 +61,70 @@ it("delivers remote completion to one desktop, not the server, and only accepts 
     expect((await notices.act(receiver, { id, action: Action.OPEN })).accepted).toBe(false)
 })
 
-it.each([
-    undefined,
-    "ssh-remote",
-])("opens a background review without tombstoning the card or answering it (%s)", async (remote) => {
-    const { notices, messages, host } = setup(remote)
-    const respond = vi.fn()
+it.each([true, false])("delivers the full review only to the desktop whether focused=%s", async (focused) => {
+    const { messages, host } = setup()
+    host.focused = () => focused
+    const show = vi.fn(async () => {})
+    const desktop = new WindowNotices({ ...host, reviews: { show, retire: vi.fn(), dispose: vi.fn() } })
+    desktop.subscribe(receiver, async (notice) => {
+        messages.push(notice)
+    })
     const card = TaskNoticeCard.create({ taskId: target.taskId, question: "Which?", options: ["A", "B"] })
-    notices.publish(target, "review", "show", { owner: second, current: () => true, respond, card })
-    const { id } = messages[0]
-    await notices.act(receiver, { id, action: Action.OPEN })
-    expect(messages.map((event) => event.mode)).toEqual([Mode.DESKTOP, Mode.CARD])
-    expect(messages[1].card).toEqual(card)
-    expect(host.focus).not.toHaveBeenCalled()
+    const respond = vi.fn()
+    desktop.publish(target, "review", "show", { owner: second, current: () => true, respond, card })
+    expect(show).toHaveBeenCalledWith(
+        expect.objectContaining({ mode: Mode.CARD, card }),
+        expect.any(Function),
+        expect.any(Function),
+    )
+    expect(messages).toEqual([])
     expect(respond).not.toHaveBeenCalled()
+    desktop.dispose()
 })
 
-it("does not revive a banner if revealing the sidebar takes longer than the fallback", async () => {
-    vi.useFakeTimers()
-    const { notices, messages, host } = setup("ssh-remote")
-    const card = TaskNoticeCard.create({ taskId: target.taskId, question: "Which?", options: ["A", "B"] })
+it("falls back only to a native task link before delivery, never to an editor prompt or a decision", async () => {
+    const { host } = setup()
+    const reviewUnavailable = vi.fn(async () => {})
+    const reviews = new WindowsReviews(host.language, async () => {
+        throw new Error("launch failed")
+    })
+    const notices = new WindowNotices({ ...host, reviews, reviewUnavailable })
     const respond = vi.fn()
+    const card = TaskNoticeCard.create({ taskId: target.taskId, question: "Where?", options: ["A", "B"] })
     notices.publish(target, "review", "show", { owner: second, current: () => true, respond, card })
-    let reveal!: (controller: Controller) => void
-    host.recipient = () => undefined
-    host.reveal = () =>
-        new Promise<Controller>((resolve) => {
-            reveal = resolve
-        })
-    const click = notices.act(receiver, { id: messages[0].id, action: Action.OPEN })
-    await vi.runAllTimersAsync()
-    reveal(receiver)
-    expect((await click).accepted).toBe(false)
-    expect(messages.map(({ mode }) => mode)).toEqual([Mode.DESKTOP, Mode.WITHDRAW])
-    expect(host.prompt).toHaveBeenCalledExactlyOnceWith("review", "show")
+    await vi.waitFor(() => expect(reviewUnavailable).toHaveBeenCalledExactlyOnceWith(target, "review"))
+    expect(host.prompt).not.toHaveBeenCalled()
+    expect(respond).not.toHaveBeenCalled()
+    notices.dispose()
+})
+
+it("does not offer or accept approval on a notification that cannot present the whole command", async () => {
+    const { host } = setup()
+    const send = vi.fn<ConstructorParameters<typeof WindowsReviews>[1]>(async () => ({ action: "approve", text: "" }))
+    const reviews = new WindowsReviews(host.language, send)
+    const show = vi.spyOn(reviews, "show")
+    const notices = new WindowNotices({ ...host, reviews })
+    const respond = vi.fn()
+    const card = TaskNoticeCard.create({ taskId: target.taskId, directory: "/app", command: "npm test " + "x".repeat(300) })
+    notices.publish(target, "review", "show", { owner: second, current: () => true, respond, card })
+    await show.mock.results[0].value
+    const $ = load(send.mock.calls[0][0].xml, { xml: true })
+    expect($("action, input")).toHaveLength(0)
+    expect($("toast").attr("launch")).toBe("focus")
+    expect(respond).not.toHaveBeenCalled()
+    notices.dispose()
+})
+
+it("a remote banner opens the source task without rendering a sidebar card or accepting a decision", async () => {
+    const { notices, messages, host } = setup("ssh-remote")
+    const respond = vi.fn()
+    const card = TaskNoticeCard.create({ question: "Which?", options: ["A", "B"] })
+    notices.publish(target, "review", "show", { owner: second, current: () => true, respond, card })
+    const { id } = messages[0]
+    expect((await notices.act(receiver, { id, action: Action.APPROVE })).accepted).toBe(false)
+    await notices.act(receiver, { id, action: Action.OPEN })
+    expect(messages.map((event) => event.mode)).toEqual([Mode.DESKTOP, Mode.WITHDRAW])
+    expect(host.focus).toHaveBeenCalledWith(target)
     expect(respond).not.toHaveBeenCalled()
 })
 

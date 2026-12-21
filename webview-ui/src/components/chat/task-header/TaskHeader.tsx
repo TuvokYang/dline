@@ -86,6 +86,7 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
         currentTaskItem,
         taskViewState,
         checkpointManagerErrorMessage,
+        checkpointRetry,
         contextWindowIndicator,
         focusChainSettings,
         navigateToSettings,
@@ -156,6 +157,10 @@ const TaskHeader: React.FC<TaskHeaderProps> = ({
             <CheckpointError
                 checkpointManagerErrorMessage={checkpointManagerErrorMessage}
                 handleCheckpointSettingsClick={handleCheckpointSettingsClick}
+                key={taskViewState?.taskInstanceId}
+                retry={checkpointRetry}
+                taskId={taskViewState?.taskId}
+                taskInstanceId={taskViewState?.taskInstanceId}
             />
             {/* Display Task Lock Warning */}
             <TaskLockBanner currentTaskId={taskId} taskLockStatus={taskLockStatus} />

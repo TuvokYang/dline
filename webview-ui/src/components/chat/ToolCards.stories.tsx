@@ -237,7 +237,7 @@ export const CommandSplit: Story = {
             await expect(pane.clientHeight % lineHeight).toBe(0)
             const frame = pane.parentElement!.getBoundingClientRect()
             const visibleTop = pane.getBoundingClientRect().top + pane.clientTop
-            const bottom = pane.nextElementSibling?.getBoundingClientRect().top ?? frame.bottom
+            const bottom = pane === line ? frame.bottom : (pane.nextElementSibling?.getBoundingClientRect().top ?? frame.bottom)
             await expect(visibleTop - frame.top).toBeGreaterThan(1)
             await expect(bottom - visibleTop - pane.clientHeight).toBeGreaterThan(1)
             pane.scrollTop = original
@@ -245,6 +245,17 @@ export const CommandSplit: Story = {
                 await expect(parent.scrollHeight).toBeLessThanOrEqual(parent.clientHeight + 1)
             }
         }
+        const commandPane = within(card).getByTestId("command-line")
+        const handle = within(commandPane).getByTestId("expand-handle")
+        const preview = line.getBoundingClientRect()
+        await expect(handle.getBoundingClientRect().left).toBeGreaterThanOrEqual(preview.right - 1)
+        await expect(output.getBoundingClientRect().top - preview.bottom).toBeLessThanOrEqual(1)
+        await expect(preview.bottom - preview.top - line.clientHeight).toBeLessThanOrEqual(2 * line.clientTop + 1)
+        await userEvent.click(handle)
+        await expect(handle).toHaveAttribute("aria-expanded", "true")
+        await expect(line.clientHeight).toBeGreaterThanOrEqual(preview.height - 2 * line.clientTop - 1)
+        await userEvent.click(handle)
+        await expect(handle).toHaveAttribute("aria-expanded", "false")
         await expect(within(card).getByTestId("command-workdirectory")).toBeVisible()
     },
 }

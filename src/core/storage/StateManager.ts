@@ -1004,6 +1004,15 @@ export class StateManager {
         return this.constructApiConfiguration(["workspace", "global"], undefined)
     }
 
+    /** Transport defaults for independent Profiles, without resolving any Task or Profile binding. */
+    getRequestDefaults(): Pick<ApiConfiguration, "workspaceId" | "requestTimeoutMs" | "streamIdleTimeoutSeconds"> {
+        return {
+            workspaceId: this.storage.workspaceId,
+            requestTimeoutMs: this.getWorkspaceSettingsKey("requestTimeoutMs"),
+            streamIdleTimeoutSeconds: this.getWorkspaceSettingsKey("streamIdleTimeoutSeconds"),
+        }
+    }
+
     /**
      * The one effective resolution: remote → session → task → workspace → global.
      *
@@ -1880,7 +1889,7 @@ export class StateManager {
             // If api_profiles.json can't be read, fall back to secretsCache only
         }
 
-        // Reasoning and service-tier overrides are Task-local by definition: they
+        // Runtime overrides are Task-local by definition: they
         // never become global defaults, so they are read from the Task alone.
         const taskCache = taskId ? this.taskStateCache.get(taskId) : undefined
         const planModeReasoningOverride = taskReasoningOverrideFromFields({
@@ -1912,6 +1921,8 @@ export class StateManager {
             actModeProfile: profileBindings.act?.profileName,
             imageProfileId: read("imageProfileId"),
             imageProfile: read("imageProfile"),
+            ...(taskCache?.planModeModelOverride && { planModeModelOverride: taskCache.planModeModelOverride }),
+            ...(taskCache?.actModeModelOverride && { actModeModelOverride: taskCache.actModeModelOverride }),
             ...(planModeReasoningOverride && { planModeReasoningOverride }),
             ...(actModeReasoningOverride && { actModeReasoningOverride }),
             ...(planModeServiceTierOverride && { planModeServiceTierOverride }),

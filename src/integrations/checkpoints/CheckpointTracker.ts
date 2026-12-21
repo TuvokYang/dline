@@ -12,6 +12,7 @@ import { Logger } from "@/shared/services/Logger"
 import { isGitTimeout, runCheckpointCommit } from "./CheckpointCommit"
 import { GitOperations, resolveCheckpointWorktreePath, toLiteralGitPathspec } from "./CheckpointGitOperations"
 import { releaseCheckpointLock, tryAcquireCheckpointLockWithRetry } from "./CheckpointLockUtils"
+import { cleanupLegacyCheckpoints } from "./CheckpointMigration"
 import { CheckpointMutexRegistry } from "./CheckpointMutexRegistry"
 import { getShadowGitPath, hashWorkingDir } from "./CheckpointUtils"
 import type { TaskFileTracker } from "./TaskFileTracker"
@@ -250,6 +251,7 @@ class CheckpointTracker {
                 return undefined // Don't create tracker when disabled
             }
 
+            void cleanupLegacyCheckpoints()
             // Check if git is installed by attempting to get version
             try {
                 await simpleGit().version()

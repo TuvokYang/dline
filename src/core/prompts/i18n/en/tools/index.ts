@@ -158,6 +158,7 @@ export const toolPromptModules = [
         yoloToolResult: createRuntimeContract("QUESTION"),
         generateExplanationNoChanges: createRuntimeContract("FROM_REF", "TO_REF"),
         planSwitchToActWithMessage: createRuntimeContract("TEXT"),
+        subagentProfileUnavailable: createRuntimeContract("PROFILE"),
         subagentRetryablePaused: createRuntimeContract("SUBAGENT", "REASON", "JOB_ID"),
         subagentBatchRetryablePaused: createRuntimeContract("COUNT", "TOTAL"),
         searchAgentRestricted: createRuntimeContract("PATH"),

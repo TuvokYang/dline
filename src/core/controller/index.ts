@@ -35,7 +35,6 @@ import {
 import { detectWorkspaceRoots } from "@core/workspace/detection"
 import { setupWorkspaceManager } from "@core/workspace/setup"
 import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
-import { cleanupLegacyCheckpoints } from "@integrations/checkpoints/CheckpointMigration"
 import { type OpenAiCodexRuntimeMutationEvent, openAiCodexOAuthManager } from "@integrations/openai-codex/oauth"
 import { ClineAccountService } from "@services/account/ClineAccountService"
 import { McpHub } from "@services/mcp/McpHub"
@@ -61,6 +60,7 @@ import type { ProfileSwitchRequestResult } from "@shared/profile-switch"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { DispatchInteractionRequest, DispatchInteractionResponse, type TaskLockStatus } from "@shared/proto/dline/task"
 import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
+import { taskModelId, withTaskModel } from "@shared/providers/task-model"
 import { type Settings } from "@shared/storage/state-keys"
 import type { Mode } from "@shared/storage/types"
 import {
@@ -689,7 +689,10 @@ export class Controller {
             if (profileResolution.status === "invalid") {
                 return undefined
             }
-            return this.buildWorkspaceAccountUsageTarget(profileResolution.profile, () => buildApiHandler(apiConfig, mode))
+            // Quota belongs to the shared Profile, not this task's model or reasoning overrides.
+            return this.buildWorkspaceAccountUsageTarget(profileResolution.profile, () =>
+                buildApiHandlerFromProfile(this.stateManager.getWorkspaceApiConfiguration(), mode, profileResolution.profile),
+            )
         } catch {
             return undefined
         }
@@ -746,12 +749,8 @@ export class Controller {
         if (normalizedProfileId.length === 0) throw new Error("A Provider Profile ID is required.")
         const profile = readApiProfiles().find((candidate) => candidate.id === normalizedProfileId && candidate.enabled !== false)
         if (!profile) throw new Error("The requested Provider Profile does not exist.")
-        const taskId = this.task?.taskId
-        const apiConfiguration = taskId
-            ? this.stateManager.resolveApiConfiguration(taskId).configuration
-            : this.stateManager.getWorkspaceApiConfiguration()
-        const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
-        return { profile, handler: buildApiHandlerFromProfile(apiConfiguration, mode, profile) }
+        const mode = this.stateManager.getSettingsKeyForTask("mode", this.task?.taskId) || "act"
+        return { profile, handler: buildApiHandlerFromProfile(this.stateManager.getWorkspaceApiConfiguration(), mode, profile) }
     }
 
     /** Timer for periodic remote config fetching */
@@ -975,11 +974,6 @@ export class Controller {
             this.task?.owners.prompt.invalidate("mcp_registry")
         })
         void this.updateWorkspaceMcpRegistration()
-
-        // Clean up legacy checkpoints
-        cleanupLegacyCheckpoints().catch((error) => {
-            Logger.error("Failed to cleanup legacy checkpoints:", error)
-        })
 
         // Initialize lock service with file-based locks under the tasks directory
         const tasksBasePath = path.join(getDlineDocumentsPathSync(), "tasks")
@@ -2459,7 +2453,8 @@ export class Controller {
         const profileReference = this.resolveTaskProfileId(mode) ?? this.resolveTaskProfileName(mode)
         const resolution = resolveProfileReference(readApiProfiles(), profileReference)
         if (resolution.status !== "resolved") return undefined
-        const providerContextWindow = getProfileModelInfo(resolution.profile).capabilities?.contextWindow
+        const selected = withTaskModel(resolution.profile, taskModelId(config, mode))
+        const providerContextWindow = getProfileModelInfo(selected).capabilities?.contextWindow
         if (!providerContextWindow) return undefined
 
         const effectiveConfig = {
@@ -2508,8 +2503,15 @@ export class Controller {
         const providerContextWindow = getProfileModelInfo(resolution.profile).capabilities?.contextWindow
         if (!providerContextWindow) return undefined
         const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
+        // The switch commits a new binding without the source Profile's runtime overrides.
         const effectiveConfig = {
             ...config,
+            planModeModelOverride: undefined,
+            actModeModelOverride: undefined,
+            planModeReasoningOverride: undefined,
+            actModeReasoningOverride: undefined,
+            planModeServiceTierOverride: undefined,
+            actModeServiceTierOverride: undefined,
             ...(mode === "plan"
                 ? { planModeProfileId: resolution.profileId, planModeProfile: resolution.profileName }
                 : { actModeProfileId: resolution.profileId, actModeProfile: resolution.profileName }),
@@ -3550,7 +3552,9 @@ export class Controller {
         // so the frontend can detect when scrolled to the absolute top (index 0).
         // firstItemIndex comes from the same window read: a history display holds the
         // latest bounded page while its durable total spans the whole conversation.
-        const checkpointManagerErrorMessage = this.historyDisplaySession?.historyItem.checkpointManagerErrorMessage
+        // Only this writable opening can report or retry a live checkpoint failure.
+        const checkpointIssue =
+            enableCheckpointsSetting !== false && this.task?.writable ? this.task.owners.checkpoints?.issue : undefined
         // The entry cap below bounds how many tasks are sent but not how many
         // bytes: HistoryItem.task holds the verbatim task text, so a workspace
         // with long tasks rebroadcasts megabytes on every push. Project the text
@@ -3655,7 +3659,8 @@ export class Controller {
             focusChainHistory: projectFocusChainHistory(
                 this.task?.owners.toolState.focusChainHistory ?? this.historyDisplaySession?.getFocusChainHistory() ?? undefined,
             ).text,
-            checkpointManagerErrorMessage,
+            checkpointManagerErrorMessage: checkpointIssue?.message,
+            checkpointRetry: checkpointIssue?.retry,
             autoApprovalSettings,
             browserSettings,
             focusChainSettings,

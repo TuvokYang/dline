@@ -348,14 +348,37 @@ export function buildTerminalInitializationCommand(
     return startupScripts.map((script, index) => buildPosixStartupScript(script, diagnosticsPath, index)).join("; ")
 }
 
+function powerShellPreCommands(entries: readonly string[], diagnosticsPath: string): string {
+    // Invoke-Expression reports its own success. Capture the final statement's status inside it,
+    // on a fresh line so a trailing comment cannot swallow the capture. Keep the caller's scope.
+    const commands = entries.map(quotePowerShell).join(", ")
+    return [
+        "$__dline_pre_index = -1;",
+        `foreach ($__dline_pre in @(${commands})) {`,
+        "$__dline_pre_index++; $__dline_ok = $true; $__dline_failure = $null; $global:LASTEXITCODE = $null;",
+        "try {",
+        "Invoke-Expression ($__dline_pre + [Environment]::NewLine + '$__dline_ok = $?') *> $null;",
+        "if (-not $__dline_ok) {",
+        "if ($LASTEXITCODE) { $__dline_failure = 'native exit code ' + [int]$LASTEXITCODE }",
+        // Windows PowerShell maps redirected native stderr to error records even for exit 0.
+        "elseif ($LASTEXITCODE -eq 0 -and $Error[0].FullyQualifiedErrorId -in 'NativeCommandError','NativeCommandErrorMessage') { continue }",
+        "elseif ($Error[0].FullyQualifiedErrorId -eq 'Microsoft.PowerShell.Commands.WriteErrorException') { $__dline_failure = 'Write-Error' }",
+        "else { $__dline_failure = 'PowerShell command failed' }",
+        "}",
+        "} catch [System.Management.Automation.CommandNotFoundException] { $__dline_failure = 'command not found' }",
+        "catch { $__dline_failure = 'PowerShell ' + $_.CategoryInfo.Category };",
+        "if ($__dline_failure) {",
+        `Add-Content -LiteralPath ${quotePowerShell(diagnosticsPath)} -Value ("preCommands[$__dline_pre_index] failed: " + $__dline_failure) -ErrorAction SilentlyContinue`,
+        "}",
+        "}; $__dline_pre = $null",
+    ].join(" ")
+}
+
 function buildPowerShellCommand(options: ShellEnvironmentCommandOptions): string {
     const startup = (options.startupScripts ?? []).map((script, index) =>
         buildPowerShellStartupScript(script, options.diagnosticsPath, index),
     )
-    const pre = (options.preCommands ?? []).map((entry, index) => {
-        const failure = appendPowerShellDiagnostic(options.diagnosticsPath, `preCommands[${index}] failed`)
-        return `try { Invoke-Expression ${quotePowerShell(entry)} *> $null; if (-not $?) { throw 'command failed' } } catch { ${failure} }`
-    })
+    const pre = options.preCommands?.length ? [powerShellPreCommands(options.preCommands, options.diagnosticsPath)] : []
     const post = options.postCommand
         ? `try { Invoke-Expression ${quotePowerShell(options.postCommand)} *> $null; if (-not $?) { throw 'command failed' } } catch { ${appendPowerShellDiagnostic(options.diagnosticsPath, "postCommand failed")} }`
         : undefined

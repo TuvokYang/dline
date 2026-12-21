@@ -8,6 +8,9 @@ const MARKER = "filesystem approval fixture\n"
 const SOURCE = "original.txt"
 const RENAMED = "renamed.txt"
 const APPROVAL = { scope: "workspace", access: "write", is_safe: true, requires_approval: false } as const
+const FLAGGED = { ...APPROVAL, is_safe: false } as const
+
+e2e.use({ isolateOsHome: true })
 
 async function readApprovals(dlineDir: string) {
     const settingsPath = path.join(dlineDir, "data", "settings", "settings.json")
@@ -80,7 +83,7 @@ e2e(
                     type: "tool",
                     id: "call_filesystem_delete",
                     name: "filesystem_operation",
-                    arguments: { ...APPROVAL, operation: "delete", path: RENAMED },
+                    arguments: { ...FLAGGED, operation: "delete", path: RENAMED },
                     expectedToolResults: [{ callId: "call_filesystem_rename", contentIncludes: '"status":"completed"' }],
                 },
                 {
@@ -93,7 +96,9 @@ e2e(
 
             await sendTask(sidebar, "Rename the fixture in place, then ask before deleting it.")
             const cards = sidebar.getByTestId("filesystem-operation")
-            await expect(cards.and(sidebar.locator('[data-status="pending"]'))).toContainText(RENAMED)
+            const pending = cards.and(sidebar.locator('[data-status="pending"]'))
+            await expect(pending).toContainText(RENAMED)
+            await expect(pending.getByRole("button", { name: /model flagged/i })).toBeVisible()
             await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible()
             await expect(cards.and(sidebar.locator('[data-status="completed"]'))).toContainText(RENAMED)
             await expect(readFile(path.join(workspaceDir, SOURCE), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
@@ -143,20 +148,20 @@ e2e("Auto-approve workspace overwrite and delete", async ({ app, dlineDir, helpe
             type: "tool",
             id: "call_replace",
             name: "filesystem_operation",
-            arguments: { ...APPROVAL, operation: "move", path: SOURCE, destination_path: RENAMED, overwrite: true },
+            arguments: { ...FLAGGED, operation: "move", path: SOURCE, destination_path: RENAMED, overwrite: true },
         },
         {
             type: "tool",
             id: "call_cleanup",
             name: "filesystem_operation",
-            arguments: { ...APPROVAL, operation: "delete", path: RENAMED, entry_type: "file" },
+            arguments: { ...FLAGGED, operation: "delete", path: RENAMED, entry_type: "file" },
             expectedToolResults: [{ callId: "call_replace", contentIncludes: '"status":"completed"' }],
         },
         {
             type: "tool",
             id: "call_unavailable",
             name: "filesystem_operation",
-            arguments: { ...APPROVAL, operation: "delete", path: retained, entry_type: "file" },
+            arguments: { ...FLAGGED, operation: "delete", path: retained, entry_type: "file" },
             expectedToolResults: [{ callId: "call_cleanup", contentIncludes: '"status":"completed"' }],
         },
         {
@@ -174,7 +179,9 @@ e2e("Auto-approve workspace overwrite and delete", async ({ app, dlineDir, helpe
     const calls = server.getMockConsumptions("openai-compatible-chat")
     expect(calls.map((call) => call.contractError)).toEqual([undefined, undefined, undefined, undefined])
     await expect(readFile(path.join(workspaceDir, retained), "utf8")).resolves.toBe("keep on failure")
-    await expect(sidebar.locator('[data-testid="filesystem-operation"][data-status="failed"]')).toContainText(retained)
+    const failed = sidebar.locator('[data-testid="filesystem-operation"][data-status="failed"]')
+    await expect(failed).toContainText(retained)
+    await expect(failed.getByRole("button", { name: /model flagged/i })).toBeVisible()
     for (const file of [SOURCE, RENAMED]) {
         await expect(readFile(path.join(workspaceDir, file), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
     }

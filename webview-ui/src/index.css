@@ -38,6 +38,25 @@
         --tool-interrupted: #ddc4f6;
         --mcp-server-name: var(--vscode-textPreformat-foreground, #d7ba7d);
     }
+    /* Chromium paints native steppers independently of the input's CSS background. */
+    body:is(
+        .vscode-dark,
+        .vscode-high-contrast,
+        [data-vscode-theme-kind="vscode-dark"],
+        [data-vscode-theme-kind="vscode-high-contrast"]
+    )
+    input[type="number"] {
+        color-scheme: dark;
+    }
+    body:is(
+            .vscode-light,
+            .vscode-high-contrast-light,
+            [data-vscode-theme-kind="vscode-light"],
+            [data-vscode-theme-kind="vscode-high-contrast-light"]
+        )
+        input[type="number"] {
+        color-scheme: light;
+    }
     body[data-vscode-theme-kind="vscode-light"],
     body[data-vscode-theme-kind="vscode-high-contrast-light"] {
         --queue-pause: #785700;
@@ -313,14 +332,19 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         overflow: visible;
     }
 
-    .command-controls:has(.command-log) {
-        position: relative;
-        padding-inline-end: calc(var(--spacing) * 8);
+    /* The command shares a row with its disclosure. End the pane after the last
+       complete line instead of reserving a partial line and a separate footer. */
+    .command-panes > .command-line > .command-text {
+        --command-insets: calc(2 * var(--card-scroll-gap));
+        --command-height: min(var(--request-preview, var(--request-limit)), var(--request-limit));
+        max-height: calc(round(down, var(--command-height) - var(--command-insets), 1lh) + var(--command-insets));
     }
 
-    .command-controls:has(.command-log) > button {
-        position: absolute;
-        right: 0;
+    /* End overflowing previews on a full line. The centered handle shares the
+       lower inset, so a partial line must not leave a blank band above it. */
+    .command-output-preview {
+        --output-insets: calc(2 * var(--card-scroll-gap));
+        height: calc(round(down, var(--output-preview) - var(--output-insets), 1lh) + var(--output-insets));
     }
 }
 
@@ -381,7 +405,11 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         overflow: visible;
     }
 
-    .command-panes[data-single-scroll] .command-controls > button,
+    .command-panes[data-single-scroll] .command-output-preview {
+        height: auto;
+    }
+
+    .command-panes[data-single-scroll] .command-output-handle,
     .command-panes[data-single-scroll] .command-line > button {
         display: none;
     }

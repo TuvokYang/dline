@@ -101,7 +101,7 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
 
     return (
         <div
-            className="composer-toolbar relative flex min-h-11 min-w-0 select-none items-center gap-1 px-2"
+            className="composer-toolbar relative flex min-w-0 select-none items-center gap-1 px-2 py-2 has-[+.composer-queue]:pb-0"
             onKeyDown={(event) => {
                 if (event.key !== "Escape" || !isModalVisible) return
                 event.stopPropagation()

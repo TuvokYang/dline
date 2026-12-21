@@ -1,5 +1,6 @@
 import type { AgentBaseConfig } from "./AgentConfigLoader"
 import { DEFAULT_SUBAGENT_NAME, isDefaultSubagentName } from "./DefaultSubagentConfig"
+import type { checkSubagentProfile } from "./SubagentProfile"
 import type { SubagentBatchItemRequest } from "./SubagentRequestParser"
 
 /** How an agent name was looked up, so the planner stays testable without disk. */
@@ -10,12 +11,8 @@ export interface SubagentBatchResolvers {
      * @returns The config, or undefined when unknown or disabled.
      */
     resolveAgent(agentName: string): Promise<AgentBaseConfig | undefined>
-    /**
-     * Report whether a Profile name can be bound by a subagent.
-     * @param profileName Profile requested by the item.
-     * @returns True when the Profile exists, is enabled, and is usable here.
-     */
-    isProfileUsable(profileName: string): boolean
+    /** Check the effective binding before approval and pin its identity. */
+    checkProfile: typeof checkSubagentProfile
     /**
      * List the names a caller could have used, for the failure message.
      * @returns Bounded, sorted list of selectable subagent names.
@@ -40,6 +37,7 @@ export interface PlannedSubagentItem {
     timeoutSeconds: number
     /** Profile bound to this item, when one was resolved. */
     profileName: string | undefined
+    profileId?: string
 }
 
 /** One item that cannot execute, with the reason to report. */
@@ -122,26 +120,20 @@ export async function planSubagentBatch(input: PlanSubagentBatchInput): Promise<
 
         const subagentName = agentConfig?.name ?? DEFAULT_SUBAGENT_NAME
 
-        // An explicit item profile is a binding decision by the caller, so an
-        // unusable one fails the item. Falling back to the parent Profile would
-        // run the work against a model and credentials that were not chosen,
-        // and report it as success.
-        if (item.profile && !input.resolvers.isProfileUsable(item.profile)) {
-            rejected.push({
-                ...base,
-                requestedName: item.agentName,
-                error: `API Profile '${item.profile}' is unavailable or not enabled for subagents. Choose an enabled Profile or omit the profile field to use the subagent's own configuration.`,
-            })
+        // Validate the winning binding, whether supplied by this item or the agent's YAML.
+        const effective = applyProfileOverride(agentConfig, item.profile)
+        const binding = input.resolvers.checkProfile(effective)
+        if ("error" in binding) {
+            rejected.push({ ...base, requestedName: item.agentName, error: binding.error })
             continue
         }
 
         planned.push({
             ...base,
             subagentName,
-            agentConfig: applyProfileOverride(agentConfig, item.profile),
-            // An item profile wins over the YAML profile, which in turn wins
-            // over the parent Act profile resolved further down the stack.
-            profileName: item.profile ?? agentConfig?.profile ?? undefined,
+            agentConfig: effective,
+            profileName: effective?.profile ?? undefined,
+            profileId: binding.profile?.id,
         })
     }
 

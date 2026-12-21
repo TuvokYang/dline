@@ -144,10 +144,11 @@ function normalizeResult(reason: string): DispatchInteractionResult {
     return "invalid_runtime_event"
 }
 
-/** Dispatch one causally identified Webview interaction response through the canonical Task shell. */
+/** The optional host guard never comes from the wire. A desktop activation can expire while staging its draft. */
 export async function dispatchInteraction(
     controller: Controller,
     request: DispatchInteractionRequest,
+    stillCurrent?: () => boolean,
 ): Promise<DispatchInteractionResponse> {
     const session = controller.task
     // A closed task can still own a durable interaction rendered from history.
@@ -222,6 +223,7 @@ export async function dispatchInteraction(
         Logger.warn(`dispatchInteraction: reply to ${request.interactionId} was rejected: ${error.message}`)
         return response(false, "invalid_payload")
     }
+    if (stillCurrent && !stillCurrent()) return response(false, "stale_interaction")
     // A reply holding nothing but a command answers nothing. Resolving the
     // dialog with it would hand the model an empty answer - or reject the tool
     // an approval waited on - so the command acts on its own instead, and the
@@ -320,6 +322,7 @@ export async function dispatchInteraction(
               encodeTaskPayload<DialogSelectionEnvelope>({ kind: "dialog_selection", values: [...request.selection.values] }),
           )
         : undefined
+    if (stillCurrent && !stillCurrent()) return response(false, "stale_interaction")
     const replyConsumed = Boolean(reviewed && !reviewed.text && request.draft?.text)
     // An approval's note reaches the model only through the block's result, never
     // as intake, so no other path shows the user the note they sent with it.

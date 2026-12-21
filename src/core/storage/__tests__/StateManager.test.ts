@@ -212,6 +212,16 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             global.workspaceId.should.match(/^dline_workspace_[0-9a-f]{32}$/)
             workspace.workspaceId.should.equal(global.workspaceId)
             explicitTask.workspaceId.should.equal(global.workspaceId)
+
+            sm.setGlobalState("streamIdleTimeoutSeconds", 45)
+            sm.setActiveTask("task-A")
+            sm.setTaskSettings("task-A", "actModeModelOverride", "parent-model")
+            sm.setTaskSettings("task-A", "streamIdleTimeoutSeconds", 60)
+            expect(sm.getRequestDefaults()).toStrictEqual({
+                workspaceId: global.workspaceId,
+                requestTimeoutMs: workspace.requestTimeoutMs,
+                streamIdleTimeoutSeconds: 45,
+            })
         })
 
         it("equals the global scope when no workspace document is bound", () => {
@@ -628,6 +638,20 @@ describe("StateManager — Per-Task Settings Isolation", () => {
             expect(persisted).not.toHaveProperty("actModeReasoningEffort")
             expect(persisted.actModeReasoningOverrideKind).toBe("inherit")
         })
+    })
+
+    it("restores only the owning task's model and removes it durably when following the Profile", async () => {
+        sm.setTaskSettings("model-owner", "actModeModelOverride", "selected")
+        await sm.flushTaskSettings("model-owner")
+        await StateManager.resetForTest()
+        const reopened = await StateManager.initialize(createStorageContext({ clineDir: tempDir }))
+        await reopened.loadTaskSettings("model-owner")
+        expect(reopened.resolveApiConfiguration("model-owner").configuration.actModeModelOverride).toBe("selected")
+        expect(reopened.resolveApiConfiguration("other").configuration.actModeModelOverride).toBeUndefined()
+        expect(reopened.getWorkspaceApiConfiguration().actModeModelOverride).toBeUndefined()
+        reopened.clearTaskSetting("model-owner", "actModeModelOverride")
+        await reopened.flushTaskSettings("model-owner")
+        expect(await readTaskSettingsFromStorage("model-owner")).not.toHaveProperty("actModeModelOverride")
     })
 
     describe("workspace-scoped Profile selection", () => {

@@ -5,12 +5,14 @@
 ### Added
 - Choose a workspace folder or Git worktree in the composer for the current task without changing other tasks’ working directories.
 - Pause or resume delivery of individual queued messages and keep paused messages on hold when you reopen the task.
-- With notifications enabled, approve or reject local and remote task requests or select a follow-up answer and add a note in the current Dline view.
-- When VS Code is in the background, Dline tries local desktop notifications first, and Windows users can return to the originating task and message from the notification.
+- Refresh model suggestions and select a model or enter a custom ID for Plan or Act in the composer, retaining the choice when reopening the task without changing the Profile or other tasks.
+- With notifications enabled, interactive alerts on local Windows hosts let you approve or reject actions, choose an answer, or type a reply, with optional notes.
+- On Windows, select a local completion notification to return to its task and message.
 - Enable voice input and select a Profile that supports transcription to dictate a draft, edit it, and send it manually.
 - View revisions of PNGs, SVGs, and HTML prototypes in VS Code and see images and videos directly in chat cards.
 - Play approved MP4 and WebM files up to 1 GB directly from the workspace without copying the video.
 - The file tool can create, copy, move, or delete files and folders under your approval settings and requests the system trash for deletions without falling back to permanent removal.
+- File operation cards show a model-reported risk warning on the right without letting that flag alone block enabled workspace auto-approval.
 - Main tasks using models with PDF input can read PDFs fetched from the web directly within the file size and page limits.
 - Plan, report, and completion cards show each stage’s start and end times, usage, cache hit rate, tool calls, and main-task generation speed when timing data is available.
 - Azure OpenAI is now a separate provider with resource API key or Microsoft Entra ID authentication and migration of existing Azure resource Profiles from OpenAI.
@@ -23,10 +25,15 @@
 - With reuse enabled, VS Code opens one terminal on demand named `Dline` followed by the task ID, reuses it only within that task, and lets you cancel commands waiting for it.
 - With reuse enabled, Background Exec keeps three processes on standby and replaces each after a single command.
 - Automated commands stay out of manual session history in supported shells.
+- Windows PowerShell pre-command failures now report the entry index and exit code or error category in the log.
+- Long commands show the expand arrow beside the text, and long output uses a semicircular button at the bottom center of the pane to reduce empty space.
+- The queue count, steering indicator, and arrow are vertically centered between the toolbar and the input box.
 - With VS Code shell integration active, Bash and Windows PowerShell cards show each command’s output and exit code without printing exit-code delimiters in the terminal.
 - Independent tool calls can run in parallel subject to approvals and a concurrency limit you can adjust in Settings.
 - Context Manager groups compaction, checklist, and environment settings and defaults to sending only environment changes until a full refresh after compaction.
 - Each workspace saves its own default Profile selected on the start screen.
+- Experimental features have a separate settings page visible only when both usage and error reporting are enabled.
+- About explains how usage reports support future public statistics and rankings and how error and warning reports help improve stability.
 - Model lists support manual refresh and reuse cached results after restart, refreshing automatically on open only when missing or expired.
 - OpenAI defaults to GPT-6.2 Sol and uses `xhigh` on supported models when thinking is enabled without a selected effort.
 - The DeepSeek model list can show capabilities reported by the provider.
@@ -37,6 +44,7 @@
 - MCP results automatically detect embedded images and Markdown and let you switch views or copy the original text per result.
 - Running MCP calls show elapsed time and timeout limits and stay collapsed across panel switches and incoming results if you folded them.
 - Subagent MCP tool selection groups tools by server.
+- Only subagents without an explicit Profile inherit the main task’s Act settings; an unavailable explicit Profile stops that subagent with an error.
 - Chat and Activities share command and subagent status and controls, and summaries count calls and failures by file operation and list checklist changes separately.
 - In narrow sidebars, Activities gives the command environment name and execution mode their own line.
 - In short message areas, trajectory previews leave room for the expand and scroll buttons.
@@ -55,6 +63,8 @@
 - Image thumbnails appear again in the input queue and task header.
 - Reopened tasks can use Explain Changes on a completion card even without a running session.
 - Checkpoints no longer miss edits that preserve file size and modification time when file notifications are unavailable.
+- Opening a task no longer initializes checkpoints or shows past errors, and current initialization failures show the full message with a working retry action.
+- Number input arrows in Settings now follow the editor theme without a white patch in dark mode.
 - Saving a Profile no longer lets an older settings response overwrite newer edits.
 - Refreshing the remote MCP server list no longer overwrites unsaved edits.
 - OpenAI image-only models no longer appear in the chat model list and can be selected separately under the image source.

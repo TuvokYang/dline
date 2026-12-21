@@ -172,6 +172,8 @@ export const rowsZhCN = {
         return entryKind ? `${verbs[operation]}${kinds[entryKind]}` : verbs[operation]
     },
     "chatRows.filesystem.truncated": "清空文件",
+    "chatRows.filesystem.risk": "危险操作",
+    "chatRows.filesystem.riskSource": "模型将此操作标记为有风险。",
     "chatRows.filesystem.pending": "等待审批",
     "chatRows.filesystem.running": "工作中",
     "chatRows.filesystem.skipped": "已跳过",

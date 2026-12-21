@@ -95,6 +95,9 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
 
     // SubagentToolHandler
     subagentsDisabled: "Subagents are disabled. Enable them in Settings > Features to use this tool.",
+    subagentImageProfileRequired: "Subagents configured with generate_image require an explicit API Profile.",
+    subagentProfileUnavailable:
+        "API Profile '@PROFILE@' is unavailable or not enabled for subagents. Choose an enabled subagent Profile. The parent Profile was not used.",
 
     // WebFetchToolHandler
     webToolsDisabled: "Dline web tools are currently disabled.",

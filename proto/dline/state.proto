@@ -268,6 +268,8 @@ message Settings {
   optional bool speech_input_enabled = 264;
   optional string speech_profile_id = 265;
   optional int32 environment_reset_interval = 266;
+  optional string plan_mode_model_override = 267;
+  optional string act_mode_model_override = 268;
 }
 
 // Account usage quota for rate-limited providers (e.g., Codex, Copilot)

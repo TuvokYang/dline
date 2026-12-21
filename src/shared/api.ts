@@ -70,6 +70,9 @@ export interface ApiConfiguration {
     imageProfileId?: string
     /** Legacy/display Profile name for image generation. */
     imageProfile?: string
+    /** Task-local selections from the bound Profile's catalog, never Profile edits. */
+    planModeModelOverride?: string
+    actModeModelOverride?: string
     /** Task-local reasoning override for plan mode. */
     planModeReasoningOverride?: TaskReasoningOverride
     /** Task-local reasoning override for act mode. */

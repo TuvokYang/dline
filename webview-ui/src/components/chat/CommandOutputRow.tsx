@@ -48,19 +48,19 @@ const CollapsibleCommandText = memo(({ command }: { command: string }) => {
     return (
         <div
             className={cn(
-                "tool-request command-line terminal-text flex flex-col bg-foreground/10 text-sm",
+                "tool-request command-line terminal-text flex items-end bg-foreground/10 text-sm",
                 !isExpanded && "[--request-preview:120px]",
             )}
             data-testid="command-line">
             <div
-                className="command-text terminal-lines card-scroll-inset min-h-0 overflow-y-auto"
+                className="command-text terminal-lines card-scroll-inset min-h-0 min-w-0 flex-1 overflow-y-auto"
                 data-testid="command-text-scroll"
                 ref={pages.ref}
                 tabIndex={pages.overflow ? 0 : undefined}>
                 <CodeBlock forceWrap={true} source={`${"```"}shell\n${command}\n${"```"}`} />
             </div>
             {(pages.overflow || isExpanded) && (
-                <ExpandHandle className="ml-auto w-8 shrink-0" isExpanded={isExpanded} onToggle={toggle} />
+                <ExpandHandle className="mb-(--card-scroll-gap) w-6 shrink-0" isExpanded={isExpanded} onToggle={toggle} />
             )}
         </div>
     )
@@ -125,18 +125,20 @@ export const CommandOutputContent = memo(
             )
         }
 
-        const maxH = isOutputFullyExpanded ? "max-h-[80cqh]" : presentation === "activity" ? "max-h-[96px]" : "max-h-[120px]"
+        const preview = presentation === "activity" ? "[--output-preview:96px]" : "[--output-preview:120px]"
         const showHandle = pages.overflow || isOutputFullyExpanded
 
         return (
             <div
-                className="tool-result command-result relative flex w-full flex-col bg-editor-background"
+                className="tool-result command-result flex w-full flex-col bg-(--vscode-editor-background)"
                 data-testid={presentation === "activity" ? "activity-command-output" : "command-output"}>
                 <div
                     aria-label={t("chatRows.common.output")}
                     className={cn(
                         "tool-result-content terminal-text terminal-lines card-scroll-inset text-code-foreground overflow-auto overscroll-x-contain",
-                        maxH,
+                        preview,
+                        isOutputFullyExpanded ? "max-h-[80cqh]" : "max-h-(--output-preview)",
+                        pages.overflow && !isOutputFullyExpanded && "command-output-preview",
                     )}
                     data-testid="command-output-scroll"
                     onScroll={pages.measure}
@@ -153,26 +155,22 @@ export const CommandOutputContent = memo(
                         <div className="px-2 text-xs text-description">{t("chatRows.command.noOutput")}</div>
                     ) : null}
                 </div>
-                {(logFilePath || showHandle) && (
-                    <div className="command-controls flex min-w-0 shrink-0 items-center">
-                        {logFilePath && (
-                            <div
-                                className={cn(pathRow, "command-log min-w-0 flex-1 hover:bg-toolbar-hover")}
-                                data-testid={presentation === "activity" ? "activity-log-row" : "command-log-row"}>
-                                <span className="inline-flex items-center gap-1">
-                                    <FileTextIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                                    {t("chatRows.command.logNotice")}
-                                </span>
-                                <OpenFilePathLink filePath={logFilePath} />
-                            </div>
-                        )}
-                        {showHandle && (
-                            <ExpandHandle
-                                className="ml-auto w-8 shrink-0"
-                                isExpanded={isOutputFullyExpanded}
-                                onToggle={onToggle}
-                            />
-                        )}
+                {showHandle && (
+                    <ExpandHandle
+                        className="command-output-handle relative -mt-1 h-4 w-8 shrink-0 self-center rounded-t-full bg-foreground/15 hover:bg-foreground/25 focus-visible:bg-foreground/25"
+                        isExpanded={isOutputFullyExpanded}
+                        onToggle={onToggle}
+                    />
+                )}
+                {logFilePath && (
+                    <div
+                        className={cn(pathRow, "command-log min-w-0 shrink-0 hover:bg-toolbar-hover")}
+                        data-testid={presentation === "activity" ? "activity-log-row" : "command-log-row"}>
+                        <span className="inline-flex items-center gap-1">
+                            <FileTextIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                            {t("chatRows.command.logNotice")}
+                        </span>
+                        <OpenFilePathLink filePath={logFilePath} />
                     </div>
                 )}
             </div>

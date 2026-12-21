@@ -3,6 +3,7 @@ import { readApiProfiles } from "@core/controller/file/getApiProfiles"
 import { resolveProfileReference } from "@core/profiles/profile-binding"
 import type { ApiConfiguration } from "@shared/api"
 import type { Settings as ProtoSettings } from "@shared/proto/dline/state"
+import { validTaskModel, withTaskModel } from "@shared/providers/task-model"
 import type { SettingsKey } from "@shared/storage/state-keys"
 import type { Mode } from "@shared/storage/types"
 import {
@@ -32,6 +33,7 @@ export interface TaskRuntimeOverrideUpdate {
 interface ModeFieldNames {
     readonly profileId: "planModeProfileId" | "actModeProfileId"
     readonly profile: "planModeProfile" | "actModeProfile"
+    readonly model: "planModeModelOverride" | "actModeModelOverride"
     readonly reasoningKind: "planModeReasoningOverrideKind" | "actModeReasoningOverrideKind"
     readonly reasoningEffort: "planModeReasoningOverrideEffort" | "actModeReasoningOverrideEffort"
     readonly thinkingBudget: "planModeThinkingBudgetTokens" | "actModeThinkingBudgetTokens"
@@ -43,6 +45,7 @@ const MODE_FIELDS: Record<Mode, ModeFieldNames> = {
     plan: {
         profileId: "planModeProfileId",
         profile: "planModeProfile",
+        model: "planModeModelOverride",
         reasoningKind: "planModeReasoningOverrideKind",
         reasoningEffort: "planModeReasoningOverrideEffort",
         thinkingBudget: "planModeThinkingBudgetTokens",
@@ -52,6 +55,7 @@ const MODE_FIELDS: Record<Mode, ModeFieldNames> = {
     act: {
         profileId: "actModeProfileId",
         profile: "actModeProfile",
+        model: "actModeModelOverride",
         reasoningKind: "actModeReasoningOverrideKind",
         reasoningEffort: "actModeReasoningOverrideEffort",
         thinkingBudget: "actModeThinkingBudgetTokens",
@@ -79,7 +83,8 @@ function prepareModeUpdate(settings: ProtoSettings, configuration: ApiConfigurat
         settings[fields.reasoningEffort] !== undefined ||
         settings[fields.thinkingBudget] !== undefined
     const hasServiceTierUpdate = settings[fields.serviceTierKind] !== undefined || settings[fields.serviceTier] !== undefined
-    if (!hasReasoningUpdate && !hasServiceTierUpdate) return []
+    const requestedModel = settings[fields.model]
+    if (requestedModel === undefined && !hasReasoningUpdate && !hasServiceTierUpdate) return []
 
     const profileReference = configuration[fields.profileId] ?? configuration[fields.profile]
     const resolution = resolveProfileReference(readApiProfiles(), profileReference)
@@ -92,12 +97,23 @@ function prepareModeUpdate(settings: ProtoSettings, configuration: ApiConfigurat
     const profile = resolution.profile
 
     const mutations: TaskSettingMutation[] = []
-    if (hasReasoningUpdate) {
-        const override = parseReasoningOverride(settings, fields)
-        const modelInfo = getProfileModelInfo(profile)
+    // Omitted fields leave the selection alone. An explicit empty ID restores inheritance.
+    const modelId = requestedModel ?? configuration[fields.model]
+    if (requestedModel !== undefined) {
+        if (requestedModel !== "" && !validTaskModel(requestedModel)) throw new Error("Invalid task model ID.")
+        mutations.push({ key: fields.model, value: requestedModel || undefined })
+    }
+    const existing = mode === "plan" ? configuration.planModeReasoningOverride : configuration.actModeReasoningOverride
+    const override = hasReasoningUpdate ? parseReasoningOverride(settings, fields) : existing
+    if (override && (hasReasoningUpdate || requestedModel !== undefined)) {
+        const modelInfo = getProfileModelInfo(withTaskModel(profile, modelId))
         const validation = validateTaskReasoningOverride(override, resolveTaskThinkingConfig(modelInfo.capabilities))
-        if (!validation.valid) throw new Error(validation.message)
-        mutations.push(...reasoningMutations(fields, validation.override))
+        if (!validation.valid) {
+            if (hasReasoningUpdate) throw new Error(validation.message)
+            mutations.push(...reasoningMutations(fields, { kind: "inherit" }))
+        } else if (hasReasoningUpdate) {
+            mutations.push(...reasoningMutations(fields, validation.override))
+        }
     }
     if (hasServiceTierUpdate) {
         const override = parseServiceTierOverride(settings, fields)
