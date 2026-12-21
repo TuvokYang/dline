@@ -21,6 +21,17 @@ export interface FocusChainTiming {
     run?: ChecklistRun
 }
 
+/** Legacy runs used zero as a placeholder even for pending items that never started. */
+export function recordedItemMs(item: {
+    checked: boolean
+    elapsedMs?: number
+    startedAt?: number
+    sampledAt?: number
+}): number | undefined {
+    if (!item.checked && item.elapsedMs === 0 && item.startedAt === undefined && item.sampledAt === undefined) return undefined
+    return item.elapsedMs
+}
+
 export function sampleChecklist(run: ChecklistRun, now: number): ChecklistRun {
     const delta = run.activeSince === undefined ? 0 : Math.max(0, now - run.activeSince)
     const itemMs = [...run.itemMs]

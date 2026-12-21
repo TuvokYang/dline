@@ -339,6 +339,34 @@ async function propose(
     return { result, published: say.mock.calls.length }
 }
 
+it("keeps unstarted items untimed across an approved reorder of a legacy checklist", async () => {
+    const legacy = [
+        "# Plan",
+        "- [x] Done",
+        "- [ ] Working",
+        "- [ ] Later",
+        "<!-- dline-todo-time: 1000 - -->",
+        "<!-- dline-todo-run: 9000 5000 1 5000,4000,0 -->",
+    ].join("\n")
+    await writeFile(getFocusChainFilePath(storage.dir, "test"), legacy)
+    const db = new TaskActivityPersistence("test")
+    const { manager } = open(undefined, undefined, db)
+    try {
+        const original = (await manager.readPage()).current!
+        const plan = "# Revised\n- [x] Done\n- [ ] Later\n- [ ] Working\n- [ ] New"
+        const applied = await propose(manager, original.revision, "reorder", plan, ["0", "1", "2"])
+        expect(applied.published).toBe(1)
+        const revised = (await manager.readPage()).current!
+        expect(revised.current).toBe(2)
+        expect(revised.items[1].id).toBe(original.items[2].id)
+        expect(revised.items.map((item) => item.elapsedMs)).toEqual([5000, undefined, 4000, undefined])
+        expect(revised.elapsedMs).toBe(9000)
+    } finally {
+        await manager.dispose()
+        await db.close()
+    }
+})
+
 it("keeps approved changes in place, preserves prior evidence and requires a fresh submission after a warning", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
     const db = new TaskActivityPersistence("test")

@@ -293,6 +293,65 @@ it.each([
     }
 })
 
+it("distinguishes pending placeholders from recorded times in a revised checklist", async () => {
+    const user = userEvent.setup()
+    const markdown = "# Revised\n- [x] Done\n- [ ] Later\n- [ ] Working\n- [ ] New\n- [ ] Paused"
+    const items = [
+        { id: "a", text: "Done", checked: true, elapsedMs: 5000 },
+        { id: "c", text: "Later", elapsedMs: 0, lastReadAt: 11000 },
+        // The page predates a start and pause; clock samples do not advance the revision.
+        { id: "b", text: "Working", elapsedMs: 0 },
+        { id: "d", text: "New", createdAt: 10000 },
+        { id: "e", text: "Paused", startedAt: 9000, sampledAt: 9000, elapsedMs: 0 },
+    ]
+    const run = { elapsedMs: 9000, lastCompletionMs: 5000, current: 2, itemMs: [5000, 0, 4000, 0, 0] }
+    state.focusChainTiming = { revision: 2, listId: "active", run: { ...run, itemIds: items.map((item) => item.id) } }
+    state.taskViewState = { taskInstanceId: "opening" }
+    const rpc = vi.spyOn(TaskServiceClient, "getTodoPage").mockImplementation(async (request) =>
+        GetTodoPageResponse.create({
+            taskId: request.taskId,
+            taskInstanceId: request.taskInstanceId,
+            readId: request.readId,
+            current: { listId: "active", revision: 2, current: 2, markdown, items },
+        }),
+    )
+    try {
+        const view = render(<FocusChain currentTaskItemId="task" lastProgressMessageText={markdown} />)
+        await user.click(screen.getByRole("button"))
+        const later = await screen.findByRole("button", { name: "Timing details: Later" })
+        expect(later).toHaveTextContent("—")
+        expect(screen.getByRole("button", { name: "Timing details: New" })).toHaveTextContent("—")
+        expect(screen.getByRole("button", { name: "Timing details: Done" })).toHaveTextContent("5s")
+        expect(screen.getByRole("button", { name: "Timing details: Working" })).toHaveTextContent("4s")
+        expect(screen.getByRole("button", { name: "Timing details: Paused" })).toHaveTextContent("0s")
+        await user.click(later)
+        expect(screen.getByRole("dialog", { name: "Timing details: Later" })).toHaveTextContent("Started Not recorded")
+        view.unmount()
+    } finally {
+        rpc.mockRestore()
+        state.taskViewState = undefined
+        state.focusChainTiming = undefined
+    }
+})
+
+it("omits idle zeros from the selected item and unfinished legacy history without hiding prior work", async () => {
+    const user = userEvent.setup()
+    state.focusChainTiming = { run: { current: 0, elapsedMs: 0, lastCompletionMs: 0, itemMs: [0] } }
+    state.focusChainHistory = withChecklistTiming("## Completed — previous\n- [ ] Paused\n- [ ] Later", {
+        run: { current: null, elapsedMs: 6000, lastCompletionMs: 0, itemMs: [6000, 0] },
+    })
+    try {
+        render(<FocusChain lastProgressMessageText="- [ ] Selected" />)
+        await user.click(screen.getByRole("button"))
+        expect(screen.getByLabelText("Checklist runtime 0s")).toBeVisible()
+        expect(screen.getByLabelText("Item runtime 6s")).toBeVisible()
+        expect(screen.queryAllByLabelText("Item runtime 0s")).toHaveLength(0)
+    } finally {
+        state.focusChainTiming = undefined
+        state.focusChainHistory = ""
+    }
+})
+
 it("discards the previous opening's late checklist response and retries a failed read", async () => {
     const user = userEvent.setup()
     let release!: () => void

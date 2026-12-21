@@ -6,6 +6,7 @@ import {
     isFocusChainItem,
     readChecklistRun,
     readChecklistTiming,
+    recordedItemMs,
 } from "@shared/focus-chain-utils"
 import { StringRequest } from "@shared/proto/dline/common"
 import type { TodoPageItem } from "@shared/proto/dline/task"
@@ -70,7 +71,7 @@ function TodoElapsed({ run, item, known }: { run: ChecklistRun; item?: number; k
         return () => window.clearInterval(timer)
     }, [since])
     const base = item === undefined ? run.elapsedMs : run.itemMs[item]
-    if (base === undefined || (!known && item !== undefined && item !== run.current && base === 0)) return null
+    if (base === undefined || (!known && item !== undefined && since === undefined && base === 0)) return null
     const ms = base + (since === undefined ? 0 : Math.max(0, now - since))
     const duration = formatElapsedDuration(ms)
     const label = t(item === undefined ? "chatInput.focus.runtime" : "chatInput.focus.itemTime", { duration })
@@ -87,9 +88,11 @@ function ItemTime({ item, run, index }: { item: TodoPageItem; run?: ChecklistRun
     const unknown = t("chatInput.focus.unknown")
     const date = (value?: number) => (value === undefined ? unknown : localDateTime(new Date(value)))
     const label = t("chatInput.focus.details", { item: item.text })
+    const elapsedMs = recordedItemMs(item)
+    // Clock samples can advance without fetching a new page for this revision.
     const live =
         run?.itemIds?.[index] === item.id &&
-        (item.elapsedMs !== undefined || (run.current === index && run.activeSince !== undefined))
+        (run.itemMs[index] > 0 || elapsedMs === 0 || (run.current === index && run.activeSince !== undefined))
     return (
         <Popover onOpenChange={setOpen} open={open}>
             <PopoverTrigger asChild>
@@ -100,10 +103,10 @@ function ItemTime({ item, run, index }: { item: TodoPageItem; run?: ChecklistRun
                     type="button">
                     {live && run ? (
                         <TodoElapsed item={index} known run={run} />
-                    ) : item.elapsedMs === undefined ? (
+                    ) : elapsedMs === undefined ? (
                         "—"
                     ) : (
-                        formatElapsedDuration(item.elapsedMs)
+                        formatElapsedDuration(elapsedMs)
                     )}
                 </button>
             </PopoverTrigger>
@@ -623,7 +626,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                                                                                     (n, group) => n + group.items.length,
                                                                                     itemIdx,
                                                                                 )}
-                                                                            known
+                                                                            known={isCompleted}
                                                                             run={entry.timing.run}
                                                                         />
                                                                     )}

@@ -9,7 +9,7 @@ import type {
     TodoSource,
 } from "@core/storage/activities/TodoRecords"
 import { TaskActivityPersistence } from "@core/task/activity/TaskActivityPersistence"
-import type { FocusChainTiming } from "@shared/focus-chain-utils"
+import { type FocusChainTiming, recordedItemMs } from "@shared/focus-chain-utils"
 import { writeFileAtomic } from "@shared/storage/atomic-file"
 import { createItem, identifiedMarkdown, itemLines, matchItems } from "./ChecklistIdentity"
 import { createFocusChainMarkdownContent, readChecklistDocument } from "./file-utils"
@@ -49,10 +49,12 @@ export function toolReceipt(source: TodoSource, report: string, revision: number
 function imported(document: Document): TodoList {
     const timing = document.timing
     const markdown = document.checklist ?? ""
-    const items = itemLines(markdown).map(({ text, checked }, index) => ({
-        ...createItem(text, checked),
-        ...(timing?.run ? { elapsedMs: timing.run.itemMs[index] } : {}),
-    }))
+    const items = itemLines(markdown).map(({ text, checked }, index) => {
+        const item = createItem(text, checked)
+        const elapsedMs = recordedItemMs({ checked, elapsedMs: timing?.run?.itemMs[index] })
+        if (elapsedMs !== undefined) item.elapsedMs = elapsedMs
+        return item
+    })
     const current = timing?.run?.current ?? items.findIndex((item) => !item.checked)
     return {
         listId: randomUUID(),
