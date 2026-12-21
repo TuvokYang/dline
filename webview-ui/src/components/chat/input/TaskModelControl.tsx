@@ -8,9 +8,11 @@ import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
-import { ComposerMenu } from "./ComposerMenu"
+import { ComposerMenu, ComposerMenuTitle } from "./ComposerMenu"
 import { runtimeControlErrorText } from "./runtime-presentation"
 import { TaskModelLabel } from "./TaskModelLabel"
+
+type OpenMethod = "pointer" | "keyboard"
 
 interface ModelProps {
     taskId: string
@@ -25,7 +27,8 @@ interface ModelProps {
 
 export function TaskModelControl({ taskId, mode, inherited, override, models, disabled, refresh, refreshFailed }: ModelProps) {
     const { t } = useUiTranslation()
-    const [open, setOpen] = useState(false)
+    const [openedBy, setOpenedBy] = useState<OpenMethod>()
+    const open = openedBy !== undefined
     const [draft, setDraft] = useState("")
     const [active, setActive] = useState<string>()
     const [intent, setIntent] = useState<string>()
@@ -35,6 +38,7 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
     const list = useRef<HTMLDivElement>(null)
     const selected = intent ?? override ?? ""
     const label = selected || inherited || t("chatInput.runtime.model")
+    const title = t("chatInput.runtime.modelTitle")
     const query = draft.trim()
     const choices = [...new Set([selected, ...models])].filter(
         (id) => id && (id !== inherited || id === selected) && id.toLowerCase().includes(query.toLowerCase()),
@@ -47,10 +51,10 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
         if (!saving && intent === (override ?? "")) setIntent(undefined)
     }, [intent, override, saving])
 
-    function changeOpen(next: boolean) {
-        setOpen(next)
+    function changeOpen(method?: OpenMethod) {
+        setOpenedBy(method)
         setActive(undefined)
-        if (!next && !saving && !failure) setDraft("")
+        if (!method && !saving && !failure) setDraft("")
     }
 
     async function select(model: string) {
@@ -61,7 +65,7 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
         try {
             await updateTaskSetting(taskId, mode === "plan" ? "planModeModelOverride" : "actModeModelOverride", model)
             setDraft("")
-            setOpen(false)
+            setOpenedBy(undefined)
             setActive(undefined)
         } catch (error) {
             setIntent(undefined)
@@ -85,7 +89,7 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
 
     return (
         <div className="flex min-w-[18.5px] max-w-32 items-center" data-chat-input-slot="model">
-            <Popover onOpenChange={changeOpen} open={open && !disabled}>
+            <Popover onOpenChange={(next) => changeOpen(next ? "pointer" : undefined)} open={open && !disabled}>
                 <Tooltip>
                     {!open && <TooltipContent side="top">{t("chatInput.runtime.modelHint", { model: label })}</TooltipContent>}
                     <TooltipTrigger asChild>
@@ -95,9 +99,9 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
                             className="chat-input-control-outline inline-flex h-[18.5px] min-w-[18.5px] max-w-full cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent px-1 py-0 text-xs text-foreground hover:bg-toolbar-hover disabled:cursor-default disabled:opacity-50 @max-[430px]/composer:px-0"
                             disabled={locked}
                             onKeyDown={(event) => {
-                                if (event.key === "ArrowDown" || event.key === "Enter") {
+                                if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
                                     event.preventDefault()
-                                    changeOpen(true)
+                                    changeOpen("keyboard")
                                 }
                             }}
                             role="combobox"
@@ -106,7 +110,13 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
                         </PopoverTrigger>
                     </TooltipTrigger>
                 </Tooltip>
-                <ComposerMenu aria-label={t("chatInput.runtime.model")} className="w-[320px]">
+                <ComposerMenu
+                    aria-label={title}
+                    className="w-[320px]"
+                    onOpenAutoFocus={(event) => {
+                        if (openedBy === "pointer") event.preventDefault()
+                    }}>
+                    <ComposerMenuTitle>{title}</ComposerMenuTitle>
                     <div className="flex items-center gap-1.5 border-b border-foreground/10 p-2">
                         <input
                             aria-activedescendant={activeIndex < 0 ? undefined : `${listId}-${activeIndex}`}
@@ -115,7 +125,7 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
                             aria-expanded={true}
                             aria-label={t("settings.ui.modelId")}
                             autoComplete="off"
-                            className="ph-no-capture h-7 min-w-0 flex-1 rounded-xs border border-editor-widget-border bg-input-background px-2 text-input-foreground focus:outline-border"
+                            className="ph-no-capture h-7 min-w-0 flex-1 rounded-xs border border-editor-widget-border bg-input-background px-2 text-input-foreground outline-none focus:border-[var(--vscode-focusBorder)]"
                             disabled={locked}
                             onChange={(event) => {
                                 setDraft(event.currentTarget.value)
@@ -139,13 +149,15 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
                             spellCheck={false}
                             value={draft}
                         />
-                        <button
-                            className="h-7 shrink-0 cursor-pointer rounded-xs bg-button-background px-2 text-button-foreground disabled:cursor-default disabled:opacity-50"
-                            disabled={locked || !validTaskModel(query)}
-                            onClick={() => void select(query)}
-                            type="button">
-                            {t("chatInput.runtime.applyModel")}
-                        </button>
+                        {query && (
+                            <button
+                                className="h-7 shrink-0 cursor-pointer rounded-xs bg-button-background px-2 text-button-foreground disabled:cursor-default disabled:opacity-50"
+                                disabled={locked || !validTaskModel(query)}
+                                onClick={() => void select(query)}
+                                type="button">
+                                {t("chatInput.runtime.applyModel")}
+                            </button>
+                        )}
                         <ModelRefreshButton onRefresh={refresh.onRefresh} refreshing={refresh.refreshing} />
                     </div>
                     {refreshFailed && !refresh.refreshing && (

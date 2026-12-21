@@ -23,7 +23,7 @@ export function ComposerMenuTitle({ children }: { children: string }) {
     )
 }
 
-export function ComposerMenu(props: MenuProps) {
+export function ComposerMenu(props: MenuProps & { onOpenAutoFocus?: (event: Event) => void }) {
     return <MenuSurface {...props} bounds={useContext(MenuBounds)} />
 }
 

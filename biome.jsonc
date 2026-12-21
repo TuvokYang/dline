@@ -135,6 +135,7 @@
             "!!**/proto",
             "!!**/tests/specs",
             "!!**/tests/vscode/workspace*",
+            "!!**/.memory-bank",
             "!!**/.wt",
             "!!**/.worktrees"
         ]

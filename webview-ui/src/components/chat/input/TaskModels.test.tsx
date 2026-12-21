@@ -80,6 +80,7 @@ it("limits the model control to tasks, switches the selected mode's capabilities
     const trigger = screen.getByRole("combobox", { name: "Task model" })
     expect(trigger).toHaveTextContent("base")
     fireEvent.keyDown(trigger, { key: "Enter" })
+    expect(await screen.findByRole("combobox", { name: "Model ID" })).toHaveFocus()
     fireEvent.keyDown(await screen.findByRole("option", { name: "other" }), { key: "Enter" })
     await waitFor(() =>
         expect(fixture.save).toHaveBeenCalledWith(
@@ -92,13 +93,37 @@ it("limits the model control to tasks, switches the selected mode's capabilities
     expect(switched).toHaveTextContent("other")
     expect(screen.getByRole("combobox", { name: "任务思考覆盖设置" })).toBeVisible()
     fireEvent.keyDown(switched, { key: "Enter" })
-    fireEvent.keyDown(await screen.findByRole("option", { name: /跟随 Profile/ }), { key: "Enter" })
+    fireEvent.keyDown(await screen.findByRole("option", { name: "base（跟随 Profile）" }), { key: "Enter" })
     await waitFor(() => expect(fixture.save.mock.calls.at(-1)?.[0].settings.planModeModelOverride).toBe(""))
     fixture.override = ""
     fixture.locked = true
     view.rerender(controls("en"))
     expect(screen.getByRole("combobox", { name: "Task model" })).toBeDisabled()
     expect(screen.queryByRole("combobox", { name: "Task thinking override" })).toBeNull()
+})
+
+it("shows Apply only for nonblank input and preserves the draft across language changes", async () => {
+    fixture.taskId = "draft-task"
+    const view = render(controls("en"))
+    fireEvent.click(screen.getByRole("combobox", { name: "Task model" }))
+    const field = await screen.findByRole("combobox", { name: "Model ID" })
+    expect(field).not.toHaveFocus()
+    expect(screen.getByText("Switch model temporarily")).toBeVisible()
+    expect(screen.getByRole("option", { name: "base (Follow Profile)", selected: true })).toBeVisible()
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull()
+
+    fireEvent.change(field, { target: { value: "org/model" } })
+    expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled()
+    view.rerender(controls("zh-CN"))
+    expect(screen.getByText("临时模型切换")).toBeVisible()
+    expect(field).toHaveValue("org/model")
+    expect(screen.getByRole("button", { name: "应用" })).toBeEnabled()
+    fireEvent.change(field, { target: { value: "" } })
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull()
+    expect(screen.getByRole("option", { name: "base（跟随 Profile）", selected: true })).toBeVisible()
+    view.rerender(controls("en"))
+    expect(screen.getByText("Switch model temporarily")).toBeVisible()
+    expect(fixture.save).not.toHaveBeenCalled()
 })
 
 it("refreshes only the bound plan on demand and never overwrites an unfinished ID", async () => {
@@ -158,6 +183,7 @@ it("keeps a rejected custom ID for retry without a second catalog option and res
     fireEvent.click(trigger)
     const field = await screen.findByRole("combobox", { name: "Model ID" })
     fireEvent.change(field, { target: { value: "   " } })
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull()
     fireEvent.keyDown(field, { key: "Enter" })
     expect(fixture.save).not.toHaveBeenCalled()
     const custom = "org/model:preview"
