@@ -45,7 +45,26 @@ const READ_ATTEMPTS = 3
  * unbounded ones. See `JsonlDatabaseFiles.ts` for the on-disk format.
  */
 export class JsonlUnifyStoreBackend implements TransactionalUnifyStoreBackend {
-    async open(location: string): Promise<TransactionalUnifyStoreDatabase> {
+    async open(location: string, options: { readonly?: boolean } = {}): Promise<TransactionalUnifyStoreDatabase> {
+        if (options.readonly) {
+            const state = new JsonlDatabaseState(location, true)
+            await state.ready
+            return new IndexedUnifyStoreDatabase(
+                {
+                    read: (operation) => state.read(operation),
+                    write: async () => {
+                        throw new Error("Read-only JSONL database")
+                    },
+                    ensureCollection: (schema) =>
+                        state.read(async (view) => {
+                            if (!view.registered(schema)) throw new Error(`Missing entity schema ${schema.schemaId}`)
+                        }),
+                    collections: () => state.collections(),
+                    close: async () => {},
+                },
+                location,
+            )
+        }
         return new IndexedUnifyStoreDatabase(await registry.acquire(location), location)
     }
 }
@@ -120,9 +139,12 @@ class JsonlDatabaseState {
     private readonly cache = new Map<string, CachedCollection>()
     private recovered = false
 
-    constructor(private readonly directory: string) {
+    constructor(
+        private readonly directory: string,
+        readOnly = false,
+    ) {
         this.manifestPath = path.join(directory, MANIFEST_FILE_NAME)
-        this.ready = prepareDirectory(directory)
+        this.ready = prepareDirectory(directory, readOnly)
     }
 
     read<TResult>(operation: (view: IndexedDatabaseView) => TResult | Promise<TResult>): Promise<TResult> {
@@ -329,8 +351,8 @@ const RETIRED_SCHEMA_FILE = /\.schema\.json$/
  * Creates the directory and refuses one written in the retired layout: recovery would
  * otherwise take its data files for orphans of a crashed commit and remove them.
  */
-async function prepareDirectory(directory: string): Promise<void> {
-    await mkdir(directory, { recursive: true })
+async function prepareDirectory(directory: string, readOnly: boolean): Promise<void> {
+    if (!readOnly) await mkdir(directory, { recursive: true })
     const names = await readdir(directory)
     if (!names.includes(MANIFEST_FILE_NAME) && names.some((name) => RETIRED_SCHEMA_FILE.test(name))) {
         throw new Error(`${directory} uses the retired per-collection JSONL layout and cannot be opened as a database`)

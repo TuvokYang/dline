@@ -1,10 +1,10 @@
 import * as path from "node:path"
 import { getPrompt } from "@core/prompts/i18n"
+import type { TodoPage, TodoReceipt, TodoSource } from "@core/storage/activities/TodoRecords"
 import { type FocusChainSettings, focusSettings } from "@shared/FocusChainSettings"
 import { type FocusChainTiming, sampleChecklist, withChecklistTiming } from "@shared/focus-chain-utils"
 import { writeFileAtomic } from "@shared/storage/atomic-file"
 import * as chokidar from "chokidar"
-import * as fs from "fs/promises"
 import { telemetryService } from "@/services/telemetry"
 import { Logger } from "@/shared/services/Logger"
 import { UiSay } from "../../../shared/ExtensionMessage"
@@ -13,22 +13,26 @@ import { ensureTaskDirectoryExists } from "../../storage/disk"
 import { StateManager } from "../../storage/StateManager"
 import { type ChecklistChange, type ChecklistReport, diffChecklist, parseChecklist } from "../telemetry/ChecklistDiff"
 import type { ToolConversationState } from "../tools/state/ToolHandlerState"
+import { identifiedMarkdown, itemLines } from "./ChecklistIdentity"
 import { ChecklistReminders } from "./ChecklistReminders"
+import { type ChecklistAccess, ChecklistSession, toolReceipt } from "./ChecklistSession"
 import { type ChecklistUpdateDecision, evaluateChecklistUpdate } from "./ChecklistUpdate"
 import {
     appendToFocusChainHistory,
     checklistTiming,
     createFocusChainMarkdownContent,
     ensureFocusChainFile,
+    extractFocusChainListFromText,
     getFocusChainFilePath,
-    getFocusChainHistoryFilePath,
     getUncheckedFocusChainItemAtIndex,
     hasValidTodoItem,
     isAllItemsCompleted,
     isEquivalentFocusChainList,
     readChecklistDocument,
+    readFocusChainHistoryFile,
     stampChecklistEdit,
 } from "./file-utils"
+import type { ClockSample } from "./ItemClock"
 import { selectFocusChainInstructionPolicy } from "./instruction-policy"
 import { FocusChainPrompts } from "./prompts"
 import { FocusChainDiagnostics, type FocusChainUpdateResult } from "./update-result"
@@ -43,6 +47,7 @@ export interface FocusChainProjectionOptions {
 
 export interface FocusChainInstructionPort {
     ready?(): Promise<void>
+    readPage?(before?: number, active?: boolean, signal?: AbortSignal, revision?: number, readAt?: number): Promise<TodoPage>
     setWorking?(working: boolean): void
     stopClock?(): void
     beginRequest(requestId?: string): void
@@ -76,6 +81,8 @@ export interface FocusChainDependencies {
     say: (type: UiSay, text?: string, images?: string[], files?: string[], partial?: boolean) => Promise<number | undefined>
     focusChainSettings: FocusChainSettings
     canWrite?: () => boolean
+    checklistAccess?: ChecklistAccess
+    monotonic?: () => number
     /** Count real request rows after the last committed progress row when reopening. */
     requestsSinceProgress?: () => number
     /**
@@ -127,6 +134,23 @@ export class FocusChainManager {
     private readonly requestsSinceProgress?: () => number
     private readonly onChecklistChanged?: () => void
 
+    private readonly timeline?: ChecklistSession
+    private readonly monotonic: () => number
+
+    private instant(): ClockSample {
+        return { wall: Date.now(), monotonic: this.monotonic() }
+    }
+
+    async readPage(before?: number, active = false, signal?: AbortSignal, revision?: number, readAt?: number): Promise<TodoPage> {
+        signal?.throwIfAborted()
+        await this.ensureLoaded()
+        return this.enqueueMutation(async () => {
+            if (this.disposed || this.clock === "closed") throw new Error("Closed TODO session")
+            if (revision !== undefined && revision !== this.timeline?.list?.revision) throw new Error("Stale TODO revision")
+            return this.timeline ? this.timeline.page(before, active, signal, readAt) : { history: [] }
+        })
+    }
+
     constructor(dependencies: FocusChainDependencies) {
         this.taskId = dependencies.taskId
         this.taskState = dependencies.taskState
@@ -136,6 +160,9 @@ export class FocusChainManager {
         this.say = dependencies.say
         this.focusChainSettings = dependencies.focusChainSettings
         this.canWrite = dependencies.canWrite ?? (() => true)
+        this.monotonic = dependencies.monotonic ?? (() => performance.now())
+        if (dependencies.checklistAccess)
+            this.timeline = new ChecklistSession(this.taskId, dependencies.checklistAccess, this.canWrite)
         this.observeUsageChecklist = dependencies.observeChecklist
         this.requestsSinceProgress = dependencies.requestsSinceProgress
         this.onChecklistChanged = dependencies.onChecklistChanged
@@ -148,7 +175,7 @@ export class FocusChainManager {
      * @returns Promise<void> - Resolves when watcher is set up, logs errors if setup fails
      */
     public async setupFocusChainFileWatcher() {
-        if (this.disposed || this.focusChainFileWatcher) return
+        if (this.disposed || this.focusChainFileWatcher || !this.canWrite()) return
         try {
             const taskDir = path.resolve(await ensureTaskDirectoryExists(this.taskId))
             const focusChainFilePath = getFocusChainFilePath(taskDir, this.taskId)
@@ -157,11 +184,12 @@ export class FocusChainManager {
             // This prevents EPERM errors when user manually opens the file
             // and ensures the file is available for watcher events
             if (this.disposed) return
-            await ensureFocusChainFile(this.taskId, "")
-
-            // Keep observing the file even when the first read fails, so an
-            // external repair can recover without reopening the task again.
             await this.ready()
+            if (this.disposed || !this.canWrite()) return
+            const list = this.timeline?.list
+            await ensureFocusChainFile(this.taskId, list && identifiedMarkdown(list.markdown, list))
+
+            // Keep observing even if the first read failed, so an editor repair can recover.
 
             if (this.disposed) return
             // Watch the parent so replacing or repairing the target does not retire
@@ -220,12 +248,16 @@ export class FocusChainManager {
                 const document = await readChecklistDocument(this.taskId)
                 const { checklist } = document
                 const previous = this.taskState.currentFocusChainChecklist
-                if (previous === checklist || (previous && checklist && isEquivalentFocusChainList(previous, checklist))) return
-                const timing =
-                    checklist && hasValidTodoItem(checklist)
-                        ? checklistTiming(previous, this.taskState.focusChainTiming, checklist, Date.now(), null, this.measuring)
-                        : undefined
-                if (timing && this.canWrite()) {
+                if (this.timeline) {
+                    if (!this.canWrite() || !(await this.timeline.synchronize(document, this.instant(), this.measuring))) return
+                } else if (previous === checklist || (previous && checklist && isEquivalentFocusChainList(previous, checklist)))
+                    return
+                const timing = this.timeline
+                    ? this.timeline.timing
+                    : checklist && hasValidTodoItem(checklist)
+                      ? checklistTiming(previous, this.taskState.focusChainTiming, checklist, Date.now(), null, this.measuring)
+                      : undefined
+                if (!this.timeline && timing && this.canWrite()) {
                     await stampChecklistEdit(document, timing, this.canWrite).catch((error) => {
                         Logger.warn(`[Task ${this.taskId}] Checklist time could not be saved:`, error)
                     })
@@ -343,8 +375,17 @@ export class FocusChainManager {
         const measuring = working && this.currentSettings().enabled === true && this.canWrite()
         if (measuring === this.measuring) return
         this.clock = measuring ? "running" : "paused"
-        const now = Date.now()
+        const sample = this.instant()
+        const now = sample.wall
         void this.enqueueMutation(async () => {
+            if (this.timeline) {
+                if (!this.timeline.list) return
+                await this.timeline.sample(sample, measuring)
+                this.taskState.focusChainTiming = this.timeline.timing
+                this.taskState.currentInProgressItemIndex = this.timeline.list.current
+                if (this.clock !== "closed") void this.publishState()
+                return
+            }
             const checklist = this.taskState.currentFocusChainChecklist
             if (!checklist || !hasValidTodoItem(checklist) || isAllItemsCompleted(checklist)) return
             const prior = this.taskState.focusChainTiming
@@ -369,6 +410,15 @@ export class FocusChainManager {
         this.taskState.apiRequestCount += 1
         this.taskState.apiRequestsSinceLastTodoUpdate += 1
         this.reminders.beginRequest()
+        const timeline = this.timeline
+        if (timeline && this.measuring && timeline.list?.current != null) {
+            const sample = this.instant()
+            void this.enqueueMutation(async () => {
+                if (this.clock === "closed" || !this.canWrite()) return
+                await timeline.sample(sample, true)
+                this.taskState.focusChainTiming = timeline.timing
+            }).catch((error: unknown) => Logger.warn(`[Task ${this.taskId}] TODO sample failed:`, error))
+        }
         if (this.completedRequests !== undefined) this.completedRequests += 1
     }
 
@@ -419,15 +469,7 @@ export class FocusChainManager {
      * @returns Promise<string | null> - history content as string, or null if file missing
      */
     public async readFocusChainHistory(): Promise<string | null> {
-        try {
-            const taskDir = await ensureTaskDirectoryExists(this.taskId)
-            const historyPath = getFocusChainHistoryFilePath(taskDir, this.taskId)
-            const content = await fs.readFile(historyPath, "utf8")
-            return content || null
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
-            throw error
-        }
+        return readFocusChainHistoryFile(this.taskId)
     }
 
     /**
@@ -458,8 +500,13 @@ export class FocusChainManager {
      * @requires this.taskState, this.say method, and telemetryService to be available
      * @returns Whether progress was applied, unchanged, ignored, rejected, or failed to persist.
      */
-    public async updateFCListFromToolResponse(taskProgress: string | undefined): Promise<FocusChainUpdateResult> {
+    public async updateFCListFromToolResponse(
+        taskProgress: string | undefined,
+        source?: TodoSource,
+    ): Promise<FocusChainUpdateResult> {
         if (!taskProgress?.trim() || !hasValidTodoItem(taskProgress)) return { kind: "ignored" }
+        if (taskProgress.includes("<!-- dline-")) return { kind: "rejected", message: FocusChainPrompts.tamperingRejected }
+        const report = extractFocusChainListFromText(taskProgress) ?? taskProgress.trim()
         try {
             await this.ensureLoaded()
         } catch (error) {
@@ -468,14 +515,22 @@ export class FocusChainManager {
             return { kind: "failed", message: FocusChainPrompts.loadingFailed }
         }
         return this.enqueueMutation(async () => {
-            if (this.disposed) return { kind: "ignored" }
+            if (this.disposed || !this.canWrite()) return { kind: "ignored" }
+            const receipt = source && this.timeline && toolReceipt(source, report, this.timeline.list?.revision ?? 0)
+            if (receipt && this.timeline) {
+                const prior = await (await this.timeline.store()).receipt(receipt.operation)
+                if (prior)
+                    return prior.digest === receipt.digest
+                        ? { kind: "unchanged" }
+                        : { kind: "rejected", message: FocusChainPrompts.tamperingRejected }
+            }
             const decision = evaluateChecklistUpdate(
                 {
                     checklist: this.taskState.currentFocusChainChecklist,
                     currentItem: this.taskState.currentInProgressItemIndex,
                     warnedSkip: this.taskState.hasWarnedSkipOrder,
                 },
-                taskProgress.trim(),
+                report,
             )
             if (decision.kind === "rejected") {
                 this.taskState.consecutiveMistakeCount++
@@ -485,7 +540,7 @@ export class FocusChainManager {
                 await this.checkConsecutiveErrors()
                 return { kind: "rejected", message: decision.message }
             }
-            return this.commitChecklist(decision)
+            return this.commitChecklist(decision, source, receipt)
         })
     }
 
@@ -501,12 +556,13 @@ export class FocusChainManager {
 
     /** One initial read is shared by startup, environment construction, and the first report. */
     public ensureLoaded(): Promise<void> {
-        this.loading ??= (async () => {
-            const [{ checklist, timing }, history] = await Promise.all([
-                readChecklistDocument(this.taskId),
-                this.readFocusChainHistory(),
-            ])
+        this.loading ??= this.enqueueMutation(async () => {
+            const [document, history] = await Promise.all([readChecklistDocument(this.taskId), this.readFocusChainHistory()])
             if (this.disposed) return
+            await this.timeline?.load(document, this.instant(), this.measuring)
+            const checklist = this.timeline?.list?.markdown ?? document.checklist
+            const timing = this.timeline?.timing ?? document.timing
+            if (this.timeline?.list) this.taskState.currentFocusChainChecklist = checklist || null
             if (!this.taskState.currentFocusChainChecklist && checklist) {
                 this.taskState.currentFocusChainChecklist = checklist
                 this.taskState.currentInProgressItemIndex =
@@ -518,7 +574,7 @@ export class FocusChainManager {
             if (loaded && checklist && isEquivalentFocusChainList(loaded, checklist)) {
                 const current = timing?.run?.current ?? this.taskState.currentInProgressItemIndex
                 const restored =
-                    this.measuring && !isAllItemsCompleted(loaded)
+                    !this.timeline && this.measuring && !isAllItemsCompleted(loaded)
                         ? checklistTiming(loaded, timing, loaded, Date.now(), current, true)
                         : timing
                 this.taskState.focusChainTiming = restored
@@ -533,7 +589,7 @@ export class FocusChainManager {
             if (loaded) this.lastObservedChecklist = parseChecklist(loaded)
             if (!this.taskState.focusChainHistory && history) this.taskState.focusChainHistory = history
             if (checklist || history) await this.publishState()
-        })().catch((error: unknown) => {
+        }).catch((error: unknown) => {
             this.loading = undefined
             throw error
         })
@@ -552,29 +608,42 @@ export class FocusChainManager {
     /** Publish only what was accepted and written; a failed file write leaves canonical state untouched. */
     private async commitChecklist(
         decision: Extract<ChecklistUpdateDecision, { kind: "accepted" }>,
+        source?: TodoSource,
+        receipt?: TodoReceipt,
     ): Promise<FocusChainUpdateResult> {
         const previous = this.taskState.currentFocusChainChecklist
         const changed = previous !== decision.checklist || this.taskState.currentInProgressItemIndex !== decision.currentItem
-        if (!changed) return { kind: "unchanged" }
-        const now = Date.now()
+        if (!changed && source?.tool !== "change_todo_list") return { kind: "unchanged" }
+        const sample = this.instant()
+        const now = sample.wall
         const priorTiming = this.taskState.focusChainTiming
-        const timing = checklistTiming(
-            decision.archive ? null : previous,
-            decision.archive ? undefined : priorTiming,
-            decision.checklist,
-            now,
-            decision.currentItem,
-            this.measuring,
-        )
+        let timing: FocusChainTiming
         try {
-            await this.writeFocusChainToDisk(decision.checklist, timing)
+            if (this.timeline) {
+                await this.timeline.edit(
+                    { markdown: decision.checklist, current: decision.currentItem, archive: !!decision.archive, source, receipt },
+                    sample,
+                    this.measuring,
+                )
+                timing = this.timeline.timing!
+            } else {
+                timing = checklistTiming(
+                    decision.archive ? null : previous,
+                    decision.archive ? undefined : priorTiming,
+                    decision.checklist,
+                    now,
+                    decision.currentItem,
+                    this.measuring,
+                )
+                await this.writeFocusChainToDisk(decision.checklist, timing)
+            }
         } catch (error) {
             Logger.error(`[Task ${this.taskId}] Failed to commit checklist:`, error)
             const message = FocusChainPrompts.persistenceFailed
             await this.say("error", FocusChainDiagnostics.persistenceFailed)
             return { kind: "failed", message }
         }
-        if (decision.archive) {
+        if (decision.archive && !this.timeline) {
             try {
                 const taskDir = await ensureTaskDirectoryExists(this.taskId)
                 await appendToFocusChainHistory(taskDir, this.taskId, decision.archive, {
@@ -591,7 +660,7 @@ export class FocusChainManager {
         this.trackCompletions(decision.archive ? null : previous, decision.checklist)
         this.taskState.focusChainTiming = timing
         this.taskState.currentFocusChainChecklist = decision.checklist
-        this.taskState.currentInProgressItemIndex = timing.run?.current ?? decision.currentItem
+        this.taskState.currentInProgressItemIndex = timing.run ? timing.run.current : decision.currentItem
         if (!isAllItemsCompleted(decision.checklist)) this.completedRequests = undefined
         else if (!previous || !isAllItemsCompleted(previous)) this.completedRequests = 0
         this.taskState.apiRequestsSinceLastTodoUpdate = 0
@@ -776,27 +845,49 @@ export class FocusChainManager {
         }
     }
 
-    /**
-     * Force-replace the current focus chain with a new plan.
-     * Archives the old plan to history and writes the new plan to disk.
-     * Used by FocusChainHandler for user-approved plan overrides.
-     */
-    public async forceReplaceFocusChain(newPlan: string): Promise<void> {
-        const normalizedPlan = newPlan.trim()
-        if (!hasValidTodoItem(normalizedPlan)) return
-        await this.ensureLoaded()
-        await this.enqueueMutation(async () => {
-            if (this.disposed) return
-            const oldPlan = this.taskState.currentFocusChainChecklist
-            const result = await this.commitChecklist({
-                kind: "accepted",
-                checklist: normalizedPlan,
-                currentItem: null,
-                ...(oldPlan ? { archive: oldPlan } : {}),
+    /** Apply an approved structural edit to the exact list version the user reviewed. */
+    public async updateTodos(plan: string, source: TodoSource, revision: number): Promise<FocusChainUpdateResult> {
+        const timeline = this.timeline
+        const rejected = (key: string): FocusChainUpdateResult => ({ kind: "rejected", message: getPrompt("focusChain", key) })
+        if (!timeline || source.tool !== "change_todo_list") return rejected("focusChainChangeStale")
+        try {
+            await this.ensureLoaded()
+            return await this.enqueueMutation(async (): Promise<FocusChainUpdateResult> => {
+                if (this.disposed || !this.canWrite()) return rejected("focusChainChangeStale")
+                const records = await timeline.store()
+                const receipt = toolReceipt(source, plan, revision)
+                const prior = await records.receipt(receipt.operation)
+                if (prior) {
+                    if (prior.digest !== receipt.digest) return rejected("focusChainChangeStale")
+                    return prior.outcome === "warned" ? rejected("focusChainCheckCompletion") : { kind: "unchanged" }
+                }
+                const list = timeline.list
+                if (!list || list.revision !== revision) return rejected("focusChainChangeStale")
+                const checked = itemLines(plan).filter((item) => item.checked)
+                const remaining = new Map<string, number>()
+                for (const { text } of checked) remaining.set(text, (remaining.get(text) ?? 0) + 1)
+                for (const item of list.items) {
+                    if (!item.checked) continue
+                    const count = remaining.get(item.text)
+                    if (!count) return rejected("focusChainKeepCompleted")
+                    remaining.set(item.text, count - 1)
+                }
+                const warning = await records.warning()
+                if (warning?.revision === revision) {
+                    if (warning.turnId === source.turnId) {
+                        await records.warn({ ...receipt, outcome: "warned" })
+                        return rejected("focusChainCheckCompletion")
+                    }
+                } else if ([...remaining.values()].some((count) => count > 0)) {
+                    await records.warn({ ...receipt, outcome: "warned" })
+                    return rejected("focusChainCheckCompletion")
+                }
+                return this.commitChecklist({ kind: "accepted", checklist: plan, currentItem: null }, source, receipt)
             })
-            if (result.kind === "failed") throw new Error(result.message)
-            this.taskState.hasWarnedSkipOrder = false
-        })
+        } catch (error) {
+            Logger.error(`[Task ${this.taskId}] TODO update failed:`, error)
+            return { kind: "failed", message: FocusChainPrompts.persistenceFailed }
+        }
     }
 
     public async dispose() {

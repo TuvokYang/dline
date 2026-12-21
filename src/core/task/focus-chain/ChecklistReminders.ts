@@ -8,7 +8,7 @@ export class ChecklistReminders {
     private rounds = 0
     private remindedRound = 0
     private remindedMs = 0
-    private readonly reviewed = new Map<number, number>()
+    private readonly reviewed = new Map<string | number, number>()
 
     newList(rounds = 0): void {
         this.reviewed.clear()
@@ -38,12 +38,15 @@ export class ChecklistReminders {
     reviewDue(run: ChecklistRun | undefined, minutes: number): boolean {
         if (!run || run.current === null) return false
         const elapsed = run.itemMs[run.current] + (this.runtime(run) - run.elapsedMs)
-        return elapsed - (this.reviewed.get(run.current) ?? 0) >= minutes * MINUTE_MS
+        return elapsed - (this.reviewed.get(run.itemIds?.[run.current] ?? run.current) ?? 0) >= minutes * MINUTE_MS
     }
 
     acknowledge(run: ChecklistRun | undefined, review: boolean): void {
         if (review && run && run.current !== null) {
-            this.reviewed.set(run.current, run.itemMs[run.current] + (this.runtime(run) - run.elapsedMs))
+            this.reviewed.set(
+                run.itemIds?.[run.current] ?? run.current,
+                run.itemMs[run.current] + (this.runtime(run) - run.elapsedMs),
+            )
         }
         this.remindedRound = this.rounds
         if (run) this.remindedMs = this.runtime(run) - run.lastCompletionMs

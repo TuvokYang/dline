@@ -18,7 +18,8 @@ import type { ToolAdmissionSnapshot } from "../ToolAdmissionRegistry"
 import { isAwayFeedbackTool } from "./AwayToolPolicy"
 
 /** The block plan fields a tool decides before admission, named on the kernel contract both executors share. */
-type PlannedTool = Pick<ProviderTurnBlockPlan, "attempt" | "lanes" | "turnEnding" | "approval" | "disposition">
+type PlannedTool = Pick<ProviderTurnBlockPlan, "attempt" | "lanes" | "turnEnding" | "approval" | "disposition"> &
+    Pick<PlannedProviderTool, "todoRevision">
 
 function riskFacts(
     block: ToolUse,
@@ -126,6 +127,7 @@ export function planProductionTool(
     const preflight = coordinator.prepareAdmission(block, snapshot, async () => undefined)
     return {
         attempt: randomUUID(),
+        ...(block.name === DlineDefaultTool.CHANGE_TODO_LIST ? { todoRevision: snapshot.todoRevision } : {}),
         lanes: preflight.outcome === "admitted" ? preflight.lanes : resolveToolLanes(block.name, resolveLaneContext(block)),
         turnEnding: isTurnEndingToolUse(block),
         approval: approval(

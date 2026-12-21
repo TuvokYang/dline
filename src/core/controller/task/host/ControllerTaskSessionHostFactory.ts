@@ -75,6 +75,7 @@ export class ControllerTaskSessionHostFactory implements TaskSessionHostFactory 
             api: context.api,
             toolState: context.toolState,
             canWrite: context.canWrite,
+            checklistAccess: context.checklistAccess,
             createBrowser: browserFactory,
             ...(context.observeChecklist === undefined ? {} : { observeChecklist: context.observeChecklist }),
         })

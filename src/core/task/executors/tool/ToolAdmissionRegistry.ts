@@ -33,6 +33,7 @@ import {
 /** Frozen, value-only inputs available while preparing one admission. */
 export interface ToolAdmissionSnapshot {
     taskId: string
+    readonly todoRevision?: number
     cwd: string
     workspaceRoots: readonly string[]
     workspaceRootEntries?: readonly { name: string; path: string }[]
@@ -599,6 +600,10 @@ function buildPresentation(
     if (ask === "browser_action_launch") {
         const url = parameterValue(block, "url")
         return { ask, body: typeof url === "string" ? url : description, notify }
+    }
+    if (ask === "change_todo_list") {
+        const plan = parameterValue(block, "new_plan")
+        return { ask, body: JSON.stringify({ plan, reason: parameterValue(block, "reason") }), notify }
     }
     if (ask !== "tool") {
         return { ask, body: JSON.stringify(block.params ?? {}), notify }

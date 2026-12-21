@@ -7,12 +7,15 @@ export interface ChecklistRun {
     elapsedMs: number
     lastCompletionMs: number
     itemMs: number[]
+    itemIds?: string[]
     current: number | null
     /** A live host clock only. Never interpret time spent closed as work. */
     activeSince?: number
 }
 
 export interface FocusChainTiming {
+    listId?: string
+    revision?: number
     startedAt?: number
     endedAt?: number
     run?: ChecklistRun

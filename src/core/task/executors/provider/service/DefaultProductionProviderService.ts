@@ -894,6 +894,12 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             kind: "tool_invocation",
             toolName: tool.name,
             input: planned.executionInput ?? tool.params,
+            ...(planned.todoRevision === undefined
+                ? {}
+                : {
+                      todoRevision: planned.todoRevision,
+                      ...(planned.approval.kind === "manual" ? { todoSelectionRequired: true as const } : {}),
+                  }),
             ...(planned.workingDirectory ? { workingDirectory: planned.workingDirectory } : {}),
             functionId: tool.function_id,
             dlineTid: tool.dline_tid,

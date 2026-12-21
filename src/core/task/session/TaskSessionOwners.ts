@@ -37,7 +37,7 @@ export interface TaskSessionOwners {
     readonly promptCache: PromptCacheHealthTracker
     readonly toolState: DefaultToolHandlerState
     readonly toolExecution: TaskToolExecutionOwner
-    readonly focusChain?: Pick<FocusChainInstructionPort, "stopClock">
+    readonly focusChain?: Pick<FocusChainInstructionPort, "stopClock" | "readPage">
     readonly previews?: PreviewService
     readonly interactions: TaskInteractionOwner
     readonly browser: BrowserSession

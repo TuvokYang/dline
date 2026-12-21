@@ -72,7 +72,7 @@ function define(
  * Start New Task must keep the unsent draft for the successor, so both the
  * planned action rules and the footer follow the NEW_TASK definition.
  */
-const SPECIALIZED_TOOL_APPROVALS: ReadonlySet<string> = new Set<InteractionKind>(["new_task"])
+const SPECIALIZED_TOOL_APPROVALS: ReadonlySet<string> = new Set<InteractionKind>(["new_task", "change_todo_list"])
 
 /** The interaction whose contract a manual tool approval presents, keyed by its presentation ask. */
 export function specializedToolApprovalKind(ask: string | undefined): InteractionKind | undefined {

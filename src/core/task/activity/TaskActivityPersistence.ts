@@ -132,6 +132,15 @@ export class TaskActivityPersistence {
         await (await this.store()).upsert(activities)
     }
 
+    async todos(writable: () => boolean) {
+        if (!writable()) throw new Error("Read-only TODO session")
+        return (await this.store()).todos(writable)
+    }
+
+    static readTodos(taskId: string, before?: number, signal?: AbortSignal) {
+        return TaskActivityRowStore.readTodos(taskId, before, signal)
+    }
+
     /** Releases `activities.db`; the next load or save reopens it. */
     async close(): Promise<void> {
         const pending = this.storePromise

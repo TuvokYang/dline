@@ -1,7 +1,8 @@
 import { openFile as openFileIntegration } from "@integrations/misc/open-file"
 import { telemetryService } from "../../../services/telemetry"
 import { Empty, StringRequest } from "../../../shared/proto/dline/common"
-import { ensureFocusChainFile, extractFocusChainListFromText } from "../../task/focus-chain/file-utils"
+import { identifiedMarkdown } from "../../task/focus-chain/ChecklistIdentity"
+import { ensureFocusChainFile } from "../../task/focus-chain/file-utils"
 import { Controller } from ".."
 
 /**
@@ -15,24 +16,16 @@ export async function openFocusChainFile(controller: Controller, request: String
 
     const taskId = request.value
 
-    // Get the current focus chain list from the task's most recent task_progress message
-    let initialFocusChainContent: string | undefined
-    const currentTask = controller.task
-    if (currentTask) {
-        // Get the task's message history and find the most recent task_progress message
-        // TODO - can we decouple this from ClineMessages?
-        const clineMessages = currentTask.owners.messages.clineMessages
-        const lastProgressMessage = clineMessages
-            .slice()
-            .reverse()
-            .find((m) => m.say === "task_progress")
-
-        if (lastProgressMessage?.text) {
-            initialFocusChainContent = extractFocusChainListFromText(lastProgressMessage.text) || undefined
-        }
+    const opening = controller.currentOpening()
+    if (!opening || opening.taskId !== taskId) throw new Error("Checklist task changed")
+    if (!controller.task && !(await controller.promoteHistoryDisplayForActivityControl(taskId, opening))) {
+        throw new Error("Checklist task is read-only")
     }
-
-    const focusChainFilePath = await ensureFocusChainFile(taskId, initialFocusChainContent)
+    const task = controller.task
+    if (!task?.writable || task.taskId !== taskId) throw new Error("No writable checklist for this task")
+    const current = (await task.owners.focusChain?.readPage?.())?.current
+    if (controller.task !== task || !task.writable) throw new Error("Checklist session changed")
+    const focusChainFilePath = await ensureFocusChainFile(taskId, current && identifiedMarkdown(current.markdown, current))
     telemetryService.captureFocusChainListOpened(taskId)
     await openFileIntegration(focusChainFilePath)
 

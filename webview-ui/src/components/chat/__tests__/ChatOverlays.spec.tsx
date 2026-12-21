@@ -1,12 +1,13 @@
 import { type FocusChainTiming, withChecklistTiming } from "@shared/focus-chain-utils"
 import { VcsType } from "@shared/multi-root/types"
+import { GetTodoPageResponse } from "@shared/proto/dline/task"
 import { CommandDirectoryResponse } from "@shared/proto/dline/worktree"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
 import { TOOLTIP_OPEN_DELAY_MS } from "@/components/ui/tooltip"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
-import { WorktreeServiceClient } from "@/services/grpc-client"
+import { TaskServiceClient, WorktreeServiceClient } from "@/services/grpc-client"
 import AutoApproveBar from "../auto-approve-menu/AutoApproveBar"
 import { InputQueuePanel } from "../input/InputQueuePanel"
 import { WorkspaceIndicator } from "../input/WorkspaceIndicator"
@@ -16,6 +17,7 @@ import { TaskRateMetrics } from "../task-header/rate-metrics/TaskRateMetrics"
 const state = vi.hoisted(() => ({
     focusChainHistory: "",
     focusChainTiming: undefined as FocusChainTiming | undefined,
+    taskViewState: undefined as { taskInstanceId: string } | undefined,
     primaryRootIndex: 0,
     workspaceRoots: [] as { path: string }[],
 }))
@@ -225,6 +227,107 @@ it("ticks the selected item, then freezes the total when the checklist finishes"
     } finally {
         state.focusChainTiming = undefined
         vi.useRealTimers()
+    }
+})
+
+it.each([
+    "en",
+    "zh-CN",
+] as const)("shows item details and bounded history without refreshing read times on repaint: %s", async (language) => {
+    const user = userEvent.setup()
+    const at = Date.parse("2026-12-18T08:02:00Z")
+    state.focusChainTiming = { revision: 41, listId: "active" }
+    state.taskViewState = { taskInstanceId: "opening" }
+    const rpc = vi.spyOn(TaskServiceClient, "getTodoPage").mockImplementation(async (request) =>
+        GetTodoPageResponse.create({
+            taskId: request.taskId,
+            taskInstanceId: request.taskInstanceId,
+            readId: request.readId,
+            readAt: at,
+            current: {
+                listId: "active",
+                revision: 41,
+                markdown: "- [ ] Check",
+                items: [{ id: "c", text: "Check", lastReadAt: at }],
+            },
+            history: [
+                {
+                    listId: request.before ? "older" : "old",
+                    markdown: "# Previous\n- [x] Check",
+                    items: [
+                        { id: "old-c", text: "Check", checked: true, completedAt: at, elapsedMs: request.before ? 12000 : 5000 },
+                    ],
+                },
+            ],
+            next: request.before ? undefined : 21,
+        }),
+    )
+    try {
+        const view = render(
+            <UiLanguageProvider language={language}>
+                <FocusChain currentTaskItemId="task" lastProgressMessageText="- [ ] Check" />
+            </UiLanguageProvider>,
+        )
+        expect(rpc).not.toHaveBeenCalled()
+        await user.click(screen.getByRole("button"))
+        const archived = within(await screen.findByTestId("todo-archive"))
+        expect(archived.getByRole("button")).toHaveTextContent("5s")
+        await user.click(archived.getByRole("button"))
+        const detail = screen.getByRole("dialog", { name: /Timing details: Check|计时详情：Check/ })
+        expect(detail).toHaveTextContent(language === "en" ? "Started Not recorded" : "开始 未记录")
+        const local = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium", hourCycle: "h23" }).format(at)
+        expect(detail).toHaveTextContent(`${language === "en" ? "Completed" : "完成"} ${local}`)
+        await user.keyboard("{Escape}")
+        expect(rpc).toHaveBeenCalledTimes(1)
+        await user.click(screen.getByRole("button", { name: /Load earlier|加载更早/ }))
+        await waitFor(() => expect(screen.getAllByTestId("todo-archive")).toHaveLength(2))
+        expect(screen.getAllByTestId("todo-archive")[1]).toHaveTextContent("12s")
+        expect(rpc).toHaveBeenLastCalledWith(
+            expect.objectContaining({ active: true, revision: 41, before: 21, taskInstanceId: "opening" }),
+        )
+        view.unmount()
+    } finally {
+        rpc.mockRestore()
+        state.taskViewState = undefined
+        state.focusChainTiming = undefined
+    }
+})
+
+it("discards the previous opening's late checklist response and retries a failed read", async () => {
+    const user = userEvent.setup()
+    let release!: () => void
+    const wait = new Promise<void>((resolve) => {
+        release = resolve
+    })
+    const rpc = vi.spyOn(TaskServiceClient, "getTodoPage").mockImplementation(async (request) => {
+        if (request.taskInstanceId === "first") await wait
+        else if (rpc.mock.calls.length === 2) throw new Error("offline")
+        return GetTodoPageResponse.create({
+            taskId: "task",
+            taskInstanceId: request.taskInstanceId,
+            readId: request.readId,
+            current: { revision: 3, items: [{ id: "one", text: request.taskInstanceId, elapsedMs: 3000 }] },
+        })
+    })
+    state.taskViewState = { taskInstanceId: "first" }
+    state.focusChainTiming = { revision: 3 }
+    try {
+        const view = render(<FocusChain currentTaskItemId="task" lastProgressMessageText="- [ ] first" />)
+        await user.click(screen.getByRole("button"))
+        state.taskViewState = { taskInstanceId: "second" }
+        view.rerender(<FocusChain currentTaskItemId="task" lastProgressMessageText="- [ ] second" />)
+        await user.click(await screen.findByRole("button", { name: /Retry/ }))
+        await act(async () => {
+            release()
+            await wait
+        })
+        expect(await screen.findByRole("button", { name: "Timing details: second" })).toHaveTextContent("3s")
+        expect(screen.queryByRole("button", { name: "Timing details: first" })).toBeNull()
+        view.unmount()
+    } finally {
+        rpc.mockRestore()
+        state.taskViewState = undefined
+        state.focusChainTiming = undefined
     }
 })
 

@@ -960,7 +960,7 @@
     "type": "function",
     "function": {
       "name": "change_todo_list",
-      "description": "Request user approval to replace the current TODO list. Only approved items are applied.",
+      "description": "Request user approval to update the current TODO list. Preserve every completed item exactly. Checked items must actually be complete. Only approved changes are applied.",
       "strict": false,
       "parameters": {
         "type": "object",

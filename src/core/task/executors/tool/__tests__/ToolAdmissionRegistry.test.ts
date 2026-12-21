@@ -1152,5 +1152,9 @@ describe("ToolAdmissionRegistry", () => {
         expect(invalidBrowser).toMatchObject({ outcome: "rejected", rejection: { reason: "invalid_parameters" } })
         expect(validBatch.outcome).toBe("admitted")
         expect(validTodo.outcome).toBe("admitted")
+        if (validTodo.outcome === "admitted") {
+            expect(validTodo.presentation?.ask).toBe("change_todo_list")
+            expect(JSON.parse(validTodo.presentation!.body).plan).toBe("# Plan\n- [ ] Item")
+        }
     })
 })

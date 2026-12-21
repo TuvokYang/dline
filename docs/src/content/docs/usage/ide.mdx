@@ -76,6 +76,8 @@ Banners may appear under the header, for example when prompt-cache hit rates sta
 
 The collapsed checklist shows the current item and its accumulated work time. Expand it to see total work time and the time recorded for each item. If no item is selected, the timer starts on the first unchecked item. Switching back to an item resumes its timer. Time spent waiting for your reply or with the task closed does not count. Dline does not estimate missing time for older checklists.
 
+Select the time beside an item to inspect its timestamps, including completion and last read. For example, three minutes of work before a pause and two minutes after it count as five minutes, even if the task was closed overnight. See [Task management](/core-workflows/task-management/#focus-chain) for earlier lists and editing.
+
 Adjust these defaults in **Settings → Context Manager → Focus Chain**:
 
 - **Progress reminders**: The regular interval is 6 rounds. A reminder is also due after 3 rounds or 5 active minutes without a newly checked item. Whichever comes first, the next model request asks the model to review the list and include any changes in its next tool call that supports `task_progress`. For example, after 3 rounds without a new completion, the reminder arrives in round 4.

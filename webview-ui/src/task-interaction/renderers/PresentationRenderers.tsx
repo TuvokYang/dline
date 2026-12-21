@@ -6,6 +6,7 @@ import { ShieldQuestionIcon, TerminalIcon } from "lucide-react"
 import { useState } from "react"
 import { ApiFailureContent } from "@/components/chat/ApiFailureContent"
 import { FilesystemOperationRow } from "@/components/chat/FilesystemOperationRow"
+import { FocusChainChangeRow } from "@/components/chat/FocusChainChangeRow"
 import ImageGenerationRow from "@/components/chat/ImageGenerationRow"
 import NewTaskPreview from "@/components/chat/NewTaskPreview"
 import { PreviewDisclosure } from "@/components/chat/PreviewDisclosure"
@@ -13,6 +14,7 @@ import ReportBugPreview from "@/components/chat/ReportBugPreview"
 import { CopyButton } from "@/components/common/CopyButton"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { todoProposal } from "../interaction-selection"
 
 /** Props shared by pure interaction presentation renderers. */
 export interface PresentationProps {
@@ -298,46 +300,8 @@ export function ResumeRenderer(props: PresentationProps) {
     return shell(props.message)
 }
 
-/** Parse pending focus-chain item labels from the persisted plan payload. */
-function focusItems(message: UiMessage): string[] {
-    let plan = message.text ?? ""
-    try {
-        const parsed = JSON.parse(plan) as { plan?: string }
-        plan = parsed.plan ?? plan
-    } catch {
-        // Plain-text plans are valid historical presentation payloads.
-    }
-    return plan
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => /^- \[ \]/.test(line))
-        .map((line) => line.replace(/^- \[ \]\s*/, ""))
-}
-
-/** Render focus-chain checkboxes with host-owned selection state. */
+/** The approval footer and the visible controls use the same pending-item ordinals. */
 export function FocusChainRenderer({ message, selection, onSelectionChange }: PresentationProps) {
-    const items = focusItems(message)
-    return (
-        <div>
-            {items.map((item, index) => {
-                const value = String(index)
-                return (
-                    <label key={value}>
-                        <input
-                            aria-label={item}
-                            checked={selection.includes(value)}
-                            onChange={(event) => {
-                                const next = event.target.checked
-                                    ? [...selection, value]
-                                    : selection.filter((selected) => selected !== value)
-                                onSelectionChange(next)
-                            }}
-                            type="checkbox"
-                        />
-                        {item}
-                    </label>
-                )
-            })}
-        </div>
-    )
+    const proposal = todoProposal(message.text)
+    return <FocusChainChangeRow {...proposal} onSelectionChange={onSelectionChange} selection={selection} />
 }

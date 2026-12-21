@@ -51,6 +51,8 @@ import { DefaultProductionToolExecutionService } from "../executors/tool/product
 import { ProductionToolHandlerRuntime } from "../executors/tool/production/ProductionToolHandlerRuntime"
 import { InMemoryToolApprovalFeedbackLedger } from "../executors/tool/ToolApprovalFeedbackLedger"
 import { TaskTurnAuthority } from "../explicit-instructions/TurnAuthority"
+import type { FocusChainInstructionPort } from "../focus-chain"
+import { ChecklistSession } from "../focus-chain/ChecklistSession"
 import type { TaskCompletionProjection, TaskCompletionProjectionUpdate } from "../history/TaskCompletionProjector"
 import { TaskCompletionProjector } from "../history/TaskCompletionProjector"
 import type { TaskState } from "../kernel"
@@ -225,6 +227,11 @@ export interface OpenTaskSessionCompositionOptions {
     readonly publishState: (options?: { readonly immediate?: boolean }) => Promise<void>
     /** The context-window figure the task showed when it last stopped. */
     readonly restoredContextWindowIndicator?: ContextWindowIndicatorSnapshot
+}
+
+/** The committed lifecycle, not the visibility of a panel, decides which intervals count. */
+function notifyChecklist(port: FocusChainInstructionPort | undefined, state: Readonly<TaskState>) {
+    port?.setWorking?.(projectActivity(state) === "working")
 }
 
 /** The only production composition root for one task incarnation. */
@@ -645,6 +652,10 @@ export class TaskSessionCompositionService {
             nextPresentationId,
             readState,
             canWrite: () => session?.writable ?? options.collaboration.writable,
+            checklistAccess: {
+                open: (writable) => activityPersistence.todos(writable),
+                read: (before, signal) => ChecklistSession.readOnlyPage(options.taskId, before, signal),
+            },
             // The checklist a task accepts here is the authoritative TODO history,
             // so usage observes it at the source instead of re-reading tool args.
             observeChecklist: (changes) => performance.observeChecklist(changes),
@@ -1005,7 +1016,7 @@ export class TaskSessionCompositionService {
                     // Applied first and synchronously, so the view it informs never
                     // delays the figure and a failing view cannot skip it.
                     contextUsage.committed(state)
-                    tool.focusChain?.setWorking?.(projectActivity(state) === "working")
+                    notifyChecklist(tool.focusChain, state)
                     // Opening may commit before the session is returned. Later notifications use its latest state.
                     toolExecution.progress.synchronize(session?.state() ?? state)
                     compaction.committed(state)

@@ -48,7 +48,7 @@ async function onlyTask(docs: string): Promise<string> {
 async function items(docs: string, task: string): Promise<Array<{ text: string; done: boolean }>> {
     const markdown = await readFile(path.join(docs, "tasks", task, `focus_chain_taskid_${task}.md`), "utf8").catch(() => "")
     return [...markdown.matchAll(/^\s*-\s+\[([ xX])\]\s+([^\r\n]+)$/gm)].map((match) => ({
-        text: match[2].trim(),
+        text: match[2].replace(/ <!-- dline-item: [a-f0-9-]{36} -->$/, "").trim(),
         done: match[1].toLowerCase() === "x",
     }))
 }
@@ -138,6 +138,83 @@ e2e(
 )
 
 e2e(
+    "TODO - approved revisions keep selection and verified progress",
+    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, workspaceDir }) => {
+        await configure(dlineDir, {
+            autoApprovalSettings: { ...DEFAULT_AUTO_APPROVAL_SETTINGS, ceilings: { focus_chain: "manual_only" } },
+        })
+        server.resetOpenAiMock()
+        server.enqueueOpenAiResponses(
+            {
+                type: "tool",
+                id: "initial",
+                name: "read_file",
+                arguments: { path: "README.md", task_progress: "# Review\n- [ ] Inspect\n- [ ] Verify" },
+            },
+            {
+                type: "tool",
+                id: "propose",
+                name: "change_todo_list",
+                arguments: { new_plan: "# Review\n- [x] Inspect\n- [ ] Verify" },
+            },
+            {
+                type: "tool",
+                id: "confirm",
+                name: "change_todo_list",
+                arguments: { new_plan: "# Revised\n- [x] Inspect\n- [ ] Optional\n- [ ] Verify" },
+                expectedToolResults: [
+                    { callId: "propose", contentIncludes: ["actually be complete", "call change_todo_list again"] },
+                ],
+            },
+            {
+                type: "tool",
+                id: "ready",
+                name: "qna_respond",
+                arguments: { response: "REVISED_PLAN_READY" },
+                expectedToolResults: [{ callId: "confirm", contentIncludes: ["updated"] }],
+            },
+        )
+        const app = await openVSCode(workspaceDir)
+        try {
+            const sidebar = await open(app, helper)
+            await send(sidebar, "Review the workspace and revise the plan")
+            const proposal = sidebar.getByTestId("presentation-focus_chain_change")
+            await expect(proposal).toContainText("Verify", { timeout: 30000 })
+            const approve = sidebar.getByRole("contentinfo").getByRole("button", { name: "Approve", exact: true }).first()
+            await approve.click()
+            await expect(proposal).toContainText("Optional")
+            const task = await onlyTask(dlineDocsDir)
+            expect(await items(dlineDocsDir, task)).toEqual([
+                { text: "Inspect", done: false },
+                { text: "Verify", done: false },
+            ])
+            await proposal.getByRole("checkbox", { name: "Optional" }).click()
+            await approve.click()
+            await expect(sidebar.getByText("REVISED_PLAN_READY", { exact: true }).last()).toBeVisible()
+            expect(await items(dlineDocsDir, task)).toEqual([
+                { text: "Inspect", done: true },
+                { text: "Verify", done: false },
+            ])
+            const calls = server.getMockConsumptions("openai-compatible-chat")
+            expect(calls).toHaveLength(4)
+            const environment = latestEnvironment(calls[3].requestBody)
+            expect(environment).toMatch(/# Revised\s+- \[x\] Inspect\s+CURRENT:\s+- \[ \] Verify/)
+            expect(environment).not.toContain("Optional")
+            await expect(sidebar.getByText("Approved", { exact: true })).toBeVisible()
+            await expect(sidebar.getByText("Auto Approved", { exact: true })).toHaveCount(0)
+            expect(JSON.stringify(calls[2].requestBody)).not.toMatch(
+                /dline-item:|todoRevision|todoSelectionRequired|second submission|bypass (?:the )?completion check/i,
+            )
+            await sidebar.getByRole("button", { name: "Expand focus chain" }).click()
+            await expect(sidebar.getByRole("button", { name: "Timing details: Inspect" })).toBeVisible()
+            await expect(sidebar.getByTestId("todo-archive")).toHaveCount(0)
+        } finally {
+            await app.close()
+        }
+    },
+)
+
+e2e(
     "TODO - indented completed list accepts the next phase without feedback",
     async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, workspaceDir }) => {
         e2e.setTimeout(180_000)
@@ -171,13 +248,31 @@ e2e(
             await expect(sidebar.getByText("BUG266_NEXT_PHASE", { exact: true }).last()).toBeVisible({ timeout: 60_000 })
             const task = await onlyTask(dlineDocsDir)
             await expect.poll(() => items(dlineDocsDir, task), { timeout: 10_000 }).toEqual([{ text: "Implement", done: false }])
-            await expect(sidebar.getByTitle("Next phase").getByText("0/1", { exact: true })).toBeVisible()
-            const history = await readFile(
-                path.join(dlineDocsDir, "tasks", task, `focus_chain_taskid_${task}_history.md`),
-                "utf8",
-            )
-            expect([...history.matchAll(/^## Completed — /gm)]).toHaveLength(1)
-            expect([...history.matchAll(/^\s*- \[x\] (.+)$/gm)].map((match) => match[1])).toEqual(["Inspect"])
+            const expand = sidebar.getByRole("button", { name: "Expand focus chain" })
+            await expect(expand).toContainText("0/1")
+            await expect(expand).toContainText("Implement")
+            const inspectHistory = async () => {
+                await expand.click()
+                const archived = sidebar.getByTestId("todo-archive")
+                await expect(archived).toHaveCount(1)
+                await expect(archived).toContainText("Previous phase")
+                await expect(archived.locator('[data-checked="true"]')).toHaveCount(1)
+                await archived.getByRole("button", { name: "Timing details: Inspect" }).click()
+                const details = sidebar.getByRole("dialog", { name: "Timing details: Inspect" })
+                await expect(details).toContainText(/Completed \d{4}-\d{2}-\d{2}/)
+                const completion = await details.getByText(/^Completed /).innerText()
+                await details.getByRole("button", { name: "Close timing details" }).press("Escape")
+                await expect(details).not.toBeVisible()
+                await sidebar.getByRole("button", { name: "Collapse focus chain" }).click()
+                return completion
+            }
+            const completed = await inspectHistory()
+            await sidebar.getByRole("button", { name: "Close Task", exact: true }).click()
+            await waitForTaskRelease(dlineDocsDir, task)
+            await (await app.firstWindow()).getByRole("button", { name: "History", exact: true }).click()
+            await sidebar.getByRole("button", { name: "Open Task", exact: true }).click()
+            await expect(expand).toContainText("Implement")
+            expect(await inspectHistory()).toBe(completed)
             await send(sidebar, "Continue the new phase")
             await expect(sidebar.getByText("BUG266_PHASE_READY", { exact: true }).last()).toBeVisible({ timeout: 60_000 })
             const calls = server.getMockConsumptions("openai-compatible-chat")

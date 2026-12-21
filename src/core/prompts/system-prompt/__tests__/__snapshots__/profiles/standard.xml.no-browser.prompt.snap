@@ -675,7 +675,7 @@ Usage:
 </spawn_task>
 
 ## change_todo_list
-Description: Request user approval to replace the current TODO list. Only approved items are applied.
+Description: Request user approval to update the current TODO list. Preserve every completed item exactly. Checked items must actually be complete. Only approved changes are applied.
 Parameters:
 - new_plan: (required) The complete proposed TODO list with a # Title, optional ## Section headings, and at least one non-empty item. Preserve valid completions and pending work. Split independent outcomes, not individual file edits.
 - reason: (optional) The reason for changing the current plan.

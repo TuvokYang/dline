@@ -739,6 +739,7 @@ export interface TaskViewState {
 }
 
 export interface UiSayTool {
+    todoApproval?: "manual" | "automatic"
     filesystemOperation?: import("./filesystem-operation").FilesystemOperationPresentation
     uiPreview?: import("./ui-preview").UiPreviewMessage
     tool:

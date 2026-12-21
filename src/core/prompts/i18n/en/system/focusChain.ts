@@ -119,7 +119,13 @@ For phase summaries, use phase_report; it never waits for the user. Do not use a
 
 If the plan genuinely needs to change, use change_todo_list to request user approval.`,
 
-    focusChainChangeAsk: `Dline wants to replace the current TODO list. Review the proposed items and approve or deny them.`,
+    focusChainChangeAsk: `Dline wants to update the current TODO list. Review the proposed items and approve or deny them.`,
+
+    focusChainCheckCompletion: `The TODO list was not changed. Checked items must actually be complete. Verify them, then call change_todo_list again with the complete list.`,
+
+    focusChainKeepCompleted: `The TODO list was not changed. Keep every completed item checked with its original text.`,
+
+    focusChainChangeStale: `The update was not applied. Review the current TODO list before submitting an updated plan.`,
 
     focusChainChangeApproved: `The TODO list has been updated with the approved items.`,
 
@@ -129,7 +135,7 @@ If the plan genuinely needs to change, use change_todo_list to request user appr
 
     focusChainChangeNoItemsApproved: `No TODO items were approved. The current TODO list remains unchanged.`,
 
-    focusChainChangeToolDescription: `Request user approval to replace the current TODO list. Only approved items are applied.`,
+    focusChainChangeToolDescription: `Request user approval to update the current TODO list. Preserve every completed item exactly. Checked items must actually be complete. Only approved changes are applied.`,
 
     focusChainChangeNewPlanInstruction: `The complete proposed TODO list with # Title and optional ## Section headings. Use one item per verifiable outcome. Example: "# Workspace settings\n- [x] Preserve edits during refresh\n- [ ] Warn before overwriting a newer value"`,
 

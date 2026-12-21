@@ -11,6 +11,7 @@ import { writeFileAtomic } from "@shared/storage/atomic-file"
 import * as fs from "fs/promises"
 import * as path from "path"
 import { ensureTaskDirectoryExists, resolveTaskDirectory } from "../../storage/disk"
+import { stripIdentity } from "./ChecklistIdentity"
 
 /**
  * Generate the standard file path for a task's focusChain markdown file
@@ -260,7 +261,7 @@ export function extractFocusChainListFromText(text: string): string | null {
     const resultLines: string[] = []
 
     for (const line of lines) {
-        const trimmed = line.trim()
+        const trimmed = stripIdentity(line).trim()
         if (!trimmed) {
             continue
         }

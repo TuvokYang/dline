@@ -71,6 +71,7 @@ export interface TaskSessionHostContext {
     readonly readState: () => Readonly<TaskState>
     /** Write ownership follows this opening through teardown, not the visible Controller task. */
     readonly canWrite: () => boolean
+    readonly checklistAccess?: import("../focus-chain/ChecklistSession").ChecklistAccess
     /**
      * Receive accepted checklist changes for usage.
      *

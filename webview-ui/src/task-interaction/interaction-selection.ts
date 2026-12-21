@@ -15,9 +15,25 @@ export interface InteractionSelection {
     readonly onChange: (values: string[]) => void
 }
 
+export function todoProposal(text = "") {
+    try {
+        const parsed = JSON.parse(text)
+        return { plan: String(parsed?.plan ?? parsed?.new_plan ?? ""), reason: String(parsed?.reason ?? "") }
+    } catch {
+        return { plan: text, reason: "" }
+    }
+}
+
 /** The values an interaction starts from before the user edits anything. */
 function initialValues(view: TaskViewState | undefined, anchor: UiMessage | undefined): string[] {
     const interaction = view?.activeInteraction
+    if (interaction?.presentationKind === "focus_chain_change") {
+        const { plan } = todoProposal(anchor?.text ?? interaction.presentationText)
+        return plan
+            .split("\n")
+            .filter((line) => line.trim().startsWith("- [ ]"))
+            .map((_, index) => String(index))
+    }
     if (interaction?.presentationKind !== "report_bug") return []
     const report = parseReportBugDraft(anchor?.text ?? interaction.presentationText)
     return report ? reportBugDraftSelection(report) : []

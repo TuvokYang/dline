@@ -1016,11 +1016,10 @@ export const ChatRowContent = memo(
                         />
                     )
                 case "focusChainChanged":
-                    // Render auto-approved focus chain change with plan and reason
-                    // tool.path = newPlan, tool.content = reason
                     return (
                         <FocusChainChangeRow
-                            autoApproved
+                            applied
+                            autoApproved={tool.todoApproval === "automatic"}
                             isExpanded={isExpanded}
                             onToggleExpand={handleToggle}
                             plan={tool.path || ""}

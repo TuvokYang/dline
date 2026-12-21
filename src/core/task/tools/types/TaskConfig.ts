@@ -130,6 +130,9 @@ export interface TaskConfig {
     // Typed interaction boundary
     interactions: TaskInteractionPorts
     /** Commit only progress in canonical block order; ordinary calls must not wait on unready predecessors. */
+    todoSource?: import("@core/storage/activities/TodoRecords").TodoSource
+    todoRevision?: number
+    prepareTodoUpdate?: () => Promise<boolean>
     commitToolProgress?: (commit: () => Promise<void>, waitForPredecessors: boolean) => Promise<void>
     settlePrecedingProgress?: () => Promise<void>
     /** Manual approval outcome delivered once to this handler invocation. */
@@ -232,7 +235,11 @@ export interface TaskCallbacks {
      */
     sayUserReply: (row: SubmittedInputRow) => Promise<void>
 
-    focusChainForceUpdate: (newPlan: string) => Promise<void>
+    updateTodos: (
+        plan: string,
+        source: NonNullable<TaskConfig["todoSource"]>,
+        revision: number,
+    ) => Promise<FocusChainUpdateResult>
 
     ask: (
         type: UiAsk,
@@ -285,7 +292,10 @@ export interface TaskCallbacks {
      * execution: a task instantiated to generate a title, review a change, or
      * decide an approval presents none, and must not have to supply a stub.
      */
-    updateFCListFromToolResponse?: (taskProgress: string | undefined) => Promise<FocusChainUpdateResult>
+    updateFCListFromToolResponse?: (
+        taskProgress: string | undefined,
+        source?: TaskConfig["todoSource"],
+    ) => Promise<FocusChainUpdateResult>
 
     /**
      * Report what changed in the checklist a call carried.
