@@ -561,7 +561,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                         {editFailed && <div role="alert">{t("chatInput.focus.editFailed")}</div>}
                         {page.data?.history.map((list) => (
                             <div
-                                className={cn(checklistGroup, "mt-1 border-t border-border/50 text-description/90")}
+                                className={cn(checklistGroup, "mt-1 text-description/90")}
                                 data-testid="todo-archive"
                                 key={list.listId}>
                                 <ChecklistTimes timing={{ startedAt: list.startedAt, endedAt: list.endedAt }} />
@@ -589,12 +589,10 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                             </button>
                         )}
                         {hasHistory && page.data?.next === undefined && (
-                            <div className="border-t border-border/50 pt-1 mt-1">
+                            <div className="pt-1 mt-1">
                                 <div className="flex flex-col gap-1 text-description/90" data-testid="focus-chain-history">
                                     {historyEntries.map((entry, entryIdx) => (
-                                        <div
-                                            className={cn(checklistGroup, entryIdx > 0 && "border-t border-border/20")}
-                                            key={entryIdx}>
+                                        <div className={checklistGroup} key={entryIdx}>
                                             <ChecklistTimes legacyEnd={entry.completedAt} timing={entry.timing} />
                                             {entry.mainTitle && (
                                                 <div className="text-xs font-semibold mb-1">{entry.mainTitle}</div>
