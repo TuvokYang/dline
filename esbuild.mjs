@@ -3,6 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import * as esbuild from "esbuild"
+import { filterSourceMapFile } from "./scripts/source-map-filter.mjs"
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -147,6 +148,36 @@ const writeBuildIdentity = {
     },
 }
 
+/**
+ * Keeps only project source mappings in the emitted source map.
+ *
+ * The debugger resolves source locations by walking the generated mappings
+ * synchronously. Bundled dependencies make that map tens of megabytes and turn
+ * each lookup into a multi-second block on the extension host, which VS Code
+ * treats as unresponsive and kills. Dependency mappings are not needed to debug
+ * project sources, so they are dropped right after each build.
+ */
+const filterDependencySourceMaps = {
+    name: "filter-dependency-source-maps",
+    setup(build) {
+        build.onEnd((result) => {
+            if (result.errors.length > 0) return
+            const { outfile, sourcemap } = build.initialOptions
+            if (!outfile || !sourcemap) return
+            const mapPath = path.resolve(__dirname, `${outfile}.map`)
+            if (!fs.existsSync(mapPath)) return
+
+            const stats = filterSourceMapFile(mapPath)
+            if (stats.sourcesAfter === stats.sourcesBefore) return
+            const megabytes = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+            console.log(
+                `[source-map] ${path.relative(__dirname, mapPath)}: sources ${stats.sourcesBefore} -> ${stats.sourcesAfter}, ` +
+                    `mappings ${megabytes(stats.mappingsBytesBefore)} -> ${megabytes(stats.mappingsBytesAfter)}`,
+            )
+        })
+    },
+}
+
 const copyWasmFiles = {
     name: "copy-wasm-files",
     setup(build) {
@@ -277,6 +308,7 @@ const baseConfig = {
         copySpeechNativeModule,
         aliasResolverPlugin,
         writeBuildIdentity,
+        filterDependencySourceMaps,
         /* add to the end of plugins array */
         esbuildProblemMatcherPlugin,
     ],
