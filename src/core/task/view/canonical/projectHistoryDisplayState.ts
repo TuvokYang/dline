@@ -2,6 +2,7 @@ import {
     createInitialTaskState,
     type DialogActionRule,
     type DialogInteraction,
+    normalizeLegacyDialog,
     restorableApprovals,
     type TaskState,
 } from "../../kernel"
@@ -43,7 +44,11 @@ function ownedSnapshot(taskId: string, snapshot: TaskState | undefined): TaskSta
 function revealedInteraction(snapshot: TaskState | undefined): DialogInteraction | undefined {
     const primary = snapshot?.dialog.primary
     if (!primary || primary.status === "failed") return undefined
-    return { ...primary, status: "awaiting", receiverGeneration: primary.receiverGeneration ?? snapshot.generation }
+    return {
+        ...normalizeLegacyDialog(primary),
+        status: "awaiting",
+        receiverGeneration: primary.receiverGeneration ?? snapshot.generation,
+    }
 }
 
 function revealedApprovals(snapshot: TaskState | undefined): Readonly<Record<string, DialogInteraction>> {

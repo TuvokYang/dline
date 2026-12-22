@@ -1,4 +1,5 @@
 import { validAwaySnapshot } from "./away"
+import { normalizeLegacyDialog } from "./legacy-dialog"
 import { withoutAbandonedReview } from "./machines/dialog"
 import { expireAbandonedCompaction } from "./machines/flow"
 import { withoutClosedTransitionDraft } from "./machines/transition-draft"
@@ -270,7 +271,7 @@ function normalizeInteraction(
     unanchored: ReadonlySet<string>,
 ): DialogInteraction {
     const normalized = {
-        ...interaction,
+        ...normalizeLegacyDialog(interaction),
         receiverGeneration: generation,
         prepareKey: interaction.prepareKey ?? `dialog.prepare:${interaction.interactionId}`,
         revealKey: interaction.journalRef ? `dialog.reveal:${interaction.interactionId}:${generation}` : undefined,

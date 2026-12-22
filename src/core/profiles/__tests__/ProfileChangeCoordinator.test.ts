@@ -179,7 +179,7 @@ describe("ProfileChangeCoordinator", () => {
         expect(dismissCalls(controller)).to.have.length(0)
     })
 
-    it("clears a failure the edited Profile caused only once its handler is rebuilt", async () => {
+    it("dismisses an invalid-Profile failure only once its handler is rebuilt", async () => {
         const edited = createController("shared-profile", "shared-profile", "shared-id")
         const order: string[] = []
         ;(edited.task!.owners.api.rebuild as ReturnType<typeof vi.fn>).mockImplementation(async () => {

@@ -585,21 +585,18 @@ export class TaskInteractionOwner implements TaskInteractionPorts, CanonicalQueu
     }
 
     /**
-     * Clear the provider-failure dialog made obsolete by a successful Profile rebuild.
+     * Clear the provider-failure dialog a Profile change made obsolete.
      *
-     * Only a failure the Profile caused is resolved by switching or editing it:
-     * rejected credentials (`profile_failure`) or a Profile reported invalid.
-     * Any other failure, such as a rate limit, keeps its dialog so the user can
-     * still retry it through the newly bound Profile.
+     * Only a failure that reported the Profile itself invalid is resolved by
+     * switching or editing it. Other provider failures, including rejected
+     * credentials and rate limits, keep their dialog so the user can still retry
+     * them through the newly bound Profile.
      */
     async dismissProviderFailure(): Promise<void> {
         const session = this.session
         const interaction = session?.state().dialog.primary
-        if (!session || !interaction) return
-        const profileCaused =
-            interaction.kind === "profile_failure" ||
-            (interaction.kind === "error_retry" && this.reportsInvalidProfile(interaction))
-        if (!profileCaused) return
+        if (!session || interaction?.kind !== "error_retry") return
+        if (!this.reportsInvalidProfile(interaction)) return
         try {
             const result = await session.assembly.runtime.submit({
                 type: "dialog.dismissed",

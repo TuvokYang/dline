@@ -67,6 +67,7 @@
 - Capability Configuration now appears inside the model configuration area for every provider instead of being appended at the end of the form.
 
 ### Fixed
+- Fixed the missing Retry action when API authentication is rejected (401); these failures still skip automatic retry, and you can manually retry in the same task after fixing or switching the Profile.
 - Output card borders and scroll positions no longer jump repeatedly as consecutive commands finish.
 - Chat follows streaming replies and compaction summaries and holds your place when you scroll up.
 - Image thumbnails appear again in the input queue and task header.
@@ -83,3 +84,4 @@
 - Antigravity usage queries now retry after temporary failures and show the error alongside the last reading and its timestamp.
 - Moonshot models now declare native tool calling and pass the selected thinking effort to the request.
 - Chat cards now scroll inside the card with a fixed header, capped at 60vh by default and 200vh for report, plan, and completion cards.
+- Fixed a late write during task close re-claiming the database and preventing the task from resuming afterwards.

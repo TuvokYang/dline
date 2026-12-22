@@ -16,7 +16,7 @@ import {
     type TaskEventSink,
 } from "../contracts"
 import { GENERATION_LOOP_ERROR_TEXT } from "./GenerationLoopNotice"
-import { presentationOf, recoveryOf } from "./ProviderFailure"
+import { presentationOf } from "./ProviderFailure"
 import type {
     ProviderAttemptTiming,
     ProviderReceivingEstimate,
@@ -278,7 +278,6 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
             finalResult = (await this.recoverFinal(command)) ?? (await this.consume(command, controller.signal))
         } catch (error) {
             if (isExecutionAbort(error, controller.signal)) return
-            const recovery = recoveryOf(error)
             const message = executorFailure("provider", error)
             const presentation = presentationOf(error) ?? describeExecutorFailure("provider", error)
             // The failure is answered by its own error. A GitHub issue is only ever
@@ -292,7 +291,6 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
                 message,
                 // The provider's own explanation when it gave one, else the failure itself.
                 presentation,
-                ...(recovery ? { recovery } : {}),
             })
             return
         }

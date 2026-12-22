@@ -9,7 +9,7 @@ import { Controller } from ".."
 function recentTaskError(controller: Controller): string | undefined {
     const state = controller.task?.state()
     const failure = state?.dialog?.primary
-    if (failure?.kind === "profile_failure" || failure?.kind === "error_retry") {
+    if (failure?.kind === "error_retry") {
         return failure.presentationRef
     }
     return state?.flow.error

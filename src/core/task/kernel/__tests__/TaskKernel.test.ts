@@ -374,6 +374,44 @@ describe("task kernel", () => {
             expect(result.initialCommands).toEqual([expect.objectContaining({ type: "dialog.prepare" })])
         })
 
+        it("restores a legacy rejected-credential dialog with manual Retry", () => {
+            const snapshot: TaskState = {
+                ...createInitialTaskState("task-1"),
+                revision: 44,
+                flow: { phase: "error", error: "provider execution failed (Error)" },
+                dialog: {
+                    primary: {
+                        interactionId: "error:provider.failed:43",
+                        turnId: "turn-1",
+                        kind: "profile_failure",
+                        status: "awaiting",
+                        createdRevision: 43,
+                        presentationRef: '{"message":"401 Invalid API key","status":401}',
+                        actionRules: [
+                            { actionId: "reply", payloadPolicy: "draft" },
+                            { actionId: "start_new_task", payloadPolicy: "draft" },
+                        ],
+                        journalRef: "journal:4",
+                        receiverGeneration: 0,
+                    },
+                    approvalsByBlock: {},
+                },
+            }
+
+            const result = hydrate({ taskId: "task-1", snapshot, journalTail: { seq: 10 }, openReason: "resume" })
+
+            expect(result.kind).toBe("ready")
+            if (result.kind !== "ready") return
+            expect(result.state.dialog.primary).toMatchObject({
+                kind: "error_retry",
+                status: "awaiting",
+                actionRules: [
+                    { actionId: "retry", payloadPolicy: "draft" },
+                    { actionId: "start_new_task", payloadPolicy: "draft" },
+                ],
+            })
+        })
+
         it("keeps the error form when the dialog itself was not what failed", () => {
             const snapshot: TaskState = {
                 ...createInitialTaskState("task-1"),
@@ -427,6 +465,37 @@ describe("task kernel", () => {
             }
             expect(canOpenNextRound(awaiting)).toBe(false)
             expect(activePrimary(awaiting)?.interactionId).toBe(failedResume.interactionId)
+        })
+    })
+
+    it("offers manual Retry when a provider request fails", () => {
+        const state: TaskState = {
+            ...createInitialTaskState("task-1"),
+            revision: 5,
+            flow: {
+                phase: "running",
+                provider: { commandId: "provider-1", originRevision: 4, status: "running", turnId: "turn-1" },
+            },
+        }
+
+        const result = accepted(
+            transition(state, {
+                type: "provider.failed",
+                generation: 0,
+                commandId: "provider-1",
+                originRevision: 4,
+                turnId: "turn-1",
+                message: "provider execution failed (Error)",
+                presentation: '{"message":"401 Invalid Authentication","status":401}',
+            }),
+        )
+
+        expect(result.state.dialog.primary).toMatchObject({
+            kind: "error_retry",
+            actionRules: [
+                { actionId: "retry", payloadPolicy: "draft" },
+                { actionId: "start_new_task", payloadPolicy: "draft" },
+            ],
         })
     })
 

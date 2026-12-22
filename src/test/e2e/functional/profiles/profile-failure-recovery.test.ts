@@ -205,7 +205,6 @@ async function checkToolRetry(context: CaseContext) {
 async function checkAuthFailure(context: CaseContext) {
     const { dlineDocsDir, server, sidebar } = context
     const text = "E2E_PROFILE_SWITCH_AUTH_FAILURE_TASK"
-    const replyText = "E2E_PROFILE_SWITCH_AUTH_FAILURE_REPLY"
     const completion = "E2E_PROFILE_SWITCH_AUTH_FAILURE_COMPLETED"
     server.enqueueResponses(CHAT, {
         type: "error",
@@ -217,35 +216,29 @@ async function checkAuthFailure(context: CaseContext) {
     const taskId = await startTask(context, text)
     await expect
         .poll(async () => (await readRetryState(dlineDocsDir, taskId))?.snapshot?.state?.dialog?.primary)
-        .toMatchObject({ kind: "profile_failure", status: "awaiting" })
+        .toMatchObject({ kind: "error_retry", status: "awaiting" })
     await expect(sidebar.getByText(new RegExp(AUTH_FAILURE)).last()).toBeVisible()
-    await expect(sidebar.locator('vscode-button[aria-label="Retry"]')).toHaveCount(0)
+    const retry = sidebar.locator('vscode-button[aria-label="Retry"]')
+    await expect(retry).toBeVisible()
     expect(server.getRequestCount(CHAT)).toBe(1)
-
-    const input = sidebar.getByTestId("chat-input")
-    await input.focus()
-    await input.press("Enter")
-    await sidebar.page().waitForTimeout(NO_SEND_WINDOW_MS)
-    expect(server.getRequestCount(CHAT)).toBe(1)
-    expect(server.getRequestCount(RESPONSES)).toBe(0)
 
     await switchProfile(context, taskId)
     await sidebar.page().waitForTimeout(NO_SEND_WINDOW_MS)
     expect(server.getRequestCount(CHAT)).toBe(1)
     expect(server.getRequestCount(RESPONSES)).toBe(0)
+    await expect(sidebar.getByText(new RegExp(AUTH_FAILURE)).last()).toBeVisible()
     await expect
-        .poll(async () => (await readRetryState(dlineDocsDir, taskId))?.snapshot?.state?.dialog?.primary?.kind)
-        .toBeUndefined()
+        .poll(async () => (await readRetryState(dlineDocsDir, taskId))?.snapshot?.state?.dialog?.primary)
+        .toMatchObject({ kind: "error_retry", status: "awaiting" })
+    await expect(retry).toBeVisible()
 
     server.enqueueResponses(RESPONSES, {
         type: "tool",
         name: "attempt_completion",
         arguments: { result: completion },
-        expectedRequestIncludes: [replyText],
+        expectedRequestIncludes: [text],
     })
-    await expect(input).toBeEditable()
-    await input.fill(replyText)
-    await sidebar.getByTestId("send-button").click()
+    await retry.click()
     await expect(sidebar.getByText(completion, { exact: false }).last()).toBeVisible()
     await closeTask(context, taskId)
     const [rejection] = await expectCompletedRequests(server, CHAT, 1)
@@ -333,7 +326,7 @@ async function attachJson(testInfo: TestInfo, name: string, evidence: unknown) {
 }
 
 e2e(
-    "Profile failures recover through task-local Profile switches and History Resume",
+    "Profile failures recover through task-local Profile switches and explicit recovery",
     async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, userDataDir, workspaceDir }, testInfo) => {
         e2e.setTimeout(480_000)
         const { source, target } = await configureProfiles(dlineDir)
@@ -356,7 +349,7 @@ e2e(
                 server.resetOpenAiMock()
                 await checkToolRetry(context)
             })
-            await e2e.step("Switch after authentication rejection and continue only on explicit reply", async () => {
+            await e2e.step("Retry authentication rejection on the switched Profile", async () => {
                 await expectSource()
                 server.resetOpenAiMock()
                 await checkAuthFailure(context)
