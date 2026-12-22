@@ -21,6 +21,9 @@ export type ModeSwitchPressureDecision = { kind: "switch" } | { kind: "confirm";
  * @returns Canonical context occupancy in tokens.
  */
 export function getContextTokens(info: UiApiReqInfo): number {
+    // A failed reply did not enter the conversation. Its output is billable, but
+    // only the separately measured input can anchor a replay.
+    if (info.cancelReason) return normalizePositiveTokens(info.contextInputTokens)
     if (typeof info.contextTokens === "number" && Number.isFinite(info.contextTokens) && info.contextTokens >= 0) {
         return info.contextTokens
     }
@@ -51,9 +54,11 @@ export function readContextWindowRequestPressure(text?: string): ContextWindowRe
     try {
         const info = JSON.parse(text) as UiApiReqInfo
         const pressure: ContextWindowRequestPressure = {}
-        // Rows written before attempts were separated only carry the billing sum.
+        // Legacy billing can sum several attempts. A failed row is only an input
+        // sample if it carries the attempt's separate, measured input.
         const actualInputTokens = normalizePositiveTokens(
-            info.contextInputTokens ?? (info.tokensIn || 0) + (info.cacheWrites || 0) + (info.cacheReads || 0),
+            info.contextInputTokens ??
+                (info.cancelReason ? 0 : (info.tokensIn || 0) + (info.cacheWrites || 0) + (info.cacheReads || 0)),
         )
         if (actualInputTokens > 0) pressure.actualInputTokens = actualInputTokens
         const estimatedTextBytes = normalizePositiveTokens(info.estimatedTextBytes)
@@ -69,11 +74,8 @@ export function readContextWindowRequestPressure(text?: string): ContextWindowRe
             pressure.contextTokensSource = "estimate"
         }
 
-        const explicitContextTokens = normalizePositiveTokens(info.contextTokens)
-        const legacyContextTokens = normalizePositiveTokens(
-            (info.tokensIn || 0) + (info.tokensOut || 0) + (info.cacheWrites || 0) + (info.cacheReads || 0),
-        )
-        const reliableContextTokens = info.contextTokensSource === "estimate" ? 0 : explicitContextTokens || legacyContextTokens
+        const reliableContextTokens =
+            info.contextTokensSource === "estimate" ? 0 : normalizePositiveTokens(getContextTokens(info))
         if (reliableContextTokens > 0) {
             pressure.contextTokens = reliableContextTokens
             pressure.contextTokensSource = "provider"

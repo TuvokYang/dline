@@ -71,7 +71,7 @@ interface Measurement {
 }
 
 /**
- * The last word on whether a round's request fits, taken on the request itself.
+ * Measures the round's request for proactive compaction and context reporting.
  *
  * The usage the previous request reported only bounds the history; this round
  * adds its inputs, its environment, and possibly a different system prompt.
@@ -146,7 +146,7 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
             }
         }
         this.admitted = this.admission(measured)
-        this.log(measured)
+        this.log(measured, "compose")
         const round = input.round
         const count = measured.estimate.input.messages.length
         return {
@@ -174,15 +174,15 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
         return this.project(frame, messages, history)
     }
 
-    /** A durable draft cannot be rewritten. Refuse an oversized replacement before transport. */
+    /**
+     * Refresh the estimate when preparation no longer matches compose's preview.
+     * An occupancy estimate is not an input refusal. The draft is already sealed,
+     * so only a provider-confirmed overflow can enter the transport recovery path.
+     */
     recheck(frame: ProviderRequestFrame, messages: ClineStorageMessage[]): void {
         const measured = this.project(frame, messages, messages)
-        if (measured.projection.projectedUsageTokens > measured.estimate.contextWindow) {
-            throw new RangeError(
-                `Prepared request exceeds the current context window (${measured.estimate.contextWindow} tokens)`,
-            )
-        }
         this.admitted = this.admission(measured)
+        this.log(measured, "prepare")
     }
 
     private project(frame: ProviderRequestFrame, messages: ClineStorageMessage[], history: ClineStorageMessage[]): Measurement {
@@ -271,11 +271,12 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
         return { kind: "failed", reason: AUTOMATIC_COMPACTION_FAILED, presentation: NO_COMPLETE_LOGICAL_TURN }
     }
 
-    private log(measured: Measurement): void {
+    private log(measured: Measurement, stage: "compose" | "prepare"): void {
         const { projection } = measured
         // One object argument, so everything after the prefix is the JSON a
         // diagnostic reader can parse.
         Logger.debug(`[Task ${this.options.taskId}] final context-window projection`, {
+            stage,
             apiIndex: measured.apiIndex,
             candidateEstimatedTokens: measured.estimate.tokens,
             contextWindow: measured.estimate.contextWindow,
