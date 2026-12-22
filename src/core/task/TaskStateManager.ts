@@ -278,4 +278,13 @@ export class TaskStateManager {
         this.cache.taskCapabilityToggles = toggles
         this.globalSm.markTaskSettingDirty(this.taskId, "taskCapabilityToggles")
     }
+
+    get commandDirectoryLocation(): string | undefined {
+        return this.cache.commandDirectoryLocation as string | undefined
+    }
+
+    /** Persist or clear the chosen workspace root and linked worktree for this Task. */
+    setCommandDirectoryLocation(location: string | undefined): void {
+        this.writeOptionalSetting("commandDirectoryLocation", location)
+    }
 }

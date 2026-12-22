@@ -1,11 +1,12 @@
 import type { ExtensionState } from "@shared/ExtensionMessage"
 import type { WorkspaceLocation, WorktreeLocation } from "@shared/multi-root/types"
 import { Folder, GitBranch, type LucideIcon } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useState } from "react"
 import { Popover } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import MergeActionButton from "@/components/worktrees/MergeActionButton"
 import MergeWorktreeModal from "@/components/worktrees/MergeWorktreeModal"
+import { useWorktreeList } from "@/components/worktrees/worktreeList"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { WorktreeServiceClient } from "@/services/grpc-client"
 import { ComposerMenu, ComposerMenuTitle } from "./ComposerMenu"
@@ -21,7 +22,8 @@ interface WorkspaceProps {
 
 type DirectoryTarget = { taskId: string; taskInstanceId: string }
 
-async function requestDirectory(directory: DirectoryTarget, rootPath: string, selectPath?: string) {
+/** Commit one directory choice for the task opening; the list itself never uses this RPC. */
+async function requestDirectory(directory: DirectoryTarget, rootPath: string, selectPath: string) {
     const { taskId, taskInstanceId } = directory
     const result = await WorktreeServiceClient.commandDirectory({
         metadata: undefined,
@@ -31,7 +33,6 @@ async function requestDirectory(directory: DirectoryTarget, rootPath: string, se
         selectPath,
     })
     if (result.error) throw new Error(result.error)
-    return result.linked.map(({ path, branch, commitHash }) => ({ path, branch, commit: commitHash }))
 }
 
 function folderName(root: WorkspaceLocation): string {
@@ -45,16 +46,19 @@ interface MenuProps<T extends { path: string }> {
     value: T
     choices: readonly T[]
     name: (entry: T) => string
-    select: (path: string) => void | Promise<unknown>
-    load?: () => Promise<readonly T[]>
+    select: (path: string) => unknown
+    /** Shows the loading status while the first list answer is pending. */
+    loading?: boolean
+    /** Reports a failed list load while the current choices stay usable. */
+    error?: string
+    /** Tells the owner when the menu opens or closes so polling runs only while open. */
+    onOpenChange?: (open: boolean) => void
     description?: string
     /** Label for an entry's merge action; absent when the entry cannot be merged into `value`. */
     mergeLabel?: (entry: T) => string | undefined
     onMerge?: (entry: T) => void
     manageLabel?: string
     onManage?: () => void
-    /** Refreshes the loaded list when a merge or another action changed it. */
-    refreshKey?: number
 }
 
 function LocationMenu<T extends { path: string }>(props: MenuProps<T>) {
@@ -63,88 +67,44 @@ function LocationMenu<T extends { path: string }>(props: MenuProps<T>) {
         icon: Icon,
         testId,
         value,
+        choices,
         name,
         select,
+        loading = false,
+        error,
+        onOpenChange,
         description,
-        load,
         mergeLabel,
         onMerge,
         manageLabel,
         onManage,
-        refreshKey,
     } = props
     const { t } = useUiTranslation()
     const [open, setOpen] = useState(false)
-    const [loaded, setLoaded] = useState<readonly T[]>()
     const [status, setStatus] = useState<"saving" | "failed">()
-    const [loading, setLoading] = useState(false)
-    const generation = useRef(0)
-    const choices = loaded ?? props.choices
-
-    // Warm the list before the menu opens, so its entries no longer wait for Git on open.
-    useEffect(() => {
-        if (!load) return
-        const request = ++generation.current
-        setLoading(true)
-        void load()
-            .then((entries) => {
-                if (generation.current === request) setLoaded(entries)
-            })
-            .catch(() => {
-                // Opening the menu retries and reports the failure there.
-            })
-            .finally(() => {
-                if (generation.current === request) setLoading(false)
-            })
-        return () => {
-            generation.current++
-        }
-    }, [load, refreshKey])
-
-    const changeOpen = async (next: boolean) => {
-        const request = ++generation.current
+    const message = status ?? (loading ? "loading" : error ? "failed" : undefined)
+    const busy = loading || status === "saving"
+    const changeOpen = (next: boolean) => {
         setOpen(next)
         setStatus(undefined)
-        if (!next || !load) return
-        if (loaded) {
-            // Refresh quietly; keep the cached list usable while Git runs.
-            try {
-                const entries = await load()
-                if (generation.current === request) setLoaded(entries)
-            } catch {
-                // Keep showing the cached list; a later open retries.
-            }
-            return
-        }
-        setLoading(true)
-        try {
-            const entries = await load()
-            if (generation.current !== request) return
-            setLoaded(entries)
-        } catch {
-            if (generation.current === request) setStatus("failed")
-        } finally {
-            if (generation.current === request) setLoading(false)
-        }
+        onOpenChange?.(next)
     }
     const choose = async (path: string) => {
-        const request = ++generation.current
+        if (status === "saving") return
         setStatus("saving")
         try {
             await select(path)
-            if (generation.current === request) await changeOpen(false)
+            changeOpen(false)
         } catch {
-            if (generation.current === request) setStatus("failed")
+            setStatus("failed")
         }
     }
     const merge = (entry: T) => {
-        setOpen(false)
-        setStatus(undefined)
+        changeOpen(false)
         onMerge?.(entry)
     }
     const manage = () => {
-        setOpen(false)
-        setStatus(undefined)
+        changeOpen(false)
         onManage?.()
     }
     return (
@@ -162,9 +122,9 @@ function LocationMenu<T extends { path: string }>(props: MenuProps<T>) {
             </ComposerMenuButton>
             <ComposerMenu aria-label={label} className="w-[320px] break-all">
                 <ComposerMenuTitle>{label}</ComposerMenuTitle>
-                {(loading || status) && (
-                    <div className="px-3 py-1" role={status === "failed" ? "alert" : "status"}>
-                        {t(`chatInput.location.${status ?? "loading"}`)}
+                {message && (
+                    <div className="px-3 py-1" role={message === "saving" || message === "loading" ? "status" : "alert"}>
+                        {t(`chatInput.location.${message}`)}
                     </div>
                 )}
                 {choices.length > 1 || choices[0]?.path !== value.path ? (
@@ -175,7 +135,7 @@ function LocationMenu<T extends { path: string }>(props: MenuProps<T>) {
                                 <button
                                     aria-pressed={entry.path === value.path}
                                     className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 border-0 bg-transparent px-3 py-2 text-left text-xs text-foreground hover:bg-list-hover aria-pressed:bg-foreground/10"
-                                    disabled={status === "saving" || loading}
+                                    disabled={busy}
                                     onClick={() => void choose(entry.path)}
                                     type="button">
                                     <span>{name(entry)}</span>
@@ -188,7 +148,7 @@ function LocationMenu<T extends { path: string }>(props: MenuProps<T>) {
                                         <TooltipTrigger asChild>
                                             <MergeActionButton
                                                 className="mr-1"
-                                                disabled={status === "saving" || loading}
+                                                disabled={busy}
                                                 label={mergeText}
                                                 onClick={() => merge(entry)}
                                             />
@@ -238,26 +198,18 @@ function WorktreeDetails({
 }) {
     const { t } = useUiTranslation()
     const [cwd, setCwd] = useState(current.path)
+    const [open, setOpen] = useState(false)
     const [mergeSource, setMergeSource] = useState<WorktreeLocation | null>(null)
-    const [revision, setRevision] = useState(0)
-    const linked = root.linkedWorktrees ?? []
-    const tree = directory?.worktree ?? linked.find((entry) => entry.path === cwd) ?? current
-    const taskId = directory?.taskId
-    const taskInstanceId = directory?.taskInstanceId
-    const rootPath = root.path
-    const currentPath = current.path
-    const currentBranch = current.branch
-    const currentCommit = current.commit
-    const load = useMemo(
-        () =>
-            taskId && taskInstanceId
-                ? async () => {
-                      const entries = await requestDirectory({ taskId, taskInstanceId }, rootPath)
-                      return [{ path: currentPath, branch: currentBranch, commit: currentCommit }, ...entries]
-                  }
-                : undefined,
-        [taskId, taskInstanceId, rootPath, currentPath, currentBranch, currentCommit],
-    )
+    const list = useWorktreeList({
+        rootPath: root.path,
+        active: open,
+        loadFailedMessage: t("shell.worktrees.loadFailed"),
+    })
+    const listed = list.entries?.filter((entry) => !entry.isBare)
+    const listedCurrent = listed?.find((entry) => entry.isCurrent)
+    const browsed = listed?.find((entry) => entry.path === cwd)
+    const tree = directory?.worktree ?? browsed ?? listedCurrent ?? current
+    const choices = listed && listed.length > 0 ? listed : [current]
     const name = (entry: WorktreeLocation) =>
         entry.branch || `${t("chatInput.welcome.detached")} ${entry.commit?.slice(0, 8) ?? ""}`.trim()
     const targetBranch = tree.branch
@@ -265,29 +217,29 @@ function WorktreeDetails({
         targetBranch && entry.path !== tree.path && entry.branch
             ? t("shell.worktrees.action.mergeInto", { branch: targetBranch })
             : undefined
+    // The repository's own worktree stands for the workspace folder; selecting it clears the override.
+    const currentPath = listedCurrent?.path ?? current.path
     const select = useCallback(
-        (path: string) =>
-            taskId && taskInstanceId
-                ? requestDirectory({ taskId, taskInstanceId }, rootPath, path === currentPath ? rootPath : path)
-                : setCwd(path),
-        [taskId, taskInstanceId, rootPath, currentPath],
+        (path: string) => {
+            if (!directory) return setCwd(path)
+            return requestDirectory(directory, root.path, path === currentPath ? root.path : path)
+        },
+        [directory, root.path, currentPath],
     )
-    const handleMerged = useCallback(() => {
-        setRevision((value) => value + 1)
-    }, [])
     return (
         <>
             <LocationMenu
-                choices={[current, ...linked]}
+                choices={choices}
+                error={list.error}
                 icon={GitBranch}
                 label={t("chatInput.location.worktree")}
-                load={load}
+                loading={list.loading}
                 manageLabel={onManageWorktrees ? t("chatInput.location.manage") : undefined}
                 mergeLabel={targetBranch ? mergeLabel : undefined}
                 name={name}
                 onManage={onManageWorktrees}
                 onMerge={setMergeSource}
-                refreshKey={revision}
+                onOpenChange={setOpen}
                 select={select}
                 testId="worktree-indicator"
                 value={tree}
@@ -296,7 +248,7 @@ function WorktreeDetails({
                 <MergeWorktreeModal
                     key={mergeSource.path}
                     onClose={() => setMergeSource(null)}
-                    onMerged={handleMerged}
+                    onMerged={() => void list.refresh()}
                     source={{ path: mergeSource.path, branch: mergeSource.branch }}
                     targetBranch={targetBranch}
                 />
@@ -324,7 +276,7 @@ export function WorkspaceIndicator({ roots, primary, worktreesEnabled, directory
             {roots.length > 1 && (
                 <LocationMenu
                     choices={roots}
-                    description={directory || root.linkedWorktrees ? t("chatInput.location.scope") : undefined}
+                    description={directory ? t("chatInput.location.scope") : undefined}
                     icon={Folder}
                     label={t("chatInput.location.workspace")}
                     name={label}

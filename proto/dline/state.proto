@@ -270,6 +270,7 @@ message Settings {
   optional int32 environment_reset_interval = 266;
   optional string plan_mode_model_override = 267;
   optional string act_mode_model_override = 268;
+  optional string command_directory_location = 269;
 }
 
 // Account usage quota for rate-limited providers (e.g., Codex, Copilot)

@@ -1,5 +1,4 @@
 import { EmptyRequest } from "@shared/proto/dline/common"
-import type { Worktree as WorktreeProto } from "@shared/proto/dline/worktree"
 import { CreateWorktreeIncludeRequest, DeleteWorktreeRequest, SwitchWorktreeRequest } from "@shared/proto/dline/worktree"
 import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
 import { AlertCircle, Check, ExternalLink, FolderOpen, GitBranch, Loader2, Plus, Trash2 } from "lucide-react"
@@ -15,6 +14,7 @@ import CreateWorktreeModal from "./CreateWorktreeModal"
 import DeleteWorktreeModal from "./DeleteWorktreeModal"
 import MergeActionButton from "./MergeActionButton"
 import MergeWorktreeModal from "./MergeWorktreeModal"
+import { useWorktreeList, type WorktreeEntry } from "./worktreeList"
 
 type WorktreesViewProps = {
     onDone: () => void
@@ -23,18 +23,17 @@ type WorktreesViewProps = {
 const WorktreesView = ({ onDone }: WorktreesViewProps) => {
     const { t } = useUiTranslation()
     const { environment } = useExtensionState()
-    const [worktrees, setWorktrees] = useState<WorktreeProto[]>([])
-    const [isLoading, setIsLoading] = useState(true)
-    const [error, setError] = useState<string | null>(null)
-    const [isGitRepo, setIsGitRepo] = useState(true)
-    const [isMultiRoot, setIsMultiRoot] = useState(false)
-    const [isSubfolder, setIsSubfolder] = useState(false)
-    const [gitRootPath, setGitRootPath] = useState("")
+    const list = useWorktreeList({ active: true, loadFailedMessage: t("shell.worktrees.loadFailed") })
+    const worktrees = list.entries ?? []
+    const isLoading = list.loading
+    const { isGitRepo, isMultiRoot, isSubfolder, gitRootPath, refresh } = list
+    const [actionError, setActionError] = useState<string | null>(null)
+    const error = list.error ?? actionError
     const [showCreateForm, setShowCreateForm] = useState(false)
-    const [deleteWorktree, setDeleteWorktree] = useState<WorktreeProto | null>(null)
+    const [deleteWorktree, setDeleteWorktree] = useState<WorktreeEntry | null>(null)
 
     // Merge worktree state
-    const [mergeWorktree, setMergeWorktree] = useState<WorktreeProto | null>(null)
+    const [mergeWorktree, setMergeWorktree] = useState<WorktreeEntry | null>(null)
 
     // .worktreeinclude status
     const [hasWorktreeInclude, setHasWorktreeInclude] = useState(false)
@@ -44,7 +43,7 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
 
     // Check if a worktree is the main/primary worktree (first one, typically the original clone)
     const isMainWorktree = useCallback(
-        (worktree: WorktreeProto) => {
+        (worktree: WorktreeEntry) => {
             // The main worktree is typically the first one listed and is where .git directory lives
             // It's also usually the one that's marked as "bare" or is the original clone location
             if (worktrees.length === 0) return false
@@ -52,29 +51,6 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
         },
         [worktrees],
     )
-
-    // Load worktrees - only updates state if data changed to prevent flickering
-    const loadWorktrees = useCallback(async () => {
-        try {
-            const response = await WorktreeServiceClient.listWorktrees(EmptyRequest.create({}))
-            // Only update state if data actually changed (prevents flickering)
-            setWorktrees((prev) => {
-                const newData = JSON.stringify(response.worktrees)
-                const oldData = JSON.stringify(prev)
-                return newData === oldData ? prev : response.worktrees
-            })
-            setIsGitRepo((prev) => (prev === response.isGitRepo ? prev : response.isGitRepo))
-            setIsMultiRoot((prev) => (prev === response.isMultiRoot ? prev : response.isMultiRoot))
-            setIsSubfolder((prev) => (prev === response.isSubfolder ? prev : response.isSubfolder))
-            setGitRootPath((prev) => (prev === response.gitRootPath ? prev : response.gitRootPath))
-            setError((prev) => (response.error ? response.error : prev === null ? null : prev))
-        } catch (err) {
-            // A service message is a raw diagnostic; the fallback is product copy.
-            setError(err instanceof Error ? err.message : t("shell.worktrees.loadFailed"))
-        } finally {
-            setIsLoading(false)
-        }
-    }, [t])
 
     // Load .worktreeinclude status
     const loadWorktreeIncludeStatus = useCallback(async () => {
@@ -88,9 +64,15 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
         }
     }, [])
 
+    // The shared list hook loads and polls the worktrees; this view only reads .worktreeinclude status.
+    useEffect(() => {
+        loadWorktreeIncludeStatus()
+    }, [loadWorktreeIncludeStatus])
+
     // Create .worktreeinclude file and open it in editor
     const handleCreateWorktreeInclude = useCallback(async () => {
         setIsCreatingWorktreeInclude(true)
+        setActionError(null)
         try {
             const result = await WorktreeServiceClient.createWorktreeInclude(
                 CreateWorktreeIncludeRequest.create({
@@ -102,29 +84,23 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
                 // Open the file in the editor
                 await FileServiceClient.openFileRelativePath({ value: ".worktreeinclude" })
             } else {
-                setError(result.message)
+                setActionError(result.message)
             }
         } catch (err) {
-            setError(err instanceof Error ? err.message : t("shell.worktrees.createIncludeFailed"))
+            setActionError(err instanceof Error ? err.message : t("shell.worktrees.createIncludeFailed"))
         } finally {
             setIsCreatingWorktreeInclude(false)
         }
     }, [gitignoreContent, t])
 
-    // Initial load
-    useEffect(() => {
-        loadWorktrees()
-        loadWorktreeIncludeStatus()
-    }, [loadWorktrees, loadWorktreeIncludeStatus])
-
-    // Poll for updates every 3 seconds while the view is open
-    useEffect(() => {
-        const interval = setInterval(loadWorktrees, 3000)
-        return () => clearInterval(interval)
-    }, [loadWorktrees])
+    const retry = useCallback(() => {
+        setActionError(null)
+        void refresh()
+    }, [refresh])
 
     const handleDeleteWorktree = useCallback(
         async (path: string, deleteBranch: boolean, branchName: string) => {
+            setActionError(null)
             try {
                 const result = await WorktreeServiceClient.deleteWorktree(
                     DeleteWorktreeRequest.create({
@@ -136,15 +112,15 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
                 )
 
                 if (!result.success) {
-                    setError(result.message)
+                    setActionError(result.message)
                 } else {
-                    await loadWorktrees()
+                    await refresh()
                 }
             } catch (err) {
-                setError(err instanceof Error ? err.message : t("shell.worktrees.deleteFailed"))
+                setActionError(err instanceof Error ? err.message : t("shell.worktrees.deleteFailed"))
             }
         },
-        [loadWorktrees, t],
+        [refresh, t],
     )
 
     const handleSwitchWorktree = useCallback(async (path: string, newWindow: boolean) => {
@@ -167,7 +143,7 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
     }, [worktrees])
 
     // Open merge modal for a worktree
-    const openMergeModal = useCallback((worktree: WorktreeProto) => {
+    const openMergeModal = useCallback((worktree: WorktreeEntry) => {
         setMergeWorktree(worktree)
     }, [])
 
@@ -310,7 +286,7 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
                     <div className="flex flex-col items-center justify-center min-h-32 py-8 text-center">
                         <AlertCircle className="w-8 h-8 text-[var(--vscode-errorForeground)] mb-2 shrink-0" />
                         <p className="text-[var(--vscode-errorForeground)]">{error}</p>
-                        <VSCodeButton appearance="secondary" className="mt-3" onClick={loadWorktrees}>
+                        <VSCodeButton appearance="secondary" className="mt-3" onClick={retry}>
                             {t("shell.worktrees.retry")}
                         </VSCodeButton>
                     </div>
@@ -464,7 +440,7 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
             )}
 
             {/* Create Worktree Modal */}
-            <CreateWorktreeModal onClose={() => setShowCreateForm(false)} onSuccess={loadWorktrees} open={showCreateForm} />
+            <CreateWorktreeModal onClose={() => setShowCreateForm(false)} onSuccess={refresh} open={showCreateForm} />
 
             {/* Delete Worktree Modal */}
             <DeleteWorktreeModal
@@ -481,7 +457,7 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
             {mergeWorktree && (
                 <MergeWorktreeModal
                     onClose={closeMergeModal}
-                    onMerged={loadWorktrees}
+                    onMerged={refresh}
                     onResolveTaskCreated={onDone}
                     source={{ path: mergeWorktree.path, branch: mergeWorktree.branch }}
                     targetBranch={getMainBranch()}

@@ -1,5 +1,5 @@
 import { VcsType } from "@shared/multi-root/types"
-import { MergeWorktreeResult } from "@shared/proto/dline/worktree"
+import { MergeWorktreeResult, Worktree, WorktreeList } from "@shared/proto/dline/worktree"
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { expect, fn, spyOn, userEvent, within } from "storybook/test"
 import { createStorybookDecorator } from "@/config/StorybookDecorator"
@@ -60,10 +60,24 @@ export const Multiple: Story = {
 const worktreesStory: Story = {
     args: {
         onManageWorktrees: fn(),
-        roots: [{ ...repo, linkedWorktrees: [feature] }],
+        roots: [repo],
     },
     decorators: [createStorybookDecorator({ uiLanguage: "zh-CN" })],
     beforeEach: () => {
+        const list = spyOn(WorktreeServiceClient, "listWorktrees").mockResolvedValue(
+            WorktreeList.create({
+                worktrees: [
+                    Worktree.create({
+                        path: repo.worktree.path,
+                        branch: "dev",
+                        commitHash: repo.worktree.commit,
+                        isCurrent: true,
+                    }),
+                    Worktree.create({ path: feature.path, branch: feature.branch, commitHash: feature.commit }),
+                ],
+                isGitRepo: true,
+            }),
+        )
         const merge = spyOn(WorktreeServiceClient, "mergeWorktree").mockResolvedValue(
             MergeWorktreeResult.create({
                 success: true,
@@ -72,7 +86,10 @@ const worktreesStory: Story = {
                 targetBranch: "dev",
             }),
         )
-        return () => merge.mockRestore()
+        return () => {
+            list.mockRestore()
+            merge.mockRestore()
+        }
     },
 }
 
@@ -83,7 +100,7 @@ export const WorktreeMenu: Story = {
     play: async ({ canvasElement }) => {
         await userEvent.click(within(canvasElement).getByTestId("worktree-indicator"))
         const menu = await within(canvasElement.ownerDocument.body).findByRole("dialog", { name: "Git 工作树" })
-        await expect(within(menu).getByRole("button", { name: /feature\/ws-106-unified-task-platform/ })).toBeVisible()
+        await expect(await within(menu).findByRole("button", { name: /feature\/ws-106-unified-task-platform/ })).toBeVisible()
         await expect(within(menu).getByRole("button", { name: "合并到 dev" })).toBeVisible()
         await expect(within(menu).getByRole("button", { name: "管理工作树…" })).toBeVisible()
         await expect(within(menu).queryByText(/8a005238/)).toBeNull()

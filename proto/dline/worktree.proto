@@ -10,8 +10,8 @@ option java_package = "bot.dline.proto";
 
 // Service for git worktree operations
 service WorktreeService {
-  // Lists all worktrees in the current repository
-  rpc listWorktrees(EmptyRequest) returns (WorktreeList);
+  // Lists the worktrees of one workspace root, or of the active workspace when no root is named
+  rpc listWorktrees(WorktreeListRequest) returns (WorktreeList);
 
   // Query a root's linked worktrees or select the default for future commands in this opening.
   rpc commandDirectory(CommandDirectoryRequest) returns (CommandDirectoryResponse);
@@ -45,6 +45,11 @@ service WorktreeService {
 
   // Tracks when the worktrees view is opened (for telemetry)
   rpc trackWorktreeViewOpened(TrackWorktreeViewOpenedRequest) returns (Empty);
+}
+
+message WorktreeListRequest {
+  // Workspace root to inspect; empty resolves the active workspace.
+  string root_path = 1;
 }
 
 message CommandDirectoryRequest {

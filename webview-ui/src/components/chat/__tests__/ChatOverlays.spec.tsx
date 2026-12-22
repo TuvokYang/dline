@@ -1,7 +1,7 @@
 import { type FocusChainTiming, withChecklistTiming } from "@shared/focus-chain-utils"
 import { VcsType } from "@shared/multi-root/types"
 import { GetTodoPageResponse } from "@shared/proto/dline/task"
-import { CommandDirectoryResponse, MergeWorktreeResult } from "@shared/proto/dline/worktree"
+import { CommandDirectoryResponse, MergeWorktreeResult, Worktree, WorktreeList } from "@shared/proto/dline/worktree"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
@@ -23,6 +23,14 @@ const state = vi.hoisted(() => ({
 }))
 vi.mock("@/hooks/useAutoApproveActions", () => ({ useAutoApproveActions: () => ({ isChecked: () => false }) }))
 vi.mock("@/context/ExtensionStateContext", () => ({ useExtensionState: () => state }))
+
+function worktreeList(entries: Array<Record<string, unknown>>, overrides: Record<string, unknown> = {}) {
+    return WorktreeList.create({
+        worktrees: entries.map((entry) => Worktree.create(entry)),
+        isGitRepo: true,
+        ...overrides,
+    })
+}
 
 vi.mock("@/components/chat/UserInputMarkdownBody", () => ({
     UserInputMarkdownBody: ({ markdown }: { markdown: string }) => <span>{markdown}</span>,
@@ -110,43 +118,50 @@ it("shows only the selected worktree and updates detached HEAD without implying 
     const repo = { path: "/site/ui", vcs: VcsType.Git, worktree: { path: "/site", branch: "dev" } }
     const docs = { path: "/notes", vcs: VcsType.None }
     const enabled = { featureFlag: true, user: true }
-    const { rerender } = render(<WorkspaceIndicator primary={0} roots={[repo]} />)
-    for (const settings of [
-        { ...enabled, featureFlag: false },
-        { ...enabled, user: false },
-    ]) {
-        rerender(<WorkspaceIndicator primary={0} roots={[repo]} worktreesEnabled={settings} />)
-        expect(screen.queryByTestId("workspace-indicator")).toBeNull()
-    }
-    rerender(<WorkspaceIndicator primary={0} roots={[repo]} worktreesEnabled={enabled} />)
-    expect(screen.queryByTestId("workspace-picker")).toBeNull()
-    await user.click(screen.getByRole("button", { name: /dev/ }))
-    expect(screen.getByRole("dialog")).toHaveTextContent(repo.worktree.path)
-    await user.keyboard("{Escape}")
     const linked = { path: "/review", branch: "review" }
-    const candidates = [{ ...repo, linkedWorktrees: [linked] }, docs]
-    rerender(<WorkspaceIndicator primary={0} roots={candidates} worktreesEnabled={enabled} />)
-    await user.click(screen.getByTestId("worktree-indicator"))
-    await user.click(screen.getByRole("button", { name: /review/ }))
-    const tree = screen.getByTestId("worktree-indicator")
-    expect(tree).not.toHaveAttribute("title")
-    expect(tree).toHaveTextContent(linked.branch)
-    await user.click(tree)
-    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent(linked.path)
-    expect(screen.queryByRole("tooltip")).toBeNull()
-    await user.keyboard("{Escape}")
-    const picker = screen.getByTestId("workspace-picker")
-    expect(picker).not.toHaveAttribute("title")
-    await user.click(picker)
-    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent(repo.path)
-    await user.click(screen.getByRole("button", { name: /notes/, pressed: false }))
-    expect(screen.queryByTestId("worktree-indicator")).toBeNull()
-    const worktree = { path: "/site", commit: "1234567890abcdef" }
-    rerender(<WorkspaceIndicator primary={0} roots={[{ ...repo, worktree }, docs]} worktreesEnabled={enabled} />)
-    await user.click(picker)
-    await user.click(screen.getByRole("button", { name: /site\/ui/, pressed: false }))
-    expect(screen.getByTestId("worktree-indicator")).toHaveTextContent("12345678")
-    expect(screen.queryByRole("button", { name: /dev/ })).toBeNull()
+    let entries: Array<Record<string, unknown>> = [{ path: repo.worktree.path, branch: "dev", isCurrent: true }, linked]
+    const listRpc = vi.spyOn(WorktreeServiceClient, "listWorktrees").mockImplementation(async () => worktreeList(entries))
+    try {
+        const { rerender } = render(<WorkspaceIndicator primary={0} roots={[repo]} />)
+        for (const settings of [
+            { ...enabled, featureFlag: false },
+            { ...enabled, user: false },
+        ]) {
+            rerender(<WorkspaceIndicator primary={0} roots={[repo]} worktreesEnabled={settings} />)
+            expect(screen.queryByTestId("workspace-indicator")).toBeNull()
+        }
+        rerender(<WorkspaceIndicator primary={0} roots={[repo]} worktreesEnabled={enabled} />)
+        expect(screen.queryByTestId("workspace-picker")).toBeNull()
+        await user.click(screen.getByRole("button", { name: /dev/ }))
+        expect(screen.getByRole("dialog")).toHaveTextContent(repo.worktree.path)
+        await user.keyboard("{Escape}")
+        const candidates = [repo, docs]
+        rerender(<WorkspaceIndicator primary={0} roots={candidates} worktreesEnabled={enabled} />)
+        await user.click(screen.getByTestId("worktree-indicator"))
+        await user.click(await screen.findByRole("button", { name: /review/ }))
+        const tree = screen.getByTestId("worktree-indicator")
+        expect(tree).not.toHaveAttribute("title")
+        expect(tree).toHaveTextContent(linked.branch)
+        await user.click(tree)
+        expect(screen.getByRole("button", { pressed: true })).toHaveTextContent(linked.path)
+        expect(screen.queryByRole("tooltip")).toBeNull()
+        await user.keyboard("{Escape}")
+        const picker = screen.getByTestId("workspace-picker")
+        expect(picker).not.toHaveAttribute("title")
+        await user.click(picker)
+        expect(screen.getByRole("button", { pressed: true })).toHaveTextContent(repo.path)
+        await user.click(screen.getByRole("button", { name: /notes/, pressed: false }))
+        expect(screen.queryByTestId("worktree-indicator")).toBeNull()
+        const detached = { path: "/site", commit: "1234567890abcdef" }
+        entries = [{ path: repo.worktree.path, commitHash: detached.commit, isDetached: true, isCurrent: true }, linked]
+        rerender(<WorkspaceIndicator primary={0} roots={[{ ...repo, worktree: detached }, docs]} worktreesEnabled={enabled} />)
+        await user.click(picker)
+        await user.click(screen.getByRole("button", { name: /site\/ui/, pressed: false }))
+        expect(screen.getByTestId("worktree-indicator")).toHaveTextContent("12345678")
+        expect(screen.queryByRole("button", { name: /dev/ })).toBeNull()
+    } finally {
+        listRpc.mockRestore()
+    }
 })
 
 it("prefetches the worktree list for the opening and keeps the confirmed directory after a failed selection", async () => {
@@ -154,31 +169,38 @@ it("prefetches the worktree list for the opening and keeps the confirmed directo
     const repo = { path: "/repo", vcs: VcsType.Git, worktree: { path: "/repo", branch: "dev" } }
     const directory = { taskId: "task", taskInstanceId: "opening", rootPath: repo.path }
     const tree = { path: "/linked", branch: "feature" }
+    const listRpc = vi
+        .spyOn(WorktreeServiceClient, "listWorktrees")
+        .mockResolvedValue(worktreeList([{ path: repo.path, branch: "dev", isCurrent: true }, tree]))
     const rpc = vi
         .spyOn(WorktreeServiceClient, "commandDirectory")
-        .mockResolvedValueOnce(CommandDirectoryResponse.create({ linked: [tree] }))
-        .mockResolvedValueOnce(CommandDirectoryResponse.create({ linked: [tree] }))
         .mockResolvedValueOnce(CommandDirectoryResponse.create({ error: "unavailable" }))
         .mockResolvedValueOnce(CommandDirectoryResponse.create({}))
     const props = { roots: [repo], primary: 0, worktreesEnabled: { user: true, featureFlag: true } }
     try {
         const { rerender } = render(<WorkspaceIndicator {...props} directory={directory} />)
         const trigger = screen.getByTestId("worktree-indicator")
-        await waitFor(() => expect(rpc).toHaveBeenCalledTimes(1))
-        expect(rpc).toHaveBeenLastCalledWith(expect.objectContaining({ ...directory, selectPath: undefined }))
+        await waitFor(() => expect(listRpc).toHaveBeenCalledTimes(1))
+        expect(listRpc).toHaveBeenLastCalledWith(expect.objectContaining({ rootPath: repo.path }))
+        expect(rpc).not.toHaveBeenCalled()
         await user.click(trigger)
         const option = await screen.findByRole("button", { name: /feature/ })
+        await waitFor(() => expect(listRpc).toHaveBeenCalledTimes(2))
         await user.click(option)
         expect(await screen.findByRole("alert")).toBeVisible()
         expect(trigger).toHaveTextContent("dev")
-        expect(rpc).toHaveBeenLastCalledWith(expect.objectContaining({ ...directory, selectPath: tree.path }))
+        expect(rpc).toHaveBeenLastCalledWith(
+            expect.objectContaining({ ...directory, rootPath: repo.path, selectPath: tree.path }),
+        )
         await user.click(option)
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         expect(trigger).toHaveTextContent("dev")
         rerender(<WorkspaceIndicator {...props} directory={{ ...directory, worktree: tree }} />)
         expect(trigger).toHaveTextContent("feature")
         rerender(<WorkspaceIndicator {...props} directory={{ ...directory, taskInstanceId: "new" }} />)
         expect(trigger).toHaveTextContent("dev")
     } finally {
+        listRpc.mockRestore()
         rpc.mockRestore()
     }
 })
@@ -203,16 +225,17 @@ it("offers worktree merge actions without a standalone commit hash", async () =>
             targetBranch: "dev",
         }),
     )
+    const listRpc = vi.spyOn(WorktreeServiceClient, "listWorktrees").mockResolvedValue(
+        worktreeList([
+            { path: repo.worktree.path, branch: "dev", commitHash: repo.worktree.commit, isCurrent: true },
+            { path: feature.path, branch: feature.branch, commitHash: feature.commit },
+        ]),
+    )
     try {
-        render(
-            <WorkspaceIndicator
-                primary={0}
-                roots={[{ ...repo, linkedWorktrees: [feature] }]}
-                worktreesEnabled={{ user: true, featureFlag: true }}
-            />,
-        )
+        render(<WorkspaceIndicator primary={0} roots={[repo]} worktreesEnabled={{ user: true, featureFlag: true }} />)
         await user.click(screen.getByTestId("worktree-indicator"))
         const menu = screen.getByRole("dialog")
+        await within(menu).findByRole("button", { name: "Merge into dev" })
         expect(within(menu).queryByText(/8a005238/)).toBeNull()
         expect(within(menu).queryByText(/5d326c2b/)).toBeNull()
         await user.click(within(menu).getByRole("button", { name: "Merge into dev" }))
@@ -229,6 +252,7 @@ it("offers worktree merge actions without a standalone commit hash", async () =>
         )
         expect(await screen.findByText("merged into dev")).toBeVisible()
     } finally {
+        listRpc.mockRestore()
         merge.mockRestore()
     }
 })
@@ -236,18 +260,25 @@ it("offers worktree merge actions without a standalone commit hash", async () =>
 it("opens the worktrees view from the worktree menu", async () => {
     const user = userEvent.setup()
     const onManageWorktrees = vi.fn()
-    render(
-        <WorkspaceIndicator
-            onManageWorktrees={onManageWorktrees}
-            primary={0}
-            roots={[{ path: "/repo", vcs: VcsType.Git, worktree: { path: "/repo", branch: "dev" } }]}
-            worktreesEnabled={{ user: true, featureFlag: true }}
-        />,
-    )
-    await user.click(screen.getByTestId("worktree-indicator"))
-    await user.click(screen.getByRole("button", { name: "Manage worktrees…" }))
-    expect(onManageWorktrees).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    const listRpc = vi
+        .spyOn(WorktreeServiceClient, "listWorktrees")
+        .mockResolvedValue(worktreeList([{ path: "/repo", branch: "dev", isCurrent: true }]))
+    try {
+        render(
+            <WorkspaceIndicator
+                onManageWorktrees={onManageWorktrees}
+                primary={0}
+                roots={[{ path: "/repo", vcs: VcsType.Git, worktree: { path: "/repo", branch: "dev" } }]}
+                worktreesEnabled={{ user: true, featureFlag: true }}
+            />,
+        )
+        await user.click(screen.getByTestId("worktree-indicator"))
+        await user.click(screen.getByRole("button", { name: "Manage worktrees…" }))
+        expect(onManageWorktrees).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    } finally {
+        listRpc.mockRestore()
+    }
 })
 
 it("opens the queue without a tooltip and keeps deliberate focus and hover hints", async () => {

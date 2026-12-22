@@ -181,6 +181,8 @@ const USER_SETTINGS_FIELDS = {
     taskMcpToggles: { default: {} as Record<string, boolean> },
     /** Serialized TaskCapabilityToggles snapshot. Only task settings use this field. */
     taskCapabilityToggles: { default: undefined as string | undefined },
+    /** Serialized CommandLocation (workspace root and optional linked worktree) chosen for this Task. Only task settings use this field. */
+    commandDirectoryLocation: { default: undefined as string | undefined },
     /** Task-local model IDs. An absent override follows the bound Profile. */
     planModeModelOverride: { default: undefined as string | undefined },
     actModeModelOverride: { default: undefined as string | undefined },

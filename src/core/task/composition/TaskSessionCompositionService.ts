@@ -83,7 +83,7 @@ import { TaskApiHandlerOwner } from "../session/TaskApiHandlerOwner"
 import { TaskAwayConfigurationBinding } from "../session/TaskAwayConfigurationBinding"
 import { TaskBackgroundIngressOwner } from "../session/TaskBackgroundIngressOwner"
 import { TaskCollaborationSessionOwner } from "../session/TaskCollaborationSessionOwner"
-import { TaskCommandDirectory } from "../session/TaskCommandDirectory"
+import { encodeCommandLocation, restoreCommandLocation, TaskCommandDirectory } from "../session/TaskCommandDirectory"
 import { createTaskContextBudget } from "../session/TaskContextBudget"
 import { isRunAtRest, TaskContextUsageProjection } from "../session/TaskContextUsageProjection"
 import { TaskEnvironmentOwner } from "../session/TaskEnvironmentOwner"
@@ -575,7 +575,15 @@ export class TaskSessionCompositionService {
                   persist: completionHost.persist,
               })
             : undefined
-        const commandDirectory = new TaskCommandDirectory(options.cwd)
+        const restoredLocation = await restoreCommandLocation(
+            settings.commandDirectoryLocation,
+            options.prompt.workspaceManager?.getRoots().map((root) => root.path),
+            options.cwd,
+        )
+        const commandDirectory = new TaskCommandDirectory(options.cwd, {
+            ...(restoredLocation ? { restored: restoredLocation } : {}),
+            persist: (location) => settings.setCommandDirectoryLocation(encodeCommandLocation(location)),
+        })
         const promptContext = new TaskPromptContextOwner({
             identity: { taskId: options.taskId, cwd: options.cwd },
             host: options.prompt.ports.promptContext,

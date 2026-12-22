@@ -1,5 +1,10 @@
 import path from "node:path"
-import { TaskCommandDirectory } from "@core/task/session/TaskCommandDirectory"
+import {
+    encodeCommandLocation,
+    restoreCommandLocation,
+    TaskCommandDirectory,
+    type TaskCommandDirectoryOptions,
+} from "@core/task/session/TaskCommandDirectory"
 import { CommandDirectoryRequest } from "@shared/proto/dline/worktree"
 import { listWorktrees } from "@utils/git-worktree"
 import { describe, expect, it, vi } from "vitest"
@@ -23,8 +28,8 @@ const entry = {
     isLocked: false,
 }
 
-function fixture() {
-    const directory = new TaskCommandDirectory(root)
+function fixture(options: TaskCommandDirectoryOptions = {}) {
+    const directory = new TaskCommandDirectory(root, options)
     const session = { ...identity, writable: true, owners: { commandDirectory: directory } }
     const post = vi.fn(async () => undefined)
     const host = {
@@ -78,6 +83,55 @@ describe("command location for a writable opening", () => {
         expect((await send({ selectPath: target })).error).toBeTruthy()
         expect(listWorktrees).not.toHaveBeenCalled()
         expect(directory.path).toBe(root)
+    })
+
+    it("persists a committed selection and restores it for a reopened task", async () => {
+        const persisted: string[] = []
+        const { directory, send } = fixture({ persist: (location) => persisted.push(encodeCommandLocation(location)) })
+        expect((await send({ selectPath: target })).error).toBe("")
+        expect(persisted).toEqual([
+            encodeCommandLocation({ rootPath: root, worktree: { path: target, branch: "feature", commit: "123" } }),
+        ])
+
+        const restored = await restoreCommandLocation(persisted[0], [root, other], root)
+        expect(restored).toEqual({ rootPath: root, worktree: { path: target, branch: "feature", commit: "123" } })
+        const reopened = new TaskCommandDirectory(root, {
+            restored,
+            persist: (location) => persisted.push(encodeCommandLocation(location)),
+        })
+        expect(reopened.path).toBe(target)
+        expect(reopened.override).toBe(target)
+        expect(reopened.location).toEqual(restored)
+
+        expect((await send({ selectPath: root })).error).toBe("")
+        expect(persisted.at(-1)).toBe(encodeCommandLocation({ rootPath: root }))
+        expect(directory.location).toEqual({ rootPath: root })
+
+        reopened.disableWorktrees()
+        expect(reopened.location).toEqual({ rootPath: root })
+        expect(reopened.path).toBe(root)
+        expect(persisted.at(-1)).toBe(encodeCommandLocation({ rootPath: root }))
+    })
+
+    it("keeps only the parts of a saved choice the workspace still publishes", async () => {
+        const saved = encodeCommandLocation({ rootPath: root, worktree: { path: target, branch: "feature", commit: "123" } })
+        vi.mocked(listWorktrees).mockReset()
+        vi.mocked(listWorktrees).mockResolvedValue({
+            isGitRepo: true,
+            worktrees: [{ ...entry, path: root, isCurrent: true }],
+        })
+        expect(await restoreCommandLocation(saved, [other], root)).toBeUndefined()
+        expect(await restoreCommandLocation(saved, [root, other], root)).toEqual({ rootPath: root })
+        expect(await restoreCommandLocation("not json", [root, other], root)).toBeUndefined()
+        expect(await restoreCommandLocation(undefined, [root, other], root)).toBeUndefined()
+        vi.mocked(listWorktrees).mockResolvedValue({
+            isGitRepo: true,
+            worktrees: [{ ...entry, path: root, isCurrent: true }, entry],
+        })
+        expect(await restoreCommandLocation(saved, [root, other], root)).toEqual({
+            rootPath: root,
+            worktree: { path: target, branch: "feature", commit: "123" },
+        })
     })
 
     it("cannot commit a slow selection over a newer choice or into a reopened task", async () => {

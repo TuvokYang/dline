@@ -18,12 +18,12 @@ vi.mock("@core/context/context-management/context-window-utils", () => ({
 }))
 vi.mock("@shared/resolve-prompt-profile", () => ({ resolvePromptProfile: () => PromptProfile.Standard }))
 
-function fixture(interval: number, focus?: FocusChainSettings) {
+function fixture(interval: number, focus?: FocusChainSettings, restored = false) {
     const cwd = path.resolve("app")
     const other = path.resolve("other")
     const linked = path.resolve("linked")
-    const directory = new TaskCommandDirectory(cwd)
     const trees = [{ path: linked, branch: "feature" }]
+    const directory = new TaskCommandDirectory(cwd, restored ? { restored: { rootPath: other, worktree: trees[0] } } : {})
     const tabs = [path.join(cwd, "a.ts"), path.join(cwd, "b.ts")]
     const task = new DefaultToolHandlerState()
     task.currentFocusChainChecklist = "# Plan\n- [ ] one\n- [ ] two"
@@ -223,6 +223,14 @@ describe("task environment across confirmed requests", () => {
         unchanged.acknowledge?.()
         ;(await h.render("clear")).acknowledge?.()
         expect((await h.render("again")).includeWarning?.("pressure")).toBe(true)
+    })
+
+    it("starts a reopened task in its persisted worktree", async () => {
+        const h = fixture(0, undefined, true)
+        expect(h.directory.location).toEqual({ rootPath: h.other, worktree: h.trees[0] })
+        const first = await h.render("one")
+        expect(first.workingDirectory).toBe(h.linked)
+        expect(h.directory.contextLocation.worktree?.path).toBe(h.linked)
     })
 
     it("resets only on successful summary landing and fences the previous context", async () => {
