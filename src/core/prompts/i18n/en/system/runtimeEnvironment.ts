@@ -2,6 +2,9 @@
 const prompts: Record<string, string> = {
     workspacePathRule: "For the default workspace, use a relative path.",
     removed: "Removed",
+    incrementalChanges:
+        "(Incremental update: this block lists only changes since the previous environment_details. Unlisted entries are unchanged; Removed marks entries that are no longer present.)",
+    fullSnapshot: "(Full snapshot: this block replaces the previous environment_details. Unlisted entries are absent.)",
     worktrees: "Worktrees",
     taskDirectory: "Current task working directory",
     taskDirectoryRule:

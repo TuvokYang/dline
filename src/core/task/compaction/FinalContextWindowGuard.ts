@@ -16,6 +16,7 @@ import {
     estimateContextWindowIndicatorSegments,
     estimateDurableComposition,
 } from "../ContextWindowIndicatorProjection"
+import { formatEnvironmentDetails } from "../environment/EnvironmentManager"
 import { getHighContextPressureWarning, withHighContextPressureWarning } from "../environment-context"
 import type { CompactionFailurePresentationPort } from "../executors/compaction/ProductionCompactionAdapter"
 import type {
@@ -138,7 +139,7 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
             modelId: measured.estimate.modelId,
         })
         if (warning && (input.includeWarning?.(warning) ?? environment !== undefined)) {
-            const warned = withHighContextPressureWarning(environment ?? "<environment_details>\n</environment_details>", warning)
+            const warned = withHighContextPressureWarning(environment ?? formatEnvironmentDetails("", false), warning)
             if (warned !== environment) {
                 environment = warned
                 measured = await this.measure(frame, environment)
