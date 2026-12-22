@@ -15,7 +15,7 @@ import { releaseCheckpointLock, tryAcquireCheckpointLockWithRetry } from "./Chec
 import { cleanupLegacyCheckpoints } from "./CheckpointMigration"
 import { CheckpointMutexRegistry } from "./CheckpointMutexRegistry"
 import { getShadowGitPath, hashWorkingDir } from "./CheckpointUtils"
-import { assertIndexAvailable } from "./ShadowIndexLock"
+import { assertIndexAvailable, isIndexLockError } from "./ShadowIndexLock"
 import type { TaskFileTracker } from "./TaskFileTracker"
 
 /**
@@ -243,7 +243,6 @@ class CheckpointTracker {
         workspacePaths: string | string[],
     ): Promise<CheckpointTracker | undefined> {
         try {
-            Logger.info(`Creating new CheckpointTracker for task ${taskId}`)
             const startTime = performance.now()
 
             // Check if checkpoints are disabled by setting
@@ -276,13 +275,11 @@ class CheckpointTracker {
             const workingDir = Array.isArray(workspacePaths) ? workspacePaths[0] : workspacePaths
 
             const cwdHash = hashWorkingDir(workingDir)
-            Logger.debug(`Repository ID (cwdHash): ${cwdHash}`)
 
             const gitPath = await getShadowGitPath(cwdHash)
             const newTracker = new CheckpointTracker(taskId, workingDir, cwdHash, gitPath)
             await newTracker.sendCheckpointSubscriptionEvent("CHECKPOINT_INIT", true)
             try {
-                Logger.debug(`[Task ${taskId}] Waiting for the checkpoint repository lock (cwdHash=${cwdHash})`)
                 // Serialize shadow git initialization with other concurrent tasks
                 // targeting the same workspace to prevent race conditions during
                 // repository creation (VS Code: process-level mutex;
@@ -300,7 +297,7 @@ class CheckpointTracker {
                 await newTracker.sendCheckpointSubscriptionEvent("CHECKPOINT_INIT", false)
             }
         } catch (error) {
-            Logger.error("Failed to create CheckpointTracker:", error)
+            if (!isIndexLockError(error)) Logger.error("Failed to create CheckpointTracker:", error)
             throw error
         }
     }

@@ -199,8 +199,6 @@ export class GitOperations {
      * - LFS pattern setup fails
      */
     public async initShadowGit(gitPath: string, cwd: string, taskId: string): Promise<string> {
-        Logger.info(`[Task ${taskId}] Initializing shadow git at ${gitPath}`)
-
         let existingShadowGit = await fileExistsAtPath(gitPath)
         if (existingShadowGit) {
             // Safety: only allow git repos under the dline checkpoints directory.
@@ -375,7 +373,7 @@ export class GitOperations {
             }
         } catch (error) {
             if (isIndexLockError(error)) {
-                Logger.warn(`[Task ${taskId}] Skipping shadow index rollback while the index is locked`)
+                Logger.debug(`[Task ${taskId}] Skipping shadow index rollback while the index is locked`)
                 throw error
             }
             Logger.debug(`[Task ${taskId}] Rolling back shadow index after baseline refresh failure (mode=${mode})`)

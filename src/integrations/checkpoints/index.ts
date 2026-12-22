@@ -57,7 +57,7 @@ import {
 import { decodeCheckpointWorkspaceRef, encodeCheckpointWorkspaceRef } from "./checkpoint-references"
 import { isCompletionMessage, resolveCompletionDiffBaseReferences } from "./completion-diff"
 import { CHECKPOINT_TRACKER_ATTEMPT_TIMEOUT_MS } from "./initializer"
-import { isIndexLockError, LOCK_RETRY_MS, LockRetryScheduler, lockRetryDelay } from "./ShadowIndexLock"
+import { isIndexLockError, LOCK_POLL_MS, LockRetryScheduler } from "./ShadowIndexLock"
 import type { CanonicalCheckpointPort, ConversationRewindPort, ICheckpointManager } from "./types"
 import { WorkspaceChangeFeed } from "./WorkspaceChangeFeed"
 
@@ -1646,12 +1646,12 @@ export class TaskCheckpointManager implements ICheckpointManager {
     }
 
     /** The unary caller only waits for admission, not for the Git operation. */
-    startRetry(): boolean {
+    startRetry(scheduled = false): boolean {
         if (!this.config.enableCheckpoints || this.issue?.retry !== "available" || this.state.checkpointTrackerInitPromise) {
             Logger.debug(`[Task ${this.task.taskId}] Checkpoint retry rejected: disabled, running, or not retryable`)
             return false
         }
-        Logger.info(`[Task ${this.task.taskId}] Starting checkpoint initialization retry`)
+        if (!scheduled) Logger.info(`[Task ${this.task.taskId}] Starting checkpoint initialization retry`)
         this.retrying = true
         void this.checkpointTrackerCheckAndInit(true).catch((error) => {
             Logger.error(`[Task ${this.task.taskId}] Checkpoint retry failed:`, error)
@@ -1683,10 +1683,7 @@ export class TaskCheckpointManager implements ICheckpointManager {
             return this.state.checkpointTracker
         }
         if (this.disposed || !this.config.enableCheckpoints) return undefined
-        if (this.state.initializationFailure && !forceRetry) {
-            Logger.debug(`[Task ${this.task.taskId}] Checkpoint initialization is waiting for retry`)
-            return undefined
-        }
+        if (this.state.initializationFailure && !forceRetry) return undefined
 
         // If initialization is already in progress, wait for it to complete.
         // A slow-start warning is only a message, so callers keep waiting here
@@ -1695,8 +1692,7 @@ export class TaskCheckpointManager implements ICheckpointManager {
             Logger.debug(`[Task ${this.task.taskId}] Joining active checkpoint initialization`)
             return await this.state.checkpointTrackerInitPromise
         }
-        if (forceRetry) Logger.info(`[Task ${this.task.taskId}] Retrying checkpoint tracker initialization`)
-        else Logger.debug(`[Task ${this.task.taskId}] Starting checkpoint tracker initialization`)
+        if (!forceRetry) Logger.debug(`[Task ${this.task.taskId}] Starting checkpoint tracker initialization`)
 
         // Start initialization and store the promise to prevent concurrent attempts
         this.state.initializationFailure = undefined
@@ -1769,9 +1765,9 @@ export class TaskCheckpointManager implements ICheckpointManager {
             const tracker = await retryWithBackoff(
                 () => {
                     attemptNumber += 1
-                    Logger.debug(
-                        `[Task ${this.task.taskId}] Checkpoint shadow init attempt ${attemptNumber}/${attemptLimit}${forceRetry ? " (retry)" : ""}`,
-                    )
+                    if (!forceRetry) {
+                        Logger.debug(`[Task ${this.task.taskId}] Checkpoint shadow init attempt ${attemptNumber}/${attemptLimit}`)
+                    }
                     return pTimeout(startOrReuseCreate(), {
                         milliseconds: CHECKPOINT_TRACKER_ATTEMPT_TIMEOUT_MS,
                         message:
@@ -1813,20 +1809,17 @@ export class TaskCheckpointManager implements ICheckpointManager {
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : "Unknown error"
             const lockBlocked = isIndexLockError(error)
-            Logger.error(
-                `[Task ${this.task.taskId}] Failed to initialize checkpoint tracker${forceRetry ? " on retry" : ""}:`,
-                errorMessage,
-            )
-            if (Logger.isDebugEnabled()) Logger.debug(`[Task ${this.task.taskId}] Checkpoint init failure detail:`, error)
             // A failed attempt disables file checkpoints for this session until a retry or reopened task.
             this.state.initializationFailure = errorMessage
             if (lockBlocked) {
                 this.lockRetry.schedule(
                     this.task.taskId,
-                    lockRetryDelay(error) ?? LOCK_RETRY_MS + 100,
-                    () => !this.disposed && this.config.enableCheckpoints && this.startRetry(),
+                    LOCK_POLL_MS,
+                    () => !this.disposed && this.config.enableCheckpoints && this.startRetry(true),
                 )
             } else {
+                Logger.error(`[Task ${this.task.taskId}] Failed to initialize checkpoint tracker: ${errorMessage}`)
+                if (Logger.isDebugEnabled()) Logger.debug(`[Task ${this.task.taskId}] Checkpoint init failure detail:`, error)
                 this.lockRetry.clear()
             }
             if (errorMessage.includes("Checkpoints taking too long to initialize")) {

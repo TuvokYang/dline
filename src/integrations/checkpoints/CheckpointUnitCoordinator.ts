@@ -3,6 +3,7 @@ import type { WorkspaceRoot } from "@shared/multi-root/types"
 import * as path from "path"
 import { Logger } from "@/shared/services/Logger"
 import CheckpointTracker, { type CheckpointChangedFile } from "./CheckpointTracker"
+import { isIndexLockError } from "./ShadowIndexLock"
 import type { TaskFileTracker } from "./TaskFileTracker"
 
 export interface CheckpointRestoreFailure {
@@ -80,11 +81,7 @@ export class CheckpointUnitCoordinator {
 
     async initialize(forceRetry = false): Promise<void> {
         if (this.initializationPromise) {
-            Logger.debug(`[CheckpointUnitCoordinator] Joining active initialization for task ${this.options.taskId}`)
             return await this.initializationPromise
-        }
-        if (forceRetry) {
-            Logger.info(`[CheckpointUnitCoordinator] Retrying workspace initialization for task ${this.options.taskId}`)
         }
         this.initializationPromise = this.initializeUnits(forceRetry)
         try {
@@ -95,22 +92,11 @@ export class CheckpointUnitCoordinator {
     }
 
     private async initializeUnits(forceRetry: boolean): Promise<void> {
-        Logger.debug(
-            `[CheckpointUnitCoordinator] Initializing ${this.units.length} workspace unit(s) for task ${this.options.taskId}` +
-                `${forceRetry ? " (retry)" : ""}`,
-        )
         await Promise.all(
             this.units.map(async (unit) => {
                 if (unit.tracker || (unit.initializationError && !forceRetry)) {
-                    Logger.debug(
-                        `[CheckpointUnitCoordinator] Skipping workspace ${unit.root.path} for task ${this.options.taskId}`,
-                    )
                     return
                 }
-                Logger.debug(
-                    `[CheckpointUnitCoordinator] Initializing workspace ${unit.root.path} for task ${this.options.taskId}` +
-                        `${forceRetry ? " (retry)" : ""}`,
-                )
                 try {
                     const tracker = await this.createCheckpointTracker(
                         this.options.taskId,
@@ -126,11 +112,12 @@ export class CheckpointUnitCoordinator {
                     }
                 } catch (error) {
                     unit.initializationError = error instanceof Error ? error.message : String(error)
-                    Logger.error(`[CheckpointUnitCoordinator] Failed to initialize workspace ${unit.root.path}:`, error)
+                    if (!isIndexLockError(error)) {
+                        Logger.error(`[CheckpointUnitCoordinator] Failed to initialize workspace ${unit.root.path}:`, error)
+                    }
                 }
             }),
         )
-        Logger.debug(`[CheckpointUnitCoordinator] Initialization finished for task ${this.options.taskId}`)
     }
 
     async commit(): Promise<CheckpointReferenceSet | undefined> {

@@ -4,9 +4,9 @@ import { Logger } from "@/shared/services/Logger"
 
 /** Time a shadow index lock is tolerated before cleanup and again before reuse. */
 export const LOCK_RETRY_MS = 60_000
+export const LOCK_POLL_MS = 3_000
 
 const LOCK_ERROR_PREFIX = "Shadow index lock:"
-const RETRY_BUFFER_MS = 100
 
 type LockPhase = "waiting" | "verifying"
 
@@ -21,7 +21,6 @@ export class ShadowIndexLockError extends Error {
     constructor(
         readonly lockPath: string,
         readonly phase: LockPhase,
-        readonly retryAfterMs: number,
         message: string,
     ) {
         super(message)
@@ -38,11 +37,6 @@ export function isIndexLockError(error: unknown): boolean {
     )
 }
 
-/** Only an error raised directly by this module still carries the exact remaining delay. */
-export function lockRetryDelay(error: unknown): number | undefined {
-    return error instanceof ShadowIndexLockError ? error.retryAfterMs : undefined
-}
-
 function observationKey(lockPath: string): string {
     const resolved = path.resolve(lockPath)
     return process.platform === "win32" ? resolved.toLowerCase() : resolved
@@ -57,17 +51,17 @@ async function readLockMtime(lockPath: string): Promise<number | undefined> {
     }
 }
 
-function waitingMessage(lockPath: string, seconds: number): string {
+function waitingMessage(lockPath: string): string {
     return (
         `Shadow index lock: ${lockPath} exists (EEXIST: file already exists). ` +
-        `Returned immediately; cleanup retry runs after ${seconds}s.`
+        `Returning immediately; polling every ${LOCK_POLL_MS / 1000}s, cleanup after ${LOCK_RETRY_MS / 1000}s.`
     )
 }
 
 function verifyingMessage(lockPath: string, seconds: number): string {
     return (
         `Shadow index lock: ${lockPath} was removed; ` +
-        `confirming it stays absent for ${seconds}s before reusing the shadow repository.`
+        `confirming it stays absent for ${seconds}s more before reusing the shadow repository.`
     )
 }
 
@@ -92,16 +86,10 @@ export async function assertIndexAvailable(shadowGitPath: string, taskId: string
         if (observed.removedAt !== undefined) {
             const elapsed = now - observed.removedAt
             if (elapsed < LOCK_RETRY_MS) {
-                const remaining = LOCK_RETRY_MS - elapsed
-                Logger.debug(
-                    `[Task ${taskId}] Shadow index lock absent for ${Math.round(elapsed)}ms; ` +
-                        `confirming ${Math.ceil(remaining / 1000)}s more before reuse: ${lockPath}`,
-                )
                 throw new ShadowIndexLockError(
                     lockPath,
                     "verifying",
-                    remaining + RETRY_BUFFER_MS,
-                    verifyingMessage(lockPath, Math.ceil(remaining / 1000)),
+                    verifyingMessage(lockPath, Math.ceil((LOCK_RETRY_MS - elapsed) / 1000)),
                 )
             }
             Logger.info(
@@ -121,31 +109,17 @@ export async function assertIndexAvailable(shadowGitPath: string, taskId: string
         } else {
             Logger.info(
                 `[Task ${taskId}] Shadow index lock detected: ${lockPath} ` +
-                    `(age ${Math.round(Math.max(0, now - lockMtime))}ms). Returning immediately; cleanup after ${LOCK_RETRY_MS / 1000}s.`,
+                    `(age ${Math.round(Math.max(0, now - lockMtime))}ms). ` +
+                    `Returning immediately; polling every ${LOCK_POLL_MS / 1000}s, cleanup after ${LOCK_RETRY_MS / 1000}s.`,
             )
         }
         observations.set(key, { firstObservedAt: now })
-        throw new ShadowIndexLockError(
-            lockPath,
-            "waiting",
-            LOCK_RETRY_MS + RETRY_BUFFER_MS,
-            waitingMessage(lockPath, LOCK_RETRY_MS / 1000),
-        )
+        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage(lockPath))
     }
 
     const elapsed = now - observed.firstObservedAt
     if (elapsed < LOCK_RETRY_MS) {
-        const remaining = LOCK_RETRY_MS - elapsed
-        Logger.debug(
-            `[Task ${taskId}] Shadow index lock still present after ${Math.round(elapsed)}ms; ` +
-                `cleanup in ${Math.ceil(remaining / 1000)}s: ${lockPath}`,
-        )
-        throw new ShadowIndexLockError(
-            lockPath,
-            "waiting",
-            remaining + RETRY_BUFFER_MS,
-            waitingMessage(lockPath, Math.ceil(remaining / 1000)),
-        )
+        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage(lockPath))
     }
 
     Logger.info(`[Task ${taskId}] Removing stale shadow index lock after ${Math.round(elapsed)}ms: ${lockPath}`)
@@ -153,34 +127,19 @@ export async function assertIndexAvailable(shadowGitPath: string, taskId: string
         await fs.rm(lockPath, { force: true })
     } catch (error) {
         Logger.error(`[Task ${taskId}] Failed to remove shadow index lock: ${lockPath}`, error)
-        throw new ShadowIndexLockError(
-            lockPath,
-            "waiting",
-            LOCK_RETRY_MS + RETRY_BUFFER_MS,
-            waitingMessage(lockPath, LOCK_RETRY_MS / 1000),
-        )
+        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage(lockPath))
     }
     if ((await readLockMtime(lockPath)) !== undefined) {
         Logger.warn(`[Task ${taskId}] Shadow index lock still exists after removal; retrying cleanup later: ${lockPath}`)
-        throw new ShadowIndexLockError(
-            lockPath,
-            "waiting",
-            LOCK_RETRY_MS + RETRY_BUFFER_MS,
-            waitingMessage(lockPath, LOCK_RETRY_MS / 1000),
-        )
+        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage(lockPath))
     }
 
     observations.set(key, { firstObservedAt: observed.firstObservedAt, removedAt: Date.now() })
     Logger.info(
-        `[Task ${taskId}] Stale shadow index lock removed; waiting ${LOCK_RETRY_MS / 1000}s ` +
-            `to confirm it stays absent before reusing shadow git: ${lockPath}`,
+        `[Task ${taskId}] Stale shadow index lock removed; confirming every ${LOCK_POLL_MS / 1000}s ` +
+            `for ${LOCK_RETRY_MS / 1000}s before reusing shadow git: ${lockPath}`,
     )
-    throw new ShadowIndexLockError(
-        lockPath,
-        "verifying",
-        LOCK_RETRY_MS + RETRY_BUFFER_MS,
-        verifyingMessage(lockPath, LOCK_RETRY_MS / 1000),
-    )
+    throw new ShadowIndexLockError(lockPath, "verifying", verifyingMessage(lockPath, LOCK_RETRY_MS / 1000))
 }
 
 /** Owns the single scheduled retry for one task's shadow index lock recovery. */
@@ -190,12 +149,10 @@ export class LockRetryScheduler {
     schedule(taskId: string, delayMs: number, retry: () => boolean): void {
         if (this.timer) return
         const waitMs = Math.max(0, Math.ceil(delayMs))
-        Logger.info(`[Task ${taskId}] Scheduling checkpoint lock recovery retry in ${Math.ceil(waitMs / 1000)}s`)
         this.timer = setTimeout(() => {
             this.timer = undefined
-            Logger.info(`[Task ${taskId}] Running scheduled checkpoint lock recovery retry`)
             if (!retry()) {
-                Logger.debug(`[Task ${taskId}] Scheduled checkpoint lock recovery retry was not admitted`)
+                Logger.debug(`[Task ${taskId}] Scheduled checkpoint lock retry was not admitted`)
             }
         }, waitMs)
     }
