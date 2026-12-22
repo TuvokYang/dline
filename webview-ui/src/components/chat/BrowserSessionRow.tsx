@@ -10,7 +10,6 @@ import { ChatRowContent } from "@/components/chat/ChatRow"
 import { CheckpointMarker } from "@/components/chat/chat-view/components/messages/CheckpointMarker"
 import type { BrowserSessionEnd } from "@/components/chat/chat-view/utils/chatRowKinds"
 import { resolveMessageRowExpanded } from "@/components/chat/chat-view/utils/messageUtils"
-import { TOOL_RESPONSE_MAX_HEIGHT } from "@/components/chat/constants"
 import { ThinkingRow } from "@/components/chat/ThinkingRow"
 import {
     StatusLabel,
@@ -130,10 +129,7 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
         )
     }
     const frame = currentPage && displayState && (
-        <div
-            className="browser-pane card-scroll-inset min-w-0 overflow-auto bg-foreground/5 px-1.5"
-            data-testid="browser-session-frame"
-            style={{ maxHeight: `var(--frame-limit, ${TOOL_RESPONSE_MAX_HEIGHT})` }}>
+        <div className="browser-pane card-scroll-inset min-w-0 bg-foreground/5 px-1.5" data-testid="browser-session-frame">
             <div className="flex min-w-0 items-center gap-1.5 px-1.5 py-1 text-description">
                 <GlobeIcon aria-hidden className="size-3.5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate text-xs" data-testid="browser-session-url" title={url}>
@@ -180,9 +176,7 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
                 {t("chatRows.browser.consoleLogs")}
             </button>
             {consoleLogsExpanded && (
-                <pre
-                    className="card-scroll-inset h-32 overflow-auto px-2 text-xs whitespace-pre-wrap wrap-anywhere"
-                    key={currentPage.resultTs}>
+                <pre className="card-scroll-inset px-2 text-xs whitespace-pre-wrap wrap-anywhere" key={currentPage.resultTs}>
                     {displayState.consoleLogs || t("chatRows.browser.noNewLogs")}
                 </pre>
             )}
@@ -203,7 +197,7 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
                 </div>
             )}
             <div
-                className={cn(toolRow, "chat-message chat-output-stack overflow-y-auto")}
+                className={cn(toolRow, "chat-message chat-output-stack")}
                 data-testid={isFolded ? "browser-session-folded" : undefined}>
                 {!isFolded && <StatusRail status={status} testId="browser-session-accent" />}
                 <div className={cn(toolHeader, "shrink-0", !isFolded && "bg-foreground/5")}>
@@ -238,34 +232,36 @@ const BrowserSessionRow = memo((props: BrowserSessionRowProps) => {
                         )}
                     </button>
                 </div>
-                {!isFolded && frame}
                 {!isFolded && (
-                    <div
-                        className={cn(toolDetail, "browser-pane card-scroll-inset min-h-0 overflow-y-auto pl-5 pr-1.5")}
-                        data-testid="browser-session-steps"
-                        id={stepsId}>
-                        {steps.map(({ key, lead, action, page, pageIndex }) => (
-                            <div className="pb-1" data-testid="browser-session-step" key={key}>
-                                {lead.map(renderLead)}
-                                {action && (
-                                    <button
-                                        aria-pressed={page ? page === currentPage : undefined}
-                                        className="flex w-full min-w-0 items-center gap-2 rounded-sm border-0 bg-transparent py-1 px-0 text-left text-sm text-foreground cursor-pointer disabled:cursor-default aria-pressed:bg-foreground/10"
-                                        data-testid="browser-session-step-action"
-                                        disabled={!page}
-                                        onClick={() => pageIndex !== undefined && showPage(pageIndex)}
-                                        type="button">
-                                        <BrowserActionIcon action={action.action} />
-                                        <span className="min-w-0 wrap-anywhere">{describeBrowserAction(action, t)}</span>
-                                        {pageIndex !== undefined && (
-                                            <span className="shrink-0 text-description text-xs">
-                                                {t("chatRows.browser.page", { page: pageIndex + 1 })}
-                                            </span>
-                                        )}
-                                    </button>
-                                )}
-                            </div>
-                        ))}
+                    <div className="min-h-0 overflow-y-auto overscroll-x-contain">
+                        {frame}
+                        <div
+                            className={cn(toolDetail, "browser-pane card-scroll-inset min-w-0 pl-5 pr-1.5")}
+                            data-testid="browser-session-steps"
+                            id={stepsId}>
+                            {steps.map(({ key, lead, action, page, pageIndex }) => (
+                                <div className="pb-1" data-testid="browser-session-step" key={key}>
+                                    {lead.map(renderLead)}
+                                    {action && (
+                                        <button
+                                            aria-pressed={page ? page === currentPage : undefined}
+                                            className="flex w-full min-w-0 items-center gap-2 rounded-sm border-0 bg-transparent py-1 px-0 text-left text-sm text-foreground cursor-pointer disabled:cursor-default aria-pressed:bg-foreground/10"
+                                            data-testid="browser-session-step-action"
+                                            disabled={!page}
+                                            onClick={() => pageIndex !== undefined && showPage(pageIndex)}
+                                            type="button">
+                                            <BrowserActionIcon action={action.action} />
+                                            <span className="min-w-0 wrap-anywhere">{describeBrowserAction(action, t)}</span>
+                                            {pageIndex !== undefined && (
+                                                <span className="shrink-0 text-description text-xs">
+                                                    {t("chatRows.browser.page", { page: pageIndex + 1 })}
+                                                </span>
+                                            )}
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
                     </div>
                 )}
             </div>

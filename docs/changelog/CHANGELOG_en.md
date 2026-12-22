@@ -82,3 +82,4 @@
 - Quota reset times use the local time zone.
 - Antigravity usage queries now retry after temporary failures and show the error alongside the last reading and its timestamp.
 - Moonshot models now declare native tool calling and pass the selected thinking effort to the request.
+- Chat cards now scroll inside the card with a fixed header, capped at 60vh by default and 200vh for report, plan, and completion cards.

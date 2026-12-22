@@ -44,8 +44,11 @@ export function KillCommandRowView({
     const [open, setOpen] = useState(false)
     const { expanded, onToggle } = expansion ?? { expanded: open, onToggle: () => setOpen(!open) }
     return (
-        <div className={cn(toolRow, "@container")} data-phase={outcome.phase} data-testid="kill-command-result">
-            <div className={toolHeader}>
+        <div
+            className={cn(toolRow, "@container flex max-h-[60vh] min-h-0 flex-col")}
+            data-phase={outcome.phase}
+            data-testid="kill-command-result">
+            <div className={cn(toolHeader, "shrink-0")}>
                 <button
                     aria-controls={detailsId}
                     aria-expanded={expanded}
@@ -85,7 +88,7 @@ export function KillCommandRowView({
                 )}
             </div>
             <div
-                className="min-w-0 px-1.5 py-1 text-sm wrap-anywhere"
+                className="min-h-0 min-w-0 overflow-y-auto overscroll-x-contain px-1.5 py-1 text-sm wrap-anywhere"
                 data-testid="kill-command-scroll"
                 hidden={!expanded}
                 id={detailsId}>

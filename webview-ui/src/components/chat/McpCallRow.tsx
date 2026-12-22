@@ -85,10 +85,7 @@ const McpCallRow = ({ activity, message, messages, isExpanded, onToggleExpand }:
         request.type === "use_mcp_tool" ? server?.tools?.find((tool) => tool.name === request.toolName)?.description || "" : ""
 
     return (
-        <div
-            className={cn(toolRow, "chat-output-stack overflow-y-auto", timed && "@container")}
-            data-status={status}
-            data-testid="mcp-call">
+        <div className={cn(toolRow, "chat-output-stack", timed && "@container")} data-status={status} data-testid="mcp-call">
             {(activity || showCard) && <StatusRail status={status} testId="mcp-accent" />}
             <div className={cn(toolHeader, "shrink-0", timed && [timedHeader, "items-start"], showCard && "bg-foreground/5")}>
                 <button

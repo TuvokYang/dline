@@ -2,7 +2,6 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import React, { useMemo } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import CodeAccordian from "../common/CodeAccordian"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 
 interface SearchResultsDisplayProps {
     content: string
@@ -86,6 +85,7 @@ const SearchResultsDisplay: React.FC<SearchResultsDisplayProps> = ({
 
     return (
         <div
+            className="flex max-h-[60vh] min-h-0 flex-col"
             style={{
                 borderRadius: 3,
                 backgroundColor: "var(--vscode-textCodeBlock-background)",
@@ -94,6 +94,7 @@ const SearchResultsDisplay: React.FC<SearchResultsDisplayProps> = ({
             }}>
             <div
                 aria-label={isExpanded ? t("chatRows.searchResults.collapse") : t("chatRows.searchResults.expand")}
+                className="shrink-0"
                 onClick={onToggleExpand}
                 onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
@@ -133,7 +134,7 @@ const SearchResultsDisplay: React.FC<SearchResultsDisplayProps> = ({
 
             {isExpanded && (
                 <div
-                    className={TOOL_RESPONSE_SCROLL_CLASS}
+                    className="min-h-0 overflow-y-auto overscroll-x-contain"
                     data-testid="multi-workspace-search-scroll"
                     style={{ padding: "10px", borderTop: "1px solid var(--vscode-editorGroup-border)" }}>
                     {/* Summary line */}

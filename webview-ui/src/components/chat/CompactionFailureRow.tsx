@@ -49,8 +49,8 @@ export function CompactionFailureRow({ reason, error, expanded, onToggle }: Fail
     const showFull = open && clipped
     const remainder = message && message !== first ? (reason ? message : message.slice(first.length).trimStart()) : undefined
     return (
-        <div className="min-w-0 overflow-hidden rounded-sm" data-testid="compaction-error-box">
-            <div className={cn("relative flex min-h-7 items-center gap-1.5 px-1.5", open && "bg-foreground/15")}>
+        <div className="flex max-h-[60vh] min-h-0 min-w-0 flex-col overflow-hidden rounded-sm" data-testid="compaction-error-box">
+            <div className={cn("relative flex min-h-7 shrink-0 items-center gap-1.5 px-1.5", open && "bg-foreground/15")}>
                 <FoldVerticalIcon aria-hidden="true" className={cn(toolIcon, "text-description")} />
                 <span
                     className={cn(
@@ -82,7 +82,7 @@ export function CompactionFailureRow({ reason, error, expanded, onToggle }: Fail
             </div>
             {expandable && (
                 <div
-                    className="card-scroll-inset ph-no-capture max-h-[40vh] overflow-y-auto overscroll-contain bg-foreground/5 px-2 text-sm whitespace-pre-wrap wrap-anywhere select-text"
+                    className="card-scroll-inset ph-no-capture min-h-0 overflow-y-auto overscroll-x-contain bg-foreground/5 px-2 text-sm whitespace-pre-wrap wrap-anywhere select-text"
                     hidden={!open}
                     id={id}>
                     {structured ? (

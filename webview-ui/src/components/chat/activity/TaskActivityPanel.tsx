@@ -326,7 +326,7 @@ export function TaskActivityPanel({
                     const subagentDetail = isSubagent ? parseSubagentActivityDetail(activity.detail) : undefined
                     return (
                         <div
-                            className={cn(toolRow, "@container chat-output-stack overflow-y-auto")}
+                            className={cn(toolRow, "@container chat-output-stack")}
                             data-activity-id={activity.activityId}
                             data-activity-status={activity.status}
                             data-testid="activity-item"
@@ -411,7 +411,12 @@ export function TaskActivityPanel({
                             )}
                             {isExpanded && (
                                 <div
-                                    className={cn(toolDetail, isSubagent ? "shrink-0" : "flex min-h-0 flex-col")}
+                                    className={cn(
+                                        toolDetail,
+                                        isSubagent
+                                            ? "flex min-h-0 flex-col overflow-y-auto overscroll-x-contain"
+                                            : "flex min-h-0 flex-col",
+                                    )}
                                     data-testid="activity-body">
                                     {activity.kind === "command" ? (
                                         <ToolBody command>

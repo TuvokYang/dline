@@ -96,7 +96,7 @@ export const RowContent: React.FC<RowContentProps> = ({
     if (isToolGroup(row)) {
         return (
             <div>
-                <div className="chat-card-viewport max-h-[min(60vh,80cqh)]" data-testid="tool-group-scroll">
+                <div className="chat-card-viewport" data-testid="tool-group-scroll">
                     <ToolGroupRenderer allMessages={modifiedMessages} isLastGroup={isLastToolActivity} messages={row} />
                 </div>
                 {attachedCheckpoints.map((checkpoint) => (

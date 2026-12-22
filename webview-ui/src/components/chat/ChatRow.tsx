@@ -1397,9 +1397,11 @@ export const ChatRowContent = memo(
                             active.interactionId === message.interactionId &&
                             taskViewState?.input.enabled === true
                         return (
-                            <div className={multiline ? "w-full" : "w-fit max-w-full"} data-testid="followup-question">
+                            <div
+                                className={cn("flex min-h-0 flex-col", multiline ? "w-full" : "w-fit max-w-full")}
+                                data-testid="followup-question">
                                 <PreviewDisclosure
-                                    bodyClassName="px-2 py-1.5"
+                                    bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain px-2 py-1.5"
                                     icon={<MessageCircleQuestionIcon className={toolIconClass} />}
                                     summary={question?.replace(/\s+/g, " ").trim()}
                                     title={t("chatRows.header.question")}>
@@ -1440,6 +1442,7 @@ export const ChatRowContent = memo(
                         const newTask = parseNewTaskAsk(message.text)
                         return (
                             <PreviewDisclosure
+                                bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain"
                                 icon={<ListPlusIcon className={toolIconClass} />}
                                 summary={newTask.task}
                                 title={t("chatRows.header.newTask")}>
@@ -1461,6 +1464,7 @@ export const ChatRowContent = memo(
                         }
                         return (
                             <PreviewDisclosure
+                                bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain"
                                 icon={<GitBranchPlusIcon className={toolIconClass} />}
                                 summary={spawnTask}
                                 title={t("chatRows.header.spawnTask", { ask: pendingApproval })}>
@@ -1475,12 +1479,10 @@ export const ChatRowContent = memo(
                     case "condense":
                         return (
                             <PreviewDisclosure
-                                bodyClassName="flex min-h-0 flex-col py-1.5"
+                                bodyClassName="flex min-h-0 flex-col overflow-y-auto overscroll-x-contain py-1.5"
                                 icon={<FoldVerticalIcon className={toolIconClass} />}
                                 title={t("chatRows.header.condense")}>
-                                <SummaryScrollContainer className="min-h-0">
-                                    <NewTaskPreview task={message.text || ""} />
-                                </SummaryScrollContainer>
+                                <NewTaskPreview task={message.text || ""} />
                             </PreviewDisclosure>
                         )
                     case "report_bug":

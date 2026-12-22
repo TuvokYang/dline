@@ -252,11 +252,21 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
     }
 
     /* The messages or activity scroller supplies the block size, excluding header and composer. */
-    /* Groups arrange independent cards; they do not own another scroll region. */
+    /* A card owns one inner scroll region; its wrapper never scrolls and keeps the title fixed. */
+    .chat-card-viewport {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    .chat-card-viewport > * {
+        min-height: 0;
+    }
+
+    /* Lists with one card per item keep scrolling the conversation instead of clipping every item. */
     .chat-card-viewport:not(:has(> .diff-edit-list, > .subagent-group)) {
-        max-height: 80cqh;
-        overflow-y: auto;
-        overscroll-behavior-x: contain;
+        max-height: 60vh;
     }
 
     /* Subtract the fixed header, and in chat also account for the row's top padding. */
@@ -265,7 +275,7 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
     }
 
     .chat-card-viewport .preview-card {
-        --preview-height: min(60vh - var(--spacing) * 7, max(10vh, 80cqh - var(--spacing) * 9.5));
+        --preview-height: min(60vh - var(--spacing) * 7, max(10vh, 60vh - var(--spacing) * 9.5));
     }
 
     /* Keep ultrawide content intact when the minimum playback area is taller than the picture. */
@@ -282,41 +292,44 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         aspect-ratio: auto 16 / 9;
     }
 
-    /* Each open section needs space for its label and at least one line.
-       In short lists let the item scroll as a whole, including its metadata. */
+    /* A subagent card keeps its header fixed; each open section is its own scroller. */
     .subagent-sections .subagent-section {
         min-height: 0;
         overflow-y: auto;
     }
 
-    @container (height < 390px) {
-        .subagent-work .subagent-sections {
-            flex: none;
-        }
+    /* The hook card keeps its status header fixed and scrolls the hook output. */
+    .hook-message-box {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-height: 0;
+    }
 
-        .subagent-sections .subagent-section {
-            overflow: visible;
-        }
+    .hook-message-box > .command-result {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: hidden;
     }
 
     /* Pass the remaining row height through to the card's own scrolling body. */
-    .chat-card-viewport:has(> .card-column, > .preview-disclosure .summary-scroll),
     .preview-disclosure:has(.summary-scroll) {
         display: flex;
         flex-direction: column;
     }
 
-    /* Let variable output shrink before the heading. A very tall heading can still scroll. */
+    /* Let variable output shrink before the heading; the card itself never scrolls. */
     .chat-output-stack {
-        --tool-height: 80cqh;
+        --tool-height: 60vh;
         display: flex;
         flex-direction: column;
+        min-height: 0;
         max-height: var(--tool-height);
-        overflow-y: auto;
+        overflow: hidden;
     }
 
     .chat-card-viewport > .chat-output-stack {
-        --tool-height: calc(80cqh - var(--spacing) * 2.5);
+        --tool-height: calc(60vh - var(--spacing) * 2.5);
     }
 
     .tool-body {
@@ -349,10 +362,14 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         flex-shrink: 0;
     }
 
-    /* The two text panes own scrolling, not their controls or wrappers. */
-    .command-panes > .command-line,
-    .command-panes > .command-result {
+    /* The text panes own scrolling, not their controls or wrappers. */
+    .command-panes > .command-line {
         overflow: visible;
+    }
+
+    .command-panes > .command-result {
+        min-height: 0;
+        overflow: hidden;
     }
 
     /* The command shares a row with its disclosure. End the pane after the last
@@ -415,9 +432,12 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
         overflow: visible;
     }
 
-    /* When even the controls won't fit, give the card one continuous scroll. */
+    /* When even the controls won't fit, give the body one continuous scroll. */
     .command-panes[data-single-scroll] {
-        flex: none;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior-x: contain;
     }
 
     .command-panes[data-single-scroll] > *,
@@ -459,6 +479,18 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
             var(--vscode-sideBar-background, var(--vscode-editor-background))
         );
         --menu-stroke: color-mix(in srgb, var(--vscode-foreground) 18%, var(--menu-surface));
+    }
+
+    /* Worktree dialogs sit above the dimmed editor: keep their toolkit controls on the same raised
+       neutral surface as the composer menu and give the compact buttons the shared 4px radius. */
+    .worktree-dialog {
+        --corner-radius-round: 4;
+    }
+
+    .worktree-field {
+        --input-background: color-mix(in srgb, var(--vscode-foreground) 8%, var(--menu-surface, var(--sidebar-surface)));
+        --input-foreground: var(--vscode-foreground);
+        --dropdown-border: var(--menu-stroke, color-mix(in srgb, var(--vscode-foreground) 18%, var(--sidebar-surface)));
     }
 
     .composer-option:hover,

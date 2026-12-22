@@ -142,7 +142,7 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
     }
     return (
         <section
-            className="preview-card max-h-[60vh] min-w-0 overflow-auto"
+            className="preview-card flex max-h-[60vh] min-h-0 min-w-0 flex-col overflow-hidden"
             data-testid="preview-card"
             ref={card}
             style={{ maxWidth: ratio && !issue ? `max(6rem, calc(var(--preview-height) * ${ratio}))` : undefined }}>
@@ -155,7 +155,7 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
                         </>
                     )
                 }
-                bodyClassName="max-h-(--preview-height) overflow-auto"
+                bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain"
                 expansion={inline || !published ? disclosure : undefined}
                 headerTestId="preview-header"
                 icon={<EyeIcon aria-hidden="true" className={toolIcon} />}

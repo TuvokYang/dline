@@ -216,20 +216,15 @@ folderE2e(
                 .poll(() => outputScroll.evaluate((element) => Number.parseFloat(getComputedStyle(element).maxHeight)))
                 .toBeGreaterThan(120)
             const expandedMetrics = await outputScroll.evaluate((element) => ({
-                maxHeight: getComputedStyle(element).maxHeight,
                 overflowY: getComputedStyle(element).overflowY,
                 clientHeight: element.clientHeight,
                 scrollHeight: element.scrollHeight,
+                viewportHeight: window.innerHeight,
             }))
-            const area = await expandedCommandRow.evaluate((card) => {
-                const scroller = card.closest('[data-virtuoso-scroller="true"]')
-                if (!scroller) throw new Error("Command card is outside the message area")
-                return { height: scroller.getBoundingClientRect().height, card: card.getBoundingClientRect().height }
-            })
+            const cardHeight = await expandedCommandRow.evaluate((card) => card.getBoundingClientRect().height)
             expect(expandedMetrics.overflowY).toBe("auto")
             expect(expandedMetrics.scrollHeight).toBeGreaterThan(expandedMetrics.clientHeight)
-            expect(Number.parseFloat(expandedMetrics.maxHeight)).toBeCloseTo(area.height * 0.8, 0)
-            expect(area.card).toBeLessThanOrEqual(area.height * 0.8 + 0.5)
+            expect(cardHeight).toBeLessThanOrEqual(expandedMetrics.viewportHeight * 0.6 + 0.5)
             expect(await outputScroll.getByText(`${outputPrefix}0`, { exact: false }).count()).toBeGreaterThan(0)
 
             const screenshotPath = testInfo.outputPath("command-output-expanded.png")

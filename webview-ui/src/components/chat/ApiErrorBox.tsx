@@ -209,24 +209,27 @@ export function ApiErrorBox({
     ].join("\n")
     return (
         <div
-            className={cn("overflow-hidden rounded-sm", framed ? "border border-error/50 bg-error/10" : "bg-foreground/5")}
+            className={cn(
+                "flex min-h-0 flex-col overflow-hidden rounded-sm",
+                framed ? "border border-error/50 bg-error/10" : "bg-foreground/5",
+            )}
             data-testid={testId}>
-            <div className="p-3">
-                <div className="flex items-center justify-between gap-2 text-error">
-                    <div className="flex min-w-0 items-center gap-2">
-                        <TriangleAlertIcon className="size-3 shrink-0" />
-                        <div className="font-medium text-xs">{displayTitle}</div>
-                    </div>
-                    {copyable && (
-                        <CopyButton
-                            ariaLabel={t("chatRows.common.copyError")}
-                            className="shrink-0 text-error"
-                            textToCopy={copyText}
-                            writeText={writeApiErrorToClipboard}
-                        />
-                    )}
+            <div className="flex shrink-0 items-center justify-between gap-2 p-3 pb-0 text-error">
+                <div className="flex min-w-0 items-center gap-2">
+                    <TriangleAlertIcon className="size-3 shrink-0" />
+                    <div className="font-medium text-xs">{displayTitle}</div>
                 </div>
-                <div className="mt-3 whitespace-pre-wrap break-words text-foreground text-xs" data-testid={`${testId}-message`}>
+                {copyable && (
+                    <CopyButton
+                        ariaLabel={t("chatRows.common.copyError")}
+                        className="shrink-0 text-error"
+                        textToCopy={copyText}
+                        writeText={writeApiErrorToClipboard}
+                    />
+                )}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-x-contain p-3">
+                <div className="whitespace-pre-wrap break-words text-foreground text-xs" data-testid={`${testId}-message`}>
                     {details.message}
                 </div>
                 {metadata.length > 0 && (
@@ -259,7 +262,7 @@ export function ApiErrorBox({
                     </div>
                 )}
             </div>
-            {children && <div className="border-error/30 border-t bg-editor-background/30 px-3 py-2.5">{children}</div>}
+            {children && <div className="shrink-0 border-error/30 border-t bg-editor-background/30 px-3 py-2.5">{children}</div>}
         </div>
     )
 }

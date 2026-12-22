@@ -357,29 +357,31 @@ folderE2e(
         ).toBe(true)
         await expect(output).toContainText("E2E_SUBAGENT_RENDERING_CHILD_DONE")
         await expect(output).toContainText("E2E_OUTPUT_END")
-        // Short lists scroll the entire item; tall lists leave its header in place.
+        // Every height keeps the item header fixed and scrolls each open section inside it.
         for (const height of [700, 1100]) {
             await page.setViewportSize({ width: 1200, height })
             await expect
                 .poll(() =>
                     subagentCard.evaluate((card) => {
-                        const list = card.closest('[data-virtuoso-scroller="true"]')
+                        const body = card.querySelector<HTMLElement>('[data-testid="subagent-item-body"]')
                         const section = card.querySelector<HTMLElement>('[data-testid="subagent-output-scroll"]')
-                        if (!list || !section) throw new Error("Subagent output is outside the message area")
-                        const short = list.clientHeight < 390
-                        const owner = short ? card : section
-                        owner.scrollTop = owner.scrollHeight
+                        const header = card.querySelector<HTMLElement>('[data-testid="subagent-item-header"]')
+                        if (!body || !section || !header) throw new Error("Subagent output is outside the message area")
+                        const headerTop = header.getBoundingClientRect().top
+                        body.scrollTop = body.scrollHeight
+                        const bodyScrollTop = body.scrollTop
+                        section.scrollTop = section.scrollHeight
                         return {
-                            short,
-                            bounded: card.getBoundingClientRect().height <= list.getBoundingClientRect().height * 0.8 + 1,
-                            fits: [card, section].every((node) => node.scrollWidth <= node.clientWidth + 1),
-                            scrollable: getComputedStyle(owner).overflowY === "auto" && owner.scrollTop > 0,
-                            atEnd: owner.scrollHeight - owner.scrollTop - owner.clientHeight <= 1,
-                            nested: short && section.scrollHeight > section.clientHeight + 1,
+                            bounded: card.getBoundingClientRect().height <= window.innerHeight * 0.6 + 1,
+                            fits: [card, body, section].every((node) => node.scrollWidth <= node.clientWidth + 1),
+                            outerScrolls: getComputedStyle(body).overflowY === "auto" || bodyScrollTop > 0 || body.scrollTop > 0,
+                            scrollable: getComputedStyle(section).overflowY === "auto" && section.scrollTop > 0,
+                            atEnd: section.scrollHeight - section.scrollTop - section.clientHeight <= 1,
+                            headerFixed: Math.abs(header.getBoundingClientRect().top - headerTop) <= 1,
                         }
                     }),
                 )
-                .toEqual({ short: height === 700, bounded: true, fits: true, scrollable: true, atEnd: true, nested: false })
+                .toEqual({ bounded: true, fits: true, outerScrolls: false, scrollable: true, atEnd: true, headerFixed: true })
         }
         await captureRegion(folderHost.app, subagentCard, e2e.info().outputPath("subagent-bounded-sections.png"))
         await page.setViewportSize({ width: 1200, height: 800 })

@@ -101,13 +101,13 @@ export const FocusChainChangeRow: React.FC<FocusChainChangeRowProps> = ({
     const toggleLabel = isExpanded ? t("chatRows.focusChain.collapse") : t("chatRows.focusChain.expand")
 
     return (
-        <div className="min-w-0 overflow-hidden rounded-sm">
+        <div className="flex max-h-[60vh] min-h-0 min-w-0 flex-col overflow-hidden rounded-sm">
             {(reason || applied || autoApproved) && (
                 <button
                     aria-expanded={isExpanded}
                     aria-label={toggleLabel}
                     className={cn(
-                        "flex min-h-7 w-full cursor-pointer items-center gap-1.5 border-0 px-1.5 py-0.5 text-left text-sm text-foreground focus-visible:-outline-offset-2",
+                        "flex min-h-7 w-full shrink-0 cursor-pointer items-center gap-1.5 border-0 px-1.5 py-0.5 text-left text-sm text-foreground focus-visible:-outline-offset-2",
                         isExpanded ? "bg-foreground/15" : "bg-transparent hover:bg-toolbar-hover",
                     )}
                     disabled={!onToggleExpand}
@@ -147,7 +147,7 @@ export const FocusChainChangeRow: React.FC<FocusChainChangeRowProps> = ({
 
             {isExpanded && (
                 <div
-                    className="card-scroll-inset max-h-[80vh] overflow-y-auto bg-foreground/5 px-2 py-0.5 wrap-anywhere"
+                    className="card-scroll-inset min-h-0 overflow-y-auto overscroll-x-contain bg-foreground/5 px-2 py-0.5 wrap-anywhere"
                     data-testid="focus-chain-change-details">
                     {title && <div className="text-base font-bold">{title}</div>}
 

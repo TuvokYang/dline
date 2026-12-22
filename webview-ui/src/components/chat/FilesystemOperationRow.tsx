@@ -114,12 +114,12 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
     const reasonId = useId()
     return (
         <section
-            className="file-edit-list @container min-w-0 overflow-hidden rounded-sm"
+            className="file-edit-list @container flex max-h-[60vh] min-h-0 min-w-0 flex-col overflow-hidden rounded-sm"
             data-status={status}
             data-testid="filesystem-operation">
             <div
                 className={cn(
-                    "relative flex min-h-7 items-center gap-1.5 px-1.5 text-sm text-foreground",
+                    "relative flex min-h-7 shrink-0 items-center gap-1.5 px-1.5 text-sm text-foreground",
                     isExpanded ? "bg-foreground/15" : "hover:bg-toolbar-hover",
                 )}>
                 <button
@@ -159,7 +159,9 @@ export function FilesystemOperationRow({ presentation, isExpanded, onToggleExpan
                 </span>
             </div>
             {isExpanded && (
-                <div className="space-y-1 bg-foreground/5 p-2 [overflow-wrap:anywhere]" id={detailsId}>
+                <div
+                    className="min-h-0 space-y-1 overflow-y-auto overscroll-x-contain bg-foreground/5 p-2 [overflow-wrap:anywhere]"
+                    id={detailsId}>
                     <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
                         <dt className="text-description">
                             {t(destination ? "chatRows.filesystem.source" : "chatRows.filesystem.target")}

@@ -71,7 +71,7 @@ const CodeAccordian = ({
     return (
         <div
             className={cn(
-                "overflow-hidden",
+                "flex max-h-[60vh] min-h-0 flex-col overflow-hidden",
                 fileEdit ? "file-edit-list rounded-lg" : "bg-code rounded-xs border border-editor-group-border",
             )}>
             {(path || isFeedback || isConsoleLogs) && (
@@ -79,7 +79,7 @@ const CodeAccordian = ({
                     aria-expanded={isExpanded}
                     aria-label={t(isExpanded ? "shell.codeAccordian.collapse" : "shell.codeAccordian.expand")}
                     className={cn(
-                        "text-description flex items-center cursor-pointer select-none w-full px-2.5",
+                        "text-description flex shrink-0 items-center cursor-pointer select-none w-full px-2.5",
                         fileEdit ? "h-auto min-h-7 py-0.5 aria-expanded:bg-foreground/15 hover:bg-toolbar-hover" : "py-[9px]",
                         isLoading && "cursor-wait opacity-70",
                     )}
@@ -120,7 +120,7 @@ const CodeAccordian = ({
             )}
             {(!(path || isFeedback || isConsoleLogs) || isExpanded) && (
                 <div
-                    className="card-scroll-inset overflow-auto max-h-80 max-w-full [--code-block-padding:5px_10px]"
+                    className="card-scroll-inset min-h-0 overflow-auto overscroll-x-contain max-w-full [--code-block-padding:5px_10px]"
                     ref={codeContainerRef}>
                     <CodeBlock
                         source={`${"```"}${diff !== undefined ? "diff" : inferredLanguage}\n${(

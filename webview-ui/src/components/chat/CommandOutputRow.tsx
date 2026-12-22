@@ -135,9 +135,9 @@ export const CommandOutputContent = memo(
                 <div
                     aria-label={t("chatRows.common.output")}
                     className={cn(
-                        "tool-result-content terminal-text terminal-lines card-scroll-inset text-code-foreground overflow-auto overscroll-x-contain",
+                        "tool-result-content terminal-text terminal-lines card-scroll-inset min-h-0 text-code-foreground overflow-auto overscroll-contain",
                         preview,
-                        isOutputFullyExpanded ? "max-h-[80cqh]" : "max-h-(--output-preview)",
+                        !isOutputFullyExpanded && "max-h-(--output-preview)",
                         pages.overflow && !isOutputFullyExpanded && "command-output-preview",
                     )}
                     data-testid="command-output-scroll"
@@ -214,10 +214,7 @@ export const CommandOutputRow = memo(function CommandOutputRow({
     const active = status === "running" || status === "pending"
     const { command, workingDirectory, output, requestsApproval } = readCommandRow(message)
     return (
-        <div
-            className={cn(toolRow, "@container chat-output-stack overflow-y-auto")}
-            data-status={status}
-            data-testid="command-card">
+        <div className={cn(toolRow, "@container chat-output-stack")} data-status={status} data-testid="command-card">
             {!isCollapsed && <StatusRail status={status} testId="command-status-accent" />}
             {command && (
                 <div

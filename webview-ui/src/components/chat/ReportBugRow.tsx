@@ -18,7 +18,10 @@ export function ReportBugRow({ message }: { message: UiMessage }) {
     const selection = useAnchorSelection(message)
     const data = message.text ?? ""
     return (
-        <PreviewDisclosure icon={<BugIcon className={toolIcon} />} title={t("chatRows.header.reportBug")}>
+        <PreviewDisclosure
+            bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain"
+            icon={<BugIcon className={toolIcon} />}
+            title={t("chatRows.header.reportBug")}>
             <div data-testid="report-bug-card">
                 {selection ? (
                     <ReportBugPreview
