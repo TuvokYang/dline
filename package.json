@@ -427,6 +427,7 @@
         "changelog:append": "node scripts/append-history.mjs",
         "changelog:check": "node scripts/extract-changelog-section.mjs --check",
         "protos": "node scripts/build-proto.mjs",
+        "watch:protos": "node scripts/build-proto.mjs --watch",
         "protos-python": "node scripts/build-python-proto.mjs",
         "download-ripgrep": "node scripts/download-ripgrep.mjs",
         "postprotos": "biome format src/shared/proto src/core/controller src/hosts/ webview-ui/src/services src/generated --write --no-errors-on-unmatched",
