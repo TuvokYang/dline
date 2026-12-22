@@ -1,5 +1,4 @@
 import type { FilesystemApprovalAction } from "@shared/AutoApprovalSettings"
-import { appName } from "@shared/brand/product"
 
 const plural = (count: number, singular: string, pluralForm = `${singular}s`) => `${count} ${count === 1 ? singular : pluralForm}`
 type ScaleArgs = { count: number; files?: number; truncated: boolean }
@@ -16,10 +15,8 @@ export const timelineEn = {
     "chatInput.location.failed": "Could not confirm the working directory. Reopen the menu to retry.",
     "chatInput.location.worktree": "Git worktree",
     "chatInput.location.scope": "Switch the workspace for this task.",
-    "chatInput.welcome.current": ({ label, branch }: { label: string; branch: string }) => `${label} ${branch}`,
-    "chatInput.welcome.currentLabel": "Current:",
+    "chatInput.location.manage": "Manage worktrees…",
     "chatInput.welcome.detached": "detached HEAD",
-    "chatInput.welcome.worktrees": `View and manage git worktrees. Great for running parallel ${appName} tasks.`,
     "chatInput.timeline.collapseAll": "Collapse all activity",
     "chatInput.timeline.expandAll": "Expand all activity",
     "chatInput.timeline.bottom": "Scroll to bottom",

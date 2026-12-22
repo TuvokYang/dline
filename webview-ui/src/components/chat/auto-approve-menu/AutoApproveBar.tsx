@@ -1,3 +1,4 @@
+import { TrackWorktreeViewOpenedRequest } from "@shared/proto/dline/worktree"
 import { AnimatePresence } from "framer-motion"
 import { ShieldCheckIcon } from "lucide-react"
 import { forwardRef, useCallback, useRef, useState } from "react"
@@ -5,6 +6,7 @@ import { useMenuBounds } from "@/components/common/PopupModalContainer"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useAutoApproveActions } from "@/hooks/useAutoApproveActions"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { WorktreeServiceClient } from "@/services/grpc-client"
 import { ChatUiText } from "../chat-view/components/ChatUiText"
 import { MenuBounds } from "../input/ComposerMenu"
 import { ComposerMenuButton } from "../input/ComposerMenuButton"
@@ -24,12 +26,19 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
     const {
         yoloModeToggled,
         navigateToSettings,
+        navigateToWorktrees,
         workspaceRoots,
         primaryRootIndex,
         worktreesEnabled,
         taskViewState,
         commandDirectory,
     } = useExtensionState()
+    const openWorktreesView = useCallback(() => {
+        void WorktreeServiceClient.trackWorktreeViewOpened(TrackWorktreeViewOpenedRequest.create({ source: "menu_bar" })).catch(
+            console.error,
+        )
+        navigateToWorktrees()
+    }, [navigateToWorktrees])
     const directory =
         commandDirectory &&
         commandDirectory.taskId === taskViewState?.taskId &&
@@ -51,6 +60,7 @@ const AutoApproveBar = forwardRef<HTMLDivElement, AutoApproveBarProps>(({ style,
             <WorkspaceIndicator
                 directory={directory}
                 key={taskViewState?.taskInstanceId}
+                onManageWorktrees={openWorktreesView}
                 primary={primaryRootIndex}
                 roots={workspaceRoots ?? []}
                 worktreesEnabled={worktreesEnabled}

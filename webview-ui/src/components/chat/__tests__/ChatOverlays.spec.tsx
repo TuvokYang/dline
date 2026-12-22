@@ -1,7 +1,7 @@
 import { type FocusChainTiming, withChecklistTiming } from "@shared/focus-chain-utils"
 import { VcsType } from "@shared/multi-root/types"
 import { GetTodoPageResponse } from "@shared/proto/dline/task"
-import { CommandDirectoryResponse } from "@shared/proto/dline/worktree"
+import { CommandDirectoryResponse, MergeWorktreeResult } from "@shared/proto/dline/worktree"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
@@ -28,6 +28,15 @@ vi.mock("@/components/chat/UserInputMarkdownBody", () => ({
     UserInputMarkdownBody: ({ markdown }: { markdown: string }) => <span>{markdown}</span>,
 }))
 vi.mock("@/config/platform.config", () => ({ PLATFORM_CONFIG: { type: 0 }, PlatformType: { VSCODE: 0 } }))
+// FAST toolkit elements throw in jsdom when connected; render plain controls instead.
+vi.mock("@vscode/webview-ui-toolkit/react", async (importOriginal) => {
+    const original = await importOriginal<typeof import("@vscode/webview-ui-toolkit/react")>()
+    return {
+        ...original,
+        VSCodeButton: (props: Record<string, unknown>) => <button type="button" {...props} />,
+        VSCodeCheckbox: (props: Record<string, unknown>) => <input type="checkbox" {...props} />,
+    }
+})
 
 it.each(["en", "zh-CN"] as const)("scales only token counts in the %s rate tooltip", async (language) => {
     const user = userEvent.setup()
@@ -140,7 +149,7 @@ it("shows only the selected worktree and updates detached HEAD without implying 
     expect(screen.queryByRole("button", { name: /dev/ })).toBeNull()
 })
 
-it("uses the opening's confirmed command directory and keeps it after a failed worktree selection", async () => {
+it("prefetches the worktree list for the opening and keeps the confirmed directory after a failed selection", async () => {
     const user = userEvent.setup()
     const repo = { path: "/repo", vcs: VcsType.Git, worktree: { path: "/repo", branch: "dev" } }
     const directory = { taskId: "task", taskInstanceId: "opening", rootPath: repo.path }
@@ -148,13 +157,15 @@ it("uses the opening's confirmed command directory and keeps it after a failed w
     const rpc = vi
         .spyOn(WorktreeServiceClient, "commandDirectory")
         .mockResolvedValueOnce(CommandDirectoryResponse.create({ linked: [tree] }))
+        .mockResolvedValueOnce(CommandDirectoryResponse.create({ linked: [tree] }))
         .mockResolvedValueOnce(CommandDirectoryResponse.create({ error: "unavailable" }))
         .mockResolvedValueOnce(CommandDirectoryResponse.create({}))
     const props = { roots: [repo], primary: 0, worktreesEnabled: { user: true, featureFlag: true } }
     try {
         const { rerender } = render(<WorkspaceIndicator {...props} directory={directory} />)
         const trigger = screen.getByTestId("worktree-indicator")
-        expect(rpc).not.toHaveBeenCalled()
+        await waitFor(() => expect(rpc).toHaveBeenCalledTimes(1))
+        expect(rpc).toHaveBeenLastCalledWith(expect.objectContaining({ ...directory, selectPath: undefined }))
         await user.click(trigger)
         const option = await screen.findByRole("button", { name: /feature/ })
         await user.click(option)
@@ -170,6 +181,73 @@ it("uses the opening's confirmed command directory and keeps it after a failed w
     } finally {
         rpc.mockRestore()
     }
+})
+
+it("offers worktree merge actions without a standalone commit hash", async () => {
+    const user = userEvent.setup()
+    const repo = {
+        path: "/repo",
+        vcs: VcsType.Git,
+        worktree: { path: "/repo", branch: "dev", commit: "8a005238835114350b29403c079f1eb659cce361" },
+    }
+    const feature = {
+        path: "/repo/.worktrees/ws-106",
+        branch: "feature/ws-106",
+        commit: "5d326c2bf9d75ac06fc71343c77593a305e8a1c7",
+    }
+    const merge = vi.spyOn(WorktreeServiceClient, "mergeWorktree").mockResolvedValue(
+        MergeWorktreeResult.create({
+            success: true,
+            message: "merged into dev",
+            sourceBranch: feature.branch,
+            targetBranch: "dev",
+        }),
+    )
+    try {
+        render(
+            <WorkspaceIndicator
+                primary={0}
+                roots={[{ ...repo, linkedWorktrees: [feature] }]}
+                worktreesEnabled={{ user: true, featureFlag: true }}
+            />,
+        )
+        await user.click(screen.getByTestId("worktree-indicator"))
+        const menu = screen.getByRole("dialog")
+        expect(within(menu).queryByText(/8a005238/)).toBeNull()
+        expect(within(menu).queryByText(/5d326c2b/)).toBeNull()
+        await user.click(within(menu).getByRole("button", { name: "Merge into dev" }))
+        expect(await screen.findByRole("heading", { name: "Merge Worktree" })).toBeVisible()
+        fireEvent.click(screen.getByText("Merge"))
+        await waitFor(() =>
+            expect(merge).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    worktreePath: feature.path,
+                    targetBranch: "dev",
+                    deleteAfterMerge: true,
+                }),
+            ),
+        )
+        expect(await screen.findByText("merged into dev")).toBeVisible()
+    } finally {
+        merge.mockRestore()
+    }
+})
+
+it("opens the worktrees view from the worktree menu", async () => {
+    const user = userEvent.setup()
+    const onManageWorktrees = vi.fn()
+    render(
+        <WorkspaceIndicator
+            onManageWorktrees={onManageWorktrees}
+            primary={0}
+            roots={[{ path: "/repo", vcs: VcsType.Git, worktree: { path: "/repo", branch: "dev" } }]}
+            worktreesEnabled={{ user: true, featureFlag: true }}
+        />,
+    )
+    await user.click(screen.getByTestId("worktree-indicator"))
+    await user.click(screen.getByRole("button", { name: "Manage worktrees…" }))
+    expect(onManageWorktrees).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
 })
 
 it("opens the queue without a tooltip and keeps deliberate focus and hover hints", async () => {
