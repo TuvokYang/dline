@@ -4,8 +4,7 @@ import { fileExistsAtPath } from "@utils/fs"
 import path from "path"
 import type { BufferedUnifyStore } from "./backend/api/UnifyStore"
 import { openBufferedJsonlStore } from "./backend/jsonl/JsonlUnifyStore"
-import { readJsonl } from "./backend/jsonl/jsonl-utils"
-import { ensureTaskDirectoryExists, GlobalFileNames } from "./disk"
+import { ensureTaskDirectoryExists, GlobalFileNames, getSavedApiConversationHistory } from "./disk"
 
 /** ClineStorageMessage with the timestamp required by the buffered projection. */
 type IndexedApiMessage = ClineStorageMessage & { ts: number }
@@ -39,67 +38,73 @@ function normalizeIndexedApiMessages(messages: readonly unknown[]): IndexedApiMe
     return assignUniqueApiMessageTs(normalizeLegacyConversation(messages))
 }
 
-/**
- * API conversation history store backed by api_conversation_history.jsonl.
- *
- * Uses the backend-neutral buffered layer over the raw JSONL backend.
- */
+/** Legacy history is an import source. Only explicit mutations need a JSONL writer. */
 export class ApiConversation {
-    private store: BufferedUnifyStore<IndexedApiMessage>
+    private store?: BufferedUnifyStore<IndexedApiMessage>
+    private opening?: Promise<BufferedUnifyStore<IndexedApiMessage>>
+    private closed = false
 
-    private constructor(store: BufferedUnifyStore<IndexedApiMessage>) {
-        this.store = store
+    private constructor(
+        private readonly taskId: string,
+        private history: IndexedApiMessage[],
+    ) {}
+
+    static async open(taskId: string): Promise<ApiConversation> {
+        const history = await getSavedApiConversationHistory(taskId)
+        return new ApiConversation(taskId, assignUniqueApiMessageTs(history))
     }
 
-    /** Open (or create) the api_conversation_history.jsonl for a given task. */
-    static async open(taskId: string): Promise<ApiConversation> {
-        const dir = await ensureTaskDirectoryExists(taskId)
+    private writer(): Promise<BufferedUnifyStore<IndexedApiMessage>> {
+        if (this.closed) throw new Error("API conversation is closed")
+        this.opening ??= this.openWriter().catch((error) => {
+            this.opening = undefined
+            throw error
+        })
+        return this.opening
+    }
+
+    private async openWriter(): Promise<BufferedUnifyStore<IndexedApiMessage>> {
+        const dir = await ensureTaskDirectoryExists(this.taskId)
         const filePath = path.join(dir, GlobalFileNames.apiConversationHistory)
-        const targetExists = await fileExistsAtPath(filePath)
-        const targetNeedsMigration = targetExists && requiresIndexedApiMigration(await readJsonl<unknown>(filePath))
+        const seed = this.history.length > 0 && !(await fileExistsAtPath(filePath))
         const store = await openBufferedJsonlStore<IndexedApiMessage>(filePath, {
             schemaId: "api-conversation-message",
             ensureUniqueAppendTimestamp: true,
-            acceptInitialItem: (message) => message.ts > 0,
         })
-
-        if (!targetExists) {
-            const legacyPath = path.join(dir, "api_conversation_history.json")
-            if (await fileExistsAtPath(legacyPath)) {
-                const legacyMessages = await readJsonl<unknown>(legacyPath)
-                if (legacyMessages.length > 0) {
-                    await store.mutate((current) =>
-                        current.length > 0
-                            ? requiresIndexedApiMigration(current)
-                                ? normalizeIndexedApiMessages(current)
-                                : current
-                            : normalizeIndexedApiMessages(legacyMessages),
-                    )
-                }
+        try {
+            if (seed || requiresIndexedApiMigration(store.getAll())) {
+                // Recheck under the store lock so a concurrent writer wins over the backup.
+                await store.mutate((current) => {
+                    if (seed && current.length === 0) return this.history
+                    return requiresIndexedApiMigration(current) ? normalizeIndexedApiMessages(current) : current
+                })
             }
-        } else if (targetNeedsMigration) {
-            await store.mutate((current) =>
-                requiresIndexedApiMigration(current) ? normalizeIndexedApiMessages(current) : current,
-            )
+        } catch (error) {
+            await store.close()
+            throw error
         }
-        return new ApiConversation(store)
+        this.store = store
+        this.history = []
+        return store
     }
 
     // ── Read ──
     getAll(): ReadonlyArray<IndexedApiMessage> {
-        return this.store.getAll()
+        return this.store?.getAll() ?? this.history
     }
     getByTs(ts: number): IndexedApiMessage | undefined {
-        return this.store.getByTimestamp(ts)
+        return this.store ? this.store.getByTimestamp(ts) : this.history.find((message) => message.ts === ts)
     }
     getAt(index: number): IndexedApiMessage | undefined {
-        return this.store.getAt(index)
+        return this.getAll()[index]
     }
     findIndexByTs(ts: number): number {
-        return this.store.findTimestampIndex(ts)
+        if (this.store) return this.store.findTimestampIndex(ts)
+        // The buffered index returns the insertion point in timestamp order, not file order.
+        return this.history.reduce((count, message) => (message.ts < ts ? count + 1 : count), 0)
     }
     get count(): number {
-        return this.store.count
+        return this.getAll().length
     }
 
     /**
@@ -107,7 +112,7 @@ export class ApiConversation {
      * Useful for retrieving modelInfo from the most recent message.
      */
     getLast(): IndexedApiMessage | undefined {
-        const all = this.store.getAll()
+        const all = this.getAll()
         return all.length > 0 ? all[all.length - 1] : undefined
     }
 
@@ -119,33 +124,33 @@ export class ApiConversation {
      */
     async addMessage(msg: ClineStorageMessage): Promise<void> {
         const ts = msg.ts === undefined || msg.ts === null ? Date.now() : msg.ts
-        await this.store.append({ ...msg, ts } as IndexedApiMessage)
+        await (await this.writer()).append({ ...msg, ts } as IndexedApiMessage)
     }
 
     /**
      * Truncate the store, keeping only entries with ts < beforeTs.
      */
     async truncate(beforeTs: number): Promise<void> {
-        await this.store.truncateBeforeTimestamp(beforeTs)
+        await (await this.writer()).truncateBeforeTimestamp(beforeTs)
     }
 
     /**
      * Truncate by virtual row count.  Keeps the first `count` rows.
      */
     async truncateByLineNum(count: number): Promise<void> {
-        await this.store.truncateAt(count)
+        await (await this.writer()).truncateAt(count)
     }
 
     /**
      * Clear all entries.
      */
     async clear(): Promise<void> {
-        await this.store.clear()
+        await (await this.writer()).clear()
     }
 
     /** Force flush any pending dirty data to disk (cross-process safe). */
     async flush(): Promise<void> {
-        await this.store.flush()
+        await (await this.opening)?.flush()
     }
 
     /**
@@ -154,7 +159,7 @@ export class ApiConversation {
      * Prefer incremental operations (addMessage/truncate) when possible.
      */
     async overwrite(messages: ClineStorageMessage[]): Promise<void> {
-        await this.store.replaceAll(assignUniqueApiMessageTs(messages))
+        await (await this.writer()).replaceAll(assignUniqueApiMessageTs(messages))
     }
 
     /**
@@ -164,7 +169,7 @@ export class ApiConversation {
         if (msg.ts === undefined || msg.ts === null) {
             ;(msg as unknown as Record<string, unknown>).ts = Date.now()
         }
-        await this.store.insertAt(index, msg as IndexedApiMessage)
+        await (await this.writer()).insertAt(index, msg as IndexedApiMessage)
     }
 
     /**
@@ -174,18 +179,19 @@ export class ApiConversation {
         if (msg.ts === undefined || msg.ts === null) {
             ;(msg as unknown as Record<string, unknown>).ts = Date.now()
         }
-        await this.store.stageUpdateAt(index, msg as IndexedApiMessage)
+        await (await this.writer()).stageUpdateAt(index, msg as IndexedApiMessage)
     }
 
     /**
      * Delete a message at the given position.
      */
     async deleteAt(index: number): Promise<void> {
-        await this.store.removeAt(index)
+        await (await this.writer()).removeAt(index)
     }
 
     /** Stop accepting messages and wait until all pending data is durable. */
     async close(): Promise<void> {
-        await this.store.close()
+        this.closed = true
+        await (await this.opening)?.close()
     }
 }
