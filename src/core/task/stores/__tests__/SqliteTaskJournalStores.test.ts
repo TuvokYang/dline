@@ -260,6 +260,23 @@ describe("SQLite task journal stores", () => {
         expect(await reopened.publications.has(prepareCommand.commandId)).toBe(false)
     })
 
+    it("a late write through a closed storage does not keep journal.db claimed", async () => {
+        const first = await openStores("task-late-write")
+        await first.stores.journal.append({ operationId: "intake:1", payloadRef: "payload-1", source: "intake" })
+        await first.storage.close()
+
+        // A write still in flight at close time can reach the claim wrapper afterward.
+        await expect(
+            first.stores.journal.append({ operationId: "late", payloadRef: "payload-late", source: "intake" }),
+        ).rejects.toThrow()
+
+        const reopened = await openStores("task-late-write")
+        await expect(
+            reopened.stores.journal.append({ operationId: "late", payloadRef: "payload-late", source: "intake" }),
+        ).resolves.toEqual({ watermark: { seq: 2 }, disposition: "appended" })
+        await reopened.storage.close()
+    })
+
     it("keeps pending inputs private, isolates slow writes and never replays a refused draft", async () => {
         const open = async (taskId: string) => {
             const store = await openTaskPersistence(taskId)
