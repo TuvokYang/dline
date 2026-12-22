@@ -51,18 +51,12 @@ async function readLockMtime(lockPath: string): Promise<number | undefined> {
     }
 }
 
-function waitingMessage(lockPath: string): string {
-    return (
-        `Shadow index lock: ${lockPath} exists (EEXIST: file already exists). ` +
-        `Returning immediately; polling every ${LOCK_POLL_MS / 1000}s, cleanup after ${LOCK_RETRY_MS / 1000}s.`
-    )
+function waitingMessage(): string {
+    return "Shadow index lock: the shadow repository is locked by another operation. Wait for the lock to clear and retry."
 }
 
-function verifyingMessage(lockPath: string, seconds: number): string {
-    return (
-        `Shadow index lock: ${lockPath} was removed; ` +
-        `confirming it stays absent for ${seconds}s more before reusing the shadow repository.`
-    )
+function verifyingMessage(): string {
+    return "Shadow index lock: the stale lock was removed; verifying the shadow repository before reuse."
 }
 
 /**
@@ -86,11 +80,7 @@ export async function assertIndexAvailable(shadowGitPath: string, taskId: string
         if (observed.removedAt !== undefined) {
             const elapsed = now - observed.removedAt
             if (elapsed < LOCK_RETRY_MS) {
-                throw new ShadowIndexLockError(
-                    lockPath,
-                    "verifying",
-                    verifyingMessage(lockPath, Math.ceil((LOCK_RETRY_MS - elapsed) / 1000)),
-                )
+                throw new ShadowIndexLockError(lockPath, "verifying", verifyingMessage())
             }
             Logger.info(
                 `[Task ${taskId}] Shadow index lock stayed absent for ${LOCK_RETRY_MS / 1000}s; ` +
@@ -114,12 +104,12 @@ export async function assertIndexAvailable(shadowGitPath: string, taskId: string
             )
         }
         observations.set(key, { firstObservedAt: now })
-        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage(lockPath))
+        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage())
     }
 
     const elapsed = now - observed.firstObservedAt
     if (elapsed < LOCK_RETRY_MS) {
-        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage(lockPath))
+        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage())
     }
 
     Logger.info(`[Task ${taskId}] Removing stale shadow index lock after ${Math.round(elapsed)}ms: ${lockPath}`)
@@ -127,11 +117,11 @@ export async function assertIndexAvailable(shadowGitPath: string, taskId: string
         await fs.rm(lockPath, { force: true })
     } catch (error) {
         Logger.error(`[Task ${taskId}] Failed to remove shadow index lock: ${lockPath}`, error)
-        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage(lockPath))
+        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage())
     }
     if ((await readLockMtime(lockPath)) !== undefined) {
         Logger.warn(`[Task ${taskId}] Shadow index lock still exists after removal; retrying cleanup later: ${lockPath}`)
-        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage(lockPath))
+        throw new ShadowIndexLockError(lockPath, "waiting", waitingMessage())
     }
 
     observations.set(key, { firstObservedAt: observed.firstObservedAt, removedAt: Date.now() })
@@ -139,7 +129,7 @@ export async function assertIndexAvailable(shadowGitPath: string, taskId: string
         `[Task ${taskId}] Stale shadow index lock removed; confirming every ${LOCK_POLL_MS / 1000}s ` +
             `for ${LOCK_RETRY_MS / 1000}s before reusing shadow git: ${lockPath}`,
     )
-    throw new ShadowIndexLockError(lockPath, "verifying", verifyingMessage(lockPath, LOCK_RETRY_MS / 1000))
+    throw new ShadowIndexLockError(lockPath, "verifying", verifyingMessage())
 }
 
 /** Owns the single scheduled retry for one task's shadow index lock recovery. */
