@@ -210,11 +210,6 @@ export const ModelAutocomplete = ({
     return (
         <ProfileField
             className="profile-model-picker"
-            description={
-                refresh?.result?.status === "listed" ? (
-                    <span role="status">{t("settings.ui.modelsListed", { count: refresh.result.count })}</span>
-                ) : undefined
-            }
             error={refresh?.result?.status === "failed" ? t("settings.ui.modelRefreshFailed") : undefined}
             htmlFor={inputId}
             label={label}>

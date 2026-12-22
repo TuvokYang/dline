@@ -93,7 +93,6 @@ export const zhCN = {
     "settings.ui.opencode.plusHelp": "使用 Go Plus 订阅，提高每个模型的月度限额。",
     "settings.ui.opencode.teamsHelp": "使用工作区的 Go Teams 订阅。每位成员拥有独立限额。",
     "settings.ui.opencode.plan": "套餐",
-    "settings.ui.opencode.modelsHelp": "打开此列表时会向网关查询当前模型，因此此版本发布后的新模型也会显示。",
     "settings.ui.opencode.protocolHelp": ({ model, format }) => `${model} 通过 ${format} 发布；Console 会转换此协议。`,
     "settings.ui.opencode.effortHelp": "使用上方开关启用思考。级别由此模型声明。",
     "settings.ui.opencode.budgetHelp": "使用上方开关启用思考。此数值为模型的思考 Token 预算。",

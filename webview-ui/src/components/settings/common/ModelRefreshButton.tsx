@@ -6,7 +6,7 @@ export interface ModelRefresh {
     onOpen: () => void
     onRefresh: () => void
     refreshing: boolean
-    result?: { status: "failed" } | { status: "listed"; count: number }
+    result?: { status: "failed" }
 }
 
 export function ModelRefreshButton({

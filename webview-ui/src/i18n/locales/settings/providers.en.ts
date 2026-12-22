@@ -97,8 +97,6 @@ export const en = {
     "settings.ui.opencode.plusHelp": "Uses your Go Plus subscription, which raises the monthly limit on every model.",
     "settings.ui.opencode.teamsHelp": "Uses your workspace's Go Teams subscription. Each member carries their own limits.",
     "settings.ui.opencode.plan": "Plan",
-    "settings.ui.opencode.modelsHelp":
-        "Opening this list asks the gateway for its current models, so a model released after this build still appears.",
     "settings.ui.opencode.protocolHelp": ({ model, format }: { model: string; format: string }) =>
         `${model} is published through ${format}; Console translates this protocol.`,
     "settings.ui.opencode.effortHelp": "Toggle above to enable thinking. The levels are the ones this model declares.",

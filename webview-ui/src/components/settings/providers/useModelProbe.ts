@@ -59,11 +59,6 @@ export function useModelProbe({ probe, credentialsKey, openKey, enabled, selecte
         return result
     }, [discovered, selectedModelId])
 
-    const result: ModelRefresh["result"] =
-        !manual || modelRefresh.refreshing
-            ? undefined
-            : error
-              ? { status: "failed" }
-              : { status: "listed", count: discovered?.length ?? 0 }
+    const result: ModelRefresh["result"] = !manual || modelRefresh.refreshing || !error ? undefined : { status: "failed" }
     return { models, modelRefresh: { ...modelRefresh, result }, error }
 }

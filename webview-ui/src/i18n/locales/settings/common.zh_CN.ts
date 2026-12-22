@@ -219,7 +219,6 @@ export const zhCN = {
     "settings.ui.test": "测试",
     "settings.ui.refreshModels": "刷新模型",
     "settings.ui.modelRefreshFailed": "模型刷新失败。请检查接口地址、API 密钥和网络连接后重试。",
-    "settings.ui.modelsListed": ({ count }) => (count === 0 ? "远端未返回模型。" : `远端返回了 ${count} 个模型。`),
     "settings.ui.yes": "是",
     "settings.ui.no": "否",
     "settings.ui.searchSelectModel": "搜索并选择模型…",

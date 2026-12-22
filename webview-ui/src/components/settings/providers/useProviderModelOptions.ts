@@ -75,6 +75,7 @@ export function useProviderModelOptions({
     checkOnOpen = true,
 }: ProviderModelOptionsInput): ProviderModelOptions {
     const catalog = useProviderModels(providerId)
+    const remoteOnly = (providerId === "anthropic" || providerId === "openai") && Boolean(baseUrl?.trim())
 
     const probe = useCallback(
         async (forceRefresh: boolean) => {
@@ -99,12 +100,14 @@ export function useProviderModelOptions({
     })
 
     const options = useMemo<Record<string, ModelInfo>>(() => {
-        const merged: Record<string, ModelInfo> = { ...discovered, ...catalog.models }
-        if (selectedModelId && !merged[selectedModelId]) {
+        // A custom OpenAI/Anthropic endpoint owns its catalog: local entries must not
+        // be mixed into what its remote listing returned.
+        const merged: Record<string, ModelInfo> = remoteOnly ? { ...discovered } : { ...discovered, ...catalog.models }
+        if (!remoteOnly && selectedModelId && !merged[selectedModelId]) {
             merged[selectedModelId] = { id: selectedModelId, name: selectedModelId }
         }
         return merged
-    }, [catalog.models, discovered, selectedModelId])
+    }, [catalog.models, discovered, remoteOnly, selectedModelId])
 
     // The merged record loses each id's source because catalog metadata
     // overwrites the synthesized entry, so the origin is derived from the
@@ -114,11 +117,13 @@ export function useProviderModelOptions({
         for (const id of Object.keys(discovered)) {
             origins[id] = "remote"
         }
-        for (const id of Object.keys(catalog.models)) {
-            origins[id] = "catalog"
+        if (!remoteOnly) {
+            for (const id of Object.keys(catalog.models)) {
+                origins[id] = "catalog"
+            }
         }
         return origins
-    }, [catalog.models, discovered])
+    }, [catalog.models, discovered, remoteOnly])
 
     return { ...catalog, options, optionOrigins, modelRefresh, listingError, discoveredModels: discovered }
 }
