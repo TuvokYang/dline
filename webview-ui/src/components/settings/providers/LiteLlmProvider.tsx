@@ -1,5 +1,6 @@
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { VSCodeLink } from "@vscode/webview-ui-toolkit/react"
+import type { ReactNode } from "react"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { DebouncedTextField } from "../common/DebouncedTextField"
@@ -15,9 +16,10 @@ interface LiteLlmProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
+    capabilitySection?: ReactNode
 }
 
-export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate }: LiteLlmProviderProps) => {
+export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: LiteLlmProviderProps) => {
     const { t } = useUiTranslation()
     const { remoteConfigSettings, liteLlmModels, refreshLiteLlmModels } = useExtensionState()
     const remote = remoteConfigSettings as any
@@ -71,6 +73,7 @@ export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                         refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     {modelId && <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />}
                 </>
             )}

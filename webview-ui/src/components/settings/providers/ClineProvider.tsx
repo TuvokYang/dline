@@ -1,4 +1,5 @@
 import { CLINE_PROVIDER_APP_URL, CLINE_PROVIDER_DEFAULT_API_BASE_URL } from "@shared/providers/cline-runtime"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import ClineModelPicker from "../ClineModelPicker"
 import { ApiKeyField } from "../common/ApiKeyField"
@@ -14,13 +15,14 @@ interface ClineProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
+    capabilitySection?: ReactNode
 }
 
 /**
  * The Cline provider configuration component.
  * Delegates model selection to ClineModelPicker.
  */
-export const ClineProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ClineProviderProps) => {
+export const ClineProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: ClineProviderProps) => {
     const { t } = useUiTranslation()
     return (
         <ProviderForm>
@@ -39,7 +41,10 @@ export const ClineProvider = ({ showModelOptions, isPopup, profile, onUpdate }: 
             </DebouncedTextField>
 
             {showModelOptions && (
-                <ClineModelPicker isPopup={isPopup} onUpdate={onUpdate} profile={profile} showProviderRouting={true} />
+                <>
+                    <ClineModelPicker isPopup={isPopup} onUpdate={onUpdate} profile={profile} showProviderRouting={true} />
+                    {capabilitySection}
+                </>
             )}
         </ProviderForm>
     )

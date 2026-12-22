@@ -1,5 +1,6 @@
 // Mode import removed — no longer needed in profile-driven architecture
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -12,6 +13,7 @@ import { useProviderModels } from "./useProviderModels"
  */
 interface MistralProviderProps {
     showModelOptions: boolean
+    capabilitySection?: ReactNode
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
@@ -21,7 +23,13 @@ interface MistralProviderProps {
  * The Mistral provider configuration component.
  * All data sourced from ApiProfile.
  */
-export const MistralProvider = ({ showModelOptions, isPopup: _isPopup, profile, onUpdate }: MistralProviderProps) => {
+export const MistralProvider = ({
+    showModelOptions,
+    isPopup: _isPopup,
+    profile,
+    onUpdate,
+    capabilitySection,
+}: MistralProviderProps) => {
     const { models: mistralModels, defaultModelId: mistralDefaultModelId, catalogRefresh } = useProviderModels("mistral")
 
     const modelInfo = resolveProfileModelInfo(profile, { models: mistralModels, defaultModelId: mistralDefaultModelId })
@@ -47,6 +55,7 @@ export const MistralProvider = ({ showModelOptions, isPopup: _isPopup, profile, 
                         selectedModelId={modelId}
                     />
 
+                    {capabilitySection}
                     <ModelInfoView isPopup={_isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

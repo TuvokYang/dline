@@ -5,7 +5,7 @@ description: 获取 Moonshot API Key，并在 Dline 中配置 Kimi 模型。
 
 import { Aside, Steps, TabItem, Tabs } from "@astrojs/starlight/components"
 
-Moonshot AI 提供 Kimi 模型系列，上下文窗口长，并为推理类工作单独提供 thinking 变体。
+Moonshot AI 通过 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 提供 Kimi K3 系列模型，上下文窗口长，且始终进行推理。
 
 **官网：** [platform.moonshot.ai](https://platform.moonshot.ai/)（国际）| [platform.moonshot.cn](https://platform.moonshot.cn/)（中国大陆）
 
@@ -54,38 +54,37 @@ Moonshot AI 提供 Kimi 模型系列，上下文窗口长，并为推理类工�
 
 2. 把 **Provider** 设为 **Moonshot**。
 
-3. **API Version** 保持 `v1`，这是 Moonshot API 的当前版本。
+3. 选择 **Moonshot API 线路**，与签发 Key 的控制台保持一致。
 
 4. 把 Key 粘贴到 **Moonshot API Key** 字段。
 
-5. 在 **Model** 下选择模型。
+5. 在 **Model** 下选择模型；需要指定协议时在 **API 格式** 中选择。
 
 </Steps>
 
 ## API 地址
 
-Dline 把请求发往 `https://api.moonshot.ai/v1`，即 Moonshot API 的国际站点。中国大陆平台 `platform.moonshot.cn` 是独立部署、独立发 Key，所以请使用与上述地址对应的控制台签发的 Key。
+**Moonshot API 线路**决定接入地址：**国际区**使用 `https://api.moonshot.ai/v1`，**中国区**使用 `https://api.moonshot.cn/v1`。两个平台各自签发 Key，请使用所选线路控制台签发的 Key。Anthropic Messages 请求使用同一站点下的 `/anthropic` 路径（`https://api.moonshot.ai/anthropic` 或 `https://api.moonshot.cn/anthropic`）。
+
+对于所有 Kimi K3 模型，**API 格式**都可选择 OpenAI Chat、OpenAI Responses 与 Anthropic Messages。
 
 ## 模型
 
 | 模型 | 上下文窗口 | 说明 |
 | --- | --- | --- |
-| `kimi-k2.5` | 262,144 | 支持图片输入，并支持提示缓存。 |
-| `kimi-k2-0905-preview` | 262,144 | 默认模型。 |
-| `kimi-k2-0711-preview` | 131,072 | |
-| `kimi-k2-turbo-preview` | 262,144 | `kimi-k2-0905-preview` 的加速版。 |
-| `kimi-k2-thinking` | 262,144 | 会输出推理内容，Dline 以思考过程显示。 |
-| `kimi-k2-thinking-turbo` | 262,144 | `kimi-k2-thinking` 的加速版。 |
+| `kimi-k3.1-pro` | 1,048,576 | 默认模型。支持图片输入和提示缓存。 |
+| `kimi-k3.1-pro-highspeed` | 1,048,576 | `kimi-k3.1-pro` 的加速版。 |
+| `kimi-k3` | 1,048,576 | 支持图片输入和提示缓存。 |
 
-只有 `kimi-k2.5` 支持提示缓存，所以用量面板只对这一个模型显示缓存读取与写入，其余 Kimi 模型按普通输入 Token 统计。
+三个模型均支持图片输入、原生工具调用和提示缓存，最多可输出 128,000 Token。可从所选线路的 `/v1/models` 接口刷新模型列表以发现新模型 ID；列表缺少的能力字段沿用 Dline 中同一型号或最近同族声明模型的能力。
 
-Moonshot 卡片没有思考控件。thinking 模型总是先推理再作答，是否推理由模型本身决定。
+Kimi K3 总是先推理再作答。通过**思考级别**选择 `low`、`high` 或默认的 `max` 强度。
 
 ## 常见问题
 
 | 现象 | 处理方式 |
 | --- | --- |
-| 每个请求都返回 `401` | 上述 API 地址不接受这个 Key。确认 Key 在签发它的控制台里仍然有效，并且该控制台对应 `https://api.moonshot.ai/v1`。 |
+| 每个请求都返回 `401` | 所选 API 地址不接受这个 Key。确认 Key 在签发它的控制台里仍然有效，并且该控制台对应所选的 **Moonshot API 线路**。 |
 | 选择某个模型后返回 `404` | 这个 Key 无权使用该模型 ID。换一个模型，或在控制台确认账号可调用的模型。 |
 | 返回 `429` | 账号触发速率限制或余额不足。到控制台查看状态后重试。 |
 | 长提示被拒绝 | 历史超出所选模型的上下文窗口。新建任务、压缩上下文，或换上下文更大的模型。 |

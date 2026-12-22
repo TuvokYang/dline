@@ -3,7 +3,7 @@ import { QwenProviderConfig } from "@shared/proto/dline/provider/qwen"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { resolveProfileCatalogKey, resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { QWEN_MAINLAND_CATALOG, resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
-import type { FormEvent } from "react"
+import type { FormEvent, ReactNode } from "react"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { DROPDOWN_Z_INDEX } from "../ApiOptions"
@@ -20,6 +20,7 @@ import { useProviderModels } from "./useProviderModels"
 interface QwenProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
@@ -27,7 +28,13 @@ interface QwenProviderProps {
 export const qwenApiOptions: QwenApiRegions[] = Object.values(QwenApiRegions)
 
 /** Alibaba Qwen provider all data from ApiProfile. qwenApiLine stored in qwen. */
-export const QwenProvider = ({ showModelOptions, isPopup: _isPopup, profile, onUpdate }: QwenProviderProps) => {
+export const QwenProvider = ({
+    showModelOptions,
+    isPopup: _isPopup,
+    profile,
+    onUpdate,
+    capabilitySection,
+}: QwenProviderProps) => {
     const { t } = useUiTranslation()
     const pc = profile.qwen ?? QwenProviderConfig.create()
     const qwenApiLine = (pc.qwenApiLine as QwenApiRegions) || qwenApiOptions[0]
@@ -142,6 +149,7 @@ export const QwenProvider = ({ showModelOptions, isPopup: _isPopup, profile, onU
                             showModeSelector={false}
                         />
                     )}
+                    {capabilitySection}
                     <ModelInfoView isPopup={_isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

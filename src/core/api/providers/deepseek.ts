@@ -15,12 +15,8 @@ import { AccountUsage, ApiHandler, ApiHandlerContext, type ApiRequestOptions } f
 import { withRetry } from "../retry"
 import { getOpenAIChatOutputLimitError } from "../stream/OutputLimitExceededError"
 import { sanitizeAnthropicMessages } from "../transform/anthropic-format"
-import {
-    convertDeepSeekMessages,
-    convertDeepSeekResponsesInput,
-    convertDeepSeekResponsesTools,
-    convertDeepseekToOpenAiMessages,
-} from "../transform/deepseek-format"
+import { convertDeepSeekMessages, convertDeepseekToOpenAiMessages } from "../transform/deepseek-format"
+import { convertToOpenAIResponsesTools, projectToOpenAIResponsesInput } from "../transform/openai-response-format"
 import { ApiStream } from "../transform/stream"
 import { getOpenAIToolParams, ToolCallProcessor } from "../transform/tool-call-processor"
 import { chatReasoningTokens } from "../transform/usage-normalization"
@@ -286,7 +282,7 @@ export class DeepSeekHandler extends ApiHandler {
         const localTools = hostedWebSearch
             ? tools?.filter((tool) => tool.type !== "function" || tool.function.name !== "web_search")
             : tools
-        const responseTools: OpenAI.Responses.Tool[] = convertDeepSeekResponsesTools(localTools) ?? []
+        const responseTools: OpenAI.Responses.Tool[] = convertToOpenAIResponsesTools(localTools) ?? []
         if (hostedWebSearch) {
             responseTools.push({ type: "web_search" })
         }
@@ -297,7 +293,7 @@ export class DeepSeekHandler extends ApiHandler {
         const params: OpenAI.Responses.ResponseCreateParamsStreaming = {
             model: model.id,
             instructions: systemPrompt,
-            input: convertDeepSeekResponsesInput(messages),
+            input: projectToOpenAIResponsesInput(messages),
             stream: true,
             ...(responseTools?.length ? { tools: responseTools } : {}),
             ...(hostedWebSearch

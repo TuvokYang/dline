@@ -1,4 +1,5 @@
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -8,12 +9,13 @@ import { useProviderModels } from "./useProviderModels"
 
 interface CerebrasProviderProps {
     showModelOptions: boolean
+    capabilitySection?: ReactNode
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
-export const CerebrasProvider = ({ showModelOptions, isPopup, profile, onUpdate }: CerebrasProviderProps) => {
+export const CerebrasProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: CerebrasProviderProps) => {
     const { models, defaultModelId, catalogRefresh } = useProviderModels("cerebras")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -38,6 +40,7 @@ export const CerebrasProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                         refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

@@ -2,6 +2,7 @@ import { ZAiProviderConfig } from "@shared/proto/dline/provider/zai"
 import { resolveProfileCatalogKey, resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { resolvePrimaryCatalogKey, ZAI_MAINLAND_CATALOG } from "@shared/providers/provider-catalog-key"
 import { VSCodeDropdown, VSCodeOption } from "@vscode/webview-ui-toolkit/react"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelAutocomplete } from "../common/ModelAutocomplete"
@@ -14,13 +15,14 @@ import { useProviderModels } from "./useProviderModels"
 
 interface ZAiProviderProps {
     showModelOptions: boolean
+    capabilitySection?: ReactNode
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
 /** Z AI provider �?all data from ApiProfile. zaiApiLine stored in providerConfig. */
-export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ZAiProviderProps) => {
+export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: ZAiProviderProps) => {
     const { t } = useUiTranslation()
     const pc = profile.zai ?? ZAiProviderConfig.create()
     const zaiApiLine = pc.zaiApiLine || "international"
@@ -107,6 +109,7 @@ export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ZA
                         refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

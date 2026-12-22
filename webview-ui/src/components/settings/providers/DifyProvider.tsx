@@ -1,4 +1,5 @@
 // Mode import removed — no longer needed in profile-driven architecture
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
@@ -8,14 +9,16 @@ import type { ApiProfile } from "./ProviderProfile"
 interface DifyProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
 /** Dify provider �?all data from ApiProfile. baseUrl used for Dify instance URL. */
 export const DifyProvider = ({
-    showModelOptions: _showModelOptions,
+    showModelOptions,
     isPopup: _isPopup,
+    capabilitySection,
     profile,
     onUpdate,
 }: DifyProviderProps) => {
@@ -35,6 +38,7 @@ export const DifyProvider = ({
             <p className="text-xs text-description">
                 <strong>{t("settings.ui.note")}</strong> {t("settings.ui.dify.modelHelp")}
             </p>
+            {showModelOptions && capabilitySection}
         </ProviderForm>
     )
 }

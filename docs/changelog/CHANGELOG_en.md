@@ -19,6 +19,8 @@
 - Azure OpenAI is now a separate provider with resource API key or Microsoft Entra ID authentication and migration of existing Azure resource Profiles from OpenAI.
 - The built-in OpenAI chat model list includes GPT-6.3 Astra without a remote refresh.
 - Profiles can select persistent reasoning for supported models, with Codex options based on the current account’s model capabilities.
+- Moonshot Profiles can choose the China or International API line and switch between the Chat Completions, Responses, and Anthropic Messages protocols.
+- The Moonshot model list now covers the K3 series, refreshes from the remote listing, and keeps declared capabilities for models the listing leaves undescribed.
 
 ### Changed
 - Sending messages, steering a running task, and switching Profiles take less time when several tasks share a workspace.
@@ -61,6 +63,8 @@
 - Checklists show total and per-item work time, pause timing while waiting for a reply, and retain start and end times after archival and reopening.
 - Focus Chain can remind the model to review progress by round or active time and check for delays on long-running items without pausing the task.
 - Dline-specific changes use Apache 2.0-NC with its No Claude exclusion, while the original Cline code retains its Apache 2.0 license.
+- Moonshot settings now use model selection, capability configuration, and a thinking level (low, high, or max) instead of a fixed API version option.
+- Capability Configuration now appears inside the model configuration area for every provider instead of being appended at the end of the form.
 
 ### Fixed
 - Output card borders and scroll positions no longer jump repeatedly as consecutive commands finish.
@@ -77,3 +81,4 @@
 - Responses streams record usage across terminal event types.
 - Quota reset times use the local time zone.
 - Antigravity usage queries now retry after temporary failures and show the error alongside the last reading and its timestamp.
+- Moonshot models now declare native tool calling and pass the selected thinking effort to the request.

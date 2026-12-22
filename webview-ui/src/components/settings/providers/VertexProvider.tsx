@@ -2,6 +2,7 @@ import { VertexProviderConfig } from "@shared/proto/dline/provider/vertex"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import VertexData from "@shared/providers/vertex.json"
 import { VSCodeLink, VSCodeOption } from "@vscode/webview-ui-toolkit/react"
+import type { ReactNode } from "react"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -22,10 +23,11 @@ interface VertexProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
+    capabilitySection?: ReactNode
 }
 
 /** GCP Vertex AI provider �?all data from ApiProfile. vertexProjectId/vertexRegion stored in providerConfig. */
-export const VertexProvider = ({ showModelOptions, isPopup, profile, onUpdate }: VertexProviderProps) => {
+export const VertexProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: VertexProviderProps) => {
     const { t } = useUiTranslation()
     const { remoteConfigSettings } = useExtensionState()
     const remote = remoteConfigSettings as any
@@ -130,6 +132,8 @@ export const VertexProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                             showModeSelector={false}
                         />
                     )}
+                    {capabilitySection}
+
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

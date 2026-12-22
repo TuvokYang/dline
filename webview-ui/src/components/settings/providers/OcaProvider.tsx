@@ -1,6 +1,7 @@
 import { OcaProviderConfig } from "@shared/proto/dline/provider/oca"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { BaseUrlField } from "../common/BaseUrlField"
 import { ProviderForm } from "../profile-ui/ProviderForm"
@@ -10,12 +11,13 @@ import type { ApiProfile } from "./ProviderProfile"
 interface OcaProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
 /** OCA credentials and reasoning preferences read from the selected Profile declaration. */
-export const OcaProvider = ({ showModelOptions, profile, onUpdate }: OcaProviderProps) => {
+export const OcaProvider = ({ showModelOptions, capabilitySection, profile, onUpdate }: OcaProviderProps) => {
     const { t } = useUiTranslation()
     const pc = profile.oca ?? OcaProviderConfig.create()
     const modelId = profile.modelId || profile.modelInfo?.id || ""
@@ -55,6 +57,7 @@ export const OcaProvider = ({ showModelOptions, profile, onUpdate }: OcaProvider
                     showModeSelector={false}
                 />
             )}
+            {showModelOptions && capabilitySection}
         </ProviderForm>
     )
 }

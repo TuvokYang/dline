@@ -18,6 +18,7 @@ import { hicapModelSource } from "./hicap"
 import { huggingFaceModelSource } from "./huggingface"
 import { liteLlmModelSource } from "./litellm"
 import { lmStudioModelSource } from "./lmstudio"
+import { moonshotModelSource } from "./moonshot"
 import { ocaModelSource } from "./oca"
 import { ollamaModelSource } from "./ollama"
 import { openAiModelSource } from "./openai"
@@ -43,6 +44,7 @@ export const MODEL_SOURCES: readonly ProviderRemoteSource[] = [
     huggingFaceModelSource,
     liteLlmModelSource,
     lmStudioModelSource,
+    moonshotModelSource,
     ocaModelSource,
     ollamaModelSource,
     openAiModelSource,

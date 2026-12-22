@@ -1,7 +1,7 @@
 import { ModelEndpointRequest } from "@shared/proto/dline/models"
 import { LmStudioProviderConfig } from "@shared/proto/dline/provider/lmstudio"
 import { VSCodeLink, VSCodeOption, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
-import { type FormEvent, useCallback, useMemo } from "react"
+import { type FormEvent, type ReactNode, useCallback, useMemo } from "react"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
 import UseCustomPromptCheckbox from "@/components/settings/UseCustomPromptCheckbox"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -17,12 +17,19 @@ import { useModelProbe } from "./useModelProbe"
 interface LMStudioProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
 /** LM Studio provider �?baseUrl, apiKey, modelId from ApiProfile. */
-export const LMStudioProvider = ({ showModelOptions, isPopup: _isPopup, profile, onUpdate }: LMStudioProviderProps) => {
+export const LMStudioProvider = ({
+    showModelOptions,
+    isPopup: _isPopup,
+    profile,
+    onUpdate,
+    capabilitySection,
+}: LMStudioProviderProps) => {
     const { t } = useUiTranslation()
     const pc = profile.lmstudio ?? LmStudioProviderConfig.create()
 
@@ -106,13 +113,16 @@ export const LMStudioProvider = ({ showModelOptions, isPopup: _isPopup, profile,
                 <p className="text-sm mt-1 text-description italic">{t("settings.ui.lmstudio.fetchError")}</p>
             )}
             {showModelOptions && (
-                <DebouncedTextField
-                    initialValue={pc.lmStudioNumCtx || ""}
-                    onChange={(v) => onUpdate({ lmstudio: { ...pc, lmStudioNumCtx: v } })}
-                    placeholder={t("settings.ui.example", { value: "4096" })}
-                    style={{ width: "100%" }}>
-                    <span className="font-semibold">{t("settings.ui.lmstudio.context")}</span>
-                </DebouncedTextField>
+                <>
+                    <DebouncedTextField
+                        initialValue={pc.lmStudioNumCtx || ""}
+                        onChange={(v) => onUpdate({ lmstudio: { ...pc, lmStudioNumCtx: v } })}
+                        placeholder={t("settings.ui.example", { value: "4096" })}
+                        style={{ width: "100%" }}>
+                        <span className="font-semibold">{t("settings.ui.lmstudio.context")}</span>
+                    </DebouncedTextField>
+                    {capabilitySection}
+                </>
             )}
             <UseCustomPromptCheckbox providerId="lmstudio" />
             <p style={{ fontSize: "12px", marginTop: "5px", color: "var(--vscode-descriptionForeground)" }}>

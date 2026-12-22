@@ -236,6 +236,9 @@ export const en = {
     "settings.ui.testing": "Testing...",
     "settings.ui.test": "Test",
     "settings.ui.refreshModels": "Refresh models",
+    "settings.ui.modelRefreshFailed": "Could not refresh models. Check the endpoint, API key and connection, then retry.",
+    "settings.ui.modelsListed": ({ count }: { count: number }) =>
+        count === 0 ? "No remote models were returned." : `${count} remote ${count === 1 ? "model" : "models"} returned.`,
     "settings.ui.yes": "Yes",
     "settings.ui.no": "No",
     "settings.ui.searchSelectModel": "Search and select a model...",

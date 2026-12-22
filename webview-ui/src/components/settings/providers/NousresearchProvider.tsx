@@ -1,5 +1,6 @@
 // Mode import removed — no longer needed in profile-driven architecture
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -10,11 +11,18 @@ import { useProviderModels } from "./useProviderModels"
 interface NousresearchProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
-export const NousResearchProvider = ({ showModelOptions, isPopup, profile, onUpdate }: NousresearchProviderProps) => {
+export const NousResearchProvider = ({
+    showModelOptions,
+    isPopup,
+    capabilitySection,
+    profile,
+    onUpdate,
+}: NousresearchProviderProps) => {
     const { models, defaultModelId, catalogRefresh } = useProviderModels("nousResearch")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -39,6 +47,7 @@ export const NousResearchProvider = ({ showModelOptions, isPopup, profile, onUpd
                         refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

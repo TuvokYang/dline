@@ -1,5 +1,6 @@
 // Mode import removed — no longer needed in profile-driven architecture
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
@@ -12,11 +13,12 @@ import { useProviderModels } from "./useProviderModels"
 interface HicapProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
-export const HicapProvider = ({ showModelOptions, isPopup, profile, onUpdate }: HicapProviderProps) => {
+export const HicapProvider = ({ showModelOptions, isPopup, capabilitySection, profile, onUpdate }: HicapProviderProps) => {
     const { t } = useUiTranslation()
     const { models, defaultModelId, catalogRefresh } = useProviderModels("hicap", {
         openKey: showModelOptions ? profile.id : undefined,
@@ -52,6 +54,7 @@ export const HicapProvider = ({ showModelOptions, isPopup, profile, onUpdate }: 
                         refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

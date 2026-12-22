@@ -1,5 +1,6 @@
 // Mode import removed — no longer needed in profile-driven architecture
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -9,12 +10,13 @@ import { useProviderModels } from "./useProviderModels"
 
 interface TogetherProviderProps {
     showModelOptions: boolean
+    capabilitySection?: ReactNode
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
-export const TogetherProvider = ({ showModelOptions, isPopup, profile, onUpdate }: TogetherProviderProps) => {
+export const TogetherProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: TogetherProviderProps) => {
     const { models, defaultModelId, catalogRefresh } = useProviderModels("together")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -39,6 +41,7 @@ export const TogetherProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                         refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

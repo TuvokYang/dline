@@ -18,6 +18,19 @@ const MAX_LISTING_PAGES = 20
 
 const REQUEST_TIMEOUT_MS = 15_000
 
+/** Show the route in debug output, never URL credentials, signed queries or fragments. */
+function listingRoute(value: string, apiKey?: string): string {
+    let url: URL
+    try {
+        url = new URL(value)
+    } catch {
+        return "invalid"
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") return "invalid"
+    const route = `${url.origin}${url.pathname}`
+    return apiKey ? route.replaceAll(apiKey, "[REDACTED]").replaceAll(encodeURIComponent(apiKey), "[REDACTED]") : route
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value)
 }
@@ -150,14 +163,48 @@ export abstract class ModelListingSource implements ProviderRemoteSource {
     }
 
     protected async requestJson(url: string, context: ProviderRemoteContext): Promise<unknown> {
-        const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-        const signal = context.signal ? AbortSignal.any([context.signal, timeout]) : timeout
+        const deadline = new AbortController()
+        const signal = context.signal ? AbortSignal.any([context.signal, deadline.signal]) : deadline.signal
+        signal.throwIfAborted()
+        const timer = setTimeout(() => {
+            deadline.abort(new Error(`${this.providerName} model listing timed out after ${REQUEST_TIMEOUT_MS}ms`))
+        }, REQUEST_TIMEOUT_MS)
+        // A host transport can ignore cancellation while connecting or reading the
+        // body. Settle the shared lookup on abort even if that transport never does.
+        let onAbort: (() => void) | undefined
+        const aborted = new Promise<never>((_, reject) => {
+            onAbort = () => reject(signal.reason)
+            signal.addEventListener("abort", onAbort, { once: true })
+        })
+        try {
+            return await Promise.race([this.fetchJson(url, { ...context, signal }), aborted])
+        } finally {
+            clearTimeout(timer)
+            if (onAbort) signal.removeEventListener("abort", onAbort)
+        }
+    }
 
-        const response = await fetch(url, { headers: await this.buildHeaders(context), signal })
-        if (!response.ok) {
+    private async fetchJson(url: string, context: ProviderRemoteContext & { signal: AbortSignal }): Promise<unknown> {
+        const { signal } = context
+        const headers = await this.buildHeaders(context)
+        signal.throwIfAborted()
+        const auth = Object.keys(headers).some((name) => name.toLowerCase() === "authorization") ? "bearer" : "none"
+        Logger.info(
+            `[ModelDiscovery] Listing request provider=${this.providerId} GET ${listingRoute(url, context.apiKey)} auth=${auth}`,
+        )
+        const response = await fetch(url, { headers, signal })
+        Logger.debug(`[ModelDiscovery] Listing response provider=${this.providerId} status=${response.status}`)
+        if (signal.aborted || !response.ok) {
+            void response.body?.cancel().catch(() => undefined)
+            signal.throwIfAborted()
             throw new Error(`${this.providerName} model listing failed with status ${response.status}`)
         }
-        return response.json()
+        try {
+            return await response.json()
+        } catch (error) {
+            if (error instanceof SyntaxError) throw new Error(`${this.providerName} model listing returned invalid JSON`)
+            throw error
+        }
     }
 
     protected buildListingUrl(context: ProviderRemoteContext): string {

@@ -1,6 +1,6 @@
 // Mode import removed — no longer needed in profile-driven architecture
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import { useEffect } from "react"
+import { type ReactNode, useEffect } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
@@ -14,12 +14,13 @@ import { useProviderModels } from "./useProviderModels"
 interface AskSageProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
 /** AskSage provider �?all data from ApiProfile. baseUrl used for API URL. */
-export const AskSageProvider = ({ showModelOptions, isPopup, profile, onUpdate }: AskSageProviderProps) => {
+export const AskSageProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: AskSageProviderProps) => {
     const { t } = useUiTranslation()
     const { models: askSageModels, defaultModelId: asksageDefaultModelId } = useProviderModels("asksage")
 
@@ -69,6 +70,7 @@ export const AskSageProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                         refresh={modelRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

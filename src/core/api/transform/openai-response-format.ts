@@ -1,3 +1,4 @@
+import type { ChatCompletionTool } from "openai/resources/chat/completions"
 import {
     ResponseInput,
     ResponseInputFile,
@@ -9,6 +10,7 @@ import {
 import {
     type ClineAssistantHostedToolBlock,
     type ClineDocumentContentBlock,
+    type ClineImageContentBlock,
     ClineStorageMessage,
     type ClineToolResponseContent,
     imageSourceMediaType,
@@ -17,6 +19,7 @@ import {
 } from "@/shared/messages/content"
 import { ServerTool } from "@/shared/proto/dline/models/metadata"
 import { getResultFunctionId, getUseFunctionId, projectChatFunctionId } from "./tool-identity-projector"
+import { splitToolResultContent } from "./tool-result-content"
 
 /** Hosted tool that produced each replayable Responses output item type. */
 const RESPONSES_HOSTED_ITEM_TOOLS: ReadonlyMap<string, string> = new Map([["web_search_call", "web_search"]])
@@ -52,6 +55,97 @@ export function responsesToolOutput(content: ClineToolResponseContent): string |
             ? { type: "input_image", detail: "auto", image_url: imageSourceToUrl(block.source) }
             : { type: "input_text", text: block.text },
     )
+}
+
+/**
+ * Project canonical history into OpenAI Responses input items without provider-owned replay IDs.
+ *
+ * A provider whose Responses endpoint takes the standard message/function item shapes but cannot
+ * accept stored reasoning ids uses this projection instead of the replaying converter.
+ */
+export function projectToOpenAIResponsesInput(messages: ClineStorageMessage[]): ResponseInput {
+    const input: ResponseInput = []
+
+    for (const message of messages) {
+        if (typeof message.content === "string") {
+            input.push({ role: message.role, content: [{ type: "input_text", text: message.content }] })
+            continue
+        }
+
+        if (message.role === "assistant") {
+            let content: string[] = []
+            const flushContent = () => {
+                if (content.length === 0) return
+                input.push({ type: "message", role: "assistant", content: content.join("\n") })
+                content = []
+            }
+
+            for (const part of message.content) {
+                if (part.type === "text") {
+                    content.push(part.text)
+                } else if (part.type === "image") {
+                    content.push(`[image:${part.source.type === "base64" ? part.source.media_type : "remote URL"}]`)
+                } else if (part.type === "tool_use") {
+                    flushContent()
+                    input.push({
+                        type: "function_call",
+                        call_id: getUseFunctionId(part),
+                        name: part.name,
+                        arguments: JSON.stringify(part.input ?? {}),
+                    })
+                }
+            }
+            flushContent()
+            continue
+        }
+
+        let content: ResponseInputMessageContentList = []
+        const flushContent = () => {
+            if (content.length === 0) return
+            input.push({ role: "user", content })
+            content = []
+        }
+        const toolResultImages: ClineImageContentBlock[] = []
+
+        for (const part of message.content) {
+            if (part.type === "text") {
+                content.push({ type: "input_text", text: part.text })
+            } else if (part.type === "image") {
+                content.push({ type: "input_image", detail: "auto", image_url: imageSourceToUrl(part.source) })
+            } else if (part.type === "tool_result") {
+                flushContent()
+                const result = splitToolResultContent(part.content)
+                toolResultImages.push(...result.images)
+                input.push({ type: "function_call_output", call_id: getResultFunctionId(part), output: result.text })
+            }
+        }
+        flushContent()
+        if (toolResultImages.length > 0) {
+            input.push({
+                role: "user",
+                content: toolResultImages.map((image) => ({
+                    type: "input_image",
+                    detail: "auto",
+                    image_url: imageSourceToUrl(image.source),
+                })),
+            })
+        }
+    }
+
+    return input
+}
+
+/** Convert local function declarations to the OpenAI Responses tool shape. */
+export function convertToOpenAIResponsesTools(tools?: ChatCompletionTool[]) {
+    return tools
+        ?.filter((tool): tool is Extract<ChatCompletionTool, { type: "function" }> => tool.type === "function")
+        .map((tool) => ({
+            type: "function" as const,
+            name: tool.function.name,
+            description: tool.function.description,
+            parameters: tool.function.parameters ?? null,
+            strict: tool.function.strict ?? false,
+        }))
 }
 
 /** Hosted tool names a Responses request declares, used to decide which stored hosted calls it may replay. */

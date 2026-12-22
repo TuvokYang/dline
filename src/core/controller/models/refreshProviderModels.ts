@@ -12,11 +12,14 @@ import { Controller } from ".."
  *
  * OpenCode publishes every limit, cache flag and thinking level the settings
  * page needs, but the catalog that page reads is built from local declarations,
- * so a preview-only listing would leave those facts unreachable. Other providers
- * keep the preview behaviour: their listings either omit metadata or already
- * have a persisted writer.
+ * so a preview-only listing would leave those facts unreachable. Moonshot's
+ * listing publishes limits and reasoning/image flags that its source completes
+ * from the declared family when omitted, so that metadata also has to reach the
+ * registry catalog for discovered ids to be usable. Other providers keep the
+ * preview behaviour: their listings either omit metadata or already have a
+ * persisted writer.
  */
-const PERSISTED_DISCOVERY_PROVIDER_IDS: ReadonlySet<string> = new Set(["opencode", "antigravity"])
+const PERSISTED_DISCOVERY_PROVIDER_IDS: ReadonlySet<string> = new Set(["opencode", "antigravity", "moonshot"])
 
 /**
  * List the model ids a provider currently exposes.
@@ -41,9 +44,9 @@ export async function refreshProviderModels(controller: Controller, request: Pro
     if (imageModelsOnly && (!profileScoped || (providerId !== "openai" && !codex))) {
         return StringArray.create({ values: [] })
     }
-    Logger.debug(
-        `[ModelDiscovery] Dropdown refresh started provider=${providerId} profileScoped=${profileScoped} baseUrl=${request.baseUrl ? "custom" : "default"}`,
-    )
+    const logRefresh = request.forceRefresh ? Logger.info : Logger.debug
+    const intent = request.forceRefresh ? "manual" : "automatic"
+    logRefresh(`[ModelDiscovery] Dropdown refresh started provider=${providerId} intent=${intent} profileScoped=${profileScoped}`)
 
     try {
         // The form omits a field it does not own: the API key lives in secrets and
@@ -56,6 +59,10 @@ export async function refreshProviderModels(controller: Controller, request: Pro
             : resolveSavedCredentials(providerId)
         const ownerId = getProviderCatalog(providerId)?.provider.provider ?? providerId
         const persist = !imageModelsOnly && PERSISTED_DISCOVERY_PROVIDER_IDS.has(ownerId)
+        // Explicit refresh must distinguish an unavailable endpoint from a
+        // successful listing. Automatic checks may still serve the last good list.
+        const manualListing = request.forceRefresh && (ownerId === "openai" || ownerId === "moonshot")
+        const throwOnError = !imageModelsOnly && (codex || manualListing)
         const models = await discoverProviderModels(
             providerId,
             {
@@ -67,24 +74,25 @@ export async function refreshProviderModels(controller: Controller, request: Pro
             // A listing carrier persists what it discovers so the catalog the
             // settings page actually reads can answer with the vendor's limits
             // and capabilities. Other providers keep the preview-only behaviour.
-            { persist, throwOnError: codex && !imageModelsOnly, forceRefresh: request.forceRefresh },
+            { persist, throwOnError, forceRefresh: request.forceRefresh },
         )
         // A persisted catalog is what the settings page reads its limits and
         // capabilities from, so the write has to reach the Webview. The writer
         // refreshes the registry entry without publishing, and the file watcher's
         // publication is debounced behind its stability window; posting here
         // makes the refreshed catalog visible as soon as this call returns.
-        if (persist && Object.keys(models).length > 0) {
+        const values = Object.keys(models)
+        if (persist && values.length > 0) {
+            Logger.debug(`[ModelDiscovery] Publishing catalog provider=${providerId} intent=${intent}`)
             await controller.postStateToWebview()
         }
-        const values = Object.keys(models)
-        Logger.debug(
-            `[ModelDiscovery] Dropdown refresh completed provider=${providerId} profileScoped=${profileScoped} models=${values.length} modelIds=${values.join(",") || "none"} durationMs=${Date.now() - startedAt}`,
+        logRefresh(
+            `[ModelDiscovery] Dropdown refresh completed provider=${providerId} intent=${intent} models=${values.length} durationMs=${Date.now() - startedAt}`,
         )
         return StringArray.create({ values })
     } catch (error) {
         Logger.warn(
-            `[ModelDiscovery] Dropdown refresh failed provider=${providerId} profileScoped=${profileScoped} durationMs=${Date.now() - startedAt} error=${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`,
+            `[ModelDiscovery] Dropdown refresh failed provider=${providerId} intent=${intent} durationMs=${Date.now() - startedAt} error=${error instanceof Error ? error.name : "unknown"}`,
         )
         throw error
     }

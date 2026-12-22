@@ -2,6 +2,7 @@ import { ClaudeCodeProviderConfig } from "@shared/proto/dline/provider/claude_co
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { inheritModelInfo } from "@shared/providers/model-inheritance"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -17,6 +18,7 @@ interface ClaudeCodeProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
+    capabilitySection?: ReactNode
 }
 
 /**
@@ -25,7 +27,13 @@ interface ClaudeCodeProviderProps {
  * Claude Code is a subscription, so this panel owns an OAuth session rather
  * than an API key or a local CLI path.
  */
-export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate }: ClaudeCodeProviderProps) => {
+export const ClaudeCodeProvider = ({
+    showModelOptions,
+    isPopup,
+    profile,
+    onUpdate,
+    capabilitySection,
+}: ClaudeCodeProviderProps) => {
     const { t } = useUiTranslation()
     const {
         models: claudeCodeModels,
@@ -96,6 +104,8 @@ export const ClaudeCodeProvider = ({ showModelOptions, isPopup, profile, onUpdat
                             showModeSelector={false}
                         />
                     )}
+                    {capabilitySection}
+
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}
