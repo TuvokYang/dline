@@ -85,7 +85,7 @@ Please help me resolve these merge conflicts, then complete the merge, and delet
                     onClose()
                 }
             }}>
-            <div className="bg-[var(--vscode-editor-background)] border border-[var(--vscode-panel-border)] rounded-lg p-5 w-[450px] max-w-[90vw] relative">
+            <div className="composer-menu worktree-dialog relative w-[450px] max-w-[90vw] rounded-lg border border-[color:var(--menu-stroke)] bg-[var(--menu-surface)] p-5 shadow-lg">
                 {/* Close button */}
                 <button
                     aria-label={t("shell.chrome.close")}
@@ -153,16 +153,8 @@ Please help me resolve these merge conflicts, then complete the merge, and delet
                             <UiText
                                 slots={
                                     {
-                                        sourceBranch: (
-                                            <code className="bg-[var(--vscode-textCodeBlock-background)] px-1 rounded">
-                                                {source.branch}
-                                            </code>
-                                        ),
-                                        targetBranch: (
-                                            <code className="bg-[var(--vscode-textCodeBlock-background)] px-1 rounded">
-                                                {targetBranch}
-                                            </code>
-                                        ),
+                                        sourceBranch: <code className="bg-foreground/10 px-1 rounded-xs">{source.branch}</code>,
+                                        targetBranch: <code className="bg-foreground/10 px-1 rounded-xs">{targetBranch}</code>,
                                     } satisfies Record<keyof UiMessageArgs<"shell.worktrees.merge.description">[0], ReactNode>
                                 }
                                 text={t("shell.worktrees.merge.description", {
@@ -198,10 +190,7 @@ Please help me resolve these merge conflicts, then complete the merge, and delet
                                         {t("shell.worktrees.merge.merging")}
                                     </>
                                 ) : (
-                                    <>
-                                        <GitMerge className="w-4 h-4 mr-1" />
-                                        {t("shell.worktrees.merge.confirm")}
-                                    </>
+                                    t("shell.worktrees.merge.confirm")
                                 )}
                             </VSCodeButton>
                         </div>

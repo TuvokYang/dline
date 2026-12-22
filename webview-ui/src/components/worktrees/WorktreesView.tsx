@@ -2,7 +2,7 @@ import { EmptyRequest } from "@shared/proto/dline/common"
 import type { Worktree as WorktreeProto } from "@shared/proto/dline/worktree"
 import { CreateWorktreeIncludeRequest, DeleteWorktreeRequest, SwitchWorktreeRequest } from "@shared/proto/dline/worktree"
 import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
-import { AlertCircle, Check, ExternalLink, FolderOpen, GitBranch, GitMerge, Loader2, Plus, Trash2 } from "lucide-react"
+import { AlertCircle, Check, ExternalLink, FolderOpen, GitBranch, Loader2, Plus, Trash2 } from "lucide-react"
 import { memo, type ReactNode, useCallback, useEffect, useState } from "react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
@@ -13,6 +13,7 @@ import { FileServiceClient, WorktreeServiceClient } from "@/services/grpc-client
 import { getEnvironmentColor } from "@/utils/environmentColors"
 import CreateWorktreeModal from "./CreateWorktreeModal"
 import DeleteWorktreeModal from "./DeleteWorktreeModal"
+import MergeActionButton from "./MergeActionButton"
 import MergeWorktreeModal from "./MergeWorktreeModal"
 
 type WorktreesViewProps = {
@@ -409,14 +410,12 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
                                                 <>
                                                     <Tooltip>
                                                         <TooltipTrigger asChild>
-                                                            <VSCodeButton
-                                                                appearance="icon"
-                                                                aria-label={t("shell.worktrees.action.mergeInto", {
+                                                            <MergeActionButton
+                                                                label={t("shell.worktrees.action.mergeInto", {
                                                                     branch: getMainBranch(),
                                                                 })}
-                                                                onClick={() => openMergeModal(worktree)}>
-                                                                <GitMerge className="w-4 h-4 text-[var(--vscode-testing-iconPassed)]" />
-                                                            </VSCodeButton>
+                                                                onClick={() => openMergeModal(worktree)}
+                                                            />
                                                         </TooltipTrigger>
                                                         <TooltipContent side="bottom">
                                                             {t("shell.worktrees.action.mergeInto", { branch: getMainBranch() })}

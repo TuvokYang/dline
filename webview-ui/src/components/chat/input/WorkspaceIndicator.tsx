@@ -1,9 +1,10 @@
 import type { ExtensionState } from "@shared/ExtensionMessage"
 import type { WorkspaceLocation, WorktreeLocation } from "@shared/multi-root/types"
-import { Folder, GitBranch, GitMerge, type LucideIcon } from "lucide-react"
+import { Folder, GitBranch, type LucideIcon } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Popover } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import MergeActionButton from "@/components/worktrees/MergeActionButton"
 import MergeWorktreeModal from "@/components/worktrees/MergeWorktreeModal"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { WorktreeServiceClient } from "@/services/grpc-client"
@@ -185,16 +186,17 @@ function LocationMenu<T extends { path: string }>(props: MenuProps<T>) {
                                 {mergeText && onMerge && (
                                     <Tooltip>
                                         <TooltipTrigger asChild>
-                                            <button
-                                                aria-label={mergeText}
-                                                className="mr-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-[var(--vscode-testing-iconPassed)] hover:bg-list-hover disabled:opacity-50"
+                                            <MergeActionButton
+                                                className="mr-1"
                                                 disabled={status === "saving" || loading}
+                                                label={mergeText}
                                                 onClick={() => merge(entry)}
-                                                type="button">
-                                                <GitMerge className="size-4" />
-                                            </button>
+                                            />
                                         </TooltipTrigger>
-                                        <TooltipContent side="left">{mergeText}</TooltipContent>
+                                        {/* The composer menu is a z-[2000] portal; keep this label above it. */}
+                                        <TooltipContent className="z-[2100]" side="left">
+                                            {mergeText}
+                                        </TooltipContent>
                                     </Tooltip>
                                 )}
                             </div>

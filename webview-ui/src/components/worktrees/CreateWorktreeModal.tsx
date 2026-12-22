@@ -115,7 +115,7 @@ const CreateWorktreeModal = ({ open, onClose, openAfterCreate = false, onSuccess
                     onClose()
                 }
             }}>
-            <div className="bg-[var(--vscode-editor-background)] border border-[var(--vscode-panel-border)] rounded-lg p-5 w-[450px] max-w-[90vw] relative">
+            <div className="composer-menu worktree-dialog relative w-[450px] max-w-[90vw] rounded-lg border border-[color:var(--menu-stroke)] bg-[var(--menu-surface)] p-5 shadow-lg">
                 {/* Close button */}
                 <button
                     aria-label={t("shell.chrome.close")}
@@ -149,7 +149,7 @@ const CreateWorktreeModal = ({ open, onClose, openAfterCreate = false, onSuccess
                         <label className="block text-sm font-medium mb-1">{t("shell.worktrees.create.branchLabel")}</label>
                         <VSCodeTextField
                             aria-label={t("shell.worktrees.create.branchLabel")}
-                            className="w-full"
+                            className="worktree-field w-full"
                             onInput={(e) => setNewBranchName((e.target as HTMLInputElement).value)}
                             placeholder={t("shell.worktrees.create.branchPlaceholder")}
                             value={newBranchName}>
@@ -176,7 +176,7 @@ const CreateWorktreeModal = ({ open, onClose, openAfterCreate = false, onSuccess
                         <label className="block text-sm font-medium mb-1">{t("shell.worktrees.create.pathLabel")}</label>
                         <VSCodeTextField
                             aria-label={t("shell.worktrees.create.pathLabel")}
-                            className="w-full"
+                            className="worktree-field w-full"
                             onInput={(e) => setNewWorktreePath((e.target as HTMLInputElement).value)}
                             placeholder={t("shell.worktrees.create.pathPlaceholder")}
                             value={newWorktreePath}>
