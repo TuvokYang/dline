@@ -163,10 +163,21 @@ async function checkScrollReveal(chat: FloatingChat, testInfo: TestInfo) {
     const scroller = chatScroller(sidebar)
     await pointerOutside(page, sidebar)
     await expect(trajectoryRail(sidebar).rail).toHaveCSS("opacity", "0")
-    const before = await scroller.evaluate((element) => ({
-        top: element.scrollTop,
-        rows: element.querySelectorAll("[data-index]").length,
-    }))
+    const readScroll = () =>
+        scroller.evaluate((element) => ({
+            top: element.scrollTop,
+            rows: element.querySelectorAll("[data-index]").length,
+        }))
+    // The virtual list can still recycle rows after the previous step; capture once it settles.
+    await expect
+        .poll(async () => {
+            const first = await readScroll()
+            await page.waitForTimeout(100)
+            const second = await readScroll()
+            return first.rows > 0 && first.top === second.top && first.rows === second.rows
+        })
+        .toBe(true)
+    const before = await readScroll()
     const requests = requestCount()
     await scroller.hover({ position: { x: 2, y: 100 } })
     await capture(chat, testInfo, "hover-without-scroll")

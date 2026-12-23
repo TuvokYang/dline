@@ -158,5 +158,8 @@ folderE2e(
         }
 
         await folderHost.expectNoNewDlineErrors()
+        // The folder host is shared with the next file in the worker; return to the chat surface.
+        await sidebar.getByRole("button", { name: "Done", exact: true }).click()
+        await expect(sidebar.getByTestId("chat-input")).toBeVisible()
     },
 )
