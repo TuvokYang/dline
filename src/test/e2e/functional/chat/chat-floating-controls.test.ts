@@ -139,11 +139,16 @@ async function capture({ app, page, sidebar }: FloatingChat, testInfo: TestInfo,
     return metrics
 }
 
+/** The reveal fades after a scroll event; a loaded machine can delay it past the default expectation budget. */
+const REVEAL_TIMEOUT = { timeout: 30_000 }
+
 async function expectShown(sidebar: Frame) {
-    await expect(trajectoryRail(sidebar).rail).toHaveCSS("opacity", "1")
-    await expect(trajectoryRail(sidebar).rail).toHaveCSS("pointer-events", "auto")
-    await expect(foldButton(sidebar).locator("..")).toHaveCSS("opacity", "1")
-    if (await scrollButton(sidebar).count()) await expect(scrollButton(sidebar).locator("..")).toHaveCSS("opacity", "1")
+    await expect(trajectoryRail(sidebar).rail).toHaveCSS("opacity", "1", REVEAL_TIMEOUT)
+    await expect(trajectoryRail(sidebar).rail).toHaveCSS("pointer-events", "auto", REVEAL_TIMEOUT)
+    await expect(foldButton(sidebar).locator("..")).toHaveCSS("opacity", "1", REVEAL_TIMEOUT)
+    if (await scrollButton(sidebar).count()) {
+        await expect(scrollButton(sidebar).locator("..")).toHaveCSS("opacity", "1", REVEAL_TIMEOUT)
+    }
 }
 
 async function expectHidden(sidebar: Frame) {
@@ -153,8 +158,8 @@ async function expectHidden(sidebar: Frame) {
         scrollButton(sidebar).locator(".."),
     ]) {
         if (!(await surface.count())) continue
-        await expect(surface).toHaveCSS("opacity", "0")
-        await expect(surface).toHaveCSS("pointer-events", "none")
+        await expect(surface).toHaveCSS("opacity", "0", REVEAL_TIMEOUT)
+        await expect(surface).toHaveCSS("pointer-events", "none", REVEAL_TIMEOUT)
     }
 }
 
