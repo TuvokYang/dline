@@ -410,15 +410,30 @@ test("mixed pre-existing output is restored byte for byte and a foreign file is 
     assertRestored(state)
 })
 
-test("both listing sources remove the logo directly and retain the two demonstration images", () => {
+test("both listing sources show the license badges under the title and retain the two demonstration images", () => {
     for (const file of ["README.marketplace.md", "marketplace.zh-cn.md"]) {
         const content = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")
         const document = load(markdown.render(content))
-        const images = document("img[src]")
+        const badges = [
+            "https://img.shields.io/badge/License-Apache_2.0--NC-red.svg",
+            "https://raw.githubusercontent.com/delip/declauded/main/declauded.svg",
+            "https://img.shields.io/badge/Hosted_license-no--claude.com-blue",
+            "https://img.shields.io/badge/Access_data-registry-blue",
+        ]
+        const sequence = document("h1, img[src]")
             .toArray()
-            .map((image) => image.attribs.src)
-        assert.deepEqual(images, ["assets/docs/marketplace/dline-demo.gif", "assets/docs/marketplace/r2-quick-start.gif"])
+            .map((element) => (element.tagName === "h1" ? "h1" : element.attribs.src))
+        assert.deepEqual(sequence, [
+            "h1",
+            ...badges,
+            "assets/docs/marketplace/dline-demo.gif",
+            "assets/docs/marketplace/r2-quick-start.gif",
+        ])
         assert.equal(document("h1").text(), "Dline")
+        assert.equal(document('a[href="LICENSE"] img').length, 1)
+        assert.equal(document('a[href="https://github.com/delip/declauded"] img').length, 1)
+        assert.equal(document('a[href="https://no-claude.com/?repo=TuvokYang/dline"] img').length, 1)
+        assert.equal(document('a[href="https://no-claude.com/access?repo=TuvokYang/dline"] img').length, 1)
     }
 })
 

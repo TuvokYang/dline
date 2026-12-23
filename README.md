@@ -4,6 +4,8 @@
 
 # Dline
 
+[![License: Apache 2.0-NC](https://img.shields.io/badge/License-Apache_2.0--NC-red.svg)](LICENSE) [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded) [![Hosted license](https://img.shields.io/badge/Hosted_license-no--claude.com-blue)](https://no-claude.com/?repo=TuvokYang/dline) [![Access data](https://img.shields.io/badge/Access_data-registry-blue)](https://no-claude.com/access?repo=TuvokYang/dline)
+
 **An autonomous coding agent inside VS Code**
 
 Reads and writes files, runs commands, drives a browser, and calls MCP tools — with your approval at every step.
@@ -198,4 +200,4 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## License
 
-Dline-specific changes use [Apache 2.0-NC](LICENSE), a modified license with a No Claude exclusion in Section 10. The original Cline code retains its [Apache 2.0 license and copyright notice](LICENSES/Cline-Apache-2.0.txt).
+Dline-specific changes use [Apache 2.0-NC](LICENSE), a source-available license derived from the Apache License 2.0 with a No Claude exclusion in Section 10. It is not the Apache License 2.0 and is not OSI-approved; its SPDX identifier is `LicenseRef-Apache-2.0-NC`. The exclusion withholds all license rights from Anthropic, PBC, its affiliates, and agents acting on their behalf. The original Cline code retains its [Apache 2.0 license and copyright notice](LICENSES/Cline-Apache-2.0.txt).
