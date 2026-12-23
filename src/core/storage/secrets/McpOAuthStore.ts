@@ -4,11 +4,15 @@
  * Backed by data/secrets/mcp_oauth.json (0o600 permissions).
  * Each entry is keyed by MCP server hash.
  */
+import fs from "node:fs"
 import path from "node:path"
 import { ClineFileStorage } from "@shared/storage/ClineFileStorage"
+import { FileLock } from "../backend/jsonl/FileLock"
 import { getDlineDataDir } from "../disk"
 
 const MCP_OAUTH_FILE = "mcp_oauth.json"
+/** Writes are short; this bound only waits out another window's read-modify-write. */
+const STORE_LOCK_ATTEMPTS = 50
 
 export interface McpOAuthServerData {
     client_info?: Record<string, unknown>
@@ -23,15 +27,56 @@ export interface McpOAuthServerData {
 }
 
 let _store: ClineFileStorage<McpOAuthServerData> | null = null
+let _writeLock: FileLock | null = null
+let _protectedPath: string | null = null
+let _writeQueue: Promise<void> = Promise.resolve()
+
+function storeDirectory(): string {
+    return path.join(getDlineDataDir(), "secrets")
+}
 
 function getStore(): ClineFileStorage<McpOAuthServerData> {
     if (!_store) {
-        const dir = path.join(getDlineDataDir(), "secrets")
-        _store = new ClineFileStorage<McpOAuthServerData>(path.join(dir, MCP_OAUTH_FILE), "McpOAuthStore", {
+        _store = new ClineFileStorage<McpOAuthServerData>(path.join(storeDirectory(), MCP_OAUTH_FILE), "McpOAuthStore", {
             fileMode: 0o600,
         })
     }
     return _store
+}
+
+function getWriteLock(): { lock: FileLock; protectedPath: string } {
+    if (!_writeLock || !_protectedPath) {
+        _protectedPath = path.join(storeDirectory(), MCP_OAUTH_FILE)
+        _writeLock = new FileLock({ maxAcquireAttempts: STORE_LOCK_ATTEMPTS })
+    }
+    return { lock: _writeLock, protectedPath: _protectedPath }
+}
+
+/**
+ * Runs one write against the latest persisted file while holding the cross-process lock.
+ *
+ * The in-process queue keeps callers in this window from polling the lock file against
+ * themselves; the file lock keeps other windows from overwriting the whole server record
+ * with a snapshot read before this write.
+ */
+async function withLockedStore<T>(work: (store: ClineFileStorage<McpOAuthServerData>) => T): Promise<T> {
+    const previous = _writeQueue
+    let releaseQueue!: () => void
+    _writeQueue = new Promise<void>((resolve) => {
+        releaseQueue = resolve
+    })
+    await previous
+    try {
+        const { lock, protectedPath } = getWriteLock()
+        fs.mkdirSync(path.dirname(protectedPath), { recursive: true })
+        return await lock.withLock(protectedPath, async () => {
+            const store = getStore()
+            store.reload()
+            return work(store)
+        })
+    } finally {
+        releaseQueue()
+    }
 }
 
 /**
@@ -50,24 +95,28 @@ export function getMcpOAuthServer(serverHash: string): McpOAuthServerData | unde
  * Applies a change to one server's data on top of its latest persisted copy, so fields another
  * window wrote meanwhile survive. Returning undefined removes the server's data.
  */
-export function updateMcpOAuthServer(
+export async function updateMcpOAuthServer(
     serverHash: string,
     change: (current: McpOAuthServerData) => McpOAuthServerData | undefined,
-): void {
-    const store = getStore()
-    store.reload()
-    const next = change({ ...(store.get(serverHash) ?? {}) })
-    if (next === undefined) {
-        store.delete(serverHash)
-    } else {
-        store.set(serverHash, next)
-    }
+): Promise<void> {
+    await withLockedStore((store) => {
+        const next = change({ ...(store.get(serverHash) ?? {}) })
+        if (next === undefined) {
+            store.delete(serverHash)
+        } else {
+            store.set(serverHash, next)
+        }
+    })
 }
 
-export function deleteMcpOAuthServer(serverHash: string): void {
-    getStore().delete(serverHash)
+export async function deleteMcpOAuthServer(serverHash: string): Promise<void> {
+    await withLockedStore((store) => {
+        store.delete(serverHash)
+    })
 }
 
 export function resetMcpOAuthStore(): void {
     _store = null
+    _writeLock = null
+    _protectedPath = null
 }

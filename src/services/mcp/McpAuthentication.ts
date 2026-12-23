@@ -85,7 +85,7 @@ export class McpAuthentication {
         this.findConnection(serverHash)
 
         // Validate state for CSRF protection (if provided)
-        if (state && !this.oauth.validateAndClearState(serverHash, state)) {
+        if (state && !(await this.oauth.validateAndClearState(serverHash, state))) {
             throw new Error("Invalid OAuth state - possible CSRF attack")
         }
 
@@ -138,9 +138,10 @@ export class McpAuthentication {
     /** Redeems the code through the transport; the MCP SDK exchanges it and saves the tokens. */
     private async finishOAuth(serverHash: string, code: string): Promise<void> {
         const connection = this.findConnection(serverHash)
+        const transport = connection.transport
         // finishAuth is only available on SSE and StreamableHTTP transports
-        if (connection.transport instanceof SSEClientTransport || connection.transport instanceof StreamableHTTPClientTransport) {
-            await connection.transport.finishAuth(code)
+        if (transport instanceof SSEClientTransport || transport instanceof StreamableHTTPClientTransport) {
+            await this.oauth.runCodeExchange(serverHash, () => transport.finishAuth(code))
         } else {
             throw new Error("OAuth is only supported for SSE and HTTP transports")
         }

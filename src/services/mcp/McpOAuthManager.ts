@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import path from "node:path"
 import { deleteMcpOAuthServer, getMcpOAuthServer, type McpOAuthServerData, updateMcpOAuthServer } from "@core/storage/secrets"
 import { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
@@ -12,6 +13,12 @@ import { getMcpServerCallbackPath, getServerAuthHash } from "@/utils/mcpAuth"
 import { McpOAuthFlowStrategy } from "./McpOAuthFlowStrategy"
 import { isCallbackPortInUse, McpOAuthLoopback, McpOAuthReregistrationRequiredError } from "./McpOAuthLoopback"
 import { McpOAuthRedirectResolver } from "./McpOAuthRedirectResolver"
+import {
+    FileMcpOAuthRefreshLease,
+    McpOAuthRefreshError,
+    type McpOAuthRefreshLease,
+    type McpOAuthRefreshLeaseHandle,
+} from "./McpOAuthRefreshLease"
 
 /** Redeems an authorization code through the server's MCP transport (SDK `finishAuth`). */
 export type McpOAuthCodeExchange = (serverHash: string, code: string) => Promise<void>
@@ -39,6 +46,8 @@ export interface McpOAuthAuthorizationRequired {
 export interface McpOAuthManagerOptions {
     /** Lease that keeps one authorization per server across Dline windows. */
     leaseFor?: (serverHash: string) => OAuthFlowLease
+    /** Lease that serializes token refresh and code exchange for one server across Dline windows. */
+    refreshLeaseFor?: (serverHash: string) => McpOAuthRefreshLease
     openExternal?: (url: string) => Promise<void>
     /** Announces the SDK's prepared authorization URL even when a reconnect hides its error. */
     onAuthorizationRequired?: (event: McpOAuthAuthorizationRequired) => void | Promise<void>
@@ -77,11 +86,14 @@ function readServerSecrets(serverHash: string): McpOAuthServerSecrets | undefine
 }
 
 /** Changes a server's data on top of its latest persisted copy; undefined removes it. */
-function updateServerSecrets(
+async function updateServerSecrets(
     serverHash: string,
     change: (current: McpOAuthServerSecrets) => McpOAuthServerSecrets | undefined,
-): void {
-    updateMcpOAuthServer(serverHash, (current) => change(current as McpOAuthServerSecrets) as McpOAuthServerData | undefined)
+): Promise<void> {
+    await updateMcpOAuthServer(
+        serverHash,
+        (current) => change(current as McpOAuthServerSecrets) as McpOAuthServerData | undefined,
+    )
 }
 
 /** A dynamic registration one auth() call is running; overlapping calls wait for it instead of registering their own client. */
@@ -104,6 +116,9 @@ class PendingRegistration {
     }
 }
 
+/** Marks SDK calls made while one provider is exchanging an authorization code. */
+const codeExchangeContext = new AsyncLocalStorage<true>()
+
 /**
  * Implementation of OAuthClientProvider for Dline
  * Manages OAuth state and token storage for a single MCP server
@@ -114,22 +129,27 @@ class DlineOAuthClientProvider implements OAuthClientProvider {
     private _redirectUrl: string
     private serverHash: string
     private readonly loopback: McpOAuthLoopback
+    private readonly refreshLeaseFor: () => McpOAuthRefreshLease
     /** The registration an auth() call in this window is running, if any. */
     private registration: PendingRegistration | undefined
     /** Credential identities last handed to the SDK, used to avoid deleting a newer cross-window rotation. */
     private lastClientIdRead: string | undefined
     private lastTokensRead: OAuthTokenIdentity | undefined
+    /** Held from the refresh decision until the rotated tokens are saved, or the flow ends. */
+    private refreshLease: McpOAuthRefreshLeaseHandle | undefined
 
     constructor(
         serverName: string,
         serverUrl: string,
         loopback: McpOAuthLoopback,
+        refreshLeaseFor: () => McpOAuthRefreshLease,
         private readonly onAuthorizationRequired?: (event: McpOAuthAuthorizationRequired) => void | Promise<void>,
     ) {
         this.serverName = serverName
         this.serverUrl = serverUrl
         this.serverHash = getServerAuthHash(serverName, serverUrl)
         this.loopback = loopback
+        this.refreshLeaseFor = refreshLeaseFor
 
         // The redirect URL is resolved when initialize() is called
         this._redirectUrl = ""
@@ -182,7 +202,14 @@ class DlineOAuthClientProvider implements OAuthClientProvider {
         for (;;) {
             const registered = this.registeredClient()
             if (registered) {
-                return registered
+                await this.holdRefreshLease()
+                // Another flow may have replaced the client while this one waited for the lease.
+                const current = this.registeredClient()
+                if (current) {
+                    return current
+                }
+                await this.releaseRefreshLease()
+                continue
             }
             const pending = this.registration
             if (!pending) {
@@ -198,9 +225,52 @@ class DlineOAuthClientProvider implements OAuthClientProvider {
         }
     }
 
+    /**
+     * Serializes refresh across Dline windows. The SDK calls clientInformation() before tokens()
+     * and refresh, so only the lease holder can consume the rotating refresh token.
+     */
+    private async holdRefreshLease(): Promise<void> {
+        if (codeExchangeContext.getStore() === true) {
+            // runCodeExchange() already holds the lease; the exchange calls clientInformation() twice.
+            return
+        }
+        if (!readServerSecrets(this.serverHash)?.tokens?.refresh_token) return
+
+        const lease = await this.refreshLeaseFor().acquire()
+        // A waiting flow may have rotated or cleared the tokens; keep the lease only while a refresh is due.
+        if (!readServerSecrets(this.serverHash)?.tokens?.refresh_token) {
+            await lease.release()
+            return
+        }
+        this.refreshLease = lease
+    }
+
+    private async releaseRefreshLease(): Promise<void> {
+        const lease = this.refreshLease
+        if (!lease) return
+        this.refreshLease = undefined
+        await lease.release()
+    }
+
+    /** Holds the refresh lease while the SDK exchanges an authorization code for tokens. */
+    async runCodeExchange(exchange: () => Promise<void>): Promise<void> {
+        if (codeExchangeContext.getStore() === true) {
+            await exchange()
+            return
+        }
+        const lease = await this.refreshLeaseFor().acquire()
+        this.refreshLease = lease
+        try {
+            await codeExchangeContext.run(true, exchange)
+        } finally {
+            await this.releaseRefreshLease()
+        }
+    }
+
     async saveClientInformation(clientInformation: OAuthClientInformationFull): Promise<void> {
         this.lastClientIdRead = clientInformation.client_id
-        updateServerSecrets(this.serverHash, (current) => {
+        let tokensDiscarded = false
+        await updateServerSecrets(this.serverHash, (current) => {
             const next: McpOAuthServerSecrets = {
                 ...current,
                 client_info: clientInformation,
@@ -210,9 +280,13 @@ class DlineOAuthClientProvider implements OAuthClientProvider {
                 // Tokens are bound to the client that obtained them and are refused for a new one.
                 delete next.tokens
                 delete next.tokens_saved_at
+                tokensDiscarded = true
             }
             return next
         })
+        if (tokensDiscarded) {
+            await this.releaseRefreshLease()
+        }
         this.registration?.complete()
         this.registration = undefined
     }
@@ -272,15 +346,20 @@ class DlineOAuthClientProvider implements OAuthClientProvider {
         Logger.log(`[McpOAuth] Tokens saved for ${this.serverName}`)
         this.lastTokensRead = tokenIdentity(tokens)
 
-        updateServerSecrets(this.serverHash, (current) => {
-            const next = { ...current, tokens, tokens_saved_at: Date.now() }
-            delete next.pending_auth_url
-            delete next.code_verifier
-            delete next.oauth_state
-            delete next.oauth_state_timestamp
-            delete next.reauthorization_required
-            return next
-        })
+        try {
+            await updateServerSecrets(this.serverHash, (current) => {
+                const next = { ...current, tokens, tokens_saved_at: Date.now() }
+                delete next.pending_auth_url
+                delete next.code_verifier
+                delete next.oauth_state
+                delete next.oauth_state_timestamp
+                delete next.reauthorization_required
+                return next
+            })
+        } finally {
+            // Waiters read the rotated token after this flow leaves the lease.
+            await this.releaseRefreshLease()
+        }
     }
 
     async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
@@ -305,12 +384,25 @@ class DlineOAuthClientProvider implements OAuthClientProvider {
         // This prevents automatic browser popups on every extension load!
         // ========================================================================
 
+        await this.releaseRefreshLease()
+
+        // The SDK falls back to a new authorization when a refresh fails for a transient reason
+        // (network error or server error), while the saved refresh token is still usable. Asking
+        // the user to authorize again would discard a working session, so report a retryable failure.
+        const currentSecrets = readServerSecrets(this.serverHash)
+        if (currentSecrets?.tokens?.refresh_token && !currentSecrets.reauthorization_required) {
+            throw new McpOAuthRefreshError(
+                `Could not refresh the authorization for MCP server "${this.serverName}". The saved authorization is still valid; try again shortly.`,
+                "transient_refresh_failure",
+            )
+        }
+
         // Keep the SDK-built URL (endpoint, client_id, redirect_uri, scope, resource) for the
         // Authenticate click; state is created per click so a retry never reuses a consumed one.
         // The SDK reaches this method only after deciding that existing credentials cannot complete
         // the request, so retaining tokens must not suppress the recovery URL.
         let reauthorization = false
-        updateServerSecrets(this.serverHash, (current) => {
+        await updateServerSecrets(this.serverHash, (current) => {
             reauthorization = Boolean(current.tokens || current.reauthorization_required)
             return {
                 ...current,
@@ -331,7 +423,7 @@ class DlineOAuthClientProvider implements OAuthClientProvider {
         if (scope === "discovery") return
 
         let invalidated = false
-        updateServerSecrets(this.serverHash, (current) => {
+        await updateServerSecrets(this.serverHash, (current) => {
             if (
                 (scope === "all" || scope === "client") &&
                 this.lastClientIdRead !== undefined &&
@@ -368,6 +460,9 @@ class DlineOAuthClientProvider implements OAuthClientProvider {
             return next
         })
 
+        if (scope === "all" || scope === "client" || scope === "tokens") {
+            await this.releaseRefreshLease()
+        }
         if (!invalidated) return
         if (scope === "all" || scope === "client") this.lastClientIdRead = undefined
         if (scope === "all" || scope === "client" || scope === "tokens") this.lastTokensRead = undefined
@@ -376,7 +471,7 @@ class DlineOAuthClientProvider implements OAuthClientProvider {
     async saveCodeVerifier(codeVerifier: string): Promise<void> {
         // Called by SDK when starting authorization flow (PKCE)
         // The verifier is used later in finishAuth() to exchange the auth code for tokens
-        updateServerSecrets(this.serverHash, (current) => ({ ...current, code_verifier: codeVerifier }))
+        await updateServerSecrets(this.serverHash, (current) => ({ ...current, code_verifier: codeVerifier }))
     }
 
     async codeVerifier(): Promise<string> {
@@ -424,6 +519,8 @@ export class McpOAuthManager {
      */
     private readonly lastCoordinators = new Map<string, LocalOAuthFlowCoordinator<OAuthTokens>>()
     private readonly leaseFor: (serverHash: string) => OAuthFlowLease
+    private readonly refreshLeaseFor: (serverHash: string) => McpOAuthRefreshLease
+    private readonly providerByHash = new Map<string, DlineOAuthClientProvider>()
     private readonly openBrowser: (url: string) => Promise<void>
     private readonly onAuthorizationRequired: McpOAuthManagerOptions["onAuthorizationRequired"]
 
@@ -437,6 +534,10 @@ export class McpOAuthManager {
         this.leaseFor =
             options.leaseFor ??
             ((serverHash) => new FileOAuthFlowLease(path.join(getDlineDataDir(), "oauth", "mcp", `${serverHash}.json`)))
+        this.refreshLeaseFor =
+            options.refreshLeaseFor ??
+            ((serverHash) =>
+                new FileMcpOAuthRefreshLease(path.join(getDlineDataDir(), "oauth", "mcp", `${serverHash}.refresh.lck`)))
         this.openBrowser = options.openExternal ?? openExternal
         this.onAuthorizationRequired = options.onAuthorizationRequired
     }
@@ -464,7 +565,7 @@ export class McpOAuthManager {
      *
      * Only the host-callback path (VS Code Web) uses it; loopback flows are validated by the shared coordinator.
      */
-    validateAndClearState(serverHash: string, state: string): boolean {
+    async validateAndClearState(serverHash: string, state: string): Promise<boolean> {
         const serverData = readServerSecrets(serverHash)
 
         if (!serverData?.oauth_state) {
@@ -478,7 +579,7 @@ export class McpOAuthManager {
         const isValid = !expired && serverData.oauth_state === state
 
         // A state is good for one callback only, whatever its outcome.
-        updateServerSecrets(serverHash, (current) => {
+        await updateServerSecrets(serverHash, (current) => {
             const next = { ...current }
             delete next.oauth_state
             delete next.oauth_state_timestamp
@@ -533,6 +634,16 @@ export class McpOAuthManager {
         await provider.invalidateCredentials?.("tokens")
     }
 
+    /** Runs an authorization-code exchange while holding the server's refresh lease. */
+    async runCodeExchange(serverHash: string, exchange: () => Promise<void>): Promise<void> {
+        const provider = this.providerByHash.get(serverHash)
+        if (!provider) {
+            await exchange()
+            return
+        }
+        await provider.runCodeExchange(exchange)
+    }
+
     /** Whether an invalid saved credential explicitly requires the user to authorize again. */
     isReauthorizationRequired(serverName: string, serverUrl: string): boolean {
         return readServerSecrets(getServerAuthHash(serverName, serverUrl))?.reauthorization_required === true
@@ -553,7 +664,7 @@ export class McpOAuthManager {
         this.forgetRedirect(serverName, serverUrl, serverHash)
 
         // Clear all OAuth-related data for this server
-        deleteMcpOAuthServer(serverHash)
+        await deleteMcpOAuthServer(serverHash)
     }
 
     async dispose(): Promise<void> {
@@ -564,9 +675,17 @@ export class McpOAuthManager {
     }
 
     private async createProvider(serverName: string, serverUrl: string, key: string): Promise<OAuthClientProvider> {
-        const provider = new DlineOAuthClientProvider(serverName, serverUrl, this.loopback, this.onAuthorizationRequired)
+        const serverHash = getServerAuthHash(serverName, serverUrl)
+        const provider = new DlineOAuthClientProvider(
+            serverName,
+            serverUrl,
+            this.loopback,
+            () => this.refreshLeaseFor(serverHash),
+            this.onAuthorizationRequired,
+        )
         await provider.initialize() // Sets the redirect URL
         this.providers.set(key, provider)
+        this.providerByHash.set(serverHash, provider)
         return provider
     }
 
@@ -646,7 +765,11 @@ export class McpOAuthManager {
         const state = crypto.randomBytes(32).toString("hex")
         authorizationUrl.searchParams.set("state", state)
 
-        updateServerSecrets(serverHash, (current) => ({ ...current, oauth_state: state, oauth_state_timestamp: Date.now() }))
+        await updateServerSecrets(serverHash, (current) => ({
+            ...current,
+            oauth_state: state,
+            oauth_state_timestamp: Date.now(),
+        }))
 
         await this.openBrowser(authorizationUrl.toString())
     }
@@ -663,6 +786,7 @@ export class McpOAuthManager {
     /** Drops the cached provider and its reserved port, so the next connection resolves and registers a redirect again. */
     private forgetRedirect(serverName: string, serverUrl: string, serverHash: string): void {
         this.providers.delete(providerKey(serverName, serverUrl))
+        this.providerByHash.delete(serverHash)
         this.loopback.release(serverHash)
     }
 }

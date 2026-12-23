@@ -3,6 +3,7 @@ import { SseError } from "@modelcontextprotocol/sdk/client/sse.js"
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js"
 import type { McpServer } from "@shared/mcp"
+import { McpOAuthRefreshError } from "./McpOAuthRefreshLease"
 
 export type McpConnectionFailureKind = "authorization_required" | "server_unavailable" | "other"
 
@@ -27,6 +28,9 @@ const SERVER_UNAVAILABLE_CODES = new Set([
 /** Classify a connection failure before projecting it to retry or authorization UI. */
 export function classifyMcpConnectionError(error: unknown): McpConnectionFailure {
     const message = describeMcpConnectionError(error)
+    // A refresh that could not run right now leaves the saved authorization usable; retrying or
+    // reconnecting can succeed, while a new authorization would only discard a working token.
+    if (error instanceof McpOAuthRefreshError) return { kind: "server_unavailable", message }
     // Network evidence wins over an incidental 401 field on a wrapper: no authorization flow can
     // recover a server that did not answer.
     if (hasUnavailableServerSignal(error)) return { kind: "server_unavailable", message }
@@ -84,9 +88,18 @@ export function describeMcpConnectionError(error: unknown): string {
 function isAuthorizationFailure(error: unknown): boolean {
     if (error instanceof UnauthorizedError) return true
     if (error instanceof OAuthError && AUTHORIZATION_ERROR_CODES.has(error.errorCode)) return true
+    if (error instanceof StreamableHTTPError && isAuthCompleted401(error)) return false
     if ((error instanceof StreamableHTTPError || error instanceof SseError) && error.code === 401) return true
     if (!isRecord(error)) return false
     return error.code === 401 || error.status === 401 || error.statusCode === 401
+}
+
+/**
+ * The SDK rejects another 401 on a transport once one request completed authentication, so a
+ * parallel request's stale 401 is not evidence that the freshly saved authorization is invalid.
+ */
+function isAuthCompleted401(error: StreamableHTTPError): boolean {
+    return error.code === 401 && error.message.includes("Server returned 401 after successful authentication")
 }
 
 function hasUnavailableServerSignal(error: unknown): boolean {
