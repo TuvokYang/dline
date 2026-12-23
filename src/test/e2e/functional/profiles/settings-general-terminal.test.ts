@@ -1232,7 +1232,11 @@ folderE2e(
                     await expect(workingDirectoryRow.getByText("Working directory:", { exact: true })).toHaveCount(0)
 
                     const completionMarker = sidebar.getByText("E2E_VSCODE_POWERSHELL_COMPLETE", { exact: false }).last()
-                    await expect(sidebar.getByRole("contentinfo").getByText("Start New Task", { exact: true })).toBeVisible()
+                    // The real foreground PowerShell command waits for shell integration before it
+                    // settles, so the completion dialog can open later than the default expectation budget.
+                    await expect(sidebar.getByRole("contentinfo").getByText("Start New Task", { exact: true })).toBeVisible({
+                        timeout: 60_000,
+                    })
                     if (!(await completionMarker.isVisible())) {
                         const scrollToBottom = sidebar.getByRole("button", { name: "Scroll to bottom", exact: true })
                         await expect(scrollToBottom).toBeVisible()

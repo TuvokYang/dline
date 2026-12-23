@@ -889,16 +889,18 @@ async function checkListedModels(sidebar: Frame, server: ClineApiServerMock): Pr
     const before = server.getModelListRequests().length
     const listedSinceStart = () => server.getModelListRequests().slice(before)
 
-    // OpenAI official profile: one picker covers catalog and remote models while
-    // the custom model ID switch stays available for ids no listing returns.
+    // A custom OpenAI endpoint owns its catalog: the picker lists only what the remote
+    // listing returned, and the custom model ID switch stays available for other ids.
     const openAiCard = await openModelConfiguration(sidebar, E2E_PROFILE_NAMES.mockOpenAiOfficialResponses)
     await expect(openAiCard.locator("vscode-checkbox").filter({ hasText: "Use custom model ID" })).toHaveCount(1)
     await openModelPicker(openAiCard)
-    await expect(sidebar.getByRole("option", { name: modelOptionName("gpt-5.4-mini") })).toBeVisible()
+    await expect(sidebar.getByRole("option", { name: modelOptionName("dline-e2e-model") })).toBeVisible()
     // Models only the provider lists are badged as newly discovered.
     const discoveredOption = sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })
     await expect(discoveredOption).toBeVisible()
     await expect(discoveredOption).toContainText("New")
+    // Local catalog entries must not be mixed into a custom endpoint's listing.
+    await expect(sidebar.getByRole("option", { name: modelOptionName("gpt-5.4-mini") })).toHaveCount(0)
     await expect
         .poll(() => listedSinceStart().filter((request) => request.target === "openai-official-responses").length)
         .toBeGreaterThan(0)

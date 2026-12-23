@@ -422,7 +422,7 @@ async function checkLivePairing(sidebar: Frame, server: ClineApiServerMock, scen
     await expect.poll(() => server.getRequestCount(target)).toBe(3)
     expectCompletePairing(server.getMockConsumptions(target)[2], scenario)
 
-    const review = sidebar.getByTestId("summary-scroll-container").filter({ hasText: summary })
+    const review = sidebar.getByTestId("condensation-review").filter({ hasText: summary })
     await expect(review).toBeVisible()
     // Settle the review before closing so the next task starts without an interrupted Pass.
     const confirm = sidebar.locator('vscode-button[aria-label="Condense Conversation"]')

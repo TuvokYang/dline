@@ -323,9 +323,10 @@ async function expectWebLayout(card: Locator, results: Locator, long = false): P
     const area = await card.evaluate((element) => {
         const scroller = element.closest('[data-virtuoso-scroller="true"]')
         if (!scroller) throw new Error("Web card is outside the message area")
-        return { height: scroller.getBoundingClientRect().height, card: element.getBoundingClientRect().height }
+        return { card: element.getBoundingClientRect().height, viewport: window.innerHeight }
     })
-    expect(area.card).toBeLessThanOrEqual(area.height * 0.8 + 0.5)
+    // Chat cards cap at 60% of the viewport and scroll internally instead of fitting the message area.
+    expect(area.card).toBeLessThanOrEqual(area.viewport * 0.6 + 0.5)
     await expect(results).toHaveCSS("overflow-y", "auto")
     if (long) {
         const position = await results.evaluate((element) => {
