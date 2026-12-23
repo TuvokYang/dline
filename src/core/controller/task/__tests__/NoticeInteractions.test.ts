@@ -271,12 +271,16 @@ it("sends the first original choice and the typed note to the same task through 
 
 it.each(["approve", "reject"])("routes the native %s action with its note and never turns it into a reply", async (action) => {
     const { task, document: $, activate } = nativeReview(true)
+    expect($("binding > text").text()).toBe("app · source\nTask source")
     expect(
-        $("binding text")
-            .map((_, el) => $(el).text())
-            .get()
-            .slice(1),
-    ).toEqual(["/work/app", "npm test"])
+        $("subgroup text")
+            .map((_, el) => ({ text: $(el).text(), style: $(el).attr("hint-style") }))
+            .get(),
+    ).toEqual([
+        { text: "Approval needed", style: "base" },
+        { text: "/work/app", style: "caption" },
+        { text: "npm test", style: "caption" },
+    ])
     expect($("input")).toHaveLength(1)
     expect(
         $("action")

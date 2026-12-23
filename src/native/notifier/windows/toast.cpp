@@ -115,9 +115,17 @@ public:
     void show(const Notice& notice) override {
         if (active.count(notice.tag)) throw SubmissionFailure{"input", "duplicate-tag"};
         auto toast = makeToast(notice);
-        if (!notice.basic && !identity) identity = std::make_unique<Identity>(to_hstring(icon).c_str());
-        const hstring app = notice.basic ? L"Dline" : Identity::id;
-        auto& sender = notice.basic ? basic : interactive;
+        // Completion notices share the registered identity so the shell can show the app
+        // icon; a failed registration still falls back to the plain app id for them.
+        if (!identity) {
+            try {
+                identity = std::make_unique<Identity>(to_hstring(icon).c_str());
+            } catch (...) {
+                if (!notice.basic) throw;
+            }
+        }
+        const hstring app = identity ? Identity::id : L"Dline";
+        auto& sender = identity ? interactive : basic;
         if (!sender) sender = winrtStep("CreateToastNotifier", [&] { return ToastNotificationManager::CreateToastNotifier(app); });
         active.try_emplace(notice.tag, toast, sender, app, notice.tag, emit);
         try {
