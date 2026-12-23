@@ -6,7 +6,7 @@
 - Choose a workspace folder for the current task and keep it with the task so commands run there by default without changing other tasks.
 - Pause or resume individual queued messages and keep paused messages on hold after reopening the task.
 - Refresh model suggestions and pick a Plan or Act model or custom ID in the composer while keeping the choice after reopening the task.
-- With notifications enabled, system notifications handle short approvals and questions on supported desktops.
+- With notifications enabled, system notifications handle short approvals and questions on supported desktops, and Windows desktop notifications show the workspace, task title, current status, and the Dline app icon.
 - Click the notification body to return to the original task and message or use View task in VS Code after a native delivery failure.
 - Enable voice input with a transcription Profile to turn recordings into a draft you edit before sending.
 - Chat cards show images and play videos and can operate HTML prototypes and reopen a saved version in VS Code.
@@ -98,3 +98,4 @@
 - Fixed a late write during task close re-claiming the database and preventing the task from resuming.
 - DeepSeek also recognizes and executes DSML tool calls written in reply text outside native tool mode.
 - Stale checkpoint shadow index locks are removed and retried automatically after a restart.
+- Concurrent OAuth token refreshes for the same MCP server no longer overwrite each other’s sign-in state across windows, and a transient refresh failure keeps the saved credentials.
