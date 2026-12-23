@@ -193,6 +193,8 @@ describe("workspace capability discovery across the panel, prompt and composer",
         panel.start()
         await panel.readSources()
         await ready
+        // chokidar drops a directory event that arrives during the 1s readdir throttle of its initial scan.
+        await new Promise((resolve) => setTimeout(resolve, 1_100))
         const request = ShellEnvironmentProfileRequest.create({ workspacePath: fixture.root, profile: "default" })
         const source = async () => (await getShellEnvironmentProfile(controller, request)).sourceContent
         expect(await source()).toBe("")
