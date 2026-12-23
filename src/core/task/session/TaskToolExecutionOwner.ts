@@ -41,11 +41,14 @@ import { withdrawUnsettledCard } from "../tools/ToolExecutorCoordinator"
 import type { TaskCallbacks, TaskConfig, TaskInteractionPorts, TaskServices } from "../tools/types/TaskConfig"
 import { createUIHelpers } from "../tools/types/UIHelpers"
 import type { TaskApiHandlerOwner } from "./TaskApiHandlerOwner"
+import type { TaskCommandDirectory } from "./TaskCommandDirectory"
 
 export interface TaskToolExecutionOwnerOptions {
     readonly taskId: string
     readonly taskIncarnationId: string
     readonly cwd: string
+    /** The opening's confirmed directory; its selected worktree or root outranks the base cwd. */
+    readonly directory?: TaskCommandDirectory
     readonly stateManager: StateManager
     readonly settings: TaskStateManager
     readonly messages: MessageStateHandler
@@ -96,6 +99,11 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
      */
     readonly turnScheduler: TurnToolScheduler
     readonly progress: ToolProgressOrder
+
+    /** The directory execution uses when an invocation did not bind one: the selected worktree or root. */
+    private get defaultCwd(): string {
+        return this.options.directory?.override ?? this.options.cwd
+    }
 
     constructor(private readonly options: TaskToolExecutionOwnerOptions) {
         this.progress = new ToolProgressOrder(options.readState)
@@ -236,7 +244,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         return {
             taskId: this.options.taskId,
             ulid: this.options.taskIncarnationId,
-            cwd: input.invocation?.workingDirectory ?? this.options.cwd,
+            cwd: input.invocation?.workingDirectory ?? this.defaultCwd,
             hasDirectorySelection: input.invocation?.workingDirectory !== undefined,
             mode,
             strictPlanModeEnabled: this.options.stateManager.getGlobalSettingsKey("strictPlanModeEnabled"),
@@ -320,7 +328,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             ...(block.name === DlineDefaultTool.CHANGE_TODO_LIST
                 ? { todoRevision: this.options.toolState.focusChainTiming?.revision ?? 0 }
                 : {}),
-            cwd: cwd ?? this.options.cwd,
+            cwd: cwd ?? this.defaultCwd,
             workspaceRoots: workspaceRoots?.length ? workspaceRoots.map((root) => root.path) : [this.options.cwd],
             workspaceRootEntries: workspaceRoots?.map((root) => ({
                 name: root.name || path.basename(root.path),

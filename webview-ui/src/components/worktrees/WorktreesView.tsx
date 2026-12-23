@@ -1,5 +1,9 @@
-import { EmptyRequest } from "@shared/proto/dline/common"
-import { CreateWorktreeIncludeRequest, DeleteWorktreeRequest, SwitchWorktreeRequest } from "@shared/proto/dline/worktree"
+import {
+    CreateWorktreeIncludeRequest,
+    DeleteWorktreeRequest,
+    SwitchWorktreeRequest,
+    WorktreeRootRequest,
+} from "@shared/proto/dline/worktree"
 import { VSCodeButton } from "@vscode/webview-ui-toolkit/react"
 import { AlertCircle, Check, ExternalLink, FolderOpen, GitBranch, Loader2, Plus, Trash2 } from "lucide-react"
 import { memo, type ReactNode, useCallback, useEffect, useState } from "react"
@@ -22,8 +26,14 @@ type WorktreesViewProps = {
 
 const WorktreesView = ({ onDone }: WorktreesViewProps) => {
     const { t } = useUiTranslation()
-    const { environment } = useExtensionState()
-    const list = useWorktreeList({ active: true, loadFailedMessage: t("shell.worktrees.loadFailed") })
+    const { environment, commandDirectory, workspaceRoots, primaryRootIndex } = useExtensionState()
+    // A multi-root window works on the task's chosen workspace root, or the primary root before one is chosen.
+    const rootPath = commandDirectory?.rootPath ?? workspaceRoots?.[primaryRootIndex]?.path
+    const list = useWorktreeList({
+        rootPath,
+        active: true,
+        loadFailedMessage: t("shell.worktrees.loadFailed"),
+    })
     const worktrees = list.entries ?? []
     const isLoading = list.loading
     const { isGitRepo, isMultiRoot, isSubfolder, gitRootPath, refresh } = list
@@ -55,14 +65,16 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
     // Load .worktreeinclude status
     const loadWorktreeIncludeStatus = useCallback(async () => {
         try {
-            const status = await WorktreeServiceClient.getWorktreeIncludeStatus(EmptyRequest.create({}))
+            const status = await WorktreeServiceClient.getWorktreeIncludeStatus(
+                WorktreeRootRequest.create({ rootPath: rootPath ?? "" }),
+            )
             setHasWorktreeInclude(status.exists)
             setHasGitignore(status.hasGitignore)
             setGitignoreContent(status.gitignoreContent)
         } catch (err) {
             console.error("Failed to load worktree include status:", err)
         }
-    }, [])
+    }, [rootPath])
 
     // The shared list hook loads and polls the worktrees; this view only reads .worktreeinclude status.
     useEffect(() => {
@@ -77,6 +89,7 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
             const result = await WorktreeServiceClient.createWorktreeInclude(
                 CreateWorktreeIncludeRequest.create({
                     content: gitignoreContent,
+                    rootPath: rootPath ?? "",
                 }),
             )
             if (result.success) {
@@ -108,6 +121,7 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
                         force: false,
                         deleteBranch,
                         branchName,
+                        rootPath: rootPath ?? "",
                     }),
                 )
 
@@ -440,7 +454,12 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
             )}
 
             {/* Create Worktree Modal */}
-            <CreateWorktreeModal onClose={() => setShowCreateForm(false)} onSuccess={refresh} open={showCreateForm} />
+            <CreateWorktreeModal
+                onClose={() => setShowCreateForm(false)}
+                onSuccess={refresh}
+                open={showCreateForm}
+                rootPath={rootPath}
+            />
 
             {/* Delete Worktree Modal */}
             <DeleteWorktreeModal
@@ -459,6 +478,7 @@ const WorktreesView = ({ onDone }: WorktreesViewProps) => {
                     onClose={closeMergeModal}
                     onMerged={refresh}
                     onResolveTaskCreated={onDone}
+                    rootPath={rootPath}
                     source={{ path: mergeWorktree.path, branch: mergeWorktree.branch }}
                     targetBranch={getMainBranch()}
                 />

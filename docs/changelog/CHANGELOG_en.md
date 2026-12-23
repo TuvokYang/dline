@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Added
-- Choose a workspace folder or Git worktree in the composer for the current task without changing other tasks’ working directories.
+- Choose a workspace folder or Git worktree in the composer for the current task, retain the selection with the task, and run commands there by default without changing other tasks’ working directories.
 - Pause or resume delivery of individual queued messages and keep paused messages on hold when you reopen the task.
 - Refresh model suggestions and select a model or enter a custom ID for Plan or Act in the composer, retaining the choice when reopening the task without changing the Profile or other tasks.
 - With notifications enabled, handle short approvals and questions from system alerts on supported Windows, macOS, and Linux desktops, with controls that vary by platform.
@@ -23,6 +23,7 @@
 - The Moonshot model list now covers the K3 series, refreshes from the remote listing, and keeps declared capabilities for models the listing leaves undescribed.
 
 ### Changed
+- Multi-root workspaces save each task’s selected workspace root, and the worktree view lists and manages only that root’s worktrees.
 - Sending messages, steering a running task, and switching Profiles take less time when several tasks share a workspace.
 - Reopening a long conversation makes earlier messages and task controls available sooner.
 - The checkpoint initialization notice now appears after 30 seconds instead of 15, with its text in the current interface language.

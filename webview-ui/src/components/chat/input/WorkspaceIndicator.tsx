@@ -249,6 +249,7 @@ function WorktreeDetails({
                     key={mergeSource.path}
                     onClose={() => setMergeSource(null)}
                     onMerged={() => void list.refresh()}
+                    rootPath={root.path}
                     source={{ path: mergeSource.path, branch: mergeSource.branch }}
                     targetBranch={targetBranch}
                 />

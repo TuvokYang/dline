@@ -1,9 +1,9 @@
 import { MergeWorktreeRequest, MergeWorktreeResult } from "@shared/proto/dline/worktree"
 import { listWorktrees } from "@utils/git-worktree"
-import { getWorkspacePath } from "@utils/path"
 import simpleGit from "simple-git"
 import { telemetryService } from "@/services/telemetry"
 import { Controller } from ".."
+import { resolveWorktreeRoot } from "./worktreeRoot"
 
 /**
  * Merges a worktree's branch into the target branch and optionally deletes the worktree
@@ -12,7 +12,7 @@ import { Controller } from ".."
  * @returns MergeWorktreeResult indicating success, failure, or conflicts
  */
 export async function mergeWorktree(_controller: Controller, request: MergeWorktreeRequest): Promise<MergeWorktreeResult> {
-    const cwd = await getWorkspacePath()
+    const cwd = await resolveWorktreeRoot(request.rootPath)
     if (!cwd) {
         return MergeWorktreeResult.create({
             success: false,

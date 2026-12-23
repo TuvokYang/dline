@@ -55,6 +55,8 @@ export async function commandDirectory(
         return unavailable()
     }
     if (!current() || !commit?.({ rootPath, worktree })) return unavailable()
+    // The choice is durable before the surface reports it as committed.
+    await controller.stateManager.flushTaskSettings(taskId)
     await controller.postStateToWebview({ immediate: true })
     return CommandDirectoryResponse.create({})
 }

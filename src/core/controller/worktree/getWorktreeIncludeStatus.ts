@@ -1,9 +1,8 @@
-import { EmptyRequest } from "@shared/proto/dline/common"
-import { WorktreeIncludeStatus } from "@shared/proto/dline/worktree"
-import { getWorkspacePath } from "@utils/path"
+import { WorktreeIncludeStatus, WorktreeRootRequest } from "@shared/proto/dline/worktree"
 import * as fs from "fs/promises"
 import * as path from "path"
 import { Controller } from ".."
+import { resolveWorktreeRoot } from "./worktreeRoot"
 
 /**
  * Gets the status of .worktreeinclude file and .gitignore contents
@@ -11,8 +10,11 @@ import { Controller } from ".."
  * @param request Empty request
  * @returns WorktreeIncludeStatus with exists flag and gitignore content
  */
-export async function getWorktreeIncludeStatus(_controller: Controller, _request: EmptyRequest): Promise<WorktreeIncludeStatus> {
-    const cwd = await getWorkspacePath()
+export async function getWorktreeIncludeStatus(
+    _controller: Controller,
+    request: WorktreeRootRequest,
+): Promise<WorktreeIncludeStatus> {
+    const cwd = await resolveWorktreeRoot(request.rootPath)
     if (!cwd) {
         return WorktreeIncludeStatus.create({
             exists: false,

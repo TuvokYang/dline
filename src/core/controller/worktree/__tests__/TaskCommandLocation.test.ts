@@ -35,7 +35,10 @@ function fixture(options: TaskCommandDirectoryOptions = {}) {
     const host = {
         task: session,
         isUiAttached: () => true,
-        stateManager: { getGlobalSettingsKey: () => true },
+        stateManager: {
+            getGlobalSettingsKey: () => true,
+            flushTaskSettings: vi.fn(async () => undefined),
+        },
         getWorkspaceManager: () => ({ getRoots: () => [{ path: root }, { path: other }] }),
         postStateToWebview: post,
     }
@@ -66,6 +69,7 @@ describe("command location for a writable opening", () => {
         vi.mocked(listWorktrees).mockResolvedValue({ isGitRepo: true, worktrees: [] })
         expect((await send({ selectPath: target })).error).toBeTruthy()
         expect(post).toHaveBeenCalledTimes(1)
+        expect(host.stateManager.flushTaskSettings).toHaveBeenCalledTimes(1)
         host.stateManager.getGlobalSettingsKey = () => false
         directory.disableWorktrees()
         expect(directory.path).toBe(root)
@@ -103,14 +107,17 @@ describe("command location for a writable opening", () => {
         expect(reopened.override).toBe(target)
         expect(reopened.location).toEqual(restored)
 
-        expect((await send({ selectPath: root })).error).toBe("")
-        expect(persisted.at(-1)).toBe(encodeCommandLocation({ rootPath: root }))
-        expect(directory.location).toEqual({ rootPath: root })
-
+        // Hiding worktrees clears the live choice without erasing the persisted selection.
         reopened.disableWorktrees()
         expect(reopened.location).toEqual({ rootPath: root })
         expect(reopened.path).toBe(root)
+        expect(persisted).toEqual([
+            encodeCommandLocation({ rootPath: root, worktree: { path: target, branch: "feature", commit: "123" } }),
+        ])
+
+        expect((await send({ selectPath: root })).error).toBe("")
         expect(persisted.at(-1)).toBe(encodeCommandLocation({ rootPath: root }))
+        expect(directory.location).toEqual({ rootPath: root })
     })
 
     it("keeps only the parts of a saved choice the workspace still publishes", async () => {

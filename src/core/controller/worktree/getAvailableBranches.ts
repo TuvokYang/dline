@@ -1,9 +1,8 @@
-import { EmptyRequest } from "@shared/proto/dline/common"
-import { BranchList } from "@shared/proto/dline/worktree"
+import { BranchList, WorktreeRootRequest } from "@shared/proto/dline/worktree"
 import { getAvailableBranches as getAvailableBranchesUtil } from "@utils/git-worktree"
-import { getWorkspacePath } from "@utils/path"
 import { Logger } from "@/shared/services/Logger"
 import { Controller } from ".."
+import { resolveWorktreeRoot } from "./worktreeRoot"
 
 /**
  * Gets available branches for creating worktrees
@@ -11,8 +10,8 @@ import { Controller } from ".."
  * @param request Empty request
  * @returns BranchList containing local and remote branches
  */
-export async function getAvailableBranches(_controller: Controller, _request: EmptyRequest): Promise<BranchList> {
-    const cwd = await getWorkspacePath()
+export async function getAvailableBranches(_controller: Controller, request: WorktreeRootRequest): Promise<BranchList> {
+    const cwd = await resolveWorktreeRoot(request.rootPath)
     if (!cwd) {
         return BranchList.create({
             localBranches: [],

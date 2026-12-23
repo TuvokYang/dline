@@ -1,9 +1,8 @@
-import { EmptyRequest } from "@shared/proto/dline/common"
-import { WorktreeDefaults } from "@shared/proto/dline/worktree"
-import { getWorkspacePath } from "@utils/path"
+import { WorktreeDefaults, WorktreeRootRequest } from "@shared/proto/dline/worktree"
 import path from "path"
 import { getDocumentsPath } from "@/core/storage/disk"
 import { Controller } from ".."
+import { resolveWorktreeRoot } from "./worktreeRoot"
 
 /**
  * Generates a random suffix for worktree names
@@ -24,7 +23,7 @@ function generateRandomSuffix(): string {
  * @param request Empty request
  * @returns WorktreeDefaults with suggested branch name and path
  */
-export async function getWorktreeDefaults(_controller: Controller, _request: EmptyRequest): Promise<WorktreeDefaults> {
+export async function getWorktreeDefaults(_controller: Controller, request: WorktreeRootRequest): Promise<WorktreeDefaults> {
     const suffix = generateRandomSuffix()
 
     // Generate suggested branch name
@@ -32,7 +31,7 @@ export async function getWorktreeDefaults(_controller: Controller, _request: Emp
 
     // Generate suggested path in Documents/Cline/Worktrees/<project-name>-<suffix>
     const documentsPath = await getDocumentsPath()
-    const cwd = await getWorkspacePath()
+    const cwd = await resolveWorktreeRoot(request.rootPath)
 
     // Get project name from workspace path
     let projectName = "project"

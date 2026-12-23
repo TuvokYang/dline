@@ -22,9 +22,18 @@ interface MergeWorktreeModalProps {
     onMerged?: (result: MergeWorktreeResult) => void | Promise<void>
     /** Leaves the enclosing surface after a follow-up task was created. */
     onResolveTaskCreated?: () => void
+    /** Workspace root whose repository owns the worktrees; omitted for the active workspace. */
+    rootPath?: string
 }
 
-const MergeWorktreeModal = ({ source, targetBranch, onClose, onMerged, onResolveTaskCreated }: MergeWorktreeModalProps) => {
+const MergeWorktreeModal = ({
+    source,
+    targetBranch,
+    onClose,
+    onMerged,
+    onResolveTaskCreated,
+    rootPath,
+}: MergeWorktreeModalProps) => {
     const { t } = useUiTranslation()
     const [isMerging, setIsMerging] = useState(false)
     const [mergeError, setMergeError] = useState<string | null>(null)
@@ -42,6 +51,7 @@ const MergeWorktreeModal = ({ source, targetBranch, onClose, onMerged, onResolve
                     worktreePath: source.path,
                     targetBranch,
                     deleteAfterMerge,
+                    rootPath: rootPath ?? "",
                 }),
             )
 
@@ -57,7 +67,7 @@ const MergeWorktreeModal = ({ source, targetBranch, onClose, onMerged, onResolve
         } finally {
             setIsMerging(false)
         }
-    }, [source.path, targetBranch, deleteAfterMerge, onMerged, t])
+    }, [source.path, targetBranch, deleteAfterMerge, onMerged, rootPath, t])
 
     const handleAskClineToResolve = useCallback(async () => {
         if (!mergeResult?.hasConflicts) return

@@ -1,5 +1,4 @@
-import { EmptyRequest } from "@shared/proto/dline/common"
-import { CreateWorktreeRequest, SwitchWorktreeRequest } from "@shared/proto/dline/worktree"
+import { CreateWorktreeRequest, SwitchWorktreeRequest, WorktreeRootRequest } from "@shared/proto/dline/worktree"
 import { VSCodeButton, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import { AlertCircle, AlertTriangle, Loader2, X } from "lucide-react"
 import { memo, useCallback, useEffect, useState } from "react"
@@ -13,9 +12,11 @@ interface CreateWorktreeModalProps {
     openAfterCreate?: boolean
     /** Called after successful creation (and opening if openAfterCreate is true) */
     onSuccess?: () => void
+    /** Workspace root the new worktree belongs to; omitted for the active workspace. */
+    rootPath?: string
 }
 
-const CreateWorktreeModal = ({ open, onClose, openAfterCreate = false, onSuccess }: CreateWorktreeModalProps) => {
+const CreateWorktreeModal = ({ open, onClose, openAfterCreate = false, onSuccess, rootPath }: CreateWorktreeModalProps) => {
     const { t } = useUiTranslation()
     const [newWorktreePath, setNewWorktreePath] = useState("")
     const [newBranchName, setNewBranchName] = useState("")
@@ -28,9 +29,10 @@ const CreateWorktreeModal = ({ open, onClose, openAfterCreate = false, onSuccess
     const loadDefaults = useCallback(async () => {
         setIsLoadingDefaults(true)
         try {
+            const request = WorktreeRootRequest.create({ rootPath: rootPath ?? "" })
             const [defaults, includeStatus] = await Promise.all([
-                WorktreeServiceClient.getWorktreeDefaults(EmptyRequest.create({})),
-                WorktreeServiceClient.getWorktreeIncludeStatus(EmptyRequest.create({})),
+                WorktreeServiceClient.getWorktreeDefaults(request),
+                WorktreeServiceClient.getWorktreeIncludeStatus(request),
             ])
             setNewBranchName(defaults.suggestedBranch)
             setNewWorktreePath(defaults.suggestedPath)
@@ -40,7 +42,7 @@ const CreateWorktreeModal = ({ open, onClose, openAfterCreate = false, onSuccess
         } finally {
             setIsLoadingDefaults(false)
         }
-    }, [])
+    }, [rootPath])
 
     useEffect(() => {
         if (open) {
@@ -71,6 +73,7 @@ const CreateWorktreeModal = ({ open, onClose, openAfterCreate = false, onSuccess
                     path: newWorktreePath,
                     branch: newBranchName,
                     createNewBranch: true,
+                    rootPath: rootPath ?? "",
                 }),
             )
 
@@ -94,7 +97,7 @@ const CreateWorktreeModal = ({ open, onClose, openAfterCreate = false, onSuccess
         } finally {
             setIsCreating(false)
         }
-    }, [newWorktreePath, newBranchName, openAfterCreate, onSuccess, onClose, t])
+    }, [newWorktreePath, newBranchName, openAfterCreate, onSuccess, onClose, rootPath, t])
 
     if (!open) {
         return null

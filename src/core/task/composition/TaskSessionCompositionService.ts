@@ -810,6 +810,7 @@ export class TaskSessionCompositionService {
             taskId: options.taskId,
             taskIncarnationId,
             cwd: options.cwd,
+            directory: commandDirectory,
             toolRuntime,
             approvalFeedback,
             stateManager: options.stateManager,

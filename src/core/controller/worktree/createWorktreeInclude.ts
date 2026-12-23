@@ -1,8 +1,8 @@
 import { CreateWorktreeIncludeRequest, WorktreeResult } from "@shared/proto/dline/worktree"
-import { getWorkspacePath } from "@utils/path"
 import * as fs from "fs/promises"
 import * as path from "path"
 import { Controller } from ".."
+import { resolveWorktreeRoot } from "./worktreeRoot"
 
 /**
  * Creates a .worktreeinclude file with the provided content
@@ -14,7 +14,7 @@ export async function createWorktreeInclude(
     _controller: Controller,
     request: CreateWorktreeIncludeRequest,
 ): Promise<WorktreeResult> {
-    const cwd = await getWorkspacePath()
+    const cwd = await resolveWorktreeRoot(request.rootPath)
     if (!cwd) {
         return WorktreeResult.create({
             success: false,

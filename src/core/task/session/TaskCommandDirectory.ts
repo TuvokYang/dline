@@ -122,7 +122,8 @@ export class TaskCommandDirectory {
 
     disableWorktrees() {
         if (!this.selected?.worktree) return
+        // Hiding worktrees only suspends the live choice; the persisted selection stays so
+        // re-enabling the feature and reopening the task can restore it.
         this.selected = { rootPath: this.selected.rootPath }
-        this.options.persist?.(this.selected)
     }
 }
