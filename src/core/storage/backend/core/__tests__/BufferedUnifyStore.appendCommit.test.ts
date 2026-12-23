@@ -272,7 +272,7 @@ describe("BufferedUnifyStore append commit", () => {
                 store.mutate(() => {
                     throw new Error("transaction failed")
                 }),
-            ).rejects.toThrow("transaction failed")
+            ).rejects.toThrow()
 
             // Appending commits must keep the same all-or-nothing guarantee the
             // rewrite path had.

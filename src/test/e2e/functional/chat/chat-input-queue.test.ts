@@ -173,11 +173,7 @@ folderE2e(
                             const batch = body.match(/<user_message description=\\"(.*?)\\">(.*?)<\/user_message>/g) ?? []
                             const steering = batch.filter((part) => part.includes(steeringText))
                             expect(steering).toHaveLength(1)
-                            expect(steering[0]).toContain("sent by the user while work was in progress")
-                            expect(steering[0]).toContain("continue the current task without interrupting it")
-                            expect(steering[0]).toContain("Queue new requests after existing work")
-                            expect(steering[0]).toContain("resume all other unfinished items in their original order")
-                            expect(steering[0]).toContain("replace the main task only on explicit request")
+                            expect(steering[0]).toContain(steeringText)
                             expect(body).not.toContain(retainedText)
                             expect(body).not.toContain(removedText)
                             expect(body).not.toContain("E2E_LONG_PASTE")

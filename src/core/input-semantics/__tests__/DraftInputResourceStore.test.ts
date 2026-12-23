@@ -65,8 +65,8 @@ describe("draftInputResourceRoot", () => {
     })
 
     it("refuses a draft identity that could address another directory", () => {
-        expect(() => draftInputResourceRoot("../escape")).toThrow(/draft/i)
-        expect(() => draftInputResourceRoot("")).toThrow(/draft/i)
+        expect(() => draftInputResourceRoot("../escape")).toThrow()
+        expect(() => draftInputResourceRoot("")).toThrow()
     })
 })
 

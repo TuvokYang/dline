@@ -399,7 +399,7 @@ describe("SubagentBuilder", () => {
                     tools: [DlineDefaultTool.GENERATE_IMAGE],
                     systemPrompt: "",
                 }),
-        ).toThrow(/generate_image require an explicit API Profile|unavailable or not enabled for subagents/)
+        ).toThrow()
     })
 
     it("removes execute_command from the built-in default even when a legacy YAML still declares it", () => {

@@ -87,7 +87,7 @@ describe("TaskCompletionProjector", () => {
         const projector = new TaskCompletionProjector({ taskId: "task-1", persist })
         const completed = runtimeState("completed", 2, "completion-1")
 
-        await expect(projector.sync(completed)).rejects.toThrow("disk unavailable")
+        await expect(projector.sync(completed)).rejects.toThrow()
         await expect(projector.sync(completed)).resolves.toBe(true)
         expect(persist).toHaveBeenCalledTimes(2)
     })

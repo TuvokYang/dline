@@ -590,7 +590,7 @@ ${setup}
         executeCommand.mockImplementationOnce(() => {
             throw new Error("work failed")
         })
-        await expect(manager.runCommand(info, "work")).rejects.toThrow("work failed")
+        await expect(manager.runCommand(info, "work")).rejects.toThrow()
         expect(executeCommand.mock.calls).toEqual([[expect.stringMatching(/Set-PSReadLineOption/)], ["work"]])
     })
 

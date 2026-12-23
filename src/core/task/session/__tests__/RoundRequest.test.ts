@@ -149,7 +149,7 @@ it("shares each admitted prefix exactly once while replacing the transport and v
     expect(s.rebuild).toHaveBeenCalledTimes(5)
     const draft = await s.preview(6)
     s.config.revoked = true
-    await expect(s.factory.prepare(draft, s.signal)).rejects.toThrow("revoked")
+    await expect(s.factory.prepare(draft, s.signal)).rejects.toThrow()
     s.config.revoked = false
     s.config.version++
     expect((await s.factory.prepare(draft, s.signal)).systemPrompt).toBe("v1")

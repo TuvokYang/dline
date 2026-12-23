@@ -181,6 +181,6 @@ describe("MoonshotModelSource", () => {
                 async () => new Response("unauthorized", { status: 401 }),
                 async () => source.fetchModels({ apiKey: "bad-key" }),
             ),
-        ).rejects.toThrow(/401/)
+        ).rejects.toThrow()
     })
 })

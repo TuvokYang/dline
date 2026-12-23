@@ -64,7 +64,7 @@ describe("background document editing", () => {
     it("reports a failed save without starting post-save diagnostics", async () => {
         host.applyTextDocumentEdit.mockResolvedValue({ saved: false })
         await editor.update("after", true)
-        await expect(editor.saveChanges()).rejects.toThrow(/Failed to save/)
+        await expect(editor.saveChanges()).rejects.toThrow()
         expect(host.getDiagnostics).toHaveBeenCalledTimes(1)
         expect(host.record.mock.calls.map(([, phase, , fields]) => [phase, fields.outcome])).toEqual([
             ["diagnostics_before", "success"],

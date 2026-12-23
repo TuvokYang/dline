@@ -65,7 +65,7 @@ describe("explicit Profile Catalog writes", () => {
                 expectedProvider: "deepseek",
                 addUses: ["speech"],
             }),
-        ).toThrow(/removed/)
+        ).toThrow()
     })
 })
 

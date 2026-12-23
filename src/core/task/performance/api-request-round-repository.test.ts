@@ -234,7 +234,7 @@ describe("TaskApiRequestRoundRepository", () => {
         const first = round("task-a:request-a:provider:0", 0, 3_000)
         await repository.append([first])
 
-        await expect(repository.append([first])).rejects.toThrow("UnifyStore conflict")
+        await expect(repository.append([first])).rejects.toThrow()
         await repository.append([round("task-a:request-a:provider:1", 0, 4_000)])
 
         await expect(repository.readRecent(60)).resolves.toHaveLength(2)

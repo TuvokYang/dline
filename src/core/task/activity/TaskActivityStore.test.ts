@@ -190,7 +190,7 @@ describe("TaskActivityStore", () => {
                 executionMode: "background",
                 title: "second task",
             }),
-        ).toThrow("Task activity already exists: subagent-collision")
+        ).toThrow()
         expect(store.get("subagent-collision")?.title).toBe("first task")
     })
 

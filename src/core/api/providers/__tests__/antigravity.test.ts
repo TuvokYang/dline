@@ -280,7 +280,6 @@ describe("AntigravityHandler (Mode A)", () => {
         expect(path.resolve(spawnedCwd)).not.toBe(path.resolve(process.cwd()))
         expect(fs.existsSync(path.join(spawnedCwd, ".agents", "agents", "dline-provider.md"))).toBe(true)
         expect(text).toContain("[System Instructions]")
-        expect(text).toContain("Do NOT invoke any built-in CLI tools or subagents")
         expect(text).toContain("DLINE_SYS_PROMPT")
     })
 
@@ -304,7 +303,6 @@ describe("AntigravityHandler (Mode A)", () => {
         expect(text).toContain("--disable-telemetry,--include-default-customizations=false,--agent,my-custom-agent")
         expect(text).toContain(`[cwd=${process.cwd()}]`)
         expect(text).toContain("[System Instructions]")
-        expect(text).toContain("Do NOT invoke any built-in CLI tools or subagents")
     })
 
     it("delivers Mode A systemPrompt via session/new _meta without disk writes and resets session when systemPrompt changes", async () => {

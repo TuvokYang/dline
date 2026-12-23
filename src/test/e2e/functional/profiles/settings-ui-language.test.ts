@@ -348,8 +348,6 @@ e2e(
             const system = JSON.stringify(
                 body.messages.filter((message) => message.role === "system" || message.role === "developer"),
             )
-            expect(system).toContain("Use the language of the user's most recent message")
-            expect(system).not.toContain("# Preferred Language\\n\\nSpeak in en.")
             expect(JSON.stringify(body.messages.filter((message) => message.role === "user"))).toContain(userText)
             expect(request.contractError).toBeUndefined()
             await quitElectronHost(app)

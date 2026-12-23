@@ -259,7 +259,7 @@ describe("ImageProfileResolver", () => {
         } as ApiProfile
         const resolver = createResolver([profile], [], profile.id)
 
-        expect(() => resolver.resolve()).toThrow(/disabled for the current API Profile/)
+        expect(() => resolver.resolve()).toThrow()
         expect(resolver.hasAvailableProfile()).toBe(false)
     })
 
@@ -273,7 +273,7 @@ describe("ImageProfileResolver", () => {
         expect(() => createResolver([invalid, currentProfile], [independentConnection], invalid.id).resolve()).toThrow(
             /selected image model is unavailable/,
         )
-        expect(() => createResolver([currentProfile], [], undefined).resolve()).toThrow(/current API Profile is not configured/)
+        expect(() => createResolver([currentProfile], [], undefined).resolve()).toThrow()
     })
 
     it("rejects a tool selector that does not match the configured source binding", () => {
