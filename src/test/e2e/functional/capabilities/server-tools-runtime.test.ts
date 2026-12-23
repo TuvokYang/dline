@@ -2024,7 +2024,8 @@ const preToolUseCancellationStep = step(
         await sendTask(sidebar, taskText)
 
         const fetchCard = sidebar.getByTestId("web-fetch-card").filter({ hasText: url })
-        await expect(fetchCard.getByText(errorMessage, { exact: true })).toBeVisible()
+        // The hook runs a real PowerShell script on Windows, which can outlast the default expectation budget.
+        await expect(fetchCard.getByText(errorMessage, { exact: true })).toBeVisible({ timeout: 30_000 })
         await expect(fetchCard).toHaveCount(1)
         await expect(fetchCard.getByTestId("web-fetch-results")).toHaveCount(0)
         await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)
