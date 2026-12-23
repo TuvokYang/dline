@@ -22,14 +22,14 @@ const QnaOutputRow = memo(({ text }: QnaOutputProps) => {
     const displayedText = usesPlainTextPreview ? createPlainTextPreview(text) : text
 
     return (
-        <div className="relative rounded-sm border border-yellow-500/12.5 bg-yellow-400/5 p-2 pt-3 text-foreground">
+        <div className="relative flex max-h-[60vh] min-h-0 flex-col overflow-hidden rounded-sm border border-yellow-500/12.5 bg-yellow-400/5 p-2 pt-3 text-foreground">
             <ResultHeader
                 content={text}
                 icon={<MessageCircleQuestionIcon className="size-4 shrink-0" />}
                 title={t("chatRows.qna.title")}
             />
-            <div className="relative w-full rounded-b-sm border-t border-yellow-500/10">
-                <div className="plan-completion-content p-2 pt-3 w-full [&_hr]:opacity-20 [&_p:last-child]:mb-0">
+            <div className="relative flex min-h-0 w-full flex-col rounded-b-sm border-t border-yellow-500/10">
+                <div className="plan-completion-content min-h-0 min-w-0 overflow-y-auto overscroll-x-contain p-2 pt-3 w-full [&_hr]:opacity-20 [&_p:last-child]:mb-0">
                     <div className="wrap-anywhere [&_hr]:opacity-20">
                         {usesPlainTextPreview ? (
                             <>

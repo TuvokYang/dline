@@ -236,6 +236,7 @@ export const en = {
     "settings.ui.testing": "Testing...",
     "settings.ui.test": "Test",
     "settings.ui.refreshModels": "Refresh models",
+    "settings.ui.modelRefreshFailed": "Could not refresh models. Check the endpoint, API key and connection, then retry.",
     "settings.ui.yes": "Yes",
     "settings.ui.no": "No",
     "settings.ui.searchSelectModel": "Search and select a model...",

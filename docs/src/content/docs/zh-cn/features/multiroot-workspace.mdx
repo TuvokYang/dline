@@ -44,9 +44,9 @@ VS Code 允许一个工作区包含多个文件夹（多根工作区）。Dline 
 | 工作区规则与技能 | 只从**第一个**工作区文件夹的 `.agents/rules/`、技能目录等位置加载，不会分别读取每个根目录 |
 | 全局规则 | 照常从 `<documents-root>/rules/` 加载 |
 | `@git-changes` 与提交引用 | 只针对主根目录 |
-| [检查点](/zh-cn/core-workflows/checkpoints/) | 不可用。任务顶部显示 “Checkpoints are not currently supported in multi-root workspaces.”，并提供 **Retry Checkpoints** 和 **Disable Checkpoints** |
+| [检查点](/zh-cn/core-workflows/checkpoints/) | Dline 分别初始化各根目录。某个根目录初始化失败时，其他已就绪的根目录仍可保存快照。 |
 
-如果需要检查点，请为单个项目文件夹打开一个新的 VS Code 窗口，在其中开始新任务。
+恢复前请确认哪些根目录有快照。没有快照的根目录无法从该检查点恢复。
 
 ## 初始化失败
 

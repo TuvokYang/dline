@@ -3,6 +3,7 @@ import { ApiFormat, type ModelCapabilities } from "@shared/proto/dline/models/me
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { expect, userEvent, within } from "storybook/test"
 import { createStorybookDecorator } from "@/config/StorybookDecorator"
+import { AccountServiceClient } from "@/services/grpc-client"
 import { type OpenCodePlan, OpenCodeProviderCard } from "./OpenCodeProviderCard"
 import {
     openCodeBalanceUsageFixture,
@@ -108,6 +109,13 @@ const assertNoBaseUrl = async ({ canvasElement }: { canvasElement: HTMLElement }
 const meta = {
     title: "Settings/Providers/OpenCodeProviderCard",
     component: CardFixture,
+    beforeEach: () => {
+        const subscribe = AccountServiceClient.subscribeToProviderUsage
+        AccountServiceClient.subscribeToProviderUsage = () => () => undefined
+        return () => {
+            AccountServiceClient.subscribeToProviderUsage = subscribe
+        }
+    },
     parameters: { layout: "fullscreen" },
 } satisfies Meta<typeof CardFixture>
 

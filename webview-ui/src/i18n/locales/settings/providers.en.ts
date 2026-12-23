@@ -97,8 +97,6 @@ export const en = {
     "settings.ui.opencode.plusHelp": "Uses your Go Plus subscription, which raises the monthly limit on every model.",
     "settings.ui.opencode.teamsHelp": "Uses your workspace's Go Teams subscription. Each member carries their own limits.",
     "settings.ui.opencode.plan": "Plan",
-    "settings.ui.opencode.modelsHelp":
-        "Opening this list asks the gateway for its current models, so a model released after this build still appears.",
     "settings.ui.opencode.protocolHelp": ({ model, format }: { model: string; format: string }) =>
         `${model} is published through ${format}; Console translates this protocol.`,
     "settings.ui.opencode.effortHelp": "Toggle above to enable thinking. The levels are the ones this model declares.",
@@ -131,6 +129,11 @@ export const en = {
     "settings.ui.aws.customHelp": 'Select "Custom" when using the Application Inference Profile in Bedrock.',
     "settings.ui.aws.customModel": "Enter custom model ID...",
     "settings.ui.aws.baseModel": "Base Inference Model",
+    "settings.ui.moonshot.apiLine": "Moonshot API Line",
+    "settings.ui.moonshot.locationHelp": "Select the API endpoint that matches where your account is registered.",
+    "settings.ui.moonshot.chinaApi": "China (api.moonshot.cn)",
+    "settings.ui.moonshot.internationalApi": "International (api.moonshot.ai)",
+    "settings.ui.moonshot.reasoningHelp": "Kimi K3 always reasons; choose how much effort it spends before answering.",
     "settings.ui.qwen.line": "Alibaba API Line",
     "settings.ui.qwen.locationHelp": "Please select the appropriate API interface based on your location.",
     "settings.ui.qwen.chinaApi": "China API",

@@ -123,7 +123,7 @@ function ScrollFixture({ initialMessages = INITIAL_MESSAGES }: ScrollFixtureProp
                     <button onClick={updateTail} type="button">
                         Update tail
                     </button>
-                    <button onClick={() => appendCompletion("Long tool content\n\n".repeat(100))} type="button">
+                    <button onClick={() => appendCompletion("Long tool content\n\n".repeat(200))} type="button">
                         Append long card
                     </button>
                 </div>

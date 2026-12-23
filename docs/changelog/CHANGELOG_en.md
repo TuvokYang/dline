@@ -3,61 +3,98 @@
 ## [0.16.0]
 
 ### Added
-- Choose a workspace folder or Git worktree in the composer for the current task without changing other tasks’ working directories.
-- Pause or resume delivery of individual queued messages and keep paused messages on hold when you reopen the task.
-- With notifications enabled, approve or reject local and remote task requests or select a follow-up answer and add a note in the current Dline view.
-- When VS Code is in the background, Dline tries local desktop notifications first, and Windows users can return to the originating task and message from the notification.
-- Enable voice input and select a Profile that supports transcription to dictate a draft, edit it, and send it manually.
-- View revisions of PNGs, SVGs, and HTML prototypes in VS Code and see images and videos directly in chat cards.
+- Choose a workspace folder for the current task and keep it with the task so commands run there by default without changing other tasks.
+- Pause or resume individual queued messages and keep paused messages on hold after reopening the task.
+- Refresh model suggestions and pick a Plan or Act model or custom ID in the composer while keeping the choice after reopening the task.
+- With notifications enabled, system notifications handle short approvals and questions on supported desktops.
+- Click the notification body to return to the original task and message or use View task in VS Code after a native delivery failure.
+- Enable voice input with a transcription Profile to turn recordings into a draft you edit before sending.
+- Chat cards show images and play videos and can operate HTML prototypes and reopen a saved version in VS Code.
+- Save the current file to disk from the preview editor with a system dialog that first opens in the current workspace.
 - Play approved MP4 and WebM files up to 1 GB directly from the workspace without copying the video.
-- The file tool can create, copy, move, or delete files and folders under your approval settings and requests the system trash for deletions without falling back to permanent removal.
-- Main tasks using models with PDF input can read PDFs fetched from the web directly within the file size and page limits.
-- Plan, report, and completion cards show each stage’s start and end times, usage, cache hit rate, tool calls, and main-task generation speed when timing data is available.
-- Azure OpenAI is now a separate provider with resource API key or Microsoft Entra ID authentication and migration of existing Azure resource Profiles from OpenAI.
-- The built-in OpenAI chat model list includes GPT-6.3 Astra without a remote refresh.
-- Profiles can select persistent reasoning for supported models, with Codex options based on the current account’s model capabilities.
+- The file tool creates and manages files and folders under your approval settings and sends deletions to the system trash without falling back to permanent removal.
+- File operation cards show a model-reported danger marker that does not block enabled workspace auto-approval.
+- Main tasks using models with PDF input can read web-fetched PDFs directly within the file size and page limits.
+- Plan and completion cards show each stage’s start and end times and usage and cache hit rate when timing data exists.
+- Azure OpenAI is a separate provider with resource API key or Microsoft Entra ID sign-in and migrates existing Azure resource Profiles from OpenAI.
+- The built-in OpenAI chat model list adds GPT-6.3 Astra without a remote refresh.
+- Profiles can select persistent reasoning for supported models and Codex options follow the current account’s model capabilities.
+- Moonshot Profiles choose the China or International API line and switch between the Chat Completions and Responses and Anthropic Messages protocols.
+- The Moonshot model list covers the K3 series and refreshes from the remote listing while keeping local capability declarations when the listing omits them.
+- MiniMax adds `MiniMax-M4` and `MiniMax-M4-highspeed` to the model list.
+- The preview editor can edit content and save drafts and publish new versions that a chat can reference.
+- Chat and Settings and MCP and history share one centered layout with refined shared button colors.
+- Tool cards and Activities share status and folding with consistent command and subagent display and controls.
+- File operation cards show progress and link paths to the editor.
+- Markdown cards render inline PNG and SVG and video.
 
 ### Changed
-- Sending messages, steering a running task, and switching Profiles take less time when several tasks share a workspace.
-- History and task controls are available sooner when you reopen a long conversation.
-- With reuse enabled, VS Code opens one terminal on demand named `Dline` followed by the task ID and starts a fresh one for a different task to keep environments and output separate.
-- When the VS Code terminal is busy, you can cancel queued commands before they run.
-- With reuse enabled, Background Exec keeps three processes on standby and replaces each after a single command.
+- Multi-root workspaces save each task’s selected workspace root.
+- Sending messages and steering a running task and switching Profiles take less time when several tasks share a workspace.
+- Reopening a long conversation makes earlier messages and task controls available sooner.
+- The checkpoint initialization notice appears after 30 seconds instead of 15 and follows the interface language.
+- Terminal reuse stays within one task and reuses a terminal named `Dline` plus the task ID while waiting commands queue or cancel.
+- With reuse enabled Background Exec keeps three standby processes and replaces each after a single command.
 - Automated commands stay out of manual session history in supported shells.
-- With VS Code shell integration active, Bash and Windows PowerShell cards show each command’s output and exit code without printing exit-code delimiters in the terminal.
-- Independent tool calls can run in parallel subject to approvals and a concurrency limit you can adjust in Settings.
-- Context Manager groups compaction, checklist, and environment settings and defaults to sending only environment changes until a full refresh after compaction.
+- Windows PowerShell pre-command failures report the entry index and exit code or error category in the log.
+- Long commands move the expand arrow beside the text and long output uses a bottom-center semicircular button to reduce empty space.
+- The queue count and steering indicator and arrow are vertically centered between the toolbar and the input box.
+- Queued images show thumbnails you can hover over to enlarge or click to open.
+- With VS Code shell integration active the terminal omits exit-code delimiter lines and each command card shows its output and exit code.
+- Independent tool calls run in parallel subject to approvals and a concurrency limit adjustable in Settings.
+- Context Manager groups compaction and checklist and environment settings and defaults to sending only environment changes until a full refresh after compaction.
 - Each workspace saves its own default Profile selected on the start screen.
-- Model lists support manual refresh and reuse cached results after restart, refreshing automatically on open only when missing or expired.
+- Experimental features have a separate settings page visible only when both usage and error reporting are enabled.
+- About explains how usage reports support future public statistics and how error and warning reports help improve stability.
+- Model lists support manual refresh and reuse cached results after restart and refresh on open only when missing or expired.
 - OpenAI defaults to GPT-6.2 Sol and uses `xhigh` on supported models when thinking is enabled without a selected effort.
-- The DeepSeek model list can show capabilities reported by the provider.
+- The DeepSeek model list shows capabilities reported by the provider.
+- Chat and Settings share usage refresh per Profile in each workspace and normally update every 60–72 seconds.
+- The chat toolbar shows only the usage reading and stays blank after a first lookup failure while hover or click reveals errors.
 - Capability Configuration groups Web Tools and image sources and retains each Profile’s bindings when image generation is off.
-- MCP settings control workspace server defaults, and opening a window or restoring a task skips automatic startup when MCP or the server is disabled by default.
+- MCP settings control workspace server defaults and opening a window or restoring a task skips automatic startup when MCP or the server is disabled.
 - Disabling an MCP server for a workspace or task leaves established shared connections available to other tasks.
-- The MCP quick menu and settings show connecting servers immediately without making other servers wait for slow connections.
-- MCP results automatically detect embedded images and Markdown and let you switch views or copy the original text per result.
-- Running MCP calls show elapsed time and timeout limits and stay collapsed across panel switches and incoming results if you folded them.
+- The MCP quick menu and settings list connecting servers immediately without waiting for slow connections.
+- MCP results detect embedded images and Markdown and let you switch views or copy the original text per result.
+- Running MCP calls show elapsed time and timeout limits and stay collapsed across panel switches and incoming results when folded.
 - Subagent MCP tool selection groups tools by server.
-- Chat and Activities share command and subagent status and controls, and summaries count calls and failures by file operation and list checklist changes separately.
-- In narrow sidebars, Activities gives the command environment name and execution mode their own line.
-- In short message areas, trajectory previews leave room for the expand and scroll buttons.
-- Environment settings refresh on file changes and recheck external updates received during a save without replacing newer drafts.
-- File operations expand while running and collapse on completion by default, with line numbers and change markers in expanded edits.
-- Narrow sidebars prioritize input, output, and cache hit rate, keep the toolbar on one line, and fit menus to the composer.
+- Only subagents without an explicit Profile inherit the main task’s Act settings while an unavailable explicit Profile stops that subagent with an error.
+- In narrow sidebars Activities gives the command environment name and execution mode their own line.
+- In short message areas trajectory previews leave room for the expand and scroll buttons.
+- Environment settings refresh on file changes and recheck external updates received during a save while keeping newer drafts.
+- File operations expand while running and collapse on completion by default with line numbers and change markers in expanded edits.
+- Narrow sidebars prioritize input and output and cache hit rate and keep the toolbar on one line with menus fitting the composer.
 - The context bar renames “Durable” to “Cache prefix” and shows percentages in the details and compaction dialog.
-- Follow-up questions offer 2–5 choices, accept typed answers, and include all choices when copied.
-- Checklists show total and per-item work time, pause timing while waiting for a reply, and retain start and end times after archival and reopening.
-- Focus Chain can remind the model to review progress by round or active time and check for delays on long-running items without pausing the task.
-- Dline-specific changes use Apache 2.0-NC with its No Claude exclusion, while the original Cline code retains its Apache 2.0 license.
+- Follow-up questions offer 2–5 choices and accept typed answers and include all choices when copied.
+- Checklists show total and per-item work time and pause timing while waiting for a reply and retain start and end times after archival.
+- Focus Chain can remind the model to review progress by round or active time and check long-running items without pausing the task.
+- Dline-specific changes use Apache 2.0-NC with its No Claude exclusion while the original Cline code keeps Apache 2.0.
+- Moonshot settings use model selection and capability configuration and thinking level instead of a fixed API version option.
+- Capability Configuration moves into the model configuration area instead of always being appended at the end of the form.
+- Activities adds status and type filters for subagents and commands and MCP and skills and workflows.
+- Environment updates can be set to send a full environment refresh every 1–256 rounds.
+- Selecting MCP capabilities for a subagent can select or clear tools and resources per server.
+- Approved checklists can be revised in place while keeping completed items and the list identity.
+- Chat cards default to a 60vh maximum and report and plan and completion cards to 200vh with fixed titles and scrolling bodies only.
+- Every scroll area uses the themed scrollbar by default instead of a white system scrollbar in dark themes.
 
 ### Fixed
+- Fixed the missing Retry action after a 401 authentication rejection while these failures still skip automatic retry and allow a manual retry after fixing or switching the Profile.
 - Output card borders and scroll positions no longer jump repeatedly as consecutive commands finish.
 - Chat follows streaming replies and compaction summaries and holds your place when you scroll up.
 - Image thumbnails appear again in the input queue and task header.
 - Reopened tasks can use Explain Changes on a completion card even without a running session.
+- Reopening a task loads earlier messages when the last page alone leaves too little content to scroll.
 - Checkpoints no longer miss edits that preserve file size and modification time when file notifications are unavailable.
+- Opening a task no longer initializes checkpoints or shows past errors while current failures show the full message with a retry action.
+- Number input arrows in Settings follow the editor theme without a white patch in dark mode.
 - Saving a Profile no longer lets an older settings response overwrite newer edits.
 - Refreshing the remote MCP server list no longer overwrites unsaved edits.
 - OpenAI image-only models no longer appear in the chat model list and can be selected separately under the image source.
-- Responses streams record usage across terminal event types.
-- Quota reset times use the local time zone.
+- Responses streams record usage when they end with `response.completed` or `response.done`.
+- Quota reset times in error messages use the local time zone.
+- Antigravity usage queries now retry after temporary failures and keep the last reading and timestamp with an error.
+- Moonshot models now declare native tool calling and pass the selected thinking effort to the request.
+- Fixed a late write during task close re-claiming the database and preventing the task from resuming.
+- DeepSeek also recognizes and executes DSML tool calls written in reply text outside native tool mode.
+- Stale checkpoint shadow index locks are removed and retried automatically after a restart.

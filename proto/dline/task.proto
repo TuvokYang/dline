@@ -38,6 +38,8 @@ service TaskService {
   rpc getTaskHistory(GetTaskHistoryRequest) returns (TaskHistoryArray);
   // Gets task-local API rate history without adding it to ExtensionState
   rpc getTaskRateMetrics(GetTaskRateMetricsRequest) returns (GetTaskRateMetricsResponse);
+  // Reads one opening's checklist and a bounded page of completed lists.
+  rpc getTodoPage(GetTodoPageRequest) returns (GetTodoPageResponse);
   // Sends a response to a previous ask operation
   rpc askResponse(AskResponseRequest) returns (Empty);
   // Dispatches a causally identified response to the active task interaction
@@ -62,8 +64,8 @@ service TaskService {
   rpc getResultInterval(GetResultIntervalRequest) returns (GetResultIntervalResponse);
   // Opens an existing task in a new Editor Tab window
   rpc openTaskInNewWindow(StringRequest) returns (Empty);
-  // Opens a saved UI preview in an editor tab without opening another Task.
-  rpc openUiPreview(OpenUiPreviewRequest) returns (Empty);
+  // Opens a saved preview in an editor tab without opening another Task.
+  rpc openPreview(OpenPreviewRequest) returns (Empty);
   // Spawns a new sub-task from the parent task's context
   rpc spawnTask(SpawnTaskRequest) returns (SpawnTaskResponse);
   // Manually refreshes the frozen system prompt cache for a task
@@ -202,6 +204,50 @@ message GetResultIntervalResponse {
   string task_id = 1;
   string task_instance_id = 2;
   optional ResultIntervalSummary interval = 3;
+}
+
+message GetTodoPageRequest {
+  string task_id = 1;
+  string task_instance_id = 2;
+  string read_id = 3;
+  optional int64 revision = 4;
+  optional int64 before = 5;
+  bool active = 6;
+}
+
+message TodoPageItem {
+  string id = 1;
+  string text = 2;
+  bool checked = 3;
+  optional int64 created_at = 4;
+  optional int64 started_at = 5;
+  optional int64 ended_at = 6;
+  optional int64 completed_at = 7;
+  optional int64 last_read_at = 8;
+  optional int64 sampled_at = 9;
+  optional int64 elapsed_ms = 10;
+}
+
+message TodoPageList {
+  string list_id = 1;
+  int64 revision = 2;
+  string markdown = 3;
+  repeated TodoPageItem items = 4;
+  optional uint32 current = 5;
+  optional int64 started_at = 6;
+  optional int64 ended_at = 7;
+  int64 elapsed_ms = 8;
+}
+
+message GetTodoPageResponse {
+  string task_id = 1;
+  string task_instance_id = 2;
+  string read_id = 3;
+  int64 read_at = 4;
+  bool read_only = 5;
+  optional TodoPageList current = 6;
+  repeated TodoPageList history = 7;
+  optional int64 next = 8;
 }
 
 message GetTaskRateMetricsRequest {
@@ -440,14 +486,14 @@ message ExplainChangesRequest {
   int64 message_ts = 2;
 }
 
-// Request for fetching messages (for virtual scrolling)
-message OpenUiPreviewRequest {
+message OpenPreviewRequest {
   string task_id = 1;
   string task_instance_id = 2;
   string preview_id = 3;
   string version_id = 4;
 }
 
+// Request for fetching messages (for virtual scrolling)
 message FetchMessageRequest {
   Metadata metadata = 1;
   // Index in this opening's served message sequence, including the initial task at 0.

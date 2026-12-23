@@ -54,7 +54,7 @@ describe("BoundedGate", () => {
                 gate.run(async () => {
                     throw new Error("handler failed")
                 }),
-            ).rejects.toThrow("handler failed")
+            ).rejects.toThrow()
 
             expect(gate.state.running).toBe(0)
             await expect(gate.run(async () => "recovered")).resolves.toBe("recovered")

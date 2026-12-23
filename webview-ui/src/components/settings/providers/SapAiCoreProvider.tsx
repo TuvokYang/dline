@@ -1,6 +1,7 @@
 import { SapAiCoreModelsRequest } from "@shared/proto/dline/models"
 import { SapAiCoreProviderConfig } from "@shared/proto/dline/provider/sapaicore"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelsServiceClient } from "@/services/grpc-client"
 // Mode import removed — no longer needed in profile-driven architecture
@@ -17,9 +18,16 @@ interface SapAiCoreProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
+    capabilitySection?: ReactNode
 }
 
-export const SapAiCoreProvider = ({ showModelOptions, isPopup, profile, onUpdate }: SapAiCoreProviderProps) => {
+export const SapAiCoreProvider = ({
+    showModelOptions,
+    isPopup,
+    profile,
+    onUpdate,
+    capabilitySection,
+}: SapAiCoreProviderProps) => {
     const { t } = useUiTranslation()
     const pc = profile.sapaicore ?? SapAiCoreProviderConfig.create()
     const { clientId, clientSecret, tokenUrl, resourceGroup } = pc
@@ -99,6 +107,8 @@ export const SapAiCoreProvider = ({ showModelOptions, isPopup, profile, onUpdate
                         refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
+
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

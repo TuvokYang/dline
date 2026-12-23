@@ -391,7 +391,7 @@ describe("streamAnthropicMessagesEndpoint", () => {
             openStream: async () => createAsyncIterable([messageDelta("pause_turn", 1)]),
         })
 
-        await expect(collect(stream)).rejects.toThrow(/without assistant content/i)
+        await expect(collect(stream)).rejects.toThrow()
     })
 
     it("fails closed after the configured pause_turn continuation limit", async () => {

@@ -470,7 +470,7 @@ export default function SubagentStatusRow({ message }: SubagentStatusRowProps) {
                             <div
                                 className={cn(
                                     toolRow,
-                                    "subagent-work @container flex max-h-[80cqh] flex-col overflow-y-auto",
+                                    "subagent-work @container flex max-h-[60vh] min-h-0 flex-col overflow-hidden",
                                     !isItemCollapsed && "bg-foreground/5",
                                 )}
                                 data-testid="subagent-item"

@@ -18,11 +18,11 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
 
 ## 0.16.0
 
-- **Wait less across tasks** when sending messages, adding instructions, or reopening long chats while other tasks run.
-- **Reuse terminals within a task** and start fresh in the next one, keeping shell environments and output separate.
-- **Track checklist progress** with total and per-item work time and reminders to the model by round or active time.
-- **Act on notifications** in your current Dline view to approve requests or answer questions from local and remote tasks.
-- **Dictate a draft** using a Profile that supports transcription, then check or edit the text before sending it.
+- **Pick a workspace and model per task**: choose a workspace folder or a Plan or Act model in the composer.
+- **Handle approvals from notifications**: answer short approvals and questions in system notifications.
+- **Manage files with approval**: create and move files and send deletions to the trash.
+- **Refreshed interface**: chat and settings share one layout with consistent cards and buttons.
+- **See checklist time**: total and per-item time is visible and pauses while waiting for a reply.
 
 ## 0.15.0
 

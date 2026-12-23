@@ -7,15 +7,29 @@ export interface ChecklistRun {
     elapsedMs: number
     lastCompletionMs: number
     itemMs: number[]
+    itemIds?: string[]
     current: number | null
     /** A live host clock only. Never interpret time spent closed as work. */
     activeSince?: number
 }
 
 export interface FocusChainTiming {
+    listId?: string
+    revision?: number
     startedAt?: number
     endedAt?: number
     run?: ChecklistRun
+}
+
+/** Legacy runs used zero as a placeholder even for pending items that never started. */
+export function recordedItemMs(item: {
+    checked: boolean
+    elapsedMs?: number
+    startedAt?: number
+    sampledAt?: number
+}): number | undefined {
+    if (!item.checked && item.elapsedMs === 0 && item.startedAt === undefined && item.sampledAt === undefined) return undefined
+    return item.elapsedMs
 }
 
 export function sampleChecklist(run: ChecklistRun, now: number): ChecklistRun {

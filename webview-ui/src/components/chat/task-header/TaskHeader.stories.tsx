@@ -309,7 +309,10 @@ export const WithCheckpointError: Story = {
     decorators: [
         createStorybookDecorator({
             expandTaskHeader: true,
-            checkpointManagerErrorMessage: "Git is not installed or not configured properly disabling checkpoints.",
+            checkpointRetry: "available",
+            checkpointManagerErrorMessage:
+                "Checkpoints initialization timed out. Consider re-opening Dline in a project that uses git, or disabling checkpoints.\n" +
+                `/workspace/${"long-directory".repeat(18)}/file.ts`,
             apiConfiguration: {
                 actModeProfile: "anthropic",
                 planModeProfile: "claude-3-5-sonnet-20241022",

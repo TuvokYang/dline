@@ -164,14 +164,17 @@ export const rowsZhCN = {
     "chatRows.codeExecution.stdout": "标准输出：",
     "chatRows.codeExecution.stderr": "标准错误：",
     "chatRows.tool.timeout": "超时",
-    "chatRows.uiPreview.open": "预览",
-    "chatRows.uiPreview.openFailed": "无法打开此预览版本。",
+    "chatRows.preview.open": "预览",
+    "chatRows.preview.openEditor": "在编辑器中打开预览",
+    "chatRows.preview.openFailed": "无法打开此预览版本。",
     "chatRows.filesystem.title": ({ operation, entryKind }) => {
         const verbs = { create: "创建", delete: "删除", move: "移动", copy: "复制", rename: "重命名" }
         const kinds = { file: "文件", directory: "目录", link: "链接" }
         return entryKind ? `${verbs[operation]}${kinds[entryKind]}` : verbs[operation]
     },
     "chatRows.filesystem.truncated": "清空文件",
+    "chatRows.filesystem.risk": "危险操作",
+    "chatRows.filesystem.riskSource": "模型将此操作标记为有风险。",
     "chatRows.filesystem.pending": "等待审批",
     "chatRows.filesystem.running": "工作中",
     "chatRows.filesystem.skipped": "已跳过",

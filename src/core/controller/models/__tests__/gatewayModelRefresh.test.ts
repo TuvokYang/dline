@@ -50,7 +50,9 @@ vi.mock("@core/model-registry/remote/vendors", async () => {
     return { getModelSource: (id: string) => (id === "openrouter" ? openRouterModelSource : vercelAiGatewayModelSource) }
 })
 vi.mock("@/shared/net", () => ({ fetch: memory.fetch }))
-vi.mock("@shared/services/Logger", () => ({ Logger: { log: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
+vi.mock("@shared/services/Logger", () => ({
+    Logger: { log: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}))
 vi.mock("../subscribeToOpenRouterModels", () => ({ sendOpenRouterModelsEvent: memory.event }))
 
 function response(data: unknown[]): Response {

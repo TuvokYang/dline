@@ -3,8 +3,8 @@ import os from "node:os"
 import path from "node:path"
 import { ContextBudgetLedger } from "@core/context/context-management/context-budget-ledger"
 import * as hookExecutor from "@core/hooks/hook-executor"
+import { PreviewService } from "@core/preview/PreviewService"
 import { InstanceLayout } from "@core/storage/instance"
-import { PreviewService } from "@core/ui-preview/PreviewService"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
 import { MAX_TOOL_RESULT_TEXT_BYTES } from "@shared/content-limits"
 import { ShowMessageType } from "@shared/proto/dline/host/window"
@@ -16,8 +16,8 @@ import { replayDurableToolResult } from "../../../../DurableToolResult"
 import type { ToolInvocationEnvelope } from "../../../../stores/payload/TaskPayloadEnvelopes"
 import { FilesystemOperationToolHandler } from "../../../../tools/handlers/FilesystemOperationToolHandler"
 import { GenerateExplanationToolHandler } from "../../../../tools/handlers/GenerateExplanationToolHandler"
-import { ReadUiPreviewToolHandler } from "../../../../tools/handlers/ReadUiPreviewToolHandler"
-import { RenderUiToolHandler } from "../../../../tools/handlers/RenderUiToolHandler"
+import { ReadPreviewToolHandler } from "../../../../tools/handlers/PreviewRead"
+import { PreviewToolHandler } from "../../../../tools/handlers/PreviewToolHandler"
 import { ToolExecutorCoordinator } from "../../../../tools/ToolExecutorCoordinator"
 import type { TaskConfig } from "../../../../tools/types/TaskConfig"
 import { createDeniedSurface } from "../../ToolDomainSurface"
@@ -301,8 +301,11 @@ describe("DefaultProductionToolExecutionService", () => {
                         },
                         callbacks: {
                             say,
-                            holdToolRow: async (row: { filesystemOperation: { status: string } }, ts: number) => {
-                                states.push(`${row.filesystemOperation.status}:${ts}`)
+                            holdToolRow: async (
+                                row: { filesystemOperation: { status: string; isSafe?: boolean } },
+                                ts: number,
+                            ) => {
+                                states.push(`${row.filesystemOperation.status}:${ts}:${row.filesystemOperation.isSafe}`)
                                 return ts
                             },
                             moveToTrash: (file: string) => fs.rename(file, path.join(cwd, "recycled")),
@@ -335,11 +338,12 @@ describe("DefaultProductionToolExecutionService", () => {
                 surface: createDeniedSurface("detached_domain"),
             })
 
-            expect(states).toEqual([`running:${approvalRow.ts}`, ...(cancel ? ["cancelled", "teardown"] : ["completed"])])
+            expect(states).toEqual([`running:${approvalRow.ts}:false`, ...(cancel ? ["cancelled", "teardown"] : ["completed"])])
             expect(say).toHaveBeenCalledWith("tool", expect.any(String), undefined, undefined, false, approvalRow.ts)
             expect(say.mock.calls).toHaveLength(1)
             expect(JSON.parse(say.mock.calls[0][1] ?? "{}").filesystemOperation).toMatchObject({
                 entryKind: "file",
+                isSafe: false,
                 counts: { removed: cancel ? 0 : 1 },
             })
             expect(state.didEditFile).toBe(!cancel)
@@ -474,7 +478,7 @@ describe("DefaultProductionToolExecutionService", () => {
     it("renders direct SVG and an approved workspace file but not an ignored file", async () => {
         const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "preview-input-"))
         const previews = new PreviewService(new InstanceLayout(path.join(cwd, "task")), "task", { canWrite: () => true })
-        const render = new RenderUiToolHandler()
+        const render = new PreviewToolHandler()
         const coordinator = admittedCoordinator()
         coordinator.register(render)
         const say = vi.fn(async (_kind: string, _text: string) => 99)
@@ -508,12 +512,12 @@ describe("DefaultProductionToolExecutionService", () => {
             await fs.writeFile(path.join(cwd, "page.html"), html)
             await fs.writeFile(path.join(cwd, "hidden.html"), "<p>private</p>")
             await run("direct", { content: '<svg viewBox="0 0 10 10"><circle r="4"/></svg>' })
-            const svg = JSON.parse(say.mock.calls[0][1]).uiPreview
+            const svg = JSON.parse(say.mock.calls[0][1]).preview
             expect(svg.mediaFormat).toBe("svg")
             expect(decodeURIComponent(svg.inline.src.split(",")[1])).toContain('<circle r="4"/>')
             const result = await run("file", { path: "page.html" })
             expect(result.failed).toBeUndefined()
-            expect(JSON.parse(say.mock.calls[1][1]).uiPreview.inline).toMatchObject({ kind: "html", html })
+            expect(JSON.parse(say.mock.calls[1][1]).preview.inline).toMatchObject({ kind: "html", html })
             expect(JSON.stringify(result.content)).not.toContain(html)
             const denied = await run("ignored", { path: "hidden.html" })
             expect(denied.failed).toBe(true)
@@ -521,13 +525,13 @@ describe("DefaultProductionToolExecutionService", () => {
             say.mockClear()
             const missing = await run("missing", { path: "media/lost.webm" })
             expect(missing.failed).toBe(true)
-            expect(JSON.parse(say.mock.calls[0][1]).uiPreview).toEqual({ videoError: "path_missing", path: "media/lost.webm" })
+            expect(JSON.parse(say.mock.calls[0][1]).preview).toEqual({ videoError: "path_missing", path: "media/lost.webm" })
 
             const video = Buffer.alloc(300_000, 0x6a)
             await fs.writeFile(path.join(cwd, "clip.mp4"), video)
             const linked = await run("video", { path: "clip.mp4" })
             expect(linked.failed).toBeUndefined()
-            const card = JSON.parse(say.mock.calls[1][1]).uiPreview
+            const card = JSON.parse(say.mock.calls[1][1]).preview
             expect(card).toMatchObject({ mediaFormat: "mp4", inline: { kind: "linked_video", path: "clip.mp4" } })
             expect(say.mock.calls[1][1].length).toBeLessThan(1024)
             expect(linked.content.length).toBeLessThan(2048)
@@ -535,7 +539,7 @@ describe("DefaultProductionToolExecutionService", () => {
             const reopened = new PreviewService(new InstanceLayout(path.join(cwd, "task")), "task")
             await expect(reopened.read(ref)).resolves.toMatchObject({ files: [], videoPath: "clip.mp4" })
             await expect(reopened.readFile(ref, "clip.mp4")).rejects.toMatchObject({ code: "version_missing" })
-            const saved = await fs.readFile(path.join(cwd, "task", "artifacts", "ui-previews", "versions.json"), "utf8")
+            const saved = await fs.readFile(path.join(cwd, "task", "artifacts", "previews", "versions.json"), "utf8")
             expect(saved.length).toBeLessThan(4096)
             expect(saved).not.toContain(JSON.stringify(cwd).slice(1, -1))
         } finally {
@@ -545,21 +549,16 @@ describe("DefaultProductionToolExecutionService", () => {
         }
     })
 
-    it("publishes and reads an exact UI preview revision through approved tool execution", async () => {
+    it("publishes and reads an exact preview revision through approved tool execution", async () => {
         const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "dline-preview-tools-"))
         const layout = new InstanceLayout(path.join(cwd, "task-1"))
         const previews = new PreviewService(layout, "task-1", { canWrite: () => true })
-        const render = new RenderUiToolHandler()
-        const read = new ReadUiPreviewToolHandler()
+        const render = new PreviewToolHandler()
+        const read = new ReadPreviewToolHandler()
         const coordinator = admittedCoordinator()
         coordinator.register(render)
         coordinator.register(read)
         const say = vi.fn(async (_kind: string, _text: string) => 99)
-        const requests: { previewId: string; versionId: string }[] = []
-        const runPreview: NonNullable<TaskConfig["callbacks"]["runPreview"]> = async (ref) => {
-            requests.push(ref)
-            return true
-        }
         const runtime = {
             coordinator,
             execute: (config: TaskConfig, block: Parameters<typeof render.execute>[1]) =>
@@ -569,7 +568,7 @@ describe("DefaultProductionToolExecutionService", () => {
             {
                 previews,
                 taskState: { ...toolConfig().taskState, operationSignal: new AbortController().signal },
-                callbacks: { say, runPreview },
+                callbacks: { say },
                 messageState: { clineMessages: [approvalRow] },
             } as unknown as Partial<TaskConfig>,
             cwd,
@@ -592,22 +591,31 @@ describe("DefaultProductionToolExecutionService", () => {
             const saved = await run(render.name, renderInput)
             expect(saved.failed).toBeUndefined()
             expect(say).toHaveBeenCalledOnce()
-            const { uiPreview } = JSON.parse(say.mock.calls[0][1])
-            expect(uiPreview).toMatchObject({
+            const { preview } = JSON.parse(say.mock.calls[0][1])
+            const [publication] = replayDurableToolResult(saved.content) ?? []
+            if (publication?.type !== "tool_result" || typeof publication.content !== "string")
+                throw new Error("Missing preview publication")
+            expect(JSON.parse(publication.content.slice(publication.content.indexOf("{")))).toMatchObject({
+                status: "saved",
+                versionId: preview.versionId,
+                run: "not_started",
+            })
+            expect(preview).toMatchObject({
                 title: "Fixture",
                 framework: "html",
                 inline: { kind: "html", html: change.files[0].content, styles: [] },
             })
             expect(JSON.stringify(saved.content)).not.toContain("Read only this line")
-            const ref = { preview_id: uiPreview.previewId, version_id: uiPreview.versionId }
-            const result = await run(read.name, { ...ref, path: "index.html", start_line: 2, end_line: 2 })
+            const ref = { preview_id: preview.previewId, version_id: preview.versionId }
+            const result = await run(render.name, { ...ref, path: "index.html", start_line: 2, end_line: 2 })
+            expect((await run(read.name, ref)).failed).toBeUndefined()
             const [toolResult] = replayDurableToolResult(result.content) ?? []
             expect(toolResult).toMatchObject({ type: "tool_result", content: expect.any(String) })
             if (toolResult?.type !== "tool_result" || typeof toolResult.content !== "string")
-                throw new Error("Missing UI preview result")
+                throw new Error("Missing preview result")
             expect(JSON.parse(toolResult.content.slice(toolResult.content.indexOf("{")))).toMatchObject({
-                previewId: uiPreview.previewId,
-                versionId: uiPreview.versionId,
+                previewId: preview.previewId,
+                versionId: preview.versionId,
                 path: "index.html",
                 start: 2,
                 end: 2,
@@ -622,15 +630,14 @@ describe("DefaultProductionToolExecutionService", () => {
             const replay = await run(DlineDefaultTool.LEGACY_RENDER_UI, renderInput)
             expect(replay.failed).toBeUndefined()
             expect(say).toHaveBeenCalledOnce()
-            expect(JSON.parse(say.mock.calls[0][1]).uiPreview).toEqual(uiPreview)
+            expect(JSON.parse(say.mock.calls[0][1]).preview).toEqual(preview)
             const [replayed] = replayDurableToolResult(replay.content) ?? []
             if (replayed?.type !== "tool_result" || typeof replayed.content !== "string")
-                throw new Error("Missing replayed UI preview result")
+                throw new Error("Missing replayed preview result")
             expect(JSON.parse(replayed.content.slice(replayed.content.indexOf("{")))).toMatchObject({
-                versionId: uiPreview.versionId,
+                versionId: preview.versionId,
                 run: "not_started",
             })
-            expect(requests).toEqual([{ previewId: uiPreview.previewId, versionId: uiPreview.versionId }])
             await expect(fs.stat(path.join(cwd, "index.html"))).rejects.toMatchObject({ code: "ENOENT" })
         } finally {
             previews.stopWriting()

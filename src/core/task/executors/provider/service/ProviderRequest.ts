@@ -15,6 +15,7 @@ import type { HostedImageGenerationContext } from "../../../tools/HostedImageGen
 export type PlannedProviderTool = Pick<ProviderTurnBlockPlan, "attempt" | "lanes" | "turnEnding" | "approval" | "disposition"> & {
     /** The exact parameters sent to admission; the assistant history keeps the provider's original input. */
     readonly executionInput?: ToolUse["params"]
+    readonly todoRevision?: number
     readonly workingDirectory?: string
 }
 

@@ -1,5 +1,5 @@
+import { PreviewError } from "@core/preview/PreviewData"
 import { formatResponse } from "@core/prompts/responses"
-import { PreviewError } from "@core/ui-preview/PreviewData"
 import type { ToolHandlerResult } from "../ToolExecutionResult"
 
 export function previewErrorCode(error: unknown, signal: AbortSignal): string {

@@ -180,14 +180,17 @@ export const rowsEn = {
     "chatRows.codeExecution.stdout": "Standard output: ",
     "chatRows.codeExecution.stderr": "Standard error: ",
     "chatRows.tool.timeout": "Timeout",
-    "chatRows.uiPreview.open": "Preview",
-    "chatRows.uiPreview.openFailed": "Could not open this preview version.",
+    "chatRows.preview.open": "Preview",
+    "chatRows.preview.openEditor": "Open preview in editor",
+    "chatRows.preview.openFailed": "Could not open this preview version.",
     "chatRows.filesystem.title": ({ operation, entryKind }: Pick<FilesystemOperationPresentation, "operation" | "entryKind">) => {
         const verbs = { create: "Create", delete: "Delete", move: "Move", copy: "Copy", rename: "Rename" }
         const kinds = { file: "file", directory: "directory", link: "link" }
         return entryKind ? `${verbs[operation]} ${kinds[entryKind]}` : verbs[operation]
     },
     "chatRows.filesystem.truncated": "Clear file",
+    "chatRows.filesystem.risk": "Risky",
+    "chatRows.filesystem.riskSource": "The model flagged this operation as risky.",
     "chatRows.filesystem.pending": "Awaiting approval",
     "chatRows.filesystem.running": "Working",
     "chatRows.filesystem.skipped": "Skipped",

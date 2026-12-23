@@ -1,10 +1,6 @@
 import { randomUUID } from "node:crypto"
-import {
-    buildAccountUsageProfileKey,
-    type WorkspaceAccountUsageHandler,
-    type WorkspaceAccountUsageTarget,
-    workspaceAccountUsageService,
-} from "@core/account-usage/WorkspaceAccountUsageService"
+import type { UsageHandler, UsageTarget } from "@core/account-usage/provider-usage"
+import { workspaceAccountUsageService } from "@core/account-usage/WorkspaceAccountUsageService"
 import { type AccountUsage, type AccountUsageResetResult, buildApiHandler, buildApiHandlerFromProfile } from "@core/api"
 import { getProfileModelInfo } from "@core/api/model-info"
 import { createGlobalConfigurationSnapshot, type GlobalConfigurationSnapshot } from "@core/configuration/GlobalConfiguration"
@@ -35,7 +31,6 @@ import {
 import { detectWorkspaceRoots } from "@core/workspace/detection"
 import { setupWorkspaceManager } from "@core/workspace/setup"
 import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
-import { cleanupLegacyCheckpoints } from "@integrations/checkpoints/CheckpointMigration"
 import { type OpenAiCodexRuntimeMutationEvent, openAiCodexOAuthManager } from "@integrations/openai-codex/oauth"
 import { ClineAccountService } from "@services/account/ClineAccountService"
 import { McpHub } from "@services/mcp/McpHub"
@@ -61,6 +56,7 @@ import type { ProfileSwitchRequestResult } from "@shared/profile-switch"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { DispatchInteractionRequest, DispatchInteractionResponse, type TaskLockStatus } from "@shared/proto/dline/task"
 import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
+import { taskModelId, withTaskModel } from "@shared/providers/task-model"
 import { type Settings } from "@shared/storage/state-keys"
 import type { Mode } from "@shared/storage/types"
 import {
@@ -589,6 +585,7 @@ export class Controller {
     // Account usage sync enabled flag (workspace service owns shared timers & deduplication)
     private accountUsagePollingEnabled = true
     private accountUsageSubscriberId = randomUUID()
+    private readonly providerUsageSubscribers = new Set<string>()
     private disposed = false
     private uiDetached = false
     /** Whether this controller's surface can currently be seen. Defaults to visible. */
@@ -631,9 +628,8 @@ export class Controller {
     // Whether this window may maintain a task's trajectory cache. Flipped
     // synchronously with the lock, so a lost lock stops writes before close runs.
     private readonly trajectoryAdmission = new TrajectoryAdmission()
-    // Account usage data snapshot for this surface's currently bound profileKey
+    // Only the last publication belongs to this surface. The shared service owns the reading.
     private _accountUsage?: AccountUsage
-    private accountUsageProfileKey?: string
     // Disposal function returned by StateManager.registerCallbacks().
     // Invoked in dispose() to unregister this controller from global
     // state-change notifications so closed windows don't keep receiving them.
@@ -649,26 +645,19 @@ export class Controller {
                 ? undefined
                 : this._accountUsage
         }
-        if (this.accountUsageProfileKey === target.profileKey && this._accountUsage !== undefined) {
-            return this._accountUsage
-        }
-        return workspaceAccountUsageService.getCachedUsage(target.profileKey)
+        return workspaceAccountUsageService.getCachedUsage(target)
     }
 
-    private buildWorkspaceAccountUsageTarget(
-        profile: ApiProfile,
-        buildHandler: () => WorkspaceAccountUsageHandler,
-    ): WorkspaceAccountUsageTarget {
-        const credentialRevision =
-            profile.provider === "openai-codex" ? openAiCodexOAuthManager.getRuntimeRevision(profile.id) : 0
+    private buildWorkspaceAccountUsageTarget(profile: ApiProfile, buildHandler: () => UsageHandler): UsageTarget {
         return {
             profile,
-            profileKey: buildAccountUsageProfileKey(profile, credentialRevision),
+            workspaceId: this.stateManager.getRequestDefaults().workspaceId ?? "",
+            credentialRevision: profile.provider === "openai-codex" ? openAiCodexOAuthManager.getRuntimeRevision(profile.id) : 0,
             buildHandler,
         }
     }
 
-    private resolveAccountUsageTarget(): WorkspaceAccountUsageTarget | undefined {
+    private resolveAccountUsageTarget(): UsageTarget | undefined {
         if (
             !this.stateManager ||
             typeof this.stateManager.resolveApiConfiguration !== "function" ||
@@ -689,7 +678,10 @@ export class Controller {
             if (profileResolution.status === "invalid") {
                 return undefined
             }
-            return this.buildWorkspaceAccountUsageTarget(profileResolution.profile, () => buildApiHandler(apiConfig, mode))
+            // Quota belongs to the shared Profile, not this task's model or reasoning overrides.
+            return this.buildWorkspaceAccountUsageTarget(profileResolution.profile, () =>
+                buildApiHandlerFromProfile(this.stateManager.getWorkspaceApiConfiguration(), mode, profileResolution.profile),
+            )
         } catch {
             return undefined
         }
@@ -701,8 +693,7 @@ export class Controller {
             this.accountUsageSubscriberId,
             {
                 resolveTarget: () => this.resolveAccountUsageTarget(),
-                onUsage: async (usage, profileKey) => {
-                    this.accountUsageProfileKey = profileKey
+                onUsage: async (usage) => {
                     const changed = JSON.stringify(this._accountUsage) !== JSON.stringify(usage)
                     this._accountUsage = usage
                     if (!changed) return
@@ -715,64 +706,55 @@ export class Controller {
         return this.accountUsageSubscriberId
     }
 
-    private isActiveProviderUsageProfile(profileId: string): boolean {
-        const taskId = this.task?.taskId
-        const apiConfig = taskId
-            ? this.stateManager.resolveApiConfiguration(taskId).configuration
-            : this.stateManager.getWorkspaceApiConfiguration()
-        const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
-        const profileReference =
-            mode === "plan"
-                ? (apiConfig.planModeProfileId ?? apiConfig.planModeProfile)
-                : (apiConfig.actModeProfileId ?? apiConfig.actModeProfile)
-        const resolution = resolveProfileReference(readApiProfiles(), profileReference)
-        return resolution.status === "resolved" && resolution.profile.id === profileId
-    }
-
-    /** Publish a shared snapshot only when its Profile is still active for the current mode. */
-    async publishAccountUsageSnapshot(profileId: string, usage: AccountUsage): Promise<void> {
-        if (!this.isActiveProviderUsageProfile(profileId)) return
-        const target = this.resolveAccountUsageTarget()
-        if (target?.profile.id === profileId) {
-            this.accountUsageProfileKey = target.profileKey
+    /** Settings can observe a Profile other than the current Plan or Act selection. */
+    subscribeProviderUsage(profileId: string, onUsage: (usage: AccountUsage | undefined) => Promise<void>): () => void {
+        const id = randomUUID()
+        const resolveTarget = () => {
+            const profile = readApiProfiles().find((candidate) => candidate.id === profileId && candidate.enabled !== false)
+            if (!profile) return undefined
+            return this.buildWorkspaceAccountUsageTarget(profile, () =>
+                buildApiHandlerFromProfile(this.stateManager.getWorkspaceApiConfiguration(), "act", profile),
+            )
         }
-        if (JSON.stringify(this._accountUsage) === JSON.stringify(usage)) return
-        this._accountUsage = usage
-        await sendAccountUsageUpdate(this, usage)
+        workspaceAccountUsageService.registerSubscriber(
+            id,
+            { resolveTarget, onUsage },
+            { visible: this.accountUsagePollingEnabled },
+        )
+        this.providerUsageSubscribers.add(id)
+        return () => {
+            this.providerUsageSubscribers.delete(id)
+            workspaceAccountUsageService.unregisterSubscriber(id)
+        }
     }
 
-    private buildProviderUsageHandler(profileId: string) {
+    private providerUsageTarget(profileId: string) {
         const normalizedProfileId = profileId.trim()
         if (normalizedProfileId.length === 0) throw new Error("A Provider Profile ID is required.")
         const profile = readApiProfiles().find((candidate) => candidate.id === normalizedProfileId && candidate.enabled !== false)
         if (!profile) throw new Error("The requested Provider Profile does not exist.")
-        const taskId = this.task?.taskId
-        const apiConfiguration = taskId
-            ? this.stateManager.resolveApiConfiguration(taskId).configuration
-            : this.stateManager.getWorkspaceApiConfiguration()
-        const mode = this.stateManager.getSettingsKeyForTask("mode", taskId) || "act"
-        return { profile, handler: buildApiHandlerFromProfile(apiConfiguration, mode, profile) }
+        const mode = this.stateManager.getSettingsKeyForTask("mode", this.task?.taskId) || "act"
+        return {
+            profile,
+            buildHandler: () => buildApiHandlerFromProfile(this.stateManager.getWorkspaceApiConfiguration(), mode, profile),
+        }
     }
 
     /** Timer for periodic remote config fetching */
     private remoteConfigTimer?: NodeJS.Timeout
 
     /** Load one Profile's shared usage capability through the workspace usage service. */
-    async loadProviderUsageSnapshot(profileId: string): Promise<AccountUsage> {
-        const target = this.buildProviderUsageHandler(profileId)
-        try {
-            const workspaceTarget = this.buildWorkspaceAccountUsageTarget(target.profile, () => target.handler)
-            const usage = (await workspaceAccountUsageService.refreshProfile(workspaceTarget)) ?? {
-                profileId: target.profile.id,
-                providerId: target.profile.provider,
+    async loadProviderUsageSnapshot(profileId: string, afterReset = false): Promise<AccountUsage> {
+        const { profile, buildHandler } = this.providerUsageTarget(profileId)
+        const target = this.buildWorkspaceAccountUsageTarget(profile, buildHandler)
+        return (
+            (await workspaceAccountUsageService.refreshProfile(target, afterReset)) ?? {
+                profileId: profile.id,
+                providerId: profile.provider,
                 currency: "",
                 isAvailable: false,
             }
-            await this.publishAccountUsageSnapshot(target.profile.id, usage)
-            return usage
-        } finally {
-            target.handler.abort?.()
-        }
+        )
     }
 
     /** Execute and refresh one reset-credit action through the workspace usage service. */
@@ -780,30 +762,18 @@ export class Controller {
         profileId: string,
         creditId: string,
     ): Promise<{ result: AccountUsageResetResult; usage: AccountUsage }> {
-        const target = this.buildProviderUsageHandler(profileId)
+        const handler = this.providerUsageTarget(profileId).buildHandler()
         let result: AccountUsageResetResult
         try {
-            if (!target.handler.consumeAccountUsageResetCredit) {
+            if (!handler.consumeAccountUsageResetCredit) {
                 throw new Error("The selected Provider does not support account usage reset credits.")
             }
-            result = await target.handler.consumeAccountUsageResetCredit(creditId)
+            result = await handler.consumeAccountUsageResetCredit(creditId)
         } finally {
-            target.handler.abort?.()
+            handler.abort?.()
         }
-        const refreshTarget = this.buildProviderUsageHandler(profileId)
-        try {
-            const workspaceTarget = this.buildWorkspaceAccountUsageTarget(refreshTarget.profile, () => refreshTarget.handler)
-            const usage = (await workspaceAccountUsageService.refreshProfile(workspaceTarget)) ?? {
-                profileId: refreshTarget.profile.id,
-                providerId: refreshTarget.profile.provider,
-                currency: "",
-                isAvailable: false,
-            }
-            await this.publishAccountUsageSnapshot(refreshTarget.profile.id, usage)
-            return { result, usage }
-        } finally {
-            refreshTarget.handler.abort?.()
-        }
+        // Only the subsequent read participates in usage retries, never the credit action.
+        return { result, usage: await this.loadProviderUsageSnapshot(profileId, true) }
     }
 
     private syncWorkspaceGit(enabled: boolean) {
@@ -975,11 +945,6 @@ export class Controller {
             this.task?.owners.prompt.invalidate("mcp_registry")
         })
         void this.updateWorkspaceMcpRegistration()
-
-        // Clean up legacy checkpoints
-        cleanupLegacyCheckpoints().catch((error) => {
-            Logger.error("Failed to cleanup legacy checkpoints:", error)
-        })
 
         // Initialize lock service with file-based locks under the tasks directory
         const tasksBasePath = path.join(getDlineDocumentsPathSync(), "tasks")
@@ -1320,6 +1285,8 @@ export class Controller {
         stopAutomaticModelRefresh(this)
         this.clearPendingStatePost()
         this.stopAccountUsagePolling()
+        for (const id of this.providerUsageSubscribers) workspaceAccountUsageService.unregisterSubscriber(id)
+        this.providerUsageSubscribers.clear()
         const cleanup = cleanupStateSubscriptions(this)
         Logger.debug(
             `[Controller] UI detached: taskId=${this.task?.taskId ?? "none"}, subscribers=${cleanup.subscriberCount}, pendingState=${cleanup.hadPendingUpdate}, debounceTimer=${cleanup.hadDebounceTimer}, sendChain=${cleanup.hadSendChain}`,
@@ -2459,7 +2426,8 @@ export class Controller {
         const profileReference = this.resolveTaskProfileId(mode) ?? this.resolveTaskProfileName(mode)
         const resolution = resolveProfileReference(readApiProfiles(), profileReference)
         if (resolution.status !== "resolved") return undefined
-        const providerContextWindow = getProfileModelInfo(resolution.profile).capabilities?.contextWindow
+        const selected = withTaskModel(resolution.profile, taskModelId(config, mode))
+        const providerContextWindow = getProfileModelInfo(selected).capabilities?.contextWindow
         if (!providerContextWindow) return undefined
 
         const effectiveConfig = {
@@ -2508,8 +2476,15 @@ export class Controller {
         const providerContextWindow = getProfileModelInfo(resolution.profile).capabilities?.contextWindow
         if (!providerContextWindow) return undefined
         const config = this.stateManager.resolveApiConfiguration(this.task.taskId).configuration
+        // The switch commits a new binding without the source Profile's runtime overrides.
         const effectiveConfig = {
             ...config,
+            planModeModelOverride: undefined,
+            actModeModelOverride: undefined,
+            planModeReasoningOverride: undefined,
+            actModeReasoningOverride: undefined,
+            planModeServiceTierOverride: undefined,
+            actModeServiceTierOverride: undefined,
             ...(mode === "plan"
                 ? { planModeProfileId: resolution.profileId, planModeProfile: resolution.profileName }
                 : { actModeProfileId: resolution.profileId, actModeProfile: resolution.profileName }),
@@ -3550,7 +3525,9 @@ export class Controller {
         // so the frontend can detect when scrolled to the absolute top (index 0).
         // firstItemIndex comes from the same window read: a history display holds the
         // latest bounded page while its durable total spans the whole conversation.
-        const checkpointManagerErrorMessage = this.historyDisplaySession?.historyItem.checkpointManagerErrorMessage
+        // Only this writable opening can report or retry a live checkpoint failure.
+        const checkpointIssue =
+            enableCheckpointsSetting !== false && this.task?.writable ? this.task.owners.checkpoints?.issue : undefined
         // The entry cap below bounds how many tasks are sent but not how many
         // bytes: HistoryItem.task holds the verbatim task text, so a workspace
         // with long tasks rebroadcasts megabytes on every push. Project the text
@@ -3655,7 +3632,8 @@ export class Controller {
             focusChainHistory: projectFocusChainHistory(
                 this.task?.owners.toolState.focusChainHistory ?? this.historyDisplaySession?.getFocusChainHistory() ?? undefined,
             ).text,
-            checkpointManagerErrorMessage,
+            checkpointManagerErrorMessage: checkpointIssue?.message,
+            checkpointRetry: checkpointIssue?.retry,
             autoApprovalSettings,
             browserSettings,
             focusChainSettings,
@@ -3847,7 +3825,6 @@ export class Controller {
         }
         const hadUsage = this._accountUsage !== undefined
         this._accountUsage = undefined
-        this.accountUsageProfileKey = undefined
         if (hadUsage) {
             void sendAccountUsageUpdate(this, undefined)
         }
@@ -3896,6 +3873,7 @@ export class Controller {
     /** Pause background balance requests while this controller's webview is hidden. */
     public setAccountUsagePollingEnabled(enabled: boolean): void {
         this.accountUsagePollingEnabled = enabled
+        for (const id of this.providerUsageSubscribers) workspaceAccountUsageService.setSubscriberVisible(id, enabled)
         if (enabled) {
             this.startAccountUsagePolling()
         } else {

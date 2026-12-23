@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react"
-import { UiServiceClient } from "@/services/grpc-client"
 import { QuickReview, type ReviewItem } from "./QuickReview"
-import { TaskNoticeController } from "./TaskNoticeController"
+import { type NoticeClient, TaskNoticeController } from "./TaskNoticeController"
 
-/** Mounted only by the real App shell, never by presentation previews. */
-export function QuickReviewNotices() {
+/** The editor subscribes only to banners. Interactive Windows notifications belong to the host. */
+export function QuickReviewNotices({ client, desktop = false }: { client: NoticeClient; desktop?: boolean }) {
     const [items, setItems] = useState<readonly ReviewItem[]>([])
     const [visible, setVisible] = useState(() => document.visibilityState === "visible")
     const controller = useRef<TaskNoticeController>()
@@ -22,10 +21,10 @@ export function QuickReviewNotices() {
         // Renders, locale changes and navigation never create another subscription.
         queueMicrotask(() => {
             if (!mounted) return
-            owner = new TaskNoticeController(setItems)
+            owner = new TaskNoticeController(client, desktop ? setItems : undefined)
             controller.current = owner
             try {
-                unsubscribe = UiServiceClient.subscribeToTaskNotices(
+                unsubscribe = client.subscribeToTaskNotices(
                     {},
                     {
                         onResponse: owner.receive,
@@ -44,13 +43,11 @@ export function QuickReviewNotices() {
             owner?.dispose()
             unsubscribe?.()
         }
-    }, [])
+    }, [client, desktop])
 
-    if (!items.length) return null
+    if (!desktop || !items.length) return null
     return (
-        <div
-            className="fixed right-2 bottom-2 z-40 max-h-[80vh] w-[min(26rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain"
-            hidden={!visible}>
+        <div className="w-full max-h-screen overflow-y-auto overscroll-contain" hidden={!visible}>
             <QuickReview
                 items={items}
                 onDismiss={(id) => controller.current?.dismiss(id)}

@@ -10,5 +10,11 @@ message MoonshotProviderConfig {
   bool custom_model_enabled = 2;
   dline.models.ModelCapabilities capabilities = 3;
   dline.models.ModelPricing pricing = 4;
-  string moonshot_version = 5;
+  // The OpenAI-compatible path is fixed at /v1; the old version field was
+  // only ever used to pick an endpoint region.
+  reserved 5;
+  reserved "moonshot_version";
+  string moonshot_api_line = 6;
+  // Request protocol selected for this profile: OpenAI Chat, OpenAI Responses or Anthropic Messages.
+  optional dline.models.ApiFormat api_format = 7;
 }

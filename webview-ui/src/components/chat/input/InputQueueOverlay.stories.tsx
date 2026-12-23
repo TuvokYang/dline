@@ -1,6 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useState } from "react"
 import { userEvent, within } from "storybook/test"
+import { sunset } from "@/components/preview/previewSamples"
+import { createStorybookDecorator } from "@/config/StorybookDecorator"
+import { layoutWorkspaces } from "@/config/storybook/layoutWorkspaces"
 import AutoApproveBar from "../auto-approve-menu/AutoApproveBar"
 import { InputQueuePanel, type InputQueuePanelEntry } from "./InputQueuePanel"
 
@@ -12,7 +15,7 @@ import { InputQueuePanel, type InputQueuePanelEntry } from "./InputQueuePanel"
 
 const ENTRIES: InputQueuePanelEntry[] = [
     { id: "a", text: "Check whether the otel collector kept the crash exit logs", images: [], files: [], mode: "queued" },
-    { id: "b", text: "Then summarise the restart timeline in the report", images: [], files: [], mode: "steering" },
+    { id: "b", text: "Check the colors in this screenshot", images: [sunset.content], files: [], mode: "steering" },
     { id: "c", text: "Keep the existing dashboards untouched", images: [], files: [], mode: "queued" },
 ]
 
@@ -55,7 +58,7 @@ function ChatBottom() {
                 }
                 onToggleMode={toggleMode}
             />
-            <div className="mx-3.5 mb-3 h-20 rounded border border-(--vscode-input-border,transparent) bg-(--vscode-input-background)" />
+            <div className="chat-composer mb-3 h-20" data-testid="composer-preview" />
         </div>
     )
 }
@@ -69,7 +72,16 @@ const meta: Meta<typeof ChatBottom> = {
 export default meta
 type Story = StoryObj<typeof ChatBottom>
 
-export const Collapsed: Story = {}
+export const Collapsed: Story = {
+    decorators: [
+        createStorybookDecorator({
+            uiLanguage: "zh-CN",
+            worktreesEnabled: layoutWorkspaces.worktreesEnabled,
+            workspaceRoots: layoutWorkspaces.workspaceRoots.slice(0, 1),
+            primaryRootIndex: 0,
+        }),
+    ],
+}
 
 export const Open: Story = {
     play: async ({ canvasElement }) => {

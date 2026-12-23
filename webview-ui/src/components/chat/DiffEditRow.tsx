@@ -150,7 +150,7 @@ const FileBlock = memo<{
 
         return (
             <div
-                className={cn("flex max-h-[80cqh] min-h-7 flex-col overflow-hidden rounded-lg", isExpanded && "bg-foreground/5")}
+                className={cn("flex max-h-[60vh] min-h-7 flex-col overflow-hidden rounded-lg", isExpanded && "bg-foreground/5")}
                 data-testid="diff-edit-card">
                 <div
                     className={cn(
@@ -188,7 +188,7 @@ const FileBlock = memo<{
                 </div>
                 {(isExpanded || hasError) && (
                     <div
-                        className="card-scroll-inset max-h-80 min-h-0 overflow-auto overscroll-x-contain"
+                        className="card-scroll-inset min-h-0 overflow-auto overscroll-x-contain"
                         data-testid="diff-edit-body"
                         onScroll={handleScroll}
                         ref={scrollContainerRef}>

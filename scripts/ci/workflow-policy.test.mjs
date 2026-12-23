@@ -205,8 +205,9 @@ test("a verified tag runs every source check in sequence before either publisher
         assert.equal(job.if, undefined)
         assert.equal(job["continue-on-error"], undefined)
     }
+    assert.equal(main.jobs.notifier.needs, "verify-checks")
     for (const job of ["package", "package-marketplace"]) {
-        assert.equal(main.jobs[job].needs, "verify-checks")
+        assert.deepEqual(main.jobs[job].needs, ["verify-checks", "notifier"])
         assert.equal(main.jobs[job].uses, "./.github/workflows/package.yml")
         assert.equal(main.jobs[job].with.profile, "release")
         assert.equal(main.jobs[job].with.channel, "production")
@@ -259,7 +260,9 @@ test("both packages keep all Work coverage with four macOS slots and one bounded
     for (const smoke of smokeJobs) assert.equal(smoke["runs-on"], "ubuntu-latest")
     const { runner, shard } = daily.strategy.matrix
     assert.deepEqual(Object.keys(daily.strategy.matrix).sort(), ["runner", "shard"])
-    assert.deepEqual([...runner].sort(), ["macos", "ubuntu", "windows"])
+    assert.deepEqual(runner.map((entry) => entry.name).sort(), ["macos", "ubuntu", "windows"])
+    assert.equal(runner.find((entry) => entry.name === "macos")["runs-on"], "macos-15-intel")
+    assert.equal(daily["runs-on"], "${{ matrix.runner.runs-on }}")
     assert.equal(shard.length, 4)
     assert.equal(new Set(shard.map((entry) => entry.project)).size, 4)
     assert.ok(daily.strategy["max-parallel"] > 0 && daily.strategy["max-parallel"] <= 16)
@@ -289,6 +292,7 @@ test("the publication watcher outlasts the configured production test stages", (
         main["verify-tag"],
         ...Object.values(workflow("checks").jobs),
         main["verify-checks"],
+        workflow("notifier").jobs.native,
         packageJob,
         work["work-daily"],
         main["functional-e2e"],

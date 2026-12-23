@@ -74,9 +74,14 @@ jobs:
     if: needs.policy.outputs.run_tests == 'true'
     uses: ./.github/workflows/checks.yml
 
+  notifier:
+    name: Native notifications
+    needs: checks
+    uses: ./.github/workflows/notifier.yml
+
   package:
     name: Package VSIX
-    needs: checks
+    needs: [checks, notifier]
     uses: ./.github/workflows/package.yml
     with:
       profile: ${{ inputs.package_profile || 'ci' }}
@@ -88,7 +93,7 @@ jobs:
 
   package-marketplace:
     name: Package Marketplace VSIX
-    needs: checks
+    needs: [checks, notifier]
     uses: ./.github/workflows/package.yml
     with:
       profile: ${{ inputs.package_profile || 'ci' }}

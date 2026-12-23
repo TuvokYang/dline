@@ -1,7 +1,9 @@
 import type { ToolUse } from "@core/assistant-message"
 import { getPrompt } from "@core/prompts/i18n"
+import { parseFocusChainItem } from "@shared/focus-chain-utils"
 import { DlineDefaultTool } from "@/shared/tools"
-import { hasChecklistTitle, hasValidTodoItem } from "../../focus-chain/file-utils"
+import { FocusChainPrompts } from "../../focus-chain/prompts"
+import type { FocusChainUpdateResult } from "../../focus-chain/update-result"
 import type { IToolHandler } from "../ToolExecutorCoordinator"
 import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
@@ -19,28 +21,39 @@ export class FocusChainHandler implements IToolHandler {
 
     async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
         const newPlan = (block.params as Record<string, string>).new_plan?.trim()
-        const reason = (block.params as Record<string, string>).reason || ""
-
-        if (!newPlan || !hasChecklistTitle(newPlan) || !hasValidTodoItem(newPlan)) {
-            return getPrompt("focusChain", "focusChainChangeMissing")
-        }
 
         const outcome = config.admissionOutcome
-        const approvedPlan = outcome ? this.selectPlan(newPlan, outcome.selection?.values ?? []) : newPlan
-
-        // Clean approvedPlan for focus chain file:
-        // - Remove "[-] - " lines (rejected items)
-        // - Convert "[+] - " prefix to "- " (approved items)
-        // - Remove empty section headings
-        // - Keep "- [x]" lines as-is (already completed)
-        const focusChainPlan = this.cleanForFocusChain(approvedPlan).trim()
-        if (!hasChecklistTitle(focusChainPlan) || !hasValidTodoItem(focusChainPlan)) {
-            return getPrompt("focusChain", "focusChainChangeNoItemsApproved")
+        const focusChainPlan = this.selectPlan(newPlan ?? "", outcome && (outcome.selection?.values ?? []))
+        if (focusChainPlan === undefined) return getPrompt("focusChain", "focusChainChangeMissing")
+        if (!focusChainPlan) return getPrompt("focusChain", "focusChainChangeNoItemsApproved")
+        if (
+            !config.todoSource ||
+            config.todoRevision === undefined ||
+            (config.prepareTodoUpdate && !(await config.prepareTodoUpdate()))
+        ) {
+            return getPrompt("focusChain", "focusChainChangeStale")
         }
-        await config.callbacks.focusChainForceUpdate(focusChainPlan)
+        const result = await config.callbacks.updateTodos(focusChainPlan, config.todoSource, config.todoRevision)
+        return this.feedback(config, block, focusChainPlan, result)
+    }
+
+    private async feedback(
+        config: TaskConfig,
+        block: ToolUse,
+        plan: string,
+        result: FocusChainUpdateResult,
+    ): Promise<ToolResponse> {
+        if (result.kind === "failed" || result.kind === "rejected") return result.message
+        if (result.kind === "ignored") return FocusChainPrompts.persistenceFailed
+        if (result.kind === "unchanged") return getPrompt("focusChain", "focusChainChangeApproved")
         await config.callbacks.say(
             "tool",
-            JSON.stringify({ tool: "focusChainChanged", path: focusChainPlan, content: reason }),
+            JSON.stringify({
+                tool: "focusChainChanged",
+                path: plan,
+                content: block.params.reason ?? "",
+                todoApproval: config.admissionOutcome ? "manual" : "automatic",
+            }),
             undefined,
             undefined,
             false,
@@ -50,56 +63,35 @@ export class FocusChainHandler implements IToolHandler {
     }
 
     /** Build the approved plan from stable pending-item indices. */
-    private selectPlan(plan: string, selection: string[]): string {
-        const selected = new Set(selection)
-        let pendingIndex = 0
-        return plan
-            .split("\n")
-            .filter((line) => {
-                if (!line.trim().startsWith("- [ ]")) {
-                    return true
-                }
-                const keep = selected.has(String(pendingIndex))
-                pendingIndex += 1
-                return keep
-            })
-            .join("\n")
-    }
-
-    /**
-     * Clean a marked plan for focus chain file output.
-     */
-    private cleanForFocusChain(markedPlan: string): string {
-        const lines = markedPlan.split("\n")
-        const result: string[] = []
-        let pendingHeading: string | null = null
-
+    private selectPlan(plan: string, selection?: readonly string[]): string | undefined {
+        const lines = plan
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+        const title = lines.shift()
+        if (!title?.startsWith("# ") || plan.includes("<!-- dline-") || title.startsWith("# Focus Chain List for Task")) return
+        const selected = selection && new Set(selection)
+        const result = [title]
+        let pending = 0
+        let kept = 0
+        let section: string | undefined
         for (const line of lines) {
-            const trimmed = line.trim()
-            if (trimmed.startsWith("## ")) {
-                pendingHeading = trimmed
-            } else if (trimmed.startsWith("[-] - ")) {
-                // Rejected item — skip
-            } else if (trimmed.startsWith("[+] - ")) {
-                if (pendingHeading) {
-                    result.push(pendingHeading)
-                    pendingHeading = null
-                }
-                result.push(trimmed.replace(/^\[\+\]\s*-\s*\[\s*\]\s*/, "- [ ] "))
-            } else if (trimmed.startsWith("- [")) {
-                if (pendingHeading) {
-                    result.push(pendingHeading)
-                    pendingHeading = null
-                }
-                result.push(trimmed)
-            } else if (trimmed.startsWith("# ") || trimmed === "") {
-                if (pendingHeading) {
-                    result.push(pendingHeading)
-                    pendingHeading = null
-                }
-                result.push(trimmed)
+            if (line.startsWith("## ")) {
+                section = line
+                continue
             }
+            const item = parseFocusChainItem(line)
+            if (!item?.text || !/^- \[[ xX]\]\s+/.test(line)) return
+            if (!item.checked) {
+                const index = String(pending++)
+                if (selected && !selected.has(index)) continue
+                kept++
+            }
+            if (section) result.push(section)
+            section = undefined
+            result.push(`- [${item.checked ? "x" : " "}] ${item.text}`)
         }
-        return result.join("\n")
+        if (selected && pending && !kept) return ""
+        return result.length > 1 ? result.join("\n") : undefined
     }
 }

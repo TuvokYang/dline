@@ -53,8 +53,9 @@ const mixed: Operation[] = [
     },
 ]
 const results: Operation[] = [
-    deletion,
-    directory,
+    { ...deletion, source: "tmp/preview.log", isSafe: true },
+    { ...directory, isSafe: false },
+    { ...move, isSafe: false },
     { ...deletion, source: "tmp/latest", entryKind: "link" },
     { ...move, operation: "rename", destination: "docs/setup.md" },
     { ...move, operation: "copy", overwrite: true, removedDestination: "file" },
@@ -69,10 +70,11 @@ const results: Operation[] = [
     },
 ]
 const approvals: Operation[] = [
-    deletion,
-    { ...directory, scope: "external" as const, source: "D:\\exports\\previous-build" },
+    { ...directory, isSafe: false },
+    { ...move, overwrite: true, isSafe: false },
+    { ...deletion, source: "tmp/preview.log", isSafe: true },
+    { ...directory, scope: "external" as const, source: "D:\\exports\\previous-build", isSafe: false },
     { ...directory, entryKind: undefined, source: "tmp/output" },
-    { ...move, overwrite: true },
     { ...deletion, operation: "create" as const, source: "logs/output.log", overwrite: true },
 ].map((item) => ({ ...item, status: "pending", counts: undefined }))
 

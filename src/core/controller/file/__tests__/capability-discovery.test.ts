@@ -181,7 +181,7 @@ describe("workspace capability discovery across the panel, prompt and composer",
     })
 
     it("refreshes the shell profile after first creation, atomic replacement and an external edit", async () => {
-        await fs.rename(path.dirname(shell), path.join(fixture.root, "initial"))
+        await fs.rm(shell, { force: true })
         const real = await vi.importActual<typeof import("@/services/file-watch/watchPaths")>("@/services/file-watch/watchPaths")
         let ready!: Promise<void>
         // Use the same filesystem backend as a host that supplies no workspace tree events.
@@ -196,7 +196,6 @@ describe("workspace capability discovery across the panel, prompt and composer",
         const request = ShellEnvironmentProfileRequest.create({ workspacePath: fixture.root, profile: "default" })
         const source = async () => (await getShellEnvironmentProfile(controller, request)).sourceContent
         expect(await source()).toBe("")
-        await fs.mkdir(path.dirname(shell), { recursive: true })
         const first = "version: 1\n# initial\n"
         await writeFileAtomic(shell, first)
         await vi.waitFor(async () => expect(await source()).toBe(first), { timeout: 3000 })

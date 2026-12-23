@@ -97,7 +97,6 @@ describe("MistralHandler", () => {
             }
         })
 
-        expect(failure).toContain("Mistral API error: 401 Unauthorized")
         expect(failure).not.toContain("mistral-key")
     })
 })

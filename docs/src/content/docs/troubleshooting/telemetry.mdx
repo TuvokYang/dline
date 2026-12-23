@@ -20,7 +20,11 @@ Organization policy can force either channel off but cannot turn one on. VS Code
 
 Your account is a separate channel. It follows usage consent and is never attached to ordinary usage or diagnostic records.
 
+The aggregate usage report sent to `otel.dline.cc` supports future public statistics and rankings of Dline usage. It does not include monetary costs. When a request has a cost, local or organization-configured OpenTelemetry endpoints may receive cost metrics if consent and policy allow. Reporting runtime errors and warnings helps improve Dline’s stability.
+
 ### Telemetry requirements for experimental features
+
+**Settings → Experimental** is visible only when both Dline reporting options are enabled. Seeing the page does not grant access to every feature.
 
 Rollout participation in a regular release build requires both **Allow usage reporting** and **Allow error reporting**, plus a host such as VS Code or VSCodium that actually permits full telemetry (`telemetry.telemetryLevel` set to `all`). See [Experimental Features](/features/experimental/) for the full participation requirements and settings entries.
 

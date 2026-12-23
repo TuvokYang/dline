@@ -263,10 +263,16 @@ export const allProviderModels: Record<string, ProviderModelsConfig> = {
         providerName: "Moonshot",
         tier: "frontier",
         frontierRank: 70,
-        baseUrl: "https://api.moonshot.cn/v1",
+        baseUrl: "https://api.moonshot.ai/v1",
         billingMode: "token",
         models: moonshotModels,
         defaultModelId: firstKey(moonshotModels),
+        catalogs: {
+            "moonshot-cn": {
+                models: moonshotModels,
+                defaultModelId: firstKey(moonshotModels),
+            },
+        },
     },
     "huawei-cloud-maas": {
         provider: "huawei-cloud-maas",

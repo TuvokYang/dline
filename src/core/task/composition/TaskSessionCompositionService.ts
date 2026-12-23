@@ -13,10 +13,10 @@ import { TaskCommandExpander, TaskMentionResolver } from "@core/input-semantics/
 import { openTaskInputResources } from "@core/input-semantics/TaskInputResourceStore"
 import { TaskSemanticInputAdmission } from "@core/input-semantics/TaskSemanticInputAdmission"
 import { openGlobalMetricsRuntime } from "@core/metrics/GlobalMetricsRuntime"
+import { PreviewService } from "@core/preview/PreviewService"
 import { formatResponse } from "@core/prompts/responses"
 import { executeReportBugOutcome } from "@core/reporting/ReportBugWorkflow"
 import type { StateManager } from "@core/storage/StateManager"
-import { PreviewService } from "@core/ui-preview/PreviewService"
 import { isMultiRootEnabled } from "@core/workspace/multi-root-utils"
 import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import type { ContextWindowIndicatorSnapshot } from "@shared/context-window-indicator"
@@ -51,6 +51,8 @@ import { DefaultProductionToolExecutionService } from "../executors/tool/product
 import { ProductionToolHandlerRuntime } from "../executors/tool/production/ProductionToolHandlerRuntime"
 import { InMemoryToolApprovalFeedbackLedger } from "../executors/tool/ToolApprovalFeedbackLedger"
 import { TaskTurnAuthority } from "../explicit-instructions/TurnAuthority"
+import type { FocusChainInstructionPort } from "../focus-chain"
+import { ChecklistSession } from "../focus-chain/ChecklistSession"
 import type { TaskCompletionProjection, TaskCompletionProjectionUpdate } from "../history/TaskCompletionProjector"
 import { TaskCompletionProjector } from "../history/TaskCompletionProjector"
 import type { TaskState } from "../kernel"
@@ -81,7 +83,7 @@ import { TaskApiHandlerOwner } from "../session/TaskApiHandlerOwner"
 import { TaskAwayConfigurationBinding } from "../session/TaskAwayConfigurationBinding"
 import { TaskBackgroundIngressOwner } from "../session/TaskBackgroundIngressOwner"
 import { TaskCollaborationSessionOwner } from "../session/TaskCollaborationSessionOwner"
-import { TaskCommandDirectory } from "../session/TaskCommandDirectory"
+import { encodeCommandLocation, restoreCommandLocation, TaskCommandDirectory } from "../session/TaskCommandDirectory"
 import { createTaskContextBudget } from "../session/TaskContextBudget"
 import { isRunAtRest, TaskContextUsageProjection } from "../session/TaskContextUsageProjection"
 import { TaskEnvironmentOwner } from "../session/TaskEnvironmentOwner"
@@ -225,6 +227,11 @@ export interface OpenTaskSessionCompositionOptions {
     readonly publishState: (options?: { readonly immediate?: boolean }) => Promise<void>
     /** The context-window figure the task showed when it last stopped. */
     readonly restoredContextWindowIndicator?: ContextWindowIndicatorSnapshot
+}
+
+/** The committed lifecycle, not the visibility of a panel, decides which intervals count. */
+function notifyChecklist(port: FocusChainInstructionPort | undefined, state: Readonly<TaskState>) {
+    port?.setWorking?.(projectActivity(state) === "working")
 }
 
 /** The only production composition root for one task incarnation. */
@@ -568,7 +575,15 @@ export class TaskSessionCompositionService {
                   persist: completionHost.persist,
               })
             : undefined
-        const commandDirectory = new TaskCommandDirectory(options.cwd)
+        const restoredLocation = await restoreCommandLocation(
+            settings.commandDirectoryLocation,
+            options.prompt.workspaceManager?.getRoots().map((root) => root.path),
+            options.cwd,
+        )
+        const commandDirectory = new TaskCommandDirectory(options.cwd, {
+            ...(restoredLocation ? { restored: restoredLocation } : {}),
+            persist: (location) => settings.setCommandDirectoryLocation(encodeCommandLocation(location)),
+        })
         const promptContext = new TaskPromptContextOwner({
             identity: { taskId: options.taskId, cwd: options.cwd },
             host: options.prompt.ports.promptContext,
@@ -645,6 +660,10 @@ export class TaskSessionCompositionService {
             nextPresentationId,
             readState,
             canWrite: () => session?.writable ?? options.collaboration.writable,
+            checklistAccess: {
+                open: (writable) => activityPersistence.todos(writable),
+                read: (before, signal) => ChecklistSession.readOnlyPage(options.taskId, before, signal),
+            },
             // The checklist a task accepts here is the authoritative TODO history,
             // so usage observes it at the source instead of re-reading tool args.
             observeChecklist: (changes) => performance.observeChecklist(changes),
@@ -791,6 +810,7 @@ export class TaskSessionCompositionService {
             taskId: options.taskId,
             taskIncarnationId,
             cwd: options.cwd,
+            directory: commandDirectory,
             toolRuntime,
             approvalFeedback,
             stateManager: options.stateManager,
@@ -1005,7 +1025,7 @@ export class TaskSessionCompositionService {
                     // Applied first and synchronously, so the view it informs never
                     // delays the figure and a failing view cannot skip it.
                     contextUsage.committed(state)
-                    tool.focusChain?.setWorking?.(projectActivity(state) === "working")
+                    notifyChecklist(tool.focusChain, state)
                     // Opening may commit before the session is returned. Later notifications use its latest state.
                     toolExecution.progress.synchronize(session?.state() ?? state)
                     compaction.committed(state)

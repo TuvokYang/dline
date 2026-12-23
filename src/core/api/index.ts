@@ -4,7 +4,6 @@ import type { ApiProfile } from "@shared/proto/dline/profile"
 import { resolveProfileDisabledServerTools } from "@shared/providers/profile-model-info"
 import type { Mode } from "@shared/storage/types"
 import { ApiHandler, type ApiHandlerContext } from "./ApiHandler"
-import { getProfileModelInfo } from "./model-info"
 import { isCustomModel } from "./model-origin"
 import { instrumentApiHandler } from "./observability/instrument-api-handler"
 import { AIhubmixHandler } from "./providers/aihubmix"
@@ -218,7 +217,7 @@ function createHandlerForProvider(ctx: ApiHandlerContext): ApiHandler {
  * ApiProfile into the handler via ApiHandlerContext.
  */
 export function buildApiHandlerFromProfile(configuration: ApiConfiguration, mode: Mode, profile: ApiProfile): ApiHandler {
-    const runtimeProfile = applyTaskRuntimeOverrides({ ...profile, modelInfo: getProfileModelInfo(profile) }, configuration, mode)
+    const runtimeProfile = applyTaskRuntimeOverrides(profile, configuration, mode)
     return createHandlerForProvider({
         profile: runtimeProfile,
         mode,

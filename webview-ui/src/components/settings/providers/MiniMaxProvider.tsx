@@ -1,5 +1,6 @@
 // Mode import removed — no longer needed in profile-driven architecture
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -10,11 +11,12 @@ import { useProviderModels } from "./useProviderModels"
 interface MinimaxProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
-export const MinimaxProvider = ({ showModelOptions, isPopup, profile, onUpdate }: MinimaxProviderProps) => {
+export const MinimaxProvider = ({ showModelOptions, isPopup, capabilitySection, profile, onUpdate }: MinimaxProviderProps) => {
     const { models, defaultModelId, catalogRefresh } = useProviderModels("minimax")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -39,6 +41,7 @@ export const MinimaxProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                         refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

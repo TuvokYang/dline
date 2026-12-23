@@ -16,7 +16,7 @@ const PlanCompletionOutputRow = memo(({ text, message }: PlanCompletionOutputPro
     const { t } = useUiTranslation()
     return (
         <div
-            className="relative flex max-h-[80vh] flex-col overflow-hidden rounded-sm border border-link/30 bg-link/5 p-2 pt-3"
+            className="relative flex max-h-[200vh] min-h-0 flex-col overflow-hidden rounded-sm border border-link/30 bg-link/5 p-2 pt-3"
             data-testid="plan-completion-card">
             <ResultHeader
                 content={text}
@@ -26,7 +26,7 @@ const PlanCompletionOutputRow = memo(({ text, message }: PlanCompletionOutputPro
             />
             <div className="relative flex min-h-0 w-full flex-col rounded-b-sm border-t border-link/20 pt-1.5">
                 <div
-                    className="plan-completion-content w-full overflow-y-auto overscroll-x-contain p-2 pt-1.5 [&_hr]:opacity-20 [&_p:last-child]:mb-0"
+                    className="plan-completion-content min-h-0 w-full overflow-y-auto overscroll-x-contain p-2 pt-1.5 [&_hr]:opacity-20 [&_p:last-child]:mb-0"
                     data-testid="plan-completion-scroll">
                     <div className="wrap-anywhere [&_hr]:opacity-20">
                         <MarkdownBlock markdown={text} />

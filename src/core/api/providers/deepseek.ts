@@ -11,17 +11,12 @@ import { fetch } from "@/shared/net"
 import { ApiFormat, ServerTool } from "@/shared/proto/dline/models/metadata"
 import { prioritizeApiFormat, resolveApiFormat } from "@/shared/providers/api-format"
 import { resolveProfileModelId } from "@/shared/providers/profile-model-info"
-import { Logger } from "@/shared/services/Logger"
 import { AccountUsage, ApiHandler, ApiHandlerContext, type ApiRequestOptions } from "../ApiHandler"
 import { withRetry } from "../retry"
 import { getOpenAIChatOutputLimitError } from "../stream/OutputLimitExceededError"
 import { sanitizeAnthropicMessages } from "../transform/anthropic-format"
-import {
-    convertDeepSeekMessages,
-    convertDeepSeekResponsesInput,
-    convertDeepSeekResponsesTools,
-    convertDeepseekToOpenAiMessages,
-} from "../transform/deepseek-format"
+import { convertDeepSeekMessages, convertDeepseekToOpenAiMessages } from "../transform/deepseek-format"
+import { convertToOpenAIResponsesTools, projectToOpenAIResponsesInput } from "../transform/openai-response-format"
 import { ApiStream } from "../transform/stream"
 import { getOpenAIToolParams, ToolCallProcessor } from "../transform/tool-call-processor"
 import { chatReasoningTokens } from "../transform/usage-normalization"
@@ -287,7 +282,7 @@ export class DeepSeekHandler extends ApiHandler {
         const localTools = hostedWebSearch
             ? tools?.filter((tool) => tool.type !== "function" || tool.function.name !== "web_search")
             : tools
-        const responseTools: OpenAI.Responses.Tool[] = convertDeepSeekResponsesTools(localTools) ?? []
+        const responseTools: OpenAI.Responses.Tool[] = convertToOpenAIResponsesTools(localTools) ?? []
         if (hostedWebSearch) {
             responseTools.push({ type: "web_search" })
         }
@@ -298,7 +293,7 @@ export class DeepSeekHandler extends ApiHandler {
         const params: OpenAI.Responses.ResponseCreateParamsStreaming = {
             model: model.id,
             instructions: systemPrompt,
-            input: convertDeepSeekResponsesInput(messages),
+            input: projectToOpenAIResponsesInput(messages),
             stream: true,
             ...(responseTools?.length ? { tools: responseTools } : {}),
             ...(hostedWebSearch
@@ -390,8 +385,9 @@ export class DeepSeekHandler extends ApiHandler {
                 signal: accountUsageController.signal,
             })
             if (!balanceResp.ok) {
-                Logger.warn(`[DeepSeek] Balance API failed: ${balanceResp.status}`)
-                return undefined
+                await balanceResp.body?.cancel().catch(() => undefined)
+                if (balanceResp.status === 401 || balanceResp.status === 403) return { currency: "", isAvailable: false }
+                return { currency: "", lastError: `Balance request failed (HTTP ${balanceResp.status})` }
             }
             const balanceData = (await balanceResp.json()) as {
                 is_available: boolean
@@ -415,9 +411,11 @@ export class DeepSeekHandler extends ApiHandler {
                 isAvailable: balanceData.is_available,
                 local: await readLocalUsageSnapshot(this.ctx.profile.id),
             }
-        } catch (e) {
-            Logger.warn(`[DeepSeek] getAccountUsage error: ${e}`)
-            return undefined
+        } catch {
+            return {
+                currency: "",
+                lastError: accountUsageController.signal.aborted ? "Balance request timed out" : "Balance request failed",
+            }
         } finally {
             clearTimeout(timeout)
             if (this.accountUsageController === accountUsageController) {

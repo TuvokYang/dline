@@ -1,5 +1,6 @@
 import type { ApiProfile } from "@shared/proto/dline/profile"
-import { BoxIcon, CheckIcon, ChevronDownIcon, SettingsIcon } from "lucide-react"
+import { taskModelId, withTaskModel } from "@shared/providers/task-model"
+import { BoxIcon, CheckIcon, SettingsIcon } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useApiProfiles } from "@/components/settings/providers/useApiProfiles"
 import { updateSetting } from "@/components/settings/utils/settingsHandlers"
@@ -146,7 +147,10 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
     // Identity, provider and declared limits of the bound Profile, resolved from
     // the same effective metadata the request will use. A state that is not a
     // resolved selection (loading, missing, create) reports no Profile facts.
-    const tooltipFacts = useModelProfileFacts(currentProfile, displayLine)
+    const tooltipFacts = useModelProfileFacts(
+        currentProfile && withTaskModel(currentProfile, taskModelId(apiConfiguration, mode)),
+        displayLine,
+    )
     const detailLine = "detail" in displayState && displayState.detail ? displayState.detail : undefined
 
     // Handle profile selection
@@ -256,13 +260,6 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
                                       })
                                     : displayLine}
                             </span>
-                            {displayState.kind !== "create" && (
-                                <ChevronDownIcon
-                                    aria-hidden="true"
-                                    className="size-3 shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none @max-[310px]/composer:hidden"
-                                    style={{ transform: open ? "rotate(180deg)" : "rotate(0deg)" }}
-                                />
-                            )}
                         </PopoverTrigger>
                     </TooltipTrigger>
                 </Tooltip>

@@ -33,19 +33,19 @@ describe("AboutSection", () => {
         const view = render(tree("zh-CN"))
         const heading = screen.getByRole("heading", { name: "错误与用量报告" })
         expect(heading).toBeVisible()
-        expect(
-            screen.getByText(
-                "开启用量与错误报告有助于统计 Provider 与模型性能、修复 Dline 的错误并提升性能。只有同时开启以下两项，才会接收实验性功能推送。",
-            ),
-        ).toBeVisible()
+        const usage = screen.getByTestId("usage-reporting-setting-checkbox")
+        const errors = screen.getByTestId("error-reporting-setting-checkbox")
+        expect(screen.getByText(/同时开启用量报告和错误报告.*实验性功能/)).toBeVisible()
+        expect(usage).toHaveAccessibleDescription(/请求、Token、缓存和模型.*公开统计和排名/)
+        expect(usage).not.toHaveAccessibleDescription(/费用/)
+        expect(errors).toHaveAccessibleDescription(/运行错误和告警.*稳定性/)
 
         view.rerender(tree("en"))
         expect(screen.getByRole("heading", { name: "Error and usage reporting" })).toBe(heading)
-        expect(
-            screen.getByText(
-                "Enabling usage and error reporting helps measure provider and model performance, fix bugs in Dline, and improve overall performance. Both options must be enabled to receive experimental features.",
-            ),
-        ).toBeVisible()
+        expect(screen.getByText(/Experimental Features.*only when both usage and error reporting/)).toBeVisible()
+        expect(usage).toHaveAccessibleDescription(/request, token, cache, and model.*public reports and rankings/)
+        expect(usage).not.toHaveAccessibleDescription(/cost/i)
+        expect(errors).toHaveAccessibleDescription(/runtime errors and warnings.*stability/)
         expect(mockUpdateSetting).not.toHaveBeenCalled()
     })
 })

@@ -1,6 +1,6 @@
 import { ExportRuntimeTelemetryBundleRequest } from "@shared/proto/index.dline"
 import { VSCodeButton, VSCodeCheckbox, VSCodeLink } from "@vscode/webview-ui-toolkit/react"
-import { useState } from "react"
+import { useId, useState } from "react"
 import SocialLinks from "@/components/common/SocialLinks"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
@@ -52,6 +52,7 @@ function ConsentCheckbox({
     testId: string
 }) {
     const { t } = useUiTranslation()
+    const descriptionId = useId()
     return (
         <div className="mt-2" data-consent={settingKey}>
             <Tooltip>
@@ -59,6 +60,7 @@ function ConsentCheckbox({
                 <TooltipTrigger asChild>
                     <div className="flex items-center gap-2">
                         <VSCodeCheckbox
+                            aria-describedby={descriptionId}
                             checked={setting === "enabled"}
                             data-testid={testId}
                             disabled={organizationSetting === "disabled"}
@@ -75,7 +77,9 @@ function ConsentCheckbox({
             {/* The description belongs to its own switch: each consent answers a
                 different question, and a shared paragraph made the reader match
                 sentences to checkboxes. */}
-            <p className="text-sm mt-[2px] ml-6 text-description">{description}</p>
+            <p className="text-sm mt-[2px] ml-6 text-description" id={descriptionId}>
+                {description}
+            </p>
         </div>
     )
 }

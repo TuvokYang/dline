@@ -268,14 +268,16 @@ export async function recoverUiMessages(controller: Controller | undefined, task
     // 5. If controller has an active task for this ID, reload it to show recovered messages
     if (controller?.task?.taskId === id) {
         try {
-            // Reload focus chain checklist from disk so TODOs reflect recovered state
-            const current = await readChecklistDocument(id).catch((error) => {
-                Logger.warn("[recoverUiMessages] Failed to read checklist", error)
-                return undefined
-            })
-            if (current?.checklist) {
-                controller.task.owners.toolState.currentFocusChainChecklist = current.checklist
-                controller.task.owners.toolState.focusChainTiming = current.timing
+            // Recovering chat rows must not replace the session's checklist revision or live clock.
+            const session = controller.task
+            if (session.owners.focusChain?.readPage) {
+                await session.owners.focusChain.readPage(0)
+            } else {
+                const current = await readChecklistDocument(id)
+                if (current.checklist && controller.task === session) {
+                    session.owners.toolState.currentFocusChainChecklist = current.checklist
+                    session.owners.toolState.focusChainTiming = current.timing
+                }
             }
             await controller.postStateToWebview()
         } catch (error) {

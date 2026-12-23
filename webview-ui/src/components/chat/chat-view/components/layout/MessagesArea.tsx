@@ -160,7 +160,6 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
     const clineMessagesLengthRef = useRef(clineMessages.length)
     const inflightRef = useRef<Set<string>>(new Set())
     const pendingEdgeScrollRef = useRef<ScrollEdge | null>(null)
-    const latestVisibleMessageRangeRef = useRef<VisibleMessageRange | null>(null)
     const latestExtensionRangeRef = useRef<VisibleMessageRange | null>(null)
     const userScrollIntentRef = useRef<UserScrollIntent | null>(null)
     /** When the reader last moved the viewport, used to defer window growth. */
@@ -212,7 +211,6 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         windowGeneration.advance()
         inflightRef.current.clear()
         pendingEdgeScrollRef.current = null
-        latestVisibleMessageRangeRef.current = null
         latestExtensionRangeRef.current = null
         userScrollIntentRef.current = null
         tailMessageSnapshotRef.current = null
@@ -746,6 +744,35 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         [currentMessageWindow, fetchAndMerge],
     )
 
+    const requestPreviousPage = useCallback(() => {
+        const { start, length } = currentMessageWindow()
+        if (start <= 0 || length === 0) return
+        requestWindowExtensions({ firstMessageIndex: start, lastMessageIndex: start }, "leading")
+    }, [currentMessageWindow, requestWindowExtensions])
+
+    // Page size counts stored records, not visible chat rows. A page can even
+    // add zero rows, so remeasure after each committed prepend, not only when
+    // Virtuoso reports a different range. Never fill a hidden or replaced view.
+    useEffect(() => {
+        if (!scroller || isWebviewHidden || firstItemIndex <= 0 || !clineMessages.length) return
+        if (firstItemIndex + clineMessages.length < (totalMessageCount ?? 0)) return
+        const frame = requestAnimationFrame(() => {
+            if (taskKeyRef.current !== taskKey || firstItemIndexRef.current !== firstItemIndex) return
+            if (disableAutoScrollRef.current || !scroller.isConnected) return
+            if (scroller.clientHeight > 0 && scroller.scrollHeight <= scroller.clientHeight) requestPreviousPage()
+        })
+        return () => cancelAnimationFrame(frame)
+    }, [
+        scroller,
+        isWebviewHidden,
+        taskKey,
+        firstItemIndex,
+        clineMessages.length,
+        totalMessageCount,
+        disableAutoScrollRef,
+        requestPreviousPage,
+    ])
+
     /**
      * Replay a deferred extension once the scroll has settled.
      *
@@ -820,7 +847,6 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
             edgeJumpInFlightRef.current = edge
             const requestVersion = windowGeneration.replace()
             inflightRef.current.clear()
-            latestVisibleMessageRangeRef.current = null
             latestExtensionRangeRef.current = null
             pendingEdgeScrollRef.current = edge
 
@@ -885,7 +911,6 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         releaseBrowsingViewportAnchor()
         edgeJumpInFlightRef.current = null
         pendingEdgeScrollRef.current = null
-        latestVisibleMessageRangeRef.current = null
         latestExtensionRangeRef.current = null
         deferredGrowthRef.current = null
         inflightRef.current.clear()
@@ -1041,15 +1066,13 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
                 firstMessageIndex: firstRenderedRow.startMessageIndex,
                 lastMessageIndex: lastRenderedRow.endMessageIndex,
             }
-            latestVisibleMessageRangeRef.current = visible
             captureBrowsingViewportAnchor()
             const allLoaded = isWholeConversationLoaded(window)
             const absoluteBottomLoaded = window.start + window.length >= window.total
             setShowScrollToBottom(disableAutoScrollRef.current || !absoluteBottomLoaded)
 
-            // Range changes also fire while Virtuoso is establishing the initial
-            // auto-follow position. Only explicit browsing intent may grow history;
-            // otherwise those layout events eagerly fetch every leading page.
+            // A range includes overscan. During initial positioning only a
+            // measured viewport shortfall should request earlier history.
             if (!disableAutoScrollRef.current) {
                 latestExtensionRangeRef.current = null
                 // The trailing side is exempt, because it is how a newly arrived
@@ -1132,6 +1155,8 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
                 // range callback still believes auto-follow owns the viewport.
                 disableAutoScrollRef.current = true
                 cancelProgrammaticScroll()
+                // The rendered range may already include the entire page.
+                if (el && el.scrollTop <= 1) requestPreviousPage()
             }
             setFloatingBtnDir(direction === "up" ? "top" : "bottom")
         }
@@ -1151,7 +1176,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         cancelProgrammaticScroll,
         disableAutoScrollRef,
         scrollContainerRef,
-        isAtBottomRef,
+        requestPreviousPage,
         virtuosoInstanceKey,
         scheduleDeferredWindowGrowth,
     ])

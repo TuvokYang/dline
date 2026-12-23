@@ -102,6 +102,10 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, i
             {images}
         </>
     )
+    const sharedSection = <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>{sharedControls}</ProfileDisclosure>
+
+    // Every provider the app can select is listed explicitly. A new provider
+    // must add its editor here instead of inheriting a catch-all layout.
     switch (profile.provider) {
         case "openai-codex":
             return <OpenAiCodexProvider {...common} imageProfiles={imageProfiles} webTools={webTools} />
@@ -117,158 +121,82 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, i
             return <OpenCodeProvider {...common} webTools={sharedControls} />
         case "antigravity":
             return <AntigravityProvider {...common} webTools={sharedControls} />
-        default: {
-            const editor = renderProviderEditor(common)
-            return editor ? (
-                <>
-                    {editor}
-                    <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>{sharedControls}</ProfileDisclosure>
-                </>
-            ) : (
-                <div className="text-xs text-description">{t("settings.ui.configureProvider")}</div>
-            )
-        }
-    }
-}
-
-interface ProviderEditorProps {
-    profile: ApiProfile
-    isPopup?: boolean
-    onUpdate: (updates: Partial<ApiProfile>) => void
-    showModelOptions: boolean
-}
-
-function renderProviderEditor({ profile, isPopup, onUpdate, showModelOptions }: ProviderEditorProps) {
-    switch (profile.provider) {
-        case "cline":
-            return <ClineProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "gemini":
-            return <GeminiProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "bedrock":
-            return <BedrockProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "vscode-lm":
-            return <VSCodeLmProvider onUpdate={onUpdate} profile={profile} />
-        case "openrouter":
-            return (
-                <OpenRouterProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
-        case "ollama":
-            return <OllamaProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "vertex":
-            return <VertexProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "litellm":
-            return <LiteLlmProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "claude-code":
-            return (
-                <ClaudeCodeProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
-        case "sapaicore":
-            return (
-                <SapAiCoreProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
-        case "mistral":
-            return <MistralProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "zai":
-            return <ZAiProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "groq":
-            return <GroqProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "cerebras":
-            return (
-                <CerebrasProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
-        case "vercel-ai-gateway":
-            return (
-                <VercelAIGatewayProvider
-                    isPopup={isPopup}
-                    onUpdate={onUpdate}
-                    profile={profile}
-                    showModelOptions={showModelOptions}
-                />
-            )
-        case "baseten":
-            return <BasetenProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "requesty":
-            return (
-                <RequestyProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
-        case "fireworks":
-            return (
-                <FireworksProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
-        case "together":
-            return (
-                <TogetherProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
-        case "qwen":
-            return <QwenProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "qwen-code":
-            return (
-                <QwenCodeProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
-        case "doubao":
-            return <DoubaoProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        case "lmstudio":
-            return (
-                <LMStudioProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
         case "moonshot":
-            return (
-                <MoonshotProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
+            return <MoonshotProvider {...common} imageControls={images} />
+        case "cline":
+            return <ClineProvider {...common} capabilitySection={sharedSection} />
+        case "gemini":
+            return <GeminiProvider {...common} capabilitySection={sharedSection} />
+        case "bedrock":
+            return <BedrockProvider {...common} capabilitySection={sharedSection} />
+        case "vscode-lm":
+            return <VSCodeLmProvider capabilitySection={sharedSection} onUpdate={onUpdate} profile={profile} />
+        case "openrouter":
+            return <OpenRouterProvider {...common} capabilitySection={sharedSection} />
+        case "ollama":
+            return <OllamaProvider {...common} capabilitySection={sharedSection} />
+        case "vertex":
+            return <VertexProvider {...common} capabilitySection={sharedSection} />
+        case "litellm":
+            return <LiteLlmProvider {...common} capabilitySection={sharedSection} />
+        case "claude-code":
+            return <ClaudeCodeProvider {...common} capabilitySection={sharedSection} />
+        case "sapaicore":
+            return <SapAiCoreProvider {...common} capabilitySection={sharedSection} />
+        case "mistral":
+            return <MistralProvider {...common} capabilitySection={sharedSection} />
+        case "zai":
+            return <ZAiProvider {...common} capabilitySection={sharedSection} />
+        case "groq":
+            return <GroqProvider {...common} capabilitySection={sharedSection} />
+        case "cerebras":
+            return <CerebrasProvider {...common} capabilitySection={sharedSection} />
+        case "vercel-ai-gateway":
+            return <VercelAIGatewayProvider {...common} capabilitySection={sharedSection} />
+        case "baseten":
+            return <BasetenProvider {...common} capabilitySection={sharedSection} />
+        case "requesty":
+            return <RequestyProvider {...common} capabilitySection={sharedSection} />
+        case "fireworks":
+            return <FireworksProvider {...common} capabilitySection={sharedSection} />
+        case "together":
+            return <TogetherProvider {...common} capabilitySection={sharedSection} />
+        case "qwen":
+            return <QwenProvider {...common} capabilitySection={sharedSection} />
+        case "qwen-code":
+            return <QwenCodeProvider {...common} capabilitySection={sharedSection} />
+        case "doubao":
+            return <DoubaoProvider {...common} capabilitySection={sharedSection} />
+        case "lmstudio":
+            return <LMStudioProvider {...common} capabilitySection={sharedSection} />
         case "huggingface":
-            return (
-                <HuggingFaceProvider
-                    isPopup={isPopup}
-                    onUpdate={onUpdate}
-                    profile={profile}
-                    showModelOptions={showModelOptions}
-                />
-            )
+            return <HuggingFaceProvider {...common} capabilitySection={sharedSection} />
         case "nebius":
-            return <NebiusProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+            return <NebiusProvider {...common} capabilitySection={sharedSection} />
         case "asksage":
-            return <AskSageProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+            return <AskSageProvider {...common} capabilitySection={sharedSection} />
         case "xai":
-            return <XaiProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+            return <XaiProvider {...common} capabilitySection={sharedSection} />
         case "sambanova":
-            return (
-                <SambanovaProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
+            return <SambanovaProvider {...common} capabilitySection={sharedSection} />
         case "huawei-cloud-maas":
-            return (
-                <HuaweiCloudMaasProvider
-                    isPopup={isPopup}
-                    onUpdate={onUpdate}
-                    profile={profile}
-                    showModelOptions={showModelOptions}
-                />
-            )
+            return <HuaweiCloudMaasProvider {...common} capabilitySection={sharedSection} />
         case "dify":
-            return <DifyProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+            return <DifyProvider {...common} capabilitySection={sharedSection} />
         case "oca":
-            return <OcaProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+            return <OcaProvider {...common} capabilitySection={sharedSection} />
         case "minimax":
-            return <MinimaxProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+            return <MinimaxProvider {...common} capabilitySection={sharedSection} />
         case "hicap":
-            return <HicapProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
+            return <HicapProvider {...common} capabilitySection={sharedSection} />
         case "aihubmix":
-            return (
-                <AIhubmixProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-            )
+            return <AIhubmixProvider {...common} capabilitySection={sharedSection} />
         case "nousResearch":
-            return (
-                <NousResearchProvider
-                    isPopup={isPopup}
-                    onUpdate={onUpdate}
-                    profile={profile}
-                    showModelOptions={showModelOptions}
-                />
-            )
+            return <NousResearchProvider {...common} capabilitySection={sharedSection} />
         case "wandb":
-            return <WandbProvider isPopup={isPopup} onUpdate={onUpdate} profile={profile} showModelOptions={showModelOptions} />
-        default:
-            return undefined
+            return <WandbProvider {...common} capabilitySection={sharedSection} />
     }
+    return <div className="text-xs text-description">{t("settings.ui.configureProvider")}</div>
 }
 
 export default ApiProfileEditor

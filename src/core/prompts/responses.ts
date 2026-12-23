@@ -44,6 +44,9 @@ export const formatResponse = {
 
     toolDenied: () => generateToolResponse("toolHandlers", "toolDenied"),
     invalidFollowup: () => generateToolResponse("toolHandlers", "invalidFollowup"),
+    subagentImageProfileRequired: () => generateToolResponse("toolHandlers", "subagentImageProfileRequired"),
+    subagentProfileUnavailable: (profile: string) =>
+        generateToolResponse("toolHandlers", "subagentProfileUnavailable", { PROFILE: profile }),
 
     awayActive: (subagentsAvailable: boolean) =>
         [

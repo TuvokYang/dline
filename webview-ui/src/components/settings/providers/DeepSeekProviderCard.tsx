@@ -164,7 +164,7 @@ export function DeepSeekProviderCard({
                 )}
             </div>
 
-            <ProviderUsage enabled pollIntervalMs={null} profileId={profileId} />
+            <ProviderUsage enabled profileId={profileId} />
 
             <PricingEditor atMs={atMs} peakOffPeakLabels={true} pricing={pricing} readOnly={true} showCachePrices />
         </ProviderForm>

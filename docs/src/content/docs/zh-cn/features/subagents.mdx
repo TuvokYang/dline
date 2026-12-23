@@ -136,9 +136,11 @@ MCP 按 server 逐项选择：分别勾选工具与精确的资源 URI。在 Sta
 
 | 情况 | 使用的 Profile |
 |---|---|
-| `profile` 指向一个已启用、且勾选了 **Subagents** 用途的 Profile | 该 Profile 的模型与思考配置，不套用主任务的任务级思考设置 |
-| 省略 `profile`，或指向的 Profile 不可用、未启用或未勾选 Subagents 用途 | 回退到主任务的 **Act Profile**（即使主任务当前处于 Plan 模式） |
-| 批量委派中某一项单独指定了 `profile` | 覆盖 YAML 中的设置；该 Profile 无效时，这一项会被拒绝，不会回退 |
+| 选择 **Default (act profile)**、省略 `profile` 或设为 `null` | 继承主任务的 **Act Profile** 和全部生效的 Act 临时设置，包括模型、思考和服务档位，即使主任务处于 Plan 模式 |
+| 显式指定已启用且勾选了 **Subagents** 用途的 Profile | 使用该 Profile 自己的模型、凭据、思考和服务档位。即使指定的是主任务正在使用的同一个 Profile，也不继承主任务的临时设置 |
+| 指定的 Profile 不存在、名称有歧义、已禁用或未勾选 **Subagents** 用途 | 该子代理停止并报错，不会改用主任务或其他 Profile |
+| 批量委派中某一项单独指定了 `profile` | 该项优先使用自己指定的 Profile，覆盖 YAML 设置。绑定失效只影响该项，其他有效项继续运行 |
+| 重试曾显式指定 Profile 的子代理 | 重新校验原绑定。原 Profile 失效时拒绝重试，不改用后来在 YAML 中指定的 Profile |
 | 子代理允许使用 `generate_image` | 必须显式指定一个有效的 Profile，否则失败 |
 
 Profile 的创建与用途设置参见[模型配置](/zh-cn/getting-started/authorizing-with-dline/)。

@@ -83,7 +83,7 @@ describe("tool lanes", () => {
             const render = resolveToolLanes(DlineDefaultTool.PREVIEW)
             expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.PREVIEW))).toBe(false)
             expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.LEGACY_RENDER_UI))).toBe(false)
-            expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.READ_UI_PREVIEW))).toBe(true)
+            expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.LEGACY_READ_PREVIEW))).toBe(true)
             expect(lanesAreCompatible(render, resolveToolLanes(DlineDefaultTool.FILESYSTEM_OPERATION))).toBe(true)
         })
 

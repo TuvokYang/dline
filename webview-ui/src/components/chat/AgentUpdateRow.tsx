@@ -23,7 +23,7 @@ const UPDATE_PRESENTATION: Record<
  * follows the theme's slider color in every theme, without arrow buttons.
  */
 const BODY_CLASSNAMES =
-    "max-h-[40vh] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:var(--vscode-scrollbarSlider-background,rgba(121,121,121,0.4))_transparent]"
+    "min-h-0 overflow-y-auto overscroll-x-contain [scrollbar-width:thin] [scrollbar-color:var(--vscode-scrollbarSlider-background,rgba(121,121,121,0.4))_transparent]"
 
 interface AgentUpdateRowProps {
     kind: AgentUpdateKind
@@ -42,14 +42,14 @@ const AgentUpdateRow = memo(({ kind, text }: AgentUpdateRowProps) => {
     const Icon = kind === "reply" ? ReplyIcon : MilestoneIcon
     return (
         <div
-            className="group relative rounded-sm border border-editor-widget-border/70 bg-toolbar-hover/30 px-2.5 py-2"
+            className="group relative flex max-h-[60vh] min-h-0 flex-col overflow-hidden rounded-sm border border-editor-widget-border/70 bg-toolbar-hover/30 px-2.5 py-2"
             data-testid={presentation.testId}>
             <div className="absolute top-1 right-1 z-10 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                 <CopyButton textToCopy={text} />
             </div>
             <div
                 className={cn(
-                    "flex min-h-6 items-center gap-1.5 text-description",
+                    "flex min-h-6 shrink-0 items-center gap-1.5 text-description",
                     kind === "phase_report" && "border-b border-editor-widget-border/50 pb-2",
                 )}>
                 <Icon aria-hidden="true" className={toolIcon} />

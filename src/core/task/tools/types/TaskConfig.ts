@@ -5,11 +5,10 @@ import type { FileContextTracker } from "@core/context/context-tracking/FileCont
 import type { IgnoreController } from "@core/ignore/IgnoreController"
 import type { ImageGenerationService } from "@core/image-generation/ImageGenerationService"
 import type { CommandPermissionController } from "@core/permissions"
+import type { PreviewService } from "@core/preview/PreviewService"
 import type { ExplicitInstructionAuthorization, ExplicitInstructionConsumePort } from "@core/task/explicit-instructions/types"
 import type { FocusChainUpdateResult } from "@core/task/focus-chain/update-result"
 import type { ChecklistChange } from "@core/task/telemetry/ChecklistDiff"
-import type { RevisionRef } from "@core/ui-preview/PreviewRevisions"
-import type { PreviewService } from "@core/ui-preview/PreviewService"
 import type { TaskFileTracker } from "@integrations/checkpoints/TaskFileTracker"
 import type { DiffViewProvider } from "@integrations/editor/DiffViewProvider"
 import type { CommandCancellationResult, CommandExecutionOptions, CommandExecutionOutcome } from "@integrations/terminal"
@@ -130,6 +129,9 @@ export interface TaskConfig {
     // Typed interaction boundary
     interactions: TaskInteractionPorts
     /** Commit only progress in canonical block order; ordinary calls must not wait on unready predecessors. */
+    todoSource?: import("@core/storage/activities/TodoRecords").TodoSource
+    todoRevision?: number
+    prepareTodoUpdate?: () => Promise<boolean>
     commitToolProgress?: (commit: () => Promise<void>, waitForPredecessors: boolean) => Promise<void>
     settlePrecedingProgress?: () => Promise<void>
     /** Manual approval outcome delivered once to this handler invocation. */
@@ -196,8 +198,6 @@ export interface TaskCallbacks {
     /** Temporarily replace the approval anchor while its approved tool executes. */
     holdToolRow?(row: UiSayTool, existingTs?: number): Promise<number>
     moveToTrash?(path: string, recursive: boolean): Promise<void>
-    /** Request playback of an already published revision in the current editor opening. */
-    runPreview?(ref: RevisionRef, signal?: AbortSignal): Promise<boolean>
     say: (
         type: UiSay,
         text?: string,
@@ -232,7 +232,11 @@ export interface TaskCallbacks {
      */
     sayUserReply: (row: SubmittedInputRow) => Promise<void>
 
-    focusChainForceUpdate: (newPlan: string) => Promise<void>
+    updateTodos: (
+        plan: string,
+        source: NonNullable<TaskConfig["todoSource"]>,
+        revision: number,
+    ) => Promise<FocusChainUpdateResult>
 
     ask: (
         type: UiAsk,
@@ -285,7 +289,10 @@ export interface TaskCallbacks {
      * execution: a task instantiated to generate a title, review a change, or
      * decide an approval presents none, and must not have to supply a stub.
      */
-    updateFCListFromToolResponse?: (taskProgress: string | undefined) => Promise<FocusChainUpdateResult>
+    updateFCListFromToolResponse?: (
+        taskProgress: string | undefined,
+        source?: TaskConfig["todoSource"],
+    ) => Promise<FocusChainUpdateResult>
 
     /**
      * Report what changed in the checklist a call carried.

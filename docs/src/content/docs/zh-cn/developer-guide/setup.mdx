@@ -79,6 +79,12 @@ npm run dev
 npm run dev:webview
 ```
 
+## 原生通知
+
+`npm run build:notifier` 安装 `src/native/notifier` 中锁定的构建依赖，只编译当前 Node 所在的系统和架构。Windows 需要 Visual Studio C++ 工具及包含 C++/WinRT 的 Windows SDK（非标准路径可指定 `WindowsSdkDir`）；macOS 需要 Xcode 命令行工具；Linux 需要 C++20 编译器、`pkg-config` 和 GIO 开发头文件。运行 `npm --prefix src/native/notifier test` 可验证模块加载，不会发送通知。
+
+扩展通过工作线程加载 `dist/notifier/<platform>-<arch>/notifier.node`。通知投递、撤回、环境查询、编辑器回退和任务定位都使用生成的 HostBridge `WindowService`。GitHub Actions 的独立矩阵在三个系统上分别编译并测试 x64 和 ARM64。两个渠道的 VSIX 打包任务复用同一组六份产物，在打包前和归档内分别校验提交、架构和 SHA-256。
+
 ## 常用脚本
 
 以下命令都在仓库根目录运行。

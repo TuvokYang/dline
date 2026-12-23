@@ -1,5 +1,6 @@
 import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { BaseUrlField } from "../common/BaseUrlField"
@@ -18,13 +19,14 @@ interface GeminiProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
+    capabilitySection?: ReactNode
 }
 
 /**
  * The Gemini provider configuration component.
  * All data sourced from ApiProfile.
  */
-export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: GeminiProviderProps) => {
+export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: GeminiProviderProps) => {
     const { t } = useUiTranslation()
     const { models: geminiModels, defaultModelId: geminiDefaultModelId, catalogRefresh } = useProviderModels("gemini")
     const pc = profile.gemini ?? BaseProviderConfig.create()
@@ -78,6 +80,8 @@ export const GeminiProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                             showModeSelector={false}
                         />
                     )}
+
+                    {capabilitySection}
 
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>

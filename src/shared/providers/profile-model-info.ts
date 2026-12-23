@@ -89,11 +89,16 @@ function readOpenCodeMode(profile: ApiProfile): OpenCodeMode | undefined {
  * started with.
  */
 function readProviderRegion(profile: ApiProfile): ProviderRegion | undefined {
-    if (profile.provider !== "qwen" && profile.provider !== "zai") return undefined
+    if (profile.provider !== "qwen" && profile.provider !== "zai" && profile.provider !== "moonshot") return undefined
     const config = profile[PROFILE_PROVIDER_KEYS[profile.provider] as keyof ApiProfile] as
-        | { qwenApiLine?: unknown; zaiApiLine?: unknown }
+        | { qwenApiLine?: unknown; zaiApiLine?: unknown; moonshotApiLine?: unknown }
         | undefined
-    const line = profile.provider === "qwen" ? config?.qwenApiLine : config?.zaiApiLine
+    const line =
+        profile.provider === "qwen"
+            ? config?.qwenApiLine
+            : profile.provider === "zai"
+              ? config?.zaiApiLine
+              : config?.moonshotApiLine
     return line === "china" ? "mainland" : undefined
 }
 

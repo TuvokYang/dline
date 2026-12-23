@@ -5,7 +5,7 @@ description: Get a Moonshot API key and configure the Kimi models in Dline.
 
 import { Steps, TabItem, Tabs } from "@astrojs/starlight/components"
 
-Moonshot AI serves the Kimi model family, with long context windows and separate thinking variants for reasoning-heavy work.
+Moonshot AI serves the Kimi K3 model family over OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages, with long context windows and always-on reasoning.
 
 **Website:** [platform.moonshot.ai](https://platform.moonshot.ai/) (international) | [platform.moonshot.cn](https://platform.moonshot.cn/) (mainland China)
 
@@ -54,38 +54,37 @@ See [Model configuration](/getting-started/authorizing-with-dline/) for the gene
 
 2. Set **Provider** to **Moonshot**.
 
-3. Under **API Version**, keep `v1`, the current version of the Moonshot API.
+3. Select the **Moonshot API Line** that matches the console that issued your key.
 
 4. Paste the key into the **Moonshot API Key** field.
 
-5. Select a model under **Model**.
+5. Select a model under **Model**, then choose a protocol under **API Format** when you need a specific one.
 
 </Steps>
 
 ## API address
 
-Dline sends requests to `https://api.moonshot.ai/v1`, the international host of the Moonshot API. The mainland China platform at `platform.moonshot.cn` runs its own deployment with its own keys, so use a key issued by the console that matches the host above.
+**Moonshot API Line** selects the endpoint: **International** uses `https://api.moonshot.ai/v1` and **China** uses `https://api.moonshot.cn/v1`. Each platform issues its own keys, so use a key from the console of the selected line. Anthropic Messages requests use the same host under `/anthropic` (`https://api.moonshot.ai/anthropic` or `https://api.moonshot.cn/anthropic`).
+
+For every Kimi K3 model, **API Format** offers OpenAI Chat, OpenAI Responses, and Anthropic Messages.
 
 ## Models
 
 | Model | Context window | Notes |
 | --- | --- | --- |
-| `kimi-k2.5` | 262,144 | Accepts images and caches prompts. |
-| `kimi-k2-0905-preview` | 262,144 | Default model. |
-| `kimi-k2-0711-preview` | 131,072 | |
-| `kimi-k2-turbo-preview` | 262,144 | Faster variant of `kimi-k2-0905-preview`. |
-| `kimi-k2-thinking` | 262,144 | Streams reasoning content that Dline shows as thinking. |
-| `kimi-k2-thinking-turbo` | 262,144 | Faster variant of `kimi-k2-thinking`. |
+| `kimi-k3.1-pro` | 1,048,576 | Default model. Accepts images and caches prompts. |
+| `kimi-k3.1-pro-highspeed` | 1,048,576 | Faster variant of `kimi-k3.1-pro`. |
+| `kimi-k3` | 1,048,576 | Accepts images and caches prompts. |
 
-Only `kimi-k2.5` caches prompts, so the usage panel shows cache reads and writes for that model and reports the other Kimi models with plain input tokens.
+All three models accept images, support native tool calling and prompt caching, and can output up to 128,000 tokens. Refresh the model list from the selected line's `/v1/models` listing to pick up new model IDs; when the listing omits capabilities, Dline keeps the declaration for the same model or its nearest declared family member.
 
-The Moonshot card has no thinking control. A thinking model always reasons before it answers, and the model decides on its own.
+Kimi K3 always reasons before it answers. Select **Thinking Level** to choose `low`, `high`, or the default `max` effort.
 
 ## Troubleshooting
 
 | Problem | What to do |
 | --- | --- |
-| `401` on every request | The key was not accepted by the API host above. Confirm the key is active in the console you issued it from, and that the console matches `https://api.moonshot.ai/v1`. |
+| `401` on every request | The key was not accepted by the selected API host. Confirm the key is active in the console you issued it from, and that the console matches the selected **Moonshot API Line**. |
 | `404` on a model | The key has no access to that model ID. Pick another model, or check which models your account can call in the console. |
 | `429` | The account hit its rate limit or ran out of balance. Check the console and try again later. |
 | A long prompt is refused | The history exceeds the context window of the selected model. Start a new task, compact the context, or pick a model with a larger window. |

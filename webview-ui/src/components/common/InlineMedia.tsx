@@ -1,4 +1,4 @@
-import { inlineMedia } from "@shared/ui-preview"
+import { inlineMedia } from "@shared/preview"
 import { useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 
@@ -7,10 +7,11 @@ interface InlineMediaProps {
     alt?: string
     title?: string
     poster?: string
+    onRatio?: (ratio: number) => void
 }
 
 /** Render passive media only. Raw SVG never becomes a subtree of the Webview. */
-export function InlineMedia({ src, alt, title, poster }: InlineMediaProps) {
+export function InlineMedia({ src, alt, title, poster, onRatio }: InlineMediaProps) {
     const { t } = useUiTranslation()
     const [failed, setFailed] = useState<{ src: string; code?: number }>()
     const format = inlineMedia(src)
@@ -35,6 +36,14 @@ export function InlineMedia({ src, alt, title, poster }: InlineMediaProps) {
             preload="metadata"
         />
     ) : (
-        <img {...props} alt={alt ?? ""} onError={() => setFailed({ src })} />
+        <img
+            {...props}
+            alt={alt ?? ""}
+            className={onRatio ? "preview-media" : props.className}
+            onError={() => setFailed({ src })}
+            onLoad={({ currentTarget }) => {
+                if (currentTarget.naturalHeight) onRatio?.(currentTarget.naturalWidth / currentTarget.naturalHeight)
+            }}
+        />
     )
 }

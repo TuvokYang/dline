@@ -1,13 +1,23 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
+import type { ToolUse } from "@core/assistant-message"
+import type { Controller } from "@core/controller"
+import { getTodoPage } from "@core/controller/task/getTodoPage"
+import { TodoRecords, type TodoSource } from "@core/storage/activities/TodoRecords"
+import { closeInstanceStoragesUnder } from "@core/storage/instance"
 import { StateManager } from "@core/storage/StateManager"
+import { TaskActivityPersistence } from "@core/task/activity/TaskActivityPersistence"
 import { ActiveTaskSession, type ActiveTaskSessionOptions } from "@core/task/session/ActiveTaskSession"
+import { FocusChainHandler } from "@core/task/tools/handlers/FocusChainHandler"
 import { DefaultToolHandlerState } from "@core/task/tools/state/ToolHandlerState"
+import type { TaskConfig } from "@core/task/tools/types/TaskConfig"
 import { DEFAULT_FOCUS_CHAIN_SETTINGS } from "@shared/FocusChainSettings"
 import { readChecklistTiming } from "@shared/focus-chain-utils"
+import { GetTodoPageRequest, GetTodoPageResponse } from "@shared/proto/dline/task"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { FocusChainManager } from ".."
 import { getFocusChainFilePath, readChecklistDocument, readFocusChainHistoryFile } from "../file-utils"
+import * as clockBoundary from "../ItemClock"
 
 const storage = vi.hoisted(() => ({ dir: "" }))
 vi.mock("@core/storage/disk", () => ({
@@ -24,13 +34,16 @@ vi.mock("@/services/telemetry", () => ({
 beforeEach(async () => {
     await mkdir("tmp", { recursive: true })
     storage.dir = await mkdtemp(path.resolve("tmp", "todo-test-"))
+    vi.stubEnv("DLINE_DOCS_DIR", storage.dir)
 })
 afterEach(async () => {
     vi.restoreAllMocks()
+    await closeInstanceStoragesUnder(storage.dir)
+    vi.unstubAllEnvs()
     if (storage.dir) await rm(storage.dir, { recursive: true, force: true })
 })
 
-function open(settings = DEFAULT_FOCUS_CHAIN_SETTINGS, canWrite = () => true) {
+function open(settings = DEFAULT_FOCUS_CHAIN_SETTINGS, canWrite = () => true, db?: TaskActivityPersistence) {
     const taskState = new DefaultToolHandlerState()
     const manager = new FocusChainManager({
         taskId: "test",
@@ -41,11 +54,16 @@ function open(settings = DEFAULT_FOCUS_CHAIN_SETTINGS, canWrite = () => true) {
         say: async () => undefined,
         focusChainSettings: settings,
         canWrite,
+        monotonic: () => Date.now(),
+        checklistAccess: db && {
+            open: (writable) => db.todos(writable),
+            read: (before, signal) => TaskActivityPersistence.readTodos("test", before, signal),
+        },
     })
     return { manager, taskState }
 }
 
-it("keeps block times through incremental edits, reopen, delayed archival and approved replacement", async () => {
+it("keeps block times through incremental edits, reopen and delayed archival of successive phases", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
     const first = open()
     await first.manager.updateFCListFromToolResponse("# A\n- [ ] One\n- [ ] Two")
@@ -66,7 +84,8 @@ it("keeps block times through incremental edits, reopen, delayed archival and ap
     await third.manager.updateFCListFromToolResponse("# B\n- [ ] Three")
     expect(third.taskState.focusChainTiming).toEqual({ startedAt: 6000 })
     clock.mockReturnValue(9000)
-    await third.manager.forceReplaceFocusChain("# C\n- [ ] Four")
+    await third.manager.updateFCListFromToolResponse("- [x] Three")
+    await third.manager.updateFCListFromToolResponse("# C\n- [ ] Four")
     third.manager.dispose()
     const history = await readFocusChainHistoryFile("test")
     expect(history?.split("## Completed — ").slice(1).map(readChecklistTiming)).toEqual([
@@ -139,6 +158,357 @@ for (const writable of [true, false]) {
         },
     )
 }
+
+const source: TodoSource = {
+    turnId: "t7",
+    blockId: "b2",
+    functionId: "f9",
+    attempt: "a1",
+    index: 1,
+    generation: 1,
+    tool: "read_file",
+}
+
+it("restores item times and ordered tool evidence independently from the Markdown clock", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
+    const db = new TaskActivityPersistence("test")
+    const first = open(undefined, undefined, db)
+    first.manager.setWorking(true)
+    await first.manager.updateFCListFromToolResponse("# Work\n- [ ] A\n- [ ] B", source)
+    clock.mockReturnValue(4000)
+    await first.manager.updateFCListFromToolResponse("- [ ] B")
+    clock.mockReturnValue(6000)
+    first.manager.setWorking(false)
+    await first.manager.dispose()
+    await db.close()
+    const frozen = (await TaskActivityPersistence.readTodos("test")).current!
+    expect(frozen.items.map((item) => [item.startedAt, item.elapsedMs])).toEqual([
+        [1000, 3000],
+        [4000, 2000],
+    ])
+    const next = new TaskActivityPersistence("test")
+    const second = open(undefined, undefined, next)
+    clock.mockReturnValue(66000)
+    await second.manager.ready()
+    await second.manager.updateFCListFromToolResponse("- [ ] A")
+    second.manager.setWorking(true)
+    await second.manager.readPage()
+    clock.mockReturnValue(70000)
+    await second.manager.updateFCListFromToolResponse("- [x] A\n- [x] B", { ...source, turnId: "t8" })
+    await second.manager.updateFCListFromToolResponse("# Next\n- [ ] C")
+    const page = await second.manager.readPage()
+    const archived = page.history[0]
+    expect(archived.items.map((item) => item.id)).toEqual(frozen.items.map((item) => item.id))
+    expect(archived.items.map((item) => [item.elapsedMs, item.completedAt, item.endedAt, item.lastReadAt])).toEqual([
+        [7000, 70000, 70000, 66000],
+        [2000, 70000, 70000, 66000],
+    ])
+    const records = await next.todos(() => true)
+    const events = await records.events(archived.items[0].id)
+    expect(events.find((event) => event.kind === "created")?.source).toEqual(source)
+    expect(events.find((event) => event.kind === "completed")?.source?.turnId).toBe("t8")
+    expect(page.current?.listId).not.toBe(archived.listId)
+    expect(second.taskState.currentFocusChainChecklist).toBe("# Next\n- [ ] C")
+    await second.manager.dispose()
+    await next.close()
+})
+
+it("reconciles a committed file after lost storage acknowledgement and preserves editor identity", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
+    const db = new TaskActivityPersistence("test")
+    const first = open(undefined, undefined, db)
+    await first.manager.updateFCListFromToolResponse("# Work\n- [ ] A\n- [ ] B")
+    const original = (await first.manager.readPage()).current!
+    const commit = vi.spyOn(TodoRecords.prototype, "commit")
+    commit.mockRejectedValueOnce(new Error("storage interrupted"))
+    clock.mockReturnValue(2000)
+    expect((await first.manager.updateFCListFromToolResponse("- [x] A")).kind).toBe("failed")
+    commit.mockRestore()
+    await first.manager.dispose()
+    await db.close()
+    clock.mockReturnValue(9000)
+    const next = new TaskActivityPersistence("test")
+    const second = open(undefined, undefined, next)
+    expect((await second.manager.readPage()).current?.items[0]).toMatchObject({ id: original.items[0].id, completedAt: 2000 })
+    await second.manager.dispose()
+    const file = getFocusChainFilePath(storage.dir, "test")
+    const edited = (await readFile(file, "utf8")).replace("- [ ] B ", "- [ ] Renamed ")
+    await writeFile(file, edited)
+    const third = open(undefined, undefined, next)
+    expect((await third.manager.readPage()).current?.items[1]).toMatchObject({ id: original.items[1].id, text: "Renamed" })
+    await third.manager.dispose()
+    await next.close()
+})
+
+it("keeps duplicate rows distinct on completion, replay, editor reorder and reopening a cycle", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
+    const db = new TaskActivityPersistence("test")
+    const { manager, taskState } = open(undefined, undefined, db)
+    manager.setWorking(true)
+    await manager.updateFCListFromToolResponse("# A\n- [ ] Same\n- [ ] Same")
+    const initial = (await manager.readPage()).current!
+    clock.mockReturnValue(4000)
+    await manager.updateFCListFromToolResponse("- [x] Same", source)
+    clock.mockReturnValue(5000)
+    await manager.updateFCListFromToolResponse("- [x] Same", { ...source, attempt: "retry" })
+    const after = (await manager.readPage()).current!
+    expect(after.items.map((item) => [item.id, item.checked, item.elapsedMs])).toEqual([
+        [initial.items[0].id, true, 3000],
+        [initial.items[1].id, false, 0],
+    ])
+    expect(taskState.currentFocusChainChecklist).toBe("# A\n- [x] Same\n- [ ] Same")
+    await manager.dispose()
+    const { file, markdown } = await readChecklistDocument("test")
+    const rows = markdown.split("\n").filter((line) => line.startsWith("- ["))
+    await writeFile(file, `# Edited\n${rows[1]}\n${rows[0].replace("[x]", "[ ]")}`)
+    const reopened = open(undefined, undefined, db)
+    const reordered = (await reopened.manager.readPage()).current!
+    expect(reordered.items.map((item) => item.id)).toEqual(initial.items.map((item) => item.id).reverse())
+    expect(reordered.items[1].completedAt).toBeUndefined()
+    expect(reordered.items[1].elapsedMs).toBe(3000)
+    expect(reordered.current).toBe(0)
+    const records = await db.todos(() => true)
+    expect((await records.events(initial.items[0].id)).filter((event) => event.kind === "completed").map((e) => e.at)).toEqual([
+        4000,
+    ])
+    await reopened.manager.dispose()
+    await db.close()
+})
+
+it.each([
+    "connected",
+    "clock",
+    "freeze",
+    "save",
+    "lost lock",
+])("observes detach and persistence boundaries: %s", async (fault) => {
+    const time = vi.spyOn(Date, "now").mockReturnValue(1000)
+    let owned = true
+    const db = new TaskActivityPersistence("test")
+    const { manager } = open(undefined, () => owned, db)
+    const session = new ActiveTaskSession({
+        task: { taskId: "test", terminate: async () => {} },
+        owners: { focusChain: manager, interactions: { anchorStagedCompletion: async () => {} } },
+        assembly: { runtime: { beginClose: () => {} } },
+        isWritable: () => owned,
+        releases: [{ release: () => manager.dispose() }],
+    } as unknown as ActiveTaskSessionOptions)
+    manager.setWorking(true)
+    await manager.updateFCListFromToolResponse("# Plan\n- [ ] A\n- [ ] B")
+    time.mockReturnValue(4000)
+    if (fault === "clock") vi.spyOn(clockBoundary, "advanceClock").mockImplementationOnce((list) => list)
+    if (fault === "save") vi.spyOn(TodoRecords.prototype, "stage").mockRejectedValueOnce(new Error("offline"))
+    const result = await manager.updateFCListFromToolResponse("- [ ] B", source)
+    expect(result.kind).toBe(fault === "save" ? "failed" : "applied")
+    time.mockReturnValue(6000)
+    if (fault === "freeze") vi.spyOn(manager, "stopClock").mockImplementationOnce(() => {})
+    session.beginClose()
+    owned = fault !== "lost lock"
+    time.mockReturnValue(66000)
+    await session.dispose("close")
+    await db.close()
+    const list = (await TaskActivityPersistence.readTodos("test")).current!
+    const observed = list.items.map((item) => item.elapsedMs)
+    const expected = {
+        connected: [3000, 2000],
+        clock: [0, 2000],
+        freeze: [3000, 62000],
+        save: [5000, undefined],
+        "lost lock": [3000, 0],
+    }
+    expect(observed).toEqual(expected[fault as keyof typeof expected])
+})
+
+async function propose(
+    manager: FocusChainManager,
+    revision: number,
+    turnId: string,
+    plan: string,
+    selection?: string[],
+    blockId = "change",
+) {
+    const handler = new FocusChainHandler()
+    const say = vi.fn()
+    const config = {
+        todoSource: { ...source, tool: handler.name, turnId, blockId },
+        todoRevision: revision,
+        admissionOutcome: selection && { source: "manual", actionId: "approve", selection: { values: selection } },
+        callbacks: { updateTodos: manager.updateTodos.bind(manager), say },
+    } as unknown as TaskConfig
+    const result = await handler.execute(config, { name: handler.name, params: { new_plan: plan }, ts: 10 } as ToolUse)
+    return { result, published: say.mock.calls.length }
+}
+
+it("keeps unstarted items untimed across an approved reorder of a legacy checklist", async () => {
+    const legacy = [
+        "# Plan",
+        "- [x] Done",
+        "- [ ] Working",
+        "- [ ] Later",
+        "<!-- dline-todo-time: 1000 - -->",
+        "<!-- dline-todo-run: 9000 5000 1 5000,4000,0 -->",
+    ].join("\n")
+    await writeFile(getFocusChainFilePath(storage.dir, "test"), legacy)
+    const db = new TaskActivityPersistence("test")
+    const { manager } = open(undefined, undefined, db)
+    try {
+        const original = (await manager.readPage()).current!
+        const plan = "# Revised\n- [x] Done\n- [ ] Later\n- [ ] Working\n- [ ] New"
+        const applied = await propose(manager, original.revision, "reorder", plan, ["0", "1", "2"])
+        expect(applied.published).toBe(1)
+        const revised = (await manager.readPage()).current!
+        expect(revised.current).toBe(2)
+        expect(revised.items[1].id).toBe(original.items[2].id)
+        expect(revised.items.map((item) => item.elapsedMs)).toEqual([5000, undefined, 4000, undefined])
+        expect(revised.elapsedMs).toBe(9000)
+    } finally {
+        await manager.dispose()
+        await db.close()
+    }
+})
+
+it("keeps approved changes in place, preserves prior evidence and requires a fresh submission after a warning", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
+    const db = new TaskActivityPersistence("test")
+    const first = open(undefined, undefined, db).manager
+    first.setWorking(true)
+    await first.updateFCListFromToolResponse("# Plan\n- [ ] A\n- [ ] B\n- [ ] C")
+    clock.mockReturnValue(2000)
+    await first.updateFCListFromToolResponse("- [x] A", source)
+    const original = (await first.readPage()).current!
+    const rev = original.revision
+    const proposal = "# New\n- [x] A\n- [X] B\n- [ ] C"
+    clock.mockReturnValue(3000)
+    const warning = await propose(first, rev, "first", proposal)
+    expect(warning.published).toBe(0)
+    expect(warning.result).toMatch(/actually be complete.*verify.*call change_todo_list again.*complete list/i)
+    expect(warning.result).not.toMatch(/second|bypass|skip|automatic|revision|receipt|next call/i)
+    expect(await propose(first, rev, "first", proposal, undefined, "sibling")).toEqual(warning)
+    expect((await first.readPage()).current).toEqual(original)
+    await first.dispose()
+    await db.close()
+    const next = new TaskActivityPersistence("test")
+    const second = open(undefined, undefined, next).manager
+    clock.mockReturnValue(10000)
+    await second.ready()
+    second.setWorking(true)
+    await second.readPage(undefined, true)
+    expect(await propose(second, rev, "first", proposal)).toEqual(warning)
+    for (const invalid of ["- [x] D", "- [ ] A", "- [X] B", "[+] - [x] A", "-  [x] A", "[-] - [x] A"]) {
+        expect((await propose(second, rev, `bad:${invalid}`, `# Test\n${invalid}\n- [ ] B`)).published).toBe(0)
+    }
+    expect((await propose(second, rev, "none", proposal, [])).published).toBe(0)
+    const corrected = "# New\n- [ ] D\n- [ ] C\n- [X] A\n- [x] Added\n- [ ] B"
+    clock.mockReturnValue(12000)
+    const applied = await propose(second, rev, "new", corrected, ["0", "2"])
+    expect(applied.published).toBe(1)
+    expect(await propose(second, rev, "new", corrected, ["0", "2"])).toEqual({ result: applied.result, published: 0 })
+    const page = await second.readPage()
+    expect(page.history).toEqual([])
+    const current = page.current!
+    expect(current.listId).toBe(original.listId)
+    expect(current.revision).toBe(rev + 1)
+    expect(current.items.map((item) => item.text)).toEqual(["D", "A", "Added", "B"])
+    expect(current.items[1]).toMatchObject({ id: original.items[0].id, completedAt: 2000, elapsedMs: 1000 })
+    expect(current.items[2]).toMatchObject({ completedAt: 12000, endedAt: 12000 })
+    expect(current.items[2].startedAt).toBeUndefined()
+    expect(current.items[current.current!]).toMatchObject({ id: original.items[1].id, startedAt: 2000, elapsedMs: 3000 })
+    const records = await next.todos(() => true)
+    expect((await records.events(original.items[0].id)).find((event) => event.kind === "completed")?.source).toEqual(source)
+    const removed = await records.removedItem(current.listId, original.items[2].id)
+    expect(removed).toMatchObject({ checked: false, endedAt: 12000 })
+    expect(removed?.completedAt).toBeUndefined()
+    expect((await propose(second, rev, "old", corrected)).published).toBe(0)
+    const complete = current.markdown.replace("[ ] B", "[x] B")
+    expect(await propose(second, rev + 1, "third", complete)).toEqual(warning)
+    expect((await propose(second, rev + 1, "fourth", complete)).published).toBe(1)
+    expect((await second.readPage()).current?.items[3].completedAt).toBe(12000)
+    await second.dispose()
+    await next.close()
+})
+
+it("invalidates a pending proposal on intervening progress and protects duplicate completions", async () => {
+    const db = new TaskActivityPersistence("test")
+    const { manager } = open(undefined, undefined, db)
+    await manager.updateFCListFromToolResponse("# P\n- [x] A\n- [x] A\n- [ ] B\n- [ ] C")
+    const proposal = "# P\n- [x] A\n- [x] A\n- [x] B\n- [x] C"
+    const warning = await propose(manager, 1, "first", proposal)
+    await manager.updateFCListFromToolResponse("- [x] B")
+    expect((await propose(manager, 1, "old", proposal)).published).toBe(0)
+    expect(await propose(manager, 2, "fresh", proposal)).toEqual(warning)
+    expect((await propose(manager, 2, "fewer", proposal.replace("- [x] A", "- [x] D"))).published).toBe(0)
+    expect((await propose(manager, 2, "pending", proposal.replace("[x] C", "[ ] C"))).published).toBe(1)
+    expect(await propose(manager, 3, "again", proposal)).toEqual(warning)
+    const before = (await manager.readPage()).current!
+    // Negative control: bypass the approval-aware callback with a raw overwrite.
+    vi.spyOn(manager, "updateTodos").mockImplementationOnce(async () => {
+        const records = await db.todos(() => true)
+        await records.commit({
+            expected: 3,
+            archive: before,
+            list: { ...before, revision: 4, listId: "replacement" },
+            events: [],
+        })
+        return { kind: "applied" }
+    })
+    await propose(manager, 3, "replacement", proposal)
+    const broken = await manager.readPage()
+    expect(broken.current?.listId).not.toBe(before.listId)
+    expect(broken.history).toEqual([before])
+    await manager.dispose()
+    await db.close()
+})
+
+it("binds paged reads to one opening, preserves optional fields and fences stale and read-only requests", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
+    const db = new TaskActivityPersistence("test")
+    const { manager } = open(undefined, undefined, db)
+    for (let index = 0; index < 22; index++) {
+        await manager.updateFCListFromToolResponse(`# Plan ${index}\n- [ ] Same`)
+        if (index < 21) await manager.updateFCListFromToolResponse("- [x] Same")
+    }
+    const live = { taskId: "test", taskInstanceId: "live", writable: true, owners: { focusChain: manager } }
+    const history = { taskId: "test", taskInstanceId: "history" }
+    const abort = new AbortController()
+    const host = (task?: typeof live) =>
+        ({ task, currentOpening: () => task ?? history, previewSignal: () => abort.signal }) as unknown as Controller
+    const request = GetTodoPageRequest.create({
+        taskId: "test",
+        taskInstanceId: "live",
+        revision: 43,
+        readId: "read",
+        active: true,
+    })
+    const current = host(live)
+    const readOnly = host()
+    clock.mockReturnValue(2000)
+    const first = GetTodoPageResponse.fromJSON(GetTodoPageResponse.toJSON(await getTodoPage(current, request)))
+    expect(first.history).toHaveLength(20)
+    expect(first.history.map((list) => list.revision)).toEqual(Array.from({ length: 20 }, (_, i) => 42 - i * 2))
+    expect(first.current?.items[0].startedAt).toBeUndefined()
+    expect(first.current?.items[0].lastReadAt).toBe(2000)
+    clock.mockReturnValue(3000)
+    expect((await getTodoPage(current, request)).readAt).toBe(2000)
+    await expect(getTodoPage(current, { ...request, revision: 42, readId: "old" })).rejects.toThrow()
+    await expect(getTodoPage(readOnly, request)).rejects.toThrow()
+    const tail = await getTodoPage(readOnly, { ...request, taskInstanceId: "history", before: first.next })
+    expect(tail.readOnly).toBe(true)
+    expect(tail.readAt).toBe(3000)
+    expect(tail.history.map((list) => list.revision)).toEqual([2])
+    expect(tail.history[0].items[0].lastReadAt).toBeUndefined()
+    const passive = await getTodoPage(current, { ...request, readId: "refresh", active: false })
+    expect(passive.current?.items[0].lastReadAt).toBe(2000)
+    // Fault control: route the same historical cursor to a writable opening.
+    await getTodoPage(current, { ...request, readId: "live-tail", before: first.next })
+    const saved = await TaskActivityPersistence.readTodos("test", first.next)
+    expect(saved.history[0].items[0].lastReadAt).toBe(3000)
+    clock.mockReturnValue(4000)
+    abort.abort()
+    await expect(getTodoPage(current, { ...request, readId: "cancel" })).rejects.toMatchObject({ name: "AbortError" })
+    expect((await manager.readPage()).current?.items[0].lastReadAt).toBe(3000)
+    await manager.dispose()
+    await db.close()
+})
 
 function preview(manager: FocusChainManager) {
     return manager.projectInstructions({ preview: true, nextRequest: true })
@@ -218,6 +588,42 @@ it.each([30, 2])("checks in at %i minutes of work on the same item without block
     expect((await manager.updateFCListFromToolResponse("- [x] B")).kind).toBe("applied")
     expect(preview(manager)).not.toContain("phase_report")
     await manager.dispose()
+})
+
+it("imports legacy items without inventing time and keeps their identity on the first rename and file recreation", async () => {
+    const file = getFocusChainFilePath(storage.dir, "test")
+    const content = "# Legacy\r\n- [x] Done\r\n- [ ] Open\r\n"
+    await writeFile(file, content)
+    const db = new TaskActivityPersistence("test")
+    const viewer = open(undefined, () => false, db)
+    await viewer.manager.ready()
+    expect(await readFile(file, "utf8")).toBe(content)
+    expect((await TaskActivityPersistence.readTodos("test")).current).toBeUndefined()
+    await viewer.manager.dispose()
+    const first = open(undefined, undefined, db)
+    const saved = (await first.manager.readPage()).current!
+    expect(saved.items[0].completedAt).toBeUndefined()
+    expect(saved.items[0].elapsedMs).toBeUndefined()
+    expect(saved.items[1].startedAt).toBeUndefined()
+    expect(saved.items[1].createdAt).toBeUndefined()
+    await first.manager.dispose()
+    const local = await readFile(file, "utf8")
+    await writeFile(file, local.replace("Open", "Revised"))
+    const second = open(undefined, undefined, db)
+    const renamed = (await second.manager.readPage()).current!
+    expect(renamed.items[1]).toMatchObject({ id: saved.items[1].id, text: "Revised" })
+    expect(second.taskState.currentFocusChainChecklist).toBe("# Legacy\n- [x] Done\n- [ ] Revised")
+    await second.manager.dispose()
+    await rm(file)
+    const third = open(undefined, undefined, db)
+    await third.manager.setupFocusChainFileWatcher()
+    try {
+        expect((await third.manager.updateFCListFromToolResponse("- [x] Revised")).kind).toBe("applied")
+        expect((await third.manager.readPage()).current?.items[1]).toMatchObject({ id: saved.items[1].id, checked: true })
+    } finally {
+        await third.manager.dispose()
+        await db.close()
+    }
 })
 
 it("never backfills a legacy start on load or rejection", async () => {

@@ -14,19 +14,20 @@ interface RefreshInput<T> {
 
 interface RefreshScope {
     readonly key?: string
-    pending: boolean
+    pending?: { readonly force: boolean }
     fetchedAt?: number
 }
 
 interface RefreshState<T> {
     scope: RefreshScope
+    manual: boolean
     loading: boolean
     value?: T
     error?: Error
 }
 
 export function useModelRefresh<T>({ key, openKey, enabled = true, load, ttlMs = MODEL_LIST_TTL_MS }: RefreshInput<T>) {
-    const scope = useMemo<RefreshScope>(() => ({ key, pending: false }), [key])
+    const scope = useMemo<RefreshScope>(() => ({ key }), [key])
     const current = useRef({ scope, load })
     current.current = { scope, load }
     const [state, setState] = useState<RefreshState<T>>()
@@ -35,18 +36,27 @@ export function useModelRefresh<T>({ key, openKey, enabled = true, load, ttlMs =
         (force: boolean) => {
             const { load } = current.current
             const fresh = scope.fetchedAt !== undefined && Date.now() - scope.fetchedAt < ttlMs
-            if (!enabled || current.current.scope !== scope || scope.pending || (!force && fresh)) return
+            if (!enabled || current.current.scope !== scope || (!force && fresh)) return
+            // A silent freshness check may still be reading disk. Send the explicit
+            // intent to the source, which can join an actual network request.
+            if (scope.pending && (!force || scope.pending.force || ttlMs > 0)) return
 
-            scope.pending = true
-            const update = (patch: Omit<RefreshState<T>, "scope">) => {
-                if (current.current.scope !== scope) return
-                setState((previous) => ({ ...(previous?.scope === scope ? previous : undefined), ...patch, scope }))
+            const attempt = { force }
+            scope.pending = attempt
+            const update = (patch: Omit<RefreshState<T>, "scope" | "manual">) => {
+                if (current.current.scope !== scope || scope.pending !== attempt) return
+                setState((previous) => ({
+                    ...(previous?.scope === scope ? previous : undefined),
+                    ...patch,
+                    scope,
+                    manual: force,
+                }))
             }
-            // Source-owned caches can answer an automatic open without visible activity.
-            if (force || ttlMs > 0) update({ loading: true })
+            if (force || ttlMs > 0) update({ loading: true, error: undefined })
             void Promise.resolve()
                 .then(() => load(force))
                 .then((value) => {
+                    if (scope.pending !== attempt) return
                     scope.fetchedAt = Date.now()
                     update({ value, loading: false, error: undefined })
                 })
@@ -54,7 +64,7 @@ export function useModelRefresh<T>({ key, openKey, enabled = true, load, ttlMs =
                     update({ loading: false, error: cause instanceof Error ? cause : new Error(String(cause)) })
                 })
                 .finally(() => {
-                    scope.pending = false
+                    if (scope.pending === attempt) scope.pending = undefined
                 })
         },
         [enabled, scope, ttlMs],
@@ -76,5 +86,5 @@ export function useModelRefresh<T>({ key, openKey, enabled = true, load, ttlMs =
         onRefresh: useCallback(() => request(true), [request]),
         refreshing: active?.loading ?? false,
     }
-    return { modelRefresh, value: active?.value, error: active?.error }
+    return { modelRefresh, value: active?.value, error: active?.error, manual: active?.manual === true }
 }

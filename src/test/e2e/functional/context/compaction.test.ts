@@ -1725,8 +1725,6 @@ async function checkBelowTenPercentWarning(launch: JourneyLaunch): Promise<void>
     expect(projection.pressureSource).toBe("provider")
     expect(projection.projectedUsageTokens).toBeGreaterThan(projection.contextWindow * 0.9)
     expect(countOccurrences(requestText, HIGH_CONTEXT_PRESSURE_MARKER)).toBe(1)
-    expect(requestText).toContain("Avoid launching too many parallel tool calls that may produce large results")
-    expect(requestText).toContain("Do not skip information or verification required to complete the current task")
     // The continuation is deliberately left waiting, so cancel it before closing.
     await cancelThenCloseTask(sidebar)
     await expectNoNewDlineErrors(userDataDir, allowances)

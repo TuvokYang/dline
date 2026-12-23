@@ -105,7 +105,7 @@ const App = () => {
     return (
         <Providers>
             <AppContent />
-            <QuickReviewNotices />
+            <QuickReviewNotices client={UiServiceClient} />
         </Providers>
     )
 }

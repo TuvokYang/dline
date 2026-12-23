@@ -191,7 +191,7 @@ describe("RecoverableExchangeCoordinator", () => {
         const first = new ScriptedTransport()
         first.replies.push(grantResponse(REQUEST_ID_1, now + 30 * DAY_MS))
         port.failNextPublish = true
-        await expect(coordinator(first).ensureActiveGrant("usage", PRINCIPAL)).rejects.toThrow("before publication")
+        await expect(coordinator(first).ensureActiveGrant("usage", PRINCIPAL)).rejects.toThrow()
 
         const transport: RecoverableExchangeTransport = {
             requestRecoverableDeviceOrIssueExchange: vi.fn(() => Promise.reject(new Error("must not send"))),

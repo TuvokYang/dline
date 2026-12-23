@@ -41,11 +41,14 @@ import { withdrawUnsettledCard } from "../tools/ToolExecutorCoordinator"
 import type { TaskCallbacks, TaskConfig, TaskInteractionPorts, TaskServices } from "../tools/types/TaskConfig"
 import { createUIHelpers } from "../tools/types/UIHelpers"
 import type { TaskApiHandlerOwner } from "./TaskApiHandlerOwner"
+import type { TaskCommandDirectory } from "./TaskCommandDirectory"
 
 export interface TaskToolExecutionOwnerOptions {
     readonly taskId: string
     readonly taskIncarnationId: string
     readonly cwd: string
+    /** The opening's confirmed directory; its selected worktree or root outranks the base cwd. */
+    readonly directory?: TaskCommandDirectory
     readonly stateManager: StateManager
     readonly settings: TaskStateManager
     readonly messages: MessageStateHandler
@@ -96,6 +99,11 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
      */
     readonly turnScheduler: TurnToolScheduler
     readonly progress: ToolProgressOrder
+
+    /** The directory execution uses when an invocation did not bind one: the selected worktree or root. */
+    private get defaultCwd(): string {
+        return this.options.directory?.override ?? this.options.cwd
+    }
 
     constructor(private readonly options: TaskToolExecutionOwnerOptions) {
         this.progress = new ToolProgressOrder(options.readState)
@@ -194,13 +202,34 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         const mode = this.options.settings.mode
         const turnId = input.command?.turnId
         const blockId = input.invocation?.dlineTid
+        const state = this.options.readState()
+        const slot = state.turn.blocks.find((block) => block.blockId === blockId)
+        const todoSource =
+            slot && turnId && input.invocation
+                ? {
+                      turnId,
+                      generation: state.generation,
+                      blockId: slot.blockId,
+                      attempt: slot.attempt,
+                      index: slot.index,
+                      tool: input.invocation.toolName,
+                      functionId: input.invocation.functionId,
+                  }
+                : undefined
+        const admissionOutcome = input.invocation && this.options.approvalFeedback.takeOutcome(input.invocation.dlineTid)
         const progress =
             turnId && blockId
                 ? {
-                      commitToolProgress: this.progress.bind(turnId, blockId),
-                      ...(this.options.readState().turn.blocks.find((block) => block.blockId === blockId)?.turnEnding
-                          ? { settlePrecedingProgress: () => this.progress.settleBefore(turnId, blockId) }
+                      todoSource,
+                      todoRevision:
+                          input.invocation?.todoSelectionRequired && !admissionOutcome?.selection
+                              ? undefined
+                              : input.invocation?.todoRevision,
+                      ...(input.invocation?.toolName === DlineDefaultTool.CHANGE_TODO_LIST
+                          ? { prepareTodoUpdate: () => this.progress.prepareUpdate(turnId, blockId) }
                           : {}),
+                      commitToolProgress: this.progress.bind(turnId, blockId),
+                      ...(slot?.turnEnding ? { settlePrecedingProgress: () => this.progress.settleBefore(turnId, blockId) } : {}),
                   }
                 : {}
         const requestScope = createRequestApiScope(
@@ -215,7 +244,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         return {
             taskId: this.options.taskId,
             ulid: this.options.taskIncarnationId,
-            cwd: input.invocation?.workingDirectory ?? this.options.cwd,
+            cwd: input.invocation?.workingDirectory ?? this.defaultCwd,
             hasDirectorySelection: input.invocation?.workingDirectory !== undefined,
             mode,
             strictPlanModeEnabled: this.options.stateManager.getGlobalSettingsKey("strictPlanModeEnabled"),
@@ -244,9 +273,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             // so it is denied instead of inheriting someone else's authorization.
             explicitInstructions: this.options.readTurnAuthority(input.command?.turnId),
             interactions: this.options.interactions,
-            ...(input.invocation
-                ? { admissionOutcome: this.options.approvalFeedback.takeOutcome(input.invocation.dlineTid) }
-                : {}),
+            ...(input.invocation ? { admissionOutcome } : {}),
             callbacks: this.options.callbacks,
             ...progress,
             coordinator: input.coordinator,
@@ -298,7 +325,10 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         })
         return {
             taskId: this.options.taskId,
-            cwd: cwd ?? this.options.cwd,
+            ...(block.name === DlineDefaultTool.CHANGE_TODO_LIST
+                ? { todoRevision: this.options.toolState.focusChainTiming?.revision ?? 0 }
+                : {}),
+            cwd: cwd ?? this.defaultCwd,
             workspaceRoots: workspaceRoots?.length ? workspaceRoots.map((root) => root.path) : [this.options.cwd],
             workspaceRootEntries: workspaceRoots?.map((root) => ({
                 name: root.name || path.basename(root.path),

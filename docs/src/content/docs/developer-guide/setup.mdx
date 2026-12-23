@@ -79,6 +79,12 @@ It generates the Protobuf code first, then runs esbuild watch and TypeScript typ
 npm run dev:webview
 ```
 
+## Native notifications
+
+`npm run build:notifier` installs the locked build dependencies under `src/native/notifier` and builds only the local Node platform and architecture. Windows needs Visual Studio C++ tools and a Windows SDK with C++/WinRT (`WindowsSdkDir` for a nonstandard SDK path). macOS needs Xcode command line tools. Linux needs a C++20 compiler, `pkg-config`, and the GIO development headers. Run `npm --prefix src/native/notifier test` to load the binary without sending a notification.
+
+The extension loads `dist/notifier/<platform>-<arch>/notifier.node` through a worker. Use the generated HostBridge `WindowService` for delivery, withdrawal, environment queries, window fallback, and navigation. In GitHub Actions, one matrix builds and tests x64 and ARM64 on each OS. Both VSIX jobs use the same six artifacts and verify the commit, machine type, and SHA-256 before packaging and inside each archive.
+
 ## Common scripts
 
 Run all of these from the repository root.

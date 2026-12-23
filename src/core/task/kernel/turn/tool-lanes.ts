@@ -20,8 +20,8 @@ export const LANE_DIFF_EDITOR = "diff-editor"
 /** Tree mutations exclude other file edits even when their declared paths differ. */
 export const LANE_FILESYSTEM = "filesystem"
 
-/** Keep a preview publication and its optional editor launch together. */
-const LANE_UI_PREVIEW = "ui-preview"
+/** Serialize publications to a task's preview store. */
+const LANE_PREVIEW = "preview"
 
 /** The shared browser session, which unrelated tools also close and replace. */
 export const LANE_BROWSER_SESSION = "browser-session"
@@ -129,8 +129,8 @@ const STATIC_LANES: Partial<Record<KernelToolId, readonly ToolLane[]>> = {
     [KernelToolId.REPLACE_TEXT]: [LANE_DIFF_EDITOR, LANE_DYNAMIC_WRITE_FANOUT, LANE_FILESYSTEM],
     [KernelToolId.RENAME]: [LANE_DIFF_EDITOR, LANE_DYNAMIC_WRITE_FANOUT, LANE_FILESYSTEM],
     [KernelToolId.FILESYSTEM_OPERATION]: [LANE_FILESYSTEM],
-    [KernelToolId.PREVIEW]: [LANE_UI_PREVIEW],
-    [KernelToolId.LEGACY_RENDER_UI]: [LANE_UI_PREVIEW],
+    [KernelToolId.PREVIEW]: [LANE_PREVIEW],
+    [KernelToolId.LEGACY_RENDER_UI]: [LANE_PREVIEW],
 
     // The browser handler reassigns config.services.browserSession on launch,
     // so a concurrent action would address a session that no longer exists.
@@ -250,7 +250,7 @@ export const PATH_SCOPED_TOOLS: ReadonlySet<KernelToolId> = new Set([
  * than silently defaulting to unrestricted concurrency.
  */
 export const UNRESTRICTED_TOOLS: ReadonlySet<KernelToolId> = new Set([
-    KernelToolId.READ_UI_PREVIEW,
+    KernelToolId.LEGACY_READ_PREVIEW,
     KernelToolId.SEARCH,
     KernelToolId.LIST_FILES,
     KernelToolId.LIST_CODE_DEF,

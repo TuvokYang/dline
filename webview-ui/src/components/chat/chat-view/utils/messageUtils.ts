@@ -39,7 +39,8 @@ const LOW_STAKES_TOOLS = new Set([
 export function readTool(message: UiMessage): UiSayTool | undefined {
     if (message.say !== "tool" && message.ask !== "tool") return undefined
     try {
-        return JSON.parse(message.text || "{}") as UiSayTool
+        const row = JSON.parse(message.text || "{}") as UiSayTool | { tool: "uiPreview"; uiPreview: UiSayTool["preview"] }
+        return row?.tool === "uiPreview" ? { ...row, tool: "preview", preview: row.uiPreview } : row
     } catch {
         return undefined
     }
@@ -65,7 +66,7 @@ export function resolveMessageRowExpanded(
     if (isMcpRequest(message)) return message.partial === true || collectMcpResponses(messages, message.ts).length === 0
     const tool = readTool(message)
     const status = tool?.filesystemOperation?.status
-    return tool?.tool === "uiPreview" || isImageGenerationMessage(message) || status === "pending" || status === "running"
+    return tool?.tool === "preview" || isImageGenerationMessage(message) || status === "pending" || status === "running"
 }
 
 export function toggleMessageRowExpansion(

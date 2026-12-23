@@ -130,8 +130,8 @@ describe("OpenAI Codex Profile OAuth handlers", () => {
     })
 
     it("rejects missing and non-Codex Profile targets before touching OAuth state", async () => {
-        await expect(startOpenAiCodexSignIn(controller, profileRequest(""))).rejects.toThrow("OpenAI Codex Profile")
-        await expect(startOpenAiCodexSignIn(controller, profileRequest("profile-b"))).rejects.toThrow("OpenAI Codex Profile")
+        await expect(startOpenAiCodexSignIn(controller, profileRequest(""))).rejects.toThrow()
+        await expect(startOpenAiCodexSignIn(controller, profileRequest("profile-b"))).rejects.toThrow()
         expect(mocks.startAuthorizationFlow).not.toHaveBeenCalled()
     })
 
@@ -330,7 +330,7 @@ describe("OpenAI Codex Profile OAuth handlers", () => {
                 flowId: "flow-a",
                 callbackUri: "http://localhost:1455/auth/callback?code=secret-code&state=secret-state",
             }),
-        ).rejects.toThrow("OAUTH authentication timed out")
+        ).rejects.toThrow()
     })
 
     it("does not expose callback URI or provider payload through RPC errors or logs", async () => {

@@ -134,6 +134,7 @@
             "preLaunchTask": "clean-tmp-user",
             "internalConsoleOptions": "openOnSessionStart",
             "envFile": "${workspaceFolder}/.env",
+            "autoAttachChildProcesses": true,
             "env": {
                 "DLINE_LOG_API_CONTEXT": "1",
                 "IS_DEV": "true",

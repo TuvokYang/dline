@@ -3,6 +3,7 @@ import type { WorkspaceRoot } from "@shared/multi-root/types"
 import * as path from "path"
 import { Logger } from "@/shared/services/Logger"
 import CheckpointTracker, { type CheckpointChangedFile } from "./CheckpointTracker"
+import { isIndexLockError } from "./ShadowIndexLock"
 import type { TaskFileTracker } from "./TaskFileTracker"
 
 export interface CheckpointRestoreFailure {
@@ -104,9 +105,16 @@ export class CheckpointUnitCoordinator {
                     )
                     unit.tracker = tracker
                     unit.initializationError = tracker ? undefined : "Checkpoint tracker was not created"
+                    if (tracker) {
+                        Logger.info(
+                            `[CheckpointUnitCoordinator] Workspace checkpoint ready for task ${this.options.taskId}: ${unit.root.path}`,
+                        )
+                    }
                 } catch (error) {
                     unit.initializationError = error instanceof Error ? error.message : String(error)
-                    Logger.error(`[CheckpointUnitCoordinator] Failed to initialize workspace ${unit.root.path}:`, error)
+                    if (!isIndexLockError(error)) {
+                        Logger.error(`[CheckpointUnitCoordinator] Failed to initialize workspace ${unit.root.path}:`, error)
+                    }
                 }
             }),
         )

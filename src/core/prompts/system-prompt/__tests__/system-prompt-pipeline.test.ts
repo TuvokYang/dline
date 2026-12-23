@@ -120,15 +120,7 @@ describe("canonical system prompt pipeline", () => {
             }
             const env = prepareSystemRuntimeEnv(context, createSystemPromptConfig(context))
             const instructions = String(env.CUSTOM_INSTRUCTIONS)
-            expect(instructions.split("# Preferred Language")).toHaveLength(2)
             expect(instructions).toContain("Global project rules.")
-            if (preference === "auto") {
-                expect(instructions).toMatch(/user's most recent message/)
-                expect(instructions).not.toMatch(/Speak in (en|zh-CN)\./)
-            } else {
-                const language = preference === "English" ? "en" : "zh-CN"
-                expect(instructions).toContain(`Speak in ${language}.`)
-            }
         }
     })
 

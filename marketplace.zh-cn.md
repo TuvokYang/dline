@@ -77,6 +77,8 @@ Dline 的以下特性确保它能胜任复杂多任务编程工作：
 
 自动批准设置是全局的，不是每个任务各有一份。开启文件编辑或命令的自动批准前，请确认你接受对应操作的影响。
 
+**启用通知**为可选项。Dline 在本机 Windows、macOS 和 Linux 桌面使用预编译的原生模块。控件取决于宿主和通知权限，系统通知可能显示任务详情。Windows 交互通知使用当前用户的临时注册表项 `HKCU\Software\Classes\AppUserModelId\Dline.TaskReview` 显示名称和图标。最后一个使用该项的宿主正常释放模块时，只清理自己创建且未被改动的项。强制终止后，该项可能保留到 Windows 卸载用户注册表配置单元。
+
 项目中的 `.agentignore` 可以限制 Dline 工具扫描、读取、写入或使用哪些路径。它不是操作系统沙箱，也不能保证任意终端命令或外部工具都无法接触敏感文件。
 
 启用检查点且文件快照可用时，可以比较文件变化，或恢复相关文件与对话。文件恢复会覆盖恢复范围内之后的修改，包括你手动做的修改；执行前先检查差异。
@@ -128,4 +130,4 @@ Dline 的**用量上报**和**错误上报**是两个独立选项，当前默认
 
 Dline 基于 Apache-2.0 许可的 [Cline](https://github.com/cline/cline) 项目独立维护，保留适用的版权、许可和署名声明。Dline 不是 Cline 的官方版本，与 Cline 不存在官方隶属或背书关系。
 
-Dline 的独立改动采用 [Apache 2.0-NC](LICENSE)，这一修改版在第 10 条加入了 No Claude 排除条款。Cline 原有代码保留其 [Apache 2.0 许可证和版权声明](LICENSES/Cline-Apache-2.0.txt)。
+Dline 的独立改动采用 [Apache 2.0-NC](LICENSE)，这一基于 Apache License 2.0 的 source-available 许可证在第 10 条加入了 No Claude 排除条款；它不是 Apache License 2.0，也不是 OSI 认证的开源许可证，SPDX 标识为 `LicenseRef-Apache-2.0-NC`。该条款不向 Anthropic, PBC 及其关联方、代表其行事的主体授予任何许可权利。Cline 原有代码保留其 [Apache 2.0 许可证和版权声明](LICENSES/Cline-Apache-2.0.txt)。

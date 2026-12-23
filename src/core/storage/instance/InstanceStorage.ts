@@ -92,6 +92,10 @@ export class InstanceStorage {
     }
 
     private claimWriter(key: string, kind: InstanceDatabase, location: string, writer: string): void {
+        // A write that reaches the wrapper after close() must fail without claiming:
+        // close already released the claim, and re-adding one for this closed storage
+        // would outlive it and lock every later opening out with a writer conflict.
+        if (this.closePromise) throw new Error(`Instance storage ${this.layout.root} is closed`)
         const claim = writerByDatabase.get(key)
         if (claim?.storage === this && claim.writer === writer) return
         if (claim) {

@@ -37,6 +37,9 @@ export const QWEN_MAINLAND_CATALOG = "qwen-cn"
 /** Catalog key of the mainland-China Z AI endpoint. */
 export const ZAI_MAINLAND_CATALOG = "zai-cn"
 
+/** Catalog key of the mainland-China Moonshot endpoint. */
+export const MOONSHOT_MAINLAND_CATALOG = "moonshot-cn"
+
 /** Region a Profile talks to, for a provider that serves more than one. */
 export type ProviderRegion = "mainland" | "international"
 
@@ -99,6 +102,8 @@ export function resolveCatalogProviderKey(selection: Readonly<CatalogSelection>)
             return QWEN_MAINLAND_CATALOG
         case "zai":
             return ZAI_MAINLAND_CATALOG
+        case "moonshot":
+            return MOONSHOT_MAINLAND_CATALOG
         default:
             // A provider whose primary catalog is not keyed by its own id still
             // resolves to that catalog, so a Profile that selects no option reads

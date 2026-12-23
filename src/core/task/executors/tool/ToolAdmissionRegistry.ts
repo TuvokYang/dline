@@ -1,9 +1,9 @@
 import path from "node:path"
 import { isTaskReadScopePath } from "@core/artifacts/runtime"
 import type { ToolUse } from "@core/assistant-message"
+import { isPreviewRead, parsePreviewRead, parsePreviewRender } from "@core/preview/PreviewCall"
 import { formatResponse } from "@core/prompts/responses"
 import { getTaskTempDirectory } from "@core/storage/task-temp"
-import { parsePreviewRead, parsePreviewRender, parsePreviewRun } from "@core/ui-preview/PreviewCall"
 import type { AutoApprovalSettings, FilesystemApprovalAction } from "@shared/AutoApprovalSettings"
 import { type BrowserAction, browserActions, type UiAsk, type UiSayTool } from "@shared/ExtensionMessage"
 import type { FilesystemOperationPresentation } from "@shared/filesystem-operation"
@@ -33,6 +33,7 @@ import {
 /** Frozen, value-only inputs available while preparing one admission. */
 export interface ToolAdmissionSnapshot {
     taskId: string
+    readonly todoRevision?: number
     cwd: string
     workspaceRoots: readonly string[]
     workspaceRootEntries?: readonly { name: string; path: string }[]
@@ -147,8 +148,9 @@ function validateParameters(block: ToolUse, toolName: DlineDefaultTool, snapshot
         if ("invalid" in call) return formatResponse.filesystemInvalid(call.invalid)
     }
     if (
-        (toolName === DlineDefaultTool.PREVIEW && !parsePreviewRender(block.params)) ||
-        (toolName === DlineDefaultTool.READ_UI_PREVIEW && !parsePreviewRead(block.params))
+        (toolName === DlineDefaultTool.PREVIEW &&
+            !(isPreviewRead(block.params) ? parsePreviewRead(block.params) : parsePreviewRender(block.params))) ||
+        (toolName === DlineDefaultTool.LEGACY_READ_PREVIEW && !parsePreviewRead(block.params))
     ) {
         return formatResponse.previewError("invalid_input")
     }
@@ -202,8 +204,8 @@ function validateParameters(block: ToolUse, toolName: DlineDefaultTool, snapshot
 }
 
 function declaredPaths(block: ToolUse, toolName?: DlineDefaultTool): string[] {
-    if (toolName === DlineDefaultTool.READ_UI_PREVIEW) return []
-    if (toolName === DlineDefaultTool.PREVIEW) return block.params.path ? [block.params.path] : []
+    if (toolName === DlineDefaultTool.LEGACY_READ_PREVIEW) return []
+    if (toolName === DlineDefaultTool.PREVIEW) return !isPreviewRead(block.params) && block.params.path ? [block.params.path] : []
     const params = block.params as Record<string, unknown> | undefined
     if (toolName === DlineDefaultTool.FILESYSTEM_OPERATION) {
         const call = parseFilesystemCall(block.params)
@@ -365,12 +367,14 @@ function resolveScopeContext(
         const call = resolveFilesystemCall(block, snapshot)
         if ("invalid" in call) return { isExternalPath: true, isToolAutoApproveEnabled: false }
         const roots = workspaceRoots(snapshot)
+        const targets = filesystemPaths(call.request)
+        const isExternalPath =
+            call.declaredScope === "external" || targets.some((target) => !roots.some((root) => isPathInsideRoot(target, root)))
         return {
-            isExternalPath:
-                call.declaredScope === "external" ||
-                filesystemPaths(call.request).some((target) => !roots.some((root) => isPathInsideRoot(target, root))),
-            isToolAutoApproveEnabled: call.allowScopedApproval,
-            filesystemAction: filesystemAction(call.request.operation, filesystemPaths(call.request)),
+            isExternalPath,
+            // In the workspace, a risk warning is not a request for separate confirmation.
+            isToolAutoApproveEnabled: !call.requiresApproval && (!isExternalPath || call.isSafe),
+            filesystemAction: filesystemAction(call.request.operation, targets),
             filesystemOverwrite: "overwrite" in call.request && call.request.overwrite === true,
         }
     }
@@ -387,8 +391,10 @@ function resolveScopeContext(
                           !isTrustedTaskRead(toolName, absolutePath, snapshot) &&
                           !roots.some((root) => isPathInsideRoot(absolutePath, root)),
                   ),
-        ...(toolName === DlineDefaultTool.PREVIEW && block.params.path ? { readsPreviewFile: true } : {}),
-        ...(toolName === DlineDefaultTool.PREVIEW && parsePreviewRun(block.params.run) === false ? { passivePreview: true } : {}),
+        ...(toolName === DlineDefaultTool.PREVIEW && (block.params.path || isPreviewRead(block.params))
+            ? { readsPreviewFile: true }
+            : {}),
+        ...(toolName === DlineDefaultTool.PREVIEW && !isPreviewRead(block.params) ? { inlinePreview: true } : {}),
         ...(awayCommand === undefined ? {} : { awayCommand }),
         ...(snapshot.usesCommandDefault ? { usesCommandDefault: true } : {}),
         isSafeCommand: toolName === DlineDefaultTool.BASH ? !requiresApproval : false,
@@ -508,6 +514,7 @@ function filesystemPresentation(
         recursive: "recursive" in call.request && call.request.recursive === true,
         overwrite: "overwrite" in call.request && call.request.overwrite === true,
         destructive: call.destructive,
+        isSafe: call.isSafe,
         status: "pending",
     }
 }
@@ -596,6 +603,10 @@ function buildPresentation(
     if (ask === "browser_action_launch") {
         const url = parameterValue(block, "url")
         return { ask, body: typeof url === "string" ? url : description, notify }
+    }
+    if (ask === "change_todo_list") {
+        const plan = parameterValue(block, "new_plan")
+        return { ask, body: JSON.stringify({ plan, reason: parameterValue(block, "reason") }), notify }
     }
     if (ask !== "tool") {
         return { ask, body: JSON.stringify(block.params ?? {}), notify }

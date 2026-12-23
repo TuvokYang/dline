@@ -44,9 +44,9 @@ Note that when you name a root, the part after the colon must start with `/`. A 
 | Workspace rules and skills | Loaded only from the **first** workspace folder's `.agents/rules/`, skills folders, and similar locations; other roots are not read separately |
 | Global rules | Loaded from `<documents-root>/rules/` as usual |
 | `@git-changes` and commit mentions | Apply to the primary root only |
-| [Checkpoints](/core-workflows/checkpoints/) | Unavailable. The task header shows "Checkpoints are not currently supported in multi-root workspaces." with **Retry Checkpoints** and **Disable Checkpoints** |
+| [Checkpoints](/core-workflows/checkpoints/) | Dline initializes each root separately. If a root fails, other ready roots can still save snapshots. |
 
-If you need checkpoints, open a single project folder in a new VS Code window and start a new task there.
+Before restoring, check which roots have a snapshot. A root without a snapshot cannot be restored from that checkpoint.
 
 ## When initialization fails
 

@@ -1,7 +1,6 @@
 import type { UiMessage } from "@shared/ExtensionMessage"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { memo, useMemo } from "react"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "@/components/chat/constants"
 import { ThinkingRow } from "@/components/chat/ThinkingRow"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -48,11 +47,11 @@ export const ExplorationRunRenderer = memo(
         return (
             <div className="chat-card-viewport" data-testid="exploration-run">
                 {firstRound?.checkpoint && (
-                    <div className="px-4">
+                    <div className="shrink-0 px-4">
                         <CheckpointMarker message={firstRound.checkpoint} />
                     </div>
                 )}
-                <div className="max-w-(--chat-card-width) px-4 pt-2">
+                <div className="max-w-(--chat-card-width) shrink-0 px-4 pt-2">
                     <button
                         aria-controls={bodyId}
                         aria-expanded={isExpanded}
@@ -82,7 +81,7 @@ export const ExplorationRunRenderer = memo(
                     />
                 )}
                 {isExpanded && (
-                    <div className={TOOL_RESPONSE_SCROLL_CLASS} id={bodyId}>
+                    <div className="min-h-0 overflow-y-auto overscroll-x-contain" id={bodyId}>
                         {run._rounds.map((round, index) => (
                             <div data-testid="exploration-round" key={roundKey(round)}>
                                 {/* The first restore point already heads the run. */}

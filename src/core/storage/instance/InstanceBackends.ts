@@ -18,7 +18,7 @@ export type InstanceBackend = (typeof InstanceBackend)[keyof typeof InstanceBack
 /** Selects the backend of newly created instance databases and the target of a backend switch. */
 export const INSTANCE_BACKEND_ENV = "DLINE_INSTANCE_STORAGE_BACKEND"
 
-const BACKENDS: Record<InstanceBackend, TransactionalUnifyStoreBackend> = {
+const BACKENDS = {
     [InstanceBackend.Sqlite]: new SqliteUnifyStoreBackend(),
     [InstanceBackend.Jsonl]: new JsonlUnifyStoreBackend(),
 }
@@ -88,8 +88,14 @@ export async function resolveDatabaseBackend(
     return generations[0] > generations[1] ? existing[0] : existing[1]
 }
 
+export async function openExistingReader(layout: InstanceLayout, database: InstanceDatabase) {
+    if (!(await instanceDatabaseExists(layout, database))) return undefined
+    const backend = await resolveDatabaseBackend(layout, database, configuredInstanceBackend())
+    return BACKENDS[backend].open(databaseLocation(layout, database, backend), { readonly: true })
+}
+
 async function generationAt(layout: InstanceLayout, database: InstanceDatabase, backend: InstanceBackend): Promise<number> {
-    const opened = await instanceBackend(backend).open(databaseLocation(layout, database, backend))
+    const opened = await BACKENDS[backend].open(databaseLocation(layout, database, backend), { readonly: true })
     try {
         return await copyGenerationOf(opened)
     } finally {

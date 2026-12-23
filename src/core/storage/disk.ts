@@ -278,32 +278,18 @@ export async function getMcpSettingsFilePath(settingsDirectoryPath: string): Pro
     if (!(await fileExistsAtPath(p))) await fs.writeFile(p, JSON.stringify({ mcpServers: {} }, null, 2))
     return p
 }
+/** Read import sources without creating or rewriting either legacy file. */
 export async function getSavedApiConversationHistory(taskId: string): Promise<ClineStorageMessage[]> {
-    const dir = await ensureTaskDirectoryExists(taskId)
-    const p = path.join(dir, GlobalFileNames.apiConversationHistory)
-
-    // If .jsonl exists, use it exclusively — never fall back to legacy .json
-    if (await fileExistsAtPath(p)) {
-        const stored = await readJsonl<unknown>(p)
-        if (!requiresLegacyConversationMigration(stored)) {
-            return stored as ClineStorageMessage[]
-        }
-        const normalized = normalizeLegacyConversation(stored)
-        await writeJsonl(p, normalized)
-        return normalized
+    const dir = await resolveTaskDirectory(taskId)
+    const jsonl = path.join(dir, GlobalFileNames.apiConversationHistory)
+    // Even an empty JSONL supersedes the older JSON backup.
+    if (await fileExistsAtPath(jsonl)) {
+        const stored = await readJsonl<unknown>(jsonl)
+        return requiresLegacyConversationMigration(stored)
+            ? normalizeLegacyConversation(stored)
+            : (stored as ClineStorageMessage[])
     }
-
-    // Migrate: read legacy .json, write to .jsonl, preserve old file as backup
-    const legacyP = path.join(dir, "api_conversation_history.json")
-    if (await fileExistsAtPath(legacyP)) {
-        const legacyMsgs = await readJsonl<unknown>(legacyP)
-        const normalized = normalizeLegacyConversation(legacyMsgs)
-        if (legacyMsgs.length > 0) {
-            await writeJsonl(p, normalized)
-        }
-        return normalized
-    }
-    return []
+    return normalizeLegacyConversation(await readJsonl<unknown>(path.join(dir, "api_conversation_history.json")))
 }
 export async function saveApiConversationHistory(taskId: string, h: ClineStorageMessage[]) {
     if (h.length === 0) return

@@ -42,7 +42,7 @@ const DeleteWorktreeModal = ({ open, onClose, onConfirm, worktreePath, branchNam
                     onClose()
                 }
             }}>
-            <div className="bg-[var(--vscode-editor-background)] border border-[var(--vscode-panel-border)] rounded-lg p-5 w-[400px] max-w-[90vw] relative">
+            <div className="composer-menu worktree-dialog relative w-[400px] max-w-[90vw] rounded-lg border border-[color:var(--menu-stroke)] bg-[var(--menu-surface)] p-5 shadow-lg">
                 {/* Close button */}
                 <button
                     aria-label={t("shell.chrome.close")}
@@ -103,7 +103,7 @@ const DeleteWorktreeModal = ({ open, onClose, onConfirm, worktreePath, branchNam
                     <VSCodeButton appearance="secondary" disabled={isDeleting} onClick={onClose}>
                         {t("shell.worktrees.delete.cancel")}
                     </VSCodeButton>
-                    <Button disabled={isDeleting} onClick={handleDelete} variant="danger">
+                    <Button className="rounded" disabled={isDeleting} onClick={handleDelete} variant="danger">
                         {isDeleting ? (
                             <>
                                 <Loader2 className="w-4 h-4 mr-1 animate-spin" />

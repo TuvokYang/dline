@@ -6,8 +6,10 @@ import {
     isFocusChainItem,
     readChecklistRun,
     readChecklistTiming,
+    recordedItemMs,
 } from "@shared/focus-chain-utils"
 import { StringRequest } from "@shared/proto/dline/common"
+import type { TodoPageItem } from "@shared/proto/dline/task"
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ListTodoIcon, XIcon } from "lucide-react"
 import React, { memo, useCallback, useMemo, useState } from "react"
 import { useFooterInset } from "@/components/chat/chat-view/components/layout/ChatLayout"
@@ -20,6 +22,7 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient } from "@/services/grpc-client"
 import { localDateTime } from "@/utils/format"
+import { useTodoPage } from "./useTodoPage"
 
 const checklistGroup =
     "group/checklist -mx-2 rounded-lg px-2 py-1 hover:bg-foreground/10 hover:text-foreground [&_svg]:opacity-80 hover:[&_svg]:opacity-100"
@@ -57,7 +60,7 @@ const extractMainTitle = (text: string): string | null => {
 const COUNT_CLASS = "shrink-0 rounded-full bg-foreground/10 px-2 text-sm text-foreground tabular-nums"
 
 /** Only the running duration ticks. The transcript and checklist are not redrawn every second. */
-function TodoElapsed({ run, item }: { run: ChecklistRun; item?: number }) {
+function TodoElapsed({ run, item, known }: { run: ChecklistRun; item?: number; known?: boolean }) {
     const { t } = useUiTranslation()
     const since = item === undefined || item === run.current ? run.activeSince : undefined
     const [now, setNow] = useState(Date.now)
@@ -68,7 +71,7 @@ function TodoElapsed({ run, item }: { run: ChecklistRun; item?: number }) {
         return () => window.clearInterval(timer)
     }, [since])
     const base = item === undefined ? run.elapsedMs : run.itemMs[item]
-    if (base === undefined || (item !== undefined && item !== run.current && base === 0)) return null
+    if (base === undefined || (!known && item !== undefined && since === undefined && base === 0)) return null
     const ms = base + (since === undefined ? 0 : Math.max(0, now - since))
     const duration = formatElapsedDuration(ms)
     const label = t(item === undefined ? "chatInput.focus.runtime" : "chatInput.focus.itemTime", { duration })
@@ -76,6 +79,64 @@ function TodoElapsed({ run, item }: { run: ChecklistRun; item?: number }) {
         <time aria-label={label} className="shrink-0 text-[11px] tabular-nums" dateTime={`PT${Math.floor(ms / 1000)}S`}>
             {item === undefined ? label : duration}
         </time>
+    )
+}
+
+function ItemTime({ item, run, index }: { item: TodoPageItem; run?: ChecklistRun; index: number }) {
+    const { t } = useUiTranslation()
+    const [open, setOpen] = useState(false)
+    const unknown = t("chatInput.focus.unknown")
+    const date = (value?: number) => (value === undefined ? unknown : localDateTime(new Date(value)))
+    const label = t("chatInput.focus.details", { item: item.text })
+    const elapsedMs = recordedItemMs(item)
+    // Clock samples can advance without fetching a new page for this revision.
+    const live =
+        run?.itemIds?.[index] === item.id &&
+        (run.itemMs[index] > 0 || elapsedMs === 0 || (run.current === index && run.activeSince !== undefined))
+    return (
+        <Popover onOpenChange={setOpen} open={open}>
+            <PopoverTrigger asChild>
+                <button
+                    aria-label={label}
+                    className="shrink-0 rounded px-1 text-[11px] text-description tabular-nums hover:bg-toolbar-hover hover:text-foreground focus-visible:outline-1"
+                    onClick={(event) => event.stopPropagation()}
+                    type="button">
+                    {live && run ? (
+                        <TodoElapsed item={index} known run={run} />
+                    ) : elapsedMs === undefined ? (
+                        "—"
+                    ) : (
+                        formatElapsedDuration(elapsedMs)
+                    )}
+                </button>
+            </PopoverTrigger>
+            <PopoverContent
+                aria-label={label}
+                className="flex w-fit max-w-[min(18rem,90vw)] flex-col gap-1 p-2 text-xs tabular-nums wrap-anywhere"
+                onClick={(event) => event.stopPropagation()}
+                onKeyDownCapture={(event) => {
+                    if (event.key !== "Escape") return
+                    event.stopPropagation()
+                    setOpen(false)
+                }}
+                side="top">
+                <div className="flex items-start justify-between gap-2">
+                    <strong className="min-w-0">{item.text}</strong>
+                    <button
+                        aria-label={t("chatInput.focus.closeDetails")}
+                        className="shrink-0 rounded p-0.5 hover:bg-toolbar-hover"
+                        onClick={() => setOpen(false)}
+                        type="button">
+                        <XIcon size={14} />
+                    </button>
+                </div>
+                <span>{t("chatInput.focus.created", { date: date(item.createdAt) })}</span>
+                <span>{t("chatInput.focus.started", { date: date(item.startedAt) })}</span>
+                <span>{t("chatInput.focus.ended", { date: date(item.endedAt) })}</span>
+                <span>{t("chatInput.focus.finished", { date: date(item.completedAt) })}</span>
+                <span>{t("chatInput.focus.read", { date: date(item.lastReadAt) })}</span>
+            </PopoverContent>
+        </Popover>
     )
 }
 
@@ -309,7 +370,11 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
         const footerInset = useFooterInset(isExpanded)
         const scrollRef = React.useRef<HTMLDivElement>(null)
         const restoringFocus = React.useRef(false)
-        const { focusChainHistory, focusChainTiming } = useExtensionState()
+        const { focusChainHistory, focusChainTiming, taskViewState, taskLockStatus } = useExtensionState()
+        const locked = taskLockStatus?.isLocked === true
+        const [editFailed, setEditFailed] = useState(false)
+        const page = useTodoPage(isExpanded, currentTaskItemId, taskViewState?.taskInstanceId, focusChainTiming?.revision)
+        const current = page.data?.current
 
         // Parse todo info with caching
         const todoInfo = useMemo(
@@ -329,10 +394,13 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
         // One entry point for every affordance that opens the checklist file, so the
         // empty placeholder and the expanded content cannot drift apart.
         const openFocusChainFile = useCallback(() => {
-            if (currentTaskItemId) {
-                FileServiceClient.openFocusChainFile(StringRequest.create({ value: currentTaskItemId }))
+            if (currentTaskItemId && !locked) {
+                setEditFailed(false)
+                void FileServiceClient.openFocusChainFile(StringRequest.create({ value: currentTaskItemId })).catch(() =>
+                    setEditFailed(true),
+                )
             }
-        }, [currentTaskItemId])
+        }, [currentTaskItemId, locked])
 
         const handleEditClick = useCallback(
             (e: React.MouseEvent) => {
@@ -358,7 +426,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
             // The empty checklist is still the task's checklist file: an empty list is
             // a real state the user may want to open and edit, not decoration. With no
             // task to address there is nothing to open, so it stays inert text.
-            const canOpen = currentTaskItemId !== undefined && currentTaskItemId !== null
+            const canOpen = !!currentTaskItemId && !locked
             const openHandler = canOpen
                 ? {
                       role: "button",
@@ -383,7 +451,9 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                     )}>
                     <ListTodoIcon className="size-4 shrink-0" />
                     <span className={COUNT_CLASS}>0/0</span>
-                    <span className="truncate">{t("chatInput.focus.placeholder")}</span>
+                    <span className="truncate">
+                        {editFailed ? t("chatInput.focus.editFailed") : t("chatInput.focus.placeholder")}
+                    </span>
                 </div>
             )
         }
@@ -452,12 +522,13 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                     side="bottom"
                     sideOffset={8}>
                     <div
-                        className="focus-chain-scrollable scrollable cursor-pointer overflow-y-auto overscroll-contain bg-toolbar-hover/65 px-3.5 py-2.5"
+                        className="focus-chain-scrollable scrollable overflow-y-auto overscroll-contain bg-toolbar-hover/65 px-3.5 py-2.5"
                         data-testid="focus-chain-expanded-content"
-                        onClick={handleEditClick}
                         ref={scrollRef}
                         style={{ maxHeight: `calc((var(--radix-popover-content-available-height) - ${footerInset}px) * 0.8)` }}>
-                        <div className={checklistGroup}>
+                        <div
+                            className={cn(checklistGroup, !locked && "cursor-pointer")}
+                            onClick={locked ? undefined : handleEditClick}>
                             {mainTitle && (
                                 <div className="mb-1.5 text-xs font-bold text-foreground/80 group-hover/checklist:text-foreground">
                                     {mainTitle}
@@ -465,7 +536,18 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                             )}
                             <ChecklistTimes timing={focusChainTiming} />
                             <ChecklistRenderer
-                                renderTime={run && ((index) => <TodoElapsed item={index} run={run} />)}
+                                renderTime={(index) =>
+                                    current?.items[index] ? (
+                                        <ItemTime
+                                            index={index}
+                                            item={current.items[index]}
+                                            key={current.items[index].id}
+                                            run={run}
+                                        />
+                                    ) : (
+                                        run && <TodoElapsed item={index} run={run} />
+                                    )
+                                }
                                 scrollRef={scrollRef}
                                 text={lastProgressMessageText!}
                             />
@@ -476,14 +558,41 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                             )}
                         </div>
 
-                        {/* Completed History Section */}
-                        {hasHistory && (
-                            <div className="border-t border-border/50 pt-1 mt-1">
+                        {editFailed && <div role="alert">{t("chatInput.focus.editFailed")}</div>}
+                        {page.data?.history.map((list) => (
+                            <div
+                                className={cn(checklistGroup, "mt-1 text-description/90")}
+                                data-testid="todo-archive"
+                                key={list.listId}>
+                                <ChecklistTimes timing={{ startedAt: list.startedAt, endedAt: list.endedAt }} />
+                                <ChecklistRenderer
+                                    renderTime={(index) =>
+                                        list.items[index] && (
+                                            <ItemTime index={index} item={list.items[index]} key={list.items[index].id} />
+                                        )
+                                    }
+                                    text={list.markdown}
+                                />
+                            </div>
+                        ))}
+                        {page.loading && (
+                            <div className="py-1 text-xs text-description" role="status">
+                                {t("chatInput.focus.loading")}
+                            </div>
+                        )}
+                        {!page.loading && (page.failed || page.data?.next !== undefined) && (
+                            <button
+                                className="my-1 w-full rounded py-1 text-xs text-link hover:bg-toolbar-hover"
+                                onClick={page.more}
+                                type="button">
+                                {t(page.failed ? "chatInput.focus.retry" : "chatInput.focus.more")}
+                            </button>
+                        )}
+                        {hasHistory && page.data?.next === undefined && (
+                            <div className="pt-1 mt-1">
                                 <div className="flex flex-col gap-1 text-description/90" data-testid="focus-chain-history">
                                     {historyEntries.map((entry, entryIdx) => (
-                                        <div
-                                            className={cn(checklistGroup, entryIdx > 0 && "border-t border-border/20")}
-                                            key={entryIdx}>
+                                        <div className={checklistGroup} key={entryIdx}>
                                             <ChecklistTimes legacyEnd={entry.completedAt} timing={entry.timing} />
                                             {entry.mainTitle && (
                                                 <div className="text-xs font-semibold mb-1">{entry.mainTitle}</div>
@@ -504,9 +613,21 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                                                                     ) : (
                                                                         <XIcon className="shrink-0 text-error" size={8} />
                                                                     )}
-                                                                    <span className="text-[11px]">
+                                                                    <span className="min-w-0 flex-1 text-[11px] wrap-anywhere">
                                                                         {item.replace(/^-\s*\[[xX ]\]\s*/, "")}
                                                                     </span>
+                                                                    {entry.timing?.run && (
+                                                                        <TodoElapsed
+                                                                            item={entry.sections
+                                                                                .slice(0, sectionIdx)
+                                                                                .reduce(
+                                                                                    (n, group) => n + group.items.length,
+                                                                                    itemIdx,
+                                                                                )}
+                                                                            known={isCompleted}
+                                                                            run={entry.timing.run}
+                                                                        />
+                                                                    )}
                                                                 </div>
                                                             )
                                                         })}

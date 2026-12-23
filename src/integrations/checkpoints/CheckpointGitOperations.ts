@@ -13,6 +13,7 @@ import { CHECKPOINT_EMAIL, CHECKPOINT_NAME, isGitTimeout } from "./CheckpointCom
 import { getLfsPatterns, loadWorkspaceIgnoreContent, writeExcludesFile } from "./CheckpointExclusions"
 import { detectCheckpointWorkspaceTopology } from "./CheckpointWorkspaceTopology"
 import { NestedRepositoryBoundaryDetector } from "./NestedRepositoryBoundaryDetector"
+import { assertIndexAvailable, isIndexLockError } from "./ShadowIndexLock"
 
 /**
  * Why a checkpoint add did not complete.
@@ -198,28 +199,8 @@ export class GitOperations {
      * - LFS pattern setup fails
      */
     public async initShadowGit(gitPath: string, cwd: string, taskId: string): Promise<string> {
-        Logger.info(`Initializing shadow git`)
-
-        // Load workspace-level ignore rules (.gitignore + .dlineignore) so that
-        // directories already ignored by the user (e.g. tmp/) are also excluded
-        // from shadow git info/exclude and the nested-git filesystem scan.
-        const workspaceIgnoreContent = await loadWorkspaceIgnoreContent(cwd).catch((error) => {
-            Logger.warn("CheckpointTracker failed to load workspace ignore files:", error)
-            return ""
-        })
-        const topology = await detectCheckpointWorkspaceTopology(cwd)
-        // The scan only seeds already-known boundaries; per-file detection stays
-        // authoritative so repositories created later are still recognised.
-        this.boundaryDetector.seed(topology.boundaries.map((boundary) => boundary.relativePath))
-        Logger.info(
-            `[Task ${taskId}] Checkpoint workspace topology: relation=${topology.repository.relation}, ` +
-                `head=${topology.repository.head}, boundaries=${topology.boundaries.length}`,
-        )
-
-        // If repo exists, verify it is a shadow git and self-heal config
-        if (await fileExistsAtPath(gitPath)) {
-            const git = simpleGit(path.dirname(gitPath))
-
+        let existingShadowGit = await fileExistsAtPath(gitPath)
+        if (existingShadowGit) {
             // Safety: only allow git repos under the dline checkpoints directory.
             // This prevents the checkpoint system from ever operating on real project repos.
             const checkpointsBaseDir = await getDlineCheckpointsDir()
@@ -246,43 +227,67 @@ export class GitOperations {
                     `Shadow git at ${gitPath} is incomplete (missing HEAD) — removing broken skeleton and reinitializing.`,
                 )
                 await fs.rm(gitPath, { recursive: true, force: true })
-                // Fall through to the "initialize new repo" branch below
+                existingShadowGit = false
             } else {
-                // Self-heal: ensure shadow git identity markers (user.name/email)
-                // are set correctly before any operations.
-                await this.ensureShadowGitIdentity(git)
-
-                // Self-heal: ensure core.worktree matches current workspace.
-                const worktree = await git.getConfig("core.worktree")
-                if (!worktree.value) {
-                    Logger.warn(`Shadow git core.worktree is not set — configuring to ${cwd}`)
-                    await git.addConfig("core.worktree", cwd)
-                } else if (worktree.value !== cwd) {
-                    Logger.error(
-                        `Shadow git core.worktree mismatch: stored="${worktree.value}", current="${cwd}". ` +
-                            `Auto-correcting to current workspace.`,
-                    )
-                    await git.addConfig("core.worktree", cwd)
-                }
-                Logger.warn(`Using existing shadow git at ${gitPath}`)
-
-                // shadow git repo already exists, but update the excludes just in case
-                const excludes = await writeExcludesFile(
-                    gitPath,
-                    await getLfsPatterns(this.cwd),
-                    workspaceIgnoreContent || undefined,
-                    topology.exclusionPatterns,
-                )
-                await this.refreshExistingShadowBaseline(git, taskId, excludes.changed)
-
-                return gitPath
+                // Fail fast before reading workspace topology or touching any Git state.
+                await assertIndexAvailable(gitPath, taskId)
+                Logger.debug(`[Task ${taskId}] Existing shadow git passed the index lock check: ${gitPath}`)
             }
         }
 
-        // Initialize new repo
+        // Load workspace-level ignore rules (.gitignore + .dlineignore) so that
+        // directories already ignored by the user (e.g. tmp/) are also excluded
+        // from shadow git info/exclude and the nested-git filesystem scan.
+        const workspaceIgnoreContent = await loadWorkspaceIgnoreContent(cwd).catch((error) => {
+            Logger.warn("CheckpointTracker failed to load workspace ignore files:", error)
+            return ""
+        })
+        const topology = await detectCheckpointWorkspaceTopology(cwd)
+        // The scan only seeds already-known boundaries; per-file detection stays
+        // authoritative so repositories created later are still recognised.
+        this.boundaryDetector.seed(topology.boundaries.map((boundary) => boundary.relativePath))
+        Logger.info(
+            `[Task ${taskId}] Checkpoint workspace topology: relation=${topology.repository.relation}, ` +
+                `head=${topology.repository.head}, boundaries=${topology.boundaries.length}`,
+        )
+
+        // If repo exists, verify it is a shadow git and self-heal config
+        if (existingShadowGit) {
+            const git = simpleGit(path.dirname(gitPath))
+
+            // Self-heal: ensure shadow git identity markers (user.name/email)
+            // are set correctly before any operations.
+            await this.ensureShadowGitIdentity(git)
+
+            // Self-heal: ensure core.worktree matches current workspace.
+            const worktree = await git.getConfig("core.worktree")
+            if (!worktree.value) {
+                Logger.warn(`Shadow git core.worktree is not set — configuring to ${cwd}`)
+                await git.addConfig("core.worktree", cwd)
+            } else if (worktree.value !== cwd) {
+                Logger.error(
+                    `Shadow git core.worktree mismatch: stored="${worktree.value}", current="${cwd}". ` +
+                        `Auto-correcting to current workspace.`,
+                )
+                await git.addConfig("core.worktree", cwd)
+            }
+            Logger.info(`[Task ${taskId}] Using existing shadow git at ${gitPath}`)
+
+            // shadow git repo already exists, but update the excludes just in case
+            Logger.debug(`[Task ${taskId}] Updating shadow git excludes before baseline refresh`)
+            const excludes = await writeExcludesFile(
+                gitPath,
+                await getLfsPatterns(this.cwd),
+                workspaceIgnoreContent || undefined,
+                topology.exclusionPatterns,
+            )
+            await this.refreshExistingShadowBaseline(git, taskId, excludes.changed)
+
+            return gitPath
+        }
         const startTime = performance.now()
         const checkpointsDir = path.dirname(gitPath)
-        Logger.warn(`Creating new shadow git in ${checkpointsDir}`)
+        Logger.info(`[Task ${taskId}] Creating new shadow git in ${checkpointsDir}`)
 
         const git = simpleGit(checkpointsDir)
         await git.init()
@@ -309,7 +314,7 @@ export class GitOperations {
         const durationMs = Math.round(performance.now() - startTime)
         telemetryService.captureCheckpointUsage(taskId, "shadow_git_initialized", durationMs)
 
-        Logger.warn(`Shadow git initialization completed`)
+        Logger.info(`[Task ${taskId}] Shadow git initialization completed in ${durationMs}ms`)
 
         return gitPath
     }
@@ -333,6 +338,9 @@ export class GitOperations {
     private async refreshExistingShadowBaseline(git: SimpleGit, taskId: string, exclusionsChanged: boolean): Promise<void> {
         const startedAt = performance.now()
         const mode = exclusionsChanged ? "baseline" : "workspace-scan"
+        Logger.debug(
+            `[Task ${taskId}] Starting existing shadow baseline refresh mode=${mode} exclusionsChanged=${exclusionsChanged}`,
+        )
         try {
             const baselineResult = await this.addCheckpointFiles({ git, mode, taskId })
             if (!baselineResult.success) {
@@ -364,6 +372,11 @@ export class GitOperations {
                 )
             }
         } catch (error) {
+            if (isIndexLockError(error)) {
+                Logger.debug(`[Task ${taskId}] Skipping shadow index rollback while the index is locked`)
+                throw error
+            }
+            Logger.debug(`[Task ${taskId}] Rolling back shadow index after baseline refresh failure (mode=${mode})`)
             try {
                 // Initialization never owns staged user work: discard both this
                 // attempt and residue left by an older interrupted refresh.
@@ -633,7 +646,7 @@ export class GitOperations {
             return { success: true, stagedCount: 0, unstageableFiles: [] }
         } catch (error) {
             const failure = reportFailure("git_error", error)
-            if (isGitTimeout(error)) throw error
+            if (isGitTimeout(error) || isIndexLockError(error)) throw error
             return failure
         }
     }

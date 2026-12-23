@@ -30,7 +30,6 @@ export interface CommandLocation {
 /** Live editor metadata, not a task execution root or a persisted workspace preference. */
 export interface WorkspaceLocation extends WorkspaceRoot {
     worktree?: WorktreeLocation
-    linkedWorktrees?: readonly WorktreeLocation[]
 }
 
 // Example usage:

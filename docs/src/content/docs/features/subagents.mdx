@@ -136,9 +136,11 @@ The **Subagents** tab of the **Manage Dline Rules & Workflows** panel shows **Gl
 
 | Situation | Profile used |
 |---|---|
-| `profile` names an enabled Profile with the **Subagents** usage checked | That Profile's model and thinking configuration; the main task's task-level thinking setting does not apply |
-| `profile` is omitted, or names a Profile that is unavailable, disabled, or lacks the Subagents usage | Falls back to the main task's **Act Profile** (even while the main task is in Plan mode) |
-| An item in a batch delegation sets its own `profile` | Overrides the YAML value; if that Profile is invalid, the item is rejected instead of falling back |
+| You choose **Default (act profile)**, omit `profile`, or set it to `null` | Inherits the main task’s **Act Profile** and all effective Act overrides, including model, reasoning, and service tier, even while the main task is in Plan mode |
+| You explicitly select an enabled Profile with the **Subagents** usage checked | Uses that Profile’s own model, credentials, reasoning, and service tier. Even selecting the same Profile as the main task does not inherit its task overrides |
+| The specified Profile is missing, ambiguous, disabled, or lacks the **Subagents** usage | The subagent stops with an error instead of switching to the parent or another Profile |
+| A batch item sets its own `profile` | The item’s choice overrides the YAML value. An invalid binding stops only that item; other valid items continue |
+| You retry a subagent that had an explicit Profile | Dline rechecks the original binding. If it is no longer valid, the retry is rejected rather than using a different Profile from the updated YAML |
 | The subagent is allowed to use `generate_image` | It must name a valid Profile explicitly, or it fails |
 
 To create Profiles and set their usages, see [Model configuration](/getting-started/authorizing-with-dline/).

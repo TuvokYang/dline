@@ -46,6 +46,17 @@ export class ToolProgressOrder {
         }
     }
 
+    /** Never hold a permit behind an unstarted predecessor. A new proposal can be made once it settles. */
+    async prepareUpdate(turnId: string, blockId: string): Promise<boolean> {
+        this.synchronize(this.readState())
+        const turn = this.turn
+        if (!turn || turn.turnId !== turnId || turn.cancelled) return false
+        const index = turn.slots.findIndex((slot) => slot.blockId === blockId)
+        if (index < 0 || turn.slots.slice(0, index).some((slot) => !slot.ready)) return false
+        await this.settleBefore(turnId, blockId)
+        return this.turn === turn && !turn.cancelled
+    }
+
     /** TURN-END gates must inspect all earlier accepted progress, not just earlier tool results. */
     async settleBefore(turnId: string, blockId: string): Promise<void> {
         this.synchronize(this.readState())

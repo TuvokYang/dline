@@ -1,44 +1,106 @@
+import { createHash } from "node:crypto"
 import type { AccountUsage, ApiHandler } from "@core/api"
 import type { ApiProfile } from "@shared/proto/dline/profile"
+import { OpenCodeMode } from "@shared/proto/dline/provider/opencode"
+import type { UsageRefreshPolicy } from "./UsageSchedule"
 
-/** The handler surface the polling policy depends on. */
-type AccountUsageSource = Pick<ApiHandler, "getAccountUsage" | "supportsAccountUsagePolling">
-
-/**
- * Decide whether background polling may query this handler for account usage.
- *
- * A provider can expose usage and still refuse to be polled for it, because the
- * request is billed against the same subscription that serves conversations.
- * Opting out removes only the timer; an explicit user refresh still resolves
- * `getAccountUsage()`.
- */
-export function allowsAccountUsagePolling(handler: AccountUsageSource): boolean {
-    return Boolean(handler.getAccountUsage) && handler.supportsAccountUsagePolling !== false
+export type UsageHandler = Pick<ApiHandler, "getAccountUsage" | "abort" | "supportsAccountUsagePolling">
+export interface UsageTarget {
+    readonly profile: ApiProfile
+    readonly workspaceId: string
+    readonly credentialRevision?: number
+    readonly policy?: Partial<UsageRefreshPolicy>
+    readonly buildHandler: () => UsageHandler
 }
 
-/** What a scheduled tick should do with one Profile's usage capability. */
-export type AccountUsageReadDecision = "skip" | "read"
+export type UsageReading =
+    | { kind: "success"; usage: AccountUsage }
+    | { kind: "unsupported" | "unavailable" }
+    | { kind: "failed"; message: string }
 
-/**
- * Decide whether this tick should read usage for `profileKey`.
- *
- * Refusing the timer is not the same as refusing to be read. The chat input bar
- * renders only from the snapshot the Controller publishes, so a provider that
- * was never read leaves it with nothing to show. An opted-out provider is
- * therefore read once per Profile and skipped afterwards, which keeps the bar
- * populated without spending the subscription budget that also serves
- * conversations.
- *
- * @param alreadyReadKey Profile key already read outside the timer, if any.
- */
-export function decideAccountUsageRead(
-    handler: AccountUsageSource,
-    profileKey: string,
-    alreadyReadKey: string | undefined,
-): AccountUsageReadDecision {
-    if (!handler.getAccountUsage) return "skip"
-    if (allowsAccountUsagePolling(handler)) return "read"
-    return alreadyReadKey === profileKey ? "skip" : "read"
+export function usageKey(target: UsageTarget): string {
+    return JSON.stringify([target.workspaceId, target.profile.id])
+}
+
+/** Revisions invalidate a slot; they never create another instance for the same identity. */
+export function usageRevision(target: UsageTarget): string {
+    const { name: _displayName, ...configuration } = target.profile
+    return createHash("sha256")
+        .update(JSON.stringify([configuration, target.credentialRevision, target.policy]))
+        .digest("hex")
+}
+
+const subscriptions = new Set([
+    OpenCodeMode.OPEN_CODE_MODE_GO,
+    OpenCodeMode.OPEN_CODE_MODE_GO_PLUS,
+    OpenCodeMode.OPEN_CODE_MODE_GO_TEAMS,
+])
+
+export function usagePolicy({ profile, policy }: UsageTarget): Partial<UsageRefreshPolicy> {
+    if (profile.enabled === false) return { mode: "disabled" }
+    switch (profile.provider) {
+        case "claude-code":
+            return { ...policy, mode: policy?.mode === "disabled" ? "disabled" : "manual" }
+        case "opencode":
+            if (!subscriptions.has(profile.opencode?.mode ?? OpenCodeMode.OPEN_CODE_MODE_UNSPECIFIED)) return { mode: "disabled" }
+            return policy ?? {}
+        case "antigravity":
+        case "deepseek":
+        case "openai-codex":
+            return policy ?? {}
+        default:
+            return { mode: "disabled" }
+    }
+}
+
+function failureReason(error: unknown): string {
+    const message = error instanceof Error ? error.message : "Usage read failed"
+    const safe = message
+        .replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 [redacted]")
+        .replace(/\b(sk|pk|ghp|glpat)-[A-Za-z0-9_-]{8,}/gi, "[redacted]")
+        .replace(/\b([\w-]*(?:token|key|secret|password|authorization))["']?\s*[:=]\s*["']?[^\s&,]+/gi, "$1=[redacted]")
+        .replace(/https?:\/\/\S+/gi, "[url]")
+        .replace(/\s+/g, " ")
+        .trim()
+    return safe.slice(0, 200) || "Usage read failed"
+}
+
+/** Own exactly one provider read. Never start an authentication or billing operation here. */
+export async function readUsage(target: UsageTarget, signal: AbortSignal): Promise<UsageReading> {
+    const { profile } = target
+    if ((profile.provider === "opencode" || profile.provider === "deepseek") && !profile.apiKey?.trim()) {
+        return { kind: "unavailable" }
+    }
+    let handler: UsageHandler | undefined
+    const release = () => {
+        const current = handler
+        handler = undefined
+        current?.abort?.()
+    }
+    try {
+        signal.throwIfAborted()
+        handler = target.buildHandler()
+        if (!handler.getAccountUsage) return { kind: "unsupported" }
+        signal.addEventListener("abort", release, { once: true })
+        const value = await handler.getAccountUsage()
+        if (!value) {
+            if (profile.provider === "openai-codex") return { kind: "unavailable" }
+            return { kind: "failed", message: "Provider returned no usage reading" }
+        }
+        if (value.lastError) return { kind: "failed", message: failureReason(new Error(value.lastError)) }
+        if (value.isAvailable === false && value.remainingBalance === undefined && !value.quotas?.length) {
+            return { kind: "unavailable" }
+        }
+        if (value.remainingBalance !== undefined && !Number.isFinite(value.remainingBalance)) {
+            return { kind: "failed", message: "Invalid account balance" }
+        }
+        return { kind: "success", usage: decorateProviderAccountUsage(profile, value) }
+    } catch (error) {
+        return { kind: "failed", message: failureReason(error) }
+    } finally {
+        signal.removeEventListener("abort", release)
+        release()
+    }
 }
 
 /**
@@ -49,6 +111,8 @@ export function decideAccountUsageRead(
  * able to state its own age. A provider that reports its own retrieval time
  * keeps it.
  */
+export function decorateProviderAccountUsage(profile: ApiProfile, usage: AccountUsage): AccountUsage
+export function decorateProviderAccountUsage(profile: ApiProfile, usage: AccountUsage | undefined): AccountUsage | undefined
 export function decorateProviderAccountUsage(profile: ApiProfile, usage: AccountUsage | undefined): AccountUsage | undefined {
     if (!usage) return undefined
     return {

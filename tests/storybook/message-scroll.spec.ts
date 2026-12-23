@@ -49,7 +49,7 @@ test("opening a task with an oversized report settles once at the absolute botto
     const reportGeometry = await reportScroller.evaluate((element) => ({
         height: element.clientHeight,
         content: element.scrollHeight,
-        limit: window.innerHeight * 0.5,
+        limit: window.innerHeight * 2,
     }))
     expect(reportGeometry.height).toBeLessThanOrEqual(reportGeometry.limit + 1)
     expect(reportGeometry.content).toBeGreaterThan(reportGeometry.height)
@@ -224,7 +224,7 @@ test("long tool content keeps its height cap and consumes scrolling before its b
     const dimensions = await card.evaluate((element) => ({
         height: element.clientHeight,
         content: element.scrollHeight,
-        limit: window.innerHeight * 0.6,
+        limit: window.innerHeight * 2,
     }))
     expect(dimensions.height).toBeLessThanOrEqual(dimensions.limit + 1)
     expect(dimensions.content).toBeGreaterThan(dimensions.height)

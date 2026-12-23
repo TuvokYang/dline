@@ -4,6 +4,7 @@ import {
     resourceRefOf,
     type SemanticInputDocument,
 } from "@shared/input-semantics/document"
+import { StringRequest } from "@shared/proto/dline/common"
 import {
     ChevronRightIcon,
     ChevronUpIcon,
@@ -18,11 +19,12 @@ import {
 import { type ReactElement, useMemo, useState } from "react"
 import { openTaskResource } from "@/components/chat/input/semantic-composer/resource-staging"
 import { UserInputMarkdownBody } from "@/components/chat/UserInputMarkdownBody"
-import { type ResourceChipResolver, ResourceChipResolverContext } from "@/components/common/ResourceChip"
+import { ResourceChip, type ResourceChipResolver, ResourceChipResolverContext } from "@/components/common/ResourceChip"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { FileServiceClient } from "@/services/grpc-client"
 import { markDocumentResources } from "@/services/input-semantics/highlight"
 import { QueueModeIcon, SteeringModeIcon } from "./InputQueueModeIcons"
 
@@ -110,8 +112,38 @@ function resourceChipResolverOf(document: SemanticInputDocument): ResourceChipRe
         if (!node) return undefined
         const resource = resourceRefOf(document, node)
         const openable = resource?.owner.kind === "task"
-        return { node, resource, onOpen: openable ? () => void openTaskResource(resource) : undefined }
+        return {
+            node,
+            resource,
+            imagePreview: node.kind === "image",
+            onOpen: openable ? () => void openTaskResource(resource) : undefined,
+        }
     }
+}
+
+function LegacyImages({ images }: { images: readonly string[] }) {
+    const { t } = useUiTranslation()
+    return (
+        <div className="flex flex-wrap gap-1 empty:hidden">
+            {images.map((src, index) => {
+                if (!/^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[a-z0-9+/]+=*$/i.test(src)) return null
+                const displayName = t("shell.thumbnails.imageAlt", { index: index + 1 })
+                return (
+                    <ResourceChip
+                        imagePreview
+                        key={displayName}
+                        node={{ kind: "image", displayName, entityId: displayName, resourceId: displayName }}
+                        onOpen={() => {
+                            void FileServiceClient.openImage(StringRequest.create({ value: src })).catch(() =>
+                                console.warn("Could not open queued image"),
+                            )
+                        }}
+                        thumbnailUrl={src}
+                    />
+                )
+            })}
+        </div>
+    )
 }
 
 /**
@@ -133,6 +165,7 @@ function QueuedEntryBody({ entry }: { entry: InputQueuePanelEntry }) {
                 testId={`input-queue-markdown-${entry.id}`}
                 variant={entry.mode === "steering" ? "steering-pending" : "queued-pending"}
             />
+            {!document?.nodes.some(isResourceNode) && entry.images.length > 0 && <LegacyImages images={entry.images} />}
         </ResourceChipResolverContext.Provider>
     )
 }
@@ -169,6 +202,7 @@ export function InputQueuePanel({
         return null
     }
 
+    const Chevron = expanded ? ChevronUpIcon : ChevronRightIcon
     const steeringCount = entries.filter((entry) => entry.mode === "steering").length
     const pausedCount = entries.filter((entry) => entry.paused).length
     const syncing = entries.some((entry) => entry.syncing)
@@ -180,23 +214,23 @@ export function InputQueuePanel({
     )
 
     return (
-        <div className="w-full min-w-0" data-testid="input-queue-root">
+        <div className="composer-queue w-full min-w-0 pb-1" data-testid="input-queue-root">
             <Popover onOpenChange={setExpanded} open={expanded}>
                 <PopoverTrigger asChild>
                     <button
                         aria-expanded={expanded}
-                        className="flex w-full items-center gap-1 appearance-none border-0 bg-transparent px-3.5 py-0.5 text-left text-xs text-(--vscode-foreground)"
+                        className="flex w-full items-center gap-1.5 appearance-none border-0 bg-transparent px-3 py-1 text-left text-xs text-(--vscode-foreground) [&>span]:leading-5"
                         data-testid="input-queue-toggle"
                         type="button">
-                        {expanded ? <ChevronUpIcon className="size-3" /> : <ChevronRightIcon className="size-3" />}
+                        <Chevron aria-hidden="true" className="size-[15px] shrink-0" />
                         <span>{t("chatInput.queue.count", { count: entries.length })}</span>
                         {steeringCount > 0 ? (
-                            <span className="ms-[1ch] leading-[14px]" style={{ color: STEERING_ACCENT }}>
+                            <span className="ms-[1ch]" style={{ color: STEERING_ACCENT }}>
                                 {t("chatInput.queue.steeringCount", { count: steeringCount })}
                             </span>
                         ) : null}
                         {pausedCount > 0 && (
-                            <span className="ms-[1ch] leading-[14px] text-(--queue-pause)">
+                            <span className="ms-[1ch] text-(--queue-pause)">
                                 {t("chatInput.queue.pausedCount", { count: pausedCount })}
                             </span>
                         )}

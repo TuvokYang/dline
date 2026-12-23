@@ -95,6 +95,9 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
 
     // SubagentToolHandler
     subagentsDisabled: "Subagents are disabled. Enable them in Settings > Features to use this tool.",
+    subagentImageProfileRequired: "Subagents configured with generate_image require an explicit API Profile.",
+    subagentProfileUnavailable:
+        "API Profile '@PROFILE@' is unavailable or not enabled for subagents. Choose an enabled subagent Profile. The parent Profile was not used.",
 
     // WebFetchToolHandler
     webToolsDisabled: "Dline web tools are currently disabled.",
@@ -136,9 +139,9 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
 
     filesystemInvalid: "Invalid or missing filesystem_operation parameter: @PARAM@. Check the operation's permitted arguments.",
     filesystemResult: "Filesystem operation result: @RESULT@",
-    previewResult: "UI preview result: @RESULT@",
+    previewResult: "preview result: @RESULT@",
     previewError:
-        "UI preview request did not return a result [@CODE@]. If a save was interrupted, do not assume it was published or discarded.",
+        "preview request did not return a result [@CODE@]. If a save was interrupted, do not assume it was published or discarded.",
     filesystemNotApproved: "The filesystem operation has no verified approval for its paths. Nothing was changed.",
     filesystemActionChanged:
         "[filesystem_action_changed] Resolving path aliases changed the approved action between a move and a rename. Nothing was changed. Verify the source and destination before submitting a new call.",

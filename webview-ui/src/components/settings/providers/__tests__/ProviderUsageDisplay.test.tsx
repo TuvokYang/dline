@@ -1,6 +1,7 @@
 import type { AccountUsageData } from "@shared/ExtensionMessage"
 import { OpenAiCodexAuthStatus, type OpenAiCodexAuthStatusResponse } from "@shared/proto/dline/account"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { AccountUsage } from "@shared/proto/dline/state"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { UsageBar } from "@/components/chat/UsageBar"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
@@ -11,6 +12,8 @@ const mocks = vi.hoisted(() => ({
     accountUsage: undefined as AccountUsageData | undefined,
     getOpenAiCodexAuthStatus: vi.fn<() => Promise<OpenAiCodexAuthStatusResponse>>(),
     getProviderUsage: vi.fn(),
+    cancel: vi.fn(),
+    subscribe: vi.fn<(request: { profileId: string }, callbacks: { onResponse: (usage: AccountUsage) => void }) => () => void>(),
 }))
 
 vi.mock("@/context/ExtensionStateContext", () => ({
@@ -25,6 +28,7 @@ vi.mock("@/services/grpc-client", () => ({
     AccountServiceClient: {
         getOpenAiCodexAuthStatus: () => mocks.getOpenAiCodexAuthStatus(),
         getProviderUsage: () => mocks.getProviderUsage(),
+        subscribeToProviderUsage: mocks.subscribe,
         startOpenAiCodexSignIn: vi.fn(),
         completeOpenAiCodexCallbackUri: vi.fn(),
         importOpenAiCodexCredentialJson: vi.fn(),
@@ -54,7 +58,7 @@ function renderUsageSurfaces(usage: AccountUsageData) {
     return render(
         <UiLanguageProvider language="en">
             <UsageBar />
-            <ProviderUsage enabled pollIntervalMs={null} profileId="profile-usage" />
+            <ProviderUsage enabled profileId="profile-usage" />
         </UiLanguageProvider>,
     )
 }
@@ -64,6 +68,79 @@ describe("Provider usage summary and Codex plan presentation", () => {
         vi.clearAllMocks()
         mocks.accountUsage = undefined
         mocks.getProviderUsage.mockResolvedValue({})
+        mocks.subscribe.mockReturnValue(mocks.cancel)
+    })
+
+    it("observes another Profile, retains data on failure, recovers and unsubscribes without a unary request", () => {
+        const card = (id: string) => (
+            <UiLanguageProvider language="en">
+                <ProviderUsage enabled profileId={id} />
+            </UiLanguageProvider>
+        )
+        const { rerender, unmount } = render(card("other"))
+        const [request, stream] = mocks.subscribe.mock.calls[0]
+        expect(request.profileId).toBe("other")
+        const value = { profileId: "other", currency: "USD", remainingBalance: 42, retrievedAt: new Date().toISOString() }
+        act(() => stream.onResponse(AccountUsage.create({ ...value, lastError: "offline" })))
+        expect(screen.getByText(/42/)).toBeVisible()
+        expect(screen.getByRole("status")).toHaveTextContent("Usage lookup failed")
+        act(() => stream.onResponse(AccountUsage.create({ ...value, remainingBalance: 31 })))
+        expect(screen.queryByRole("status")).toBeNull()
+        expect(screen.getByText(/31/)).toBeVisible()
+        rerender(card("next"))
+        expect(mocks.cancel).toHaveBeenCalledTimes(1)
+        act(() => stream.onResponse(AccountUsage.create(value)))
+        expect(screen.queryByText(/42/)).toBeNull()
+        expect(mocks.getProviderUsage).not.toHaveBeenCalled()
+        unmount()
+        expect(mocks.cancel).toHaveBeenCalledTimes(2)
+    })
+
+    it("offers manual refresh before a Claude reading, without any automatic query", async () => {
+        renderUsageSurfaces({ profileId: "profile-usage", providerId: "claude-code", currency: "", isAvailable: false })
+        expect(mocks.getProviderUsage).not.toHaveBeenCalled()
+        const trigger = screen.getByRole("button", { name: "Provider usage" })
+        expect(trigger).not.toHaveTextContent("0%")
+        fireEvent.click(trigger)
+        expect(mocks.getProviderUsage).not.toHaveBeenCalled()
+        mocks.getProviderUsage.mockResolvedValueOnce(AccountUsage.create({ profileId: "profile-usage", lastError: "offline" }))
+        const menu = screen.getByRole("dialog")
+        fireEvent.click(within(menu).getByRole("button", { name: "Refresh Provider usage" }))
+        expect(await within(menu).findByRole("status")).toHaveTextContent("offline")
+        expect(trigger).toBeEmptyDOMElement()
+        expect(mocks.getProviderUsage).toHaveBeenCalledOnce()
+    })
+
+    it("keeps the reading during a rejected manual refresh and clears both detail surfaces on recovery", async () => {
+        const usage = buildOpenCodeUsage({ fiveHour: 3, weekly: 10, monthly: 20 })
+        renderUsageSurfaces(usage)
+        const trigger = screen.getByRole("button", { name: "Provider usage" })
+        fireEvent.click(trigger)
+        const menu = within(screen.getByRole("dialog"))
+        mocks.getProviderUsage.mockRejectedValueOnce(new Error("transport unavailable"))
+        fireEvent.click(menu.getByRole("button", { name: "Refresh Provider usage" }))
+        const failure = (await menu.findByRole("alert")).textContent
+        if (!failure) throw new Error("Missing refresh failure detail")
+        expect(trigger.textContent).toBe("5h: 97%")
+        fireEvent.click(trigger)
+        fireEvent.focus(trigger)
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(failure)
+        fireEvent.blur(trigger)
+        fireEvent.click(trigger)
+        const reopened = within(screen.getByRole("dialog"))
+        mocks.getProviderUsage.mockResolvedValueOnce(
+            AccountUsage.create({
+                profileId: usage.profileId,
+                retrievedAt: new Date().toISOString(),
+                quotas: [{ type: "5hour", label: "5 Hour", shortLabel: "5h", used: 14, limit: 100 }],
+            }),
+        )
+        fireEvent.click(reopened.getByRole("button", { name: "Refresh Provider usage" }))
+        await waitFor(() => expect(trigger.textContent).toBe("5h: 86%"))
+        expect(reopened.queryByRole("alert")).toBeNull()
+        fireEvent.click(trigger)
+        fireEvent.focus(trigger)
+        expect(await screen.findByRole("tooltip")).not.toHaveTextContent(failure)
     })
 
     it.each([
@@ -160,7 +237,7 @@ describe("Provider usage summary and Codex plan presentation", () => {
         expect(screen.getByText("opencode-go")).toBeVisible()
     })
 
-    it("shows failure status and detail in chat bar and settings when initial usage query fails", () => {
+    it("keeps a blank chat trigger for the first failure and exposes details without changing settings", async () => {
         renderUsageSurfaces({
             profileId: "profile-usage",
             providerId: "antigravity",
@@ -170,16 +247,23 @@ describe("Provider usage summary and Codex plan presentation", () => {
             lastAttemptAt: "2026-12-07T15:00:00.000Z",
         })
 
-        expect(screen.getByRole("button", { name: "Provider usage" })).toHaveTextContent("Usage lookup failed")
-        const settingsTrigger = screen.getByRole("button", { name: /Usage Usage lookup failed; retrying/i })
+        const trigger = screen.getByRole("button", { name: "Provider usage" })
+        expect(trigger).toBeEmptyDOMElement()
+        const settingsTrigger = screen.getByRole("button", { name: /^Usage Usage lookup failed$/i })
         expect(settingsTrigger).not.toBeDisabled()
         expect(screen.getByText("Antigravity usage query timed out after 15s.")).toBeVisible()
 
         fireEvent.click(settingsTrigger)
         expect(screen.getByText("Antigravity usage query timed out after 15s.")).toBeVisible()
+        fireEvent.focus(trigger)
+        expect(await screen.findByRole("tooltip")).toHaveTextContent("Antigravity usage query timed out after 15s.")
+        fireEvent.click(trigger)
+        const details = within(screen.getByRole("dialog"))
+        expect(details.getByRole("status")).toHaveTextContent("Antigravity usage query timed out after 15s.")
+        expect(details.getByRole("button", { name: "Refresh Provider usage" })).toBeEnabled()
     })
 
-    it("keeps preserved quota and retrievedAt while displaying refresh failure detail", () => {
+    it("keeps only the preserved quota in chat and shows the age and failure in both details", async () => {
         renderUsageSurfaces({
             profileId: "profile-usage",
             providerId: "antigravity",
@@ -191,11 +275,20 @@ describe("Provider usage summary and Codex plan presentation", () => {
             lastAttemptAt: new Date().toISOString(),
         })
 
-        expect(screen.getByRole("button", { name: "Provider usage" })).toHaveTextContent("5h: 75%")
+        const trigger = screen.getByRole("button", { name: "Provider usage" })
+        expect(trigger.textContent).toBe("5h: 75%")
         expect(screen.getByText(/2m ago/i)).toBeVisible()
 
         fireEvent.click(screen.getByRole("button", { name: "Usage Antigravity 5h 75%" }))
         expect(screen.getByText("Antigravity usage query timed out after 15s.")).toBeVisible()
         expect(screen.getByText(/2m ago/i)).toBeVisible()
+        fireEvent.focus(trigger)
+        const preview = await screen.findByRole("tooltip")
+        expect(preview).toHaveTextContent("Antigravity usage query timed out after 15s.")
+        expect(preview).toHaveTextContent(/2m ago/i)
+        fireEvent.click(trigger)
+        const details = within(screen.getByRole("dialog"))
+        expect(details.getByRole("status")).toHaveTextContent("Antigravity usage query timed out after 15s.")
+        expect(details.getByText(/2m ago/i)).toBeVisible()
     })
 })

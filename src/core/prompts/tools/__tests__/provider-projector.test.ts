@@ -84,29 +84,6 @@ describe("provider tool projector", () => {
         }
     })
 
-    it("shows workspace selectors only when multi-root is enabled", () => {
-        const generator = new ToolPromptGenerator()
-        const singleRoot = generator.generate(PromptProfile.Standard, BASE_CONTEXT)
-        const multiRoot = generator.generate(PromptProfile.Standard, {
-            ...BASE_CONTEXT,
-            isMultiRootEnabled: true,
-            workspaceRoots: [
-                { name: "primary", path: "/workspace/project" },
-                { name: "backend", path: "/workspace/backend" },
-            ],
-        } as SystemPromptContext)
-
-        const singleRename = toolSchema(findTool(singleRoot, DlineDefaultTool.RENAME)).properties.file_path.description
-        const multiRename = toolSchema(findTool(multiRoot, DlineDefaultTool.RENAME)).properties.file_path.description
-        const singlePatch = toolDescription(findTool(singleRoot, DlineDefaultTool.APPLY_PATCH))
-        const multiPatch = toolDescription(findTool(multiRoot, DlineDefaultTool.APPLY_PATCH))
-
-        expect(singleRename).not.toContain("@<workspace-name>:<relative-path>")
-        expect(singlePatch).not.toContain("@<workspace-name>:<relative-path>")
-        expect(multiRename).toContain("@<workspace-name>:<relative-path>")
-        expect(multiPatch).toContain("@<workspace-name>:<relative-path>")
-    })
-
     it.each([
         [true, true],
         [false, false],

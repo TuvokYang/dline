@@ -69,7 +69,7 @@ export function PreviewDisclosure({ children, expansion, bodyClassName, ...heade
     const toggle = expansion?.onToggle ?? (() => setOpen((value) => !value))
 
     return (
-        <section className="preview-disclosure min-w-0 overflow-hidden rounded-lg text-foreground">
+        <section className="preview-disclosure flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg text-foreground">
             <PreviewHeader
                 {...header}
                 controls={hasBody ? id : undefined}

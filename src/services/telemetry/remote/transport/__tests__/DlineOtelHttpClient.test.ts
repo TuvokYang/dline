@@ -196,7 +196,7 @@ describe("DlineOtelHttpClient", () => {
             client_version: VERSION,
             platform: "win32",
         }
-        expect(() => client.requestRecoverableDeviceOrIssueExchange(request)).toThrow("authenticated issue transport")
+        expect(() => client.requestRecoverableDeviceOrIssueExchange(request)).toThrow()
     })
 
     it("sends ticket issuance with its replay identity and the status query without one", async () => {

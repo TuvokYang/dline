@@ -1,3 +1,4 @@
+import { workspaceAccountUsageService } from "@core/account-usage/WorkspaceAccountUsageService"
 import { ClaudeCodeAuthStatusResponse, type ClaudeCodePastedValueRequest } from "@shared/proto/dline/account"
 import { claudeCodeOAuthManager } from "@/integrations/anthropic-claude-code/oauth"
 import { OAuthFlowError } from "@/services/oauth"
@@ -43,6 +44,7 @@ export async function completeClaudeCodeSignIn(
         throw new Error(FAILURE_MESSAGES[code] ?? "Claude Code sign-in could not be completed.")
     }
 
+    workspaceAccountUsageService.invalidateProfile(profile.id)
     const [status, account] = await Promise.all([
         claudeCodeOAuthManager.getAuthStatus(profile.id),
         claudeCodeOAuthManager.getAccount(profile.id),

@@ -29,6 +29,8 @@ export interface DiscoverProviderModelsOptions {
 }
 
 interface CatalogFetch {
+    /** A manual caller can upgrade an in-flight disk lookup before it returns a cache hit. */
+    forceRefresh: boolean
     fetchedAt?: number
     request: Promise<Record<string, ModelInfo>>
 }
@@ -50,6 +52,7 @@ export async function discoverProviderModels(
         ? { imageModelsOnly: credentials?.imageModelsOnly }
         : (credentials ?? resolveSavedCredentials(providerId))
     if (source.requiresApiKey && !resolved.apiKey) {
+        if (options?.throwOnError) throw new Error(`${source.providerName} model listing requires an API key`)
         return {}
     }
 
@@ -78,17 +81,21 @@ export async function discoverProviderModels(
         if (!fetched || stale) {
             const entries = cache
             const previous = fetched
-            const lookup: CatalogFetch = { request: Promise.resolve({}) }
+            const lookup: CatalogFetch = { forceRefresh, request: Promise.resolve({}) }
             // Register before the first await so a concurrent caller joins this
             // request instead of starting a second one.
             lookup.request = (async () => {
+                if (!previous) Logger.debug(`[ModelDiscovery] Reading listing cache provider=${providerId}`)
                 const cached = previous ? undefined : await readCachedListing(key).catch(() => undefined)
-                if (cached && !forceRefresh && Date.now() - cached.fetchedAt < MODEL_LIST_TTL_MS) {
+                if (cached && !lookup.forceRefresh && Date.now() - cached.fetchedAt < MODEL_LIST_TTL_MS) {
+                    Logger.debug(`[ModelDiscovery] Disk cache hit provider=${providerId}`)
                     lookup.fetchedAt = cached.fetchedAt
                     return cached.models
                 }
                 try {
+                    Logger.debug(`[ModelDiscovery] Fetching listing provider=${providerId}`)
                     const models = await source.fetchModels({ ...resolved, catalogKey, signal: options?.signal })
+                    Logger.debug(`[ModelDiscovery] Listing received provider=${providerId} models=${Object.keys(models).length}`)
                     // An empty public plan cannot replace a good listing. A private list may legitimately be empty.
                     const hasModels = Object.keys(models).length > 0
                     if (source.publicCatalog && !hasModels) {
@@ -107,26 +114,35 @@ export async function discoverProviderModels(
                     }
                     return models
                 } catch (error) {
+                    // Restore the last good listing without turning a shared failure
+                    // into success. Each caller applies its own error policy below.
                     if (previous) {
                         entries.set(key, previous)
-                        throw error
-                    }
-                    entries.delete(key)
-                    // An unreachable vendor still answers from the last persisted listing,
-                    // unless the caller asked to observe the failure.
-                    if (cached && options?.throwOnError !== true) {
-                        lookup.fetchedAt = cached.fetchedAt
-                        return cached.models
+                    } else if (cached) {
+                        entries.set(key, {
+                            forceRefresh: false,
+                            fetchedAt: cached.fetchedAt,
+                            request: Promise.resolve(cached.models),
+                        })
+                    } else {
+                        entries.delete(key)
                     }
                     throw error
                 }
             })()
             entries.set(key, lookup)
             fetched = lookup
+        } else if (fetched.fetchedAt === undefined) {
+            // If HTTP has already started both callers await that same request.
+            fetched.forceRefresh ||= forceRefresh
+            Logger.debug(`[ModelDiscovery] Joining listing provider=${providerId}`)
+        } else {
+            Logger.debug(`[ModelDiscovery] Memory cache hit provider=${providerId}`)
         }
         const models = await fetched.request
         const persist = options?.persist === true && !resolved.imageModelsOnly && fetched.fetchedAt !== undefined
         if (persist && Object.keys(models).length > 0) {
+            Logger.debug(`[ModelDiscovery] Persisting catalog provider=${providerId}`)
             await persistProviderCatalog({
                 providerId: catalogKey,
                 providerName: source.providerName,

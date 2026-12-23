@@ -4,8 +4,10 @@ import {
     TaskNotice_Mode,
     type TaskNoticeRequest,
 } from "@shared/proto/dline/ui"
-import { UiServiceClient } from "@/services/grpc-client"
+import type { UiServiceClient } from "@/services/grpc-client"
 import type { ReviewDecision, ReviewItem, ReviewRequest, ReviewState } from "./QuickReview"
+
+export type NoticeClient = Pick<typeof UiServiceClient, "subscribeToTaskNotices" | "actOnTaskNotice">
 
 const RESULT_LINGER_MS = 3_000
 const RECENTLY_CLOSED_LIMIT = 256
@@ -67,10 +69,14 @@ export class TaskNoticeController {
     private readonly closed = new Set<string>()
     private disposed = false
 
-    constructor(private readonly update: (items: readonly ReviewItem[]) => void) {}
+    constructor(
+        private readonly client: NoticeClient,
+        private readonly update?: (items: readonly ReviewItem[]) => void,
+    ) {}
 
     receive = (notice: TaskNotice): void => {
         if (this.disposed || !notice.id || notice.mode === TaskNotice_Mode.NONE || this.closed.has(notice.id)) return
+        if (notice.mode === TaskNotice_Mode.CARD && !this.update) return
         let entry = this.entries.get(notice.id)
         if (!entry) {
             entry = {
@@ -124,7 +130,8 @@ export class TaskNoticeController {
         if (this.disposed || !entry?.item || entry.focusing) return
         entry.focusing = true
         // Focusing neither answers the notice nor takes the submission lock.
-        void UiServiceClient.actOnTaskNotice({ id, action: Action.FOCUS })
+        void this.client
+            .actOnTaskNotice({ id, action: Action.FOCUS })
             .catch((error) => console.warn("Could not focus task notice:", error))
             .finally(() => {
                 entry.focusing = false
@@ -186,7 +193,7 @@ export class TaskNoticeController {
 
     private async submitRequest(entry: NoticeEntry, token: symbol, request: TaskNoticeRequest, success: ReviewState) {
         try {
-            const response = await UiServiceClient.actOnTaskNotice(request)
+            const response = await this.client.actOnTaskNotice(request)
             if (this.disposed || entry.submission !== token || entry.terminal) return
             if (response.accepted) {
                 this.finish(entry, success)
@@ -344,12 +351,12 @@ export class TaskNoticeController {
 
     private signal(id: string, action: Action): void {
         if (this.disposed) return
-        void UiServiceClient.actOnTaskNotice({ id, action }).catch((error) =>
-            console.warn("Could not acknowledge task notice:", error),
-        )
+        void this.client
+            .actOnTaskNotice({ id, action })
+            .catch((error) => console.warn("Could not acknowledge task notice:", error))
     }
 
     private publish(): void {
-        if (!this.disposed) this.update([...this.entries.values()].flatMap((entry) => (entry.item ? [entry.item] : [])))
+        if (!this.disposed) this.update?.([...this.entries.values()].flatMap((entry) => (entry.item ? [entry.item] : [])))
     }
 }

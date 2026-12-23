@@ -10,14 +10,15 @@ import {
     type TaskNoticeResult,
 } from "@shared/proto/dline/ui"
 import { Logger } from "@shared/services/Logger"
+import type { DesktopDelivery } from "./DesktopDelivery"
 
 export interface NoticeHost {
+    readonly native?: DesktopDelivery
     readonly remote?: string
     readonly desktop: boolean
-    focused(): boolean
+    focused(): boolean | Promise<boolean>
     language(): string
     recipient(accept: (controller: Controller) => boolean, visibleOnly: boolean): Controller | undefined
-    reveal(): Promise<Controller | undefined>
     focus(target: TaskFocusTarget): Promise<void>
     prompt(body: string, action: string): Promise<boolean>
 }
@@ -26,7 +27,7 @@ export interface ReviewSource {
     readonly owner: Controller
     readonly card: TaskNoticeCard
     current(): boolean
-    respond(request: TaskNoticeRequest): Promise<TaskNoticeResult>
+    respond(request: TaskNoticeRequest, stillCurrent: () => boolean): Promise<TaskNoticeResult>
 }
 
 type Send = (notice: TaskNotice) => Promise<void>
@@ -58,11 +59,6 @@ export class WindowNotices {
 
     subscribe(controller: Controller, send: Send): () => void {
         this.streams.set(controller, send)
-        for (const entry of this.entries.values()) {
-            if (entry.recipient === controller && entry.mode === Mode.CARD && entry.review?.current()) {
-                this.deliver(entry, controller, Mode.CARD)
-            }
-        }
         return () => {
             if (this.streams.get(controller) === send) this.streams.delete(controller)
         }
@@ -75,35 +71,71 @@ export class WindowNotices {
             if (oldest) this.retire(oldest, Mode.EXPIRED)
         }
         this.entries.set(entry.id, entry)
-        const desktop = this.host.desktop && !this.host.focused()
-        const recipient = this.host.recipient((candidate) => this.streams.has(candidate), !desktop)
-        if (recipient && (desktop || review)) this.deliver(entry, recipient, desktop ? Mode.DESKTOP : Mode.CARD)
-        else this.fallback(entry)
+        if (this.host.native) {
+            this.deliverNative(entry, this.host.native, review ? Mode.CARD : Mode.DESKTOP)
+        } else {
+            void this.deliverClient(entry).catch(() => this.fallback(entry))
+        }
         return () => this.retire(entry, Mode.RESOLVED)
     }
 
-    private deliver(entry: Entry, controller: Controller, mode: Mode.CARD | Mode.DESKTOP): void {
+    private async deliverClient(entry: Entry): Promise<void> {
+        const state = this.host.desktop ? this.host.focused() : true
+        const focused = typeof state === "boolean" ? state : await state
+        if (this.entries.get(entry.id) !== entry) return
+        const recipient = focused ? undefined : this.host.recipient((candidate) => this.streams.has(candidate), false)
+        if (recipient) this.deliverBanner(entry, recipient)
+        else this.fallback(entry)
+    }
+
+    private deliverNative(entry: Entry, delivery: DesktopDelivery, mode: Mode.CARD | Mode.DESKTOP): void {
+        const { id, review } = entry
+        entry.mode = mode
+        const notice = TaskNotice.create({
+            id,
+            mode,
+            title: review ? "Dline" : entry.action,
+            body: entry.body,
+            card: mode === Mode.CARD ? review?.card : undefined,
+        })
+        void delivery
+            .show(
+                notice,
+                (request) => {
+                    if (request.id !== id || this.entries.get(id) !== entry) return Promise.resolve(stale)
+                    if (mode === Mode.CARD) return this.reviewAction(entry, id, request)
+                    // Plain reminders are never an approval surface, even for a live review.
+                    return request.action === Action.FOCUS ? this.open(entry) : Promise.resolve(invalid)
+                },
+                () => {
+                    if (this.entries.get(id) === entry) this.retire(entry)
+                },
+            )
+            .catch(() => {
+                if (this.entries.get(id) !== entry) return
+                if (mode === Mode.CARD && review?.current()) {
+                    this.retire(entry)
+                    Logger.warn("[Notifications] Interactive delivery failed; sending a view-only desktop notice")
+                    entry.id = randomUUID()
+                    this.entries.set(entry.id, entry)
+                    this.deliverNative(entry, delivery, Mode.DESKTOP)
+                } else {
+                    this.fallback(entry)
+                }
+            })
+    }
+
+    private deliverBanner(entry: Entry, controller: Controller): void {
         const send = this.streams.get(controller)
         if (!send) {
             this.fallback(entry)
             return
         }
-        // A card on the same surface replaces its banner. WITHDRAW would tombstone its id.
-        if (entry.recipient === controller) this.confirm(entry)
-        else this.stopDelivery(entry)
         entry.recipient = controller
-        entry.mode = mode
+        entry.mode = Mode.DESKTOP
         const timer = setTimeout(() => this.fallback(entry), ACK_TIMEOUT_MS)
         entry.timeout = timer.unref()
-        const notice = TaskNotice.create({
-            id: entry.id,
-            mode,
-            title: "Dline",
-            body: entry.body,
-            // No remote clock comparison: the host owns the timeout and sends a withdrawal.
-            expiresAt: 0,
-            card: mode === Mode.CARD ? entry.review?.card : undefined,
-        })
+        const notice = TaskNotice.create({ id: entry.id, mode: Mode.DESKTOP, title: "Dline", body: entry.body })
         void send(notice).catch(() => {
             if (entry.timeout === timer) this.fallback(entry)
         })
@@ -121,10 +153,13 @@ export class WindowNotices {
         this.entries.delete(entry.id)
         entry.id = randomUUID()
         this.entries.set(entry.id, entry)
+        const zh = this.host.language() === "zh-CN"
+        const action = entry.review || this.host.native ? (zh ? "查看任务" : "View task") : entry.action
+        const body = this.host.native && !entry.review ? (zh ? "Dline：任务已完成" : "Dline: Task completed") : entry.body
         void this.host
-            .prompt(entry.body, entry.action)
+            .prompt(body, action)
             .then(async (chosen) => {
-                if (chosen) await this.open(entry)
+                if (chosen && (!entry.review || entry.review.current())) await this.open(entry)
                 else this.retire(entry)
             })
             .catch(() => {
@@ -135,67 +170,34 @@ export class WindowNotices {
 
     private async open(entry: Entry): Promise<TaskNoticeResult> {
         if (!this.entries.has(entry.id)) return stale
-        if (!entry.review) {
-            this.retire(entry)
-            await this.host.focus(entry.target)
-            return accepted
-        }
-        const id = entry.id
-        let recipient = this.host.recipient((candidate) => this.streams.has(candidate), true)
-        if (!recipient) {
-            entry.timeout = setTimeout(() => this.fallback(entry), ACK_TIMEOUT_MS).unref()
-            try {
-                recipient = await this.host.reveal()
-            } catch {
-                Logger.warn("[Notifications] Could not reveal a quick review surface")
-            }
-        }
-        if (this.entries.get(id) !== entry) return stale
-        this.confirm(entry)
-        if (!entry.review.current()) {
-            this.retire(entry, Mode.EXPIRED)
-            return stale
-        }
-        if (!recipient) {
-            this.fallback(entry)
-            return stale
-        }
-        if (!this.streams.has(recipient)) {
-            // Focusing the sidebar may create its document. Its subscription completes the handoff.
-            this.stopDelivery(entry)
-            entry.recipient = recipient
-            entry.mode = Mode.CARD
-            entry.timeout = setTimeout(() => this.fallback(entry), ACK_TIMEOUT_MS).unref()
-            return accepted
-        }
-        this.deliver(entry, recipient, Mode.CARD)
+        this.retire(entry)
+        await this.host.focus(entry.target)
         return accepted
     }
 
     async act(controller: Controller, request: TaskNoticeRequest): Promise<TaskNoticeResult> {
         const entry = this.entries.get(request.id)
-        if (!entry || entry.recipient !== controller || !this.streams.has(controller)) return stale
-        if (entry.review && !entry.review.current()) {
+        if (!entry || entry.recipient !== controller || !this.streams.has(controller) || entry.mode !== Mode.DESKTOP) return stale
+        switch (request.action) {
+            case Action.SHOWN:
+                this.confirm(entry)
+                return accepted
+            case Action.UNAVAILABLE:
+                this.fallback(entry)
+                return accepted
+            case Action.OPEN:
+                return this.open(entry)
+            default:
+                return invalid
+        }
+    }
+
+    private async reviewAction(entry: Entry, id: string, request: TaskNoticeRequest): Promise<TaskNoticeResult> {
+        if (request.id !== id || this.entries.get(id) !== entry || entry.mode !== Mode.CARD || !entry.review) return stale
+        if (!entry.review.current()) {
             this.retire(entry, Mode.EXPIRED)
             return stale
         }
-        if (entry.mode === Mode.DESKTOP) {
-            switch (request.action) {
-                case Action.SHOWN:
-                    this.confirm(entry)
-                    return accepted
-                case Action.UNAVAILABLE:
-                    this.fallback(entry)
-                    return accepted
-                case Action.OPEN:
-                    this.confirm(entry)
-                    return this.open(entry)
-                default:
-                    return invalid
-            }
-        }
-        if (entry.mode !== Mode.CARD || !entry.review) return invalid
-        this.confirm(entry)
         switch (request.action) {
             case Action.RECEIVED:
                 return accepted
@@ -211,7 +213,8 @@ export class WindowNotices {
                 if (entry.submitting) return { accepted: false, result: "duplicate_response" }
                 entry.submitting = true
                 try {
-                    const result = await entry.review.respond(request)
+                    const review = entry.review
+                    const result = await review.respond(request, () => this.entries.get(id) === entry && review.current())
                     if (result.accepted || !entry.review.current()) this.retire(entry, Mode.RESOLVED)
                     return result
                 } finally {
@@ -229,8 +232,8 @@ export class WindowNotices {
 
     private stopDelivery(entry: Entry, mode = Mode.WITHDRAW): void {
         this.confirm(entry)
-        // The submitting surface gets the precise result from its RPC, not an early 'handled elsewhere'.
-        const send = !(entry.submitting && mode === Mode.RESOLVED) && entry.recipient && this.streams.get(entry.recipient)
+        if (!entry.recipient) this.host.native?.retire(entry.id, mode)
+        const send = entry.recipient && this.streams.get(entry.recipient)
         entry.recipient = undefined
         entry.mode = undefined
         if (send) void send(TaskNotice.create({ id: entry.id, mode })).catch(() => undefined)

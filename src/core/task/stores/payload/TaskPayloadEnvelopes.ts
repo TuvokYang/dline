@@ -285,6 +285,9 @@ export interface ProviderBlockOutput {
 
 export interface ToolInvocationEnvelope {
     readonly kind: "tool_invocation"
+    /** Approval base; never part of provider arguments or assistant history. */
+    readonly todoRevision?: number
+    readonly todoSelectionRequired?: true
     readonly workingDirectory?: string
     readonly disposition?: "away_feedback_only"
     /** The original admission grant; execution must not retain a workspace grant after Away stops. */

@@ -1,8 +1,12 @@
 import type { ExtensionState } from "@shared/ExtensionMessage"
 import type { WorkspaceLocation, WorktreeLocation } from "@shared/multi-root/types"
 import { Folder, GitBranch, type LucideIcon } from "lucide-react"
-import { useRef, useState } from "react"
+import { useCallback, useState } from "react"
 import { Popover } from "@/components/ui/popover"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import MergeActionButton from "@/components/worktrees/MergeActionButton"
+import MergeWorktreeModal from "@/components/worktrees/MergeWorktreeModal"
+import { useWorktreeList } from "@/components/worktrees/worktreeList"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { WorktreeServiceClient } from "@/services/grpc-client"
 import { ComposerMenu, ComposerMenuTitle } from "./ComposerMenu"
@@ -13,9 +17,13 @@ interface WorkspaceProps {
     primary: number
     worktreesEnabled?: ExtensionState["worktreesEnabled"]
     directory?: ExtensionState["commandDirectory"]
+    onManageWorktrees?: () => void
 }
 
-async function requestDirectory(directory: NonNullable<WorkspaceProps["directory"]>, rootPath: string, selectPath?: string) {
+type DirectoryTarget = { taskId: string; taskInstanceId: string }
+
+/** Commit one directory choice for the task opening; the list itself never uses this RPC. */
+async function requestDirectory(directory: DirectoryTarget, rootPath: string, selectPath: string) {
     const { taskId, taskInstanceId } = directory
     const result = await WorktreeServiceClient.commandDirectory({
         metadata: undefined,
@@ -25,7 +33,6 @@ async function requestDirectory(directory: NonNullable<WorkspaceProps["directory
         selectPath,
     })
     if (result.error) throw new Error(result.error)
-    return result.linked.map(({ path, branch, commitHash }) => ({ path, branch, commit: commitHash }))
 }
 
 function folderName(root: WorkspaceLocation): string {
@@ -39,44 +46,66 @@ interface MenuProps<T extends { path: string }> {
     value: T
     choices: readonly T[]
     name: (entry: T) => string
-    select: (path: string) => void | Promise<unknown>
-    load?: () => Promise<readonly T[]>
+    select: (path: string) => unknown
+    /** Shows the loading status while the first list answer is pending. */
+    loading?: boolean
+    /** Reports a failed list load while the current choices stay usable. */
+    error?: string
+    /** Tells the owner when the menu opens or closes so polling runs only while open. */
+    onOpenChange?: (open: boolean) => void
     description?: string
+    /** Label for an entry's merge action; absent when the entry cannot be merged into `value`. */
+    mergeLabel?: (entry: T) => string | undefined
+    onMerge?: (entry: T) => void
+    manageLabel?: string
+    onManage?: () => void
 }
 
 function LocationMenu<T extends { path: string }>(props: MenuProps<T>) {
-    const { label, icon: Icon, testId, value, name, select, description, load } = props
+    const {
+        label,
+        icon: Icon,
+        testId,
+        value,
+        choices,
+        name,
+        select,
+        loading = false,
+        error,
+        onOpenChange,
+        description,
+        mergeLabel,
+        onMerge,
+        manageLabel,
+        onManage,
+    } = props
     const { t } = useUiTranslation()
     const [open, setOpen] = useState(false)
-    const [loaded, setLoaded] = useState<readonly T[]>()
-    const [status, setStatus] = useState<"loading" | "saving" | "failed">()
-    const generation = useRef(0)
-    const choices = loaded ?? props.choices
-    const changeOpen = async (next: boolean) => {
-        const request = ++generation.current
+    const [status, setStatus] = useState<"saving" | "failed">()
+    const message = status ?? (loading ? "loading" : error ? "failed" : undefined)
+    const busy = loading || status === "saving"
+    const changeOpen = (next: boolean) => {
         setOpen(next)
-        setLoaded(undefined)
         setStatus(undefined)
-        if (!next || !load) return
-        setStatus("loading")
-        try {
-            const entries = await load()
-            if (generation.current !== request) return
-            setLoaded(entries)
-            setStatus(undefined)
-        } catch {
-            if (generation.current === request) setStatus("failed")
-        }
+        onOpenChange?.(next)
     }
     const choose = async (path: string) => {
-        const request = ++generation.current
+        if (status === "saving") return
         setStatus("saving")
         try {
             await select(path)
-            if (generation.current === request) await changeOpen(false)
+            changeOpen(false)
         } catch {
-            if (generation.current === request) setStatus("failed")
+            setStatus("failed")
         }
+    }
+    const merge = (entry: T) => {
+        changeOpen(false)
+        onMerge?.(entry)
+    }
+    const manage = () => {
+        changeOpen(false)
+        onManage?.()
     }
     return (
         <Popover onOpenChange={changeOpen} open={open}>
@@ -93,24 +122,46 @@ function LocationMenu<T extends { path: string }>(props: MenuProps<T>) {
             </ComposerMenuButton>
             <ComposerMenu aria-label={label} className="w-[320px] break-all">
                 <ComposerMenuTitle>{label}</ComposerMenuTitle>
-                {status && (
-                    <div className="px-3 py-1" role={status === "failed" ? "alert" : "status"}>
-                        {t(`chatInput.location.${status}`)}
+                {message && (
+                    <div className="px-3 py-1" role={message === "saving" || message === "loading" ? "status" : "alert"}>
+                        {t(`chatInput.location.${message}`)}
                     </div>
                 )}
                 {choices.length > 1 || choices[0]?.path !== value.path ? (
-                    choices.map((entry) => (
-                        <button
-                            aria-pressed={entry.path === value.path}
-                            className="flex w-full cursor-pointer flex-col gap-0.5 border-0 bg-transparent px-3 py-2 text-left text-xs text-foreground hover:bg-list-hover aria-pressed:bg-foreground/10"
-                            disabled={status === "saving" || status === "loading"}
-                            key={entry.path}
-                            onClick={() => void choose(entry.path)}
-                            type="button">
-                            <span>{name(entry)}</span>
-                            {name(entry) !== entry.path && <span className="font-mono text-description">{entry.path}</span>}
-                        </button>
-                    ))
+                    choices.map((entry) => {
+                        const mergeText = mergeLabel?.(entry)
+                        return (
+                            <div className="flex items-center gap-0.5" key={entry.path}>
+                                <button
+                                    aria-pressed={entry.path === value.path}
+                                    className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 border-0 bg-transparent px-3 py-2 text-left text-xs text-foreground hover:bg-list-hover aria-pressed:bg-foreground/10"
+                                    disabled={busy}
+                                    onClick={() => void choose(entry.path)}
+                                    type="button">
+                                    <span>{name(entry)}</span>
+                                    {name(entry) !== entry.path && (
+                                        <span className="font-mono text-description">{entry.path}</span>
+                                    )}
+                                </button>
+                                {mergeText && onMerge && (
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <MergeActionButton
+                                                className="mr-1"
+                                                disabled={busy}
+                                                label={mergeText}
+                                                onClick={() => merge(entry)}
+                                            />
+                                        </TooltipTrigger>
+                                        {/* The composer menu is a z-[2000] portal; keep this label above it. */}
+                                        <TooltipContent className="z-[2100]" side="left">
+                                            {mergeText}
+                                        </TooltipContent>
+                                    </Tooltip>
+                                )}
+                            </div>
+                        )
+                    })
                 ) : (
                     <div className="px-3 py-2">
                         <div className="font-medium">{name(value)}</div>
@@ -118,6 +169,17 @@ function LocationMenu<T extends { path: string }>(props: MenuProps<T>) {
                     </div>
                 )}
                 {description && <div className="select-text px-3 py-2 text-description">{description}</div>}
+                {manageLabel && onManage && (
+                    <div className="border-t" style={{ borderColor: "var(--vscode-dropdown-border)" }}>
+                        <button
+                            className="flex w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent px-3 py-2 text-left text-xs text-foreground hover:bg-list-hover"
+                            onClick={manage}
+                            type="button">
+                            <GitBranch className="size-3.5 shrink-0 text-description" />
+                            {manageLabel}
+                        </button>
+                    </div>
+                )}
             </ComposerMenu>
         </Popover>
     )
@@ -127,37 +189,77 @@ function WorktreeDetails({
     root,
     current,
     directory,
+    onManageWorktrees,
 }: {
     root: WorkspaceLocation
     current: WorktreeLocation
     directory?: WorkspaceProps["directory"]
+    onManageWorktrees?: () => void
 }) {
     const { t } = useUiTranslation()
     const [cwd, setCwd] = useState(current.path)
-    const linked = root.linkedWorktrees ?? []
-    const tree = directory?.worktree ?? linked.find((entry) => entry.path === cwd) ?? current
-    const load = directory ? async () => [current, ...(await requestDirectory(directory, root.path))] : undefined
+    const [open, setOpen] = useState(false)
+    const [mergeSource, setMergeSource] = useState<WorktreeLocation | null>(null)
+    const list = useWorktreeList({
+        rootPath: root.path,
+        active: open,
+        loadFailedMessage: t("shell.worktrees.loadFailed"),
+    })
+    const listed = list.entries?.filter((entry) => !entry.isBare)
+    const listedCurrent = listed?.find((entry) => entry.isCurrent)
+    const browsed = listed?.find((entry) => entry.path === cwd)
+    const tree = directory?.worktree ?? browsed ?? listedCurrent ?? current
+    const choices = listed && listed.length > 0 ? listed : [current]
     const name = (entry: WorktreeLocation) =>
         entry.branch || `${t("chatInput.welcome.detached")} ${entry.commit?.slice(0, 8) ?? ""}`.trim()
+    const targetBranch = tree.branch
+    const mergeLabel = (entry: WorktreeLocation) =>
+        targetBranch && entry.path !== tree.path && entry.branch
+            ? t("shell.worktrees.action.mergeInto", { branch: targetBranch })
+            : undefined
+    // The repository's own worktree stands for the workspace folder; selecting it clears the override.
+    const currentPath = listedCurrent?.path ?? current.path
+    const select = useCallback(
+        (path: string) => {
+            if (!directory) return setCwd(path)
+            return requestDirectory(directory, root.path, path === currentPath ? root.path : path)
+        },
+        [directory, root.path, currentPath],
+    )
     return (
-        <LocationMenu
-            choices={[current, ...linked]}
-            description={tree.commit}
-            icon={GitBranch}
-            label={t("chatInput.location.worktree")}
-            load={load}
-            name={name}
-            select={(path) =>
-                directory ? requestDirectory(directory, root.path, path === current.path ? root.path : path) : setCwd(path)
-            }
-            testId="worktree-indicator"
-            value={tree}
-        />
+        <>
+            <LocationMenu
+                choices={choices}
+                error={list.error}
+                icon={GitBranch}
+                label={t("chatInput.location.worktree")}
+                loading={list.loading}
+                manageLabel={onManageWorktrees ? t("chatInput.location.manage") : undefined}
+                mergeLabel={targetBranch ? mergeLabel : undefined}
+                name={name}
+                onManage={onManageWorktrees}
+                onMerge={setMergeSource}
+                onOpenChange={setOpen}
+                select={select}
+                testId="worktree-indicator"
+                value={tree}
+            />
+            {mergeSource?.branch && targetBranch && (
+                <MergeWorktreeModal
+                    key={mergeSource.path}
+                    onClose={() => setMergeSource(null)}
+                    onMerged={() => void list.refresh()}
+                    rootPath={root.path}
+                    source={{ path: mergeSource.path, branch: mergeSource.branch }}
+                    targetBranch={targetBranch}
+                />
+            )}
+        </>
     )
 }
 
 /** A writable opening displays only host-confirmed values. Without one the picker is a local inspector. */
-export function WorkspaceIndicator({ roots, primary, worktreesEnabled, directory }: WorkspaceProps) {
+export function WorkspaceIndicator({ roots, primary, worktreesEnabled, directory, onManageWorktrees }: WorkspaceProps) {
     const { t } = useUiTranslation()
     const [selected, select] = useState<string>()
     const root = roots.find((entry) => entry.path === (directory?.rootPath ?? selected)) ?? roots[primary] ?? roots[0]
@@ -175,7 +277,7 @@ export function WorkspaceIndicator({ roots, primary, worktreesEnabled, directory
             {roots.length > 1 && (
                 <LocationMenu
                     choices={roots}
-                    description={directory || root.linkedWorktrees ? t("chatInput.location.scope") : undefined}
+                    description={directory ? t("chatInput.location.scope") : undefined}
                     icon={Folder}
                     label={t("chatInput.location.workspace")}
                     name={label}
@@ -184,7 +286,15 @@ export function WorkspaceIndicator({ roots, primary, worktreesEnabled, directory
                     value={root}
                 />
             )}
-            {tree && <WorktreeDetails current={tree} directory={directory} key={root.path} root={root} />}
+            {tree && (
+                <WorktreeDetails
+                    current={tree}
+                    directory={directory}
+                    key={root.path}
+                    onManageWorktrees={onManageWorktrees}
+                    root={root}
+                />
+            )}
         </div>
     )
 }

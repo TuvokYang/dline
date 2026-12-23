@@ -54,7 +54,7 @@ function presentationContainerClassName(kind: PresentationKind): string | undefi
         return "approval-viewport overflow-y-auto overscroll-x-contain"
     }
     if (kind === "make_plan" || kind === "report_bug") {
-        return "max-h-[80vh] overflow-y-auto overscroll-x-contain"
+        return "max-h-[60vh] overflow-y-auto overscroll-x-contain"
     }
     return undefined
 }

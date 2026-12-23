@@ -203,6 +203,6 @@ Anyone can contribute code to Dline, but we ask that you follow these guidelines
 
 ## Contribution Agreement
 
-By submitting a pull request, you agree that your contributions will be licensed under the same license as the project ([Apache 2.0](LICENSE)).
+By submitting a pull request, you agree that your contributions will be licensed under the same license as the project ([Apache 2.0-NC](LICENSE)).
 
 Contributing to Dline includes code, documentation, tests, and review. Thank you for helping improve the project.

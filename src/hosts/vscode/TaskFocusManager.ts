@@ -7,6 +7,7 @@ import type { TaskFocusTarget } from "@/shared/ExtensionMessage"
 import { Logger } from "@/shared/services/Logger"
 
 const FOCUS_PATH = "/notification/"
+const WINDOW_PATH = `${FOCUS_PATH}window`
 const MAX_TARGETS = 256
 
 /** Only this extension host can resolve its own notification links. Never take a task id from an external URI. */
@@ -31,6 +32,8 @@ export class TaskFocusManager {
 
     async handleUri(uri: Pick<vscode.Uri, "scheme" | "authority" | "path">): Promise<boolean> {
         if (!uri.path.startsWith(FOCUS_PATH)) return false
+        // Native receipts already selected the task in the originating host.
+        if (uri.path === WINDOW_PATH) return true
         const target = this.targets.get(uri.path)
         if (!target || uri.scheme !== vscode.env.uriScheme || uri.authority !== this.extensionId) return true
         try {
@@ -41,12 +44,41 @@ export class TaskFocusManager {
         return true
     }
 
+    /** Select the task directly. A window-only URI requests foreground activation,
+     * but even a rejected protocol launch must not lose or repeat the task jump. */
+    async activate(target: TaskFocusTarget): Promise<void> {
+        const foreground = vscode.window.state.focused ? undefined : this.raiseWindow()
+        await this.focus(target)
+        await foreground
+    }
+
+    private async raiseWindow(): Promise<void> {
+        try {
+            const uri = vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: this.extensionId, path: WINDOW_PATH })
+            const external = await vscode.env.asExternalUri(uri)
+            if (
+                external.scheme === uri.scheme &&
+                external.authority === uri.authority &&
+                (await vscode.env.openExternal(external))
+            ) {
+                return
+            }
+        } catch {
+            // Do not log the resolved URI or its window token.
+        }
+        Logger.warn("[TaskFocus] Could not request foreground activation of the notification window")
+    }
+
     /** Only use targets resolved by this window, never a task id supplied by a Webview. */
     async focus(target: TaskFocusTarget): Promise<void> {
         const generation = ++this.generation
         const { taskId } = target
         const provider = this.findTask(taskId) ?? (await this.openHistory(taskId))
-        if (!provider || generation !== this.generation || provider.controller.getCurrentTaskId() !== taskId) return
+        if (generation !== this.generation) return
+        if (!provider || provider.controller.getCurrentTaskId() !== taskId) {
+            Logger.warn("[TaskFocus] Notification target no longer available")
+            return
+        }
         if (provider === WebviewProviderRegistry.getSidebar()) {
             await vscode.commands.executeCommand(`${ExtensionRegistryInfo.views.Sidebar}.focus`)
         } else {

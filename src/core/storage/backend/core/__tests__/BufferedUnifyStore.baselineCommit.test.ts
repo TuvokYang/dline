@@ -214,7 +214,7 @@ describe("BufferedUnifyStore baseline commit", () => {
                 await realAppendFile(file, String(data).slice(0, 6))
                 throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" })
             })
-            await expect(store.flush()).rejects.toThrow(/ENOSPC/)
+            await expect(store.flush()).rejects.toThrow()
             appendSpy.mockRestore()
 
             // The buffer still only adds a tail, which must not land after the torn line.

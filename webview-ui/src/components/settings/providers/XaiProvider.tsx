@@ -1,5 +1,6 @@
 // Mode import removed — no longer needed in profile-driven architecture
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -10,11 +11,12 @@ import { useProviderModels } from "./useProviderModels"
 interface XaiProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
-export const XaiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: XaiProviderProps) => {
+export const XaiProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: XaiProviderProps) => {
     const { models, defaultModelId, catalogRefresh } = useProviderModels("xai")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -39,6 +41,7 @@ export const XaiProvider = ({ showModelOptions, isPopup, profile, onUpdate }: Xa
                         refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

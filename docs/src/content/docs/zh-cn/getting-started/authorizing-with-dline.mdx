@@ -102,7 +102,7 @@ Dline 通过**模型服务商**（provider）连接 AI 模型。你可以：
 
 ## 在子代理中使用
 
-具名子代理可以在 YAML 中用 `profile` 指定 Profile 名称，或在 **Subagents** 标签页的 **Profile** 下拉框中选择（只列出已启用且勾选了 **Subagents** 用途的 Profile；**Default (act profile)** 表示沿用主任务的 Act Profile）。回退规则参见[子代理](/zh-cn/features/subagents/)。
+你可以在具名子代理的 YAML 中设置 `profile`，也可以在 **Subagents** 标签页的 **Profile** 下拉框中选择已启用且勾选了 **Subagents** 用途的 Profile。**Default (act profile)** 继承主任务的 Act Profile 和临时设置。显式指定的 Profile 失效时，子代理会报错并停止。详见[子代理](/zh-cn/features/subagents/)。
 
 ## 存储位置
 

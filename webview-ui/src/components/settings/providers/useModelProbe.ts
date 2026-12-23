@@ -41,6 +41,7 @@ export interface ModelProbeResult {
 export function useModelProbe({ probe, credentialsKey, openKey, enabled, selectedModelId }: ModelProbeOptions): ModelProbeResult {
     const {
         modelRefresh,
+        manual,
         error,
         value: discovered,
     } = useModelRefresh({ key: credentialsKey, openKey, enabled, load: probe, ttlMs: 0 })
@@ -58,5 +59,6 @@ export function useModelProbe({ probe, credentialsKey, openKey, enabled, selecte
         return result
     }, [discovered, selectedModelId])
 
-    return { models, modelRefresh, error }
+    const result: ModelRefresh["result"] = !manual || modelRefresh.refreshing || !error ? undefined : { status: "failed" }
+    return { models, modelRefresh: { ...modelRefresh, result }, error }
 }

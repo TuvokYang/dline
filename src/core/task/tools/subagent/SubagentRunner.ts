@@ -97,6 +97,7 @@ import {
     resolveSubagentOutputBudget,
     truncateTextToSubagentOutputBudget,
 } from "./SubagentOutputBudget"
+import type { SubagentSelection } from "./SubagentProfile"
 import { SubagentProseStream } from "./SubagentProseStream"
 import { type FrozenSubagentRoundContext, SubagentRoundContextProjection } from "./SubagentRoundContextProjection"
 import { SubagentRoundUsageSettlement } from "./SubagentRoundUsageSettlement"
@@ -345,8 +346,9 @@ export class SubagentRunner {
         subagentName = "subagent",
         agentConfig?: AgentBaseConfig,
         private readonly options: SubagentRunnerOptions = {},
+        selection?: SubagentSelection,
     ) {
-        this.agent = new SubagentBuilder(baseConfig, subagentName, agentConfig)
+        this.agent = new SubagentBuilder(baseConfig, subagentName, agentConfig, selection)
         this.apiHandler = this.agent.getApiHandler()
         this.allowedTools = this.agent.getAllowedTools()
         // Built here, not in a field initializer: `baseConfig` is a constructor

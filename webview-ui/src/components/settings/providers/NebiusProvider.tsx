@@ -1,5 +1,6 @@
 // Mode import removed — no longer needed in profile-driven architecture
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -10,12 +11,13 @@ import { useProviderModels } from "./useProviderModels"
 interface NebiusProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
 /** Nebius AI Studio provider �?all data from ApiProfile. */
-export const NebiusProvider = ({ showModelOptions, isPopup, profile, onUpdate }: NebiusProviderProps) => {
+export const NebiusProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: NebiusProviderProps) => {
     const { models, defaultModelId, catalogRefresh } = useProviderModels("nebius")
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -40,6 +42,7 @@ export const NebiusProvider = ({ showModelOptions, isPopup, profile, onUpdate }:
                         refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

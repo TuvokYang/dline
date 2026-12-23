@@ -1,86 +1,15 @@
 import { buildApiHandler, buildApiHandlerFromProfile } from "@core/api"
 import { applyTaskRuntimeOverrides } from "@core/api/runtime-profile"
-import { readApiProfiles } from "@core/controller/file/getApiProfiles"
-import { resolveProfileReference } from "@core/profiles/profile-binding"
-import type { ApiProfile } from "@shared/proto/dline/profile"
 import { resolveProfileReasoningConfig } from "@shared/task-reasoning"
 import { DlineDefaultTool } from "@shared/tools"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { AgentBaseConfig } from "./AgentConfigLoader"
 import { DEFAULT_SUBAGENT_ALLOWED_TOOLS, isDefaultSubagentName } from "./DefaultSubagentConfig"
+import { selectSubagentProfile } from "./SubagentProfile"
 import { sanitizeSubagentTools } from "./subagent-tool-policy"
 
 export type AgentConfig = Partial<AgentBaseConfig>
 export type SubagentCapabilityConfig = Pick<AgentConfig, "rules" | "skills" | "workflows" | "mcp">
-
-type SubagentProfileSource = "configured" | "parent_fallback"
-
-export interface SubagentProfileSelection {
-    readonly profile: ApiProfile | undefined
-    readonly profileName: string | undefined
-    readonly profileId: string | undefined
-    readonly source: SubagentProfileSource
-}
-
-function resolveProfileSelectionFromProfiles(
-    profiles: ReturnType<typeof readApiProfiles>,
-    configuredProfile: string | null | undefined,
-    parentProfileReference: string | undefined,
-    parentProfileName: string | undefined,
-    requireExplicitProfile = false,
-): SubagentProfileSelection {
-    const parentResolution = resolveProfileReference(profiles, parentProfileReference)
-    const parentProfile =
-        parentResolution.status === "resolved" && parentResolution.profile.enabled ? parentResolution.profile : undefined
-    const parentFallback: SubagentProfileSelection = {
-        profile: parentProfile,
-        profileName: parentProfile?.name ?? parentProfileName,
-        profileId: parentProfile?.id,
-        source: "parent_fallback",
-    }
-    const profileName = configuredProfile?.trim()
-    if (!profileName) {
-        // Image generation must never inherit parent credentials: without an explicit
-        // binding the subagent has no authorized image source, so fail closed.
-        if (requireExplicitProfile) {
-            throw new Error("Subagents configured with generate_image require an explicit API Profile.")
-        }
-        return parentFallback
-    }
-
-    const resolution = resolveProfileReference(profiles, profileName)
-    if (resolution.status !== "resolved") {
-        if (requireExplicitProfile) {
-            throw new Error(`Subagent image Profile '${profileName}' is unavailable or not enabled for subagents.`)
-        }
-        return parentFallback
-    }
-    const profile = resolution.profile
-    if (!profile.enabled || !profile.usedFor.includes("subagents")) {
-        if (requireExplicitProfile) {
-            throw new Error(`Subagent image Profile '${profileName}' is unavailable or not enabled for subagents.`)
-        }
-        return parentFallback
-    }
-
-    return { profile, profileName: profile.name, profileId: profile.id, source: "configured" }
-}
-
-/**
- * Pure shared profile resolver used by both SubagentBuilder and createSubagentRunner so
- * Dline's native subagent runner and Mode B delegated ACP runner select identical Profiles.
- */
-export function resolveSubagentProfileSelection(baseConfig: TaskConfig, agentConfig?: AgentConfig): SubagentProfileSelection {
-    const apiConfiguration = baseConfig.services.stateManager.resolveApiConfiguration(baseConfig.taskId).configuration
-    const profiles = readApiProfiles()
-    return resolveProfileSelectionFromProfiles(
-        profiles,
-        agentConfig?.profile,
-        apiConfiguration.actModeProfileId ?? apiConfiguration.actModeProfile,
-        apiConfiguration.actModeProfile,
-        agentConfig?.tools?.includes(DlineDefaultTool.GENERATE_IMAGE) === true,
-    )
-}
 
 export const SUBAGENT_DEFAULT_ALLOWED_TOOLS = DEFAULT_SUBAGENT_ALLOWED_TOOLS
 
@@ -108,9 +37,10 @@ export class SubagentBuilder {
     private readonly reasoningConfig: ReturnType<typeof resolveProfileReasoningConfig>
 
     constructor(
-        private readonly baseConfig: TaskConfig,
+        baseConfig: TaskConfig,
         subagentName?: string,
         agentConfig?: AgentBaseConfig,
+        selection = selectSubagentProfile(baseConfig, agentConfig),
     ) {
         this.agentConfig = agentConfig ?? {}
         this.allowedTools = this.resolveAllowedTools(
@@ -119,26 +49,15 @@ export class SubagentBuilder {
             this.agentConfig.toolsExplicitlyNarrowed === true,
         )
 
-        const apiConfiguration = this.baseConfig.services.stateManager.resolveApiConfiguration(
-            this.baseConfig.taskId,
-        ).configuration
-        const profileSelection = resolveSubagentProfileSelection(this.baseConfig, this.agentConfig)
-        this.profileName = profileSelection.profileName
-        this.profileId = profileSelection.profileId
-        const effectiveApiConfiguration = {
-            ...apiConfiguration,
-            actModeProfileId: profileSelection.profileId,
-            actModeProfile: this.profileName,
-            actModeReasoningOverride:
-                profileSelection.source === "configured" ? undefined : apiConfiguration.actModeReasoningOverride,
-            ulid: this.baseConfig.ulid,
-        }
-        const profile = profileSelection.profile
-        const runtimeProfile = profile ? applyTaskRuntimeOverrides(profile, effectiveApiConfiguration, "act") : undefined
+        if ("error" in selection) throw new Error(selection.error)
+        const { configuration, profile } = selection
+        this.profileName = configuration.actModeProfile
+        this.profileId = configuration.actModeProfileId
+        const runtimeProfile = profile ? applyTaskRuntimeOverrides(profile, configuration, "act") : undefined
         this.reasoningConfig = resolveProfileReasoningConfig(runtimeProfile)
         this.apiHandler = profile
-            ? buildApiHandlerFromProfile(effectiveApiConfiguration, "act", profile)
-            : buildApiHandler(effectiveApiConfiguration, "act")
+            ? buildApiHandlerFromProfile(configuration, "act", profile)
+            : buildApiHandler(configuration, "act")
     }
 
     getApiHandler(): ReturnType<typeof buildApiHandler> {
@@ -186,16 +105,6 @@ export class SubagentBuilder {
         return sections.filter(Boolean).join("\n\n")
     }
 
-    /**
-     * Resolve the effective act profile for a subagent.
-     *
-     * @param profiles Catalog Profiles available to the current process.
-     * @param configuredProfile Optional profile name from subagent YAML.
-     * @param parentProfileReference Stable ID or legacy name bound to the parent Act mode.
-     * @param parentProfileName Parent display name retained for the existing invalid-profile error path.
-     * @param requireExplicitProfile Whether the subagent exposes generate_image and must bind its own Profile.
-     * @returns Selected Profile snapshot and whether it is an explicit child binding or parent fallback.
-     */
     private resolveAllowedTools(
         configuredTools: DlineDefaultTool[] | undefined,
         builtInDefault: boolean,

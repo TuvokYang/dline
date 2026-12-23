@@ -208,7 +208,11 @@ export const ModelAutocomplete = ({
     const activeDescendantId = selectedIndex >= 0 ? `${listboxId}-option-${selectedIndex}` : undefined
 
     return (
-        <ProfileField className="profile-model-picker" htmlFor={inputId} label={label}>
+        <ProfileField
+            className="profile-model-picker"
+            error={refresh?.result?.status === "failed" ? t("settings.ui.modelRefreshFailed") : undefined}
+            htmlFor={inputId}
+            label={label}>
             <div className="flex min-w-0 items-start gap-1.5">
                 <DropdownWrapper ref={dropdownRef}>
                     <VSCodeTextField

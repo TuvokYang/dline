@@ -10,8 +10,8 @@ option java_package = "bot.dline.proto";
 
 // Service for git worktree operations
 service WorktreeService {
-  // Lists all worktrees in the current repository
-  rpc listWorktrees(EmptyRequest) returns (WorktreeList);
+  // Lists the worktrees of one workspace root, or of the active workspace when no root is named
+  rpc listWorktrees(WorktreeListRequest) returns (WorktreeList);
 
   // Query a root's linked worktrees or select the default for future commands in this opening.
   rpc commandDirectory(CommandDirectoryRequest) returns (CommandDirectoryResponse);
@@ -26,13 +26,13 @@ service WorktreeService {
   rpc switchWorktree(SwitchWorktreeRequest) returns (WorktreeResult);
 
   // Gets available branches for creating worktrees
-  rpc getAvailableBranches(EmptyRequest) returns (BranchList);
+  rpc getAvailableBranches(WorktreeRootRequest) returns (BranchList);
 
   // Gets suggested defaults for creating a new worktree (auto-generated branch name and path)
-  rpc getWorktreeDefaults(EmptyRequest) returns (WorktreeDefaults);
+  rpc getWorktreeDefaults(WorktreeRootRequest) returns (WorktreeDefaults);
 
   // Gets the status of .worktreeinclude file and .gitignore contents for creating one
-  rpc getWorktreeIncludeStatus(EmptyRequest) returns (WorktreeIncludeStatus);
+  rpc getWorktreeIncludeStatus(WorktreeRootRequest) returns (WorktreeIncludeStatus);
 
   // Creates a .worktreeinclude file with the provided content
   rpc createWorktreeInclude(CreateWorktreeIncludeRequest) returns (WorktreeResult);
@@ -45,6 +45,16 @@ service WorktreeService {
 
   // Tracks when the worktrees view is opened (for telemetry)
   rpc trackWorktreeViewOpened(TrackWorktreeViewOpenedRequest) returns (Empty);
+}
+
+message WorktreeListRequest {
+  // Workspace root to inspect; empty resolves the active workspace.
+  string root_path = 1;
+}
+
+message WorktreeRootRequest {
+  // Workspace root to operate on; empty resolves the active workspace.
+  string root_path = 1;
 }
 
 message CommandDirectoryRequest {
@@ -90,6 +100,7 @@ message CreateWorktreeRequest {
   optional string branch = 3; // Branch name (creates new if doesn't exist)
   optional string base_branch = 4; // Base branch for new branch creation
   bool create_new_branch = 5; // Whether to create a new branch
+  string root_path = 6; // Workspace root; empty resolves the active workspace
 }
 
 // Request to delete a worktree
@@ -99,6 +110,7 @@ message DeleteWorktreeRequest {
   bool force = 3; // Force deletion even if dirty
   bool delete_branch = 4; // Also delete the branch
   string branch_name = 5; // Name of the branch to delete (required if delete_branch is true)
+  string root_path = 6; // Workspace root; empty resolves the active workspace
 }
 
 // Request to switch to a worktree
@@ -138,12 +150,14 @@ message WorktreeIncludeStatus {
 // Request to create .worktreeinclude file
 message CreateWorktreeIncludeRequest {
   string content = 1; // Content for the .worktreeinclude file
+  string root_path = 2; // Workspace root; empty resolves the active workspace
 }
 
 // Request to checkout a branch in the current worktree
 message CheckoutBranchRequest {
   Metadata metadata = 1;
   string branch = 2; // Branch name to checkout
+  string root_path = 3; // Workspace root; empty resolves the active workspace
 }
 
 // Request to merge a worktree's branch into target branch
@@ -152,6 +166,7 @@ message MergeWorktreeRequest {
   string worktree_path = 2; // Path of the worktree to merge
   string target_branch = 3; // Branch to merge into (e.g., "main")
   bool delete_after_merge = 4; // Whether to delete the worktree after successful merge
+  string root_path = 5; // Workspace root; empty resolves the active workspace
 }
 
 // Result of merge operation

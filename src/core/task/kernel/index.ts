@@ -1,6 +1,7 @@
 export type { TimedDialogInteraction } from "./away"
 export { dueAwayInteraction, hasInteractionDeadline } from "./away"
 export { hydrate, requiredPayloadRefs } from "./hydrate"
+export { normalizeLegacyDialog } from "./legacy-dialog"
 export { ALL_HALT_PARTICIPANTS } from "./machines/halt"
 export { openTransitionDraft, replyableDialog } from "./machines/transition-draft"
 export { restorableApprovals } from "./recovery"

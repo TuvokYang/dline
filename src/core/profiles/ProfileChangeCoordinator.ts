@@ -149,9 +149,9 @@ export class ProfileChangeCoordinator {
     /**
      * A failed rebuild keeps the previous handler; the Catalog commit itself already succeeded.
      *
-     * A failure the edited Profile caused, such as a rejected API key, no longer
-     * describes the handler the next request uses, so it is cleared the same way
-     * a Profile switch clears it. Nothing is resent: the user continues by replying.
+     * A failure that reported the edited Profile invalid no longer describes the
+     * handler the next request uses, so it is cleared the same way a Profile switch
+     * clears it. Other provider failures keep their dialog so the user can retry.
      */
     private async rebuildActiveHandler(task: NonNullable<Controller["task"]>): Promise<void> {
         try {

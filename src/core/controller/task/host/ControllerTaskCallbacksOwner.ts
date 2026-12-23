@@ -41,6 +41,7 @@ export interface ControllerTaskCallbacksOwnerOptions {
     readonly api: TaskApiHandlerOwner
     readonly toolState: DefaultToolHandlerState
     readonly canWrite: () => boolean
+    readonly checklistAccess?: import("@core/task/focus-chain/ChecklistSession").ChecklistAccess
     readonly createBrowser: () => BrowserSession
     /**
      * Receive accepted checklist changes, so usage can count item-level TODO work.
@@ -124,6 +125,7 @@ export class ControllerTaskCallbacksOwner {
             say: (...args) => this.say(...args),
             focusChainSettings: options.stateManager.getGlobalSettingsKey("focusChainSettings"),
             canWrite: options.canWrite,
+            checklistAccess: options.checklistAccess,
             requestsSinceProgress: () => {
                 const rows = options.messages.clineMessages
                 let lastProgress = rows.length - 1
@@ -140,6 +142,7 @@ export class ControllerTaskCallbacksOwner {
         })
         this.focusChainInstructions = {
             ready: () => this.focusChain.ready(),
+            readPage: (...args) => this.focusChain.readPage(...args),
             setWorking: (working) => this.focusChain.setWorking(working),
             stopClock: () => this.focusChain.stopClock(),
             beginRequest: (requestId) => this.focusChain.beginRequest(requestId),
@@ -161,7 +164,7 @@ export class ControllerTaskCallbacksOwner {
             say: (...args) => this.say(...args),
             sayUserReply: (row) => this.sayUserReply(row),
             ask: (...args) => this.ask(...args),
-            focusChainForceUpdate: (plan) => this.focusChain.forceReplaceFocusChain(plan),
+            updateTodos: (plan, source, revision) => this.focusChain.updateTodos(plan, source, revision),
             saveCheckpoint: (completion, ts) => this.checkpointManager?.saveCheckpoint(completion, ts) ?? Promise.resolve(),
             beginWorkspaceMutation: () => this.checkpointManager?.beginWorkspaceMutation?.() ?? Promise.resolve(() => undefined),
             sayAndCreateMissingParamError: (tool, param, relPath, ts) => this.missingParameter(tool, param, relPath, ts),
@@ -171,7 +174,7 @@ export class ControllerTaskCallbacksOwner {
             cancelRunningCommandTool: () => this.requireCommandExecutor().cancelBackgroundCommand(),
             doesLatestTaskCompletionHaveNewChanges: (completionMessageTs) =>
                 this.checkpointManager?.doesLatestTaskCompletionHaveNewChanges(completionMessageTs) ?? Promise.resolve(false),
-            updateFCListFromToolResponse: async (progress) => this.focusChain.updateFCListFromToolResponse(progress),
+            updateFCListFromToolResponse: (progress, source) => this.focusChain.updateFCListFromToolResponse(progress, source),
             ...(options.observeChecklist === undefined ? {} : { observeChecklist: options.observeChecklist }),
             postStateToWebview: () => options.controller.postStateToWebview(),
             reinitExistingTaskFromId: (taskId) => options.controller.reinitExistingTaskFromId(taskId),

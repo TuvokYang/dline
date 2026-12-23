@@ -90,8 +90,8 @@ export interface PermissionScopeContext {
     awayCommand?: "workspace" | "external"
     /** Only a preview sourced from a file needs the file-read policy. */
     readsPreviewFile?: boolean
-    /** A validated inline publication, never a request to start the desktop viewer. */
-    passivePreview?: boolean
+    /** A validated chat publication. Only a user gesture can open the editor. */
+    inlinePreview?: boolean
     /** True when the call's target lies outside every workspace root. */
     isExternalPath?: boolean
     /** Selecting a linked worktree is not permission to run commands outside the workspace. */
@@ -240,7 +240,7 @@ const DIRECT_SCOPES: Partial<Record<KernelToolId, PermissionScope>> = {
     [KernelToolId.LOAD_MCP]: "mcp",
     [KernelToolId.KILL_COMMAND]: "terminate_command",
     [KernelToolId.GENERATE_IMAGE]: "generate_image",
-    [KernelToolId.READ_UI_PREVIEW]: "read_workspace",
+    [KernelToolId.LEGACY_READ_PREVIEW]: "read_workspace",
     [KernelToolId.TODO]: "focus_chain",
     [KernelToolId.CHANGE_TODO_LIST]: "focus_chain",
     [KernelToolId.NEW_TASK]: "subagent",
@@ -404,7 +404,7 @@ export function resolveApprovalKind(input: ApprovalKindInput): ApprovalDecision 
     if (input.inheritsApproval === true) {
         return { kind: "none", scope, ceiling }
     }
-    if (tool === KernelToolId.PREVIEW && input.context?.passivePreview && !input.context.isExternalPath) {
+    if (tool === KernelToolId.PREVIEW && input.context?.inlinePreview && !input.context.isExternalPath) {
         return { kind: "none", scope, ceiling }
     }
     if (ownsItsInteraction(tool) || withdrawsAnApprovedEffect(tool)) {

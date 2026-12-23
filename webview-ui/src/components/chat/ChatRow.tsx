@@ -38,7 +38,7 @@ import { CheckmarkControl } from "@/components/common/CheckmarkControl"
 import { WithCopyButton } from "@/components/common/CopyButton"
 import { TargetLink } from "@/components/common/TargetLink"
 import McpResponseDisplay from "@/components/mcp/chat-display/McpResponseDisplay"
-import { UiPreviewCard } from "@/components/ui-preview/UiPreviewCard"
+import { PreviewCard } from "@/components/preview/PreviewCard"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useWorkspaceDisplayPath } from "@/hooks/useWorkspaceDisplayPath"
 import { type UiMessageKey } from "@/i18n/messages"
@@ -60,7 +60,7 @@ import { ChatUiText } from "./chat-view/components/ChatUiText"
 import { CheckpointMarker } from "./chat-view/components/messages/CheckpointMarker"
 import type { RowExpansionOrigin } from "./chat-view/types/chatTypes"
 import { attemptElapsedMs, formatElapsedDuration } from "./chat-view/utils/attemptElapsed"
-import { resolveApiErrorMessage } from "./chat-view/utils/messageUtils"
+import { readTool, resolveApiErrorMessage } from "./chat-view/utils/messageUtils"
 import { describeCompactionFailure } from "./compaction-failure-label"
 import { CHAT_ROW_HEADER_CLASSNAMES, TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import { DiffEditRow } from "./DiffEditRow"
@@ -491,17 +491,7 @@ export const ChatRowContent = memo(
             return elapsedMs === undefined ? undefined : formatElapsedDuration(elapsedMs)
         }, [clineMessages, message.ask, message.say, message.ts])
 
-        const tool = useMemo(() => {
-            if (message.ask === "tool" || message.say === "tool") {
-                // A malformed or plain-text tool payload must not take down the whole chat list.
-                try {
-                    return JSON.parse(message.text || "{}") as UiSayTool
-                } catch {
-                    return null
-                }
-            }
-            return null
-        }, [message.ask, message.say, message.text])
+        const tool = useMemo(() => readTool(message) ?? null, [message])
 
         const isAutoCollapsibleMessage =
             message.ask === "completion_result" ||
@@ -942,9 +932,9 @@ export const ChatRowContent = memo(
                     return <WebFetchRow pendingApproval={pendingApproval} url={tool.path} webFetch={tool.webFetch} />
                 case "webSearch":
                     return <WebSearchRow pendingApproval={pendingApproval} query={tool.path} webSearch={tool.webSearch} />
-                case "uiPreview":
-                    return tool.uiPreview ? (
-                        <UiPreviewCard expansion={{ expanded: isExpanded, onToggle: handleToggle }} preview={tool.uiPreview} />
+                case "preview":
+                    return tool.preview ? (
+                        <PreviewCard expansion={{ expanded: isExpanded, onToggle: handleToggle }} preview={tool.preview} />
                     ) : null
                 case "filesystemOperation":
                     return tool.filesystemOperation ? (
@@ -1016,11 +1006,10 @@ export const ChatRowContent = memo(
                         />
                     )
                 case "focusChainChanged":
-                    // Render auto-approved focus chain change with plan and reason
-                    // tool.path = newPlan, tool.content = reason
                     return (
                         <FocusChainChangeRow
-                            autoApproved
+                            applied
+                            autoApproved={tool.todoApproval === "automatic"}
                             isExpanded={isExpanded}
                             onToggleExpand={handleToggle}
                             plan={tool.path || ""}
@@ -1408,9 +1397,11 @@ export const ChatRowContent = memo(
                             active.interactionId === message.interactionId &&
                             taskViewState?.input.enabled === true
                         return (
-                            <div className={multiline ? "w-full" : "w-fit max-w-full"} data-testid="followup-question">
+                            <div
+                                className={cn("flex min-h-0 flex-col", multiline ? "w-full" : "w-fit max-w-full")}
+                                data-testid="followup-question">
                                 <PreviewDisclosure
-                                    bodyClassName="px-2 py-1.5"
+                                    bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain px-2 py-1.5"
                                     icon={<MessageCircleQuestionIcon className={toolIconClass} />}
                                     summary={question?.replace(/\s+/g, " ").trim()}
                                     title={t("chatRows.header.question")}>
@@ -1451,6 +1442,7 @@ export const ChatRowContent = memo(
                         const newTask = parseNewTaskAsk(message.text)
                         return (
                             <PreviewDisclosure
+                                bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain"
                                 icon={<ListPlusIcon className={toolIconClass} />}
                                 summary={newTask.task}
                                 title={t("chatRows.header.newTask")}>
@@ -1472,6 +1464,7 @@ export const ChatRowContent = memo(
                         }
                         return (
                             <PreviewDisclosure
+                                bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain"
                                 icon={<GitBranchPlusIcon className={toolIconClass} />}
                                 summary={spawnTask}
                                 title={t("chatRows.header.spawnTask", { ask: pendingApproval })}>
@@ -1486,12 +1479,10 @@ export const ChatRowContent = memo(
                     case "condense":
                         return (
                             <PreviewDisclosure
-                                bodyClassName="flex min-h-0 flex-col py-1.5"
+                                bodyClassName="flex min-h-0 flex-col overflow-y-auto overscroll-x-contain py-1.5"
                                 icon={<FoldVerticalIcon className={toolIconClass} />}
                                 title={t("chatRows.header.condense")}>
-                                <SummaryScrollContainer className="min-h-0">
-                                    <NewTaskPreview task={message.text || ""} />
-                                </SummaryScrollContainer>
+                                <NewTaskPreview task={message.text || ""} />
                             </PreviewDisclosure>
                         )
                     case "report_bug":

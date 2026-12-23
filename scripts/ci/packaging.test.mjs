@@ -410,14 +410,15 @@ test("mixed pre-existing output is restored byte for byte and a foreign file is 
     assertRestored(state)
 })
 
-test("both listing sources remove the logo directly and retain the two demonstration images", () => {
+test("both listing sources keep the title and the two demonstration images without external badge images", () => {
     for (const file of ["README.marketplace.md", "marketplace.zh-cn.md"]) {
         const content = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")
         const document = load(markdown.render(content))
-        const images = document("img[src]")
+        const sequence = document("h1, img[src]")
             .toArray()
-            .map((image) => image.attribs.src)
-        assert.deepEqual(images, ["assets/docs/marketplace/dline-demo.gif", "assets/docs/marketplace/r2-quick-start.gif"])
+            .map((element) => (element.tagName === "h1" ? "h1" : element.attribs.src))
+        // VSCE rejects SVG badges in the packaged README, so the Marketplace listings carry no badge images.
+        assert.deepEqual(sequence, ["h1", "assets/docs/marketplace/dline-demo.gif", "assets/docs/marketplace/r2-quick-start.gif"])
         assert.equal(document("h1").text(), "Dline")
     }
 })

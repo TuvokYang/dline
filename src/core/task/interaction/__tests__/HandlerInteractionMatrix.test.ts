@@ -88,7 +88,7 @@ function config(
             }),
             say: vi.fn(async () => 100),
             sayAndCreateMissingParamError: vi.fn(async () => "missing"),
-            focusChainForceUpdate: vi.fn(async () => undefined),
+            updateTodos: vi.fn(async () => ({ kind: "applied" })),
             updateClineMessage: vi.fn(async () => undefined),
         } as unknown as TaskConfig["callbacks"],
         messageState: { clineMessages: [], updateTaskHistory: vi.fn(async () => []) } as unknown as TaskConfig["messageState"],
@@ -409,7 +409,7 @@ describe("handler interaction matrix", () => {
 
         expect(result).toBe("prompt")
         expect(taskConfig.interactions.open).not.toHaveBeenCalled()
-        expect(taskConfig.callbacks.focusChainForceUpdate).not.toHaveBeenCalled()
+        expect(taskConfig.callbacks.updateTodos).not.toHaveBeenCalled()
     })
 
     it("rejects a TODO list replacement without the required Title", async () => {
@@ -421,7 +421,7 @@ describe("handler interaction matrix", () => {
 
         expect(result).toBe("prompt")
         expect(taskConfig.interactions.open).not.toHaveBeenCalled()
-        expect(taskConfig.callbacks.focusChainForceUpdate).not.toHaveBeenCalled()
+        expect(taskConfig.callbacks.updateTodos).not.toHaveBeenCalled()
     })
 
     it("keeps the current TODO list when no proposed items are approved", async () => {
@@ -432,17 +432,26 @@ describe("handler interaction matrix", () => {
         )
 
         expect(result).toBe("prompt")
-        expect(taskConfig.callbacks.focusChainForceUpdate).not.toHaveBeenCalled()
+        expect(taskConfig.callbacks.updateTodos).not.toHaveBeenCalled()
     })
 
     it("applies TODO-list selection with canonical block identity", async () => {
         const taskConfig = config({ actionId: "approve", selection: ["1"] })
-        const focusChainForceUpdate = taskConfig.callbacks.focusChainForceUpdate
+        taskConfig.todoSource = {
+            turnId: "t",
+            blockId: "tid-change_todo_list",
+            functionId: "function-change_todo_list",
+            generation: 2,
+            index: 3,
+            attempt: "a",
+            tool: DlineDefaultTool.CHANGE_TODO_LIST,
+        }
+        taskConfig.todoRevision = 7
         await new FocusChainHandler().execute(
             taskConfig,
             block(DlineDefaultTool.CHANGE_TODO_LIST, { new_plan: "# Plan\n- [ ] First\n- [ ] Second", reason: "Change" }),
         )
         expect(taskConfig.interactions.open).not.toHaveBeenCalled()
-        expect(focusChainForceUpdate).toHaveBeenCalledWith("# Plan\n- [ ] Second")
+        expect(taskConfig.callbacks.updateTodos).toHaveBeenCalledWith("# Plan\n- [ ] Second", taskConfig.todoSource, 7)
     })
 })

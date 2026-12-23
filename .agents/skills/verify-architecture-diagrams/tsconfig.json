@@ -1,0 +1,22 @@
+{
+    "compilerOptions": {
+        "target": "ES2022",
+        "module": "NodeNext",
+        "types": [
+            "node"
+        ],
+        "strict": true,
+        "noEmitOnError": true,
+        "rootDir": "scripts",
+        "outDir": "dist",
+        "tsBuildInfoFile": "dist/skill.tsbuildinfo"
+    },
+    "references": [
+        {
+            "path": "../../../src/packages/architecture-verifier"
+        }
+    ],
+    "files": [
+        "scripts/verify.ts"
+    ]
+}

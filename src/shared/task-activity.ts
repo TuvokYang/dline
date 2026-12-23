@@ -110,6 +110,8 @@ export interface SubagentRetryRecipe {
      * the original binding.
      */
     profileName?: string
+    /** Pin the resolved identity so a replacement with the same name cannot take over a retry. */
+    profileId?: string
     task: string
     prompt: string
     timeoutSeconds: number

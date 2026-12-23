@@ -70,11 +70,13 @@ While a task is open, the task header sits at the top of the conversation. Selec
 
 When automatic compaction has failed and **Retry** cannot recover the task, a **More context actions** (`⋯`) button appears next to **Compact Task**. It offers **Force truncate conversation history**, which asks you to type `TRUNCATE` to confirm.
 
-Banners may appear under the header, for example when prompt-cache hit rates stay low, when checkpoints fail (**Retry Checkpoints** / **Disable Checkpoints**), or when another window holds the task lock (**Unlock**).
+Banners may appear under the header, for example when prompt-cache hit rates stay low, when checkpoint initialization fails (**Retry Checkpoints** / **Checkpoint settings**), or when another window holds the task lock (**Unlock**).
 
 ### TODO timers and reminders
 
 The collapsed checklist shows the current item and its accumulated work time. Expand it to see total work time and the time recorded for each item. If no item is selected, the timer starts on the first unchecked item. Switching back to an item resumes its timer. Time spent waiting for your reply or with the task closed does not count. Dline does not estimate missing time for older checklists.
+
+Select the time beside an item to inspect its timestamps, including completion and last read. For example, three minutes of work before a pause and two minutes after it count as five minutes, even if the task was closed overnight. See [Task management](/core-workflows/task-management/#focus-chain) for earlier lists and editing.
 
 Adjust these defaults in **Settings → Context Manager → Focus Chain**:
 

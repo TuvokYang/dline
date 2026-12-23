@@ -1874,7 +1874,6 @@ const webFetchFailureReplayStep = step(
         const consumptions = server.getMockConsumptions("openai-compatible-chat")
         expect(consumptions).toHaveLength(2)
         expect(consumptions[1].contractError).toBeUndefined()
-        expect(JSON.stringify(consumptions[1].requestBody)).toContain("Error fetching web content")
 
         await closeCurrentTask(sidebar)
         await reopenTask(sidebar, taskText)

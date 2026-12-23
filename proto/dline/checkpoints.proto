@@ -12,9 +12,16 @@ option java_package = "bot.dline.proto";
 service CheckpointsService {
   rpc checkpointDiff(CheckpointRestoreRequest) returns (Empty);
   rpc checkpointRestore(CheckpointRestoreRequest) returns (Empty);
-  rpc retryCheckpointInitialization(EmptyRequest) returns (Boolean);
+  // True means the current opening accepted a retry. Completion arrives through task state.
+  rpc retryCheckpointInitialization(CheckpointRetryRequest) returns (Boolean);
   rpc subscribeToCheckpoints(CheckpointSubscriptionRequest) returns (stream CheckpointEvent);
   rpc getCwdHash(StringArrayRequest) returns (PathHashMap);
+}
+
+message CheckpointRetryRequest {
+  Metadata metadata = 1;
+  string task_id = 2;
+  string task_instance_id = 3;
 }
 
 message CheckpointRestoreRequest {

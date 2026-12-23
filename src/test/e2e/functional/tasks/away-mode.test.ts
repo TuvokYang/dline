@@ -11,8 +11,8 @@ import type { RoundNoticeEnvelope, RoundPreparedEnvelope } from "@/core/task/sto
 
 async function openSettings(page: Page, sidebar: Frame) {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await sidebar.getByTestId("tab-features").click()
-    await expect(sidebar.getByRole("heading", { name: "Feature Settings" })).toBeVisible()
+    await sidebar.getByTestId("tab-experimental").click()
+    await expect(sidebar.getByRole("heading", { name: "Experimental Features" })).toBeVisible()
 }
 
 async function enableAway(page: Page, sidebar: Frame) {

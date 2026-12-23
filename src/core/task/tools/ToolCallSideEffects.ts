@@ -14,7 +14,9 @@ export interface ToolCallSideEffectPort {
 
 export function resolveToolCallSideEffects(config: TaskConfig): ToolCallSideEffectPort {
     const report = config.callbacks?.updateFCListFromToolResponse
-    return report ? { reportProgress: (progress) => report(progress) } : {}
+    return report
+        ? { reportProgress: (progress) => (config.todoSource ? report(progress, config.todoSource) : report(progress)) }
+        : {}
 }
 
 const progressTools = new Set(

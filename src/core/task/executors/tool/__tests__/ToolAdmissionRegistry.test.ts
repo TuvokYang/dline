@@ -91,7 +91,7 @@ describe("ToolAdmissionRegistry", () => {
         expect(admission.outcome).toBe("admitted")
     })
 
-    it("publishes inline previews without a dialog while preserving file ceilings and viewer decisions", () => {
+    it("publishes inline previews without a dialog while preserving file ceilings and virtual read boundaries", () => {
         const preview = (params: ToolUse["params"], current = snapshot()) =>
             prepareRegisteredToolAdmission({
                 canonicalToolName: DlineDefaultTool.PREVIEW,
@@ -108,6 +108,8 @@ describe("ToolAdmissionRegistry", () => {
         })
         for (const params of [
             { content: "<svg />" },
+            { content: "<svg />", run: "true" },
+            { change, run: "true" },
             { change, run: "false" },
             { path: "src/demo.svg" },
             { path: "clips/scene.MP4" },
@@ -129,7 +131,11 @@ describe("ToolAdmissionRegistry", () => {
         expect(file).toMatchObject({ outcome: "admitted", decision: { kind: "manual", scope: "read_workspace" } })
         if (file.outcome !== "admitted") throw new Error("Missing file preview admission")
         expect(JSON.parse(file.presentation?.body ?? "{}").path).toBe("src/demo.svg")
-        expect(preview({ change, run: "true" })).toMatchObject({ decision: { kind: "manual" } })
+        const ref = { preview_id: "f8d5eed3-da79-43f9-8e8b-21fe568fff38", version_id: "3293d510-db61-4f2f-b6db-a71ec2520c35" }
+        expect(preview({ ...ref, path: "index.html" })).toMatchObject({ decision: { scope: "read_workspace" } })
+        expect(preview({ preview_id: ref.preview_id, path: "demo.svg" }).outcome).toBe("rejected")
+        expect(preview({ ...ref, content: "<svg/>" }).outcome).toBe("rejected")
+        expect(preview({ ...ref, change }).outcome).toBe("rejected")
         expect(preview({ content: "<p>text</p>", path: "demo.html" }).outcome).toBe("rejected")
         expect(preview({ path: "../demo.html" }).outcome).toBe("rejected")
         expect(preview({ path: "demo.html", run: "true" }).outcome).toBe("rejected")
@@ -238,6 +244,7 @@ describe("ToolAdmissionRegistry", () => {
             operation: "delete",
             entryKind: "directory",
             recursive: true,
+            isSafe: true,
         })
         const deleteOnly = {
             ...current,
@@ -261,8 +268,22 @@ describe("ToolAdmissionRegistry", () => {
         expect(prepare({ scope: "external" })).toMatchObject({ decision: { kind: "manual", scope: "edit_external" } })
         expect(prepare({ path: other })).toMatchObject({ decision: { kind: "manual", scope: "edit_external" } })
         expect(prepare({ requires_approval: "true" })).toMatchObject({ decision: { kind: "manual", scope: "edit_workspace" } })
-        expect(prepare({ is_safe: "false" })).toMatchObject({ decision: { kind: "manual", scope: "edit_workspace" } })
-        expect(prepare({ is_safe: "false" }, { ...current, blanket: { approveAll: true } })).toMatchObject({
+        expect(prepare({ is_safe: "false", requires_approval: "true" })).toMatchObject({
+            decision: { kind: "manual", scope: "edit_workspace" },
+        })
+        const outside = {
+            ...current,
+            settings: { ...settings, actions: { ...settings.actions, changeExternalEntries: true } },
+        }
+        expect(prepare({ destination_path: other }, outside)).toMatchObject({ decision: { kind: "automatic" } })
+        for (const external of [{ path: other }, { destination_path: other }, { scope: "external" }]) {
+            expect(prepare({ ...external, is_safe: "false" }, outside)).toMatchObject({
+                decision: { kind: "manual", scope: "edit_external" },
+            })
+        }
+        expect(
+            prepare({ is_safe: "false", requires_approval: "true" }, { ...current, blanket: { approveAll: true } }),
+        ).toMatchObject({
             decision: { kind: "automatic", scope: "edit_workspace" },
         })
         expect(prepare({ is_safe: "no" })).toMatchObject({ outcome: "rejected", rejection: { reason: "invalid_parameters" } })
@@ -286,6 +307,49 @@ describe("ToolAdmissionRegistry", () => {
                 destructive: true,
             },
         })
+    })
+
+    it.each([
+        { operation: "create", path: "new", entry_type: "directory" },
+        { operation: "copy", path: "a", destination_path: "b" },
+        { operation: "move", path: "src/a", destination_path: "archive/a" },
+        { operation: "move", path: "old", destination_path: "new" },
+        { operation: "delete", path: "file.txt", entry_type: "file" },
+        { operation: "delete", path: "build", entry_type: "directory", recursive: "true" },
+    ] as const)("honors a workspace grant for flagged $operation $path and rechecks it before approval", async (params) => {
+        const coordinator = new ToolExecutorCoordinator()
+        coordinator.register(new FilesystemOperationToolHandler())
+        const call = block(DlineDefaultTool.FILESYSTEM_OPERATION, {
+            ...params,
+            access: "write",
+            scope: "workspace",
+            is_safe: "false",
+            requires_approval: "false",
+        })
+        const current = snapshot()
+        const permission = params.operation === "delete" ? "deleteWorkspaceEntries" : "changeWorkspaceEntries"
+        const settings = current.settings
+        const plan = () => planProductionTool(coordinator, call, current)
+        const pending = plan().approval
+        if (pending.kind !== "manual") throw new Error("Expected a prompt without the workspace grant")
+        expect(JSON.parse(pending.presentationRef).filesystemOperation).toMatchObject({
+            status: "pending",
+            isSafe: false,
+            scope: "workspace",
+        })
+        settings.actions[permission] = true
+        const { approval, attempt } = plan()
+        expect(approval.kind).toBe("automatic")
+        if (approval.kind !== "automatic") throw new Error("Missing automatic policy request")
+        const input = { ...approval, attempt, blockId: call.dline_tid, signal: new AbortController().signal }
+        const policy = new ProductionApprovalPolicyAdapter({ readSnapshot: () => ({ settings, ceilings: settings.ceilings }) })
+        await expect(policy.evaluate(input)).resolves.toEqual({ approved: true })
+        settings.ceilings = { edit_workspace: "manual_only" }
+        expect(plan().approval.kind).toBe("manual")
+        await expect(policy.evaluate(input)).resolves.toEqual({ approved: false })
+        settings.ceilings = undefined
+        settings.actions[permission] = false
+        await expect(policy.evaluate(input)).resolves.toEqual({ approved: false })
     })
 
     it("round-trips sparse filesystem toggles and rechecks the applicable permission in the live policy", async () => {
@@ -327,15 +391,16 @@ describe("ToolAdmissionRegistry", () => {
         { operation: "delete", path: "tmp/probe.js", entry_type: "file" },
         { operation: "delete", path: "tmp/fixtures", entry_type: "directory", recursive: "true" },
         { operation: "move", path: "docs/a", destination_path: "archive/a", overwrite: "true" },
+        { operation: "move", path: "docs/b", destination_path: "archive/b", overwrite: "true", is_safe: "false" },
     ] as const)("rechecks workspace deletion permission for $operation $path", async (params) => {
         const coordinator = new ToolExecutorCoordinator()
         coordinator.register(new FilesystemOperationToolHandler())
         const call = block(DlineDefaultTool.FILESYSTEM_OPERATION, {
-            ...params,
             access: "write",
             scope: "workspace",
             is_safe: "true",
             requires_approval: "false",
+            ...params,
         })
         const current = snapshot()
         const actions = {
@@ -1093,5 +1158,9 @@ describe("ToolAdmissionRegistry", () => {
         expect(invalidBrowser).toMatchObject({ outcome: "rejected", rejection: { reason: "invalid_parameters" } })
         expect(validBatch.outcome).toBe("admitted")
         expect(validTodo.outcome).toBe("admitted")
+        if (validTodo.outcome === "admitted") {
+            expect(validTodo.presentation?.ask).toBe("change_todo_list")
+            expect(JSON.parse(validTodo.presentation!.body).plan).toBe("# Plan\n- [ ] Item")
+        }
     })
 })

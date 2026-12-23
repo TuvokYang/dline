@@ -44,9 +44,13 @@ The **×** (**Close Task**) on the right of the task header closes the current t
 
 **Focus Chain** is on by default (**Settings → Features → Focus Chain**). With the Standard prompt profile, the task header shows the current item, completed count, and progress bar. Select the checklist to open it downward without moving the conversation. Select it again, click outside, or press `Esc` to close it upward.
 
-The overlay uses up to about 80% of the space between its top edge and the input area. When content overflows, the current list and history share one scrollbar. Past lists are slightly dimmer than checked items in the current list. Hovering highlights the text, status icons, and background of just that group. Click the list content to open the current task's checklist file.
+The overlay uses up to about 80% of the space above the input area. The current list and history share one scrollbar. In a writable task, click the current list text to edit the checklist file. Keep the comments at the ends of item lines when renaming or moving items so their timing stays attached.
 
-A new checklist shows its start time. Checking the last item adds the end time, which stays with that list when it moves to history. Replacing an unfinished list ends it at replacement without marking its remaining items complete. Reopening a task preserves recorded times. Older entries without a start time show only their recorded end.
+Select the time or dash beside an item to see when it was added, started, ended, completed, and last read in your local time zone. A dash means no duration was recorded. Opening a writable task records a read of its current items. Expanding the list or loading earlier checklists records a read of the items returned. A read-only view shows the saved values without updating them.
+
+Approving a revised plan keeps the current list and the timing of retained items. The selection controls which pending items to keep. The model cannot delete, rename, or uncheck completed items in a revision. If it proposes additional completions, Dline asks it to verify the work and submit the full list again. To reopen a completed item yourself, edit the current list file.
+
+Starting the next phase after all items are complete moves the finished list into history. Reopen the task to see saved times. History loads up to 20 lists at a time. Select **Load earlier checklists** for more. If a read fails, select **Retry**.
 
 Dline instructs the model to track independently verifiable outcomes rather than individual file edits. The next call that supports progress updates should report a change to the current item or its completion status without waiting for a reminder. Changes to scope, acceptance criteria, or order require immediate review of the list. Restructuring an unfinished list still requires approval.
 

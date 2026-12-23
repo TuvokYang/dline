@@ -72,7 +72,9 @@ const EXIT_REFUSED = 4
 const EXIT_GATE = 5
 const EXIT_CANCELLED = 6
 
-const MAX_WAIT_SECONDS = 300
+// Leave five minutes of headroom in a 30-minute cache window. This is not a keepalive.
+const FOREGROUND_WAIT_SECONDS = 25 * 60
+const MAX_PROBE_SECONDS = 300
 const MAX_LINE_CHARS = 200
 const MAX_LINES = 400
 /**
@@ -1214,6 +1216,7 @@ async function hasListener(busDir, role) {
 }
 
 async function commandWait(busDir, flags, probe = false) {
+    const entered = performance.now()
     const role = requireFlag(flags, "as")
     const automatic = role === COORDINATOR && flags.after === undefined
     const requestedReply = numberFlag(flags, "reply-to", undefined)
@@ -1223,7 +1226,7 @@ async function commandWait(busDir, flags, probe = false) {
     const after = numberFlag(flags, "after", requestedReply ?? 0)
     const cursorFile = join(busDir, "stream", "coordinator.wait-cursors.json")
     const cursors = automatic && existsSync(cursorFile) ? JSON.parse(await readFile(cursorFile, "utf8")) : {}
-    const timeout = probe ? Math.min(numberFlag(flags, "timeout", 0), MAX_WAIT_SECONDS) : Number.POSITIVE_INFINITY
+    const timeout = probe ? Math.min(numberFlag(flags, "timeout", 0), MAX_PROBE_SECONDS) : FOREGROUND_WAIT_SECONDS
     const heartbeat = numberFlag(flags, "heartbeat", Number.POSITIVE_INFINITY)
     const wanted = splitList(optionalFlag(flags, "for"))
     const defaultKinds = role === COORDINATOR ? [...domainKinds, "waiting"] : [...coordinatorKinds]
@@ -1257,7 +1260,8 @@ async function commandWait(busDir, flags, probe = false) {
     let replyTo = requestedReply
     if (role !== COORDINATOR && !group && (replyTo !== undefined || after > 0)) {
         const seq = replyTo ?? after
-        const [original] = await readAfter(busDir, role, seq - 1)
+        const messages = await readAfter(busDir, role, seq - 1)
+        const original = messages[0]
         const request =
             original?.seq === seq && original.from === role && (original.kind === "question" || requests.has(original.kind))
         if (request) {
@@ -1266,15 +1270,21 @@ async function commandWait(busDir, flags, probe = false) {
             // match, so pinning it would hide every plain answer and leave the wait asleep;
             // such a wait must accept the next message addressed to the role instead.
             //
-            // `--after` may also point at a typed request that a peer already answered.
-            // Pinning replyTo to that seq would then hide every later peer message and
-            // leave the wait asleep, so only pin while the request is still unanswered.
+            // A fresh --after can be an idle cursor. A resumed wait, however, keeps its
+            // original correlation across unrelated assignments and an answer in the gap.
             const typed = original.item !== undefined && typeof original.rev === "number"
-            const later = requestedReply === undefined ? await readAfter(busDir, role, seq) : []
-            const answered = later.some(
-                (message) => message.from !== role && (message.to === role || String(message.to ?? "").startsWith("group:")),
-            )
-            if (typed && !answered) replyTo = seq
+            if (typed && requestedReply === undefined) {
+                const prior = messages.findLast((message) => message.kind === "waiting")
+                const resume =
+                    prior?.criteria.replyTo === seq &&
+                    prior.criteria.after === after &&
+                    (pendingRequests(messages).has(seq) ||
+                        messages.some((message) => message.replyTo === seq && kinds.includes(message.kind)))
+                const received = messages.some(
+                    (message) => message.from !== role && (message.to === role || String(message.to ?? "").startsWith("group:")),
+                )
+                if (resume || !received) replyTo = seq
+            }
         } else if (requestedReply !== undefined) throw new UsageError(`no matching outgoing request at ${role}#${seq}`)
     }
     // A bounded diagnostic can inspect an offline channel. Never park a Task on one.
@@ -1284,7 +1294,8 @@ async function commandWait(busDir, flags, probe = false) {
     await writeWaiting(busDir, role, after, kinds, group, reason)
     console.log(`waiting as ${role}: ${reason}`)
     const startedAt = Date.now()
-    let lastBeat = startedAt
+    const started = probe ? performance.now() : entered
+    let lastBeat = 0
     let lastReminder = 0
     try {
         for (;;) {
@@ -1332,16 +1343,21 @@ async function commandWait(busDir, flags, probe = false) {
                     lastReminder = notice.seq
                 }
             }
-            const elapsed = Date.now() - startedAt
+            // Check delivery and cancellation first. Expiry ends only this foreground invocation.
+            const elapsed = performance.now() - started
             if (elapsed >= timeout * 1000) {
-                console.error(`wait: no message after seq ${String(after)} within ${String(timeout)}s`)
+                console.error(
+                    probe
+                        ? `wait: no message after seq ${String(after)} within ${String(timeout)}s`
+                        : `wait: ${role} foreground interval elapsed (${timeout}s); no message consumed. Read current and resume the same wait if still blocked.`,
+                )
                 return EXIT_TIMEOUT
             }
-            if (Date.now() - lastBeat >= heartbeat * 1000) {
-                lastBeat = Date.now()
+            if (elapsed - lastBeat >= heartbeat * 1000) {
+                lastBeat = elapsed
                 console.error(`waiting ${String(Math.round(elapsed / 1000))}s/${String(timeout)}s seq=${String(after)}`)
             }
-            await sleep(Math.min(2000, Math.max(50, timeout * 1000 - elapsed)))
+            await sleep(Math.min(2000, timeout * 1000 - elapsed))
         }
     } finally {
         await clearWaiting(busDir, role)
@@ -2620,7 +2636,9 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
                                    with every message body verbatim
   wait      --as <role> [--after <seq>] --reason <text> [--reply-to <seq>] [--for k1,k2] [--channel <ch> | --group <name>]
             Separate foreground wait; keep the role's resident background daemon running.
-            Exit 4 if it is unavailable before or during wait; exit 6 on explicit cancellation.
+            Exit 3 after ${FOREGROUND_WAIT_SECONDS}s without a match. Read current; resume the same wait if still blocked.
+            Expiry leaves requests and receive cursors intact. Only probe uses --timeout.
+            Exit 4 if the listener is unavailable before or during wait; exit 6 on explicit cancellation.
             Omit --after for the coordinator's unfiltered, per-channel receive cursor.
   probe     bounded offline diagnostic only, with optional --timeout <seconds>, default 0.
             prints the message body in full; this is how a participant reads the bus.
@@ -2652,7 +2670,7 @@ const HELP = `bus.mjs — coordination channel for domain Tasks
   notstarted --to <ch> --as <ch> --item <id> --rev <n> --needs producer:port,...
   selftest
 
-Exit codes: 0 ok/woken, 2 usage or conflict, 3 probe timeout, 4 listener unavailable or finish refused, 5 gate unmet, 6 wait cancelled.`
+Exit codes: 0 ok/woken, 2 usage or conflict, 3 foreground interval elapsed or probe timeout, 4 listener unavailable or finish refused, 5 gate unmet, 6 wait cancelled.`
 
 async function main(argv) {
     const { flags, positional } = parseArguments(argv)

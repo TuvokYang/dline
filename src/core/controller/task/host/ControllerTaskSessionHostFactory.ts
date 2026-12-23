@@ -24,7 +24,6 @@ import { convertClineMessageToProto } from "@shared/proto-conversions/cline-mess
 import { Logger } from "@shared/services/Logger"
 import { HostProvider } from "@/hosts/host-provider"
 import { sendPartialMessageEvent } from "../../ui/subscribeToPartialMessage"
-import { runUiPreview } from "../openUiPreview"
 import { ControllerTaskCallbacksOwner } from "./ControllerTaskCallbacksOwner"
 import { ControllerTaskCheckpointOwner } from "./ControllerTaskCheckpointOwner"
 import { ControllerTaskSpawnLauncher } from "./ControllerTaskSpawnLauncher"
@@ -75,6 +74,7 @@ export class ControllerTaskSessionHostFactory implements TaskSessionHostFactory 
             api: context.api,
             toolState: context.toolState,
             canWrite: context.canWrite,
+            checklistAccess: context.checklistAccess,
             createBrowser: browserFactory,
             ...(context.observeChecklist === undefined ? {} : { observeChecklist: context.observeChecklist }),
         })
@@ -217,7 +217,6 @@ export class ControllerTaskSessionHostFactory implements TaskSessionHostFactory 
             callbacks: {
                 ...callbackOwner.callbacks,
                 moveToTrash: HostProvider.get().moveToTrash,
-                runPreview: (ref, signal) => runUiPreview(this.options.controller, opening, ref, signal),
             },
             focusChain: callbackOwner.focusChainInstructions,
             browser: callbackOwner.browserSession,

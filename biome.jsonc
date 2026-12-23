@@ -131,10 +131,11 @@
             "!!**/webview-ui/build",
             "!!**/generated",
             // Vendored Tree-sitter runtime and grammar assets; verifier scripts and tests remain scanned.
-            "!!.agents/skills/verify-architecture-diagrams/runtime",
+            "!!src/packages/architecture-verifier/runtime",
             "!!**/proto",
             "!!**/tests/specs",
             "!!**/tests/vscode/workspace*",
+            "!!**/.memory-bank",
             "!!**/.wt",
             "!!**/.worktrees"
         ]

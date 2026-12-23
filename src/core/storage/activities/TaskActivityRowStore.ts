@@ -1,10 +1,12 @@
 import { readFile, rename } from "node:fs/promises"
 import path from "node:path"
 import type { TaskActivityRecord } from "@shared/task-activity"
-import type { UnifyStore } from "../backend/api/UnifyStore"
+import type { TransactionalUnifyStoreDatabase, UnifyStore } from "../backend/api/UnifyStore"
 import { asc, desc, eq, lt } from "../backend/api/UnifyStoreQuery"
-import { ensureInstanceLayout, InstanceDatabase, openInstanceStorage } from "../instance"
+import { ensureInstanceLayout, InstanceDatabase, openInstanceStorage, resolveInstanceLayout } from "../instance"
+import { openExistingReader } from "../instance/InstanceBackends"
 import { TaskActivityRow } from "./TaskActivityRow"
+import { type TodoPage, TodoRecords } from "./TodoRecords"
 
 /** The one module that writes `activities.db`. */
 export const TASK_ACTIVITY_WRITER = "task-activity-store"
@@ -82,6 +84,7 @@ export class TaskActivityRowStore {
     private constructor(
         private readonly root: string,
         private readonly rows: UnifyStore<TaskActivityRow>,
+        private readonly database: TransactionalUnifyStoreDatabase,
         private readonly release: () => Promise<void>,
     ) {}
 
@@ -91,10 +94,37 @@ export class TaskActivityRowStore {
         try {
             const database = await storage.openDatabase(InstanceDatabase.Activities, TASK_ACTIVITY_WRITER)
             const rows = await database.openStore(TaskActivityRow)
-            return new TaskActivityRowStore(layout.root, rows, () => storage.close())
+            return new TaskActivityRowStore(layout.root, rows, database, () => storage.close())
         } catch (error) {
             await storage.close().catch(() => undefined)
             throw error
+        }
+    }
+
+    async todos(writable: () => boolean): Promise<TodoRecords> {
+        if (!writable()) throw new Error("Read-only TODO session")
+        const records = await TodoRecords.open(this.database, writable)
+        if (!records || !writable()) throw new Error("Lost TODO ownership")
+        return records
+    }
+
+    static async readTodos(taskId: string, before?: number, signal?: AbortSignal): Promise<TodoPage> {
+        const layout = await resolveInstanceLayout({ taskId })
+        const storage = openInstanceStorage(layout.root)
+        try {
+            return await storage.withReader(async () => {
+                signal?.throwIfAborted()
+                const db = await openExistingReader(layout, InstanceDatabase.Activities)
+                if (!db) return { history: [] }
+                try {
+                    const records = await TodoRecords.open(db, () => false)
+                    return records ? await records.page(before, signal) : { history: [] }
+                } finally {
+                    await db.close()
+                }
+            })
+        } finally {
+            await storage.close()
         }
     }
 

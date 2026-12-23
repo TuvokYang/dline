@@ -35,6 +35,12 @@ The **Auto-approve:** bar sits directly above the chat input. Clicking it opens 
 
 In the menu, options marked └ belong to the row above: checking one also checks its parent, and unchecking the parent also unchecks it.
 
+### Files and directories in the workspace
+
+`filesystem_operation` uses the same toggles for files and directories. Moving and renaming use the file operation permission, deleting uses the deletion permission, and allowing overwrites requires both. Deleting a nonempty directory requires `recursive: true`. These toggles do not apply to terminal commands.
+
+When the model sets `is_safe: false`, the file operation card shows **Risky** on the right. This flag alone does not require manual approval inside the workspace. A separate confirmation request (`requires_approval: true`) still takes precedence over those toggles. Outside the workspace, scope toggles alone cannot approve a flagged operation. Changing a toggle does not approve a request that is already open.
+
 ![Checking Edit project files reveals the Edit all files sub-option, and the bar summary changes to Auto-approve: Read, Edit, Safe Commands, MCP](@docs-assets/ui/docs-auto-approve.gif)
 
 <Aside type="caution">
@@ -60,19 +66,27 @@ The `DLINE_COMMAND_PERMISSIONS` environment variable configures allow and deny r
 
 ## Notifications
 
-Turn on **Enable notifications** at the bottom of the auto-approve menu. It is off by default. This setting does not grant approval. For local and remote tasks, a visible Dline view in the foreground VS Code window can show a quick review card without switching tasks.
+Turn on **Enable notifications** at the bottom of the auto-approve menu. It is off by default and does not grant approval. The workspace, task title, operation details, question, options, and results may appear on the desktop or in Notification Center. Handle special requests such as starting a task or changing the checklist in the original task.
 
-- **Approval needed**: Check the project and action, including the command and working directory when shown. Add an optional note, then choose **Approve** or **Reject**. Either choice sends the note to the requesting task.
-- **Reply needed**: Type any additional details first. Selecting one option immediately sends it with your text. For a free-form reply, open the task.
-- Hover over the summary or focus it with the keyboard to see the task ID, full text, and any checklist. **Focus task** opens the original message. Focusing, collapsing, or dismissing a card does not answer it.
+On local Windows, macOS, and Linux desktops, x64 and ARM64 extension hosts load a precompiled module at activation. No local compilation is needed. Approvals, questions, and completions share a worker. Each notification accepts actions for up to 15 minutes. Dismissing one leaves other tasks' notifications active.
 
-When desktop VS Code is in the background or minimized, Dline first tries a local desktop banner if permission is already granted. Click it to open the card. If the view or banner is unavailable, look for **Quick review** in a VS Code window notification. System settings can suppress banners. If a submission is not confirmed, check the original task before retrying.
+On Windows, the first interactive notification uses a volatile per-user registry key, `HKCU\Software\Classes\AppUserModelId\Dline.TaskReview`. Dline writes only the display name and icon path and does not overwrite an unrelated key. When the last host using this identity releases the module normally, Dline removes only its own unchanged key. A forced shutdown can leave the key in place until Windows unloads the user hive.
 
-Local task completion keeps the native notification, including click-to-focus on Windows. For a remote task, the completion alert goes to the connected VS Code client, not the server. Use **View task** in the window notification or click the completion banner to open the result.
+Expand the Windows notification. If interactive controls are available:
+
+- **Reply needed**: The dropdown selects the first option by default. Click **Reply** without typing to send just the choice. Adding a note sends `option: note`. To send only your text, select **Text only** and click **Reply**. For questions with five options, **Text only** is in a second dropdown.
+- **Approval needed**: Check the workspace and the full operation, add an optional note, then choose **Reject** or **Approve**. If the operation does not fit in the notification, review and handle it in the original task.
+- Select the notification body to return to the original task and message. Questions appear as plain text; open the task for full Markdown. Collapsing, dismissing, or letting a notification expire does not answer or approve it.
+
+On macOS, the first notification may prompt for permission. Action buttons and a separate text reply are available when the host has a usable app identity and the notification delegate is free. Linux requires a desktop session with a D-Bus notification service. Buttons and clicks depend on the desktop environment. Both platforms offer buttons for up to three short choices. For more complex questions, select the notification body to return to the task.
+
+You can submit only while the task is active and writable and the request is still pending. If interactive delivery fails explicitly, Dline tries one text-only reminder. If the reminder or a completion notification also fails explicitly, VS Code offers **View task** in the lower right. Clicking the body or **View task** never approves or answers.
+
+The system may suppress banners, omit click events, or keep the window in the background. If the task is still waiting, check its state before submitting again. Remote task alerts go to the connected VS Code client. The remote server does not load a desktop notification module.
 
 ## YOLO mode
 
-**Yolo Mode** is in the experimental group under **Settings → Features** and is off by default. Its description reads: "Execute tasks without user's confirmation. Auto-switches from Plan to Act mode and disables the ask question tool. Use with extreme caution."
+**Yolo Mode** is off by default. Find it under **Settings → Experimental** when both reporting options are enabled in **Settings → About**. Hiding the page does not turn off a previously enabled setting.
 
 When it is on:
 

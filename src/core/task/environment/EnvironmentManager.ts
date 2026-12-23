@@ -19,6 +19,14 @@ export interface EnvironmentItem {
 
 type Sections = Map<string, Map<string, string>>
 
+/** Wrap environment sections in the model-visible block and its update-kind notice. */
+export function formatEnvironmentDetails(body: string, full: boolean): string {
+    const notice = getPrompt("runtimeEnvironment", full ? "fullSnapshot" : "incrementalChanges")
+    return body
+        ? `<environment_details>\n${notice}\n\n${body}\n</environment_details>`
+        : `<environment_details>\n${notice}\n</environment_details>`
+}
+
 /** A baseline belongs to one conversation context, never to a workspace or a provider. */
 export class EnvironmentManager {
     private baseline: Sections = new Map()
@@ -105,7 +113,7 @@ export class EnvironmentFrame {
                 }
             }
         }
-        const text = this.output.length ? `<environment_details>\n${this.output.join("\n\n")}\n</environment_details>` : ""
+        const text = this.output.length ? formatEnvironmentDetails(this.output.join("\n\n"), this.full) : ""
         return {
             text,
             includeWarning: (warning: string) => {

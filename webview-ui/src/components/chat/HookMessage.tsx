@@ -149,6 +149,7 @@ const HookMessage = memo(({ message, CommandOutput }: HookMessageProps) => {
         alignItems: "center",
         gap: "10px",
         marginBottom: "12px",
+        flexShrink: 0,
     }
 
     return (
@@ -168,10 +169,11 @@ const HookMessage = memo(({ message, CommandOutput }: HookMessageProps) => {
                 )}
             </div>
             <div
+                className="hook-message-box"
                 style={{
                     borderRadius: 6,
                     border: "1px solid var(--vscode-editorGroup-border)",
-                    overflow: "visible",
+                    overflow: "hidden",
                     backgroundColor: CHAT_ROW_EXPANDED_BG_COLOR,
                     transition: "all 0.3s ease-in-out",
                 }}>
@@ -182,6 +184,7 @@ const HookMessage = memo(({ message, CommandOutput }: HookMessageProps) => {
                         justifyContent: "space-between",
                         padding: "8px 10px",
                         backgroundColor: CHAT_ROW_EXPANDED_BG_COLOR,
+                        flexShrink: 0,
                         borderBottom:
                             metadata.pendingToolInfo || output.length > 0 ? "1px solid var(--vscode-editorGroup-border)" : "none",
                         borderTopLeftRadius: "6px",

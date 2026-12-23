@@ -77,6 +77,8 @@ Approve or reject tool requests, or use **Auto-approve** to allow action types s
 
 Auto-approval settings are global, not separate for each task. Before enabling automatic edits or commands, make sure you accept the effects of those actions.
 
+**Enable notifications** is optional. Dline uses precompiled native modules on local Windows, macOS, and Linux desktops. Controls depend on the host and notification permissions. Task details can appear in system notifications. On Windows, interactive alerts use a temporary per-user registry key (`HKCU\Software\Classes\AppUserModelId\Dline.TaskReview`) for the Dline name and icon. The last host to release it normally removes the unchanged key. A forced shutdown can leave it until Windows unloads the user hive.
+
 A project `.agentignore` file can restrict which paths Dline's tools scan, read, write, or use. It is not an operating-system sandbox and cannot guarantee that arbitrary terminal commands or external tools cannot access sensitive files.
 
 When checkpoints are enabled and file snapshots are available, you can compare changes or restore the relevant files and conversation. File restoration overwrites later changes within its restore scope, including your own edits. Review the diff first.
@@ -128,4 +130,4 @@ See the [Privacy Policy](https://docs.dline.cc/privacy/) for data categories, pu
 
 Dline is independently maintained and based on the Apache-2.0 licensed [Cline](https://github.com/cline/cline) project. It retains applicable copyright, license, and attribution notices. Dline is not an official Cline release and is not affiliated with or endorsed by Cline.
 
-Dline-specific changes use [Apache 2.0-NC](LICENSE), a modified license with a No Claude exclusion in Section 10. The original Cline code retains its [Apache 2.0 license and copyright notice](LICENSES/Cline-Apache-2.0.txt).
+Dline-specific changes use [Apache 2.0-NC](LICENSE), a source-available license derived from the Apache License 2.0 with a No Claude exclusion in Section 10. It is not the Apache License 2.0 and is not OSI-approved; its SPDX identifier is `LicenseRef-Apache-2.0-NC`. The exclusion withholds all license rights from Anthropic, PBC, its affiliates, and agents acting on their behalf. The original Cline code retains its [Apache 2.0 license and copyright notice](LICENSES/Cline-Apache-2.0.txt).

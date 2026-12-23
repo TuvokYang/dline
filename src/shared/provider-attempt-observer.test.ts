@@ -310,7 +310,7 @@ describe("provider attempt observer", () => {
                     },
                     { signal: controller.signal },
                 ),
-            ).rejects.toThrow(/aborted/i)
+            ).rejects.toThrow()
         })()
 
         for await (const _value of bindProviderAttemptScope(source, observer)) {

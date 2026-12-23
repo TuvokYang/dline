@@ -1,6 +1,7 @@
 import { EmptyRequest } from "@shared/proto/dline/common"
 // Mode import removed — no longer needed in profile-driven architecture
 import { VSCodeButton, VSCodeLink } from "@vscode/webview-ui-toolkit/react"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { AccountServiceClient } from "@/services/grpc-client"
 import { formatCurrencyAmount } from "@/utils/currency"
@@ -62,13 +63,20 @@ interface OpenRouterProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
+    capabilitySection?: ReactNode
 }
 
 /**
  * The OpenRouter provider configuration component.
  * All data sourced from ApiProfile.
  */
-export const OpenRouterProvider = ({ showModelOptions, isPopup, profile, onUpdate }: OpenRouterProviderProps) => {
+export const OpenRouterProvider = ({
+    showModelOptions,
+    isPopup,
+    profile,
+    onUpdate,
+    capabilitySection,
+}: OpenRouterProviderProps) => {
     const { t } = useUiTranslation()
     const apiKey = profile.apiKey
 
@@ -104,7 +112,10 @@ export const OpenRouterProvider = ({ showModelOptions, isPopup, profile, onUpdat
             </ProfileSection>
 
             {showModelOptions && (
-                <OpenRouterModelPicker isPopup={isPopup} onUpdate={onUpdate} profile={profile} showProviderRouting={true} />
+                <>
+                    <OpenRouterModelPicker isPopup={isPopup} onUpdate={onUpdate} profile={profile} showProviderRouting={true} />
+                    {capabilitySection}
+                </>
             )}
         </ProviderForm>
     )

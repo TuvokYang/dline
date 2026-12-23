@@ -85,7 +85,7 @@ export const EditResultRow = memo<EditResultRowProps>((props) => {
     return (
         <>
             <PreviewDisclosure
-                bodyClassName="card-scroll-inset max-h-80 overflow-auto text-sm"
+                bodyClassName="card-scroll-inset min-h-0 overflow-y-auto overscroll-x-contain text-sm"
                 expansion={hasDetails ? { expanded: isExpanded, onToggle: onToggleExpand } : undefined}
                 icon={<Icon aria-hidden="true" className={fileToolIcon} />}
                 title={title}>

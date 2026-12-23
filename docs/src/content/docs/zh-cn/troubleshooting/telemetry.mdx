@@ -20,7 +20,11 @@ Dline 分别征求使用统计和错误诊断的同意。**Settings → About** 
 
 账户属于独立通道，跟随使用统计的同意，且不会附加到普通的使用统计或诊断记录上。
 
+发往 `otel.dline.cc` 的聚合用量报告用于后续 Dline 软件用量的公开统计和排名，不包含费用金额。如果请求有费用数据，在用户授权和策略允许时，本机或组织配置的 OpenTelemetry 端点可以接收费用指标。运行错误和告警事件报告用于提升 Dline 的稳定性。
+
 ### 实验性功能的遥测要求
+
+只有同时开启 Dline 的两项报告，才会显示**设置 → 实验性功能**。看到这个页面并不代表已获得所有功能的灰度资格。
 
 普通发行版参与灰度需要同时开启 **Allow usage reporting** 和 **Allow error reporting**，并让 VS Code、VSCodium 等宿主实际允许全部遥测（`telemetry.telemetryLevel` 为 `all`）。完整参与条件与功能入口见[实验性功能](/zh-cn/features/experimental/)。
 

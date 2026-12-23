@@ -4,6 +4,8 @@
 
 # Dline
 
+[![License: Apache 2.0-NC](https://img.shields.io/badge/License-Apache_2.0--NC-red.svg)](LICENSE) [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded) [![Hosted license](https://img.shields.io/badge/Hosted_license-no--claude.com-blue)](https://no-claude.com/?repo=TuvokYang/dline) [![Access data](https://img.shields.io/badge/Access_data-registry-blue)](https://no-claude.com/access?repo=TuvokYang/dline)
+
 **在 VS Code 中自主完成编码任务的 AI 智能体**
 
 读写文件、执行命令、操作浏览器、调用 MCP 工具 —— 每一步都经你审批。
@@ -198,4 +200,4 @@ Dline 基于 Apache-2.0 许可的 [Cline](https://github.com/cline/cline) 项目
 
 ## License
 
-Dline 的独立改动采用 [Apache 2.0-NC](LICENSE)，这一修改版在第 10 条加入了 No Claude 排除条款。Cline 原有代码保留其 [Apache 2.0 许可证和版权声明](LICENSES/Cline-Apache-2.0.txt)。
+Dline 的独立改动采用 [Apache 2.0-NC](LICENSE)，这一基于 Apache License 2.0 的 source-available 许可证在第 10 条加入了 No Claude 排除条款；它不是 Apache License 2.0，也不是 OSI 认证的开源许可证，SPDX 标识为 `LicenseRef-Apache-2.0-NC`。该条款不向 Anthropic, PBC 及其关联方、代表其行事的主体授予任何许可权利。Cline 原有代码保留其 [Apache 2.0 许可证和版权声明](LICENSES/Cline-Apache-2.0.txt)。

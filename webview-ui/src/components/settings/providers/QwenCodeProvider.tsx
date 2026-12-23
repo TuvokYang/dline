@@ -1,6 +1,7 @@
 import { QwenCodeProviderConfig } from "@shared/proto/dline/provider/qwen_code"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { VSCodeLink, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelInfoView } from "../common/ModelInfoView"
 import { ModelSelector } from "../common/ModelSelector"
@@ -12,12 +13,13 @@ import { useProviderModels } from "./useProviderModels"
 interface QwenCodeProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
+    capabilitySection?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
 /** Qwen Code provider â€?all data from ApiProfile. qwenCodeOauthPath stored in providerConfig. */
-export const QwenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate }: QwenCodeProviderProps) => {
+export const QwenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: QwenCodeProviderProps) => {
     const { t } = useUiTranslation()
     const { models, defaultModelId, catalogRefresh } = useProviderModels("qwen-code")
     const pc = profile.qwenCode ?? QwenCodeProviderConfig.create()
@@ -65,6 +67,7 @@ export const QwenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate 
                         refresh={catalogRefresh}
                         selectedModelId={modelId}
                     />
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

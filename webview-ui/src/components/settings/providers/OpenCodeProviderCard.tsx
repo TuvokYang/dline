@@ -193,10 +193,7 @@ export function OpenCodeProviderCard({
 
             <ApiKeyField initialValue={apiKey} onChange={onApiKeyChange} providerName="OpenCode" />
 
-            <ProfileField
-                description={modelRefresh ? t("settings.ui.opencode.modelsHelp") : undefined}
-                htmlFor={modelSelectId}
-                label={t("settings.ui.model")}>
+            <ProfileField htmlFor={modelSelectId} label={t("settings.ui.model")}>
                 <div className="flex min-w-0 items-start gap-1.5">
                     <DropdownContainer className="dropdown-container min-w-0 flex-1">
                         <VSCodeDropdown

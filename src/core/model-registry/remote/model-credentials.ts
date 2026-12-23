@@ -11,16 +11,25 @@
  */
 import { findEnabledProfiles } from "@core/controller/file/getApiProfiles"
 import * as SecretsManager from "@core/storage/secrets"
+import { getProviderCatalog } from "@shared/providers/model-infos"
+import { resolveProfileCatalogKey } from "@shared/providers/profile-model-info"
+import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
 import type { ProviderRemoteContext } from "./model-source"
 
 export function resolveSavedCredentials(providerId: string): ProviderRemoteContext {
-    for (const profile of findEnabledProfiles(providerId)) {
+    // A regional or plan catalog key still belongs to the selectable provider
+    // profiles store. Match the catalog key the profile itself selects so a
+    // mainland key is never sent to an international endpoint (or vice versa).
+    const ownerId = getProviderCatalog(providerId)?.provider.provider ?? providerId
+    const catalogKey = resolvePrimaryCatalogKey(providerId)
+    const profiles = findEnabledProfiles(ownerId).filter((profile) => resolveProfileCatalogKey(profile) === catalogKey)
+    for (const profile of profiles) {
         const apiKey = SecretsManager.getApiKey(profile.id)
         if (apiKey) {
             return { apiKey, baseUrl: profile.baseUrl || undefined }
         }
     }
 
-    const [firstProfile] = findEnabledProfiles(providerId)
+    const [firstProfile] = profiles
     return { baseUrl: firstProfile?.baseUrl || undefined }
 }

@@ -189,7 +189,6 @@ export const activityEn = {
     "chatRows.usage.heading": "Usage",
     "chatRows.usage.refresh": "Refresh Provider usage",
     "chatRows.usage.refreshFailed": "Provider usage could not be refreshed.",
-    "chatRows.usage.queryFailed": "Usage lookup failed",
     "chatRows.usage.resetFailed": "The Provider rate-limit reset could not be completed.",
     "chatRows.tips.doubleCheck": `Enable "Double-Check Completion" in settings to have ${appName} verify its work before finishing a task.`,
     "chatRows.tips.rules": `Add a .clinerules file to your project root to give ${appName} project-specific instructions.`,

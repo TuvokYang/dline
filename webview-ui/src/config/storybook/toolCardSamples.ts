@@ -1,6 +1,6 @@
 import type { FoldRoundUsage } from "@shared/chat/foldUsage"
 import type { UiAsk, UiMessage, UiSayTool } from "@shared/ExtensionMessage"
-import { inlinePreview, type MediaFormat } from "@shared/ui-preview"
+import { inlinePreview, type MediaFormat } from "@shared/preview"
 import { isActivityFold } from "@/components/chat/chat-view/utils/chatRowKinds"
 import { groupChatRows } from "@/components/chat/chat-view/utils/messageUtils"
 import { layoutFileOperations, toolPreview } from "./toolPreview"
@@ -111,7 +111,7 @@ function savedPreview(title: string, content: string, mediaFormat?: MediaFormat,
         inline.poster = screenshot
         inline.frames = clipFrames()
     }
-    return tool({ tool: "uiPreview", uiPreview: { ...ref, inline } })
+    return tool({ tool: "preview", preview: { ...ref, inline } })
 }
 
 export const compactionCategory = "压缩 · summarize_task / condense"
@@ -455,7 +455,7 @@ export const samples: Record<string, UiMessage[]> = {
             "svg",
         ),
         savedPreview("日落倒影", clip, "webm"),
-        tool({ tool: "uiPreview", uiPreview: { videoError: "path_missing", path: "media/sunset.mp4" } }),
+        tool({ tool: "preview", preview: { videoError: "path_missing", path: "media/sunset.mp4" } }),
         savedPreview(
             "山景明信片",
             `<style>main{display:grid;place-content:center;min-height:100vh;background:#253d51;color:#ffeac4;text-align:center;font:18px system-ui}img{width:min(320px,85vw)}</style><main><img alt="山峰" src="${screenshot}"><p>日落时分 · 山景明信片</p></main>`,

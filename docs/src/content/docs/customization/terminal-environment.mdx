@@ -110,7 +110,9 @@ Relative startup script paths are resolved against the workspace root.
   A script of an unsupported type is not run and is recorded as a failure.
 - **Pre commands** run before every command and the **post command** runs after it. Their output is discarded.
 - A failing startup script, pre command, or post command does not stop your command; the failure is written to the Dline log with the `[ShellEnvironment]` prefix.
+- On Windows PowerShell, failed pre commands are numbered from zero. For example, `preCommands[0] failed: native exit code 17` means a program in the first pre command returned 17. Check that entry and its shell environment. The diagnostic includes the exit code or error category, not the command text.
 - The exit code is always the exit code of your command, regardless of the post command.
+- In chat, the command and its output scroll independently. Use the arrow at the lower right of a long command to expand or collapse it. For long output, use the semicircular button at the bottom center of the output pane.
 - The configuration only applies to commands inside a workspace. In a multi-root workspace, the `.agents/bashrc.yml` of the workspace that contains the command's directory is used.
 
 <Aside type="caution">

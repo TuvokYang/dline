@@ -15,7 +15,9 @@ import { isInterruptedCommandRow } from "@/core/task/activity/interruptedCommand
 import { TaskActivityPersistence } from "@/core/task/activity/TaskActivityPersistence"
 import { TaskActivityStore } from "@/core/task/activity/TaskActivityStore"
 import { automaticCompactionFailureAwaitsRecovery } from "@/core/task/compaction/CompactionRecovery"
+import { ChecklistSession } from "@/core/task/focus-chain/ChecklistSession"
 import { readChecklistDocument, readFocusChainHistoryFile } from "@/core/task/focus-chain/file-utils"
+import { listTiming } from "@/core/task/focus-chain/ItemClock"
 import { readHistoryContextWindowIndicator } from "@/core/task/HistoryContextWindow"
 import { getInteraction } from "@/core/task/interaction/InteractionRegistry"
 import { createInitialTaskState, type TaskState } from "@/core/task/kernel"
@@ -441,6 +443,15 @@ export class HistoryDisplaySession {
             // a slow history read cannot delay the active Task taking over.
             await this.hydrateActivities()
             if (this.disposed) return
+            const saved = await ChecklistSession.readOnlyPage(this.taskId, 0, this.openingSignal).catch((error) => {
+                if (!this.disposed) Logger.warn(`[HistoryDisplay] Failed to load TODO state:`, error)
+                return undefined
+            })
+            if (this.disposed) return
+            if (saved?.current) {
+                this.checklist = { checklist: saved.current.markdown, timing: listTiming(saved.current) }
+                await options?.onMaintained?.([])
+            }
 
             await this.recoverAndSettle(options)
         } catch (error) {

@@ -60,7 +60,7 @@ export enum DlineDefaultTool {
     PREVIEW = "preview",
     /** Recorded preview calls still use this name. Do not offer it to models. */
     LEGACY_RENDER_UI = "render_ui",
-    READ_UI_PREVIEW = "read_ui_preview",
+    LEGACY_READ_PREVIEW = "read_ui_preview",
 }
 
 // Array of all tool names for compatibility

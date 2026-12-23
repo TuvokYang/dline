@@ -26,7 +26,6 @@ export const INTERACTION_KINDS = [
     "generate_report",
     "status_acknowledgment",
     "error_retry",
-    "profile_failure",
     "mistake_limit",
     "completion",
     "resume",
@@ -72,7 +71,7 @@ function define(
  * Start New Task must keep the unsent draft for the successor, so both the
  * planned action rules and the footer follow the NEW_TASK definition.
  */
-const SPECIALIZED_TOOL_APPROVALS: ReadonlySet<string> = new Set<InteractionKind>(["new_task"])
+const SPECIALIZED_TOOL_APPROVALS: ReadonlySet<string> = new Set<InteractionKind>(["new_task", "change_todo_list"])
 
 /** The interaction whose contract a manual tool approval presents, keyed by its presentation ask. */
 export function specializedToolApprovalKind(ask: string | undefined): InteractionKind | undefined {
@@ -137,20 +136,6 @@ const DEFINITIONS: Readonly<Record<InteractionKind, InteractionDefinition>> = {
         "api_req_failed",
         [action("retry", "Retry", "draft"), action("start_new_task", "Start New Task", "draft")],
         RETRY_INPUT,
-    ),
-    /**
-     * A provider failure that sending the same request again cannot fix, such as
-     * a rejected API key. It reads exactly like `error_retry` but offers no
-     * Retry: Enter carries a typed reply instead, so nothing is resent unless the
-     * user writes something, and a Profile switch or edit clears it.
-     */
-    profile_failure: define(
-        "profile_failure",
-        "api_req_failed",
-        [action("start_new_task", "Start New Task", "draft")],
-        REPLY_INPUT,
-        "none",
-        "error_retry",
     ),
     mistake_limit: define("mistake_limit", "mistake_limit_reached", [
         action("process_anyway", "Process Anyway", "draft"),

@@ -7,7 +7,6 @@ import { cn } from "@/lib/utils"
 import { TaskServiceClient } from "@/services/grpc-client"
 import SuccessButton from "../common/SuccessButton"
 import type { QuoteButtonState } from "./ChatRow"
-import { TOOL_RESPONSE_SCROLL_CLASS } from "./constants"
 import { MarkdownRow } from "./MarkdownRow"
 import QuoteButton from "./QuoteButton"
 import { ResultHeader } from "./ResultHeader"
@@ -60,7 +59,7 @@ export const CompletionOutputRow = memo(
         const { t } = useUiTranslation()
         return (
             <div>
-                <div className="rounded-sm border border-success/20 overflow-visible bg-success/10 p-2 pt-3">
+                <div className="flex max-h-[200vh] min-h-0 flex-col overflow-hidden rounded-sm border border-success/20 bg-success/10 p-2 pt-3">
                     <ResultHeader
                         content={text}
                         elapsedLabel={elapsedLabel}
@@ -68,12 +67,9 @@ export const CompletionOutputRow = memo(
                         message={message}
                         title={t("chatRows.header.taskCompleted")}
                     />
-                    <div className="w-full relative border-t-1 border-description/20 rounded-b-sm">
+                    <div className="relative flex min-h-0 w-full flex-col rounded-b-sm border-t-1 border-description/20">
                         <div
-                            className={cn(
-                                "completion-output-content p-2 pt-3 w-full [&_hr]:opacity-20 [&_p:last-child]:mb-0 rounded-sm",
-                                TOOL_RESPONSE_SCROLL_CLASS,
-                            )}
+                            className="completion-output-content min-h-0 p-2 pt-3 w-full overflow-y-auto overscroll-x-contain [&_hr]:opacity-20 [&_p:last-child]:mb-0 rounded-sm"
                             data-testid="completion-output-scroll">
                             <MarkdownRow markdown={text} />
                             {quoteButtonState.visible && (

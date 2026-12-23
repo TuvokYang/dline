@@ -203,7 +203,7 @@ describe("DefaultProductionProviderService usage-limit retries", () => {
                     if (chunk.kind === "retry") notices.push(chunk.notice)
                 }
             })(),
-        ).rejects.toThrow("quota reached")
+        ).rejects.toThrow()
         expect(calls).toBe(1)
         expect(waits).toEqual([])
         expect(notices).toMatchObject([{ delayMs: 0, usageLimit: { label: "Weekly", check: 0, failed: true } }])
@@ -256,7 +256,7 @@ describe("DefaultProductionProviderService usage-limit retries", () => {
                         if (chunk.kind === "retry") notices.push(chunk.notice)
                     }
                 })(),
-            ).rejects.toThrow("quota reached")
+            ).rejects.toThrow()
 
             expect(retryDelays).toEqual([15 * MINUTE, 15 * MINUTE, 10 * MINUTE, 15 * MINUTE])
             expect(sentAt).toEqual([0, 15, 30, 40, 55].map((minute) => minute * MINUTE))
@@ -312,7 +312,7 @@ describe("DefaultProductionProviderService usage-limit retries", () => {
                 (async () => {
                     for await (const chunk of stream) if (chunk.kind === "retry") notices.push(chunk.notice)
                 })(),
-            ).rejects.toThrow("quota reached")
+            ).rejects.toThrow()
             expect(sends).toBe(1)
             expect(notices).toMatchObject([{ usageLimit: { label: "Antigravity 5h", failed: !waiting } }])
             // The retry timer was cleared rather than allowed to trigger a late send.

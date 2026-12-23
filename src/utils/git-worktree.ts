@@ -26,16 +26,21 @@ export interface BranchInfo {
     currentBranch: string
 }
 
+let gitInstallation: Promise<boolean> | undefined
+
 /**
- * Check if git is installed
+ * Check if git is installed. The probe spawns a process, so a successful result is
+ * reused for the lifetime of this process; a failed probe is retried next time.
  */
-async function checkGitInstalled(): Promise<boolean> {
-    try {
-        await simpleGit().version()
-        return true
-    } catch (_error) {
-        return false
-    }
+function checkGitInstalled(): Promise<boolean> {
+    gitInstallation ??= simpleGit()
+        .version()
+        .then(() => true)
+        .catch(() => {
+            gitInstallation = undefined
+            return false
+        })
+    return gitInstallation
 }
 
 /**
@@ -86,8 +91,17 @@ export async function getGitRootPath(cwd: string): Promise<string | null> {
     }
 }
 
+function samePath(left: string, right: string): boolean {
+    const resolve = (value: string) => (process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value))
+    return resolve(left) === resolve(right)
+}
+
 /**
- * List all worktrees in the repository
+ * List all worktrees in the repository.
+ *
+ * A single `git worktree list` call also identifies the current worktree, because a
+ * workspace folder is normally the worktree root itself; the separate repository
+ * and toplevel probes are skipped unless the folder is a subfolder of a worktree.
  */
 export async function listWorktrees(cwd: string): Promise<{ worktrees: Worktree[]; isGitRepo: boolean; error?: string }> {
     const isInstalled = await checkGitInstalled()
@@ -95,16 +109,21 @@ export async function listWorktrees(cwd: string): Promise<{ worktrees: Worktree[
         return { worktrees: [], isGitRepo: false, error: "Git is not installed" }
     }
 
-    const isRepo = await checkGitRepo(cwd)
-    if (!isRepo) {
-        return { worktrees: [], isGitRepo: false, error: "Not a git repository" }
+    const git = simpleGit(cwd)
+    let stdout: string
+    try {
+        stdout = await git.raw(["worktree", "list", "--porcelain"])
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const notRepo = message.includes("not a git repository")
+        return {
+            worktrees: [],
+            isGitRepo: !notRepo,
+            error: notRepo ? "Not a git repository" : `Failed to list worktrees: ${message}`,
+        }
     }
 
     try {
-        const currentPath = await getCurrentWorktreePath(cwd)
-        const git = simpleGit(cwd)
-        const stdout = await git.raw(["worktree", "list", "--porcelain"])
-
         const worktrees: Worktree[] = []
         const entries = stdout.trim().split("\n\n").filter(Boolean)
 
@@ -120,7 +139,6 @@ export async function listWorktrees(cwd: string): Promise<{ worktrees: Worktree[
             for (const line of lines) {
                 if (line.startsWith("worktree ")) {
                     worktree.path = line.substring(9)
-                    worktree.isCurrent = worktree.path === currentPath
                 } else if (line.startsWith("HEAD ")) {
                     worktree.commitHash = line.substring(5)
                 } else if (line.startsWith("branch ")) {
@@ -144,6 +162,15 @@ export async function listWorktrees(cwd: string): Promise<{ worktrees: Worktree[
                 worktrees.push(worktree as Worktree)
             }
         }
+
+        // A workspace folder is normally the worktree root itself. A subfolder's
+        // toplevel only needs the extra probe when no listed worktree matches.
+        let current = worktrees.find((worktree) => samePath(worktree.path, cwd))
+        if (!current) {
+            const currentPath = await getCurrentWorktreePath(cwd)
+            current = worktrees.find((worktree) => worktree.path === currentPath)
+        }
+        if (current) current.isCurrent = true
 
         return { worktrees, isGitRepo: true }
     } catch (error) {

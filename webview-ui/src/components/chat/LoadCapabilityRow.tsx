@@ -45,7 +45,7 @@ export default function LoadCapabilityRow({ activity, payload, isExpanded, onTog
     const Icon = { skill: BookOpenIcon, workflow: WorkflowIcon, mcp: ServerIcon }[payload.kind]
     return (
         <div
-            className={cn(toolRow, "chat-output-stack overflow-y-hidden")}
+            className={cn(toolRow, "chat-output-stack")}
             data-kind={payload.kind}
             data-status={payload.status}
             data-testid="capability-row">

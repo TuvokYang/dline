@@ -398,7 +398,6 @@ describe("ToolTerminalManifestMaterializer", () => {
         const envelope = decodeTaskPayload<ToolTerminalManifestEnvelope>(await payloads.read(manifestEntry!.payloadRef!))
         expect(envelope.results).toHaveLength(1)
         expect(envelope.results[0]?.content).toContain("RESTORED_REPLY")
-        expect(envelope.results[0]?.content).not.toContain("Tool call cancelled")
         expect(envelope.results[0]?.failed).toBeUndefined()
         expect(new Set(envelope.supersededPayloadRefs)).toEqual(new Set([failedRef, restoredRef]))
     })

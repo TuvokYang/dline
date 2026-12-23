@@ -7,6 +7,7 @@ import { expect } from "chai"
 import type OpenAI from "openai"
 import { afterEach, describe, it, vi } from "vitest"
 import type { ClineStorageMessage } from "@/shared/messages/content"
+import { resolveTaskApiProfile } from "../../../task/ApiProfileRecovery"
 import { createRequestApiScope } from "../../../task/RequestApiScope"
 import { type ApiRequestOptions, buildApiHandlerFromProfile } from "../../index"
 import { OutputLimitExceededError } from "../../stream/OutputLimitExceededError"
@@ -764,6 +765,46 @@ describe("DeepSeekHandler", () => {
             expect(rejected).to.equal(true)
             expect(requestSignal?.aborted).to.equal(true)
         })
+    })
+
+    it.each([
+        "deepseek-flash",
+        "org/private-model:latest",
+    ])("sends %s only for the selected task mode without editing its Profile", async (id) => {
+        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue({
+            getProviderCatalog: () => ({ models: deepSeekModels, defaultModelId: "deepseek-flash" }),
+        } as unknown as ModelRegistry)
+        const profile = ApiProfile.create({
+            id: "task-profile",
+            name: "Test Profile",
+            provider: "deepseek",
+            modelId: "deepseek-v4-pro",
+            apiKey: "test-only",
+            enabled: true,
+            deepseek: { capabilities: { contextWindow: 12345 } },
+        })
+        const original = structuredClone(profile)
+        const create = vi.fn().mockImplementation(() => createStream())
+        vi.spyOn(DeepSeekHandler.prototype as unknown as { ensureClient: () => FakeClient }, "ensureClient").mockReturnValue({
+            chat: { completions: { create } },
+        })
+        const config = { actModeModelOverride: id }
+        const fallback = resolveTaskApiProfile(config, "act", undefined, [profile])
+        expect(fallback.usedFallback).to.equal(true)
+        expect(buildApiHandlerFromProfile(fallback.configuration, "act", profile).getModel().id).to.equal(profile.modelId)
+        const bound = resolveTaskApiProfile({ ...config, actModeProfileId: profile.id }, "act", undefined, [profile])
+        const changed = buildApiHandlerFromProfile(bound.configuration, "act", profile)
+        const plan = buildApiHandlerFromProfile(config, "plan", profile)
+        const other = buildApiHandlerFromProfile({}, "act", profile)
+        expect(changed.getModel().info.capabilities?.contextWindow).not.to.equal(12345)
+        expect(other.getModel().info.capabilities?.contextWindow).to.equal(12345)
+        for (const handler of [changed, plan, other]) {
+            for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hi" }])) {
+                // Exercise the real request builder up to the SDK boundary.
+            }
+        }
+        expect(create.mock.calls.map(([body]) => body.model)).to.deep.equal([id, "deepseek-v4-pro", "deepseek-v4-pro"])
+        expect(profile).to.deep.equal(original)
     })
 
     it("consumes a saved context override through the production runtime factory", () => {

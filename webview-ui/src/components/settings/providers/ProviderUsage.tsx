@@ -9,34 +9,28 @@ import {
     providerUsageRemainingLabel,
     selectEffectiveUsageQuota,
 } from "./ProviderUsageDetails"
-import { type ProviderUsageOptions, useProviderUsage } from "./useProviderUsage"
+import { useProviderUsage } from "./useProviderUsage"
 
 /** Reusable Profile-scoped settings surface for providers that expose usage capabilities. */
-export function ProviderUsage({
-    profileId,
-    enabled,
-    pollIntervalMs,
-}: { profileId: string; enabled: boolean } & ProviderUsageOptions) {
+export function ProviderUsage({ profileId, enabled }: { profileId: string; enabled: boolean }) {
     const { t } = useUiTranslation()
-    const state = useProviderUsage(profileId, enabled, { pollIntervalMs })
+    const state = useProviderUsage(profileId, enabled)
     const [expanded, setExpanded] = useState(false)
     const usage = state.usage
     const effectiveQuota = selectEffectiveUsageQuota(usage?.quotas ?? [])
     const remainingBalance = !usage?.planType ? usage?.remainingBalance : undefined
     const hasBalance = remainingBalance !== undefined
     const hasQueryError = Boolean(usage?.lastError)
-    const canExpand = usage?.isAvailable === true || hasQueryError
-    const summary = state.loading
-        ? t("settings.ui.usage.loading")
-        : state.error
-          ? t("settings.ui.usage.unavailable")
-          : effectiveQuota
-            ? providerUsageRemainingLabel(effectiveQuota)
-            : remainingBalance !== undefined
-              ? formatCurrencyAmount(remainingBalance, usage?.currency ?? "")
-              : hasQueryError
-                ? t("settings.ui.usage.queryFailed")
-                : t("settings.ui.usage.empty")
+    const canExpand = usage?.isAvailable === true || hasQueryError || hasBalance
+    const summary = effectiveQuota
+        ? providerUsageRemainingLabel(effectiveQuota)
+        : remainingBalance !== undefined
+          ? formatCurrencyAmount(remainingBalance, usage?.currency ?? "")
+          : hasQueryError || state.error
+            ? t("settings.ui.usage.queryFailed")
+            : state.loading
+              ? t("settings.ui.usage.loading")
+              : t("settings.ui.usage.empty")
     const retrievedAt = formatUsageRetrievedAt(usage?.retrievedAt, t)
 
     return (

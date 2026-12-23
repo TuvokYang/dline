@@ -74,6 +74,9 @@ export const DEFAULT_PLATFORM = "unknown"
 
 export const COMMAND_CANCEL_TOKEN = "__cline_command_cancel__"
 
+/** Transient checkpoint notice. Other checkpoint messages carry raw diagnostics. */
+export const CHECKPOINT_SLOW_START = "checkpoint.initializing_slowly"
+
 /** Canonical lifecycle status for a command timeline message. */
 export type CommandStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "skipped" | "interrupted"
 
@@ -113,6 +116,7 @@ export interface ExtensionState {
     chatInputSendShortcut: ChatInputSendShortcut
     mode: Mode
     checkpointManagerErrorMessage?: string
+    checkpointRetry?: "available" | "running"
     /** Task description displayed in fixed header; sent once, never repeated */
     taskTitleMessage?: UiMessage
     /** Total count of body messages (excluding task) for virtuoso totalCount */
@@ -738,8 +742,9 @@ export interface TaskViewState {
 }
 
 export interface UiSayTool {
+    todoApproval?: "manual" | "automatic"
     filesystemOperation?: import("./filesystem-operation").FilesystemOperationPresentation
-    uiPreview?: import("./ui-preview").UiPreviewMessage
+    preview?: import("./preview").PreviewMessage
     tool:
         | "editedExistingFile"
         | "newFileCreated"
@@ -764,7 +769,7 @@ export interface UiSayTool {
         | "killCommand"
         | "generateImage"
         | "filesystemOperation"
-        | "uiPreview"
+        | "preview"
         /** A tool without a dedicated presentation; its approval shows a neutral card. */
         | "genericTool"
     path?: string

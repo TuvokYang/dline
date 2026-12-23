@@ -304,11 +304,11 @@ export const ToolGroupRenderer = memo(({ messages, allMessages, isLastGroup, sho
     }
 
     return (
-        <div className="max-w-(--chat-card-width) px-4 py-2 text-description">
-            {showSummary && <div className="text-[13px] text-description font-semibold mb-1">{summary}:</div>}
+        <div className="flex min-h-0 max-w-(--chat-card-width) flex-col px-4 py-2 text-description">
+            {showSummary && <div className="mb-1 shrink-0 text-[13px] font-semibold text-description">{summary}:</div>}
 
             {/* Content - unified list of completed + active tools */}
-            <div className="min-w-0">
+            <div className="min-h-0 min-w-0 overflow-y-auto overscroll-x-contain">
                 {allTools.map(({ tool, parsedTool, isActive, activityText }) => {
                     const info = getToolDisplayInfo(parsedTool, formatPath, t)
                     if (!info) {
@@ -607,7 +607,7 @@ function ExpandedToolContent({ parsedTool, onOpenFile, content }: ExpandedToolCo
     // matches: rename / replace_text — render diff lines with +/- highlighting
     if (matches && matches.length > 0) {
         return (
-            <div className="ml-4 my-1 max-h-40 overflow-auto rounded-xs">
+            <div className="ml-4 my-1 rounded-xs">
                 {matches.map((m, mi) => {
                     const lines = (m.diff as string).split("\n")
                     return (
@@ -643,7 +643,7 @@ function ExpandedToolContent({ parsedTool, onOpenFile, content }: ExpandedToolCo
     // references: find_references — render context lines with symbolName bold, clickable
     if (references && references.length > 0) {
         return (
-            <div className="ml-4 my-1 max-h-40 overflow-auto rounded-xs">
+            <div className="ml-4 my-1 rounded-xs">
                 {references.map((r, ri) => {
                     const ctx = (r.context as string) || ""
                     return (
@@ -666,11 +666,7 @@ function ExpandedToolContent({ parsedTool, onOpenFile, content }: ExpandedToolCo
 
     // Fallback: plain text content
     if (content) {
-        return (
-            <pre className="m-1 ml-4 text-xs opacity-80 whitespace-pre-wrap break-words p-2 max-h-40 overflow-auto rounded-xs">
-                {content}
-            </pre>
-        )
+        return <pre className="m-1 ml-4 text-xs opacity-80 whitespace-pre-wrap break-words p-2 rounded-xs">{content}</pre>
     }
 
     return null

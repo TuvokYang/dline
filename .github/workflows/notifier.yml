@@ -1,0 +1,68 @@
+name: Build native notifier
+
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        description: Exact source to build, defaulting to the calling workflow's commit.
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Notifier ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: win32-x64, runner: windows-2025 }
+          - { target: win32-arm64, runner: windows-11-arm }
+          - { target: darwin-x64, runner: macos-15-intel }
+          - { target: darwin-arm64, runner: macos-15 }
+          - { target: linux-x64, runner: ubuntu-22.04 }
+          - { target: linux-arm64, runner: ubuntu-22.04-arm }
+    steps:
+      - uses: actions/checkout@v6
+        id: source
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      # Manual repackaging may select a historical tag without a native backend.
+      - uses: actions/setup-node@v6
+        if: hashFiles('src/native/notifier/package-lock.json') != ''
+        with:
+          node-version: 24
+      - name: Install Linux desktop development headers
+        if: runner.os == 'Linux' && hashFiles('src/native/notifier/package-lock.json') != ''
+        run: |
+          if ! pkg-config --exists gio-2.0; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libglib2.0-dev pkg-config
+          fi
+      - name: Build and load the host binary without sending a notification
+        if: hashFiles('src/native/notifier/package-lock.json') != ''
+        working-directory: src/native/notifier
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(node -p 'process.platform + "-" + process.arch')" = "$EXPECTED_TARGET"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm test
+          node artifacts.mjs record
+      - uses: actions/upload-artifact@v5
+        if: hashFiles('src/native/notifier/package-lock.json') != ''
+        with:
+          name: notifier-${{ steps.source.outputs.commit }}-${{ matrix.target }}
+          path: dist/notifier/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

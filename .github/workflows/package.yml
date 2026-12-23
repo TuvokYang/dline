@@ -175,8 +175,17 @@ jobs:
           echo "artifact_name=${artifact_prefix}-vsix-$artifact_key" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$commit_sha" >> "$GITHUB_OUTPUT"
 
+      - name: Collect native notifiers for this commit
+        if: hashFiles('src/native/notifier/package-lock.json') != ''
+        uses: actions/download-artifact@v8
+        with:
+          pattern: notifier-${{ steps.package.outputs.commit_sha }}-*
+          path: dist/notifier
+          merge-multiple: true
+
       - name: Build channel VSIX
         env:
+          DLINE_NOTIFIER_PREBUILT: "1"
           CHANNEL: ${{ inputs.channel }}
           DLINE_ENVIRONMENT: production
         shell: bash
@@ -209,6 +218,9 @@ jobs:
         run: |
           set -euo pipefail
           vsix_path="dist/$BUILT_NAME"
+          if [[ -f src/native/notifier/package-lock.json ]]; then
+            node src/native/notifier/artifacts.mjs inspect "$vsix_path"
+          fi
           manifest_path="$RUNNER_TEMP/vsix-package.json"
           unzip -p "$vsix_path" extension/package.json > "$manifest_path"
           version=$(jq -r '.version' "$manifest_path")
@@ -290,8 +302,17 @@ jobs:
           echo "artifact_name=${artifact_prefix}-vsix-$artifact_key" >> "$GITHUB_OUTPUT"
           echo "commit_sha=$commit_sha" >> "$GITHUB_OUTPUT"
 
+      - name: Collect native notifiers for this commit
+        if: hashFiles('src/native/notifier/package-lock.json') != ''
+        uses: actions/download-artifact@v8
+        with:
+          pattern: notifier-${{ steps.package.outputs.commit_sha }}-*
+          path: dist/notifier
+          merge-multiple: true
+
       - name: Build production VSIX
         env:
+          DLINE_NOTIFIER_PREBUILT: "1"
           DLINE_ENVIRONMENT: production
           OTEL_TELEMETRY_ENABLED: ${{ secrets.OTEL_TELEMETRY_ENABLED }}
           OTEL_LOGS_EXPORTER: otlp
@@ -325,6 +346,9 @@ jobs:
         run: |
           set -euo pipefail
           manifest_path="$RUNNER_TEMP/vsix-package.json"
+          if [[ -f src/native/notifier/package-lock.json ]]; then
+            node src/native/notifier/artifacts.mjs inspect "$VSIX_PATH"
+          fi
           unzip -p "$VSIX_PATH" extension/package.json > "$manifest_path"
           echo "version=$(jq -r '.version' "$manifest_path")" >> "$GITHUB_OUTPUT"
           echo "sha256=$(sha256sum "$VSIX_PATH" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"

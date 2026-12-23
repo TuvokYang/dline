@@ -239,6 +239,52 @@ interface FeatureSettingsSectionProps {
     renderSectionHeader: (tabId: string) => JSX.Element | null
 }
 
+export function ExperimentalSettingsSection({ renderSectionHeader }: FeatureSettingsSectionProps) {
+    const { t } = useUiTranslation()
+    const state = useExtensionState()
+    const managedYolo = state.remoteConfigSettings?.yoloModeToggled
+    const values: Record<string, boolean | undefined> = {
+        yoloModeToggled: managedYolo ?? state.yoloModeToggled,
+        accountEnabled: state.accountEnabled?.user,
+        externalFileCheckpoints: state.externalFileCheckpoints?.user,
+        doubleCheckCompletionEnabled: state.doubleCheckCompletionEnabled,
+        lazyTeammateModeEnabled: state.lazyTeammateModeEnabled,
+    }
+    const visibility: Record<string, boolean> = {
+        accountEnabled: state.accountEnabled?.featureFlag === true,
+        externalFileCheckpoints: state.externalFileCheckpoints?.featureFlag === true,
+    }
+    return (
+        <div className="mb-2">
+            {renderSectionHeader("experimental")}
+            <Section>
+                <div
+                    className="relative w-full rounded-md border border-editor-widget-border/50 p-3 pt-0"
+                    id="experimental-features">
+                    <AwayModeSettings
+                        automatic={state.autoAwayModeEnabled ?? false}
+                        enabled={state.awayModeEnabled ?? false}
+                        gateEnabled={state.awayModeGateEnabled ?? false}
+                        onChange={updateSetting}
+                    />
+                    {experimentalFeatures(t).map((feature) => (
+                        <FeatureRow
+                            checked={values[feature.stateKey]}
+                            description={feature.description}
+                            isRemoteLocked={feature.id === "yolo" && managedYolo !== undefined}
+                            isVisible={visibility[feature.stateKey] ?? true}
+                            key={feature.id}
+                            label={feature.label}
+                            onChange={(checked) => updateSetting(feature.settingKey, checked)}
+                            remoteTooltip={t("settings.ui.managed")}
+                        />
+                    ))}
+                </div>
+            </Section>
+        </div>
+    )
+}
+
 const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionProps) => {
     const { t } = useUiTranslation()
     const {
@@ -246,10 +292,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         hooksEnabled,
         mcpDisplayMode,
         strictPlanModeEnabled,
-        yoloModeToggled,
-        awayModeGateEnabled,
-        awayModeEnabled,
-        autoAwayModeEnabled,
         subagentsEnabled,
         mcpEnabled,
         mcpToolsOnDemandEnabled,
@@ -258,14 +300,9 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         localWebSearchEngine,
         searxngSearchUrl,
         worktreesEnabled,
-        accountEnabled,
-        externalFileCheckpoints,
-        remoteConfigSettings,
         maxParallelToolCalls,
         maxParallelSubagents,
         backgroundEditEnabled,
-        doubleCheckCompletionEnabled,
-        lazyTeammateModeEnabled,
         showFeatureTips,
         showActiveTasksInEnvDetails,
         speechInputEnabled,
@@ -315,8 +352,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         }
     }, [])
 
-    const isYoloRemoteLocked = remoteConfigSettings?.yoloModeToggled !== undefined
-
     // State lookup for mapped features
     const featureState: Record<string, boolean | undefined> = {
         showFeatureTips,
@@ -330,20 +365,12 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         imageGenerationEnabled,
         clineWebToolsEnabled,
         worktreesEnabled: worktreesEnabled?.user,
-        accountEnabled: accountEnabled?.user,
-        externalFileCheckpoints: externalFileCheckpoints?.user,
         backgroundEditEnabled,
-        doubleCheckCompletionEnabled,
-        lazyTeammateModeEnabled,
-        yoloModeToggled: isYoloRemoteLocked ? remoteConfigSettings?.yoloModeToggled : yoloModeToggled,
     }
 
     // Visibility lookup for features with feature flags
     const featureVisibility: Record<string, boolean | undefined> = {
         worktreesEnabled: worktreesEnabled?.featureFlag,
-        // Offered only while the rollout or a development build turns the feature on.
-        accountEnabled: accountEnabled?.featureFlag === true,
-        externalFileCheckpoints: externalFileCheckpoints?.featureFlag === true,
         // How MCP tools reach the model only matters while MCP itself is on.
         mcpToolsOnDemandEnabled: mcpEnabled !== false,
     }
@@ -430,36 +457,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
                                     key={feature.id}
                                     label={feature.label}
                                     onChange={(checked) => handleFeatureChange(feature, checked)}
-                                />
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Experimental features */}
-                    <div>
-                        <div className="text-xs font-medium uppercase tracking-wider mb-3 text-warning/80">
-                            {t("settings.ui.features.experimental")}
-                        </div>
-                        <div
-                            className="relative p-3 pt-0 my-3 rounded-md border border-editor-widget-border/50 w-full"
-                            id="experimental-features">
-                            <AwayModeSettings
-                                automatic={autoAwayModeEnabled ?? false}
-                                enabled={awayModeEnabled ?? false}
-                                gateEnabled={awayModeGateEnabled ?? false}
-                                onChange={updateSetting}
-                            />
-                            {experimentalFeatures(t).map((feature) => (
-                                <FeatureRow
-                                    checked={featureState[feature.stateKey]}
-                                    description={feature.description}
-                                    disabled={feature.id === "yolo" && isYoloRemoteLocked}
-                                    isRemoteLocked={feature.id === "yolo" && isYoloRemoteLocked}
-                                    isVisible={featureVisibility[feature.stateKey] ?? true}
-                                    key={feature.id}
-                                    label={feature.label}
-                                    onChange={(checked) => handleFeatureChange(feature, checked)}
-                                    remoteTooltip={t("settings.ui.managed")}
                                 />
                             ))}
                         </div>

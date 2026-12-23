@@ -3,7 +3,7 @@ import BedrockData from "@shared/providers/bedrock.json"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox, VSCodeOption, VSCodeRadio, VSCodeRadioGroup, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import Fuse from "fuse.js"
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react"
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import styled from "styled-components"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -26,10 +26,11 @@ interface BedrockProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
+    capabilitySection?: ReactNode
 }
 
 /** AWS Bedrock provider â€?all data from ApiProfile. All aws* fields stored in profile.bedrock. */
-export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate }: BedrockProviderProps) => {
+export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: BedrockProviderProps) => {
     const { t } = useUiTranslation()
     const { remoteConfigSettings } = useExtensionState()
     const remote = remoteConfigSettings as any // legacy compat for remote config fields
@@ -505,6 +506,8 @@ export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate }
                             showModeSelector={false}
                         />
                     )}
+
+                    {capabilitySection}
 
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfoAny} selectedModelId={modelId} />
                 </>

@@ -503,21 +503,22 @@ describe("TaskInteractionOwner", () => {
         expect(messages.clineMessages).toEqual([])
     })
 
-    it("dismisses a rejected-credential failure whatever its provider wording", async () => {
+    it("keeps a rejected-credential failure retryable across a Profile switch", async () => {
         const failure = '{"message":"401 Incorrect API key provided: sk-***","status":401,"code":"invalid_api_key"}'
-        const messages = createMessages([
-            { ts: 1, type: "say", say: "text", text: "earlier reply" },
-            { ts: 2, type: "ask", ask: "api_req_failed", text: failure, interactionId: "i-error" },
-        ])
-        const restored = restoredPrimary("i-error", "profile_failure")
+        const rows = [
+            { ts: 1, type: "say" as const, say: "text" as const, text: "earlier reply" },
+            { ts: 2, type: "ask" as const, ask: "api_req_failed" as const, text: failure, interactionId: "i-error" },
+        ]
+        const messages = createMessages(rows)
+        const restored = restoredPrimary("i-error", "error_retry")
         const state = () => ({ ...restored, flow: { phase: "error" as const, error: failure } })
         const { owner, submitted } = createOwner({ messages, state })
 
         await owner.dismissProviderFailure()
 
-        expect(submitted).toEqual(["dialog.dismissed"])
-        expect(messages.removeMessagesByTs).toHaveBeenCalledWith([2])
-        expect(messages.clineMessages).toEqual([{ ts: 1, type: "say", say: "text", text: "earlier reply" }])
+        expect(submitted).toEqual([])
+        expect(messages.removeMessagesByTs).not.toHaveBeenCalled()
+        expect(messages.clineMessages).toEqual(rows)
     })
 
     it("keeps a rate-limit failure retryable across a Profile switch", async () => {

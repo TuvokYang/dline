@@ -99,9 +99,7 @@ describe("FeatureSettingsSection voice input", () => {
 
         const agentSection = container.querySelector("#agent-features")
         expect(agentSection?.querySelector('[data-testid="speech-input-settings"]')).toBeTruthy()
-        expect(
-            container.querySelector("#experimental-features")?.querySelector('[data-testid="speech-input-settings"]'),
-        ).toBeNull()
+        expect(container.querySelector("#experimental-features")).toBeNull()
         expect(screen.getByText("Voice provider")).toBeTruthy()
         expect(
             screen.getByText(

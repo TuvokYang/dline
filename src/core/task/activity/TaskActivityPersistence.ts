@@ -39,9 +39,9 @@ function sanitizeActivity(value: unknown, taskId: string): TaskActivityRecord | 
                   kind: "subagent" as const,
                   schemaVersion: 1 as const,
                   subagentName: typeof value.retryRecipe.subagentName === "string" ? value.retryRecipe.subagentName : undefined,
-                  // Absent on records written before per-item Profiles existed;
-                  // those retries fall back to normal resolution.
+                  // Older recipes can have a reference without a stable identity.
                   profileName: typeof value.retryRecipe.profileName === "string" ? value.retryRecipe.profileName : undefined,
+                  profileId: typeof value.retryRecipe.profileId === "string" ? value.retryRecipe.profileId : undefined,
                   task: value.retryRecipe.task,
                   prompt: value.retryRecipe.prompt,
                   timeoutSeconds: value.retryRecipe.timeoutSeconds,
@@ -130,6 +130,15 @@ export class TaskActivityPersistence {
     /** Writes the activities that changed; activities not passed keep their stored rows. */
     async upsert(activities: readonly TaskActivityRecord[]): Promise<void> {
         await (await this.store()).upsert(activities)
+    }
+
+    async todos(writable: () => boolean) {
+        if (!writable()) throw new Error("Read-only TODO session")
+        return (await this.store()).todos(writable)
+    }
+
+    static readTodos(taskId: string, before?: number, signal?: AbortSignal) {
+        return TaskActivityRowStore.readTodos(taskId, before, signal)
     }
 
     /** Releases `activities.db`; the next load or save reopens it. */

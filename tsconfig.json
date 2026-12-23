@@ -76,6 +76,8 @@
         ".vscode-test",
         "webview-ui",
         "src/core/prompts/system-prompt-legacy/**/*",
+        // Independent Node tool built via its own tsc project references.
+        "src/packages/architecture-verifier/**/*",
         "src/test/e2e/**/*",
         "src/test/scenarios/**/*",
         "tests/vscode/workspace*"

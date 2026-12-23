@@ -3,7 +3,7 @@ import { OllamaProviderConfig } from "@shared/proto/dline/provider/ollama"
 import { mergeCapabilities } from "@shared/providers/effective-model-info"
 // Mode import removed — no longer needed in profile-driven architecture
 import { VSCodeLink } from "@vscode/webview-ui-toolkit/react"
-import { useCallback, useMemo } from "react"
+import { type ReactNode, useCallback, useMemo } from "react"
 import UseCustomPromptCheckbox from "@/components/settings/UseCustomPromptCheckbox"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -25,10 +25,17 @@ interface OllamaProviderProps {
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
+    capabilitySection?: ReactNode
 }
 
 /** Ollama provider �?all data from ApiProfile. requestTimeoutMs from apiConfiguration (one of 6 remaining fields). */
-export const OllamaProvider = ({ showModelOptions, isPopup: _isPopup, profile, onUpdate }: OllamaProviderProps) => {
+export const OllamaProvider = ({
+    showModelOptions,
+    isPopup: _isPopup,
+    profile,
+    onUpdate,
+    capabilitySection,
+}: OllamaProviderProps) => {
     const { t } = useUiTranslation()
     const { apiConfiguration } = useExtensionState()
     const { handleFieldChange } = useApiConfigurationHandlers()
@@ -105,6 +112,7 @@ export const OllamaProvider = ({ showModelOptions, isPopup: _isPopup, profile, o
             {ollamaModels.length === 0 && (
                 <p className="text-sm mt-1 text-description italic">{t("settings.ui.ollama.fetchError")}</p>
             )}
+            {capabilitySection}
             <DebouncedTextField
                 initialValue={pc.ollamaApiOptionsCtxNum || "32768"}
                 onChange={(v) => onUpdate({ ollama: { ...pc, ollamaApiOptionsCtxNum: v ?? undefined } })}

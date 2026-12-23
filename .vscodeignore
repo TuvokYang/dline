@@ -121,6 +121,11 @@ dist/docs/**
 !dist/docs/CHANGELOG.zh-CN.md
 dist/CHANGELOG.vsix.md
 
+# Only the worker and native binaries ship, not artifact receipts or build inputs.
+!src/native/notifier/worker.cjs
+dist/notifier/**
+!dist/notifier/*/notifier.node
+
 # Include default themes JSON files used in getTheme
 !src/integrations/theme/default-themes/**
 

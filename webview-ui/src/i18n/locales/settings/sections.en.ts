@@ -1,7 +1,6 @@
 export const en = {
     "settings.ui.features.agent": "Agent",
     "settings.ui.features.editor": "Editor",
-    "settings.ui.features.experimental": "Experimental",
     "settings.ui.features.advanced": "Advanced",
     "settings.ui.features.subagents": "Subagents",
     "settings.ui.features.subagentsHelp": "Let Dline run focused subagents in parallel to explore the codebase for you.",
@@ -167,10 +166,11 @@ export const en = {
     "settings.ui.api.imageLoadError": "Failed to load image profiles.",
     "settings.ui.about.reporting": "Error and usage reporting",
     "settings.ui.about.reportingHelp":
-        "Enabling usage and error reporting helps measure provider and model performance, fix bugs in Dline, and improve overall performance. Both options must be enabled to receive experimental features.",
-    "settings.ui.about.usageHelp": "Aggregate request, token, cache, cost, and model statistics.",
+        "Experimental Features appears in Settings only when both usage and error reporting are enabled.",
+    "settings.ui.about.usageHelp":
+        "Aggregate request, token, cache, and model statistics for future public reports and rankings of Dline usage.",
     "settings.ui.about.usage": "Allow usage reporting",
-    "settings.ui.about.errorHelp": "Allowlisted failure and runtime-health events.",
+    "settings.ui.about.errorHelp": "Report runtime errors and warnings to improve Dline’s stability.",
     "settings.ui.about.error": "Allow error reporting",
     "settings.ui.about.privacyHelp":
         "Everything reported is aggregated and processed before it is sent. It never includes your conversations, prompts, model responses, source code, files, or any other private project data.",

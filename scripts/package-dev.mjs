@@ -196,7 +196,7 @@ await withSignalSafeCleanup(async (cleanups) => {
     // 1. Run the same validation and Webview build as vscode:prepublish,
     // then produce a dev extension bundle with IS_DEV=true and source maps.
     console.log("[package-dev] Building extension in dev mode...")
-    for (const command of ["npm run check-types", "npm run build:webview", "npm run lint", "node esbuild.mjs"]) {
+    for (const command of ["npm run check-types", "npm run build:webview", "npm run lint", "npm run build:dev"]) {
         execSync(command, {
             cwd: PROJECT_ROOT,
             stdio: "inherit",

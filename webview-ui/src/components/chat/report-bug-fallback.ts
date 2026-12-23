@@ -40,6 +40,6 @@ export function reportBugDetails(document: SemanticInputDocument): string {
 }
 
 export function shouldUseLocalReportBugFallback(profile: ProfileDisplayState, interactionKind: string | undefined): boolean {
-    if (interactionKind === "profile_failure" || interactionKind === "error_retry") return true
+    if (interactionKind === "error_retry") return true
     return profile.kind === "load_error" || profile.kind === "create" || profile.kind === "select"
 }

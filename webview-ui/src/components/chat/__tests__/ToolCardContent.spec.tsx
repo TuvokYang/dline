@@ -2,10 +2,10 @@ import { mcpStartMessage } from "@shared/chat/mcpResponseRows"
 import { normalizeCodeExecutionOutput } from "@shared/code-execution-tools"
 import { formatCommandLogNotice, formatLargeOutputLogNotice } from "@shared/command-log-notice"
 import type { UiMessage } from "@shared/ExtensionMessage"
-import { inlinePreview } from "@shared/ui-preview"
+import { inlinePreview } from "@shared/preview"
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
-import { UiPreviewCard } from "@/components/ui-preview/UiPreviewCard"
+import { PreviewCard } from "@/components/preview/PreviewCard"
 import CodeExecutionRow from "../CodeExecutionRow"
 import { CommandOutputContent, CommandOutputRow } from "../CommandOutputRow"
 import { ExpandedCompactionSummary } from "../CompactionSummaryView"
@@ -27,7 +27,12 @@ vi.mock("@/context/ExtensionStateContext", () => ({
     useExtensionState: () => ({ taskViewState: videoBridge.opening, mcpServers: [], mcpMarketplaceCatalog: { items: [] } }),
 }))
 const openUrl = vi.hoisted(() => vi.fn().mockResolvedValue({}))
-vi.mock("@/services/grpc-client", () => ({ FileServiceClient: {}, TaskServiceClient: {}, UiServiceClient: { openUrl } }))
+const openPreview = vi.hoisted(() => vi.fn().mockResolvedValue({}))
+vi.mock("@/services/grpc-client", () => ({
+    FileServiceClient: {},
+    TaskServiceClient: { openPreview },
+    UiServiceClient: { openUrl },
+}))
 
 describe("tool card content across disclosure and history", () => {
     it("renders complete progress snapshots without interpreting fenced examples or changing surrounding prose", () => {
@@ -355,7 +360,7 @@ describe("tool card content across disclosure and history", () => {
         const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
         videoBridge.postMessage.mockClear()
         try {
-            const { container, unmount } = render(<UiPreviewCard preview={preview} />)
+            const { container, unmount } = render(<PreviewCard preview={preview} />)
             const [request] = videoBridge.postMessage.mock.calls[0]
             expect(request).toEqual({
                 ...videoBridge.opening,
@@ -400,9 +405,31 @@ describe("tool card content across disclosure and history", () => {
         }
     })
 
+    it("replaces an unsupported clip with its error instead of leaving a blank player", () => {
+        const preview = {
+            title: "clip.mp4",
+            framework: "html",
+            previewId: "clip",
+            versionId: "video-v1",
+            inline: { kind: "media", src: "data:video/mp4;base64,AAAAIGZ0eXA=" },
+        } as const
+        const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
+        try {
+            const { container } = render(<PreviewCard preview={preview} />)
+            const video = container.querySelector("video")!
+            Object.defineProperty(video, "error", { value: { code: 4 } })
+            fireEvent.error(video)
+            expect(screen.getByTestId("preview-video-notice")).toBeVisible()
+            expect(screen.queryByTestId("preview-player")).toBeNull()
+            expect(screen.getByRole("button", { name: "Open preview in editor" })).toBeEnabled()
+        } finally {
+            load.mockRestore()
+        }
+    })
+
     it.each(["none", "round", "message_segment", "user_turn"] as const)("keeps previews manual at %s level", (level) => {
-        const uiPreview = { previewId: "chart", versionId: "v1", title: "Chart", framework: "html" }
-        const text = JSON.stringify({ tool: "uiPreview", uiPreview })
+        const card = { previewId: "chart", versionId: "v1", title: "Chart", framework: "html" }
+        const text = JSON.stringify({ tool: "preview", preview: card })
         const preview = { ts: 4, type: "say", say: "tool", text } as const
         const before = [userFeedback(1, "Show chart"), finishedRequest(2), readFile(3, "a.ts"), preview]
         const after = [...before, finishedRequest(5), readFile(6, "b.ts"), completion(7, "Done")]
@@ -418,20 +445,72 @@ describe("tool card content across disclosure and history", () => {
         expect(resolveMessageRowExpanded(preview, toggleMessageRowExpansion(preview, closed, after), after)).toBe(true)
     })
 
-    it("isolates a passive HTML card from scripts, navigation and external resources", () => {
+    it("opens the exact published SVG from a separate action even when folded, and allows retry", async () => {
+        const preview = {
+            title: "drawing.svg",
+            framework: "html",
+            mediaFormat: "svg",
+            previewId: "chart",
+            versionId: "v2",
+        } as const
+        const content = `<svg viewBox="0 0 1080 760"><defs><circle id="wheel" r="20"/></defs>
+            <use href="#wheel"/><use href="https://example.invalid/external.svg#item"/>
+            <script>bad()</script><animate attributeName="x" dur="2s" from="0" to="100"/></svg>`
+        const inline = inlinePreview(preview, [{ path: preview.title, content }])
+        render(<PreviewCard preview={{ ...preview, inline }} />)
+        const header = screen.getByTestId("preview-header")
+        const frame = screen.getByTestId("preview-player").querySelector("iframe")!
+        expect(frame).toHaveAttribute("title", preview.title)
+        const body = new DOMParser().parseFromString(frame.getAttribute("srcdoc")!, "text/html")
+        expect(body.querySelector('use[href="#wheel"]')).not.toBeNull()
+        expect(body.querySelector('script, [href^="https:"]')).toBeNull()
+        expect(frame).toHaveAttribute("sandbox", "allow-same-origin")
+        expect(screen.queryByRole("link")).toBeNull()
+        expect(openPreview).not.toHaveBeenCalled()
+        fireEvent.click(header)
+        const action = screen.getByRole("button", { name: "Open preview in editor" })
+        expect(header).not.toContainElement(action)
+        openPreview.mockRejectedValueOnce(new Error("not available"))
+        await act(async () => fireEvent.click(action))
+        expect(screen.getByRole("alert")).toBeVisible()
+        await act(async () => fireEvent.click(action))
+        expect(screen.queryByRole("alert")).toBeNull()
+        expect(frame).not.toBeVisible()
+        fireEvent.click(header)
+        await act(async () => fireEvent.click(action))
+        expect(openPreview).toHaveBeenCalledTimes(3)
+        expect(openPreview).toHaveBeenLastCalledWith({ ...videoBridge.opening, previewId: "chart", versionId: "v2" })
+    })
+
+    it("keeps interactive HTML, local scripts and event handlers inside an opaque frame", () => {
+        const preview = { framework: "html", title: "Chart", previewId: "chart", versionId: "v2" } as const
+        const html = '<button onclick="update()">Go</button><script src="run.js"></script>'
+        const script = { path: "run.js", content: 'function update(){document.body.textContent="</script><b>new</b>"}' }
+        const inline = inlinePreview(preview, [{ path: "index.html", content: html }, script])
+        const { container } = render(<PreviewCard preview={{ ...preview, inline }} />)
+        expect(container.querySelector("script, [onclick], b")).toBeNull()
+        const frame = container.querySelector("iframe")!
+        expect(frame.getAttribute("sandbox")).toBe("allow-scripts")
+        const page = new DOMParser().parseFromString(frame.srcdoc, "text/html")
+        expect(page.querySelector("b, [onclick], [src]")).toBeNull()
+        expect(JSON.parse(page.getElementById("payload")!.textContent!)).toMatchObject({ html, scripts: [script] })
+        const policy = page.querySelector("meta[http-equiv]")!.getAttribute("content")
+        expect(policy).toContain("default-src 'none'")
+        expect(policy).toContain("form-action 'none'")
+        expect(policy).not.toMatch(/https?:|allow-same-origin/)
+    })
+
+    it("isolates a historical passive HTML card from scripts, navigation and external resources", () => {
         const preview = { framework: "html", title: "Chart", previewId: "chart", versionId: "v1" } as const
         const html = [
             '<link rel="stylesheet" href="./style.css"><h2 onclick="x()">Chart</h2>',
             '<script src="run.js"></script><iframe src="https://example.invalid"></iframe>',
             '<a href="https://example.invalid">Link</a><form action="/post"><input autofocus></form>',
         ].join("")
-        const inline = inlinePreview(preview, [
-            { path: "index.html", content: html },
-            { path: "style.css", content: "h2{color:green}" },
-            { path: "run.js", content: "x()" },
-        ])
-        render(<UiPreviewCard preview={{ ...preview, inline }} />)
-        const frame = screen.getByTitle(preview.title)
+        const inline = { kind: "html" as const, html, styles: [{ path: "style.css", content: "h2{color:green}" }] }
+        render(<PreviewCard preview={{ ...preview, inline }} />)
+        const frame = screen.getByTestId("preview-card").querySelector("iframe")!
+        expect(frame).toHaveAttribute("title", preview.title)
         expect(frame).toHaveAttribute("sandbox", "")
         const doc = new DOMParser().parseFromString(frame.getAttribute("srcdoc")!, "text/html")
         expect(doc.querySelector("h2")?.textContent).toBe(preview.title)
@@ -443,7 +522,7 @@ describe("tool card content across disclosure and history", () => {
         const header = screen.getByTestId("preview-header")
         expect(screen.getAllByRole("button")).toHaveLength(2)
         fireEvent.click(header)
-        expect(screen.getByRole("button")).toBe(header)
+        expect(screen.getByRole("button", { name: "Open preview in editor" })).toBeEnabled()
         expect(frame).not.toBeVisible()
         fireEvent.click(header)
         expect(screen.getAllByRole("button")).toHaveLength(2)

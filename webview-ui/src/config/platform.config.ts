@@ -75,6 +75,18 @@ export const webviewState = {
     },
 }
 
+// VS Code may hide window.parent. Script-only preview frames always have an
+// opaque origin and must never reach state, settings, or ProtoBus listeners.
+if (vsCodeApi || window.standalonePostMessage) {
+    window.addEventListener(
+        "message",
+        (event) => {
+            if (event.origin === "null") event.stopImmediatePropagation()
+        },
+        true,
+    )
+}
+
 // Listen for panel state persistence requests from the extension host.
 // Calls acquireVsCodeApi().setState() so VSCode can restore this panel
 // via WebviewPanelSerializer.deserializeWebviewPanel on next window reload.

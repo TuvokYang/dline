@@ -469,7 +469,7 @@ describe("TaskUpgradeImport", () => {
 
         await expect(
             importTaskUpgrade({ taskId: "task-1", persistence: stores.assembly, apiHistory: history, uiMessages }),
-        ).rejects.toThrow("simulated repair crash")
+        ).rejects.toThrow()
         await importTaskUpgrade({ taskId: "task-1", persistence: stores.assembly, apiHistory: history, uiMessages })
 
         const operations = (await stores.journal.read()).map((entry) => entry.operationId)

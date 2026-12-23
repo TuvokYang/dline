@@ -1,41 +1,53 @@
 import { useApiProfiles } from "@components/settings/providers/useApiProfiles"
-import { useProviderModels } from "@components/settings/providers/useProviderModels"
+import { useProviderModelOptions } from "@components/settings/providers/useProviderModelOptions"
 import { updateTaskSettings } from "@components/settings/utils/settingsHandlers"
 import { Select, SelectItem, SelectTrigger, SelectValue } from "@components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@components/ui/tooltip"
 import { useExtensionState } from "@context/ExtensionStateContext"
-import { resolveProfileCatalogKey, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { resolveProfileCatalogKey, resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { taskModelId, withTaskModel } from "@shared/providers/task-model"
 import { resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import type { OpenAiServiceTier } from "@shared/storage/types"
 import { profileServiceTierEnabled, resolveProfileServiceTier } from "@shared/task-provider-overrides"
 import { resolveProfileReasoningConfig, resolveTaskThinkingConfig, validateTaskReasoningOverride } from "@shared/task-reasoning"
 import { BrainIcon } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { resolveProfileDisplayState } from "../task-header/profileDisplayState"
 import { ComposerMenuTitle, ComposerSelectMenu } from "./ComposerMenu"
 import { type RuntimeControlError, runtimeControlErrorText, thinkingEffortLabel } from "./runtime-presentation"
+import { TaskModelControl } from "./TaskModelControl"
 import { TaskServiceTierControl } from "./TaskServiceTierControl"
 
-/** Task-local reasoning and OpenAI service-tier controls for the chat input toolbar. */
+/** Task-local model, reasoning and service-tier controls for the chat input toolbar. */
 export function TaskRuntimeControls() {
     const { t } = useUiTranslation()
-    const { apiConfiguration, currentTaskItem, mode, taskViewState } = useExtensionState()
-    const { profiles } = useApiProfiles()
+    const { apiConfiguration, taskLockStatus, mode, taskViewState } = useExtensionState()
+    const { profiles, loaded, error: loadError } = useApiProfiles()
     const [errorState, setError] = useState<RuntimeControlError>()
     const error = errorState ? runtimeControlErrorText(errorState, t) : undefined
 
     const taskId = taskViewState?.taskId
     const profileId = mode === "plan" ? apiConfiguration?.planModeProfileId : apiConfiguration?.actModeProfileId
     const profileName = mode === "plan" ? apiConfiguration?.planModeProfile : apiConfiguration?.actModeProfile
-    const profile = useMemo(
-        () =>
-            (profileId ? profiles.find((candidate) => candidate.id === profileId) : undefined) ??
-            (profileName ? profiles.find((candidate) => candidate.name === profileName) : undefined),
-        [profileId, profileName, profiles],
-    )
-    const { models: providerModels, defaultModelId: providerDefaultModelId } = useProviderModels(
-        profile ? resolveProfileCatalogKey(profile) : "",
-    )
+    const binding = resolveProfileDisplayState({ profiles, loaded, error: loadError, profileId, profileName })
+    const base = binding.kind === "selected" ? binding.profile : undefined
+    const override = taskModelId(apiConfiguration, mode)
+    const profile = base && withTaskModel(base, override)
+    const catalogKey = base ? resolveProfileCatalogKey(base) : ""
+    const {
+        models: providerModels,
+        defaultModelId: providerDefaultModelId,
+        options,
+        modelRefresh,
+        listingError,
+    } = useProviderModelOptions({
+        providerId: catalogKey,
+        profileId: base?.id,
+        baseUrl: base?.baseUrl,
+        listingEnabled: Boolean(taskId && base?.id && !taskLockStatus?.isLocked),
+        checkOnOpen: false,
+    })
     const effectiveModelInfo = profile
         ? resolveProfileModelInfo(profile, { models: providerModels, defaultModelId: providerDefaultModelId })
         : undefined
@@ -142,11 +154,22 @@ export function TaskRuntimeControls() {
         )
     }
 
-    const hasTaskControls = Boolean(taskId && (supportsEffort || supportsBudget || supportsServiceTier))
-    if (!hasTaskControls) return null
-
+    if (!taskId || !base) return null
+    const inherited = resolveProfileModelId(base, { defaultModelId: providerDefaultModelId })
+    const models = Object.keys(options)
     return (
         <>
+            <TaskModelControl
+                disabled={taskLockStatus?.isLocked === true}
+                inherited={inherited}
+                key={`${taskId}:${mode}:${base.id}:${catalogKey}`}
+                mode={mode}
+                models={models}
+                override={override}
+                refresh={modelRefresh}
+                refreshFailed={Boolean(listingError)}
+                taskId={taskId}
+            />
             {taskId && (supportsEffort || supportsBudget) && (
                 <div
                     className="flex h-[18.5px] min-w-[18.5px] max-w-full flex-[0_1_auto] items-center justify-center"

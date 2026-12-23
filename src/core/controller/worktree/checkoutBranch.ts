@@ -1,7 +1,7 @@
 import { CheckoutBranchRequest, WorktreeResult } from "@shared/proto/dline/worktree"
-import { getWorkspacePath } from "@utils/path"
 import simpleGit from "simple-git"
 import { Controller } from ".."
+import { resolveWorktreeRoot } from "./worktreeRoot"
 
 /**
  * Checks out a branch in the current worktree (git checkout)
@@ -10,7 +10,7 @@ import { Controller } from ".."
  * @returns WorktreeResult indicating success or failure
  */
 export async function checkoutBranch(_controller: Controller, request: CheckoutBranchRequest): Promise<WorktreeResult> {
-    const cwd = await getWorkspacePath()
+    const cwd = await resolveWorktreeRoot(request.rootPath)
     if (!cwd) {
         return WorktreeResult.create({
             success: false,

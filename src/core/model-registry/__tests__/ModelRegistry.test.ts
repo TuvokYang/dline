@@ -1138,6 +1138,69 @@ describe("ModelRegistry", () => {
                 supportsPromptCache: true,
             })
         })
+
+        it("persists Moonshot discovery metadata with declared family fallback", async () => {
+            await registry.initialize()
+            const postStateToWebview = vi.fn(async () => undefined)
+            const urls: string[] = []
+            const listing = {
+                object: "list",
+                data: [
+                    {
+                        id: "kimi-k3.1-pro",
+                        object: "model",
+                        owned_by: "moonshot",
+                        context_length: 262_144,
+                        supports_image_in: false,
+                        supports_reasoning: false,
+                    },
+                    {
+                        id: "kimi-k3.1-pro-preview",
+                        object: "model",
+                        owned_by: "moonshot",
+                        context_length: 524_288,
+                        supports_image_in: true,
+                        supports_reasoning: true,
+                    },
+                ],
+            }
+            const result = await mockFetchForTesting(
+                async (input) => {
+                    urls.push(String(input))
+                    return Response.json(listing)
+                },
+                () =>
+                    refreshProviderModels(
+                        { postStateToWebview } as unknown as Controller,
+                        {
+                            providerId: "moonshot-cn",
+                            profileId: "profile-1",
+                            apiKey: "secret-key",
+                            forceRefresh: true,
+                        } as ProviderModelsRequest,
+                    ),
+            )
+
+            expect(urls).to.deep.equal(["https://api.moonshot.cn/v1/models"])
+            expect(result.values).to.deep.equal(["kimi-k3.1-pro", "kimi-k3.1-pro-preview"])
+            expect((postStateToWebview as unknown as { mock: { calls: unknown[] } }).mock.calls).to.have.lengthOf(1)
+            const models = registry.getProviderCatalog("moonshot-cn")?.models
+            expect(models?.["kimi-k3.1-pro"]?.capabilities).to.include({
+                contextWindow: 262_144,
+                maxTokens: 128_000,
+                supportsImages: false,
+                supportsReasoning: false,
+                supportsTools: true,
+            })
+            expect(models?.["kimi-k3.1-pro-preview"]?.capabilities).to.include({
+                contextWindow: 524_288,
+                maxTokens: 128_000,
+                supportsTools: true,
+                supportsReasoning: true,
+            })
+            expect(models?.["kimi-k3.1-pro-preview"]?.capabilities?.thinking?.defaultEffort).to.equal("max")
+            expect(models?.["kimi-k3.1-pro-preview"]?.pricing).to.equal(undefined)
+        })
     })
 
     describe("alternative catalog metadata", () => {

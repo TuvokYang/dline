@@ -102,7 +102,7 @@ This differs from **Compact & Switch** when switching between Plan and Act; see 
 
 ## Using Profiles with subagents
 
-A named subagent can name a Profile with `profile` in its YAML, or you can pick one in the **Profile** drop-down on the **Subagents** tab (only enabled Profiles with the **Subagents** usage are listed; **Default (act profile)** keeps the main task's Act Profile). For fallback rules, see [Subagents](/features/subagents/).
+Set `profile` in a named subagent’s YAML or choose an enabled Profile with the **Subagents** usage in the **Profile** drop-down on the **Subagents** tab. **Default (act profile)** inherits the main task’s Act Profile and overrides. If an explicitly selected Profile becomes unavailable, the subagent stops with an error. See [Subagents](/features/subagents/).
 
 ## Where Profiles are stored
 

@@ -1,5 +1,6 @@
 import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { ModelInfoView } from "../common/ModelInfoView"
@@ -11,12 +12,19 @@ import { useProviderModels } from "./useProviderModels"
 
 interface VercelAIGatewayProviderProps {
     showModelOptions: boolean
+    capabilitySection?: ReactNode
     isPopup?: boolean
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
-export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, onUpdate }: VercelAIGatewayProviderProps) => {
+export const VercelAIGatewayProvider = ({
+    showModelOptions,
+    isPopup,
+    profile,
+    onUpdate,
+    capabilitySection,
+}: VercelAIGatewayProviderProps) => {
     const { refreshVercelAiGatewayModels } = useExtensionState()
     const { models, defaultModelId, catalogRefresh } = useProviderModels("vercel-ai-gateway", {
         openKey: showModelOptions ? profile.id : undefined,
@@ -64,6 +72,7 @@ export const VercelAIGatewayProvider = ({ showModelOptions, isPopup, profile, on
                             showModeSelector={false}
                         />
                     )}
+                    {capabilitySection}
                     <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
             )}

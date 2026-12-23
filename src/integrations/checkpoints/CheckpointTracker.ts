@@ -12,8 +12,10 @@ import { Logger } from "@/shared/services/Logger"
 import { isGitTimeout, runCheckpointCommit } from "./CheckpointCommit"
 import { GitOperations, resolveCheckpointWorktreePath, toLiteralGitPathspec } from "./CheckpointGitOperations"
 import { releaseCheckpointLock, tryAcquireCheckpointLockWithRetry } from "./CheckpointLockUtils"
+import { cleanupLegacyCheckpoints } from "./CheckpointMigration"
 import { CheckpointMutexRegistry } from "./CheckpointMutexRegistry"
 import { getShadowGitPath, hashWorkingDir } from "./CheckpointUtils"
+import { assertIndexAvailable, isIndexLockError } from "./ShadowIndexLock"
 import type { TaskFileTracker } from "./TaskFileTracker"
 
 /**
@@ -241,7 +243,6 @@ class CheckpointTracker {
         workspacePaths: string | string[],
     ): Promise<CheckpointTracker | undefined> {
         try {
-            Logger.info(`Creating new CheckpointTracker for task ${taskId}`)
             const startTime = performance.now()
 
             // Check if checkpoints are disabled by setting
@@ -250,6 +251,7 @@ class CheckpointTracker {
                 return undefined // Don't create tracker when disabled
             }
 
+            void cleanupLegacyCheckpoints()
             // Check if git is installed by attempting to get version
             try {
                 await simpleGit().version()
@@ -273,7 +275,6 @@ class CheckpointTracker {
             const workingDir = Array.isArray(workspacePaths) ? workspacePaths[0] : workspacePaths
 
             const cwdHash = hashWorkingDir(workingDir)
-            Logger.debug(`Repository ID (cwdHash): ${cwdHash}`)
 
             const gitPath = await getShadowGitPath(cwdHash)
             const newTracker = new CheckpointTracker(taskId, workingDir, cwdHash, gitPath)
@@ -288,6 +289,7 @@ class CheckpointTracker {
                 })
 
                 const durationMs = Math.round(performance.now() - startTime)
+                Logger.info(`CheckpointTracker initialized for task ${taskId} in ${durationMs}ms`)
                 telemetryService.captureCheckpointUsage(taskId, "shadow_git_initialized", durationMs)
 
                 return newTracker
@@ -295,7 +297,7 @@ class CheckpointTracker {
                 await newTracker.sendCheckpointSubscriptionEvent("CHECKPOINT_INIT", false)
             }
         } catch (error) {
-            Logger.error("Failed to create CheckpointTracker:", error)
+            if (!isIndexLockError(error)) Logger.error("Failed to create CheckpointTracker:", error)
             throw error
         }
     }
@@ -622,6 +624,7 @@ class CheckpointTracker {
      * modified files.
      */
     private async doCommitFiles(files: string[], options: CheckpointCommitOptions): Promise<string | undefined> {
+        await assertIndexAvailable(this.shadowGitPath, this.taskId)
         // Read before staging: a newer change to an offered file still belongs to the next checkpoint.
         const watermark = this.taskFileTracker?.pendingWatermark()
         const requiresScan = options.forceWorkspaceScan || (this.taskFileTracker?.isWorkspaceScanRequired() ?? false)
@@ -872,6 +875,7 @@ class CheckpointTracker {
      * Extracted as a private helper for use under different locking strategies.
      */
     private async doResetHead(commitHash: string): Promise<void> {
+        await assertIndexAvailable(this.shadowGitPath, this.taskId)
         const gitPath = this.shadowGitPath
         const git = simpleGit(path.dirname(gitPath))
         const cleanHash = this.cleanCommitHash(commitHash)
@@ -962,6 +966,7 @@ class CheckpointTracker {
      * Extracted as a private helper for use under different locking strategies.
      */
     private async doRestoreFiles(cleanHash: string, files: string[]): Promise<void> {
+        await assertIndexAvailable(this.shadowGitPath, this.taskId)
         const gitPath = this.shadowGitPath
         const git = simpleGit(path.dirname(gitPath))
 
@@ -1101,6 +1106,7 @@ class CheckpointTracker {
             ? await readPaths()
             : await CheckpointMutexRegistry.getInstance().runExclusive(this.cwdHash, async () => {
                   // Stage to discover untracked files while holding the shared shadow index lock.
+                  await assertIndexAvailable(this.shadowGitPath, this.taskId)
                   await this.gitOperations.addCheckpointFiles({ git, mode: "workspace-scan", taskId: this.taskId })
                   return readPaths()
               })
@@ -1202,6 +1208,7 @@ class CheckpointTracker {
         } else {
             // Working-directory comparison: stage files to discover untracked changes
             changedFileCount = await CheckpointMutexRegistry.getInstance().runExclusive(this.cwdHash, async () => {
+                await assertIndexAvailable(this.shadowGitPath, this.taskId)
                 await this.gitOperations.addCheckpointFiles({ git, mode: "workspace-scan", taskId: this.taskId })
                 const diffSummary = await git.diffSummary([diffRange])
                 return diffSummary.files.length

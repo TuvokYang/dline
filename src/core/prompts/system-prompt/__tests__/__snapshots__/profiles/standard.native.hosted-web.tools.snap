@@ -781,7 +781,7 @@
           },
           "is_safe": {
             "type": "boolean",
-            "description": "Use true for a safe, authorized operation on known workspace targets, including moving a project file or removing a recoverable task-generated file. The operation name alone does not determine safety. Use false for uncertain scope, unexpected data loss, or destructive external changes. False blocks scope-based auto-approval."
+            "description": "Set false for risk of unexpected data loss, uncertain scope, or destructive external changes. Otherwise use true. Assess the actual targets, not the operation name. False flags risk in the file operation card. It does not block workspace Auto-Approve, but blocks scope-based auto-approval for external paths."
           },
           "scope": {
             "type": "string",
@@ -793,7 +793,7 @@
           },
           "requires_approval": {
             "type": "boolean",
-            "description": "Use false for routine authorized workspace work so the user's Auto-Approve settings decide. Use true when a separate confirmation is needed. False does not grant permission. Task-wide approval settings still apply."
+            "description": "Use false for authorized workspace operations, including moves and deletions, so the user's Auto-Approve settings decide. Use true only when separate confirmation is needed, not merely because is_safe is false. False does not grant permission. Task-wide approval settings still apply."
           },
           "task_progress": {
             "type": "string",
@@ -816,7 +816,7 @@
     "type": "function",
     "function": {
       "name": "preview",
-      "description": "Show a preview in chat. Supply exactly one of content, path, or change. Images, video, SVG and passive HTML display inline. Returns preview and version IDs for a saved revision or a linked workspace video. No external URLs or host commands. Markdown may also show an image data URL or a fenced SVG directly.",
+      "description": "Show an image, SVG, video or interactive HTML preview in chat using exactly one of content, path or change. Return the saved preview and version IDs. The user opens the editor from the card. No external resources, host commands or automatic video playback. To read a published revision instead, supply both preview_id and version_id, optionally with a virtual path. Only this task's published files are readable; linked videos expose metadata only.",
       "strict": false,
       "parameters": {
         "type": "object",
@@ -827,50 +827,23 @@
           },
           "path": {
             "type": "string",
-            "description": "One workspace-relative file. For .mp4 or .webm, link the current file at that path without copying it (maximum 1 GB = 1,000,000,000 raw bytes). Playback requires the path to remain accessible; reopening shows its current contents, not a snapshot. For .html, .htm, .svg or .png, capture just that file, up to 256 KiB after encoding. No linked resources. Do not combine with run=true."
+            "description": "With both IDs: a virtual file in that revision; omit to list files. Without IDs: a workspace-relative .html, .htm, .svg or .png snapshot (256 KiB encoded), or a linked .mp4 or .webm (up to 1 GB). Linked files must remain accessible and play their current contents."
           },
           "change": {
             "type": "string",
             "description": "JSON string. For standalone media use {\"kind\":\"create\",\"title\":\"…\",\"framework\":\"html\",\"files\":[{\"path\":\"plot.svg\",\"content\":\"<svg …>…</svg>\"}]}. Supply exactly one .svg (SVG source or data URL), .png, .mp4 or .webm (matching base64 data URL); 256 KiB per encoded file. For a page use index.html and local JS/CSS files. React, Vue and Angular source may be saved using \"react\", \"vue\" or \"angular\" instead of \"html\" but not run. To update: {\"kind\":\"update\",\"previewId\":\"…\",\"baseId\":\"…\",\"edits\":[{\"kind\":\"add|replace|delete\",\"path\":\"…\",\"content\":\"…\"}]}. Choose one edit kind; omit content for delete. Use relative virtual paths with / separators. Omitted files are inherited. Use the latest base, or set \"derive\":true only to branch from an older version."
           },
-          "run": {
-            "type": "boolean",
-            "description": "Defaults to false. Set true to request opening the new media or running the saved index.html in the isolated desktop viewer. Video playback is user-controlled. run=requested does not prove the content loaded or ran."
-          },
-          "task_progress": {
-            "type": "string",
-            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
-          }
-        },
-        "required": [],
-        "additionalProperties": false
-      }
-    }
-  },
-  {
-    "type": "function",
-    "function": {
-      "name": "read_ui_preview",
-      "description": "Read the file list or text from an exact published UI preview version in this task. Use the IDs returned by preview. Linked videos expose metadata only, never video bytes. Drafts, host files and other tasks cannot be read with this tool.",
-      "strict": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
           "preview_id": {
             "type": "string",
-            "description": "The previewId returned by the preview tool."
+            "description": "Read only: the previewId returned by preview. Requires version_id."
           },
           "version_id": {
             "type": "string",
-            "description": "The exact versionId returned by the preview tool."
-          },
-          "path": {
-            "type": "string",
-            "description": "A relative virtual file path listed in that version. Omit to list files."
+            "description": "Read only: the exact versionId returned by preview. Requires preview_id."
           },
           "start_line": {
             "type": "integer",
-            "description": "The first line to read, starting at 1. Only valid when path is supplied."
+            "description": "Read only: the first line, starting at 1. Requires a virtual path and both IDs."
           },
           "end_line": {
             "type": "integer",
@@ -881,10 +854,7 @@
             "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
-        "required": [
-          "preview_id",
-          "version_id"
-        ],
+        "required": [],
         "additionalProperties": false
       }
     }
@@ -927,7 +897,7 @@
     "type": "function",
     "function": {
       "name": "change_todo_list",
-      "description": "Request user approval to replace the current TODO list. Only approved items are applied.",
+      "description": "Request user approval to update the current TODO list. Preserve every completed item exactly. Checked items must actually be complete. Only approved changes are applied.",
       "strict": false,
       "parameters": {
         "type": "object",

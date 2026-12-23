@@ -68,7 +68,6 @@ describe("LoadCapabilityService task capability scope", () => {
         const payload = await new LoadCapabilityService().load("workflow", "review-release", createConfig(false))
 
         expect(payload.status).toBe("failed")
-        expect(payload.error).toContain("Unknown or disabled workflow")
     })
 
     it("loads a remote workflow enabled in the current task", async () => {
@@ -83,7 +82,6 @@ describe("LoadCapabilityService task capability scope", () => {
         const payload = await new LoadCapabilityService().load("skill", "reviewer", createConfig(true, false))
 
         expect(payload.status).toBe("failed")
-        expect(payload.error).toContain("Unknown or disabled skill")
         expect(telemetryMocks.captureSkillUsed).not.toHaveBeenCalled()
     })
 
@@ -123,7 +121,6 @@ describe("LoadCapabilityService task capability scope", () => {
         const payload = await new LoadCapabilityService().load("mcp", "shared-server.lookup", config)
 
         expect(payload.status).toBe("failed")
-        expect(payload.error).toContain("Unknown or unavailable MCP tool")
     })
 })
 

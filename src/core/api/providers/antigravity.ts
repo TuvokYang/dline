@@ -408,7 +408,7 @@ function usageLimitDetails(error: unknown): UsageLimitExhaustion | undefined {
  * any `session/request_permission` request so Dline keeps full tool ownership and permission enforcement.
  */
 export class AntigravityHandler extends ApiHandler {
-    override readonly supportsAccountUsagePolling = false
+    override readonly supportsAccountUsagePolling = true
 
     private readonly localSessionStates = new Map<string, CachedSessionState>()
     private activeAbortCleanup: (() => void) | undefined
@@ -463,11 +463,14 @@ export class AntigravityHandler extends ApiHandler {
         const controller = new AbortController()
         this.usageAbortController = controller
         try {
-            return await fetchAntigravityUsage({
+            const usage = await fetchAntigravityUsage({
                 binaryPath: this.config?.binaryPath,
                 modelId: this.getModel().id,
                 signal: controller.signal,
             })
+            // The CLI rejects transient errors. An absent result means a missing prerequisite or sign-in,
+            // not a dropped reading to retry indefinitely after a previous success.
+            return usage ?? { currency: "", isAvailable: false }
         } finally {
             if (this.usageAbortController === controller) {
                 this.usageAbortController = undefined
