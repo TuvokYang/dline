@@ -33,7 +33,6 @@ export function TaskRuntimeControls() {
     const binding = resolveProfileDisplayState({ profiles, loaded, error: loadError, profileId, profileName })
     const base = binding.kind === "selected" ? binding.profile : undefined
     const override = taskModelId(apiConfiguration, mode)
-    const profile = base && withTaskModel(base, override)
     const catalogKey = base ? resolveProfileCatalogKey(base) : ""
     const {
         models: providerModels,
@@ -48,6 +47,7 @@ export function TaskRuntimeControls() {
         listingEnabled: Boolean(taskId && base?.id && !taskLockStatus?.isLocked),
         checkOnOpen: false,
     })
+    const profile = base && withTaskModel(base, override, { models: providerModels, defaultModelId: providerDefaultModelId })
     const effectiveModelInfo = profile
         ? resolveProfileModelInfo(profile, { models: providerModels, defaultModelId: providerDefaultModelId })
         : undefined

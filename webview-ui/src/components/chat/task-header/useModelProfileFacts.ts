@@ -1,6 +1,7 @@
 import { useProviderModels } from "@components/settings/providers/useProviderModels"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { resolveProfileCatalogKey, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { withTaskModel } from "@shared/providers/task-model"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { type ModelProfileFacts, resolveModelProfileFacts } from "./ModelProfileTooltip"
 
@@ -18,13 +19,13 @@ import { type ModelProfileFacts, resolveModelProfileFacts } from "./ModelProfile
  * Nothing is defaulted here. A fact neither source declares stays absent, and
  * the surface reports an explicit unknown instead of a fabricated value.
  */
-export function useModelProfileFacts(profile: ApiProfile | undefined, title: string): ModelProfileFacts {
+export function useModelProfileFacts(profile: ApiProfile | undefined, title: string, modelId?: string): ModelProfileFacts {
     const { t } = useUiTranslation()
     // The catalog is keyed by the Profile's own provider option, so a regional or
     // plan variant reads the same model set its requests will use.
     const catalog = useProviderModels(profile ? resolveProfileCatalogKey(profile) : "")
-    const modelInfo = profile
-        ? resolveProfileModelInfo(profile, { models: catalog.models, defaultModelId: catalog.defaultModelId })
-        : undefined
-    return resolveModelProfileFacts(profile, modelInfo, title, t)
+    const providerModels = { models: catalog.models, defaultModelId: catalog.defaultModelId }
+    const selectedProfile = profile ? withTaskModel(profile, modelId, providerModels) : undefined
+    const modelInfo = selectedProfile ? resolveProfileModelInfo(selectedProfile, providerModels) : undefined
+    return resolveModelProfileFacts(selectedProfile, modelInfo, title, t)
 }

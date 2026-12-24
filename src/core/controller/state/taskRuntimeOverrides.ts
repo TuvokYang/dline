@@ -1,9 +1,9 @@
-import { getProfileModelInfo } from "@core/api/model-info"
+import { getProfileModelInfo, resolveTaskProfile } from "@core/api/model-info"
 import { readApiProfiles } from "@core/controller/file/getApiProfiles"
 import { resolveProfileReference } from "@core/profiles/profile-binding"
 import type { ApiConfiguration } from "@shared/api"
 import type { Settings as ProtoSettings } from "@shared/proto/dline/state"
-import { validTaskModel, withTaskModel } from "@shared/providers/task-model"
+import { validTaskModel } from "@shared/providers/task-model"
 import type { SettingsKey } from "@shared/storage/state-keys"
 import type { Mode } from "@shared/storage/types"
 import {
@@ -103,17 +103,14 @@ function prepareModeUpdate(settings: ProtoSettings, configuration: ApiConfigurat
         if (requestedModel !== "" && !validTaskModel(requestedModel)) throw new Error("Invalid task model ID.")
         mutations.push({ key: fields.model, value: requestedModel || undefined })
     }
-    const existing = mode === "plan" ? configuration.planModeReasoningOverride : configuration.actModeReasoningOverride
-    const override = hasReasoningUpdate ? parseReasoningOverride(settings, fields) : existing
-    if (override && (hasReasoningUpdate || requestedModel !== undefined)) {
-        const modelInfo = getProfileModelInfo(withTaskModel(profile, modelId))
+    // A model switch leaves the saved reasoning override untouched; it is only applied
+    // while the selected model supports it, so an incompatible value never blocks the task.
+    if (hasReasoningUpdate) {
+        const override = parseReasoningOverride(settings, fields)
+        const modelInfo = getProfileModelInfo(resolveTaskProfile(profile, modelId))
         const validation = validateTaskReasoningOverride(override, resolveTaskThinkingConfig(modelInfo.capabilities))
-        if (!validation.valid) {
-            if (hasReasoningUpdate) throw new Error(validation.message)
-            mutations.push(...reasoningMutations(fields, { kind: "inherit" }))
-        } else if (hasReasoningUpdate) {
-            mutations.push(...reasoningMutations(fields, validation.override))
-        }
+        if (!validation.valid) throw new Error(validation.message)
+        mutations.push(...reasoningMutations(fields, validation.override))
     }
     if (hasServiceTierUpdate) {
         const override = parseServiceTierOverride(settings, fields)

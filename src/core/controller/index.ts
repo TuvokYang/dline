@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { UsageHandler, UsageTarget } from "@core/account-usage/provider-usage"
 import { workspaceAccountUsageService } from "@core/account-usage/WorkspaceAccountUsageService"
 import { type AccountUsage, type AccountUsageResetResult, buildApiHandler, buildApiHandlerFromProfile } from "@core/api"
-import { getProfileModelInfo } from "@core/api/model-info"
+import { getProfileModelInfo, resolveTaskProfile } from "@core/api/model-info"
 import { createGlobalConfigurationSnapshot, type GlobalConfigurationSnapshot } from "@core/configuration/GlobalConfiguration"
 import { GlobalConfigurationManager, type GlobalConfigurationResult } from "@core/configuration/GlobalConfigurationManager"
 import { resolveTargetContextScope } from "@core/context/context-management/target-context-scope"
@@ -56,7 +56,7 @@ import type { ProfileSwitchRequestResult } from "@shared/profile-switch"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { DispatchInteractionRequest, DispatchInteractionResponse, type TaskLockStatus } from "@shared/proto/dline/task"
 import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
-import { taskModelId, withTaskModel } from "@shared/providers/task-model"
+import { taskModelId } from "@shared/providers/task-model"
 import { type Settings } from "@shared/storage/state-keys"
 import type { Mode } from "@shared/storage/types"
 import {
@@ -2426,7 +2426,7 @@ export class Controller {
         const profileReference = this.resolveTaskProfileId(mode) ?? this.resolveTaskProfileName(mode)
         const resolution = resolveProfileReference(readApiProfiles(), profileReference)
         if (resolution.status !== "resolved") return undefined
-        const selected = withTaskModel(resolution.profile, taskModelId(config, mode))
+        const selected = resolveTaskProfile(resolution.profile, taskModelId(config, mode))
         const providerContextWindow = getProfileModelInfo(selected).capabilities?.contextWindow
         if (!providerContextWindow) return undefined
 

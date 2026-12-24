@@ -9,10 +9,11 @@ import type { Controller } from "../.."
 import { newTask } from "../../task/newTask"
 import { updateTaskSettings } from "../updateTaskSettings"
 
-const { findEnabledProfileByName, getProfileModelInfo, readApiProfiles } = vi.hoisted(() => ({
+const { findEnabledProfileByName, getProfileModelInfo, readApiProfiles, resolveTaskProfile } = vi.hoisted(() => ({
     findEnabledProfileByName: vi.fn(),
     getProfileModelInfo: vi.fn(),
     readApiProfiles: vi.fn(),
+    resolveTaskProfile: vi.fn((profile: unknown) => profile),
 }))
 
 // Plain-text task creation needs neither a resource binding nor a workspace catalog.
@@ -26,6 +27,7 @@ vi.mock("@core/controller/file/getApiProfiles", () => ({
 
 vi.mock("@core/api/model-info", () => ({
     getProfileModelInfo,
+    resolveTaskProfile,
 }))
 
 function createOpenAiProfile() {
@@ -131,7 +133,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe("updateTaskSettings Task runtime overrides", () => {
-    it("switches only the active mode, clears incompatible effort, and restores inheritance on an explicit empty ID", async () => {
+    it("switches only the active mode, keeps the stored reasoning override, and restores inheritance on an explicit empty ID", async () => {
         const fixture = createController()
         fixture.resolveApiConfiguration.mockReturnValue({
             configuration: { actModeProfileId: "profile-1", actModeReasoningOverride: { kind: "effort", effort: "high" } },
@@ -152,7 +154,7 @@ describe("updateTaskSettings Task runtime overrides", () => {
         expect(fixture.setTaskSettings).not.toHaveBeenCalled()
         await change("org/private-model:latest")
         expect(fixture.setTaskSettings.mock.calls).toEqual([["task-1", "actModeModelOverride", "org/private-model:latest"]])
-        expect(fixture.clearTaskSetting).toHaveBeenCalledWith("task-1", "actModeReasoningOverrideKind")
+        expect(fixture.clearTaskSetting).not.toHaveBeenCalledWith("task-1", "actModeReasoningOverrideKind")
         expect(fixture.rebuildApiHandler).toHaveBeenCalledWith({ abortPrevious: false })
         await change("")
         expect(fixture.clearTaskSetting).toHaveBeenCalledWith("task-1", "actModeModelOverride")

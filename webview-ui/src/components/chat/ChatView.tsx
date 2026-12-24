@@ -408,11 +408,21 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
             }),
         [apiConfiguration, mode, profiles, profilesError, profilesLoaded],
     )
-    const activeProfile = useMemo(() => {
-        const base =
-            profileDisplay.kind === "selected" ? profileDisplay.profile : resolveActiveProfile(profiles, apiConfiguration, mode)
-        return base && withTaskModel(base, taskModelId(apiConfiguration, mode))
-    }, [profileDisplay, profiles, apiConfiguration, mode])
+    const baseProfile = useMemo(
+        () =>
+            profileDisplay.kind === "selected" ? profileDisplay.profile : resolveActiveProfile(profiles, apiConfiguration, mode),
+        [profileDisplay, profiles, apiConfiguration, mode],
+    )
+    const { models, defaultModelId } = useProviderModels(baseProfile ? resolveProfileCatalogKey(baseProfile) : "")
+    const activeProfile = useMemo(
+        () =>
+            baseProfile &&
+            withTaskModel(baseProfile, taskModelId(apiConfiguration, mode), {
+                models,
+                defaultModelId,
+            }),
+        [baseProfile, apiConfiguration, mode, models, defaultModelId],
+    )
     const submitLocalReportBug = useCallback(
         async (_draft: InteractionDraft, semanticDocument = draftSubmission.projection.document): Promise<boolean> => {
             if (
@@ -427,7 +437,6 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
         },
         [draftSubmission.projection.document, profileDisplay, taskViewState?.activeInteraction?.kind],
     )
-    const { models, defaultModelId } = useProviderModels(activeProfile ? resolveProfileCatalogKey(activeProfile) : "")
     const selectedModelInfo = useMemo(() => {
         if (!activeProfile) {
             return EMPTY_MODEL_INFO
