@@ -17,13 +17,12 @@ fix directly on dev, or use an independent bugfix branch
   -> if using a PR: independent source branch -> dev
   -> complete integrated dev gate
   -> squash dev onto main, then update patch version/changelog/What's New on main and commit
-  -> back-merge main into dev with -s ours
-  -> vX.Y.Z on the verified main squash commit
+  -> apply any small release fixes directly on main, verified locally
+  -> vX.Y.Z on the final verified main head
+  -> sync the settled release line into dev before the next promotion
 ```
 
-A hotfix does not authorize direct development on `main`, a feature/bugfix PR to `main`, or a production tag from an old detached tag.
-
-Classify the failure before entering this path. A test-authoring defect — a wrong expectation, fixture, mock, selector or harness detail with no product change — is fixed directly on `main` as a follow-up commit per `repository-and-release` §8; it does not enter `dev` or Insiders and does not use this workflow. Only a product defect follows the path below.
+A hotfix does not authorize new features, a feature/bugfix PR to `main`, or a production tag from an old detached tag. A small release fix — a release-metadata correction, a test-authoring defect (a wrong expectation, fixture, mock, selector, timing assumption or harness detail with no product change), or a targeted fix that does not need the integrated `dev` gate — is committed directly on `main` under `repository-and-release` §8 once verified locally; it does not enter `dev` or Insiders and does not use this workflow. Only a product defect that needs `dev` integration follows the path below.
 
 ## 1. Establish the production baseline
 
@@ -51,8 +50,8 @@ Only after the `dev` gate passes, load `release` to:
 
 1. squash the verified `dev` commit onto `main`;
 2. finalize the patch version (`X.Y.(Z+1)` — the next patch of the current even production minor), bilingual `CHANGELOG` (`## [X.Y.(Z+1)]`), and bilingual `WHATS_NEW` (`## X.Y.(Z+1)`) **on `main`** strictly relative to the preceding production release `vX.Y.Z`;
-3. verify non-release-metadata tree equality against `<verified-dev-sha>`, `changelog:check`, `vite-whats-new.test.ts`, and `check-types`, then commit `release: X.Y.(Z+1) (dev <short-dev-sha>)` and push `main`;
-4. back-merge `main` into `dev` with `-s ours` so `dev` keeps its own rolling state untouched, and create/push the production `vX.Y.(Z+1)` tag at the verified `main` head.
+3. verify non-release-metadata tree equality against `<verified-dev-sha>`, `changelog:check`, `vite-whats-new.test.ts`, and `check-types`, then commit `release: dev <short-dev-sha>` and push `main`; apply any small release fixes directly on `main` and verify them locally as `release` describes;
+4. create/push the production `vX.Y.(Z+1)` tag at the final verified `main` head, then sync the settled release line into `dev` without blindly using `-s ours`: preserve `main`'s release fixes while keeping `dev`'s rolling release metadata, per `release` section 7.
 
 Follow the automatic validation, functional-test, GitHub Release and enabled-registry stages in `release`. Do not rebuild or manually replace the release VSIX, or invoke the separate manual override as a normal hotfix step.
 
@@ -64,9 +63,10 @@ Before continuing, obtain explicit approval for a release-candidate and back-mer
 
 - the exact branch and base commit;
 - how the fix enters both `dev` and `main`;
+- how the release line is synced into `dev` before the next promotion;
 - how unreleased features are excluded;
 - how the final tag remains in `main` history;
-- validation, conflict handling, back-merge, and recovery order.
+- validation, conflict handling, sync, and recovery order.
 
 Do not invent a detached-tag cherry-pick path and do not weaken the production workflow's `main` ancestry check.
 

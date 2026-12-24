@@ -7,7 +7,7 @@ description: Use when preparing a development pre-release version and bilingual 
 
 Prepare odd-minor development pre-release version files and optional `dev-vX.Y.Z` tags on `dev` (or an isolated branch targeting `dev`), and define the shared bilingual changelog and What's New writing rules that `release` applies on `main` after squashing `dev`.
 
-Do not bump an even-minor production release version, freeze production changelogs, or write production What's New on `dev` before promotion. Production release metadata is finalized only on `main` after `git merge --squash <verified-dev-sha>` inside `release`, strictly relative to the preceding production release on `main`, so `dev` never conflicts with production version files.
+Do not bump an even-minor production release version, freeze production changelogs, or write production What's New on `dev` before promotion. Production release metadata is finalized only on `main` after `git merge --squash <verified-dev-sha>` inside `release`, strictly relative to the preceding production release on `main`, so `dev` never conflicts with production version files. Small release fixes committed directly on `main` under `repository-and-release` §7–§8 are not development pre-release preparation; when they change user-visible behavior of the version being released, update that version's frozen bilingual changelog and What's New sections on `main` through `release`.
 
 Follow `repository-and-release` for branch and version policy.
 
