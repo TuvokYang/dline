@@ -45,7 +45,7 @@
 - The DeepSeek model list can show capabilities reported by the provider.
 - Chat and Settings share usage refresh per Profile in each workspace, normally every 60–72 seconds for Antigravity, DeepSeek, OpenCode Go plans and Codex, and only on demand for Claude Code.
 - The chat toolbar shows only the usage reading and stays blank if the first lookup fails; hover over or click the usage area to see errors.
-- Capability Configuration groups Web Tools and image sources and retains each Profile’s bindings when image generation is off.
+- Capability Configuration groups Web Tools and each Profile’s image generation switch and image source, and hides those controls while global image generation is off.
 - MCP settings control workspace server defaults, and opening a window or restoring a task skips automatic startup when MCP or the server is disabled by default.
 - Disabling an MCP server for a workspace or task leaves established shared connections available to other tasks.
 - The MCP quick menu and settings show connecting servers immediately without making other servers wait for slow connections.
@@ -86,3 +86,4 @@
 - Moonshot models now declare native tool calling and pass the selected thinking effort to the request.
 - Chat cards now scroll inside the card with a fixed header, capped at 60vh by default and 200vh for report, plan, and completion cards.
 - Fixed a late write during task close re-claiming the database and preventing the task from resuming afterwards.
+- Fixed the Profile image generation switch being tied to the global Features switch; it now controls image generation for that Profile only, and Profile image generation controls stay hidden while the global switch is off.

@@ -13,7 +13,7 @@ With image generation on, Dline can call the `generate_image` tool during a task
 
 1. In **Settings → API Configuration**, expand the Profile your task uses and open **Capability Configuration**.
 
-2. Turn on **Enable Image Generation** and select **Image source**. The switch is off by default and is the same global switch as in **Settings → Features**. Turning it off retains each Profile's source. **Supports Images** controls image input, not generation.
+2. Turn on **Enable Image Generation** for this Profile and select **Image source**. The switch belongs to this Profile only; the global switch in **Settings → Features** must be on or these controls are hidden. Turning it off clears the Profile's source. **Supports Images** controls image input, not generation.
 
 3. Complete the model and other settings for the source you chose.
 
@@ -23,7 +23,6 @@ With image generation on, Dline can call the `generate_image` tool during a task
 
 | Option | Description |
 |---|---|
-| **None** | No image generation |
 | **GPT Subscription**, **GPT API**, **Hosted** | Generate images through the Profile's own OpenAI-family connection; which options are available depends on the Profile's provider and transport |
 | **Independent** | Use a separately configured image Profile; you must select an enabled **Image profile** and an **Image model** |
 
@@ -100,8 +99,8 @@ Images are already saved in the task folder, so there is no separate save button
 
 | Message | Cause |
 |---|---|
-| Image generation is disabled in Feature Settings. | **Enable Image Generation** is off |
-| Image generation is disabled for the current API Profile. | The current Profile's **Image source** is **None** |
+| Image generation is disabled in Feature Settings. | **Enable Image Generation** is off in **Settings → Features** |
+| Image generation is disabled for the current API Profile. | **Enable Image Generation** is off for the current Profile |
 | The current API Profile is not configured for image generation. | The current Profile has no usable image source |
 | The current API Profile could not be resolved. | The Profile bound to the task cannot be resolved |
 | OpenAI image generation was rate limited. / OpenAI image generation request was rejected. | The provider rate-limited or rejected the request |

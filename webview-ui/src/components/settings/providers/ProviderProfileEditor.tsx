@@ -95,7 +95,11 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, i
 
     const common = { isPopup, onUpdate, profile, showModelOptions }
     const webTools = <WebToolsModeControl onChange={(webToolsMode) => onUpdate({ webToolsMode })} value={profile.webToolsMode} />
-    const images = <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
+    // The global feature switch owns whether image generation is available at all.
+    const images =
+        imageProfiles === undefined ? undefined : (
+            <ImageSourceSettings imageProfiles={imageProfiles} onUpdate={onUpdate} profile={profile} />
+        )
     const sharedControls = (
         <>
             {webTools}

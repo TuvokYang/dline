@@ -339,12 +339,14 @@ export const OpenAIProvider = ({
                                     onChange={(webToolsMode) => onUpdate({ webToolsMode })}
                                     value={profile.webToolsMode}
                                 />
-                                <ImageSourceSettings
-                                    apiFormat={selectedApiFormat}
-                                    imageProfiles={imageProfiles}
-                                    onUpdate={onUpdate}
-                                    profile={profile}
-                                />
+                                {imageProfiles === undefined ? null : (
+                                    <ImageSourceSettings
+                                        apiFormat={selectedApiFormat}
+                                        imageProfiles={imageProfiles}
+                                        onUpdate={onUpdate}
+                                        profile={profile}
+                                    />
+                                )}
                             </>
                         }
                         defaults={baseModel}

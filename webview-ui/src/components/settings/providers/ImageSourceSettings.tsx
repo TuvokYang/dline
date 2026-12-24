@@ -3,22 +3,27 @@ import { ProviderModelsRequest } from "@shared/proto/dline/models"
 import { ApiFormat } from "@shared/proto/dline/models/metadata"
 import { type ImageGenerationProfile, ImageGenerationSource as Source } from "@shared/proto/dline/profile"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
-import { useEffect, useId, useState } from "react"
+import { useEffect, useId } from "react"
 import { Switch } from "@/components/ui/switch"
+import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ModelsServiceClient } from "@/services/grpc-client"
 import { ProfileField, ProfileSection } from "../profile-ui"
-import { updateSetting } from "../utils/settingsHandlers"
 import type { ApiProfile } from "./ProviderProfile"
 import { useModelRefresh } from "./useModelRefresh"
 import { getCachedProviderDefaultImageModelId, useProviderModels } from "./useProviderModels"
 
 interface Props {
     profile: ApiProfile
-    /** Undefined when the global feature is off; an empty list still permits provider-native sources. */
-    imageProfiles?: readonly ImageGenerationProfile[]
+    /** Enabled independent image profiles. */
+    imageProfiles: readonly ImageGenerationProfile[]
     apiFormat?: ApiFormat
     onUpdate: (updates: Partial<ApiProfile>) => void
+}
+
+interface SourceOption {
+    value: Source
+    label: string
 }
 
 const controlClass = "min-h-7 w-full rounded-xs border border-input-border bg-input-background px-2 text-sm"
@@ -28,57 +33,23 @@ const gptApi = Source.IMAGE_GENERATION_SOURCE_GPT_API
 const independent = Source.IMAGE_GENERATION_SOURCE_INDEPENDENT
 const hosted = Source.IMAGE_GENERATION_SOURCE_HOSTED
 
-export function ImageSourceSettings({ imageProfiles, ...props }: Props) {
-    const { t } = useUiTranslation()
-    const id = useId()
-    const [draft, setDraft] = useState<boolean>()
-    const [saveState, setSaveState] = useState<"idle" | "saving" | "failed">("idle")
-    const enabled = imageProfiles !== undefined
-    const checked = draft ?? enabled
-
-    // The save acknowledgement and the subscribed setting can arrive in either order.
-    useEffect(() => {
-        if (saveState === "idle" && enabled === draft) setDraft(undefined)
-    }, [draft, enabled, saveState])
-
-    const toggle = async (next: boolean) => {
-        setDraft(next)
-        setSaveState("saving")
-        try {
-            await updateSetting("imageGenerationEnabled", next)
-            setSaveState("idle")
-        } catch {
-            setDraft(undefined)
-            setSaveState("failed")
-        }
-    }
-
-    return (
-        <ProfileSection>
-            <ProfileField
-                actions={<Switch checked={checked} disabled={saveState === "saving"} id={id} onCheckedChange={toggle} />}
-                description={t("settings.ui.imageScope")}
-                error={saveState === "failed" ? t("settings.ui.imageToggleFailed") : undefined}
-                htmlFor={id}
-                label={t("settings.ui.features.images")}
-            />
-            {imageProfiles && checked && <ImageBinding {...props} imageProfiles={imageProfiles} />}
-        </ProfileSection>
-    )
+/** Whether the Profile enables image generation through one of its configured sources. */
+function hasImageSource(source: Source | undefined): boolean {
+    return source !== undefined && source !== none && source !== Source.UNRECOGNIZED
 }
 
-// Do not mount discovery hooks for a stored subscription while image generation is disabled.
-function ImageBinding({ profile, imageProfiles, apiFormat, onUpdate }: Required<Pick<Props, "imageProfiles">> & Props) {
-    const { t } = useUiTranslation()
-    const id = useId()
+function providerImageSourceOptions(
+    profile: ApiProfile,
+    imageProfiles: readonly ImageGenerationProfile[],
+    apiFormat: ApiFormat | undefined,
+    t: UiTranslator,
+): SourceOption[] {
     const openai = profile.provider === "openai"
     const codex = profile.provider === "openai-codex"
     const azure = profile.provider === "azure-openai"
     const enabledProfiles = imageProfiles.filter((candidate) => candidate.enabled)
-    const boundProfile = enabledProfiles.find((candidate) => candidate.id === profile.imageProfileId)
     const responses = codex || (openai && apiFormat === ApiFormat.OPENAI_RESPONSES)
-    const options = [
-        { value: none, label: t("settings.ui.none") },
+    return [
         ...(responses || (azure && profile.imageSource === subscription)
             ? [{ value: subscription, label: t("settings.ui.gptSubscription") }]
             : []),
@@ -88,6 +59,73 @@ function ImageBinding({ profile, imageProfiles, apiFormat, onUpdate }: Required<
             : []),
         ...(responses || (azure && profile.imageSource === hosted) ? [{ value: hosted, label: t("settings.ui.hosted") }] : []),
     ]
+}
+
+function sourceUpdate(
+    source: Source,
+    profile: ApiProfile,
+    imageProfiles: readonly ImageGenerationProfile[],
+): Partial<ApiProfile> {
+    const enabledProfiles = imageProfiles.filter((candidate) => candidate.enabled)
+    const selected = source === independent ? enabledProfiles[0] : undefined
+    const provider =
+        source === independent ? selected?.provider : profile.provider === "azure-openai" ? "openai" : profile.provider
+    const modelId =
+        source === gptApi || source === independent
+            ? getCachedProviderDefaultImageModelId(provider ? resolvePrimaryCatalogKey(provider) : "")
+            : undefined
+    return { imageSource: source, imageProfileId: selected?.id, imageModelId: modelId || undefined }
+}
+
+export function ImageSourceSettings({ imageProfiles, profile, apiFormat, onUpdate }: Props) {
+    const { t } = useUiTranslation()
+    const id = useId()
+    const enabled = hasImageSource(profile.imageSource)
+    const options = providerImageSourceOptions(profile, imageProfiles, apiFormat, t)
+    const toggle = (next: boolean) => {
+        if (!next) {
+            onUpdate({ imageSource: none, imageProfileId: undefined, imageModelId: undefined })
+            return
+        }
+        const first = options[0]
+        if (first) onUpdate(sourceUpdate(first.value, profile, imageProfiles))
+    }
+
+    return (
+        <ProfileSection>
+            <ProfileField
+                actions={
+                    <Switch checked={enabled} disabled={!enabled && options.length === 0} id={id} onCheckedChange={toggle} />
+                }
+                description={
+                    !enabled && options.length === 0 ? t("settings.ui.imageIndependentHelp") : t("settings.ui.imageScope")
+                }
+                htmlFor={id}
+                label={t("settings.ui.features.images")}
+            />
+            {enabled && (
+                <ImageBinding
+                    apiFormat={apiFormat}
+                    imageProfiles={imageProfiles}
+                    onUpdate={onUpdate}
+                    options={options}
+                    profile={profile}
+                />
+            )}
+        </ProfileSection>
+    )
+}
+
+// Do not mount discovery hooks for a stored subscription while image generation is disabled for this Profile.
+function ImageBinding({ profile, imageProfiles, apiFormat, onUpdate, options }: Props & { options: SourceOption[] }) {
+    const { t } = useUiTranslation()
+    const id = useId()
+    const openai = profile.provider === "openai"
+    const codex = profile.provider === "openai-codex"
+    const azure = profile.provider === "azure-openai"
+    const enabledProfiles = imageProfiles.filter((candidate) => candidate.enabled)
+    const boundProfile = enabledProfiles.find((candidate) => candidate.id === profile.imageProfileId)
+    const responses = codex || (openai && apiFormat === ApiFormat.OPENAI_RESPONSES)
     const source = options.find(({ value }) => value === profile.imageSource)?.value ?? none
     const imageProvider = source === independent ? boundProfile?.provider : azure ? "openai" : profile.provider
     const catalog = useProviderModels(imageProvider ? resolvePrimaryCatalogKey(imageProvider) : "")
@@ -130,28 +168,15 @@ function ImageBinding({ profile, imageProfiles, apiFormat, onUpdate }: Required<
         : modelIds.has(catalog.defaultImageModelId)
           ? catalog.defaultImageModelId
           : undefined
-    const chooseSource = (next: Source) => {
-        const selected = next === independent ? enabledProfiles[0] : undefined
-        const provider = next === independent ? selected?.provider : azure ? "openai" : profile.provider
-        const modelId =
-            next === gptApi || next === independent
-                ? getCachedProviderDefaultImageModelId(provider ? resolvePrimaryCatalogKey(provider) : "")
-                : undefined
-        onUpdate({ imageSource: next, imageProfileId: selected?.id, imageModelId: modelId || undefined })
-    }
-
     const showModel =
         (source === subscription || source === gptApi || (source === independent && boundProfile)) && modelIds.size > 0
     return (
         <ProfileSection aria-label={t("settings.ui.imageSource")}>
-            <ProfileField
-                description={options.length === 1 ? t("settings.ui.imageIndependentHelp") : undefined}
-                htmlFor={`${id}-source`}
-                label={t("settings.ui.imageSource")}>
+            <ProfileField htmlFor={`${id}-source`} label={t("settings.ui.imageSource")}>
                 <select
                     className={controlClass}
                     id={`${id}-source`}
-                    onChange={(event) => chooseSource(Number(event.target.value) as Source)}
+                    onChange={(event) => onUpdate(sourceUpdate(Number(event.target.value) as Source, profile, imageProfiles))}
                     value={source}>
                     {options.map(({ value, label }) => (
                         <option key={value} value={value}>

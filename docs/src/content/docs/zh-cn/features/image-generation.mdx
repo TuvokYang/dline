@@ -13,7 +13,7 @@ import { Aside, Steps } from "@astrojs/starlight/components"
 
 1. 在 **设置 → API 配置** 中展开任务使用的 Profile，打开 **能力配置**。
 
-2. 打开 **启用图像生成**，选择 **图像来源**。这是 **设置 → 功能** 中同一个全局开关，默认关闭。关闭后，各 Profile 保留自己的来源。支持图片输入不代表开启了图像生成。
+2. 打开该 Profile 的 **启用图像生成**，选择 **图像来源**。此开关只作用于当前 Profile；需先在 **设置 → 功能** 中打开全局开关，否则不会显示这些控件。关闭会清除该 Profile 的图像来源。支持图片输入不代表开启了图像生成。
 
 3. 按所选来源完成模型等设置。
 
@@ -23,7 +23,6 @@ import { Aside, Steps } from "@astrojs/starlight/components"
 
 | 选项 | 说明 |
 |---|---|
-| **None** | 不使用图片生成 |
 | **GPT Subscription**、**GPT API**、**Hosted** | 通过该 Profile 自身的 OpenAI 类连接生成图片；哪些选项可用取决于 Profile 的服务商和传输方式 |
 | **Independent** | 使用单独配置的图片 Profile，需要选择一个已启用的 **Image profile** 和 **Image model** |
 
@@ -100,8 +99,8 @@ import { Aside, Steps } from "@astrojs/starlight/components"
 
 | 错误信息 | 原因 |
 |---|---|
-| Image generation is disabled in Feature Settings. | 未开启 **Enable Image Generation** |
-| Image generation is disabled for the current API Profile. | 当前 Profile 的 **Image source** 为 **None** |
+| Image generation is disabled in Feature Settings. | 未在 **设置 → 功能** 中开启 **Enable Image Generation** |
+| Image generation is disabled for the current API Profile. | 当前 Profile 未开启 **Enable Image Generation** |
 | The current API Profile is not configured for image generation. | 当前 Profile 未配置可用的图片来源 |
 | The current API Profile could not be resolved. | 无法解析任务绑定的 Profile |
 | OpenAI image generation was rate limited. / OpenAI image generation request was rejected. | 服务商限流或拒绝请求 |

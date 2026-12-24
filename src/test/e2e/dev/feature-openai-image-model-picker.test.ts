@@ -34,8 +34,10 @@ async function openCapabilities(sidebar: Frame, name: string) {
 e2e("image generation from defaults", async ({ dlineDir, helper, openVSCode, server, workspaceDir }) => {
     const directory = path.join(dlineDir, "data", "settings")
     const file = path.join(directory, "api_profiles.json")
+    const settingsPath = path.join(directory, "settings.json")
     const catalog = async () => JSON.parse(await readFile(file, "utf8")) as StoredProfile[]
-    const enabled = async () => JSON.parse(await readFile(path.join(directory, "settings.json"), "utf8")).imageGenerationEnabled
+    const globalEnabled = async () => JSON.parse(await readFile(settingsPath, "utf8")).imageGenerationEnabled
+    const imageSourceOf = async (name: string) => (await catalog()).find((p) => p.name === name)?.imageSource
     const codex = {
         id: "image-codex",
         name: "Image Codex",
@@ -46,6 +48,11 @@ e2e("image generation from defaults", async ({ dlineDir, helper, openVSCode, ser
         openaiCodex: { apiFormat: "OPENAI_RESPONSES" },
     }
     await writeFile(file, JSON.stringify([...(await catalog()), codex]))
+    await writeFile(
+        settingsPath,
+        JSON.stringify({ ...(JSON.parse(await readFile(settingsPath, "utf8")) as object), imageGenerationEnabled: true }),
+        "utf8",
+    )
     server.resetOpenAiMock()
     const open = async () => {
         const app = await openVSCode(workspaceDir)
@@ -69,25 +76,29 @@ e2e("image generation from defaults", async ({ dlineDir, helper, openVSCode, ser
         const toggle = ai.getByRole("switch", { name: "Enable Image Generation" })
         const source = ai.getByRole("combobox", { name: "Image source" })
         await expect(toggle).toBeVisible()
+        await expect(toggle).toBeChecked()
+        await expect(source.locator("option:checked")).toHaveText("Independent")
+        await toggle.click()
         await expect(toggle).not.toBeChecked()
         await expect(source).toHaveCount(0)
-        await toggle.click()
-        await expect.poll(enabled).toBe(true)
-        await source.selectOption({ label: "GPT API" })
         await expect
-            .poll(async () => (await catalog()).find((p) => p.name === E2E_PROFILE_NAMES.mockOpenAi)?.imageSource)
-            .toBe("IMAGE_GENERATION_SOURCE_GPT_API")
+            .poll(async () => (await imageSourceOf(E2E_PROFILE_NAMES.mockOpenAi)) ?? "IMAGE_GENERATION_SOURCE_UNSPECIFIED")
+            .toBe("IMAGE_GENERATION_SOURCE_UNSPECIFIED")
+        await expect.poll(globalEnabled).toBe(true)
         await toggle.click()
-        await expect.poll(enabled).toBe(false)
-        await expect(source).toHaveCount(0)
+        await expect(toggle).toBeChecked()
+        await expect.poll(() => imageSourceOf(E2E_PROFILE_NAMES.mockOpenAi)).toBe("IMAGE_GENERATION_SOURCE_GPT_API")
+        await expect(source.locator("option:checked")).toHaveText("GPT API")
+        await expect.poll(globalEnabled).toBe(true)
         const account = await openCapabilities(first.sidebar, codex.name)
-        await account.getByRole("switch", { name: "Enable Image Generation" }).click()
+        const accountToggle = account.getByRole("switch", { name: "Enable Image Generation" })
+        await expect(accountToggle).not.toBeChecked()
+        await accountToggle.click()
         const codexSource = account.getByRole("combobox", { name: "Image source" })
         await expect(codexSource.getByRole("option", { name: "GPT API" })).toHaveCount(0)
         await codexSource.selectOption({ label: "Hosted" })
-        await expect
-            .poll(async () => (await catalog()).find((p) => p.name === codex.name)?.imageSource)
-            .toBe("IMAGE_GENERATION_SOURCE_HOSTED")
+        await expect.poll(() => imageSourceOf(codex.name)).toBe("IMAGE_GENERATION_SOURCE_HOSTED")
+        await expect.poll(globalEnabled).toBe(true)
     } finally {
         await closeElectronHost(first.app)
     }
@@ -178,11 +189,16 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
         await expect(imageSource).toHaveCount(0)
         await capabilities.click()
         const capabilityRegion = card.getByRole("region", { name: "Capability Configuration", exact: true })
-        await expect(capabilityRegion.getByRole("combobox", { name: "Image source", exact: true })).toBeVisible()
+        const imageToggle = capabilityRegion.getByRole("switch", { name: "Enable Image Generation", exact: true })
+        await expect(imageToggle).not.toBeChecked()
+        await expect(imageSource).toHaveCount(0)
         const webTools = capabilityRegion.getByRole("combobox", { name: "Web Tools mode", exact: true })
         await webTools.selectOption({ label: "Local only" })
         await expect(card.getByRole("combobox", { name: "Image model", exact: true })).toHaveCount(0)
         server.setModelList("openai-compatible-chat", [refreshedChat, "gpt-image-2-2026-12-01"])
+        await imageToggle.click()
+        await expect(imageToggle).toBeChecked()
+        await expect(imageSource).toBeVisible()
         await imageSource.selectOption({ label: "GPT Subscription" })
         const images = card.getByRole("combobox", { name: "Image model", exact: true })
         const remoteImage = "gpt-image-2-2026-12-01"
@@ -226,8 +242,9 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
             await disclosure.click()
             const region = profileCard.getByRole("region", { name: "Capability Configuration", exact: true })
             await expect(region.getByRole("combobox", { name: "Web Tools mode", exact: true })).toBeVisible()
-            await expect(region.getByRole("switch", { name: "Enable Image Generation" })).toBeChecked()
-            await expect(region.getByRole("combobox", { name: "Image source", exact: true })).toBeVisible()
+            const imageToggle = region.getByRole("switch", { name: "Enable Image Generation", exact: true })
+            await expect(imageToggle).toBeVisible()
+            await expect(imageToggle).not.toBeChecked()
         }
     } finally {
         await app.close()
