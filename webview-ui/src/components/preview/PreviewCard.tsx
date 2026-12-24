@@ -1,5 +1,5 @@
 import type { InlinePreview, PreviewMessage, PreviewCard as PublishedPreview, VideoResult } from "@shared/preview"
-import { interactiveDocument } from "@shared/preview-bootstrap"
+import { interactiveDocument, PREVIEW_BASE_STYLE } from "@shared/preview-bootstrap"
 import DOMPurify from "dompurify"
 import { ExternalLinkIcon, EyeIcon } from "lucide-react"
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -33,7 +33,7 @@ function staticDocument({ html, styles }: Extract<InlinePreview, { kind: "html" 
     })
     const policy =
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; base-uri 'none'; form-action 'none'"
-    return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><style>body{margin:0}</style>${body}`
+    return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><style>${PREVIEW_BASE_STYLE}</style>${body}`
 }
 
 function VideoNotice({ message }: { message: string }) {
@@ -155,7 +155,7 @@ function PreviewContent({ preview, expansion, linked }: PreviewProps & { linked?
                         </>
                     )
                 }
-                bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain"
+                bodyClassName="min-h-0 overflow-hidden overscroll-x-contain"
                 expansion={inline || !published ? disclosure : undefined}
                 headerTestId="preview-header"
                 icon={<EyeIcon aria-hidden="true" className={toolIcon} />}

@@ -1,4 +1,5 @@
 import { inlineMedia, type PreviewFrames, type VideoResult } from "@shared/preview"
+import { PREVIEW_BASE_STYLE } from "@shared/preview-bootstrap"
 import DOMPurify from "dompurify"
 import { PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, Volume2Icon, VolumeXIcon } from "lucide-react"
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -97,7 +98,7 @@ function animatedSvg(src: string) {
     const ratio = width > 0 && height > 0 && Number.isFinite(width / height) ? width / height : 2
     if (!box && width > 0 && height > 0) root.setAttribute("viewBox", `0 0 ${width} ${height}`)
     const policy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
-    const html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><style>body{margin:0}body>svg{display:block;width:100vw;height:100vh}</style>${root.outerHTML}`
+    const html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><style>${PREVIEW_BASE_STYLE}body>svg{display:block;width:100vw;height:100vh}</style>${root.outerHTML}`
     return { html, ratio }
 }
 

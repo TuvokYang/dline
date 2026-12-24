@@ -271,11 +271,15 @@ body[data-vscode-theme-kind="vscode-light"] .inline-markdown-block a {
 
     /* Subtract the fixed header, and in chat also account for the row's top padding. */
     .preview-card {
-        --preview-height: max(0px, calc(60vh - var(--spacing) * 7));
+        --preview-height: max(0px, round(down, calc(60vh - var(--spacing) * 7), 1px));
     }
 
     .chat-card-viewport .preview-card {
-        --preview-height: min(60vh - var(--spacing) * 7, max(10vh, 60vh - var(--spacing) * 9.5));
+        /* Round down so sub-pixel line heights never push the preview into its own scrollbar. */
+        --preview-height: min(
+            round(down, 60vh - var(--spacing) * 7, 1px),
+            max(10vh, round(down, 60vh - var(--spacing) * 9.5, 1px))
+        );
     }
 
     /* Keep ultrawide content intact when the minimum playback area is taller than the picture. */
