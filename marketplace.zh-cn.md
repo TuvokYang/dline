@@ -2,8 +2,6 @@
 
 # Dline
 
-[![License: Apache 2.0-NC](https://img.shields.io/badge/License-Apache_2.0--NC-red.svg)](LICENSE) [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded) [![Hosted license](https://img.shields.io/badge/Hosted_license-no--claude.com-blue)](https://no-claude.com/?repo=TuvokYang/dline) [![Access data](https://img.shields.io/badge/Access_data-registry-blue)](https://no-claude.com/access?repo=TuvokYang/dline)
-
 **功能完备的多任务自动化编程代理**
 
 任务级多模型配置、任务状态与检查点持久化、分层能力配置、细粒度全局授权

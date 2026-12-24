@@ -138,21 +138,21 @@ export const composerEn = {
     "chatInput.chip.kind.notebook": "Notebook",
     "chatInput.chip.kind.data": "Data file",
     "chatInput.chip.kind.file": "File",
-    "chatInput.chip.hint": "Press Enter to open, Backspace to remove.",
+    "chatInput.chip.hint": "Press Enter to open, Backspace to remove",
     "chatInput.chip.summary": ({ name, format, lines }: { name: string; format: string; lines?: number }) =>
         `${name} (${format}${lines === undefined ? "" : `, ${lines} lines`})`,
     "chatInput.chip.ready": ({ kind, name, format, lines }: { kind: string; name: string; format: string; lines?: number }) =>
         `${kind} ${name}, ${format}${lines === undefined ? "" : `, ${lines} lines`}`,
-    "chatInput.chip.withHint": ({ summary, hint }: { summary: string; hint: string }) => `${summary}. ${hint}`,
+    "chatInput.chip.withHint": ({ summary, hint }: { summary: string; hint: string }) => `${summary} ${hint}`,
     "chatInput.chip.failed": ({ kind, name, format, reason }: { kind: string; name: string; format: string; reason: string }) =>
         `${kind} ${name}, ${format}, failed: ${reason}`,
     "chatInput.chip.error": ({ name, reason }: { name: string; reason: string }) => `${name}: ${reason}`,
     "chatInput.chip.stagingAria": ({ kind, name, format }: { kind: string; name: string; format: string }) =>
         `${kind} ${name}, ${format}, attaching`,
     "chatInput.chip.staging": ({ name }: { name: string }) => `Attaching ${name}…`,
-    "chatInput.chip.failedFallback": "The attachment could not be added.",
-    "chatInput.chip.stageFailed": "The attachment could not be staged.",
-    "chatInput.chip.missing": "The attachment is no longer available.",
+    "chatInput.chip.failedFallback": "The attachment could not be added",
+    "chatInput.chip.stageFailed": "The attachment could not be staged",
+    "chatInput.chip.missing": "The attachment is no longer available",
     "chatInput.chip.command": ({ command }: { command: string }) => `Command ${command}`,
     "chatInput.chip.mention": ({ mention }: { mention: string }) => `Mention ${mention}`,
     "chatInput.chip.retry": ({ name }: { name: string }) => `Retry ${name}`,

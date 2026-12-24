@@ -97,7 +97,7 @@ export const zhCN = {
     "shell.checkmark.compactionHelp": "将对话恢复到此轮压缩前的检查点。工作区文件保持不变。",
     "shell.checkmark.taskHelp": "将对话恢复到此检查点。工作区文件保持不变。",
 
-    "shell.resourceChip.openHint": "点击打开。",
+    "shell.resourceChip.openHint": "点击打开",
 
     "shell.metric.bar": "柱状图",
     "shell.metric.line": "折线图",

@@ -1,9 +1,12 @@
 import { cn } from "@heroui/react"
+import type { ResourceInputNode } from "@shared/input-semantics/document"
 import { StringRequest } from "@shared/proto/dline/common"
 import React, { memo, useLayoutEffect, useRef, useState } from "react"
 import { useWindowSize } from "react-use"
+import { describeResourceChip } from "@/components/chat/input/semantic-composer/chip-presentation"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient } from "@/services/grpc-client"
+import { ImagePreviewTooltip } from "./ImagePreviewTooltip"
 
 interface ThumbnailsProps {
     images: string[]
@@ -65,52 +68,64 @@ const Thumbnails = ({ images, files, style, setImages, setFiles, onHeightChange,
                 rowGap: 3,
                 ...style,
             }}>
-            {images.map((image, index) => (
-                <div
-                    key={`image-${index}`}
-                    onMouseEnter={() => setHoveredIndex(`image-${index}`)}
-                    onMouseLeave={() => setHoveredIndex(null)}
-                    style={{ position: "relative" }}>
-                    <img
-                        alt={t("shell.thumbnails.imageAlt", { index: index + 1 })}
-                        onClick={() => handleImageClick(image)}
-                        src={image}
-                        style={{
-                            width: 34,
-                            height: 34,
-                            objectFit: "cover",
-                            borderRadius: 4,
-                            cursor: "pointer",
-                        }}
-                    />
-                    {isDeletableImages && hoveredIndex === `image-${index}` && (
-                        <div
-                            onClick={() => handleDeleteImages(index)}
-                            style={{
-                                position: "absolute",
-                                top: -4,
-                                right: -4,
-                                width: 13,
-                                height: 13,
-                                borderRadius: "50%",
-                                backgroundColor: "var(--vscode-badge-background)",
-                                display: "flex",
-                                justifyContent: "center",
-                                alignItems: "center",
-                                cursor: "pointer",
-                            }}>
-                            <span
-                                className="codicon codicon-close"
+            {images.map((image, index) => {
+                const displayName = t("shell.thumbnails.imageAlt", { index: index + 1 })
+                const node: ResourceInputNode = {
+                    kind: "image",
+                    entityId: `thumbnail-${index}`,
+                    resourceId: `thumbnail-${index}`,
+                    displayName,
+                }
+                const caption = describeResourceChip(node, undefined, t("shell.resourceChip.openHint"), t).tooltip
+                return (
+                    <div
+                        key={`image-${index}`}
+                        onMouseEnter={() => setHoveredIndex(`image-${index}`)}
+                        onMouseLeave={() => setHoveredIndex(null)}
+                        style={{ position: "relative" }}>
+                        <ImagePreviewTooltip caption={caption} src={image}>
+                            <img
+                                alt={displayName}
+                                onClick={() => handleImageClick(image)}
+                                src={image}
                                 style={{
-                                    color: "var(--vscode-foreground)",
-                                    fontSize: 10,
-                                    fontWeight: "bold",
+                                    width: 34,
+                                    height: 34,
+                                    objectFit: "cover",
+                                    borderRadius: 4,
+                                    cursor: "pointer",
                                 }}
                             />
-                        </div>
-                    )}
-                </div>
-            ))}
+                        </ImagePreviewTooltip>
+                        {isDeletableImages && hoveredIndex === `image-${index}` && (
+                            <div
+                                onClick={() => handleDeleteImages(index)}
+                                style={{
+                                    position: "absolute",
+                                    top: -4,
+                                    right: -4,
+                                    width: 13,
+                                    height: 13,
+                                    borderRadius: "50%",
+                                    backgroundColor: "var(--vscode-badge-background)",
+                                    display: "flex",
+                                    justifyContent: "center",
+                                    alignItems: "center",
+                                    cursor: "pointer",
+                                }}>
+                                <span
+                                    className="codicon codicon-close"
+                                    style={{
+                                        color: "var(--vscode-foreground)",
+                                        fontSize: 10,
+                                        fontWeight: "bold",
+                                    }}
+                                />
+                            </div>
+                        )}
+                    </div>
+                )
+            })}
 
             {files.map((filePath, index) => {
                 const fileName = filePath.split(/[\\/]/).pop() || filePath
