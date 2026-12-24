@@ -1,6 +1,6 @@
-import { ApiProfile } from "@shared/proto/dline/profile"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeAll, beforeEach, expect, it, vi } from "vitest"
+import { TaskDraftRuntimeProvider } from "@/context/TaskDraftRuntimeContext"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import { ChatInputRuntimeControls } from "./ChatInputRuntimeControls"
 
@@ -11,36 +11,45 @@ const fixture = vi.hoisted(() => ({
     mode: "plan",
     provider: "deepseek",
     single: false,
+    separateProfiles: false,
     list: vi.fn(),
     save: vi.fn(),
 }))
 vi.mock("@/context/ExtensionStateContext", () => ({
     useExtensionState: () => ({
         taskViewState: fixture.taskId ? { taskId: fixture.taskId } : undefined,
-        apiConfiguration: { planModeProfileId: "p", actModeProfileId: "p", planModeModelOverride: fixture.override || undefined },
+        apiConfiguration: {
+            planModeProfileId: fixture.separateProfiles ? "p-plan" : "p",
+            actModeProfileId: fixture.separateProfiles ? "p-act" : "p",
+            planModeModelOverride: fixture.override || undefined,
+        },
         mode: fixture.mode,
         taskLockStatus: { isLocked: fixture.locked },
     }),
 }))
-vi.mock("@/components/settings/providers/useApiProfiles", () => ({
-    useApiProfiles: () => ({
-        loaded: true,
-        profiles: [
-            ApiProfile.create({
-                id: "p",
-                enabled: true,
-                provider: fixture.provider,
-                modelId: "base",
-                baseUrl: "https://bound.invalid",
-                ...(fixture.provider === "opencode" && { opencode: { mode: 2 } }),
-            }),
-        ],
-    }),
-}))
+vi.mock("@/components/settings/providers/useApiProfiles", () => {
+    const profile = (id: string, modelId: string) => ({
+        id,
+        enabled: true,
+        provider: fixture.provider,
+        modelId,
+        baseUrl: "https://bound.invalid",
+        ...(fixture.provider === "opencode" && { opencode: { mode: 2 } }),
+        ...(fixture.provider === "openai-codex" && { openaiCodex: { serviceTierEnabled: true } }),
+    })
+    return {
+        useApiProfiles: () => ({
+            loaded: true,
+            profiles: fixture.separateProfiles
+                ? [profile("p-act", "act-base"), profile("p-plan", "plan-base")]
+                : [profile("p", "base")],
+        }),
+    }
+})
 vi.mock("@/components/settings/providers/useProviderModels", () => ({
     useProviderModels: () => ({
         models: {
-            base: { id: "base" },
+            base: { id: "base", capabilities: { supportsReasoning: false } },
             ...(!fixture.single && {
                 other: { id: "other", capabilities: { thinking: { supported: true, mode: "effort", effortLevels: ["high"] } } },
             }),
@@ -59,7 +68,15 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
-    Object.assign(fixture, { taskId: "", override: "", locked: false, single: false, mode: "plan", provider: "deepseek" })
+    Object.assign(fixture, {
+        taskId: "",
+        override: "",
+        locked: false,
+        single: false,
+        mode: "plan",
+        provider: "deepseek",
+        separateProfiles: false,
+    })
     fixture.save.mockReset().mockResolvedValue({})
     fixture.list.mockReset()
 })
@@ -69,6 +86,16 @@ function controls(language: "en" | "zh-CN") {
         <UiLanguageProvider language={language}>
             <ChatInputRuntimeControls profileControl={null} />
         </UiLanguageProvider>
+    )
+}
+
+function draftControls(language: "en" | "zh-CN") {
+    return (
+        <TaskDraftRuntimeProvider>
+            <UiLanguageProvider language={language}>
+                <ChatInputRuntimeControls profileControl={null} />
+            </UiLanguageProvider>
+        </TaskDraftRuntimeProvider>
     )
 }
 
@@ -100,6 +127,66 @@ it("limits the model control to tasks, switches the selected mode's capabilities
     view.rerender(controls("en"))
     expect(screen.getByRole("combobox", { name: "Task model" })).toBeDisabled()
     expect(screen.queryByRole("combobox", { name: "Task thinking override" })).toBeNull()
+})
+
+it("keeps Recent-screen temporary choices per mode without persisting them", async () => {
+    fixture.mode = "act"
+    fixture.provider = "openai-codex"
+    const view = render(draftControls("en"))
+    const model = screen.getByRole("combobox", { name: "Task model" })
+    expect(model).toHaveTextContent("base")
+    fireEvent.click(model)
+    fireEvent.keyDown(await screen.findByRole("option", { name: "other" }), { key: "Enter" })
+    await waitFor(() => expect(model).toHaveTextContent("other"))
+    expect(fixture.save).not.toHaveBeenCalled()
+
+    const thinking = screen.getByRole("combobox", { name: "Task thinking override" })
+    fireEvent.click(thinking)
+    fireEvent.keyDown(await screen.findByRole("option", { name: "High" }), { key: "Enter" })
+    await waitFor(() => expect(thinking).toHaveTextContent("High"))
+    expect(fixture.save).not.toHaveBeenCalled()
+
+    const tier = screen.getByRole("button", { name: "Task service tier" })
+    expect(tier).toHaveAttribute("data-service-tier-label", "No Task override")
+    fireEvent.click(tier)
+    fireEvent.click(await screen.findByRole("option", { name: "Priority" }))
+    await waitFor(() => expect(tier).toHaveAttribute("data-service-tier-label", "Priority"))
+    expect(fixture.save).not.toHaveBeenCalled()
+
+    fixture.mode = "plan"
+    view.rerender(draftControls("en"))
+    expect(screen.getByRole("combobox", { name: "Task model" })).toHaveTextContent("base")
+    expect(screen.queryByRole("combobox", { name: "Task thinking override" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Task service tier" })).toHaveAttribute(
+        "data-service-tier-label",
+        "No Task override",
+    )
+
+    fixture.mode = "act"
+    view.rerender(draftControls("en"))
+    expect(screen.getByRole("combobox", { name: "Task model" })).toHaveTextContent("other")
+    expect(screen.getByRole("combobox", { name: "Task thinking override" })).toHaveTextContent("High")
+    expect(screen.getByRole("button", { name: "Task service tier" })).toHaveAttribute("data-service-tier-label", "Priority")
+    expect(fixture.save).not.toHaveBeenCalled()
+})
+
+it("follows each mode’s own Profile when Act and Plan use separate Profiles", async () => {
+    fixture.separateProfiles = true
+    fixture.mode = "act"
+    const view = render(draftControls("en"))
+    expect(screen.getByRole("combobox", { name: "Task model" })).toHaveTextContent("act-base")
+    fireEvent.click(screen.getByRole("combobox", { name: "Task model" }))
+    fireEvent.keyDown(await screen.findByRole("option", { name: "other" }), { key: "Enter" })
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Task model" })).toHaveTextContent("other"))
+
+    fixture.mode = "plan"
+    view.rerender(draftControls("en"))
+    expect(screen.getByRole("combobox", { name: "Task model" })).toHaveTextContent("plan-base")
+
+    fixture.mode = "act"
+    view.rerender(draftControls("en"))
+    expect(screen.getByRole("combobox", { name: "Task model" })).toHaveTextContent("other")
+    expect(fixture.save).not.toHaveBeenCalled()
 })
 
 it("shows Apply only for nonblank input and preserves the draft across language changes", async () => {

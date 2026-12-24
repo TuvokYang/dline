@@ -188,20 +188,38 @@ describe("updateTaskSettings Task runtime overrides", () => {
         expect(fixture.order).toEqual(["flush", "rebuild", "post"])
     })
 
-    it("retains the selected Profile but not task-specific models when starting another task", async () => {
+    it("inherits the selected Profile and explicit temporary runtime settings when starting a task", async () => {
         const initTask = vi.fn<Controller["initTask"]>().mockResolvedValue("created")
         const { controller } = createController()
         await newTask(
             Object.assign(controller, { initTask }),
             NewTaskRequest.create({
                 text: "next",
-                taskSettings: { actModeProfile: "chosen", actModeModelOverride: "temporary", planModeModelOverride: "other" },
+                taskSettings: {
+                    actModeProfile: "chosen",
+                    actModeModelOverride: "temporary",
+                    planModeModelOverride: "other",
+                    planModeReasoningOverrideKind: "budget",
+                    planModeThinkingBudgetTokens: 2048,
+                    actModeReasoningOverrideKind: "effort",
+                    actModeReasoningOverrideEffort: "high",
+                    planModeServiceTierOverrideKind: "tier",
+                    planModeServiceTierOverrideTier: "priority",
+                },
             }),
         )
         const inherited = initTask.mock.calls[0][4]
-        expect(inherited?.actModeProfile).toBe("chosen")
-        expect(inherited).not.toHaveProperty("actModeModelOverride")
-        expect(inherited).not.toHaveProperty("planModeModelOverride")
+        expect(inherited).toMatchObject({
+            actModeProfile: "chosen",
+            actModeModelOverride: "temporary",
+            planModeModelOverride: "other",
+            planModeReasoningOverrideKind: "budget",
+            planModeThinkingBudgetTokens: 2048,
+            actModeReasoningOverrideKind: "effort",
+            actModeReasoningOverrideEffort: "high",
+            planModeServiceTierOverrideKind: "tier",
+            planModeServiceTierOverrideTier: "priority",
+        })
     })
 
     it("refuses a stale model write from a different task before touching settings", async () => {

@@ -1,9 +1,7 @@
 import { validTaskModel } from "@shared/providers/task-model"
-import type { Mode } from "@shared/storage/types"
 import { CheckIcon } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { type ModelRefresh, ModelRefreshButton } from "@/components/settings/common/ModelRefreshButton"
-import { updateTaskSetting } from "@/components/settings/utils/settingsHandlers"
 import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -15,17 +13,16 @@ import { TaskModelLabel } from "./TaskModelLabel"
 type OpenMethod = "pointer" | "keyboard"
 
 interface ModelProps {
-    taskId: string
-    mode: Mode
     inherited: string
     override?: string
     models: string[]
     refresh: ModelRefresh
     refreshFailed: boolean
     disabled: boolean
+    onSelect: (model: string) => Promise<void>
 }
 
-export function TaskModelControl({ taskId, mode, inherited, override, models, disabled, refresh, refreshFailed }: ModelProps) {
+export function TaskModelControl({ inherited, override, models, disabled, refresh, refreshFailed, onSelect }: ModelProps) {
     const { t } = useUiTranslation()
     const [openedBy, setOpenedBy] = useState<OpenMethod>()
     const open = openedBy !== undefined
@@ -63,7 +60,7 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
         setSaving(true)
         setFailure(undefined)
         try {
-            await updateTaskSetting(taskId, mode === "plan" ? "planModeModelOverride" : "actModeModelOverride", model)
+            await onSelect(model)
             setDraft("")
             setOpenedBy(undefined)
             setActive(undefined)

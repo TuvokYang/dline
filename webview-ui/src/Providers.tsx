@@ -3,6 +3,7 @@ import { type ReactNode } from "react"
 import { ClineAuthProvider } from "./context/ClineAuthContext"
 import { ExtensionStateContextProvider } from "./context/ExtensionStateContext"
 import { PlatformProvider } from "./context/PlatformContext"
+import { TaskDraftRuntimeProvider } from "./context/TaskDraftRuntimeContext"
 import { UiLanguageBridge } from "./i18n/UiLanguageBridge"
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -11,7 +12,9 @@ export function Providers({ children }: { children: ReactNode }) {
             <ExtensionStateContextProvider>
                 <UiLanguageBridge>
                     <ClineAuthProvider>
-                        <HeroUIProvider>{children}</HeroUIProvider>
+                        <HeroUIProvider>
+                            <TaskDraftRuntimeProvider>{children}</TaskDraftRuntimeProvider>
+                        </HeroUIProvider>
                     </ClineAuthProvider>
                 </UiLanguageBridge>
             </ExtensionStateContextProvider>

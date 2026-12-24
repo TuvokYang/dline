@@ -17,6 +17,7 @@ import { useApiProfiles } from "@/components/settings/providers/useApiProfiles"
 import { useProviderModels } from "@/components/settings/providers/useProviderModels"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useShowNavbar } from "@/context/PlatformContext"
+import { draftForProfile, useTaskDraftRuntime } from "@/context/TaskDraftRuntimeContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient, SlashServiceClient, TaskServiceClient, UiServiceClient } from "@/services/grpc-client"
 import { useInputSemanticCatalog } from "@/services/input-semantics/useInputSemanticCatalog"
@@ -396,6 +397,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
 
     // handleFocusChange is already provided by chatState
 
+    const draftRuntime = useTaskDraftRuntime()
     const { profiles, loaded: profilesLoaded, error: profilesError } = useApiProfiles()
     const profileDisplay = useMemo(
         () =>
@@ -414,14 +416,18 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
         [profileDisplay, profiles, apiConfiguration, mode],
     )
     const { models, defaultModelId } = useProviderModels(baseProfile ? resolveProfileCatalogKey(baseProfile) : "")
+    const draftModelOverride = hasTaskSurface
+        ? undefined
+        : draftForProfile(draftRuntime?.drafts, mode, baseProfile?.id)?.modelOverride
+    const activeModelOverride = hasTaskSurface ? taskModelId(apiConfiguration, mode) : draftModelOverride
     const activeProfile = useMemo(
         () =>
             baseProfile &&
-            withTaskModel(baseProfile, taskModelId(apiConfiguration, mode), {
+            withTaskModel(baseProfile, activeModelOverride, {
                 models,
                 defaultModelId,
             }),
-        [baseProfile, apiConfiguration, mode, models, defaultModelId],
+        [activeModelOverride, baseProfile, models, defaultModelId],
     )
     const submitLocalReportBug = useCallback(
         async (_draft: InteractionDraft, semanticDocument = draftSubmission.projection.document): Promise<boolean> => {

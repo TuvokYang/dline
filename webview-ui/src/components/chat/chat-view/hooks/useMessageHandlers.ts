@@ -3,9 +3,11 @@ import { EmptyRequest } from "@shared/proto/dline/common"
 import { NewTaskRequest } from "@shared/proto/dline/task"
 import { toProtoSemanticInputDocument } from "@shared/proto-conversions/input-semantics/document"
 import { useCallback, useRef } from "react"
+import { useTaskDraftRuntime } from "@/context/TaskDraftRuntimeContext"
 import { TaskServiceClient } from "@/services/grpc-client"
 import { isBlankDraft, trimSegments } from "../../input/semantic-composer/model"
 import { composeComposerSubmission } from "../../input/semantic-composer/projection"
+import { useDraftTaskSettings } from "../../input/useDraftTaskSettings"
 
 import type { ChatState, MessageHandlers, NewTaskComposition } from "../types/chatTypes"
 
@@ -37,6 +39,8 @@ export function useMessageHandlers(
     taskId?: string,
 ): MessageHandlers {
     const { activeQuote, composer, setActiveQuote, setEnableButtons, setSendingDisabled } = chatState
+    const draftRuntime = useTaskDraftRuntime()
+    const buildDraftSettings = useDraftTaskSettings()
     const taskOwnershipRef = useRef({ taskId, revision: 0 })
     const latestMessagesRef = useRef(messages)
     if (taskOwnershipRef.current.taskId !== taskId) {
@@ -63,6 +67,7 @@ export function useMessageHandlers(
                 literalPrefix: quotePrefix,
             })
             const document = submission.semanticInput
+            const draftSettings = buildDraftSettings()
             const submissionOwnerRevision = taskOwnershipRef.current.revision
             await runNewTaskSubmission(
                 () =>
@@ -71,6 +76,7 @@ export function useMessageHandlers(
                             text: submission.text,
                             images: [],
                             files: [],
+                            ...(draftSettings ? { taskSettings: draftSettings } : {}),
                             ...(document ? { semanticInput: toProtoSemanticInputDocument(document) } : {}),
                         }),
                     ),
@@ -89,15 +95,18 @@ export function useMessageHandlers(
                 },
                 () => taskOwnershipRef.current.revision === submissionOwnerRevision && latestMessagesRef.current.length === 0,
             )
+            draftRuntime?.clear()
             if (disableAutoScrollRef) {
                 disableAutoScrollRef.current = false
             }
         },
         [
             activeQuote,
+            buildDraftSettings,
             retireComposer,
             disableAutoScrollRef,
             documentId,
+            draftRuntime,
             loadComposer,
             setActiveQuote,
             setEnableButtons,
