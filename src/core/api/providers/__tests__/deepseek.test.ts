@@ -796,7 +796,7 @@ describe("DeepSeekHandler", () => {
         const changed = buildApiHandlerFromProfile(bound.configuration, "act", profile)
         const plan = buildApiHandlerFromProfile(config, "plan", profile)
         const other = buildApiHandlerFromProfile({}, "act", profile)
-        expect(changed.getModel().info.capabilities?.contextWindow).not.to.equal(12345)
+        expect(changed.getModel().info.capabilities?.contextWindow).to.equal(12345)
         expect(other.getModel().info.capabilities?.contextWindow).to.equal(12345)
         for (const handler of [changed, plan, other]) {
             for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hi" }])) {
