@@ -14,7 +14,7 @@ import { CSS } from "@dnd-kit/utilities"
 import type { ImageGenerationProfile } from "@shared/proto/dline/profile"
 import type { Mode } from "@shared/storage/types"
 import { CheckIcon, GripVerticalIcon, ListFilterIcon, PlusIcon, Trash2Icon } from "lucide-react"
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import type { ApiProfile } from "./ProviderProfile"
 import ApiProfileCard from "./ProviderProfileCard"
@@ -30,7 +30,7 @@ interface ApiProfileListProps {
     providerOptions: readonly { value: string; label: string }[]
     onToggleExpand: (id: string) => void
     onToggleEditMode: () => void
-    onAddProfile: () => void
+    onAddProfile: () => string | undefined
     onDeleteProfile: (id: string) => void
     onReorderProfiles: (activeId: string, overId: string) => void
     onSetProfileUse: (id: string, use: string, checked: boolean) => void
@@ -38,12 +38,14 @@ interface ApiProfileListProps {
 }
 
 const btnClass =
-    "inline-flex min-h-7 cursor-pointer items-center justify-center gap-1 rounded-xs border border-editor-widget-border/40 bg-(--vscode-editor-background) px-2 text-xs text-description transition-colors hover:bg-(--vscode-list-hoverBackground) hover:text-foreground"
+    "inline-flex min-h-7 cursor-pointer items-center justify-center gap-1 rounded-xs border border-editor-widget-border/40 bg-(--vscode-button-secondaryBackground) px-2 text-xs text-description transition-colors hover:bg-(--vscode-button-secondaryHoverBackground) hover:text-foreground"
 
 interface SortableProfileCardProps
     extends Omit<ApiProfileListProps, "profiles" | "onReorderProfiles" | "onToggleEditMode" | "onAddProfile"> {
     profile: ApiProfile
     selected: boolean
+    focusRequest?: boolean
+    onFocusHandled?: () => void
     onToggleSelect: () => void
 }
 
@@ -60,6 +62,8 @@ function SortableProfileCard({
     onUpdateProfile,
     onSetProfileUse,
     selected,
+    focusRequest,
+    onFocusHandled,
     onToggleSelect,
 }: SortableProfileCardProps) {
     const { t } = useUiTranslation()
@@ -86,10 +90,12 @@ function SortableProfileCard({
                     </button>
                 }
                 editMode={editMode}
+                focusRequest={focusRequest}
                 imageGenerationEnabled={imageGenerationEnabled}
                 imageProfiles={imageProfiles}
                 isExpanded={expandedId === profile.id}
                 onDelete={() => onDeleteProfile(profile.id)}
+                onFocusHandled={onFocusHandled}
                 onSetUse={(use, checked) => onSetProfileUse(profile.id, use, checked)}
                 onToggleExpand={() => onToggleExpand(profile.id)}
                 onToggleSelect={onToggleSelect}
@@ -125,6 +131,12 @@ const ApiProfileList: React.FC<ApiProfileListProps> = ({
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
     const [confirmDelete, setConfirmDelete] = useState(false)
     const [activeId, setActiveId] = useState<string | null>(null)
+    const [pendingFocusId, setPendingFocusId] = useState<string | null>(null)
+    const handleFocusHandled = useCallback(() => setPendingFocusId(null), [])
+    const handleAddProfile = () => {
+        const id = onAddProfile()
+        if (id) setPendingFocusId(id)
+    }
     const sensors = useSensors(
         useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
         useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -164,18 +176,6 @@ const ApiProfileList: React.FC<ApiProfileListProps> = ({
         <div className="mb-4 flex min-w-0 flex-col gap-2">
             <div className="flex flex-wrap items-center gap-2">
                 <span className="mr-auto text-xs text-description">{profileCountLabel}</span>
-                <button aria-label={t("settings.ui.profiles.add")} className={btnClass} onClick={onAddProfile} type="button">
-                    <PlusIcon size={14} />
-                    <span>{t("settings.ui.profiles.add")}</span>
-                </button>
-                <button
-                    aria-label={editMode ? t("settings.ui.profiles.doneManaging") : t("settings.ui.profiles.manage")}
-                    className={btnClass}
-                    onClick={onToggleEditMode}
-                    type="button">
-                    {editMode ? <CheckIcon size={14} /> : <ListFilterIcon size={14} />}
-                    <span>{editMode ? t("settings.done") : t("settings.ui.profiles.manageShort")}</span>
-                </button>
             </div>
 
             <DndContext
@@ -190,10 +190,12 @@ const ApiProfileList: React.FC<ApiProfileListProps> = ({
                             currentMode={currentMode}
                             editMode={editMode}
                             expandedId={expandedId}
+                            focusRequest={pendingFocusId === profile.id}
                             imageGenerationEnabled={imageGenerationEnabled}
                             imageProfiles={imageProfiles}
                             key={profile.id}
                             onDeleteProfile={onDeleteProfile}
+                            onFocusHandled={handleFocusHandled}
                             onSetProfileUse={onSetProfileUse}
                             onToggleExpand={onToggleExpand}
                             onToggleSelect={() => toggleSelect(profile.id)}
@@ -218,10 +220,18 @@ const ApiProfileList: React.FC<ApiProfileListProps> = ({
                 </DragOverlay>
             </DndContext>
 
-            {editMode ? (
-                <div className="flex justify-end">
+            {profiles.length === 0 ? (
+                <div className="rounded-xs border border-dashed border-editor-widget-border/50 px-3 py-4 text-center text-xs text-description">
+                    {t("settings.ui.profiles.empty")}
+                </div>
+            ) : null}
+
+            <div
+                className="sticky bottom-0 z-10 flex flex-col gap-2 border-t border-editor-widget-border/40 bg-(--vscode-sideBar-background) pt-2"
+                data-testid="profile-list-actions">
+                {editMode ? (
                     <button
-                        className={`${btnClass} ${
+                        className={`${btnClass} min-h-8 w-full ${
                             confirmDelete ? "text-error" : selectedIds.size > 0 ? "" : "cursor-not-allowed opacity-40"
                         }`}
                         disabled={!confirmDelete && selectedIds.size === 0}
@@ -234,14 +244,26 @@ const ApiProfileList: React.FC<ApiProfileListProps> = ({
                                 : t("settings.ui.profiles.deleteSelected", { count: selectedIds.size })}
                         </span>
                     </button>
+                ) : null}
+                <div className="flex items-center gap-2">
+                    <button
+                        aria-label={t("settings.ui.profiles.add")}
+                        className={`${btnClass} min-h-8 flex-1`}
+                        onClick={handleAddProfile}
+                        type="button">
+                        <PlusIcon size={14} />
+                        <span>{t("settings.ui.profiles.add")}</span>
+                    </button>
+                    <button
+                        aria-label={editMode ? t("settings.ui.profiles.doneManaging") : t("settings.ui.profiles.manage")}
+                        className={`${btnClass} min-h-8`}
+                        onClick={onToggleEditMode}
+                        type="button">
+                        {editMode ? <CheckIcon size={14} /> : <ListFilterIcon size={14} />}
+                        <span>{editMode ? t("settings.done") : t("settings.ui.profiles.manageShort")}</span>
+                    </button>
                 </div>
-            ) : null}
-
-            {profiles.length === 0 ? (
-                <div className="rounded-xs border border-dashed border-editor-widget-border/50 px-3 py-4 text-center text-xs text-description">
-                    {t("settings.ui.profiles.empty")}
-                </div>
-            ) : null}
+            </div>
         </div>
     )
 }

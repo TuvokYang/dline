@@ -5,6 +5,7 @@ import SocialLinks from "@/components/common/SocialLinks"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
+import { UiText } from "@/i18n/UiText"
 import { StateServiceClient } from "@/services/grpc-client"
 import Section from "../Section"
 import { SupportTelemetryStatus } from "../SupportTelemetryStatus"
@@ -104,7 +105,21 @@ function ReportingConsent() {
         <div>
             <h3 className="text-md font-semibold">{t("settings.ui.about.reporting")}</h3>
 
-            <p className="text-sm mt-[5px] text-description">{t("settings.ui.about.reportingHelp")}</p>
+            <p className="text-sm mt-[5px] text-description">
+                <UiText
+                    slots={{
+                        experimentalLink: (
+                            <VSCodeLink
+                                className="text-inherit"
+                                href="https://docs.dline.cc/features/experimental/"
+                                style={{ fontSize: "inherit", textDecoration: "underline" }}>
+                                {t("settings.ui.about.experimentalLink")}
+                            </VSCodeLink>
+                        ),
+                    }}
+                    text={t("settings.ui.about.reportingHelp")}
+                />
+            </p>
 
             <ConsentCheckbox
                 description={t("settings.ui.about.usageHelp")}

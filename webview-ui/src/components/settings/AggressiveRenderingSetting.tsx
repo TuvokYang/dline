@@ -16,21 +16,28 @@ import { updateSetting } from "./utils/settingsHandlers"
  * reset the stored choice: the chat simply renders at `standard` until the flag
  * turns on again (see `effectiveAggressiveRendering`).
  */
+const levelHelpKeys = {
+    round: "settings.general.aggressiveRendering.roundHelp",
+    message_segment: "settings.general.aggressiveRendering.message_segmentHelp",
+    user_turn: "settings.general.aggressiveRendering.user_turnHelp",
+} as const
+
 const AggressiveRenderingSetting = () => {
     const { aggressiveRendering } = useExtensionState()
     const { t } = useUiTranslation()
 
     if (!aggressiveRendering?.featureFlag) return null
 
+    const level = normalizeAggressiveRenderingLevel(aggressiveRendering.user)
     return (
         <ProfileField
             description={
-                <span id="aggressive-rendering-description">{t("settings.general.aggressiveRendering.description")}</span>
+                level === "none" ? undefined : <span id="aggressive-rendering-description">{t(levelHelpKeys[level])}</span>
             }
             htmlFor="aggressive-rendering"
             label={t("settings.general.aggressiveRendering.label")}>
             <VSCodeDropdown
-                aria-describedby="aggressive-rendering-description"
+                aria-describedby={level === "none" ? undefined : "aggressive-rendering-description"}
                 aria-label={t("settings.general.aggressiveRendering.label")}
                 className="w-full"
                 id="aggressive-rendering"
@@ -40,10 +47,8 @@ const AggressiveRenderingSetting = () => {
                         updateSetting("aggressiveRendering", value)
                     }
                 }}
-                value={normalizeAggressiveRenderingLevel(aggressiveRendering.user)}>
-                <span slot="selected-value">
-                    {t(`settings.general.aggressiveRendering.${normalizeAggressiveRenderingLevel(aggressiveRendering.user)}`)}
-                </span>
+                value={level}>
+                <span slot="selected-value">{t(`settings.general.aggressiveRendering.${level}`)}</span>
                 {AGGRESSIVE_RENDERING_LEVELS.map((level) => (
                     <VSCodeOption aria-label={t(`settings.general.aggressiveRendering.${level}`)} key={level} value={level}>
                         {t(`settings.general.aggressiveRendering.${level}`)}

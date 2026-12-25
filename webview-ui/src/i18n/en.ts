@@ -36,18 +36,18 @@ export const en = {
     "runtime.validation.apiKey": "You must provide a valid API key or choose a different provider.",
     "settings.title": "Settings",
     "settings.done": "Done",
-    "settings.apiConfiguration.name": "API Configuration",
-    "settings.apiConfiguration.tooltip": "API Configuration",
-    "settings.apiConfiguration.heading": "API Configuration",
+    "settings.apiConfiguration.name": "Model Configuration",
+    "settings.apiConfiguration.tooltip": "Model Configuration",
+    "settings.apiConfiguration.heading": "Model Configuration",
     "settings.features.name": "Features",
     "settings.features.tooltip": "Feature Settings",
     "settings.features.heading": "Feature Settings",
     "settings.experimental.name": "Experimental",
     "settings.experimental.tooltip": "Experimental Features",
     "settings.experimental.heading": "Experimental Features",
-    "settings.contextManager.name": "Context Manager",
-    "settings.contextManager.tooltip": "Context Manager",
-    "settings.contextManager.heading": "Context Manager",
+    "settings.contextManager.name": "Context",
+    "settings.contextManager.tooltip": "Context",
+    "settings.contextManager.heading": "Context",
     "settings.browser.name": "Browser",
     "settings.browser.tooltip": "Browser Settings",
     "settings.browser.heading": "Browser Settings",
@@ -67,17 +67,13 @@ export const en = {
     "settings.debug.tooltip": "Debug Tools",
     "settings.debug.heading": "Debug",
     "settings.general.uiLanguage.label": "Interface language",
-    "settings.general.uiLanguage.description": "Controls the Dline interface, not the model's response language.",
-    "settings.general.uiLanguage.coverage": "Messages, code, tool output and external content keep their original language.",
     "settings.general.uiLanguage.auto": "Auto",
     "settings.general.uiLanguage.followHost": ({ language }: { language: string }) =>
-        `Auto uses the VS Code display language (${language}).`,
+        `Auto follows the VS Code display language (${language}).`,
     "settings.general.uiLanguage.saving": "Saving interface language…",
     "settings.general.uiLanguage.saveError": "Couldn't confirm the interface language update. Please try again.",
     "settings.general.uiLanguage.retry": "Retry",
     "settings.general.preferredLanguage.label": "Model response language",
-    "settings.general.preferredLanguage.description":
-        "Choose the language for model replies. Auto follows the language you use in your messages.",
     "settings.general.preferredLanguage.auto": "Auto",
     "settings.general.preferredLanguage.option.en": "English",
     "settings.general.preferredLanguage.option.ar": "Arabic",
@@ -99,11 +95,9 @@ export const en = {
     "settings.general.preferredLanguage.option.tr": "Turkish",
     "settings.general.chatInputSendShortcut.label": "Send messages with",
     "settings.general.streamIdleTimeout.label": "Stream idle timeout (seconds)",
-    "settings.general.streamIdleTimeout.description":
-        "How long a model response may produce nothing before Dline treats it as stalled, stops it and sends the request again.",
+    "settings.general.streamIdleTimeout.description": "Stops and resends a response that produces no output for this long.",
     "settings.general.quotaRetry.label": "Automatically resume after a quota limit",
-    "settings.general.quotaRetry.description":
-        "Wait and retry when the provider exhausts its quota. Turn this off to stop quota-related automatic retries without disabling manual Retry.",
+    "settings.general.quotaRetry.description": "Waits and retries when quota runs out; off keeps only manual Retry.",
     "settings.general.quotaRetry.saveError": "Could not save the quota retry setting. Try again.",
     "settings.general.chatInputSendShortcut.enter": "Enter",
     "settings.general.chatInputSendShortcut.ctrlEnter": "Ctrl + Enter",
@@ -113,8 +107,11 @@ export const en = {
     "settings.general.aggressiveRendering.round": "Per request",
     "settings.general.aggressiveRendering.message_segment": "Per message segment",
     "settings.general.aggressiveRendering.user_turn": "Per user turn",
-    "settings.general.aggressiveRendering.description":
-        "Folded blocks show a summary and expand on click. Work that is still running stays visible; failed edits, commands and subagents join the block, and its summary states how many errors it holds.",
+    "settings.general.aggressiveRendering.roundHelp":
+        "Folds finished activity within one request round, never across two requests.",
+    "settings.general.aggressiveRendering.message_segmentHelp":
+        "Folds finished activity between assistant messages, even across request rounds.",
+    "settings.general.aggressiveRendering.user_turnHelp": "Folds the whole turn's finished content into one block.",
 } as const
 
 export type UiMessageKey = keyof typeof en

@@ -38,6 +38,23 @@
         --tool-interrupted: #ddc4f6;
         --mcp-server-name: var(--vscode-textPreformat-foreground, #d7ba7d);
     }
+    /* Native controls such as select popups and their scrollbars follow the webview theme. */
+    body:is(
+        .vscode-dark,
+        .vscode-high-contrast,
+        [data-vscode-theme-kind="vscode-dark"],
+        [data-vscode-theme-kind="vscode-high-contrast"]
+    ) {
+        color-scheme: dark;
+    }
+    body:is(
+        .vscode-light,
+        .vscode-high-contrast-light,
+        [data-vscode-theme-kind="vscode-light"],
+        [data-vscode-theme-kind="vscode-high-contrast-light"]
+    ) {
+        color-scheme: light;
+    }
     /* Chromium paints native steppers independently of the input's CSS background. */
     body:is(
         .vscode-dark,

@@ -9,7 +9,7 @@ export const en = {
     "settings.ui.profiles.deleteSelected": ({ count }: { count: number }) => `Delete selected (${count})`,
     "settings.ui.profiles.empty": "No profiles configured. Add a profile to connect a provider and model.",
     "settings.ui.imageProfiles.title": "Image Generation Profiles",
-    "settings.ui.imageProfiles.help": "Independent image endpoints used by API Profile Image bindings.",
+    "settings.ui.imageProfiles.help": "Independent image endpoints used by Model Profile Image bindings.",
     "settings.ui.imageProfiles.add": "Add image profile",
     "settings.ui.imageProfiles.name": "Image profile name",
     "settings.ui.imageProfiles.delete": ({ name }: { name: string }) => `Delete ${name}`,

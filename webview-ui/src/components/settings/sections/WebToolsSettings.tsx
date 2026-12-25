@@ -70,7 +70,6 @@ const WebToolsSettings = ({ localWebSearchEngine, searxngSearchUrl }: WebToolsSe
                         </option>
                     ))}
                 </select>
-                <p className="text-xs text-description">{t("settings.ui.web.engineHelp")}</p>
             </div>
 
             {engine === "searxng" && (

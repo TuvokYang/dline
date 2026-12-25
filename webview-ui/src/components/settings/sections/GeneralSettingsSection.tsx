@@ -1,5 +1,4 @@
 import { useExtensionState } from "@/context/ExtensionStateContext"
-import AggressiveRenderingSetting from "../AggressiveRenderingSetting"
 import ChatInputSendShortcutSetting from "../ChatInputSendShortcutSetting"
 import PreferredLanguageSetting from "../PreferredLanguageSetting"
 import { ProfileForm } from "../profile-ui"
@@ -36,7 +35,6 @@ const GeneralSettingsSection = ({ renderSectionHeader }: GeneralSettingsSectionP
                     <StreamIdleTimeoutSetting />
                     <QuotaRetrySetting />
                     <ChatInputSendShortcutSetting />
-                    <AggressiveRenderingSetting />
                 </ProfileForm>
             </Section>
         </div>

@@ -60,26 +60,27 @@ export default function UiLanguageSetting({ preference, hostDisplayLanguage, onP
     const selectedPreference = pending ?? preference
     const selectedLabel =
         selectedPreference === "auto" ? t("settings.general.uiLanguage.auto") : UI_LANGUAGE_LABELS[selectedPreference]
+    const isAuto = selectedPreference === "auto"
     return (
         <ProfileField
             aria-busy={pending !== undefined}
             description={
-                <>
-                    <span className="block leading-[inherit]" id="ui-language-description">
-                        {t("settings.general.uiLanguage.description")}
-                    </span>
-                    <span className="block leading-[inherit]" id="ui-language-auto-description">
-                        {t("settings.general.uiLanguage.followHost", { language: UI_LANGUAGE_LABELS[hostLanguage] })}
-                    </span>
-                    <span className="block leading-[inherit]" id="ui-language-coverage">
-                        {t("settings.general.uiLanguage.coverage")}
-                    </span>
-                    {pending !== undefined && (
-                        <span className="block leading-[inherit]" role="status">
-                            {t("settings.general.uiLanguage.saving")}
-                        </span>
-                    )}
-                </>
+                isAuto || pending !== undefined ? (
+                    <>
+                        {isAuto ? (
+                            <span className="block leading-[inherit]" id="ui-language-auto-description">
+                                {t("settings.general.uiLanguage.followHost", {
+                                    language: UI_LANGUAGE_LABELS[hostLanguage],
+                                })}
+                            </span>
+                        ) : null}
+                        {pending !== undefined && (
+                            <span className="block leading-[inherit]" role="status">
+                                {t("settings.general.uiLanguage.saving")}
+                            </span>
+                        )}
+                    </>
+                ) : undefined
             }
             error={
                 failure !== undefined && (
@@ -97,7 +98,7 @@ export default function UiLanguageSetting({ preference, hostDisplayLanguage, onP
             htmlFor="ui-language-dropdown"
             label={label}>
             <VSCodeDropdown
-                aria-describedby="ui-language-description ui-language-auto-description ui-language-coverage"
+                aria-describedby={isAuto ? "ui-language-auto-description" : undefined}
                 aria-label={label}
                 className="w-full"
                 id="ui-language-dropdown"

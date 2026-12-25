@@ -3,7 +3,7 @@ import type { KeyValuePair } from "@shared/proto/dline/common"
 import { ResetStateRequest } from "@shared/proto/dline/state"
 import { UserOrganization } from "@shared/proto/index.dline"
 import {
-    Beaker,
+    Bug,
     CheckCheck,
     FlaskConical,
     HardDriveDownload,
@@ -78,13 +78,6 @@ export const SETTINGS_TABS: SettingsTab[] = [
         icon: CheckCheck,
     },
     {
-        id: "experimental",
-        nameKey: "settings.experimental.name",
-        tooltipKey: "settings.experimental.tooltip",
-        headingKey: "settings.experimental.heading",
-        icon: Beaker,
-    },
-    {
         id: "context-manager",
         nameKey: "settings.contextManager.name",
         tooltipKey: "settings.contextManager.tooltip",
@@ -122,6 +115,13 @@ export const SETTINGS_TABS: SettingsTab[] = [
             !activeOrganization || !isAdminOrOwner(activeOrganization),
     },
     {
+        id: "experimental",
+        nameKey: "settings.experimental.name",
+        tooltipKey: "settings.experimental.tooltip",
+        headingKey: "settings.experimental.heading",
+        icon: FlaskConical,
+    },
+    {
         id: "about",
         nameKey: "settings.about.name",
         tooltipKey: "settings.about.tooltip",
@@ -134,7 +134,7 @@ export const SETTINGS_TABS: SettingsTab[] = [
         nameKey: "settings.debug.name",
         tooltipKey: "settings.debug.tooltip",
         headingKey: "settings.debug.heading",
-        icon: FlaskConical,
+        icon: Bug,
         hidden: () => !IS_DEV,
     },
 ]

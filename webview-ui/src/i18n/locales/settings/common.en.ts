@@ -201,7 +201,7 @@ export const en = {
     "settings.ui.expandProfile": ({ name }: { name: string }) => `Expand ${name}`,
     "settings.ui.imageScope":
         "Enable image generation for this profile. The global feature switch in Feature Settings controls whether the feature is available.",
-    "settings.ui.imageIndependentHelp": "Add or enable an independent image profile in API Configuration to select it here.",
+    "settings.ui.imageIndependentHelp": "Add or enable an independent image profile in Model Configuration to select it here.",
     "settings.ui.imageSource": "Image source",
     "settings.ui.none": "None",
     "settings.ui.gptSubscription": "GPT Subscription",

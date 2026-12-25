@@ -29,9 +29,6 @@ export const en = {
     "settings.ui.features.yolo": "Yolo Mode",
     "settings.ui.features.yoloHelp":
         "Execute tasks without user's confirmation. Auto-switches from Plan to Act mode and disables the ask question tool. Use with extreme caution.",
-    "settings.ui.features.doubleCheck": "Double-Check Completion",
-    "settings.ui.features.doubleCheckHelp":
-        "Rejects the first completion attempt and asks the model to re-verify its work against the original task requirements before accepting.",
     "settings.ui.features.lazy": "Lazy Teammate Mode",
     "settings.ui.features.lazyHelp": "Sometimes Dline just isn't feeling it today. For entertainment purposes only.",
     "settings.ui.features.account": "Account",
@@ -46,17 +43,13 @@ export const en = {
     "settings.ui.features.speechHelp":
         "Show a microphone button beside the send button to dictate into the chat input. Transcribed text is inserted into the input; sending stays manual.",
     "settings.ui.speech.provider": "Voice provider",
-    "settings.ui.speech.providerHelp":
-        "Only API Profiles marked with the speech use and backed by a speech provider are listed. API keys and base URLs stay on the Profile.",
     "settings.ui.speech.auto": "Automatic (first available)",
     "settings.ui.speech.noProfiles":
-        "No API Profile supports voice input. Enable speech on a compatible Profile such as DeepSeek, or configure a speech-capable API first.",
-    "settings.ui.speech.configure": "Open API Configuration",
+        "No model profile supports voice input. Enable speech on a compatible profile such as DeepSeek, or configure a speech-capable model first.",
+    "settings.ui.speech.configure": "Open Model Configuration",
     "settings.ui.features.parallelSubagents": ({ max }: { max: number }) => `Max Parallel Subagents (1-${max})`,
     "settings.ui.features.parallelTools": ({ max }: { max: number }) => `Max Parallel Tool Calls (1-${max})`,
     "settings.ui.features.mcpDisplay": "MCP Display Mode",
-    "settings.ui.features.mcpDisplayHelp":
-        "Inline images and Markdown are detected automatically. Other responses use this mode. You can override it per response.",
     "settings.ui.features.plain": "Plain Text",
     "settings.ui.features.rich": "Rich Display",
     "settings.ui.away.title": "Away Mode",
@@ -65,7 +58,7 @@ export const en = {
         "Allow /away with a task message to keep the current task working while you are away. Turning this off also exits active Away Mode.",
     "settings.ui.away.automatic": "Automatic Away Mode",
     "settings.ui.away.automaticHelp":
-        "Enter Away Mode after a new question or command approval waits ten minutes; timed-out commands are rejected. Command approvals while away are rejected after 60 seconds. Existing waits are not affected when enabled.",
+        "Enter Away Mode after a new question or command approval waits ten minutes; timed-out commands are rejected. Command approvals while away are rejected after 60 seconds.",
     "settings.ui.away.saveError": "The Away Mode setting could not be saved. Try again.",
     "settings.ui.context.compact": "Auto Compact",
     "settings.ui.context.compactHelp": "Automatically compress conversation history.",
@@ -86,7 +79,7 @@ export const en = {
     "settings.ui.context.reset.invalid": ({ max }: { max: number }) => `Enter a whole number from 0 to ${max}.`,
     "settings.ui.context.reset.saveError": "Could not save the environment reset interval. Try again.",
     "settings.ui.compact.description":
-        "When the model window exceeds Maximum context, that absolute cap is the trigger center. Otherwise, the percentage-derived reserve is clamped between the minimum and maximum reserve. A 2K estimation tolerance is applied automatically.",
+        "When the model window exceeds Maximum context, that cap is the trigger point; otherwise the percentage-derived reserve stays between the minimum and maximum, with a 2K tolerance.",
     "settings.ui.compact.point": "Compression point (%)",
     "settings.ui.compact.min": "Minimum reserve",
     "settings.ui.compact.max": "Maximum reserve",
@@ -104,14 +97,11 @@ export const en = {
     "settings.ui.web.duckDuckGo": "Browser / DuckDuckGo",
     "settings.ui.web.bing": "Browser / Bing",
     "settings.ui.web.searXng": "SearXNG",
-    "settings.ui.web.engineHelp":
-        "Choose the Dline engine used when Web Search runs locally. Each API Profile decides between hosted and local Web Tools under Web Tools mode.",
     "settings.ui.web.token": "SearXNG token",
     "settings.ui.web.keepToken": "Leave blank to keep the stored token",
     "settings.ui.web.tokenHelp": "Stored only in VS Code Secret Storage and never displayed again.",
     "settings.ui.terminal.profile": "Default Terminal Profile",
-    "settings.ui.terminal.profileHelp":
-        "Select the default terminal Dline will use. On Windows, 'Default' uses Windows PowerShell; on other platforms it uses your VS Code global setting.",
+    "settings.ui.terminal.profileHelp": "Choose the default terminal Dline uses to run commands",
     "settings.ui.terminal.commandTimeout": "Terminal command timeout (minutes)",
     "settings.ui.terminal.minuteInvalid": "Enter at least 1 minute",
     "settings.ui.terminal.timeoutHelp": "Maximum runtime before Dline terminates a command. Minimum 1 minute.",
@@ -123,10 +113,10 @@ export const en = {
     "settings.ui.terminal.positiveInvalid": "Please enter a positive number",
     "settings.ui.terminal.enterTimeout": "Enter timeout in seconds",
     "settings.ui.terminal.integrationHelp":
-        "Set how long Dline waits for shell integration to activate before executing commands. Increase this value if you experience terminal connection timeouts.",
+        "Set how long Dline waits for shell integration to activate before executing commands.",
     "settings.ui.terminal.reuse": "Enable aggressive terminal reuse",
     "settings.ui.terminal.reuseHelp":
-        "When enabled, VS Code Terminal creates one healthy terminal on demand and reuses it only within the same task. Background Exec keeps three standby processes. When disabled, each command starts a new shell.",
+        "When enabled, VS Code Terminal creates one terminal on demand and reuses it within the same task.",
     "settings.ui.terminal.executionMode": "Terminal Execution Mode",
     "settings.ui.terminal.vscode": "VS Code Terminal",
     "settings.ui.terminal.background": "Background Exec",
@@ -148,8 +138,7 @@ export const en = {
     "settings.ui.browser.pathExample": ({ unix, windows }: { unix: string; windows: string }) => `e.g., ${unix} or ${windows}`,
     "settings.ui.browser.viewportHelp": "Set the size of the browser viewport for screenshots and interactions.",
     "settings.ui.browser.remote": "Use remote browser connection",
-    "settings.ui.browser.chromeHelp": ({ path, bundled }: { path: string; bundled: boolean }) =>
-        `Enable Dline to use your Chrome${bundled ? "(not detected on your machine)" : path ? ` (${path})` : ""}. You can specify a custom path below. Using a remote browser connection requires starting Chrome in debug mode.`,
+    "settings.ui.browser.chromeHelp": "Enable Dline to use your Chrome",
     "settings.ui.browser.debugHelp":
         "Start Chrome manually with the debug argument or use the button below. Enter the host address or leave it blank for automatic discovery.",
     "settings.ui.browser.launching": "Launching Browser...",
@@ -160,15 +149,16 @@ export const en = {
     "settings.ui.browser.autoDetect": "Leave blank to auto-detect.",
     "settings.ui.browser.arguments": "Custom Browser Arguments (Optional)",
     "settings.ui.browser.argumentsHelp": "Space-separated arguments to pass to the browser executable.",
-    "settings.ui.api.loading": "Loading API profiles…",
-    "settings.ui.api.loadError": "Failed to load API profiles. Existing profiles have not been replaced.",
+    "settings.ui.api.loading": "Loading model profiles…",
+    "settings.ui.api.loadError": "Failed to load model profiles. Existing profiles have not been replaced.",
     "settings.ui.api.imageLoading": "Loading image profiles…",
     "settings.ui.api.imageLoadError": "Failed to load image profiles.",
     "settings.ui.about.reporting": "Error and usage reporting",
     "settings.ui.about.reportingHelp":
-        "Experimental Features appears in Settings only when both usage and error reporting are enabled.",
+        "{experimentalLink} appears in Settings only when both usage and error reporting are enabled.",
+    "settings.ui.about.experimentalLink": "Experimental Features",
     "settings.ui.about.usageHelp":
-        "Aggregate request, token, cache, and model statistics for future public reports and rankings of Dline usage.",
+        "Aggregate request, token, cache, and model statistics for future public reports and rankings of model usage.",
     "settings.ui.about.usage": "Allow usage reporting",
     "settings.ui.about.errorHelp": "Report runtime errors and warnings to improve Dline’s stability.",
     "settings.ui.about.error": "Allow error reporting",
@@ -225,12 +215,16 @@ export const en = {
     "settings.ui.remote.unconfigured": "You haven't configured remote config yet. Configure it through the dashboard.",
     "settings.ui.remote.dashboard": "Dashboard",
     "settings.ui.remote.managed": "These settings are managed by your organization's remote configuration.",
-    "settings.ui.api.saveError": "Failed to save API profiles. Your changes have not been confirmed.",
+    "settings.ui.api.saveError": "Failed to save model profiles. Your changes have not been confirmed.",
     "settings.ui.terminal.outputLimit": "Terminal output limit",
-    "settings.ui.terminal.outputHelp":
-        "Maximum number of lines to include in terminal output when executing commands. When exceeded, lines will be removed from the middle, saving tokens.",
+    "settings.ui.terminal.outputHelp": "Maximum number of lines to include in terminal output when executing commands.",
     "settings.ui.debug.workspace": "Reset Workspace State",
     "settings.ui.debug.global": "Reset Global State",
     "settings.ui.debug.resetHelp": "This will reset all global state and secret storage in the extension.",
     "settings.ui.debug.onboarding": "Reset Onboarding State",
+    "settings.ui.experimental.groupAccount": "Account",
+    "settings.ui.experimental.groupChat": "Chat",
+    "settings.ui.experimental.groupWorkspace": "Workspace",
+    "settings.ui.experimental.groupCheckpoints": "Checkpoints",
+    "settings.ui.experimental.empty": "No experimental features are available right now.",
 } as const

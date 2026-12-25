@@ -101,11 +101,6 @@ describe("FeatureSettingsSection voice input", () => {
         expect(agentSection?.querySelector('[data-testid="speech-input-settings"]')).toBeTruthy()
         expect(container.querySelector("#experimental-features")).toBeNull()
         expect(screen.getByText("Voice provider")).toBeTruthy()
-        expect(
-            screen.getByText(
-                "Only API Profiles marked with the speech use and backed by a speech provider are listed. API keys and base URLs stay on the Profile.",
-            ),
-        ).toBeTruthy()
 
         openProviderSelect()
         const option = await screen.findByRole("option", { name: "DeepSeek" })
@@ -141,10 +136,10 @@ describe("FeatureSettingsSection voice input", () => {
 
         expect(
             await screen.findByText(
-                "No API Profile supports voice input. Enable speech on a compatible Profile such as DeepSeek, or configure a speech-capable API first.",
+                "No model profile supports voice input. Enable speech on a compatible profile such as DeepSeek, or configure a speech-capable model first.",
             ),
         ).toBeTruthy()
-        const configure = screen.getByRole("button", { name: "Open API Configuration" })
+        const configure = screen.getByRole("button", { name: "Open Model Configuration" })
         fireEvent.click(configure)
 
         await waitFor(() => expect(mocks.scrollToSettings).toHaveBeenCalled())

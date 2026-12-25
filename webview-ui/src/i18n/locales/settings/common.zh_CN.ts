@@ -183,7 +183,7 @@ export const zhCN = {
     "settings.ui.collapseProfile": ({ name }) => `折叠 ${name}`,
     "settings.ui.expandProfile": ({ name }) => `展开 ${name}`,
     "settings.ui.imageScope": "为此配置启用图像生成能力。全局开关位于功能设置中，控制图像生成功能是否可用。",
-    "settings.ui.imageIndependentHelp": "在 API 配置中添加或启用独立图像生成配置后，即可在这里选择。",
+    "settings.ui.imageIndependentHelp": "在模型配置中添加或启用独立图像生成配置后，即可在这里选择。",
     "settings.ui.imageSource": "图像来源",
     "settings.ui.none": "无",
     "settings.ui.gptSubscription": "GPT 订阅",

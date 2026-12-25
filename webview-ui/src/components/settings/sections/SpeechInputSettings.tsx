@@ -71,9 +71,7 @@ export function SpeechInputSettings({
                             </SelectContent>
                         </Select>
                     </div>
-                    <p className="m-0 text-xs text-description">
-                        {noProfiles ? t("settings.ui.speech.noProfiles") : t("settings.ui.speech.providerHelp")}
-                    </p>
+                    {noProfiles ? <p className="m-0 text-xs text-description">{t("settings.ui.speech.noProfiles")}</p> : null}
                     {onOpenApiConfiguration && noProfiles ? (
                         <button
                             className="self-start rounded-xs border border-editor-widget-border/60 bg-transparent px-2 py-1 text-xs text-foreground hover:bg-toolbar-hover"

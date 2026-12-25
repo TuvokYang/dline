@@ -12,7 +12,7 @@ export const zhCN = {
     "settings.ui.profiles.deleteSelected": ({ count }) => `删除所选（${count}）`,
     "settings.ui.profiles.empty": "尚未配置。添加配置以连接提供商和模型。",
     "settings.ui.imageProfiles.title": "图像生成配置",
-    "settings.ui.imageProfiles.help": "API 配置的图像绑定使用的独立图像端点。",
+    "settings.ui.imageProfiles.help": "模型配置的图像绑定使用的独立图像端点。",
     "settings.ui.imageProfiles.add": "添加图像配置",
     "settings.ui.imageProfiles.name": "图像配置名称",
     "settings.ui.imageProfiles.delete": ({ name }) => `删除 ${name}`,
