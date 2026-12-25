@@ -47,6 +47,7 @@ export function usagePolicy({ profile, policy }: UsageTarget): Partial<UsageRefr
         case "antigravity":
         case "deepseek":
         case "openai-codex":
+        case "xai-grok":
             return policy ?? {}
         default:
             return { mode: "disabled" }
@@ -84,7 +85,7 @@ export async function readUsage(target: UsageTarget, signal: AbortSignal): Promi
         signal.addEventListener("abort", release, { once: true })
         const value = await handler.getAccountUsage()
         if (!value) {
-            if (profile.provider === "openai-codex") return { kind: "unavailable" }
+            if (profile.provider === "openai-codex" || profile.provider === "xai-grok") return { kind: "unavailable" }
             return { kind: "failed", message: "Provider returned no usage reading" }
         }
         if (value.lastError) return { kind: "failed", message: failureReason(new Error(value.lastError)) }

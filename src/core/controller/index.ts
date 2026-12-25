@@ -32,6 +32,7 @@ import { detectWorkspaceRoots } from "@core/workspace/detection"
 import { setupWorkspaceManager } from "@core/workspace/setup"
 import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import { type OpenAiCodexRuntimeMutationEvent, openAiCodexOAuthManager } from "@integrations/openai-codex/oauth"
+import { type XaiGrokRuntimeMutationEvent, xaiGrokOAuthManager } from "@integrations/xai-grok/oauth"
 import { ClineAccountService } from "@services/account/ClineAccountService"
 import { McpHub } from "@services/mcp/McpHub"
 import { projectAggressiveRendering } from "@shared/AggressiveRendering"
@@ -636,6 +637,7 @@ export class Controller {
     private stateManagerCallbacksDispose?: () => void
     private mcpPromptCatalogDispose?: () => void
     private openAiCodexRuntimeMutationDispose?: () => void
+    private xaiGrokRuntimeMutationDispose?: () => void
 
     /** Public getter for account usage data, used by subscribeToState/getLatestState without stale cross-profile carry-over. */
     getAccountUsage(): AccountUsage | undefined {
@@ -652,7 +654,12 @@ export class Controller {
         return {
             profile,
             workspaceId: this.stateManager.getRequestDefaults().workspaceId ?? "",
-            credentialRevision: profile.provider === "openai-codex" ? openAiCodexOAuthManager.getRuntimeRevision(profile.id) : 0,
+            credentialRevision:
+                profile.provider === "openai-codex"
+                    ? openAiCodexOAuthManager.getRuntimeRevision(profile.id)
+                    : profile.provider === "xai-grok"
+                      ? xaiGrokOAuthManager.getRuntimeRevision(profile.id)
+                      : 0,
             buildHandler,
         }
     }
@@ -850,6 +857,11 @@ export class Controller {
         this.openAiCodexRuntimeMutationDispose = openAiCodexOAuthManager.subscribeToRuntimeMutations((event) =>
             this.handleOpenAiCodexRuntimeMutation(event).catch(() =>
                 Logger.error("[CodexRuntime] Failed to invalidate the target Profile runtime."),
+            ),
+        )
+        this.xaiGrokRuntimeMutationDispose = xaiGrokOAuthManager.subscribeToRuntimeMutations((event) =>
+            this.handleXaiGrokRuntimeMutation(event).catch(() =>
+                Logger.error("[XaiGrokRuntime] Failed to invalidate the target Profile runtime."),
             ),
         )
         this.stateManagerCallbacksDispose = StateManager.get().registerCallbacks({
@@ -1302,6 +1314,8 @@ export class Controller {
         await this.capabilityPanel?.dispose().catch((error) => Logger.warn("Failed to release capability watchers", error))
         this.openAiCodexRuntimeMutationDispose?.()
         this.openAiCodexRuntimeMutationDispose = undefined
+        this.xaiGrokRuntimeMutationDispose?.()
+        this.xaiGrokRuntimeMutationDispose = undefined
         // Clear the remote config timer
         if (this.remoteConfigTimer) {
             clearInterval(this.remoteConfigTimer)
@@ -3782,6 +3796,14 @@ export class Controller {
     }
 
     private async handleOpenAiCodexRuntimeMutation(event: OpenAiCodexRuntimeMutationEvent): Promise<void> {
+        await this.invalidateProfileRuntime(event.profileId)
+    }
+
+    private async handleXaiGrokRuntimeMutation(event: XaiGrokRuntimeMutationEvent): Promise<void> {
+        await this.invalidateProfileRuntime(event.profileId)
+    }
+
+    private async invalidateProfileRuntime(profileId: string): Promise<void> {
         if (this.disposed) return
         const taskId = this.task?.taskId
         const apiConfig = taskId
@@ -3792,7 +3814,7 @@ export class Controller {
             (mode === "plan" ? apiConfig.planModeProfileId : apiConfig.actModeProfileId) ??
             (mode === "plan" ? apiConfig.planModeProfile : apiConfig.actModeProfile)
         const selectedProfile = resolveProfileReference(readApiProfiles(), selectedProfileReference)
-        if (selectedProfile.status === "invalid" || selectedProfile.profile.id !== event.profileId) return
+        if (selectedProfile.status === "invalid" || selectedProfile.profile.id !== profileId) return
         this.restartAccountUsagePolling()
         await this.task?.owners.api.rebuild({ abortPrevious: true })
     }

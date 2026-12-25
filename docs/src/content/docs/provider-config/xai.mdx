@@ -1,15 +1,20 @@
 ---
-title: xAI
-description: Get an xAI API key and configure the Grok models in Dline.
+title: xAI / Grok Subscription
+description: Use an xAI API key or sign in with a Grok Subscription to run Grok models in Dline.
 ---
 
 import { Steps } from "@astrojs/starlight/components"
 
-xAI serves the Grok model family through its own API platform. Dline appears under **Provider** as **xAI**.
-
 **Website:** [x.ai](https://x.ai/) | **API console:** [console.x.ai](https://console.x.ai/)
 
-## Get an API key
+Dline offers two ways to use xAI's Grok models:
+
+- **xAI**: use an xAI API key (`https://api.x.ai/v1`), billed per token.
+- **Grok Subscription**: sign in with an xAI / Grok subscription account via OAuth (`https://cli-chat-proxy.grok.com/v1`), with subscription quota tracking and no API key to manage.
+
+## xAI API key
+
+### Get an API key
 
 <Steps>
 
@@ -23,7 +28,7 @@ xAI serves the Grok model family through its own API platform. Dline appears und
 
 </Steps>
 
-## Configure Dline
+### Configure Dline
 
 See [Model configuration](/getting-started/authorizing-with-dline/) for the general flow.
 
@@ -33,40 +38,77 @@ See [Model configuration](/getting-started/authorizing-with-dline/) for the gene
 
 2. Set **Provider** to **xAI**.
 
-3. Paste the key into the **xAI API Key** field.
+3. Paste the key into the **xAI API Key** field. Optionally enable **Use Custom Base URL** if you route requests through another xAI regional endpoint or a compatible proxy.
 
-4. Select a model under **Model**.
+4. Search for, select, or refresh models under **Model**. With an API key configured, Dline fetches available models from `/v1/models` and overlays live context lengths, reasoning effort options, and pricing onto the built-in catalog.
+
+5. Choose **API Format** (**Responses API** by default, or **Chat Completions** for models that support it), adjust thinking settings when available, and open **Capability Configuration** or **Pricing Configuration** to override context window, output limit, tools, hosted web search, or banded rates.
 
 </Steps>
 
-Dline sends requests to `https://api.x.ai/v1`.
+Dline sends requests to `https://api.x.ai/v1` by default.
 
 ## Models
 
-| Model | Context window | Notes |
-| --- | --- | --- |
-| `grok-4` | 262,144 | Default model. Reasons before it answers, and its reasoning is not shown. |
-| `grok-4-1-fast-reasoning` | 2,000,000 | Reasons before it answers, and its reasoning is not shown. |
-| `grok-4-1-fast-non-reasoning` | 2,000,000 | Answers directly. |
-| `grok-4-fast-reasoning` | 2,000,000 | Reasons before it answers, and its reasoning is not shown. |
-| `grok-code-fast-1` | 256,000 | Coding-oriented. |
+| Model | Context window | Reasoning | Notes |
+| --- | --- | --- | --- |
+| `grok-4.7` | 500,000 | `low` / `medium` / `high` / `xhigh` (default `high`, required) | Default flagship model for coding, agentic tasks, and knowledge work. |
+| `grok-4.6` | 500,000 | `low` / `medium` / `high` / `xhigh` (default `high`, required) | Frontier coding and agentic model. |
+| `grok-4.5` | 500,000 | `low` / `medium` / `high` / `xhigh` (default `high`, required) | Coding and agentic workflow model. |
+| `grok-4.3` | 1,000,000 | `none` / `low` / `medium` / `high` / `xhigh` (default `low`, can disable) | Fast 1M-context model with toggleable thinking. |
+| `grok-4.20-0309-reasoning` | 1,000,000 | Fixed reasoning | 1M-context reasoning model with tool calling. |
+| `grok-4.20-0309-non-reasoning` | 1,000,000 | Disabled | 1M-context direct-response model with tool calling. |
+| `grok-4.20-multi-agent-0309` | 1,000,000 | `low` / `medium` / `high` / `xhigh` (default `low`, required) | Multi-agent deep research model (Responses API only; client-side function calling unsupported). |
 
-The card also lists the older Grok 3 and Grok 2 families, plus `grok-beta` and `grok-vision-beta`. Pick one of those only when a task needs a model that the newer families no longer serve.
+Use the refresh button next to **Model** to pull newly released or account-specific Grok models from xAI's `/v1/models` endpoint.
 
-## Reasoning
+## Protocol, reasoning, and hosted web search
 
-The xAI card has no thinking control, because the reasoning level belongs to the model ID: a `reasoning` model always reasons, and a `non-reasoning` model never does. Choose the variant you need under **Model**.
+- **Responses API (default):** Recommended by xAI. Supports encrypted reasoning replay across turns, effort controls (`reasoning.effort`), hosted Web Search (`web_search`), and per-request cost reporting via `cost_in_usd_ticks`.
+- **Chat Completions:** Available for models other than `grok-4.20-multi-agent-0309`. Maps supported effort settings to `reasoning_effort` and streams `reasoning_content` when returned.
+- **Reasoning controls:** Flagship models (`grok-4.7`, `grok-4.6`, `grok-4.5`) and `grok-4.20-multi-agent-0309` always reason and expose an effort selector; `grok-4.3` also allows turning **Enable Thinking** off (`none`). Fixed-mode `grok-4.20-0309-reasoning` and `grok-4.20-0309-non-reasoning` do not take an effort parameter.
 
+## Prompt caching and cost tracking
 
-## Prompt caching
+Models that support prompt caching accept a cached prefix. Dline reports the cached share of input tokens separately in the usage panel. When xAI returns `cost_in_usd_ticks`, Dline uses that reported USD total directly; otherwise it falls back to the model's configured 200K long-context banded pricing.
 
-Models that support prompt caching accept a cached prefix. Dline reports the cached share of the input separately in the usage panel, so a repeated system prompt and workspace context are billed at the cached rate instead of the full input rate.
+## Grok Subscription
+
+<Steps>
+
+1. Click the **Settings** button in the Dline panel title bar and set **Provider** to **Grok Subscription**.
+
+2. Click **Sign in**. Dline opens the **Sign in to Grok** dialog and launches your system browser to `auth.x.ai`.
+
+3. Authorize in the browser. When the local callback returns automatically, the dialog closes, the status shows **Signed in**, and Dline loads your subscription models and quota status.
+
+4. Choose a model under **Model**, select **API Format** (**Responses API** by default, or **Chat Completions**), and adjust thinking effort or capability overrides as needed.
+
+</Steps>
+
+### When the browser cannot return automatically
+
+1. Keep the **Sign in to Grok** dialog open.
+2. Copy the callback URL from the browser address bar (or the authorization code) after authorization completes.
+3. Paste it into the **Callback URL or authorization code** field and click **Finish sign-in**.
+
+### Subscription quotas and billing
+
+Once signed in, Dline reads your subscription tier, weekly (`7 day`) and monthly quota usage windows, and any positive prepaid top-up balance from the Grok subscription billing endpoints. Subscription profiles omit per-task USD token charges. Each **Grok Subscription** profile stores its own isolated OAuth credential file under Dline's secrets directory and automatically refreshes expiring tokens.
+
+### Client version and User-Agent overrides
+
+Requests to `https://cli-chat-proxy.grok.com/v1` include the required Grok CLI protocol headers (default client version floor `1.0.116`) and Dline's default `User-Agent` (`Dline/<version>`). If xAI requires a newer client version or CLI-formatted `User-Agent` before a Dline update ships, you can set:
+
+- `XAI_GROK_CLI_VERSION`: semver version override at or above the built-in floor.
+- `XAI_GROK_USER_AGENT`: set to `cli` to use the `grok-pager/<version> grok-shell/<version>` format, or provide a custom string.
 
 ## Troubleshooting
 
 | Problem | What to do |
 | --- | --- |
-| `401` on every request | The key is not valid for `https://api.x.ai/v1`. Create a new key in the console and paste it again. |
-| `403` naming the model or the team | The team is not entitled to that model, or has no credits. Check the model list and the billing state in the console. |
+| `401` on every request | For **xAI**, the API key is not valid for `https://api.x.ai/v1`; create a new key in the console. For **Grok Subscription**, click **Sign in again** to refresh your OAuth session. |
+| `403` naming the model or the team | The account or team is not entitled to that model, or has no credits/active subscription. Check model access and billing state in xAI. |
 | `404` on a model | The model ID does not exist for this account. Pick another model from the list instead of typing the ID. |
-| `429` | The account hit its rate limit. Wait, or reduce how much context a task sends. |
+| `426` on Grok Subscription | The proxy rejected the client version header. Set `XAI_GROK_CLI_VERSION` to a newer version or update Dline. |
+| `429` | The account hit its rate limit or exhausted a subscription quota window. Wait for reset, check the Usage panel, or reduce how much context a task sends. |

@@ -11,6 +11,7 @@ import type { ApiProfile } from "@shared/proto/dline/profile"
 import { flatMeteredPricing } from "@shared/providers/pricing-shape"
 import type { Mode } from "@shared/storage/types"
 import type { OpenAiCodexProfileAuthStatus } from "@/integrations/openai-codex/oauth"
+import type { XaiGrokProfileAuthStatus } from "@/integrations/xai-grok/oauth"
 import { ProfileNotValidError } from "./profile-admission"
 
 export type ApiProfileInvalidReason =
@@ -74,7 +75,15 @@ function validProfile(profile: ApiProfile): ApiProfileValidity {
     }
 }
 
-const PROVIDERS_WITH_NON_FLAT_CREDENTIALS = new Set(["bedrock", "cline", "oca", "openai-codex", "qwen-code", "sapaicore"])
+const PROVIDERS_WITH_NON_FLAT_CREDENTIALS = new Set([
+    "bedrock",
+    "cline",
+    "oca",
+    "openai-codex",
+    "qwen-code",
+    "sapaicore",
+    "xai-grok",
+])
 
 function requiresFlatApiKey(profile: ApiProfile): boolean {
     if (PROVIDERS_WITH_NON_FLAT_CREDENTIALS.has(profile.provider)) return false
@@ -155,6 +164,7 @@ function validateProfile(profile: ApiProfile): ApiProfileValidity {
 
 export interface ApiProfileCredentialProbes {
     getOpenAiCodexAuthStatus?: (profile: ApiProfile) => Promise<OpenAiCodexProfileAuthStatus>
+    getXaiGrokAuthStatus?: (profile: ApiProfile) => Promise<XaiGrokProfileAuthStatus>
     getOcaAuthToken?: () => Promise<string | null>
     getClineAuthToken?: () => Promise<string | null>
     hasQwenCodeCredentials?: (profile: ApiProfile) => Promise<boolean>
@@ -164,6 +174,15 @@ async function defaultOpenAiCodexProbe(profile: ApiProfile): Promise<OpenAiCodex
     try {
         const { openAiCodexOAuthManager } = await import("@integrations/openai-codex/oauth")
         return await openAiCodexOAuthManager.getAuthStatus(profile.id)
+    } catch {
+        return "missing"
+    }
+}
+
+async function defaultXaiGrokProbe(profile: ApiProfile): Promise<XaiGrokProfileAuthStatus> {
+    try {
+        const { xaiGrokOAuthManager } = await import("@integrations/xai-grok/oauth")
+        return await xaiGrokOAuthManager.getAuthStatus(profile.id)
     } catch {
         return "missing"
     }
@@ -244,6 +263,32 @@ export async function validateApiProfileCredentials(
                         profile,
                         "credential_unavailable",
                         `Profile not valid: credentials for "${profile.name}" are unavailable. Sign in to OpenAI Codex.`,
+                    )
+            }
+        }
+        case "xai-grok": {
+            const status = await (probes.getXaiGrokAuthStatus ?? defaultXaiGrokProbe)(profile)
+            switch (status) {
+                case "authenticated":
+                case "refreshable-expired":
+                    return validProfile(profile)
+                case "malformed":
+                    return invalidProfile(
+                        profile,
+                        "credential_malformed",
+                        `Profile not valid: the stored credential for "${profile.name}" is invalid. Sign in again.`,
+                    )
+                case "reauthentication-required":
+                    return invalidProfile(
+                        profile,
+                        "reauthentication_required",
+                        `Profile not valid: "${profile.name}" must sign in to Grok Subscription again.`,
+                    )
+                default:
+                    return invalidProfile(
+                        profile,
+                        "credential_unavailable",
+                        `Profile not valid: credentials for "${profile.name}" are unavailable. Sign in to Grok Subscription.`,
                     )
             }
         }

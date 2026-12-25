@@ -32,6 +32,8 @@ import type { RealtimeMessagePublisher } from "./RealtimeMessagePublisher"
 function providerLabel(providerId: string): string {
     if (providerId === "openai") return "OpenAI"
     if (providerId === "deepseek") return "DeepSeek"
+    if (providerId === "xai") return "xAI"
+    if (providerId === "xai-grok") return "Grok Subscription"
     return providerId
 }
 

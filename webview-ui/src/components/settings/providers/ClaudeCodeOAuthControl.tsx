@@ -159,6 +159,7 @@ export function ClaudeCodeOAuthControl({ profileId }: { profileId: string }) {
                 flow={oauth.flow}
                 onCancel={oauth.cancel}
                 onComplete={oauth.complete}
+                onReopenBrowser={oauth.reopenBrowser}
                 onRestart={oauth.signIn}
                 onTimedOut={oauth.markTimedOut}
                 open={oauth.dialogOpen}

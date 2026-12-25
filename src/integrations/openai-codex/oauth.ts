@@ -274,8 +274,40 @@ export class OpenAiCodexOAuthManager {
         }
     }
 
-    completeFromCallbackUri(input: CompleteOAuthCallbackInput): Promise<OpenAiCodexCredentials> {
-        return this.coordinator.completeFromCallbackUri(input)
+    async reopenAuthorizationFlow(profileId: string, flowId: string): Promise<OpenAiCodexAuthorizationFlow> {
+        const reopened = await this.coordinator.reopenFlow({ profileId, flowId })
+        if (this.activeFlow?.flowId === flowId && this.activeFlow.profileId === profileId) {
+            this.activeFlow = {
+                ...this.activeFlow,
+                authorizationUrl: reopened.authorizationUrl,
+                redirectUri: reopened.redirectUri,
+                expiresAtMs: reopened.expiresAtMs,
+                browserOpenStatus: reopened.browserOpenStatus,
+            }
+        }
+        return {
+            flowId: reopened.flowId,
+            profileId: reopened.profileId,
+            authorizationUrl: reopened.authorizationUrl,
+            redirectUri: reopened.redirectUri,
+            expiresAtMs: reopened.expiresAtMs,
+            browserOpenStatus: reopened.browserOpenStatus,
+        }
+    }
+
+    async completeFromCallbackUri(input: CompleteOAuthCallbackInput): Promise<void> {
+        try {
+            await this.coordinator.completeFromCallbackUri(input)
+        } catch (error) {
+            if (
+                error instanceof OAuthFlowError &&
+                error.code === "FLOW_NOT_FOUND" &&
+                this.isFlowAlreadyCompleted(input.profileId, input.flowId)
+            ) {
+                return
+            }
+            throw error
+        }
     }
 
     async cancelAuthorizationFlow(profileId: string, flowId?: string): Promise<void> {
@@ -298,6 +330,12 @@ export class OpenAiCodexOAuthManager {
         this.lastFlowOutcomes.clear()
         this.runtimeMutationListeners.clear()
         await this.coordinator.dispose()
+    }
+
+    private isFlowAlreadyCompleted(profileId: string, flowId: string): boolean {
+        if (this.coordinator.isFlowCompleted(flowId, profileId)) return true
+        const outcome = this.lastFlowOutcomes.get(profileId)
+        return outcome?.flowId === flowId && outcome.status === "completed"
     }
 
     private recordFlowOutcome(profileId: string, flowId: string, status: OpenAiCodexAuthorizationFlowOutcomeStatus): void {

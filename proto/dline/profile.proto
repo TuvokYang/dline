@@ -127,6 +127,7 @@ message ApiProfile {
     dline.provider.OpenCodeProviderConfig opencode = 57;
     dline.provider.AntigravityProviderConfig antigravity = 58;
     dline.provider.AzureOpenAiProviderConfig azure_openai = 59;
+    dline.provider.BaseProviderConfig xai_grok = 60;
   }
 }
 

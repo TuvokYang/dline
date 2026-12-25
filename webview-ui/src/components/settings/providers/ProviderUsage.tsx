@@ -18,7 +18,10 @@ export function ProviderUsage({ profileId, enabled }: { profileId: string; enabl
     const [expanded, setExpanded] = useState(false)
     const usage = state.usage
     const effectiveQuota = selectEffectiveUsageQuota(usage?.quotas ?? [])
-    const remainingBalance = !usage?.planType ? usage?.remainingBalance : undefined
+    const remainingBalance =
+        !usage?.planType || (usage?.providerId === "xai-grok" && (usage?.remainingBalance ?? 0) > 0)
+            ? usage?.remainingBalance
+            : undefined
     const hasBalance = remainingBalance !== undefined
     const hasQueryError = Boolean(usage?.lastError)
     const canExpand = usage?.isAvailable === true || hasQueryError || hasBalance

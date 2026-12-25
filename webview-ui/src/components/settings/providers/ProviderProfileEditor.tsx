@@ -55,6 +55,7 @@ import { VertexProvider } from "./VertexProvider"
 import { VSCodeLmProvider } from "./VSCodeLmProvider"
 import { WandbProvider } from "./WandbProvider"
 import { WebToolsModeControl } from "./WebToolsModeControl"
+import { XaiGrokProvider } from "./XaiGrokProvider"
 import { XaiProvider } from "./XaiProvider"
 import { ZAiProvider } from "./ZAiProvider"
 
@@ -180,7 +181,9 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, i
         case "asksage":
             return <AskSageProvider {...common} capabilitySection={sharedSection} />
         case "xai":
-            return <XaiProvider {...common} capabilitySection={sharedSection} />
+            return <XaiProvider {...common} imageControls={images} />
+        case "xai-grok":
+            return <XaiGrokProvider {...common} imageControls={images} />
         case "sambanova":
             return <SambanovaProvider {...common} capabilitySection={sharedSection} />
         case "huawei-cloud-maas":

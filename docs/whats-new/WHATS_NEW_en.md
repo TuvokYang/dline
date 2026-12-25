@@ -21,6 +21,8 @@ Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
 - **Temporary model choices**: pick a Plan or Act model, effort or budget, and service tier in the composer before starting.
 - **Unified capability settings**: Capability Configuration groups Web Tools and each Profile’s image settings.
 - **Model and preview fixes**: switching models keeps settings; previews scroll inside and the Profile image switch is fixed.
+- **xAI provider upgrade**: updated Grok models, remote discovery, Responses API, context window, and thinking controls.
+- **Grok Subscription**: sign in with xAI OAuth to run Grok models and view plan, weekly/monthly quotas, and balance.
 
 ## 0.16.0
 

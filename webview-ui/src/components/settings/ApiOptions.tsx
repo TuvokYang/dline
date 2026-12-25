@@ -54,6 +54,7 @@ import { VercelAIGatewayProvider } from "./providers/VercelAIGatewayProvider"
 import { VertexProvider } from "./providers/VertexProvider"
 import { VSCodeLmProvider } from "./providers/VSCodeLmProvider"
 import { WandbProvider } from "./providers/WandbProvider"
+import { XaiGrokProvider } from "./providers/XaiGrokProvider"
 import { XaiProvider } from "./providers/XaiProvider"
 import { ZAiProvider } from "./providers/ZAiProvider"
 
@@ -650,6 +651,15 @@ const ApiOptions = ({ showModelOptions, apiErrorMessage, modelIdErrorMessage, is
 
             {currentProfile && selectedProvider === "xai" && (
                 <XaiProvider
+                    isPopup={isPopup}
+                    onUpdate={handleProfileUpdate}
+                    profile={currentProfile}
+                    showModelOptions={showModelOptions}
+                />
+            )}
+
+            {currentProfile && selectedProvider === "xai-grok" && (
+                <XaiGrokProvider
                     isPopup={isPopup}
                     onUpdate={handleProfileUpdate}
                     profile={currentProfile}

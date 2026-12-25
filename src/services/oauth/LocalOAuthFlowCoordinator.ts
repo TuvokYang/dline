@@ -11,7 +11,9 @@ import {
     OAuthFlowError,
     type OAuthFlowLease,
     type OAuthFlowLeaseHandle,
+    type OAuthFlowReopened,
     type OAuthFlowStarted,
+    type ReopenOAuthFlowInput,
     type StartOAuthFlowInput,
 } from "./types"
 
@@ -37,6 +39,9 @@ interface PendingFlow<TCredential> {
     redirectUri?: string
     /** Hosted redirect URI echoed when the user completes the flow by pasting a code. */
     manualRedirectUri?: string
+    authorizationUrl: string
+    manualAuthorizationUrl?: string
+    expiresAtMs: number
     server?: LocalOAuthCallbackServer
     lease: OAuthFlowLeaseHandle
     timeout: ReturnType<typeof setTimeout>
@@ -49,6 +54,7 @@ interface PendingFlow<TCredential> {
 export class LocalOAuthFlowCoordinator<TCredential> {
     private pending: PendingFlow<TCredential> | undefined
     private lastTimedOutFlow: { flowId: string; profileId: string } | undefined
+    private lastCompletedFlow: { flowId: string; profileId: string } | undefined
     private callbackServerCloseBarrier: Promise<void> = Promise.resolve()
     private readonly timeoutMs: number
 
@@ -91,24 +97,6 @@ export class LocalOAuthFlowCoordinator<TCredential> {
             reject = rej
         })
         void result.catch(() => undefined)
-        const expiresAtMs = Date.now() + this.timeoutMs
-        const timeout = setTimeout(() => {
-            void this.fail(flowId, new OAuthFlowError("FLOW_TIMED_OUT", "The OAuth authorization flow timed out.", true))
-        }, this.timeoutMs)
-        this.pending = {
-            flowId,
-            profileId: input.profileId,
-            state,
-            codeVerifier,
-            ...(server ? { redirectUri: server.redirectUri, server } : {}),
-            ...(manualRedirectUri ? { manualRedirectUri } : {}),
-            lease,
-            timeout,
-            result,
-            resolve,
-            reject,
-        }
-
         // Both paths authorize the same flow, so they share one PKCE pair and state
         // and differ only in where the provider sends the resulting code.
         const codeChallenge = createPkceChallenge(codeVerifier)
@@ -118,6 +106,25 @@ export class LocalOAuthFlowCoordinator<TCredential> {
         // Without a callback server the manual URL is the only way to authorize, so
         // it also becomes the URL opened in the browser.
         const authorizationUrl = server ? buildUrl(server.redirectUri) : (manualAuthorizationUrl as string)
+
+        const { timeout, expiresAtMs } = this.scheduleTimeout(flowId)
+        this.lastCompletedFlow = undefined
+        this.pending = {
+            flowId,
+            profileId: input.profileId,
+            state,
+            codeVerifier,
+            ...(server ? { redirectUri: server.redirectUri, server } : {}),
+            ...(manualRedirectUri ? { manualRedirectUri } : {}),
+            authorizationUrl,
+            ...(manualAuthorizationUrl ? { manualAuthorizationUrl } : {}),
+            expiresAtMs,
+            lease,
+            timeout,
+            result,
+            resolve,
+            reject,
+        }
         let browserOpenStatus: "opened" | "failed" = "opened"
         try {
             await this.options.openExternal(authorizationUrl)
@@ -155,6 +162,44 @@ export class LocalOAuthFlowCoordinator<TCredential> {
         return this.completeFromManualCode(input.flowId, input.profileId, pasted)
     }
 
+    /**
+     * Reopen the authorization URL in the browser and reset the flow's inactivity timeout.
+     *
+     * The timer is refreshed before calling `openExternal` so a slow browser launch
+     * cannot race expiry, and even if the browser fails to open the returned `expiresAtMs`
+     * still reflects the extended window for manual URL copy/paste.
+     */
+    async reopenFlow(input: ReopenOAuthFlowInput): Promise<OAuthFlowReopened> {
+        const pending = this.requirePending(input.flowId, input.profileId)
+        clearTimeout(pending.timeout)
+        const { timeout, expiresAtMs } = this.scheduleTimeout(pending.flowId)
+        pending.timeout = timeout
+        pending.expiresAtMs = expiresAtMs
+        const targetUrl =
+            input.useManualUrl && pending.manualAuthorizationUrl ? pending.manualAuthorizationUrl : pending.authorizationUrl
+        let browserOpenStatus: "opened" | "failed" = "opened"
+        try {
+            await this.options.openExternal(targetUrl)
+        } catch {
+            browserOpenStatus = "failed"
+        }
+        return {
+            flowId: pending.flowId,
+            profileId: pending.profileId,
+            authorizationUrl: pending.authorizationUrl,
+            redirectUri: pending.redirectUri ?? (pending.manualRedirectUri as string),
+            expiresAtMs: pending.expiresAtMs,
+            browserOpenStatus,
+            ...(pending.manualAuthorizationUrl ? { manualAuthorizationUrl: pending.manualAuthorizationUrl } : {}),
+            loopbackListening: pending.server !== undefined,
+        }
+    }
+
+    /** Whether the specified flow already settled successfully (secret-free idempotency check). */
+    isFlowCompleted(flowId: string, profileId: string): boolean {
+        return this.lastCompletedFlow?.flowId === flowId && this.lastCompletedFlow.profileId === profileId
+    }
+
     async cancelFlow(input: CancelOAuthFlowInput): Promise<void> {
         const pending = this.requirePending(input.flowId, input.profileId)
         await this.settleFailure(
@@ -165,6 +210,7 @@ export class LocalOAuthFlowCoordinator<TCredential> {
     }
 
     async dispose(): Promise<void> {
+        this.lastCompletedFlow = undefined
         if (this.pending) {
             await this.settleFailure(
                 this.pending,
@@ -184,8 +230,8 @@ export class LocalOAuthFlowCoordinator<TCredential> {
     private completeFromManualCode(flowId: string, profileId: string, pastedValue: string): Promise<TCredential> {
         const pending = this.requirePending(flowId, profileId)
         if (pending.completion) return pending.completion
-        const manualRedirectUri = pending.manualRedirectUri
-        if (!manualRedirectUri || !this.strategy.parseManualCode) {
+        const exchangeRedirectUri = pending.manualRedirectUri ?? pending.redirectUri
+        if (!exchangeRedirectUri || !this.strategy.parseManualCode) {
             throw new OAuthFlowError(
                 "MANUAL_CODE_UNSUPPORTED",
                 "This provider cannot be signed in with a pasted authorization code.",
@@ -218,7 +264,7 @@ export class LocalOAuthFlowCoordinator<TCredential> {
         return this.exchange(
             pending,
             parsed.code,
-            manualRedirectUri,
+            exchangeRedirectUri,
             true,
             parsed.state !== undefined ? { code: parsed.code, state: parsed.state } : undefined,
         )
@@ -284,11 +330,13 @@ export class LocalOAuthFlowCoordinator<TCredential> {
                                   cause: error,
                               },
                           )
-                // The authorization itself succeeded, so keep the flow alive and let
-                // the user retry through the remaining completion path. Settling here
-                // would strand them with a dialog whose buttons no longer resolve to
-                // an active flow.
-                if (pending.manualRedirectUri && this.pending === pending) {
+                // Keep the flow alive on retryable manual-paste exchange errors (for
+                // example a mistyped bare code) so the user can paste again or let the
+                // browser callback succeed without being stranded with a dead dialog.
+                const canRetryExchange =
+                    Boolean(pending.manualRedirectUri) ||
+                    (Boolean(this.strategy.parseManualCode) && wrapped.code === "TOKEN_EXCHANGE_FAILED")
+                if (canRetryExchange && this.pending === pending) {
                     pending.completion = undefined
                 } else {
                     await this.settleFailure(pending, wrapped, waitForServer)
@@ -335,6 +383,9 @@ export class LocalOAuthFlowCoordinator<TCredential> {
                     ...(this.strategy.callbackRedirectHost !== undefined
                         ? { redirectHost: this.strategy.callbackRedirectHost }
                         : {}),
+                    ...(this.strategy.callbackAllowedOrigins?.length
+                        ? { allowedOrigins: this.strategy.callbackAllowedOrigins }
+                        : {}),
                     onCallback: (callbackUri) =>
                         this.complete(flowId, profileId, callbackUri, false).then((credential) =>
                             this.describeAccount(credential),
@@ -363,11 +414,22 @@ export class LocalOAuthFlowCoordinator<TCredential> {
         }
     }
 
+    private scheduleTimeout(flowId: string): { timeout: ReturnType<typeof setTimeout>; expiresAtMs: number } {
+        const expiresAtMs = Date.now() + this.timeoutMs
+        const timeout = setTimeout(() => {
+            void this.fail(flowId, new OAuthFlowError("FLOW_TIMED_OUT", "The OAuth authorization flow timed out.", true))
+        }, this.timeoutMs)
+        return { timeout, expiresAtMs }
+    }
+
     private async settleSuccess(
         pending: PendingFlow<TCredential>,
         credential: TCredential,
         waitForServer: boolean,
     ): Promise<void> {
+        // Mark completion before releasing the pending slot so a concurrent manual
+        // paste racing the async lease release still observes idempotent completion.
+        this.lastCompletedFlow = { flowId: pending.flowId, profileId: pending.profileId }
         await this.cleanup(pending, waitForServer)
         pending.resolve(credential)
     }

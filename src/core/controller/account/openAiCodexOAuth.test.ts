@@ -15,12 +15,14 @@ import { consumeOpenAiCodexRateLimitResetCredit } from "./consumeOpenAiCodexRate
 import { getOpenAiCodexAuthStatus } from "./getOpenAiCodexAuthStatus"
 import { getOpenAiCodexUsage } from "./getOpenAiCodexUsage"
 import { importOpenAiCodexOAuthJson } from "./importOpenAiCodexOAuthJson"
+import { reopenOpenAiCodexSignIn } from "./reopenOpenAiCodexSignIn"
 import { signOutOpenAiCodexProfile } from "./signOutOpenAiCodexProfile"
 import { startOpenAiCodexSignIn } from "./startOpenAiCodexSignIn"
 
 const mocks = vi.hoisted(() => ({
     readApiProfilesFresh: vi.fn(),
     startAuthorizationFlow: vi.fn(),
+    reopenAuthorizationFlow: vi.fn(),
     getAuthStatus: vi.fn(),
     getAccountIdentity: vi.fn(),
     getActiveAuthorizationFlow: vi.fn(),
@@ -41,6 +43,7 @@ vi.mock("@/core/controller/file/getApiProfiles", () => ({ readApiProfilesFresh: 
 vi.mock("@/integrations/openai-codex/oauth", () => ({
     openAiCodexOAuthManager: {
         startAuthorizationFlow: mocks.startAuthorizationFlow,
+        reopenAuthorizationFlow: mocks.reopenAuthorizationFlow,
         getAuthStatus: mocks.getAuthStatus,
         getAccountIdentity: mocks.getAccountIdentity,
         getActiveAuthorizationFlow: mocks.getActiveAuthorizationFlow,
@@ -90,6 +93,14 @@ describe("OpenAI Codex Profile OAuth handlers", () => {
             browserOpenStatus: "opened",
             result: new Promise(() => undefined),
         })
+        mocks.reopenAuthorizationFlow.mockResolvedValue({
+            profileId: profileA.id,
+            flowId: "flow-a",
+            authorizationUrl: "https://auth.example.test/authorize?state=transient-state",
+            redirectUri: "http://127.0.0.1:1455/auth/callback",
+            expiresAtMs: 1_900_000_300_000,
+            browserOpenStatus: "opened",
+        })
         mocks.getAuthStatus.mockResolvedValue("missing")
         mocks.getAccountIdentity.mockResolvedValue(null)
         mocks.getActiveAuthorizationFlow.mockReturnValue(undefined)
@@ -127,6 +138,16 @@ describe("OpenAI Codex Profile OAuth handlers", () => {
             browserOpenStatus: OpenAiCodexBrowserOpenStatus.OPEN_AI_CODEX_BROWSER_OPEN_STATUS_OPENED,
         })
         expect(mocks.startAuthorizationFlow).toHaveBeenCalledWith("profile-a")
+
+        await expect(reopenOpenAiCodexSignIn(controller, { profileId: "profile-a", flowId: "flow-a" })).resolves.toEqual({
+            profileId: "profile-a",
+            flowId: "flow-a",
+            authorizationUrl: "https://auth.example.test/authorize?state=transient-state",
+            redirectUri: "http://127.0.0.1:1455/auth/callback",
+            expiresAtMs: 1_900_000_300_000,
+            browserOpenStatus: OpenAiCodexBrowserOpenStatus.OPEN_AI_CODEX_BROWSER_OPEN_STATUS_OPENED,
+        })
+        expect(mocks.reopenAuthorizationFlow).toHaveBeenCalledWith("profile-a", "flow-a")
     })
 
     it("rejects missing and non-Codex Profile targets before touching OAuth state", async () => {

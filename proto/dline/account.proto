@@ -60,6 +60,9 @@ service AccountService {
   // Starts a browser OAuth flow for one OpenAI Codex Profile.
   rpc startOpenAiCodexSignIn(OpenAiCodexProfileRequest) returns (OpenAiCodexAuthFlow);
 
+  // Reopens the browser for an active OpenAI Codex OAuth flow and refreshes its timeout.
+  rpc reopenOpenAiCodexSignIn(OpenAiCodexAuthFlowRequest) returns (OpenAiCodexAuthFlow);
+
   // Returns the current OAuth status for one OpenAI Codex Profile.
   rpc getOpenAiCodexAuthStatus(OpenAiCodexProfileRequest) returns (OpenAiCodexAuthStatusResponse);
 
@@ -84,6 +87,9 @@ service AccountService {
   // Starts a subscription OAuth flow for one Claude Code Profile.
   rpc startClaudeCodeSignIn(ClaudeCodeProfileRequest) returns (ClaudeCodeAuthFlow);
 
+  // Reopens the browser for an active Claude Code OAuth flow and refreshes its timeout.
+  rpc reopenClaudeCodeSignIn(ClaudeCodeReopenSignInRequest) returns (ClaudeCodeAuthFlow);
+
   // Returns the current OAuth status for one Claude Code Profile.
   rpc getClaudeCodeAuthStatus(ClaudeCodeProfileRequest) returns (ClaudeCodeAuthStatusResponse);
 
@@ -104,6 +110,24 @@ service AccountService {
 
   // Signs out of Antigravity via ACP logout and invalidates cached ACP processes.
   rpc signOutAntigravity(AntigravityAuthRequest) returns (AntigravityAuthStatusResponse);
+
+  // Starts a browser OAuth flow for one xAI Grok Subscription Profile.
+  rpc startXaiGrokSignIn(XaiGrokProfileRequest) returns (XaiGrokAuthFlow);
+
+  // Reopens the browser for an active xAI Grok Subscription OAuth flow and refreshes its timeout.
+  rpc reopenXaiGrokSignIn(XaiGrokAuthFlowRequest) returns (XaiGrokAuthFlow);
+
+  // Returns the current OAuth status for one xAI Grok Subscription Profile.
+  rpc getXaiGrokAuthStatus(XaiGrokProfileRequest) returns (XaiGrokAuthStatusResponse);
+
+  // Completes an existing flow from a pasted callback URL or authorization code.
+  rpc completeXaiGrokSignIn(XaiGrokPastedValueRequest) returns (XaiGrokAuthStatusResponse);
+
+  // Cancels an existing OAuth flow owned by one xAI Grok Subscription Profile.
+  rpc cancelXaiGrokSignIn(XaiGrokAuthFlowRequest) returns (Empty);
+
+  // Signs out one xAI Grok Subscription Profile and clears only its credential.
+  rpc signOutXaiGrokProfile(XaiGrokProfileRequest) returns (Empty);
 
   // Submits a spend limit increase request to the user's org admin.
   // Called when the user hits a SPEND_LIMIT_EXCEEDED (429) error and clicks "Request Increase".
@@ -205,6 +229,12 @@ message ClaudeCodeAuthFlowRequest {
   string flow_id = 2;
 }
 
+message ClaudeCodeReopenSignInRequest {
+  string profile_id = 1;
+  string flow_id = 2;
+  bool use_manual_url = 3;
+}
+
 // One paste field accepts either a callback URL or a bare authorization code.
 message ClaudeCodePastedValueRequest {
   string profile_id = 1;
@@ -235,6 +265,64 @@ message ClaudeCodeAuthStatusResponse {
   ClaudeCodeAuthStatus status = 2;
   ClaudeCodeAuthFlow active_flow = 3;
   ClaudeCodeAccount account = 4;
+}
+
+enum XaiGrokAuthStatus {
+  XAI_GROK_AUTH_STATUS_UNSPECIFIED = 0;
+  XAI_GROK_AUTH_STATUS_MISSING = 1;
+  XAI_GROK_AUTH_STATUS_MALFORMED = 2;
+  XAI_GROK_AUTH_STATUS_AUTHENTICATED = 3;
+  XAI_GROK_AUTH_STATUS_REFRESHABLE_EXPIRED = 4;
+  XAI_GROK_AUTH_STATUS_REAUTHENTICATION_REQUIRED = 5;
+}
+
+message XaiGrokProfileRequest {
+  string profile_id = 1;
+}
+
+message XaiGrokAuthFlowRequest {
+  string profile_id = 1;
+  string flow_id = 2;
+}
+
+// Accepts either a full localhost callback URL or a bare authorization code.
+message XaiGrokPastedValueRequest {
+  string profile_id = 1;
+  string flow_id = 2;
+  string pasted_value = 3;
+}
+
+message XaiGrokAuthFlow {
+  string profile_id = 1;
+  string flow_id = 2;
+  string authorization_url = 3;
+  string redirect_uri = 4;
+  int64 expires_at_ms = 5;
+  OpenAiCodexBrowserOpenStatus browser_open_status = 6;
+}
+
+message XaiGrokFlowOutcome {
+  string profile_id = 1;
+  string flow_id = 2;
+  OpenAiCodexFlowStatus status = 3;
+  int64 ended_at_ms = 4;
+}
+
+message XaiGrokAccount {
+  string account_id = 1;
+  optional string display_name = 2;
+  optional string email = 3;
+  optional string account_type = 4;
+  optional int64 expires_at_ms = 5;
+}
+
+message XaiGrokAuthStatusResponse {
+  string profile_id = 1;
+  XaiGrokAuthStatus status = 2;
+  string flow_id = 3;
+  XaiGrokAuthFlow active_flow = 4;
+  XaiGrokFlowOutcome last_flow_outcome = 5;
+  XaiGrokAccount account = 6;
 }
 
 enum AntigravityAuthStatus {

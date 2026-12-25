@@ -107,9 +107,37 @@ export class ClaudeCodeOAuthManager {
         return flow
     }
 
+    async reopenAuthorizationFlow(profileId: string, flowId: string, useManualUrl = false): Promise<ClaudeCodeAuthorizationFlow> {
+        const reopened = await this.coordinator.reopenFlow({ profileId, flowId, useManualUrl })
+        const flow: ClaudeCodeAuthorizationFlow = {
+            profileId: reopened.profileId,
+            flowId: reopened.flowId,
+            authorizationUrl: reopened.authorizationUrl,
+            ...(reopened.manualAuthorizationUrl ? { manualAuthorizationUrl: reopened.manualAuthorizationUrl } : {}),
+            expiresAtMs: reopened.expiresAtMs,
+            browserOpenStatus: reopened.browserOpenStatus,
+            loopbackListening: reopened.loopbackListening,
+        }
+        if (this.activeFlow?.flowId === flowId && this.activeFlow.profileId === profileId) {
+            this.activeFlow = flow
+        }
+        return flow
+    }
+
     /** Completes from either a pasted callback URL or a pasted authorization code. */
     async completeFromPastedValue(input: CompleteOAuthPastedValueInput): Promise<void> {
-        await this.coordinator.completeFromPastedValue(input)
+        try {
+            await this.coordinator.completeFromPastedValue(input)
+        } catch (error) {
+            if (
+                error instanceof OAuthFlowError &&
+                error.code === "FLOW_NOT_FOUND" &&
+                this.coordinator.isFlowCompleted(input.flowId, input.profileId)
+            ) {
+                return
+            }
+            throw error
+        }
     }
 
     async cancelAuthorizationFlow(profileId: string, flowId?: string): Promise<void> {

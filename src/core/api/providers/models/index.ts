@@ -35,7 +35,7 @@ import { sambanovaModels } from "./sambanova"
 import { sapAiCoreModels } from "./sapaicore"
 import { vertexModels } from "./vertex"
 import { wandbModels } from "./wandb"
-import { xaiModels } from "./xai"
+import { xaiDefaultModelId, xaiGrokDefaultModelId, xaiGrokModels, xaiModels } from "./xai"
 import { mainlandZAiModels } from "./zai-cn"
 import { internationalZAiModels } from "./zai-intl"
 
@@ -224,7 +224,17 @@ export const allProviderModels: Record<string, ProviderModelsConfig> = {
         baseUrl: "https://api.x.ai/v1",
         billingMode: "token",
         models: xaiModels,
-        defaultModelId: firstKey(xaiModels),
+        defaultModelId: xaiDefaultModelId,
+    },
+    "xai-grok": {
+        provider: "xai-grok",
+        providerName: "Grok Subscription",
+        tier: "frontier",
+        frontierRank: 55,
+        baseUrl: "https://cli-chat-proxy.grok.com/v1",
+        billingMode: "subscription",
+        models: xaiGrokModels,
+        defaultModelId: xaiGrokDefaultModelId,
     },
     sambanova: {
         provider: "sambanova",

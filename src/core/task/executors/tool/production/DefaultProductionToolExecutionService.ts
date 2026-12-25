@@ -95,7 +95,19 @@ function createLocalWebSearchFallbackConfig(config: TaskConfig, notice: string):
 
 function hostedSearchProvider(config: TaskConfig): { readonly id: string; readonly label: string } {
     const id = config.api.getProviderId?.() ?? "provider"
-    return { id, label: id === "openai" ? "OpenAI" : id === "deepseek" ? "DeepSeek" : id }
+    return {
+        id,
+        label:
+            id === "openai"
+                ? "OpenAI"
+                : id === "deepseek"
+                  ? "DeepSeek"
+                  : id === "xai"
+                    ? "xAI"
+                    : id === "xai-grok"
+                      ? "Grok Subscription"
+                      : id,
+    }
 }
 
 /** What the user is told when a hosted search came back as a local function call. */

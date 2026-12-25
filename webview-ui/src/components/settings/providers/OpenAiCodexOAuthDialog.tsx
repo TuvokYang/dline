@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { CopyButton } from "@/components/common/CopyButton"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
-import { FileServiceClient, WebServiceClient } from "@/services/grpc-client"
+import { FileServiceClient } from "@/services/grpc-client"
 import { OpenAiCodexCredentialJsonImport } from "./OpenAiCodexCredentialJsonImport"
 import type { OpenAiCodexOAuthDialogPhase } from "./useOpenAiCodexOAuthFlow"
 
@@ -17,6 +17,7 @@ interface OpenAiCodexOAuthDialogProps {
     onCancel: () => Promise<void>
     onComplete: (callbackUri: string) => Promise<void>
     onImport: (oauthJson: string) => Promise<void>
+    onReopenBrowser: () => Promise<OpenAiCodexBrowserOpenStatus>
     onRestart: () => Promise<void>
     onTimedOut: () => void
 }
@@ -37,12 +38,14 @@ export function OpenAiCodexOAuthDialog({
     onCancel,
     onComplete,
     onImport,
+    onReopenBrowser,
     onRestart,
     onTimedOut,
 }: OpenAiCodexOAuthDialogProps) {
     const { t } = useUiTranslation()
     const [callbackUri, setCallbackUri] = useState("")
     const [nowMs, setNowMs] = useState(Date.now())
+    const [reopening, setReopening] = useState(false)
     const [browserActionError, setBrowserActionError] = useState<"settings.ui.auth.browserError">()
     const timedOut = phase === "timed-out"
     const active = phase === "active" || phase === "completing"
@@ -50,6 +53,7 @@ export function OpenAiCodexOAuthDialog({
     useEffect(() => {
         if (!open) {
             setCallbackUri("")
+            setReopening(false)
             setBrowserActionError(undefined)
         }
     }, [open])
@@ -81,12 +85,19 @@ export function OpenAiCodexOAuthDialog({
     }
 
     const openInBrowser = async () => {
-        if (!flow?.authorizationUrl) return
+        if (!flow?.authorizationUrl || reopening) return
         setBrowserActionError(undefined)
+        setReopening(true)
         try {
-            await WebServiceClient.openInBrowser(StringRequest.create({ value: flow.authorizationUrl }))
+            const openStatus = await onReopenBrowser()
+            setNowMs(Date.now())
+            if (openStatus === OpenAiCodexBrowserOpenStatus.OPEN_AI_CODEX_BROWSER_OPEN_STATUS_FAILED) {
+                setBrowserActionError("settings.ui.auth.browserError")
+            }
         } catch {
             setBrowserActionError("settings.ui.auth.browserError")
+        } finally {
+            setReopening(false)
         }
     }
 
@@ -157,7 +168,8 @@ export function OpenAiCodexOAuthDialog({
                                             />
                                         </div>
                                         <button
-                                            className="self-start text-sm text-link underline"
+                                            className="self-start text-sm text-link underline disabled:opacity-50"
+                                            disabled={busy || reopening}
                                             onClick={() => void openInBrowser()}
                                             type="button">
                                             {t("settings.ui.auth.openBrowser")}

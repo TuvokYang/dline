@@ -360,7 +360,8 @@ export function ProviderUsageDetails({
                         <span className="font-medium text-foreground">{planLabel}</span>
                     </div>
                 ) : null}
-                {!usage.planType && usage.remainingBalance !== undefined ? (
+                {usage.remainingBalance !== undefined &&
+                (!usage.planType || (usage.providerId === "xai-grok" && usage.remainingBalance > 0)) ? (
                     <div className="flex items-center justify-between gap-2">
                         <span className="text-description">{t("settings.ui.usage.balance")}</span>
                         <span className="font-medium text-foreground">

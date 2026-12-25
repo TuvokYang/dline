@@ -24,6 +24,7 @@ import { Logger } from "@shared/services/Logger"
 import type { Controller } from ".."
 import { applyRegistryModelDefaults, normalizeApiProfile } from "./getApiProfiles"
 import { reconcileOpenAiCodexProfileAuth } from "./openAiCodexProfileAuthLifecycle"
+import { reconcileXaiGrokAuth } from "./xaiGrokAuthLifecycle"
 
 let updateApiProfilesQueue: Promise<Empty> = Promise.resolve(Empty.create({}))
 
@@ -129,10 +130,11 @@ async function updateApiProfilesImpl(controller: Controller, request: UpdateApiP
 
     try {
         await reconcileOpenAiCodexProfileAuth(previous, profiles)
+        await reconcileXaiGrokAuth(previous, profiles)
     } catch {
         await publishCommittedCatalog(controller, previous, profiles)
-        Logger.error("[updateApiProfiles] Profile Catalog was saved but OpenAI Codex OAuth cleanup failed.")
-        throw new Error("Profile Catalog was saved, but OpenAI Codex OAuth cleanup could not be completed")
+        Logger.error("[updateApiProfiles] Profile Catalog was saved but OAuth profile cleanup failed.")
+        throw new Error("Profile Catalog was saved, but OAuth profile cleanup could not be completed")
     }
 
     const clearKeyIds = mutation

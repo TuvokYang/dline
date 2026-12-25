@@ -1,5 +1,6 @@
 import type { AccountUsage } from "@core/api"
 import { openAiCodexOAuthManager } from "@integrations/openai-codex/oauth"
+import { xaiGrokOAuthManager } from "@integrations/xai-grok/oauth"
 import { Logger } from "@shared/services/Logger"
 import { readUsage, type UsageTarget, usageKey, usagePolicy, usageRevision } from "./provider-usage"
 import { UsageSchedule } from "./UsageSchedule"
@@ -262,6 +263,11 @@ export class WorkspaceAccountUsageService {
     }
 }
 
-export const workspaceAccountUsageService = new WorkspaceAccountUsageService(Date.now, Math.random, (notify) =>
-    openAiCodexOAuthManager.subscribeToRuntimeMutations((event) => notify(event.profileId)),
-)
+export const workspaceAccountUsageService = new WorkspaceAccountUsageService(Date.now, Math.random, (notify) => {
+    const disposeCodex = openAiCodexOAuthManager.subscribeToRuntimeMutations((event) => notify(event.profileId))
+    const disposeXaiGrok = xaiGrokOAuthManager.subscribeToRuntimeMutations((event) => notify(event.profileId))
+    return () => {
+        disposeCodex()
+        disposeXaiGrok()
+    }
+})

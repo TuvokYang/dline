@@ -26,6 +26,12 @@ export const en = {
         "Authorize in the browser. If it cannot return automatically, paste what Claude gives you.",
     "settings.ui.auth.codexAuthorize":
         "Authorize in the browser. If it cannot return automatically, paste the full callback URL.",
+    "settings.ui.auth.grokAuthorize":
+        "Authorize with your xAI / Grok account in the browser. If it cannot return automatically, paste the callback URL or authorization code.",
+    "settings.ui.auth.grokCodePlaceholder": "http://localhost:56121/callback?code=…&state=… or authorization code",
+    "settings.ui.auth.grokStartError": "Cannot start the Grok sign-in. Try again.",
+    "settings.ui.auth.grokFinishError":
+        "Cannot finish the Grok sign-in. Check the callback URL or authorization code and try again.",
     "settings.ui.auth.generating": "Generating the sign-in URL…",
     "settings.ui.auth.failedHelp": "This sign-in failed. Try again.",
     "settings.ui.auth.timedOut": "Sign-in timed out",

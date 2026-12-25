@@ -549,6 +549,7 @@ enum ApiProvider {
   WANDB = 41;
   OPENCODE = 42;
   ANTIGRAVITY = 43;
+  XAI_GROK = 44;
 }
 
 // Model info for OpenAI-compatible models

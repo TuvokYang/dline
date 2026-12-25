@@ -5,6 +5,8 @@ import {
     type ClaudeCodeAuthStatusResponse,
     ClaudeCodePastedValueRequest,
     ClaudeCodeProfileRequest,
+    ClaudeCodeReopenSignInRequest,
+    OpenAiCodexBrowserOpenStatus,
 } from "@shared/proto/dline/account"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -22,6 +24,7 @@ export interface ClaudeCodeOAuthFlowState {
     error?: string
     signIn: () => Promise<void>
     complete: (pastedValue: string) => Promise<void>
+    reopenBrowser: (useManualUrl?: boolean) => Promise<OpenAiCodexBrowserOpenStatus>
     cancel: () => Promise<void>
     signOut: () => Promise<void>
     markTimedOut: () => void
@@ -131,13 +134,47 @@ export function useClaudeCodeOAuthFlow(profileId: string): ClaudeCodeOAuthFlowSt
                 setPhase("idle")
             } catch (caught) {
                 if (!mounted.current) return
+                const latest = await refreshStatus()
+                if (!mounted.current) return
+                if (latest?.status === ClaudeCodeAuthStatus.CLAUDE_CODE_AUTH_STATUS_AUTHENTICATED) {
+                    setFlow(undefined)
+                    setPhase("idle")
+                    setError(undefined)
+                    return
+                }
                 setError(describeError("complete", caught))
                 setPhase("active")
             } finally {
                 if (mounted.current) setBusy(false)
             }
         },
-        [flow, profileId],
+        [flow, profileId, refreshStatus],
+    )
+
+    const reopenBrowser = useCallback(
+        async (useManualUrl = false) => {
+            if (!flow) return OpenAiCodexBrowserOpenStatus.OPEN_AI_CODEX_BROWSER_OPEN_STATUS_FAILED
+            try {
+                const refreshed = await AccountServiceClient.reopenClaudeCodeSignIn(
+                    ClaudeCodeReopenSignInRequest.create({ profileId, flowId: flow.flowId, useManualUrl }),
+                )
+                if (!mounted.current) return refreshed.browserOpenStatus
+                if (refreshed.flowId === flow.flowId && refreshed.expiresAtMs > 0) {
+                    setFlow(refreshed)
+                }
+                return refreshed.browserOpenStatus
+            } catch {
+                const latest = await refreshStatus()
+                if (mounted.current && latest?.status === ClaudeCodeAuthStatus.CLAUDE_CODE_AUTH_STATUS_AUTHENTICATED) {
+                    setFlow(undefined)
+                    setPhase("idle")
+                    setError(undefined)
+                    return OpenAiCodexBrowserOpenStatus.OPEN_AI_CODEX_BROWSER_OPEN_STATUS_OPENED
+                }
+                throw new Error("Could not reopen browser")
+            }
+        },
+        [flow, profileId, refreshStatus],
     )
 
     const cancel = useCallback(async () => {
@@ -186,6 +223,7 @@ export function useClaudeCodeOAuthFlow(profileId: string): ClaudeCodeOAuthFlowSt
         error: error ? t(operationErrorKeys[error.operation], { diagnostic: error.diagnostic ?? "" }) : undefined,
         signIn,
         complete,
+        reopenBrowser,
         cancel,
         signOut,
         markTimedOut,

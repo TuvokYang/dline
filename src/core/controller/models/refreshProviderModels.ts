@@ -19,7 +19,7 @@ import { Controller } from ".."
  * preview behaviour: their listings either omit metadata or already have a
  * persisted writer.
  */
-const PERSISTED_DISCOVERY_PROVIDER_IDS: ReadonlySet<string> = new Set(["opencode", "antigravity", "moonshot"])
+const PERSISTED_DISCOVERY_PROVIDER_IDS: ReadonlySet<string> = new Set(["opencode", "antigravity", "moonshot", "xai", "xai-grok"])
 
 /**
  * List the model ids a provider currently exposes.
@@ -61,7 +61,9 @@ export async function refreshProviderModels(controller: Controller, request: Pro
         const persist = !imageModelsOnly && PERSISTED_DISCOVERY_PROVIDER_IDS.has(ownerId)
         // Explicit refresh must distinguish an unavailable endpoint from a
         // successful listing. Automatic checks may still serve the last good list.
-        const manualListing = request.forceRefresh && (ownerId === "openai" || ownerId === "moonshot")
+        const manualListing =
+            request.forceRefresh &&
+            (ownerId === "openai" || ownerId === "moonshot" || ownerId === "xai" || ownerId === "xai-grok")
         const throwOnError = !imageModelsOnly && (codex || manualListing)
         const models = await discoverProviderModels(
             providerId,

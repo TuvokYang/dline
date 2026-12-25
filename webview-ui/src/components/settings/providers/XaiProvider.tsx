@@ -1,49 +1,74 @@
-// Mode import removed — no longer needed in profile-driven architecture
-import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import type { ReactNode } from "react"
+import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
+import { type ReactNode, useCallback, useMemo, useState } from "react"
+import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { ApiKeyField } from "../common/ApiKeyField"
-import { ModelInfoView } from "../common/ModelInfoView"
-import { ModelSelector } from "../common/ModelSelector"
+import { BaseUrlField } from "../common/BaseUrlField"
+import { ProfileSection } from "../profile-ui"
 import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
-import { useProviderModels } from "./useProviderModels"
+import { usePendingProviderConfig } from "./usePendingProviderConfig"
+import { XaiModelSettings } from "./XaiModelSettings"
 
 interface XaiProviderProps {
     showModelOptions: boolean
     isPopup?: boolean
-    capabilitySection?: ReactNode
+    imageControls?: ReactNode
     profile: ApiProfile
     onUpdate: (updates: Partial<ApiProfile>) => void
 }
 
-export const XaiProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: XaiProviderProps) => {
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("xai")
-    const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
-    const modelId = modelInfo.id
+/**
+ * xAI (Grok) API-key provider configuration component.
+ * Shares model selection, protocol, thinking and capability controls with
+ * {@link XaiGrokProvider} via {@link XaiModelSettings}.
+ */
+export const XaiProvider = ({ showModelOptions, isPopup, imageControls, profile, onUpdate }: XaiProviderProps) => {
+    const { t } = useUiTranslation()
+    const propConfig = useMemo(() => profile.xai ?? BaseProviderConfig.create(), [profile.xai])
+    const { config: pc, latest, publish } = usePendingProviderConfig(profile.id, propConfig)
+    const updateProfile = useCallback(
+        (updates: Partial<ApiProfile>) => {
+            if (updates.xai) publish(updates.xai)
+            onUpdate(updates)
+        },
+        [onUpdate, publish],
+    )
+    const configToUpdate = useCallback(() => latest(), [latest])
+    const [customUrlToggle, setCustomUrlToggle] = useState<{ profileId: string; enabled: boolean }>()
+    const customUrlEnabled = customUrlToggle?.profileId === profile.id ? customUrlToggle.enabled : !!profile.baseUrl
+
     return (
         <ProviderForm>
-            <ApiKeyField
-                initialValue={profile.apiKey}
-                onChange={(v) => onUpdate({ apiKey: v })}
-                providerName="xAI"
-                signupUrl="https://x.ai/api"
-            />
+            <ProfileSection>
+                <BaseUrlField
+                    enabled={customUrlEnabled}
+                    initialValue={profile.baseUrl}
+                    onChange={(value) => updateProfile({ baseUrl: value || undefined })}
+                    onEnabledChange={(enabled) => setCustomUrlToggle({ profileId: profile.id, enabled })}
+                    placeholder={t("settings.ui.defaultValue", { value: "https://api.x.ai/v1" })}
+                />
+
+                <ApiKeyField
+                    initialValue={profile.apiKey}
+                    onChange={(value) => updateProfile({ apiKey: value })}
+                    providerName="xAI"
+                    signupUrl="https://console.x.ai/team/default/api-keys"
+                />
+            </ProfileSection>
+
             {showModelOptions && (
-                <>
-                    <ModelSelector
-                        models={models}
-                        onChange={(e) =>
-                            onUpdate({
-                                modelId: (e.target as HTMLSelectElement).value,
-                                modelInfo: models[(e.target as HTMLSelectElement).value],
-                            })
-                        }
-                        refresh={catalogRefresh}
-                        selectedModelId={modelId}
-                    />
-                    {capabilitySection}
-                    <ModelInfoView isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
-                </>
+                <XaiModelSettings
+                    config={pc}
+                    configKey="xai"
+                    configToUpdate={configToUpdate}
+                    imageControls={imageControls}
+                    isPopup={isPopup}
+                    listingEnabled={showModelOptions}
+                    onUpdate={updateProfile}
+                    profile={profile}
+                    providerId="xai"
+                    showPricing
+                />
             )}
         </ProviderForm>
     )

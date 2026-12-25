@@ -1,3 +1,4 @@
+import { xaiDefaultModelId, xaiModels } from "@shared/api"
 import {
     ApiProfile,
     type ApiProfilesResponse,
@@ -5,6 +6,7 @@ import {
     ImageGenerationSource,
     type UpdateApiProfilesRequest,
 } from "@shared/proto/dline/profile"
+import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import ApiProfileCard from "../ProviderProfileCard"
@@ -15,7 +17,20 @@ const rpc = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), settings: vi.fn()
 vi.mock("../ProviderUsage", () => ({ ProviderUsage: () => null }))
 vi.mock("@/services/grpc-client", () => ({
     FileServiceClient: { getApiProfiles: rpc.get, updateApiProfiles: rpc.update },
-    ModelsServiceClient: { getAvailableModels: async () => ({ providers: [] }), refreshProviderModels: rpc.list },
+    ModelsServiceClient: {
+        getAvailableModels: async () => ({
+            providers: [
+                {
+                    provider: "xai",
+                    providerName: "xAI",
+                    defaultModelId: xaiDefaultModelId,
+                    models: Object.values(xaiModels),
+                    imageModels: [],
+                },
+            ],
+        }),
+        refreshProviderModels: rpc.list,
+    },
     StateServiceClient: { updateSettings: rpc.settings },
 }))
 
@@ -190,5 +205,76 @@ describe("Profile settings persistence", () => {
         await waitFor(() => expect(speech.checked).toBe(false))
         expect(screen.getByRole("alert").textContent).toBe("Voice change was not saved")
         expect(saved).toMatchObject({ name: "Renamed profile", usedFor: ["act"] })
+    })
+})
+
+describe("xAI provider configuration", () => {
+    it("triggers remote model discovery and exposes context window and thinking controls", async () => {
+        rpc.list.mockClear()
+        const onUpdateProfile = vi.fn()
+        const profile = ApiProfile.create({
+            id: "xai-profile",
+            provider: "xai",
+            apiKey: "xai-key",
+            modelId: "grok-4.7",
+            xai: BaseProviderConfig.create(),
+        })
+
+        render(<ApiProfileEditor onUpdateProfile={onUpdateProfile} profile={profile} />)
+
+        await waitFor(() =>
+            expect(rpc.list).toHaveBeenCalledWith(
+                expect.objectContaining({ providerId: "xai", profileId: "xai-profile", forceRefresh: false }),
+            ),
+        )
+
+        // Flagship grok-4.7 renders ThinkingControl with required thinking (checkbox disabled) and effort selector
+        const enableThinking = await screen.findByLabelText("Enable Thinking")
+        expect(enableThinking).toBeDisabled()
+        expect(screen.getByRole("combobox", { name: "Reasoning Effort" })).toBeVisible()
+
+        // Capability Configuration exposes Context Window Size and Max Output Tokens inputs
+        fireEvent.click(screen.getByRole("button", { name: "Capability Configuration" }))
+        const contextWindow = screen.getByLabelText("Context Window Size") as HTMLInputElement
+        const maxTokens = screen.getByLabelText("Max Output Tokens") as HTMLInputElement
+        expect(contextWindow.value).toBe("500000")
+        expect(maxTokens.value).toBe("128000")
+
+        contextWindow.value = "256000"
+        fireEvent.input(contextWindow)
+        await waitFor(() =>
+            expect(onUpdateProfile).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    xai: expect.objectContaining({
+                        capabilities: expect.objectContaining({ contextWindow: 256_000 }),
+                    }),
+                }),
+            ),
+        )
+    })
+
+    it("allows toggling thinking off on grok-4.3", async () => {
+        const onUpdateProfile = vi.fn()
+        const profile = ApiProfile.create({
+            id: "xai-43",
+            provider: "xai",
+            apiKey: "xai-key",
+            modelId: "grok-4.3",
+            xai: BaseProviderConfig.create(),
+        })
+
+        render(<ApiProfileEditor onUpdateProfile={onUpdateProfile} profile={profile} />)
+
+        const enableThinking = await screen.findByLabelText("Enable Thinking")
+        expect(enableThinking).not.toBeDisabled()
+        fireEvent.click(enableThinking)
+
+        expect(onUpdateProfile).toHaveBeenCalledWith(
+            expect.objectContaining({
+                xai: expect.objectContaining({
+                    reasoning: expect.objectContaining({ enableThinking: false }),
+                }),
+            }),
+        )
     })
 })

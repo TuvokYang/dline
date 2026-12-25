@@ -31,6 +31,7 @@ export type ApiProvider =
     | "fireworks"
     | "asksage"
     | "xai"
+    | "xai-grok"
     | "sambanova"
     | "cerebras"
     | "sapaicore"
@@ -158,7 +159,7 @@ export { sambanovaDefaultModelId } from "../core/api/providers/models/sambanova"
 export { sapAiCoreDefaultModelId } from "../core/api/providers/models/sapaicore"
 export { vertexDefaultModelId, vertexGlobalModels } from "../core/api/providers/models/vertex"
 export { wandbDefaultModelId } from "../core/api/providers/models/wandb"
-export { xaiDefaultModelId } from "../core/api/providers/models/xai"
+export { xaiDefaultModelId, xaiGrokDefaultModelId } from "../core/api/providers/models/xai"
 export { mainlandZAiDefaultModelId } from "../core/api/providers/models/zai-cn"
 export { internationalZAiDefaultModelId } from "../core/api/providers/models/zai-intl"
 
@@ -189,6 +190,7 @@ export type AskSageModelId = string
 export type NebiusModelId = string
 export type WandbModelId = string
 export type XAIModelId = string
+export type XaiGrokModelId = string
 export type SambanovaModelId = string
 export type CerebrasModelId = string
 export type GroqModelId = string
@@ -251,7 +253,7 @@ export { internationalQwenModels } from "../core/api/providers/models/qwen-intl"
 export { sambanovaModels } from "../core/api/providers/models/sambanova"
 export { sapAiCoreModels } from "../core/api/providers/models/sapaicore"
 export { wandbModels } from "../core/api/providers/models/wandb"
-export { xaiModels } from "../core/api/providers/models/xai"
+export { xaiGrokModels, xaiModels } from "../core/api/providers/models/xai"
 export { mainlandZAiModels } from "../core/api/providers/models/zai-cn"
 export { internationalZAiModels } from "../core/api/providers/models/zai-intl"
 export { vertexModels }

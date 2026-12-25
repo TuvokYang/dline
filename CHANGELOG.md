@@ -4,9 +4,11 @@
 
 ### Added
 - 未开始任务时，输入栏可为 Plan 和 Act 临时选择模型、思考强度或预算和服务等级，开始任务时应用这些选择。
+- 新增 Grok Subscription（`xai-grok`）订阅 Provider：支持与 `openai-codex` 一致的 Profile 级 xAI OAuth 登录与自动刷新、与 xAI 共享的 Grok 模型与 Responses/Chat Completions 协议配置，以及订阅套餐、周/月配额窗口与正数预付余额查询。
 
 ### Changed
 - 「能力配置」集中管理 Web 工具和各 Profile 的图像生成开关与图像来源，全局图像生成关闭时不显示这些控件。
+- 升级 xAI Provider：更新至 Grok 4.7/4.6/4.5/4.3/4.20 系列模型，接入 `/v1/models` 远程拉取，默认支持 Responses API 与托管网页搜索，并补全上下文窗口、能力覆盖、分档定价与思考强度配置。
 
 ### Fixed
 - 切换任务模型时保留已配置的模型能力、上下文窗口和思考设置，当前模型不支持的配置在运行时跳过。

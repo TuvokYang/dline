@@ -53,6 +53,7 @@ export const PROFILE_PROVIDER_KEYS: Partial<Record<string, keyof ApiProfile>> = 
     "vscode-lm": "vscodeLm",
     wandb: "wandb",
     xai: "xai",
+    "xai-grok": "xaiGrok",
     zai: "zai",
     opencode: "opencode",
     antigravity: "antigravity",

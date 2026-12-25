@@ -3,6 +3,7 @@ import {
     type OpenAiCodexAuthFlow,
     OpenAiCodexAuthStatus,
     type OpenAiCodexAuthStatusResponse,
+    OpenAiCodexBrowserOpenStatus,
     OpenAiCodexFlowStatus,
 } from "@shared/proto/dline/account"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -105,6 +106,10 @@ export function useOpenAiCodexOAuthFlow(profileId: string) {
             const currentFlow = flowRef.current
             const outcome = response.lastFlowOutcome
             if (currentFlow && outcome?.flowId === currentFlow.flowId) {
+                if (outcome.status === OpenAiCodexFlowStatus.OPEN_AI_CODEX_FLOW_STATUS_COMPLETED) {
+                    setClosed()
+                    return
+                }
                 if (outcome.status === OpenAiCodexFlowStatus.OPEN_AI_CODEX_FLOW_STATUS_TIMED_OUT) {
                     setActionError("settings.ui.auth.timeoutError")
                     setDialog({ phase: "timed-out", flow: currentFlow })
@@ -224,11 +229,35 @@ export function useOpenAiCodexOAuthFlow(profileId: string) {
                 if (isCurrent(targetProfileId, epoch)) applyStatus(response)
             } catch {
                 if (!isCurrent(targetProfileId, epoch)) return
-                if (Date.now() >= flow.expiresAtMs) {
-                    setDialog({ phase: "timed-out", flow })
+                let latest: OpenAiCodexAuthStatusResponse | undefined
+                try {
+                    latest = await AccountServiceClient.getOpenAiCodexAuthStatus({ profileId: targetProfileId })
+                } catch {
+                    latest = undefined
+                }
+                if (!isCurrent(targetProfileId, epoch)) return
+                if (latest && latest.profileId === targetProfileId) {
+                    const outcome = latest.lastFlowOutcome
+                    const flowEnded =
+                        outcome?.flowId === flow.flowId &&
+                        (outcome.status === OpenAiCodexFlowStatus.OPEN_AI_CODEX_FLOW_STATUS_COMPLETED ||
+                            outcome.status === OpenAiCodexFlowStatus.OPEN_AI_CODEX_FLOW_STATUS_TIMED_OUT ||
+                            outcome.status === OpenAiCodexFlowStatus.OPEN_AI_CODEX_FLOW_STATUS_FAILED ||
+                            outcome.status === OpenAiCodexFlowStatus.OPEN_AI_CODEX_FLOW_STATUS_CANCELLED)
+                    if (isOpenAiCodexAuthenticated(latest.status) || flowEnded) {
+                        applyStatus(latest)
+                        return
+                    }
+                    if (latest.activeFlow?.flowId === flow.flowId) {
+                        flowRef.current = latest.activeFlow
+                    }
+                }
+                const currentFlow = flowRef.current ?? flow
+                if (Date.now() >= currentFlow.expiresAtMs) {
+                    setDialog({ phase: "timed-out", flow: currentFlow })
                     setActionError("settings.ui.auth.timeoutError")
                 } else {
-                    setDialog({ phase: "active", flow })
+                    setDialog({ phase: "active", flow: currentFlow })
                     setActionError("settings.ui.auth.finishError")
                 }
             } finally {
@@ -237,6 +266,47 @@ export function useOpenAiCodexOAuthFlow(profileId: string) {
         },
         [applyStatus, invalidatePendingResponses, isCurrent],
     )
+
+    const reopenBrowser = useCallback(async () => {
+        const flow = flowRef.current
+        if (!flow) return OpenAiCodexBrowserOpenStatus.OPEN_AI_CODEX_BROWSER_OPEN_STATUS_FAILED
+        const targetProfileId = flow.profileId
+        const epoch = lifecycleEpochRef.current
+        statusSequenceRef.current += 1
+        try {
+            const refreshed = await AccountServiceClient.reopenOpenAiCodexSignIn({
+                profileId: targetProfileId,
+                flowId: flow.flowId,
+            })
+            if (!isCurrent(targetProfileId, epoch)) return refreshed.browserOpenStatus
+            statusSequenceRef.current += 1
+            if (refreshed.profileId === targetProfileId && refreshed.flowId === flow.flowId && refreshed.expiresAtMs > 0) {
+                flowRef.current = refreshed
+                setDialog((current) => {
+                    if (current.phase === "closed") return current
+                    const nextPhase = current.phase === "completing" ? "completing" : "active"
+                    return { phase: nextPhase, flow: refreshed }
+                })
+            }
+            return refreshed.browserOpenStatus
+        } catch {
+            if (isCurrent(targetProfileId, epoch)) {
+                try {
+                    const latest = await AccountServiceClient.getOpenAiCodexAuthStatus({ profileId: targetProfileId })
+                    if (isCurrent(targetProfileId, epoch) && latest.profileId === targetProfileId) {
+                        const ended = latest.lastFlowOutcome?.flowId === flow.flowId
+                        if (isOpenAiCodexAuthenticated(latest.status) || ended) {
+                            applyStatus(latest)
+                            return OpenAiCodexBrowserOpenStatus.OPEN_AI_CODEX_BROWSER_OPEN_STATUS_OPENED
+                        }
+                    }
+                } catch {
+                    // Fall through so the dialog surfaces the browser error.
+                }
+            }
+            throw new Error("Could not reopen browser")
+        }
+    }, [applyStatus, isCurrent])
 
     const importCredential = useCallback(
         async (oauthJson: string) => {
@@ -314,6 +384,7 @@ export function useOpenAiCodexOAuthFlow(profileId: string) {
         busy,
         start,
         complete,
+        reopenBrowser,
         importCredential,
         cancel,
         signOut,
