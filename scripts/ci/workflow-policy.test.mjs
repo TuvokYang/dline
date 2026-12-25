@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 import yaml from "js-yaml"
 import { POLL_MINUTES } from "./production-gate.mjs"
-import { hasTestedPackages, isReusedTestRun, resolveTestExecution } from "./workflow-policy.mjs"
+import { hasTestedPackages, resolveTestExecution } from "./workflow-policy.mjs"
 
 const before = "a".repeat(40)
 const head = "b".repeat(40)
@@ -146,32 +146,6 @@ test("the dev reuse policy never accepts a main branch ref", async () => {
     assert.deepEqual(ports.requests, [])
 })
 
-const reuseOnlyJobs = [
-    { name: "Resolve test execution", conclusion: "success" },
-    { name: "TypeScript", conclusion: "skipped" },
-    { name: "Package VSIX", conclusion: "skipped" },
-    { name: "E2E", conclusion: "skipped" },
-]
-
-test("only a successful reuse-only gate suppresses duplicate Insiders publication", () => {
-    assert.equal(isReusedTestRun(reuseOnlyJobs), true)
-    assert.equal(
-        isReusedTestRun(reuseOnlyJobs.map((job) => (job.name === "TypeScript" ? { ...job, name: "Checks" } : job))),
-        true,
-    )
-    for (const jobs of [
-        [],
-        reuseOnlyJobs.slice(1),
-        reuseOnlyJobs.filter((job) => job.name !== "TypeScript"),
-        reuseOnlyJobs.map((job) => ({ ...job, conclusion: "success" })),
-        reuseOnlyJobs.map((job) => (job.name === "TypeScript" ? { ...job, conclusion: "failure" } : job)),
-        reuseOnlyJobs.map((job) => (job.name === "Resolve test execution" ? { ...job, conclusion: "failure" } : job)),
-        [...reuseOnlyJobs, { name: "Vitest", conclusion: "success" }],
-    ]) {
-        assert.equal(isReusedTestRun(jobs), false)
-    }
-})
-
 const workflow = (name) => yaml.load(readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8"))
 
 test("no branch push or PR starts Main Tests or Publish Production", () => {
@@ -303,25 +277,50 @@ test("the publication watcher outlasts the configured production test stages", (
     assert.ok(workflow("release").jobs["verify-tests"]["timeout-minutes"] > POLL_MINUTES)
 })
 
-test("normal successful dev Tests still automatically publish their tested Insiders artifacts", () => {
+test("only an insiders-v tag triggers Insiders publication against current dev head", () => {
     const insiders = workflow("publish-insiders")
-    assert.deepEqual(Object.keys(insiders.on), ["workflow_run"])
-    assert.deepEqual(insiders.on.workflow_run, { workflows: ["Tests"], types: ["completed"] })
-    const verify = insiders.jobs["verify-insiders"]
-    const condition = verify.if.replace(/\s+/g, " ").trim()
-    assert.equal(
-        condition,
-        "github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'dev'",
-    )
-    const downloads = verify.steps.filter((step) => step.uses?.startsWith("actions/download-artifact@"))
-    assert.equal(downloads.length, 2)
-    for (const download of downloads) {
-        assert.equal(download.with["run-id"], "${{ github.event.workflow_run.id }}")
-        assert.equal(download.if, "steps.trigger.outputs.eligible == 'true'")
-    }
+    assert.deepEqual(Object.keys(insiders.on), ["push"])
+    assert.deepEqual(insiders.on.push, { tags: ["insiders-v*"] })
+    assert.ok(!Object.hasOwn(insiders.on, "workflow_run"))
+    const verifySteps = insiders.jobs["verify-tag"].steps
+    const verifyRun = verifySteps.map((step) => step.run ?? "").join("\n")
+    assert.match(verifyRun, /git fetch --no-tags origin refs\/heads\/main:refs\/remotes\/origin\/main/)
+    assert.match(verifyRun, /version-change\.mjs dev-baseline/)
+    assert.match(verifyRun, /ref\/heads\/dev/)
+    const packageCiRun = workflow("package")
+        .jobs["package-ci"].steps.map((step) => step.run ?? "")
+        .join("\n")
+    assert.match(packageCiRun, /git fetch --no-tags origin refs\/heads\/main:refs\/remotes\/origin\/main/)
+    assert.equal(insiders.jobs.tests.uses, "./.github/workflows/test.yml")
+    assert.equal(insiders.jobs.tests.with.package_channel, "insiders")
     for (const job of ["publish-draft", "publish-registries"]) {
-        assert.equal(insiders.jobs[job].if, "needs.verify-insiders.outputs.eligible == 'true'")
+        assert.deepEqual(insiders.jobs[job].needs, ["verify-tag", "tests"])
+        assert.equal(insiders.jobs[job].if, undefined)
     }
+    assert.equal(insiders.jobs["publish-registries"].with.release_tag, "${{ needs.verify-tag.outputs.tag }}")
+    const draftRun = insiders.jobs["publish-draft"].steps.map((step) => step.run ?? "").join("\n")
+    assert.match(draftRun, /extract-changelog-section\.mjs --version current/)
     const registries = workflow("publish-vsix-registries")
     assert.equal(registries.on.workflow_call.inputs.tests_run_id, undefined)
+    assert.equal(registries.on.workflow_call.inputs.release_tag.required, false)
+    const verifySourceEnv = registries.jobs["verify-source"].steps.find((step) => step.id === "source").env
+    for (const stale of [
+        "TESTED_CONCLUSION",
+        "TESTED_EVENT",
+        "TESTED_BRANCH",
+        "TESTED_REPOSITORY",
+        "TESTED_WORKFLOW",
+        "TESTED_SHA",
+    ]) {
+        assert.equal(verifySourceEnv[stale], undefined)
+    }
+    const registryRun = registries.jobs["verify-source"].steps.map((step) => step.run ?? "").join("\n")
+    assert.match(registryRun, /refs\/tags\/insiders-v/)
+    const releaseDraft = workflow("release-draft")
+    const releaseRun = releaseDraft.jobs.release.steps.map((step) => step.run ?? "").join("\n")
+    assert.match(releaseRun, /extract-changelog-section\.mjs --version current/)
+    for (const name of ["release-draft", "publish-insiders"]) {
+        const jobs = workflow(name).jobs
+        assert.ok(Object.values(jobs).some((job) => job.uses === "./.github/workflows/test.yml"))
+    }
 })

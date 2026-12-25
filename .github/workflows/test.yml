@@ -19,6 +19,21 @@ on:
         required: false
         default: auto
     outputs:
+      artifact_name:
+        description: Tested default-publisher VSIX artifact.
+        value: ${{ jobs.package.outputs.artifact_name }}
+      asset_name:
+        description: Default-publisher VSIX filename.
+        value: ${{ jobs.package.outputs.asset_name }}
+      version:
+        description: Version read from the packaged VSIX manifest.
+        value: ${{ jobs.package.outputs.version }}
+      sha256:
+        description: SHA-256 of the default-publisher VSIX.
+        value: ${{ jobs.package.outputs.sha256 }}
+      commit_sha:
+        description: Exact packaged commit SHA.
+        value: ${{ jobs.package.outputs.commit_sha }}
       marketplace_artifact_name:
         description: Tested Marketplace VSIX artifact.
         value: ${{ jobs.package-marketplace.outputs.artifact_name }}

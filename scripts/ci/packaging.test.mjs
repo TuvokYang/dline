@@ -8,7 +8,6 @@ import { runInNewContext } from "node:vm"
 import { createDistributionManifest } from "../extension-manifest-identity.mjs"
 import { PACKAGE_DOCUMENTS, withPackageDocs } from "../package-docs.mjs"
 import { withSignalSafeCleanup } from "../signal-safe-cleanup.mjs"
-import { UNRELEASED_SECTION } from "../vsix-changelog.mjs"
 
 const require = createRequire(import.meta.url)
 const { ChangelogProcessor, ReadmeProcessor } = require("@vscode/vsce/out/package.js")
@@ -215,7 +214,7 @@ test("an Unreleased build with no recorded changes states that per language inst
     let englishNotes = ""
     let chineseNotes = ""
     await withPackageDocs(
-        { ...state.request, section: UNRELEASED_SECTION },
+        { ...state.request, section: "current" },
         () => {
             englishNotes = state.files.get(outputPaths.changelogEnglish).toString("utf8")
             chineseNotes = state.files.get(outputPaths.changelogChinese).toString("utf8")
@@ -497,7 +496,7 @@ test("Marketplace Stable preserves shortcuts and redirects them only to its own 
         if (binding.command !== "editor.action.submitComment") assert.ok(commands.has(binding.command), binding.command)
     }
     assert.deepEqual(manifest, original)
-    const insiders = createDistributionManifest(manifest, "dline-insiders", "0.15.1234567890")
+    const insiders = createDistributionManifest(manifest, "dline-insiders", "0.17.9")
     assert.deepEqual(
         insiders.contributes.keybindings.map((binding) => binding.command),
         ["editor.action.submitComment"],

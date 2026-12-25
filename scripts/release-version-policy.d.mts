@@ -7,4 +7,4 @@ export interface ReleaseVersion {
 export function parseReleaseVersion(version: string): ReleaseVersion
 export function isPreReleaseMinor(minor: number): boolean
 export function assertChannelVersion(channel: "production" | "pre-release", version: string): void
-export function createInsidersVersion(packageVersion: string, nowMs?: number): string
+export function createInsidersVersion(packageVersion: string, count: number): string

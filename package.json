@@ -2,7 +2,7 @@
     "name": "dline",
     "displayName": "Dline",
     "description": "Comprehensive multi-task automated coding agent with per-task model Profiles, persistent state, scoped capabilities, and global approval settings with per-action granularity.",
-    "version": "0.16.0",
+    "version": "0.17.0",
     "icon": "assets/icons/icon.png",
     "engines": {
         "vscode": "^1.134.0"
@@ -424,8 +424,9 @@
         "vsix": "node scripts/package-vsix.mjs",
         "vsix:vscode-marketplace": "node scripts/package-vsix.mjs --registry vscode-marketplace --publisher tuvokyangdline",
         "vsix:dev": "node scripts/package-dev.mjs",
-        "changelog:append": "node scripts/append-history.mjs",
         "changelog:check": "node scripts/extract-changelog-section.mjs --check",
+        "version:check": "node scripts/version-change.mjs check",
+        "version:status": "node scripts/version-change.mjs status",
         "protos": "node scripts/build-proto.mjs",
         "watch:protos": "node scripts/build-proto.mjs --watch",
         "protos-python": "node scripts/build-python-proto.mjs",

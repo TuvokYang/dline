@@ -22,7 +22,7 @@ fix directly on dev, or use an independent bugfix branch
   -> sync the settled release line into dev before the next promotion
 ```
 
-A hotfix does not authorize new features, a feature/bugfix PR to `main`, or a production tag from an old detached tag. A small release fix — a release-metadata correction, a test-authoring defect (a wrong expectation, fixture, mock, selector, timing assumption or harness detail with no product change), or a targeted fix that does not need the integrated `dev` gate — is committed directly on `main` under `repository-and-release` §8 once verified locally; it does not enter `dev` or Insiders and does not use this workflow. Only a product defect that needs `dev` integration follows the path below.
+A hotfix does not authorize new features, a feature/bugfix PR to `main`, or a production tag from an old detached tag. A small release fix — a release-metadata correction, a test-authoring defect (a wrong expectation, fixture, mock, selector, timing assumption or harness detail with no product change), or a targeted fix that does not need the integrated `dev` gate — is committed directly on `main` under `repository-and-release` §4 once verified locally; it does not enter `dev` or Insiders and does not use this workflow. Only a product defect that needs `dev` integration follows the path below.
 
 ## 1. Establish the production baseline
 
@@ -42,24 +42,24 @@ Commit, push, and PR creation are separate operations. The ordinary hotfix PR ba
 
 ## 3. Complete the dev gate, promote, and finalize patch release files on main
 
-Do not bump the production patch version or freeze production changelog/What's New on `dev`; keep `dev` on `## [Unreleased]` (or its odd-minor line) so it does not conflict with `dev` versions.
+Do not bump the production patch version or freeze production changelog/What's New on `dev`; keep `dev` on `## [Unreleased]` and its odd-minor rolling version.
 
 Ensure the fix is integrated into `dev` (directly or through an independent PR) and passes the complete integrated `dev` gate on the exact candidate commit.
 
 Only after the `dev` gate passes, load `release` to:
 
 1. squash the verified `dev` commit onto `main`;
-2. finalize the patch version (`X.Y.(Z+1)` — the next patch of the current even production minor), bilingual `CHANGELOG` (`## [X.Y.(Z+1)]`), and bilingual `WHATS_NEW` (`## X.Y.(Z+1)`) **on `main`** strictly relative to the preceding production release `vX.Y.Z`;
+2. freeze the current `## [Unreleased]` sections and finalize the patch version (`X.Y.(Z+1)` — the next patch of the current even production minor), bilingual `CHANGELOG` (`## [X.Y.(Z+1)]`), and bilingual `WHATS_NEW` (`## X.Y.(Z+1)`) **on `main`** strictly relative to the preceding production release `vX.Y.Z`;
 3. verify non-release-metadata tree equality against `<verified-dev-sha>`, `changelog:check`, `vite-whats-new.test.ts`, and `check-types`, then commit `release: dev <short-dev-sha>` and push `main`; apply any small release fixes directly on `main` and verify them locally as `release` describes;
-4. create/push the production `vX.Y.(Z+1)` tag at the final verified `main` head, then sync the settled release line into `dev` without blindly using `-s ours`: preserve `main`'s release fixes while keeping `dev`'s rolling release metadata, per `release` section 7.
+4. create/push the production `vX.Y.(Z+1)` tag at the final verified `main` head, then merge-sync the settled release line into `dev` with a plain merge (never squash or `-s ours`; see `release` §7): keep `main`'s release fixes and resolve the eight metadata files by role (`dev` `HEAD` for package/lock and current `Unreleased` changelogs, `main` `MERGE_HEAD` for both histories, and merged bilingual What's New keeping `## Unreleased` above `main`'s released `## X.Y.(Z+1)` sections).
 
 Follow the automatic validation, functional-test, GitHub Release and enabled-registry stages in `release`. Do not rebuild or manually replace the release VSIX, or invoke the separate manual override as a normal hotfix step.
 
-## 5. When dev contains changes that cannot ship
+## 4. When dev contains changes that cannot ship
 
-Stop. The default hotfix path cannot selectively publish an older product state while preserving the required ancestry.
+Stop. The default hotfix path cannot selectively publish an older product state while keeping the production tag on verified `main` history.
 
-Before continuing, obtain explicit approval for a release-candidate and back-merge strategy that defines:
+Before continuing, obtain explicit approval for a release-candidate and release-sync strategy that defines:
 
 - the exact branch and base commit;
 - how the fix enters both `dev` and `main`;
@@ -70,6 +70,6 @@ Before continuing, obtain explicit approval for a release-candidate and back-mer
 
 Do not invent a detached-tag cherry-pick path and do not weaken the production workflow's `main` ancestry check.
 
-## 6. Final report
+## 5. Final report
 
-Report the fixed behavior, patch version, source and destination SHAs, dev gate evidence, production workflow status, released VSIX identity, and any back-merge or follow-up work.
+Report the fixed behavior, patch version, source and destination SHAs, dev gate evidence, production workflow status, released VSIX identity, and any release sync or follow-up work.

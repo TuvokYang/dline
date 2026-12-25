@@ -29,13 +29,11 @@ const PROJECT_ROOT = path.join(__dirname, "..")
 const PACKAGE_JSON_PATH = path.join(PROJECT_ROOT, "package.json")
 
 /**
- * Formal release tags: production `vX.Y.Z` and pre-release `dev-vX.Y.Z`.
- *
- * Both name a released changelog section, so a local build of that commit
- * documents it. The packaged version keeps its own strategy, which this
- * pattern does not change.
+ * Production tag: `vX.Y.Z` names its frozen released changelog section.
+ * Development tags, Insiders builds and untagged commits read the single
+ * current `Unreleased` section while displaying their packaged version.
  */
-const RELEASE_TAG_PATTERN = /^(?:dev-)?v(\d+\.\d+\.\d+)$/
+const PRODUCTION_TAG_PATTERN = /^v(\d+\.\d+\.\d+)$/
 
 /** Selector for the single section the maintained notes currently hold. */
 const CURRENT_SECTION = "current"
@@ -82,17 +80,16 @@ function getExactTag() {
  * Content section this development build documents.
  *
  * A development package keeps its own version strategy (the packaged manifest
- * version may carry a hash suffix), so the notes are separate from it: a formal
- * version tag, production `vX.Y.Z` or pre-release `dev-vX.Y.Z`, names the
- * released section. Any other commit documents whatever section the maintained
- * notes currently hold: `Unreleased` during development, or the frozen candidate
- * between version preparation and publication.
+ * version may carry a hash suffix), so the notes are separate from it: only a
+ * production `vX.Y.Z` tag names its frozen released section. Pre-release,
+ * Insiders and untagged commits document the single current section, normally
+ * `Unreleased`.
  *
  * @param {string|null} tag Exact tag at HEAD.
  * @returns {string}
  */
 function selectChangelogSection(tag) {
-    return tag?.match(RELEASE_TAG_PATTERN)?.[1] ?? CURRENT_SECTION
+    return tag?.match(PRODUCTION_TAG_PATTERN)?.[1] ?? CURRENT_SECTION
 }
 
 /**

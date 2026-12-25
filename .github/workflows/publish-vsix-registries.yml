@@ -12,7 +12,7 @@ on:
         type: string
         required: true
       release_tag:
-        description: Exact release tag for pre-release and Production (unused for Insiders).
+        description: Exact release tag for Insiders, pre-release, and Production.
         type: string
         required: false
         default: ""
@@ -71,7 +71,6 @@ jobs:
       EXPECTED_PUBLISHER: ${{ matrix.registry == 'vscode-marketplace' && 'tuvokyangdline' || 'tuvokyang' }}
     steps:
       - name: Checkout release tag
-        if: inputs.channel != 'insiders'
         uses: actions/checkout@v6
         with:
           ref: ${{ inputs.release_tag }}
@@ -87,12 +86,6 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           REQUESTED_TAG: ${{ github.event.inputs.tag }}
           REQUESTED_REASON: ${{ github.event.inputs.reason }}
-          TESTED_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          TESTED_EVENT: ${{ github.event.workflow_run.event }}
-          TESTED_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          TESTED_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
-          TESTED_WORKFLOW: ${{ github.event.workflow_run.path }}
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -105,16 +98,25 @@ jobs:
           manual_override=false
           case "$CHANNEL" in
             insiders)
-              if [[ "$GITHUB_EVENT_NAME" != 'workflow_run' || "$TESTED_CONCLUSION" != 'success' || "$TESTED_EVENT" != 'push' || "$TESTED_BRANCH" != 'dev' || "$TESTED_REPOSITORY" != "$GITHUB_REPOSITORY" || "$TESTED_WORKFLOW" != '.github/workflows/test.yml' || "$TESTED_SHA" != "$COMMIT_SHA" ]]; then
-                echo "Error: Insiders requires a successful Tests push run for this repository's dev branch and exact commit."
+              if [[ "$GITHUB_EVENT_NAME" != 'push' || ! "$GITHUB_REF" =~ ^refs/tags/insiders-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+                echo "Error: Insiders requires an exact insiders-v<version> tag push."
                 exit 1
               fi
-              if [[ ! "$ASSET_NAME" =~ ^dline-insiders-[0-9]+\.[0-9]+\.[0-9]+\.vsix$ ]]; then
-                echo "Error: Insiders VSIX filename does not match the channel."
+              version="${BASH_REMATCH[1]}"
+              expected_tag="insiders-v${version}"
+              expected_asset="dline-insiders-${version}.vsix"
+              if [[ "$RELEASE_TAG" != "$expected_tag" || "$ASSET_NAME" != "$expected_asset" ]]; then
+                echo "Error: Insiders tag or VSIX filename does not match the tag version."
                 exit 1
               fi
+              tag_sha=$(git rev-parse --verify "${RELEASE_TAG}^{commit}")
+              if [[ "$tag_sha" != "$COMMIT_SHA" ]]; then
+                echo "Error: Insiders tag commit '$tag_sha' differs from verified commit '$COMMIT_SHA'."
+                exit 1
+              fi
+              echo "version=$version" >> "$GITHUB_OUTPUT"
               branch=dev
-              expected_artifact="registry-vsix-${COMMIT_SHA}"
+              expected_artifact="dline-vsix-${COMMIT_SHA}"
               ;;
             pre-release|production)
               if [[ "$CHANNEL" == 'pre-release' ]]; then
@@ -235,7 +237,7 @@ jobs:
             .displayName == $display_name and
             (.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and
             (
-              ($channel == "insiders" and .preview == true and $asset == ("dline-insiders-" + .version + ".vsix")) or
+              ($channel == "insiders" and .preview == true and .version == $version and $asset == ("dline-insiders-" + .version + ".vsix")) or
               ($channel == "pre-release" and .preview != true and .version == $version) or
               ($channel == "production" and .preview != true and .version == $version)
             )

@@ -60,15 +60,6 @@ export async function resolveTestExecution(context, ports) {
     }
 }
 
-/** A normal successful Tests run must still publish; only the explicit reuse-only run is suppressed. */
-export function isReusedTestRun(jobs) {
-    return (
-        jobs.some((job) => job.name === "Resolve test execution" && job.conclusion === "success") &&
-        jobs.some((job) => ["Checks", "TypeScript"].includes(job.name) && job.conclusion === "skipped") &&
-        jobs.filter((job) => job.name !== "Resolve test execution").every((job) => job.conclusion === "skipped")
-    )
-}
-
 function command(file, args) {
     return execFileSync(file, args, {
         encoding: "utf8",
@@ -108,23 +99,8 @@ async function main(action, env) {
                 listArtifacts: (runId) => artifacts(repository, runId),
             },
         )
-    } else if (action === "insiders-gate") {
-        const runId = String(event.workflow_run?.id ?? "")
-        if (env.GITHUB_EVENT_NAME !== "workflow_run" || !/^[1-9][0-9]*$/.test(runId)) {
-            throw new Error("Expected a completed Tests workflow event.")
-        }
-        const pages = JSON.parse(
-            command("gh", ["api", "--paginate", "--slurp", `repos/${repository}/actions/runs/${runId}/jobs?per_page=100`]),
-        )
-        const reused = isReusedTestRun(pages.flatMap((page) => page.jobs))
-        result = {
-            eligible: reused ? "false" : "true",
-            reason: reused
-                ? "Skipping duplicate Insiders publication for a reused test gate."
-                : "Normal tested Insiders publication remains eligible.",
-        }
     } else {
-        throw new Error("Expected test-gate or insiders-gate.")
+        throw new Error("Expected test-gate.")
     }
     for (const [key, value] of Object.entries(result)) {
         if (/[\r\n]/.test(value)) throw new Error("Workflow outputs must contain a single line.")

@@ -5,14 +5,14 @@ description: Use when a verified dev candidate is ready for production promotion
 
 # Production Release
 
-Squash a verified `dev` candidate onto `main`, finalize the production version, bilingual changelogs, and bilingual What's New on `main` relative to the preceding production release, commit `release: dev <short-dev-sha>`, apply any small release fixes directly on `main`, create the production tag at the final `main` head, observe the validation/publication chain, and sync the settled release line into `dev`. A release line on `main` is the squash commit plus any release-fix commits, never the `dev` history. Do not bump the production version or freeze production release notes on `dev` beforehand; finalizing release files on `main` after the squash prevents conflicts with `dev`'s rolling `Unreleased` and odd-minor pre-release line.
+Squash a verified `dev` candidate onto `main`, finalize the production version, bilingual changelogs, and bilingual What's New on `main` relative to the preceding production release, commit `release: dev <short-dev-sha>`, apply any small release fixes directly on `main`, create the production tag at the final `main` head, observe the validation/publication chain, and sync the settled release line into `dev` by plain merge (never squash or `-s ours`). A release line on `main` is the squash commit plus any release-fix commits, never the `dev` history. Do not bump the production version or freeze production release notes on `dev` beforehand; finalizing release files on `main` after the squash prevents conflicts with `dev`'s rolling `Unreleased` and odd-minor pre-release line.
 
 Follow `repository-and-release`, and follow the shared release-file formatting and consistency rules in `dev-version-bump` when writing the production files on `main`. Discover repository identity, remote URLs and writable destinations from the current checkout.
 
 ## Preconditions
 
 - The integrated `dev` commit is unambiguous and the working tree used for verification is clean.
-- `dev` remains on its development state (`## [Unreleased]` or its odd-minor pre-release line); production even-minor version bumps are not pre-committed on `dev`.
+- `dev` remains on its development state (`## [Unreleased]` and an odd-minor rolling package/lock version, never an even production version); production version bumps are not pre-committed on `dev`.
 - The target production version `X.Y.Z` has an even minor, follows the non-decreasing version policy in `repository-and-release`, and has no existing local or remote `vX.Y.Z` tag.
 - No unresolved release blocker or unrelated work is being included.
 - Small release fixes discovered after the squash or after publication are applied directly on `main` and verified locally; they do not need a `dev` round trip for validation.
@@ -39,15 +39,15 @@ git rev-parse refs/remotes/<remote>/main
 git merge-base refs/remotes/<remote>/dev refs/remotes/<remote>/main
 ```
 
-Record those exact remote `dev` and `main` SHAs, their merge base, and the changes proposed for promotion. Use the fully qualified refs for every diff, ancestry check, gate binding, and promotion preview; bare local `dev`/`main` refs are not remote facts.
+Record those exact remote `dev` and `main` SHAs, their merge base, and the changes proposed for promotion. Use the fully qualified refs for every diff, sync-record check, gate binding, and promotion preview; bare local `dev`/`main` refs are not remote facts.
 
-The remote `main` head must already be an ancestor of the remote `dev` head:
+The remote `dev` head must already record the current remote `main` release line through its latest plain-merge sync (`sync: bring main <short-main-sha> into dev`):
 
 ```text
-git merge-base --is-ancestor refs/remotes/<remote>/main refs/remotes/<remote>/dev
+git log --oneline -20 refs/remotes/<remote>/dev
 ```
 
-A failure means the previous release line has not been synced into `dev`. Stop and complete that sync on `dev` first as described in section 7, preserving `main`'s release fixes; squashing on top of it would reapply already-released changes or drop main-only fixes.
+Find the `sync: bring main <short-main-sha> into dev` merge commit matching the current remote `main` head; `git rev-list --parents -n 1` must show the pre-sync `dev` head as first parent and the named `main` commit as second parent. Confirm `main`'s release fixes outside the eight release-metadata files are present in `dev`; a squash or `-s ours` record that lost `main` fixes is not a valid sync. A missing sync record or missing content means the previous release line has not been synced into `dev`; stop and complete that sync on `dev` first as described in section 7. Squashing on top of it would reapply already-released changes or drop main-only fixes.
 
 ## 2. Establish the production baseline and target version
 
@@ -93,16 +93,16 @@ Show the user:
 
 - `<repository>` and the resolved destination URL;
 - verified `dev` SHA, current remote `main` SHA, preceding production tag `<previous-release-tag>`, and target production version `X.Y.Z`;
-- the squash method (`git merge --squash <verified-dev-sha>` onto `main`), followed by finalizing `package.json`, `package-lock.json`, bilingual `CHANGELOG` (`## [X.Y.Z]`), history archive (if `<previous-release-tag>` is not yet archived), and bilingual `WHATS_NEW` (`## X.Y.Z`) on `main` strictly relative to `<previous-release-tag>`;
+- the squash method (`git merge --squash <verified-dev-sha>` onto `main`), followed by freezing the current `## [Unreleased]` sections to `## [X.Y.Z]` in bilingual `CHANGELOG` and `## X.Y.Z` in bilingual `WHATS_NEW`, archiving history if `<previous-release-tag>` is not yet archived, and finalizing `package.json`/`package-lock.json` on `main` strictly relative to `<previous-release-tag>`;
 - the exact subject `release: dev <short-dev-sha>` using `git rev-parse --short <verified-dev-sha>` and a grouped summary of user-visible changes from the bilingual changelog; omit version numbers and tag names from both the subject and body, as required by `repository-and-release` §1;
 - `git diff --stat refs/remotes/<remote>/main <verified-dev-sha>`, the change set entering `main`;
 - any known small release fixes to apply directly on `main` before the tag, each verified locally;
 - the production tag at the final `main` head after those release fixes, without waiting for a `dev` sync;
-- the later release sync into `dev`: a content-preserving merge when `main` carries release fixes, or `git merge -s ours` only when `main` added nothing outside the eight release-metadata files;
+- the later release sync into `dev`: a plain merge commit `sync: bring main <short-main-sha> into dev` (`git merge <main-sha>`, never squash or `-s ours`) that brings every `main` fix into `dev` while resolving the eight metadata files by role (`dev` `HEAD` for package/lock and current `Unreleased` changelogs, `main` `MERGE_HEAD` for both histories, and merged bilingual What's New keeping `## Unreleased` above `main`'s released `## X.Y.Z` sections);
 - verification evidence;
 - recovery approach if the destination changes before the write.
 
-Confirm explicit authorization for the `main` squash/commit, `main` push, each `main` release-fix commit and push, production tag creation and push, and the `dev` sync merge and push as distinct operations. Approval for one does not cover the others; a user instruction can explicitly authorize several, and an already granted scope need not be asked again. This workflow grants none. If a hosting platform represents promotion as a PR, ensure the production release metadata is finalized on the squashed `main` candidate rather than pre-bumping production files on `dev`, and complete the release sync into `dev` afterward.
+Confirm explicit authorization for the `main` squash/commit, `main` push, each `main` release-fix commit and push, production tag creation and push, and the `dev` merge-sync commit and push as distinct operations.
 
 ## 5. Squash onto main, finalize release files, and apply release fixes
 
@@ -110,17 +110,21 @@ Perform only the approved operations in the steps below, stopping before any wri
 
 On a checkout of `main` that matches `refs/remotes/<remote>/main`:
 
-1. Archive the preceding production release version `<previous-version>` into `docs/changelog/history.zh-CN.md` and `docs/changelog/history.en.md` if `main`'s pre-squash current changelog holds `## [<previous-version>]` and it is not already recorded in history (`npm run changelog:append -- --version <previous-version> --dry-run`, then without `--dry-run`; never archive `Unreleased` or unshipped dev pre-releases).
+1. If `main`'s pre-squash current changelog holds `## [<previous-version>]` and it is not already recorded in `docs/changelog/history.zh-CN.md` / `docs/changelog/history.en.md`, archive it first with `node scripts/version-change.mjs archive --version <previous-version>` (never archive `Unreleased` or unshipped dev pre-releases). Because `git merge --squash` refuses a dirty tree when `dev` also touches `history.*.md`, either stash/preserve the newly archived `history.*.md` pair around the squash or merge the `<previous-version>` section into the post-squash `history.*.md` without losing either branch's archived releases.
 2. Squash the verified `dev` commit onto `main` without committing yet:
 
 ```text
 git merge --squash <verified-dev-sha>
 ```
 
-3. Finalize the six production release facts on `main` (following the formatting, curation, and budget rules in `dev-version-bump` and `repository-and-release`), strictly relative to `<previous-release-tag>`:
-   - `CHANGELOG.md` and `docs/changelog/CHANGELOG_en.md`: single frozen `## [X.Y.Z]` section listing only the final net changes in `<previous-release-tag>..<verified-dev-sha>` (verified against code at both refs; no `Unreleased` section beside it, no repeated entries already shipped in `<previous-release-tag>`, and no rollout-gated features). Keep any newly archived `<previous-version>` entry intact in `docs/changelog/history.zh-CN.md` and `docs/changelog/history.en.md`.
-   - `docs/whats-new/WHATS_NEW.md` and `docs/whats-new/WHATS_NEW_en.md`: standalone top `## X.Y.Z` section curated from `## [X.Y.Z]` (at most five entries, <= 128 characters each, matching bilingual order and item count, never reusing the preceding release's highlights).
-   - `package.json` and `package-lock.json`: synchronize version to `X.Y.Z` (even minor, non-preview) without changing dependency ranges.
+3. Curate the net delta in `CHANGELOG.md`, `docs/changelog/CHANGELOG_en.md`, `docs/whats-new/WHATS_NEW.md`, and `docs/whats-new/WHATS_NEW_en.md` strictly relative to `<previous-release-tag>` (following the formatting, curation, and budget rules in `dev-version-bump` and `repository-and-release`, keeping any archived `<previous-version>` intact in both histories), then freeze and synchronize all six current production release facts with the shared CLI:
+
+```text
+node scripts/version-change.mjs release --version X.Y.Z --dry-run
+node scripts/version-change.mjs release --version X.Y.Z
+```
+
+   Confirm `CHANGELOG.md` / `docs/changelog/CHANGELOG_en.md` carry only `## [X.Y.Z]`, `docs/whats-new/WHATS_NEW.md` / `WHATS_NEW_en.md` carry bare `## X.Y.Z` at the top (at most five entries, <= 128 characters each, matching bilingual order and count), and `package.json` / `package-lock.json` agree on `X.Y.Z` (even minor, non-preview) without changing dependency ranges.
 4. Verify product-code tree equality and release-metadata consistency on `main` before committing:
 
 ```text
@@ -166,22 +170,23 @@ Never move or replace an existing tag without explicit user authorization and an
 
 ## 7. Sync the release line into dev
 
-The `dev` sync is required before the next promotion (section 1 checks that `main` is an ancestor of `dev`). It is a separate, separately authorized local merge and `dev` push; it never blocks the production tag, and a failed or delayed sync is resolved here instead of re-squashing `main`.
+The `dev` sync is required before the next promotion (section 1 verifies its recorded `sync: bring main <short-main-sha> into dev` merge). It is a separate, separately authorized local merge and `dev` push; it never blocks the production tag, and a failed or delayed sync is resolved here instead of re-squashing `main`.
 
-Once the release line has settled (the tag is created and its validation and publication have completed, or at latest before the next promotion), resolve the current `main` and `dev` refs and, on a clean `dev` checkout at the current `dev` head, merge `main`:
+Once the release line has settled (the tag is created and its validation and publication have completed, or at latest before the next promotion), resolve the current `main` and `dev` refs and, on a clean `dev` checkout at the current `dev` head, merge `main` by plain merge:
 
 ```text
 git merge <main-sha>
 ```
 
-- Keep `dev`'s own content for the eight release-metadata files (`package.json`, `package-lock.json`, `CHANGELOG.md`, `docs/changelog/CHANGELOG_en.md`, `docs/changelog/history.zh-CN.md`, `docs/changelog/history.en.md`, `docs/whats-new/WHATS_NEW.md`, `docs/whats-new/WHATS_NEW_en.md`): `dev` stays on `## [Unreleased]` and its top `## Unreleased` What's New section and never takes `main`'s frozen `## [X.Y.Z]` or `## X.Y.Z` sections. Resolve any conflict in these files that way.
-- Bring every `main` release-fix commit outside those eight files into `dev`; confirm each fix's files and tests are present and run the checks those changes require.
-- When `main` added nothing outside the eight release-metadata files beyond what `<verified-dev-sha>` already had, the sync tree must equal the pre-merge `dev` tree and `git merge -s ours` is allowed for that case only.
-- If remote `dev` moved after the verified SHA, merge `main` into the current `dev` head instead; the sync push is a normal fast-forward, never forced.
-
-After actual production publication is verified, maintenance on `dev` advances its rolling package version to the next odd minor (lockfile matching) so Insiders builds sort above the shipped production line while `dev` keeps `## [Unreleased]`; archive the shipped version into `docs/changelog/history.*.md` if needed and trim already-shipped entries from `dev`'s `## [Unreleased]`, retaining newer `dev` changes.
-
-Verify and push the sync:
+- Never use `git merge --squash` or `git merge -s ours` for this sync: squash loses `main` ancestry and `-s ours` discards `main`'s fixes.
+- Bring every `main` release-fix commit into `dev` with its files and tests; confirm each fix is present.
+- Resolve the eight release-metadata files by role (do NOT run `git checkout HEAD` across all eight files, which would discard `main`'s archived history and released What's New sections):
+  - keep pre-sync `dev` (`git checkout HEAD -- package.json package-lock.json CHANGELOG.md docs/changelog/CHANGELOG_en.md`) so `dev` retains its odd-minor rolling package/lock and `## [Unreleased]` current changelogs;
+  - take `main`'s archived histories (`git checkout MERGE_HEAD -- docs/changelog/history.zh-CN.md docs/changelog/history.en.md`, preserving any valid historical entries on both sides);
+  - merge `docs/whats-new/WHATS_NEW.md` and `docs/whats-new/WHATS_NEW_en.md` so `dev`'s top `## Unreleased` section stays above `main`'s newly frozen `## X.Y.Z` and earlier sections.
+- Complete the merge with the message `sync: bring main <short-main-sha> into dev` (no version or tag).
+- After verified production publication, trim shipped entries from `dev`'s `## [Unreleased]` against what shipped and advance `dev`'s rolling package/lock to the next odd minor (never retaining the even production version).
+- If remote `dev` moved after the verified SHA, redo the merge on the current `dev` head; the sync push is a normal fast-forward, never forced.
 
 ```text
 git status --short
@@ -190,11 +195,11 @@ git diff --stat <dev-sha-before-sync> HEAD
 git push <remote> HEAD:refs/heads/dev
 ```
 
-- the merge commit's non-release-metadata tree matches the verified `dev` candidate plus `main`'s release fixes;
-- `main` is an ancestor of `dev`;
-- `dev`'s eight release-metadata files remain in `dev`'s rolling format.
+- the sync merge has `dev` as first parent and the named `main` commit as second parent, and `main`'s fixes are present in `dev`;
+- `dev`'s eight metadata files remain in `dev`'s rolling format, including `main`'s released What's New and history sections;
+- the sync commit records the current `main` head; a later `main` commit, including another release fix, requires a fresh sync before the next promotion.
 
-A sync covers exactly the `main` head it merged: any later `main` commit, including another release fix, requires a fresh sync before the next promotion. Amending, re-squashing, replacing, or force-pushing the `release: dev <short-dev-sha>` commit leaves that merge pointing at the obsolete commit, so `main` stops being an ancestor of `dev` and the next promotion is refused. Repeat the sync against the new `main` head, and never treat an earlier sync as covering a later `main` commit.
+A sync covers exactly the `main` head it names. Amending, re-squashing, replacing, or force-pushing the `release: dev <short-dev-sha>` commit changes the `main` head that the sync must cover, so the earlier sync record no longer covers the current `main` head and the next promotion is refused. Repeat the sync against the new `main` head, and never treat an earlier sync as covering a later `main` commit.
 
 ## 8. Observe automated release gates
 
@@ -214,7 +219,7 @@ Both registries are enabled by default. VS Code Marketplace uploads run only in 
 
 Report:
 
-- repository, final `main` squash SHA, any release-fix commit SHAs, and the `dev` sync merge SHA or that the sync is still pending;
+- repository, final `main` squash SHA, any release-fix commit SHAs, and the `dev` merge-sync commit SHA or that the sync is still pending;
 - release version and production tag;
 - dev integration and production workflow evidence;
 - GitHub Release and VSIX asset status;

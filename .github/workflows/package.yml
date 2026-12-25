@@ -207,6 +207,9 @@ jobs:
             echo "Promote a release whose packaging script supports --registry."
             exit 1
           fi
+          if [[ "$CHANNEL" == "insiders" ]]; then
+            git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          fi
           npm run vsix -- --channel "$CHANNEL" "${identity_args[@]}" --out "dist/${{ steps.package.outputs.filename }}"
 
       - name: Inspect packaged VSIX
@@ -225,8 +228,9 @@ jobs:
           unzip -p "$vsix_path" extension/package.json > "$manifest_path"
           version=$(jq -r '.version' "$manifest_path")
           asset_name="$BUILT_NAME"
-          # The Insiders version carries a build timestamp that exists only after
-          # packaging, and the registry gate binds the asset name to that version.
+          # The Insiders version is computed from the commit count after the
+          # latest main sync merge, and the registry gate binds the asset name
+          # to that packaged manifest version.
           if [[ "$CHANNEL" == "insiders" ]]; then
             asset_name="dline-insiders-${version}.vsix"
             if [[ "$asset_name" != "$BUILT_NAME" ]]; then

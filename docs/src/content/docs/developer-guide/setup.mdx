@@ -119,9 +119,9 @@ npm run vsix
 |---|---|---|---|
 | `main` with a `vX.Y.Z` tag | `dline` | `X.Y.Z` from the tag | Release |
 | `dev` with a `dev-vX.Y.Z` tag | `dline` | `X.Y.Z` from the tag | Pre-release |
-| `dev` without a tag | `dline-insiders` | `major.minor.<Unix seconds>` | Release |
+| `dev` without a tag | `dline-insiders` | `major.odd-minor.<count>` | Release |
 
-A pre-release keeps the stable extension ID for its registry; the VSIX pre-release flag selects the pre-release track rather than a separate extension name.
+A pre-release keeps the stable extension ID for its registry; the VSIX pre-release flag selects the pre-release track rather than a separate extension name. The Insiders version uses `major.<odd-minor>.<count>`, where `count = git rev-list --count B..HEAD` and `B` is the first parent of the latest `main`→`dev` sync merge; pushing an `insiders-v<version>` tag at the dev head triggers Insiders publication.
 
 On any other branch, packaging is rejected by default. To build a local test package on a feature branch, name the channel explicitly:
 

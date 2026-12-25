@@ -34,7 +34,7 @@ The current branch must be an independent branch such as `feature/*`, `bugfix/*`
 
 Stop when the current branch is `dev` or `main`. Ordinary PRs must not use either shared branch as the source/head. Require a dedicated branch or worktree instead.
 
-The ordinary PR base is `dev`. A `dev`-to-`main` PR is a release promotion and must use the release workflow, not this skill. A small release fix committed directly on `main` under `repository-and-release` §7–§8 is not PR work; do not route it through an independent branch and PR.
+The ordinary PR base is `dev`. A `dev`-to-`main` PR is a release promotion and must use the release workflow, not this skill. A small release fix committed directly on `main` under `repository-and-release` §4 is not PR work; do not route it through an independent branch and PR.
 
 ## 3. Resolve repository and fork topology
 

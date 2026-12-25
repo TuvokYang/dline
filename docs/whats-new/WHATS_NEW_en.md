@@ -6,20 +6,29 @@ The What's New dialog in the Dline sidebar shows the newest release section in E
 
 <!--
 Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
-- Each release starts with a bare "## X.Y.Z" heading, newest first. The first "##" heading is the
-  release that ships, so do not put any other "##" heading above it. During development it may be
-  "## Unreleased"; dev and insiders builds show it, and freezing the version renames it to
-  "## X.Y.Z" matching package.json.
+- Each production version starts with a bare "## X.Y.Z" heading, newest first. The first "##"
+  heading is the release that ships, so do not put any other "##" heading above it. On dev it
+  stays "## Unreleased" for dev and Insiders builds (pre-release and Insiders tags never rename
+  it); only a production release on main freezes it to "## X.Y.Z" matching package.json.
 - A release holds one flat "- " list. Indent a continuation line by at least two spaces.
 - Inline syntax is limited to **bold**, `code`, and [text](https://...) links, without nesting.
-- Every version bump adds a section here. WHATS_NEW.md must carry the same version with the same
+- Every production version bump adds a section here. WHATS_NEW.md must carry the same version with the same
   number of items. Unit tests enforce both.
 -->
 
 ## Unreleased
 
-- **Track checklist time** for the whole list and each item. The clock pauses while the task waits for your reply.
-- **Set progress reminders** by round or active time and prompt the model to check for delays on long-running items.
+- **Temporary model choices**: pick a Plan or Act model, effort or budget, and service tier in the composer before starting.
+- **Unified capability settings**: Capability Configuration groups Web Tools and each Profile’s image settings.
+- **Model and preview fixes**: switching models keeps settings; previews scroll inside and the Profile image switch is fixed.
+
+## 0.16.0
+
+- **Pick a workspace and model per task**: choose a workspace folder or a Plan or Act model in the composer.
+- **Handle approvals from notifications**: answer short approvals and questions in system notifications.
+- **Manage files with approval**: create and move files and send deletions to the trash.
+- **Refreshed interface**: chat and settings share one layout with consistent cards and buttons.
+- **See checklist time**: total and per-item time is visible and pauses while waiting for a reply.
 
 ## 0.15.0
 
