@@ -26,7 +26,10 @@ vi.mock("@/hosts/host-provider", () => ({
         window: { showSaveDialog: (request: Parameters<typeof showSaveDialog>[0]) => showSaveDialog(request) },
     },
 }))
-vi.mock("@/registry", () => ({ HostRegistryInfo: { get: () => ({ displayLanguage: "en" }) } }))
+vi.mock("@/registry", () => ({
+    HostRegistryInfo: { get: () => ({ displayLanguage: "en" }) },
+    ExtensionRegistryInfo: { version: "0.0.0-test" },
+}))
 
 describe("saving desktop previews through the native picker", () => {
     let root: string
