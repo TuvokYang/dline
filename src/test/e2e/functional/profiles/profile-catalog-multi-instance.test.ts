@@ -25,7 +25,7 @@ async function readProfiles(dlineDir: string): Promise<StoredProfile[]> {
 
 async function openApiSettings(surface: MultiInstanceSurface): Promise<void> {
     await surface.page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(surface.sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+    await expect(surface.sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 }
 
 function profileNameInput(surface: MultiInstanceSurface, profileName: string) {
@@ -144,7 +144,7 @@ e2e(
 
             for (const surface of [instanceA, instanceB]) {
                 await surface.sidebar.getByTestId("tab-api-config").click()
-                await expect(surface.sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+                await expect(surface.sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
             }
             await e2e.step("Merge concurrent Profile renames and apply a later rename in the second instance", async () => {
                 await Promise.all([enterManageMode(instanceA), enterManageMode(instanceB)])

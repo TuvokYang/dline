@@ -49,7 +49,7 @@ e2e(
             await E2ETestHelper.dismissWhatsNewModal(sidebar)
             await helper.signin(sidebar)
             await page.getByRole("button", { name: "Settings", exact: true }).click()
-            await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+            await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 
             const azure = await openProfile(sidebar, azureName)
             await expect(azure.getByRole("combobox", { name: "Provider", exact: true })).toHaveValue("azure-openai")

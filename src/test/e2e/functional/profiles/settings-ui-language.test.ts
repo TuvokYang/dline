@@ -173,6 +173,7 @@ e2e(
             await helper.signin(sidebar)
             await general(page, sidebar)
             await expect(sidebar.locator('#ui-language-dropdown vscode-option[value="auto"]')).toHaveText("Auto")
+            await sidebar.getByTestId("tab-experimental").click()
             for (const [value, name] of [
                 ["message_segment", "Per message segment"],
                 ["round", "Per request"],
@@ -197,7 +198,9 @@ e2e(
             await choose(sidebar, "zh-CN")
             await expectLanguage(sidebar, "zh-CN")
             await expect(sidebar.locator('#ui-language-dropdown vscode-option[value="auto"]')).toHaveText("自动")
+            await sidebar.getByTestId("tab-experimental").click()
             await expect(sidebar.locator('#aggressive-rendering [slot="selected-value"]')).toHaveText("不折叠")
+            await sidebar.getByTestId("tab-general").click()
             await expect.poll(async () => (await settings(dlineDir)).uiLanguage).toBe("zh-CN")
             await expect(sidebar.getByTestId("send-button")).toHaveAttribute("data-action", "cancel")
             await choose(sidebar, "en")
@@ -372,7 +375,7 @@ e2e(
 
 async function generalLayout(frame: Frame) {
     return frame.evaluate(() => {
-        const ids = ["ui-language-dropdown", "preferred-language-dropdown", "chat-input-send-shortcut", "aggressive-rendering"]
+        const ids = ["ui-language-dropdown", "preferred-language-dropdown", "chat-input-send-shortcut"]
         const controls = ids.map((id) => document.getElementById(id)!)
         const labels = ids.map((id) => document.querySelector(`label[for="${id}"]`)!)
         // Every rendered field belongs to the same spacing contract, so a field this scenario does
@@ -381,23 +384,18 @@ async function generalLayout(frame: Frame) {
         const fields = Array.from(formRoot.children).filter((element) =>
             element.classList.contains("profile-field"),
         ) as HTMLElement[]
-        const descriptions = [
-            "ui-language-description",
-            "ui-language-auto-description",
-            "ui-language-coverage",
-            "preferred-language-description",
-            "aggressive-rendering-description",
-        ].map((id) => document.getElementById(id)!)
+        const descriptions = Array.from(formRoot.querySelectorAll(".profile-field > p")).filter(
+            (element) => (element.textContent ?? "").trim().length > 0,
+        ) as HTMLElement[]
         const typography = (element: Element) => {
             const style = getComputedStyle(element)
             return { size: Number.parseFloat(style.fontSize), lineHeight: Number.parseFloat(style.lineHeight) }
         }
-        const paragraphs = [...new Set(descriptions.map((element) => element.closest("p")!))]
         return {
             labels: labels.map(typography),
             values: controls.map((control) => typography(control.querySelector('[slot="selected-value"]')!)),
             descriptions: descriptions.map(typography),
-            paragraphs: paragraphs.map((paragraph) => {
+            paragraphs: descriptions.map((paragraph) => {
                 const style = getComputedStyle(paragraph)
                 return {
                     top: style.marginTop,
@@ -435,12 +433,7 @@ e2e(
             await helper.signin(sidebar)
             await general(page, sidebar)
             const requests = server.openAiRequestCount
-            for (const id of [
-                "ui-language-dropdown",
-                "preferred-language-dropdown",
-                "chat-input-send-shortcut",
-                "aggressive-rendering",
-            ]) {
+            for (const id of ["ui-language-dropdown", "preferred-language-dropdown", "chat-input-send-shortcut"]) {
                 await sidebar.locator(`#${id}`).evaluate((element) => element.setAttribute("data-e2e-identity", "original"))
             }
             const baseline = (await generalLayout(sidebar)).valuesKept.slice(1)
@@ -454,7 +447,8 @@ e2e(
                         body: JSON.stringify(layout, null, 2),
                         contentType: "application/json",
                     })
-                    expect(layout.labels).toHaveLength(4)
+                    expect(layout.labels).toHaveLength(3)
+                    expect(layout.descriptions.length).toBeGreaterThanOrEqual(2)
                     for (const label of layout.labels) expect(label).toEqual(layout.labels[0])
                     for (const value of layout.values) expect(value.size).toBeCloseTo(layout.labels[0].size, 2)
                     for (const description of layout.descriptions) {
@@ -468,7 +462,7 @@ e2e(
                     expect(layout.fits).toBe(true)
                     expect(layout.overflow).toBe(false)
                     expect(layout.valuesKept.slice(1)).toEqual(baseline)
-                    await expect(sidebar.locator('vscode-dropdown[data-e2e-identity="original"]')).toHaveCount(4)
+                    await expect(sidebar.locator('vscode-dropdown[data-e2e-identity="original"]')).toHaveCount(3)
                     await page.screenshot({ path: testInfo.outputPath(`general-${language}-${width}.png`), fullPage: true })
                 }
             }

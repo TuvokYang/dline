@@ -48,7 +48,7 @@ const TERMINAL_EXECUTION_MODE_LABELS: Record<TerminalExecutionMode, string> = {
  */
 async function selectTerminalExecutionMode(page: Page, sidebar: Frame, mode: TerminalExecutionMode): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
     await sidebar.getByTestId("tab-terminal").click()
     const dropdown = sidebar.locator("#terminal-execution-mode")
     const currentMode = () => dropdown.evaluate((element) => (element as HTMLSelectElement).value)

@@ -108,7 +108,7 @@ async function waitForApiKey(dlineDir: string, profileId: string, apiKey: string
 
 async function openApiSettings(page: Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 }
 
 /**
@@ -981,7 +981,7 @@ async function checkNativeWindow(sidebar: Frame, dlineDir: string, server: Cline
 
 async function finishModelSettings(sidebar: Frame, server: ClineApiServerMock): Promise<void> {
     await sidebar.getByRole("button", { name: "Done", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toHaveCount(0)
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toHaveCount(0)
     const input = sidebar.getByTestId("chat-input")
     await expect(input).toBeEnabled()
     await expectComposerText(input, "")

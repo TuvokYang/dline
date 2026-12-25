@@ -47,7 +47,7 @@ const floatingE2e = e2e.extend<{ chat: FloatingChat }>({
             await E2ETestHelper.dismissWhatsNewModal(sidebar)
             await helper.signin(sidebar)
             await page.getByRole("button", { name: "Settings", exact: true }).click()
-            await sidebar.getByTestId("tab-general").click()
+            await sidebar.getByTestId("tab-experimental").click()
             await sidebar.locator("#aggressive-rendering").click()
             await sidebar.getByRole("option", { name: "Per user turn", exact: true }).click()
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()

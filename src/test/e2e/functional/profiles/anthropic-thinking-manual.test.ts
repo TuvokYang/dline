@@ -242,7 +242,7 @@ function escapeName(value: string): string {
 
 async function openProfile(host: ThinkingHost): Promise<Locator> {
     const { page, sidebar } = host
-    const heading = sidebar.getByRole("heading", { name: "API Configuration", exact: true })
+    const heading = sidebar.getByRole("heading", { name: "Model Configuration", exact: true })
     await page.getByRole("button", { name: "Settings", exact: true }).click()
     await E2ETestHelper.revealSidebarControl(sidebar, heading)
     const card = sidebar.getByTestId("api-profile-card").filter({
@@ -260,7 +260,7 @@ async function openProfile(host: ThinkingHost): Promise<Locator> {
 
 async function closeSettings(host: ThinkingHost): Promise<void> {
     await host.sidebar.getByRole("button", { name: "Done", exact: true }).click()
-    await expect(host.sidebar.getByRole("heading", { name: "API Configuration", exact: true })).toHaveCount(0)
+    await expect(host.sidebar.getByRole("heading", { name: "Model Configuration", exact: true })).toHaveCount(0)
     await expect(host.sidebar.getByTestId("chat-input")).toBeEnabled()
 }
 

@@ -135,7 +135,7 @@ async function openSettings(page: Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
     // The settings view can take several seconds to appear when the previous test left
     // the extension host busy, so allow a generous timeout here.
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 }
 
 async function setDropdownValue(sidebar: Frame, dropdown: Locator, value: string, label: string): Promise<void> {

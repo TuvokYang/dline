@@ -63,7 +63,7 @@ e2e("image generation from defaults", async ({ dlineDir, helper, openVSCode, ser
             await E2ETestHelper.dismissWhatsNewModal(sidebar)
             await helper.signin(sidebar)
             await page.getByRole("button", { name: "Settings", exact: true }).click()
-            await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+            await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
             return { app, sidebar }
         } catch (error) {
             await closeElectronHost(app)
@@ -144,7 +144,7 @@ e2e("OpenAI separates chat and image models", async ({ dlineDir, helper, openVSC
         await E2ETestHelper.dismissWhatsNewModal(sidebar)
         await helper.signin(sidebar)
         await page.getByRole("button", { name: "Settings", exact: true }).click()
-        await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+        await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 
         const expand = sidebar.getByRole("button", { name: `Expand ${profileName}`, exact: true })
         const collapse = sidebar.getByRole("button", { name: `Collapse ${profileName}`, exact: true })

@@ -68,7 +68,7 @@ async function watchCards(sidebar: Frame) {
 
 async function openTerminalSettings(page: Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible({ timeout: 30_000 })
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible({ timeout: 30_000 })
     await sidebar.getByTestId("tab-terminal").click()
     await expect(sidebar.getByText("Enable aggressive terminal reuse", { exact: true })).toBeVisible()
 }
