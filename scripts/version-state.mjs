@@ -75,6 +75,9 @@ export function createGitPort({ cwd }) {
 
     return {
         resolveCommit,
+        shortCommit(commit) {
+            return run(["rev-parse", "--short", commit])
+        },
         isShallow() {
             return run(["rev-parse", "--is-shallow-repository"]) === "true"
         },
@@ -270,6 +273,26 @@ export function computeInsidersState({ packageVersion, commit = "HEAD", git }) {
     const count = git.countCommits(baseline.baseline, baseline.commit)
     const version = createInsidersVersion(packageVersion, count)
     return { ...baseline, count, version }
+}
+
+/**
+ * Local dev bundles identify the checkout, not a distribution channel. A tag on
+ * dev must not suppress the hash or turn this into an Insiders package.
+ *
+ * @param {{ packageVersion: string, git: ReturnType<typeof createGitPort> }} request
+ */
+export function resolveDevPackage({ packageVersion, git }) {
+    const documentationRef = git.resolveCommit("HEAD")
+    const branch = git.branch()
+    const tags = git.tagsAt(documentationRef)
+    const productionTag = tags.find((tag) => PRODUCTION_TAG_PATTERN.test(tag))
+    const onMain = branch === "main" || branch === "master"
+    const includeHash = branch === "dev" || (!onMain && tags.length === 0)
+    return {
+        version: includeHash ? `${packageVersion}-${git.shortCommit(documentationRef)}` : packageVersion,
+        changelogSection: productionTag?.slice(1) ?? "current",
+        documentationRef,
+    }
 }
 
 /**

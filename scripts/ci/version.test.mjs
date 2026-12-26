@@ -6,7 +6,7 @@ import path from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { createInsidersVersion } from "../release-version-policy.mjs"
-import { computeInsidersState, resolvePackagingChannel, resolveSyncBaseline } from "../version-state.mjs"
+import { computeInsidersState, resolveDevPackage, resolvePackagingChannel, resolveSyncBaseline } from "../version-state.mjs"
 
 const scriptPath = fileURLToPath(new URL("../version-change.mjs", import.meta.url))
 const COMMIT = "a".repeat(40)
@@ -26,6 +26,7 @@ function fakeGit({
 } = {}) {
     return {
         resolveCommit: (ref) => (!ref || ref === "HEAD" ? COMMIT : ref),
+        shortCommit: (commit) => commit.slice(0, 9),
         isShallow: () => shallow,
         branch: () => branch,
         tagsAt: () => tags,
@@ -204,6 +205,28 @@ test("packaging channels select current notes for pre-release and Insiders, froz
             }),
         /multiple public release tags/,
     )
+})
+
+test("local dev packages keep the checkout hash independently of distribution tags", () => {
+    for (const tags of [[], ["insiders-v0.17.9"], ["dev-v0.17.0"]]) {
+        const git = fakeGit({ tags })
+        assert.deepEqual(resolveDevPackage({ packageVersion: "0.17.0", git }), {
+            version: "0.17.0-aaaaaaaaa",
+            changelogSection: "current",
+            documentationRef: COMMIT,
+        })
+    }
+})
+
+test("local packaging preserves main and production versions and identifies untagged feature builds", () => {
+    const build = (branch, tags) => resolveDevPackage({ packageVersion: "0.16.0", git: fakeGit({ branch, tags }) })
+    assert.equal(build("main", []).version, "0.16.0")
+    assert.deepEqual(build(null, ["v0.16.0"]), {
+        version: "0.16.0",
+        changelogSection: "0.16.0",
+        documentationRef: COMMIT,
+    })
+    assert.equal(build("feature/example", []).version, "0.16.0-aaaaaaaaa")
 })
 
 function fixture(version = "0.17.0", current = "Unreleased") {
