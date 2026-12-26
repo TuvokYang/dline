@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, readdirSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { join, parse, resolve } from "node:path"
 import headers from "node-api-headers"
 
@@ -25,6 +25,40 @@ function latest(directory, required) {
         .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))[0]
     if (!version) throw new Error(`No compatible toolset in ${directory}`)
     return version
+}
+
+// A loaded Windows addon cannot be overwritten, but it can normally be renamed.
+// Keep retired images outside dist and never reuse one as a successful build.
+function publishWindows(staged) {
+    try {
+        renameSync(staged, binary)
+    } catch (error) {
+        if (!["EPERM", "EACCES", "EBUSY"].includes(error.code) || !existsSync(binary)) throw error
+        const retired = join(work, `retired-${process.pid}-${Date.now()}.node`)
+        renameSync(binary, retired)
+        try {
+            renameSync(staged, binary)
+        } catch (failure) {
+            try {
+                renameSync(retired, binary)
+            } catch (rollback) {
+                throw new AggregateError(
+                    [failure, rollback],
+                    `Could not restore ${binary}; previous image retained at ${retired}`,
+                )
+            }
+            throw failure
+        }
+    }
+    for (const name of readdirSync(work)) {
+        if (!/^retired-\d+-\d+\.node$/.test(name)) continue
+        try {
+            rmSync(join(work, name), { force: true })
+        } catch (error) {
+            // A running host may keep this image mapped until it exits. Retry on the next build.
+            if (!["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error
+        }
+    }
 }
 
 function windows() {
@@ -63,8 +97,15 @@ function windows() {
         join(root, "windows/registration.test.cpp"),
     ]
     const libs = ["node.lib", "windowsapp.lib", "advapi32.lib", "delayimp.lib", "/DELAYLOAD:node.exe"]
-    const link = ["/link", `/OUT:${binary}`, "/IMPLIB:notifier.lib", ...libs]
-    run(join(vc, bin, "cl.exe"), [...flags, ...includes.map((p) => `/I${p}`), ...sources, ...link], env)
+    const staging = mkdtempSync(join(work, "link-"))
+    try {
+        const staged = join(staging, "notifier.node")
+        const link = ["/link", `/OUT:${staged}`, "/IMPLIB:notifier.lib", ...libs]
+        run(join(vc, bin, "cl.exe"), [...flags, ...includes.map((p) => `/I${p}`), ...sources, ...link], env)
+        publishWindows(staged)
+    } finally {
+        rmSync(staging, { recursive: true, force: true })
+    }
 }
 
 if (platform === "win32") windows()

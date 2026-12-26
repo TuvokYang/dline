@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { once } from "node:events"
+import { statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import test from "node:test"
@@ -31,6 +33,17 @@ test("loads the host binary and closes an idle session without contacting a noti
 })
 
 if (process.platform === "win32") {
+    test("rebuilds the packaged addon while a host still has the previous image loaded", () => {
+        const loaded = createRequire(import.meta.url)(file)
+        const previous = statSync(file, { bigint: true }).ino
+        execFileSync(process.execPath, [resolve(import.meta.dirname, "build.mjs")], { stdio: "inherit" })
+        // A skipped build or an in-place overwrite is not a replacement.
+        assert.notEqual(statSync(file, { bigint: true }).ino, previous)
+        loaded.open("", () => {})
+        loaded.dispose()
+        execFileSync(process.execPath, ["-e", "require(process.argv[1]).dispose()", file], { stdio: "inherit" })
+    })
+
     test("checks WinRT subscriptions in memory and reports XML errors without exposing the payload", () => {
         const notifier = createRequire(import.meta.url)(file)
         const events = []
