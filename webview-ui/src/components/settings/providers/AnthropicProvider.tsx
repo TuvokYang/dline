@@ -4,9 +4,9 @@ import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import {
     buildEffectiveModelInfo,
+    editCapabilities,
     mergeCapabilities,
     mergePricing,
-    selectContextTier,
     updateSelectedContextWindow,
 } from "@shared/providers/effective-model-info"
 import { selectedDeclaration } from "@shared/providers/model-declaration"
@@ -110,8 +110,6 @@ export const AnthropicProvider = ({
         preferContextWindowTier: true,
         contextWindowTiersEnabled,
     })
-    const selectedContextTier = selectContextTier(modelInfo.capabilities, enableLongContext)
-    const contextWindowValue = selectedContextTier?.contextWindow ?? modelInfo.capabilities?.contextWindow
 
     const thinking = modelInfo.capabilities?.thinking
     const thinkingSupported = thinking?.supported === true && modelInfo.capabilities?.supportsReasoning !== false
@@ -170,7 +168,7 @@ export const AnthropicProvider = ({
         onUpdate({
             anthropic: {
                 ...configToUpdate(),
-                capabilities: mergeCapabilities(configToUpdate().capabilities, updates),
+                capabilities: editCapabilities(configToUpdate().capabilities, updates),
             },
         })
     }
@@ -319,7 +317,6 @@ export const AnthropicProvider = ({
                         apiFormat={ApiFormat.ANTHROPIC_CHAT}
                         capabilities={pc.capabilities}
                         capabilityControls={webTools}
-                        contextWindowValue={contextWindowValue}
                         defaults={registryModel}
                         disabledServerTools={pc.disabledServerTools}
                         fields={{
@@ -339,6 +336,7 @@ export const AnthropicProvider = ({
                                 : [],
                         }}
                         key={`${profile.id}:${modelId}`}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onContextWindowUpdate={handleContextWindowUpdate}
                         onDisabledServerToolsUpdate={handleDisabledServerToolsUpdate}

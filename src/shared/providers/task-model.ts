@@ -3,12 +3,7 @@ import type { ModelCapabilities } from "@shared/proto/dline/models/metadata"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import type { Mode } from "@shared/storage/types"
 import { selectContextTier } from "./effective-model-info"
-import {
-    PROFILE_PROVIDER_KEYS,
-    resolveProfileModelId,
-    resolveProfileModelInfo,
-    resolveProfileOverrides,
-} from "./profile-model-info"
+import { PROFILE_PROVIDER_KEYS, profileModelBase, resolveProfileModelId, resolveProfileOverrides } from "./profile-model-info"
 import { readProviderConfigField } from "./provider-config"
 import type { ProviderModelsConfig } from "./types"
 
@@ -86,26 +81,11 @@ function configuredCapabilities(
     const overrides = resolveProfileOverrides(profile).capabilities
     if (!overrides) return undefined
     if (!providerModels) return overrides
-    const target = resolveProfileModelInfo(withoutCapabilityOverrides(selected), providerModels).capabilities
+    // Only a physical limit can clamp a user's choice. A working default is not a physical limit.
+    const declared = profileModelBase(selected, providerModels).capabilities
+    const tier = selectContextTier(declared, enableLongContext)
+    const target = tier ? { ...declared, contextWindow: tier.contextWindow } : declared
     return reconcileCapabilities(overrides, target, enableLongContext)
-}
-
-/** A Profile clone whose capability overrides are dropped, so its model resolves to catalog truth. */
-function withoutCapabilityOverrides(profile: ApiProfile): ApiProfile {
-    const key = PROFILE_PROVIDER_KEYS[profile.provider]
-    const config = key ? (profile[key] as Record<string, unknown> | undefined) : undefined
-    if (!key || !config || typeof config !== "object") return profile
-    const nested = config.model
-    return {
-        ...profile,
-        [key]: {
-            ...config,
-            capabilities: undefined,
-            ...(nested && typeof nested === "object" && !Array.isArray(nested)
-                ? { model: { ...(nested as Record<string, unknown>), capabilities: undefined } }
-                : {}),
-        },
-    } as ApiProfile
 }
 
 function reconcileCapabilities(

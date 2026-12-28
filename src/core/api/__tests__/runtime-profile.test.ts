@@ -1,8 +1,12 @@
+import { normalizeApiProfile, serializeApiProfilesForStorage } from "@core/controller/file/getApiProfiles"
 import type { ApiConfiguration } from "@shared/api"
 import { ApiProfile } from "@shared/proto/dline/profile"
 import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
 import { OpenAiProviderConfig } from "@shared/proto/dline/provider/openai"
+import { PROFILE_PROVIDER_KEYS } from "@shared/providers/profile-model-info"
+import { PROVIDER_OPTIONS } from "@shared/providers/providers"
 import { describe, expect, it } from "vitest"
+import { buildApiHandlerFromProfile } from "../index"
 import { applyTaskRuntimeOverrides } from "../runtime-profile"
 
 const reasoningModel = ApiProfile.create({
@@ -15,7 +19,60 @@ const reasoningModel = ApiProfile.create({
     openai: OpenAiProviderConfig.create({ customModelEnabled: true }),
 })
 
+describe("Profile limits", () => {
+    it.each(["vscode-lm", "dify"])("uses %s local budgets without changing the host's image capability", (provider) => {
+        const key = provider === "dify" ? "dify" : "vscodeLm"
+        const profile = ApiProfile.fromJSON({
+            provider,
+            apiKey: "fixture",
+            baseUrl: "https://example.invalid",
+            [key]: { capabilities: { contextWindow: 24_000, maxTokens: 1024, supportsImages: false } },
+        })
+        const handler = buildApiHandlerFromProfile({}, "act", profile)
+        expect(handler.getModel().info.capabilities).toMatchObject({
+            contextWindow: 24_000,
+            maxTokens: 1024,
+            supportsImages: true,
+        })
+    })
+
+    it.each(PROVIDER_OPTIONS)("keeps both explicit $value limits through the API and storage codecs", ({ value: provider }) => {
+        const key = PROFILE_PROVIDER_KEYS[provider]
+        if (!key) throw new Error(`Missing Profile config for ${provider}`)
+        const profile = ApiProfile.fromJSON({
+            id: `limits-${provider}`,
+            name: provider,
+            provider,
+            modelId: "private-model",
+            [key]: { capabilities: { contextWindow: 1_500_000, maxTokens: 180_000 } },
+        })
+        const incoming = ApiProfile.decode(ApiProfile.encode(profile).finish())
+        const stored = serializeApiProfilesForStorage([incoming])[0]
+        const runtime = applyTaskRuntimeOverrides(normalizeApiProfile(stored), {}, "act")
+        expect(runtime.modelInfo?.capabilities).toMatchObject({ contextWindow: 1_500_000, maxTokens: 180_000 })
+    })
+})
+
 describe("applyTaskRuntimeOverrides", () => {
+    it.each([
+        "openai",
+        "azure-openai",
+        "opencode",
+        "qwen",
+        "oca",
+        "antigravity",
+    ])("budgets a two-million-token %s declaration exactly once across the factory and handler", (provider) => {
+        const modelId = "private-deployment"
+        const profile = ApiProfile.create({
+            provider,
+            modelId,
+            modelInfo: { id: modelId, capabilities: { contextWindow: 2_000_000, maxTokens: 256_000 } },
+        })
+        const handler = buildApiHandlerFromProfile({}, "act", profile)
+        expect(handler.getModel().info.capabilities).toMatchObject({ contextWindow: 1_200_000, maxTokens: 128_000 })
+        expect(profile.modelInfo?.capabilities).toMatchObject({ contextWindow: 2_000_000, maxTokens: 256_000 })
+    })
+
     it("applies a stored reasoning override the selected model supports", () => {
         const runtime = applyTaskRuntimeOverrides(
             reasoningModel,

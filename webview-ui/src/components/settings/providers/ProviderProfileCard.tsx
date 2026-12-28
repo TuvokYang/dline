@@ -3,7 +3,7 @@ import { type ImageGenerationProfile, ImageGenerationSource } from "@shared/prot
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import { AntigravityExecutionMode } from "@shared/proto/dline/provider/antigravity"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
-import { PROFILE_PROVIDER_KEYS, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { PROFILE_PROVIDER_KEYS } from "@shared/providers/profile-model-info"
 import { clampThinkingBudget, resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import type { Mode } from "@shared/storage/types"
 import { resolveProfileReasoningConfig, resolveTaskThinkingConfig } from "@shared/task-reasoning"
@@ -21,6 +21,7 @@ import { ProfileUsageBadges } from "./ProfileUsageBadges"
 import { type ApiProfile, defaultProviderConfig } from "./ProviderProfile"
 import ApiProfileEditor from "./ProviderProfileEditor"
 import { profileDisplayName } from "./profileDisplayName"
+import { useSelectedModel } from "./useProviderModelOptions"
 
 function formatThinkingSummary(t: UiTranslator, reasoning: ReasoningConfig | undefined, thinking: ThinkingConfig | undefined) {
     if (thinking?.supported !== true || (thinking.mode !== "effort" && thinking.mode !== "budget")) return undefined
@@ -110,7 +111,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     const providerLabel = hasProvider ? profile.provider : t("settings.ui.selectProvider")
     const modelLabel = profile.modelId || (hasProvider ? t("settings.ui.selectModel") : "")
     const profileName = profileDisplayName(profile, t)
-    const selectedModelInfo = resolveProfileModelInfo(profile)
+    const selectedModelInfo = useSelectedModel(profile)
 
     const isAntigravityDelegatedSubagent =
         profile.provider === "antigravity" &&

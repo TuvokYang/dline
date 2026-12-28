@@ -436,7 +436,8 @@ export class AntigravityHandler extends ApiHandler {
 
     override getModel(): ApiHandlerModel {
         const configuredModelId = resolveProfileModelId(this.ctx.profile).trim()
-        const baseModelInfo = getProfileModelInfo(this.ctx.profile)
+        const resolved = this.ctx.profile.modelInfo
+        const baseModelInfo = resolved?.id === configuredModelId ? resolved : getProfileModelInfo(this.ctx.profile)
         const effectiveId = configuredModelId || baseModelInfo.id || "default"
         return {
             id: effectiveId,

@@ -35,7 +35,8 @@ function candidateIds(profile: ApiProfile, local: string[], listed: string[], fa
         return matches.length ? matches : local
     }
     if (provider === "ollama" || provider === "lmstudio") {
-        return listed.filter((id) => id !== selected).sort()
+        // Keep a listed selection: its connection-scoped declaration is not in the global catalog.
+        return listed.sort()
     }
     if (provider === "openrouter" || provider === "cline") {
         const ids = filterOpenRouterModelIds([...new Set([...local, ...listed])], provider)

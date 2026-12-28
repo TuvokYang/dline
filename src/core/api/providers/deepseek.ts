@@ -10,7 +10,7 @@ import { ClineStorageMessage } from "@/shared/messages/content"
 import { fetch } from "@/shared/net"
 import { ApiFormat, ServerTool } from "@/shared/proto/dline/models/metadata"
 import { prioritizeApiFormat, resolveApiFormat } from "@/shared/providers/api-format"
-import { resolveProfileModelId } from "@/shared/providers/profile-model-info"
+import { resolveRuntimeModel } from "@/shared/providers/profile-model-info"
 import { AccountUsage, ApiHandler, ApiHandlerContext, type ApiRequestOptions } from "../ApiHandler"
 import { withRetry } from "../retry"
 import { getOpenAIChatOutputLimitError } from "../stream/OutputLimitExceededError"
@@ -350,9 +350,7 @@ export class DeepSeekHandler extends ApiHandler {
     }
 
     private getBaseModel(): { id: string; info: ModelInfo } {
-        const id = resolveProfileModelId(this.ctx.profile, { defaultModelId: deepSeekDefaultModelId })
-        const matchingInfo = this.ctx.profile.modelInfo?.id === id ? this.ctx.profile.modelInfo : undefined
-        return { id, info: matchingInfo ?? deepSeekModels[id] ?? { id } }
+        return resolveRuntimeModel(this.ctx.profile, { models: deepSeekModels, defaultModelId: deepSeekDefaultModelId })
     }
 
     getModel(): { id: string; info: ModelInfo } {

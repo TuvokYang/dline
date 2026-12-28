@@ -49,6 +49,7 @@ export const zhCN = {
     "settings.ui.temperature": "温度",
     "settings.ui.contextWindow": "上下文窗口大小",
     "settings.ui.maxTokens": "最大输出 Token 数",
+    "settings.ui.tokenLimitsHelp": "清空可恢复默认值。Dline 用这两项计算上下文预算，仅在请求支持时发送输出上限。",
     "settings.ui.unknownExample": ({ value }) => `未知（例如 ${value}）`,
     "settings.ui.unknown": "未知",
     "settings.ui.notAvailable": "不适用",

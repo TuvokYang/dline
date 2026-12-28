@@ -2,7 +2,7 @@ import { AntigravityAuthRequest, AntigravityAuthStatus, type AntigravityAuthStat
 import type { ModelCapabilities, ModelPricing } from "@shared/proto/dline/models/metadata"
 import { AntigravityExecutionMode, AntigravityProviderConfig } from "@shared/proto/dline/provider/antigravity"
 import { resolveAntigravityModel } from "@shared/providers/antigravity-model-info"
-import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { buildEffectiveModelInfo, editCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { selectedDeclaration } from "@shared/providers/model-declaration"
 import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
@@ -149,13 +149,7 @@ export const AntigravityProvider = ({
 
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
         const base = latest()
-        const merged = mergeCapabilities(base.capabilities, updates)
-        const nextCapabilities: ModelCapabilities = { ...merged }
-        for (const key of ["contextWindow", "maxTokens"] as const) {
-            if (key in updates && !updates[key]) {
-                delete (nextCapabilities as Record<string, unknown>)[key]
-            }
-        }
+        const nextCapabilities = editCapabilities(base.capabilities, updates)
         const hasKeys = Object.values(nextCapabilities).some((val) => val !== undefined)
         updateConfig({ capabilities: hasKeys ? nextCapabilities : undefined })
     }
@@ -399,6 +393,7 @@ export const AntigravityProvider = ({
                             pricing: ["inputPrice", "outputPrice", "cacheWritesPrice", "cacheReadsPrice", "pricingTiers"],
                         }}
                         key={`${profile.id}:${selectedModelId}`}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onPricingReset={() => updateConfig({ pricing: undefined, pricingTiersEnabled: undefined })}
                         onPricingUpdate={handlePricingUpdate}

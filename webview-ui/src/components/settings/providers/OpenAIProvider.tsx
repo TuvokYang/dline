@@ -3,7 +3,12 @@ import { ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from
 import type { ImageGenerationProfile } from "@shared/proto/dline/profile"
 import { OpenAiProviderConfig } from "@shared/proto/dline/provider/openai"
 import { openAiEndpointToApiFormat, resolveApiFormat } from "@shared/providers/api-format"
-import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import {
+    buildEffectiveModelInfo,
+    editCapabilities,
+    mergeCapabilities,
+    mergePricing,
+} from "@shared/providers/effective-model-info"
 import { selectedDeclaration } from "@shared/providers/model-declaration"
 import { resolveSearchModel, withSearchChoice } from "@shared/providers/model-web-search"
 import { resolveOpenAIProviderModel } from "@shared/providers/openai-model-info"
@@ -139,7 +144,7 @@ export const OpenAIProvider = ({
         thinking.canDisable === true
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
         const base = configToUpdate()
-        onUpdate({ openai: { ...base, capabilities: mergeCapabilities(base.capabilities, updates) } })
+        onUpdate({ openai: { ...base, capabilities: editCapabilities(base.capabilities, updates) } })
     }
 
     const handlePricingUpdate = (updates: Partial<ModelPricing>) => {
@@ -358,6 +363,7 @@ export const OpenAIProvider = ({
                                 : [],
                         }}
                         key={`${profile.id}:${modelId}`}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onDisabledServerToolsUpdate={handleDisabledServerToolsUpdate}
                         onPricingReset={() =>

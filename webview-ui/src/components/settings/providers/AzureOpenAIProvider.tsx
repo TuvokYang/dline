@@ -2,7 +2,7 @@ import { openAiModelInfoSaneDefaults } from "@shared/api"
 import { ApiFormat } from "@shared/proto/dline/models/metadata"
 import { AzureOpenAiProviderConfig } from "@shared/proto/dline/provider/azure_openai"
 import { parseAzureOpenAiEndpoint } from "@shared/providers/azure-openai-endpoint"
-import { mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { editCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { hasBands } from "@shared/providers/pricing-shape"
 import { type ReactNode, useId } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -20,7 +20,12 @@ const defaultConfig = AzureOpenAiProviderConfig.create({ streamIncludeUsage: tru
 const formats = [ApiFormat.OPENAI_RESPONSES, ApiFormat.OPENAI_CHAT]
 // An Azure deployment without a declaration inherits native tools from its endpoint.
 const deploymentDefaults = {
-    capabilities: { ...openAiModelInfoSaneDefaults.capabilities, supportsTools: undefined },
+    capabilities: {
+        ...openAiModelInfoSaneDefaults.capabilities,
+        supportsTools: undefined,
+        contextWindow: undefined,
+        maxTokens: undefined,
+    },
 }
 
 interface AzureOpenAIProviderProps {
@@ -120,7 +125,7 @@ export function AzureOpenAIProvider({ profile, onUpdate, webTools }: AzureOpenAI
                     pricing: ["inputPrice", "outputPrice", "cacheWritesPrice", "cacheReadsPrice", "pricingTiers"],
                 }}
                 onCapabilitiesUpdate={(updates) =>
-                    updateConfig({ capabilities: mergeCapabilities(latest().capabilities, updates) })
+                    updateConfig({ capabilities: editCapabilities(latest().capabilities, updates) })
                 }
                 onPricingReset={() => updateConfig({ pricing: undefined, pricingTiersEnabled: undefined })}
                 onPricingUpdate={(updates) =>

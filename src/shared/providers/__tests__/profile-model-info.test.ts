@@ -112,6 +112,39 @@ describe("resolveProfileModelInfo", () => {
         })
     })
 
+    it.each([
+        [399_999, 8_192, 399_999, 8_192],
+        [500_000, 128_000, 500_000, 128_000],
+        [999_999, 128_001, 999_999, 128_000],
+        [1_000_000, 256_000, 600_000, 128_000],
+        [1_001_666, 65_536, 600_000, 65_536],
+        [1_001_667, 65_536, 601_000, 65_536],
+        [2_097_152, 65_536, 1_258_000, 65_536],
+    ])("derives working limits from %i context and %i output", (contextWindow, maxTokens, context, output) => {
+        const model = { id: "deployment", capabilities: { contextWindow, maxTokens } }
+        const profile = ApiProfile.create({ provider: "openai", modelId: model.id })
+        const info = resolveProfileModelInfo(profile, { models: { deployment: model } })
+        expect(info.capabilities).to.include({ contextWindow: context, maxTokens: output })
+        expect(model.capabilities).to.deep.equal({ contextWindow, maxTokens })
+        expect(profile.openai).to.equal(undefined)
+    })
+
+    it("uses the declared tier for routing and its working window for budgeting", () => {
+        const profile = ApiProfile.create({ provider: "anthropic", modelId: "tiered", anthropic: { enableLongContext: true } })
+        const tiers = [
+            { id: "standard", contextWindow: 200_000 },
+            { id: "long", contextWindow: 1_000_000, apiModelSuffix: ":1m" },
+        ]
+        const models = { tiered: { id: "tiered", capabilities: { contextWindowTiers: tiers } } }
+        const info = resolveProfileModelInfo(profile, { models })
+        expect(info.capabilities?.contextWindow).to.equal(600_000)
+        expect(info.capabilities?.contextWindowTiers?.[1]).to.deep.equal({
+            id: "long",
+            contextWindow: 1_000_000,
+            apiModelSuffix: ":1m",
+        })
+    })
+
     it("resolves DeepSeek context window from registry when profile modelInfo is absent", () => {
         const profile = ApiProfile.create({
             provider: "deepseek",
@@ -125,8 +158,19 @@ describe("resolveProfileModelInfo", () => {
         })
 
         expect(result.id).to.equal("deepseek-v4-pro")
-        expect(result.capabilities?.contextWindow).to.equal(1_048_576)
+        expect(result.capabilities).to.include({ contextWindow: 629_000, maxTokens: 128_000 })
+        expect(deepSeekModels[result.id].capabilities).to.include({ contextWindow: 1_048_576, maxTokens: 393_216 })
         expect(result.capabilities?.supportsPromptCache).to.equal(true)
+    })
+
+    it("preserves explicit token limits that are not multiples of a thousand", () => {
+        const profile = ApiProfile.create({
+            provider: "deepseek",
+            modelId: "deepseek-v4-pro",
+            deepseek: { capabilities: { contextWindow: 1_012_345, maxTokens: 130_123 } },
+        })
+        const result = resolveProfileModelInfo(profile, { models: deepSeekModels })
+        expect(result.capabilities).to.include({ contextWindow: 1_012_345, maxTokens: 130_123 })
     })
 
     it("uses the enabled prompt-cache product default when custom metadata omits the capability", () => {

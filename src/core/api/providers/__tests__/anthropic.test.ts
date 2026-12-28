@@ -595,7 +595,7 @@ describe("AnthropicHandler", () => {
 
             const requestBody = standardCreate.mock.calls[0]?.[0] as Record<string, unknown> | undefined
             expect(requestBody?.model).to.equal("claude-opus-4-7")
-            expect(handler.getModel().info.capabilities?.contextWindow).to.equal(1_000_000)
+            expect(handler.getModel().info.capabilities?.contextWindow).to.equal(600_000)
             expect(handler.getModel().info.capabilities?.contextWindowTiers).to.equal(undefined)
             should(standardCreate.mock.calls[0]?.[1]).equal(undefined)
         })
@@ -920,7 +920,7 @@ describe("AnthropicHandler", () => {
             expect(model.id).to.equal("claude-opus-4-7")
             expect(model.info.id).to.equal("claude-opus-4-7")
             expect(model.info.capabilities).to.include({
-                contextWindow: 1_000_000,
+                contextWindow: 600_000,
                 maxTokens: 12_345,
                 supportsPromptCache: false,
             })

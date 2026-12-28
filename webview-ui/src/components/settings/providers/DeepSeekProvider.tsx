@@ -3,7 +3,7 @@ import { ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
 import { resolveApiFormat } from "@shared/providers/api-format"
-import { mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { editCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -92,7 +92,7 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate,
 
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
         const base = configToUpdate()
-        updateProfile({ deepseek: { ...base, capabilities: mergeCapabilities(base.capabilities, updates) } })
+        updateProfile({ deepseek: { ...base, capabilities: editCapabilities(base.capabilities, updates) } })
     }
 
     const handlePricingUpdate = (updates: Partial<ModelPricing>) => {
@@ -214,6 +214,7 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate,
                         }}
                         fixedPricingShape="timeOfDay"
                         key={`${profile.id}:${modelId}`}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onPricingReset={() => updateProfile({ deepseek: { ...configToUpdate(), pricing: undefined } })}
                         onPricingUpdate={handlePricingUpdate}

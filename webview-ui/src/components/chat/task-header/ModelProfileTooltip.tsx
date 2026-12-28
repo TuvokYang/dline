@@ -73,7 +73,7 @@ export function resolveModelProfileFacts(
         title,
         // The effective metadata carries the identity the request will use, which
         // is the Profile's own selection whenever it declares one.
-        modelId: profile?.modelId?.trim() || effectiveModelInfo?.id?.trim() || undefined,
+        modelId: effectiveModelInfo?.id?.trim() || profile?.modelId?.trim() || undefined,
         provider: profile?.provider?.trim() || undefined,
         context: formatCompactTokens(effectiveModelInfo?.capabilities?.contextWindow),
         prices: resolveFlatPrices(effectiveModelInfo, t),

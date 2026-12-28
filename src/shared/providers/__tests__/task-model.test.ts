@@ -12,7 +12,7 @@ const models = {
     },
     "large-model": {
         id: "large-model",
-        capabilities: { contextWindow: 1_000_000, supportsImages: true, supportsTools: true },
+        capabilities: { contextWindow: 1_000_000, maxTokens: 256_000, supportsImages: true, supportsTools: true },
     },
     "small-model": {
         id: "small-model",
@@ -43,6 +43,17 @@ describe("withTaskModel", () => {
     it("keeps the configured context window when it is smaller than the borrowed model window", () => {
         const info = effective(profileWith({ contextWindow: 200_000, supportsImages: true }), "large-model")
         expect(info.capabilities?.contextWindow).toBe(200_000)
+    })
+
+    it("uses working defaults only when a borrowed model has no explicit limits", () => {
+        expect(effective(profileWith({}), "large-model").capabilities).toMatchObject({
+            contextWindow: 600_000,
+            maxTokens: 128_000,
+        })
+        const profile = profileWith({ contextWindow: 900_000, maxTokens: 200_000 })
+        expect(effective(profile, "large-model").capabilities).toMatchObject({ contextWindow: 900_000, maxTokens: 200_000 })
+        const larger = profileWith({ contextWindow: 2_000_000, maxTokens: 300_000 })
+        expect(effective(larger, "large-model").capabilities).toMatchObject({ contextWindow: 1_000_000, maxTokens: 256_000 })
     })
 
     it("uses the borrowed model window when the configured size is larger", () => {

@@ -2,7 +2,7 @@ import type { ModelInfo } from "@shared/proto/dline/models"
 import { ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
 import type { BaseProviderConfig } from "@shared/proto/dline/provider/common"
 import { resolveApiFormat } from "@shared/providers/api-format"
-import { mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { editCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { isServerToolEnabled } from "@shared/providers/server-tool-switches"
@@ -99,7 +99,7 @@ export const XaiModelSettings = ({
 
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
         const base = configToUpdate()
-        updateConfig({ ...base, capabilities: mergeCapabilities(base.capabilities, updates) })
+        updateConfig({ ...base, capabilities: editCapabilities(base.capabilities, updates) })
     }
 
     const handlePricingUpdate = (updates: Partial<ModelPricing>) => {
@@ -177,6 +177,7 @@ export const XaiModelSettings = ({
                     ...(showPricing ? { pricing: ["inputPrice", "outputPrice", "cacheReadsPrice", "pricingTiers"] } : {}),
                 }}
                 key={`${profile.id}:${modelId}`}
+                limits={modelInfo.capabilities}
                 onCapabilitiesUpdate={handleCapabilitiesUpdate}
                 onDisabledServerToolsUpdate={handleDisabledServerToolsUpdate}
                 onPricingUpdate={handlePricingUpdate}

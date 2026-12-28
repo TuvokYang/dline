@@ -1,7 +1,5 @@
-import { useProviderModels } from "@components/settings/providers/useProviderModels"
+import { useSelectedModel } from "@components/settings/providers/useProviderModelOptions"
 import type { ApiProfile } from "@shared/proto/dline/profile"
-import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import { withTaskModel } from "@shared/providers/task-model"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { type ModelProfileFacts, resolveModelProfileFacts } from "./ModelProfileTooltip"
 
@@ -21,10 +19,6 @@ import { type ModelProfileFacts, resolveModelProfileFacts } from "./ModelProfile
  */
 export function useModelProfileFacts(profile: ApiProfile | undefined, title: string, modelId?: string): ModelProfileFacts {
     const { t } = useUiTranslation()
-    // Rows already carry the selected declaration. Only a temporary override needs the active catalog.
-    const catalog = useProviderModels(modelId && modelId !== profile?.modelId ? profile : undefined)
-    const providerModels = { models: catalog.models, defaultModelId: catalog.defaultModelId }
-    const selectedProfile = profile ? withTaskModel(profile, modelId, providerModels) : undefined
-    const modelInfo = selectedProfile ? resolveProfileModelInfo(selectedProfile, providerModels) : undefined
-    return resolveModelProfileFacts(selectedProfile, modelInfo, title, t)
+    const modelInfo = useSelectedModel(profile, modelId)
+    return resolveModelProfileFacts(profile, modelInfo, title, t)
 }

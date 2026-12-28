@@ -8,6 +8,7 @@ import { useTextFieldHost } from "../utils/useTextFieldHost"
 interface DebouncedTextFieldProps {
     // Custom props for debouncing functionality
     initialValue: string
+    restoreOnClear?: boolean
     onChange: (value: string) => void | Promise<unknown>
 
     // Common VSCodeTextField props
@@ -27,6 +28,7 @@ interface DebouncedTextFieldProps {
  */
 export const DebouncedTextField = ({
     initialValue,
+    restoreOnClear,
     onChange,
     children,
     type,
@@ -34,7 +36,7 @@ export const DebouncedTextField = ({
     ariaLabel,
     ...otherProps
 }: DebouncedTextFieldProps) => {
-    const [localValue, setLocalValue] = useDebouncedInput(initialValue, onChange)
+    const [localValue, setLocalValue] = useDebouncedInput(initialValue, onChange, undefined, restoreOnClear)
     const textFieldHostProps = useTextFieldHost(ariaLabel, localValue)
 
     return (

@@ -36,12 +36,14 @@ export class LmStudioModelSource extends ModelListingSource {
     }
 
     protected override readContextWindow(raw: unknown): number | undefined {
-        return readPositiveNumber(raw, "max_context_length", "loaded_context_length") ?? super.readContextWindow(raw)
+        // Chat uses the loaded instance, not the largest window the weights could support after a reload.
+        return readPositiveNumber(raw, "loaded_context_length", "max_context_length") ?? super.readContextWindow(raw)
     }
 
     protected override readCapabilities(raw: unknown): ModelCapabilities {
         return {
             contextWindow: this.readContextWindow(raw),
+            maxTokens: this.readMaxTokens(raw),
             supportsImages: readString(raw, "type")?.toLowerCase() === "vlm" ? true : undefined,
         }
     }

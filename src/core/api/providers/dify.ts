@@ -446,14 +446,16 @@ export class DifyHandler extends ApiHandler {
     }
 
     getModel(): { id: string; info: ModelInfo } {
+        // These limits budget Dline's local history. The workflow owns remote generation.
+        const limits = this.ctx.profile.dify?.capabilities
         return {
             id: "dify-workflow",
             info: {
                 id: "dify-workflow",
                 description: "Dify workflow - model selection is configured in your Dify application",
                 capabilities: {
-                    maxTokens: 8192,
-                    contextWindow: 128000,
+                    maxTokens: limits?.maxTokens ?? 8192,
+                    contextWindow: limits?.contextWindow ?? 128_000,
                     supportsImages: true,
                     supportsPromptCache: false,
                 },

@@ -230,8 +230,10 @@ export class OpenCodeHandler extends ApiHandler {
         const id = resolveProfileModelId(this.profile, { defaultModelId: undefined })
         const registry = this.catalog[id]
         const selected = this.profile.modelInfo?.id === id ? this.profile.modelInfo : undefined
-        const base = selected ?? registry ?? { id }
-        const info = buildEffectiveModelInfo(id || base.id, base, resolveProfileOverrides(this.profile))
+        const info = buildEffectiveModelInfo(id, selected ?? registry, {
+            ...resolveProfileOverrides(this.profile),
+            limitSource: selected ? "runtime" : "declaration",
+        })
         const format = this.selectedFormat
         return { id: info.id, info: prioritizeApiFormat(info, format) }
     }

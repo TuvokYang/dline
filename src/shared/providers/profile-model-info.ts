@@ -12,7 +12,11 @@ import { type OpenCodeMode, type ProviderRegion, resolveCatalogProviderKey } fro
 import { readProviderConfigField } from "./provider-config"
 import type { ProviderModelsConfig } from "./types"
 
-export const PROFILE_PROVIDER_KEYS: Partial<Record<string, keyof ApiProfile>> = {
+type ProviderConfigKey = {
+    [K in keyof ApiProfile]-?: "capabilities" extends keyof NonNullable<ApiProfile[K]> ? K : never
+}[keyof ApiProfile]
+
+export const PROFILE_PROVIDER_KEYS: Partial<Record<string, Exclude<ProviderConfigKey, "modelInfo">>> = {
     aihubmix: "aihubmix",
     anthropic: "anthropic",
     asksage: "asksage",
@@ -169,7 +173,21 @@ function readOverrides(value: unknown): ProviderModelOverrides {
 export function resolveProfileOverrides(profile: ApiProfile): ProviderModelOverrides {
     const providerKey = PROFILE_PROVIDER_KEYS[profile.provider]
 
-    return providerKey ? readOverrides(profile[providerKey]) : {}
+    const overrides = providerKey ? readOverrides(profile[providerKey]) : {}
+    // The legacy local-provider fields are strings and describe context only. An empty proto string is not zero.
+    const legacy =
+        profile.provider === "ollama"
+            ? profile.ollama?.ollamaApiOptionsCtxNum
+            : profile.provider === "lmstudio"
+              ? profile.lmstudio?.lmStudioNumCtx
+              : undefined
+    if (legacy && overrides.capabilities?.contextWindow === undefined) {
+        const contextWindow = Number(legacy)
+        if (Number.isSafeInteger(contextWindow) && contextWindow > 0) {
+            return { ...overrides, capabilities: { ...overrides.capabilities, contextWindow } }
+        }
+    }
+    return overrides
 }
 
 /** Read the API protocol selected by a provider Profile. */
@@ -230,20 +248,18 @@ export function resolveRuntimeModel(
 ): { id: string; info: ModelInfo } {
     const id = resolveProfileModelId(profile, providerModels)
     const matchingInfo = profile.modelInfo?.id === id ? profile.modelInfo : undefined
-    return { id, info: matchingInfo ?? providerModels?.models[id] ?? { id } }
+    if (matchingInfo) return { id, info: matchingInfo }
+    const declaration = exactModel(providerModels?.models, id)
+    const overrides = resolveProfileOverrides(profile)
+    if (!declaration && !overrides.capabilities && !overrides.pricing && profile.provider !== "ollama") {
+        return { id, info: { id } }
+    }
+    return { id, info: resolveProfileModelInfo(profile, providerModels) }
 }
 
-/**
- * Build effective ModelInfo from ApiProfile, registry metadata, and provider overrides.
- *
- * @param profile Profile containing provider and model selection.
- * @param providerModels Optional provider registry metadata.
- * @returns Effective model metadata for runtime and UI use.
- */
-
-export function resolveProfileModelInfo(
+/** Resolve the selected declaration before applying working defaults or Profile edits. */
+export function profileModelBase(
     profile: ApiProfile,
-
     providerModels?: Pick<ProviderModelsConfig, "models" | "defaultModelId">,
 ): ModelInfo {
     const modelId = resolveProfileModelId(profile, providerModels)
@@ -276,14 +292,28 @@ export function resolveProfileModelInfo(
                   ? resolveAntigravityModel(modelId, selectedBase)
                   : selectedBase
 
-    const modelInfo = buildEffectiveModelInfo(modelId || baseModel?.id, baseModel, {
+    return baseModel ?? { id: modelId }
+}
+
+/** Apply working defaults exactly once, while preserving the original catalog and Profile. */
+export function resolveProfileModelInfo(
+    profile: ApiProfile,
+    providerModels?: Pick<ProviderModelsConfig, "models" | "defaultModelId">,
+): ModelInfo {
+    const modelId = resolveProfileModelId(profile, providerModels)
+    const baseModel = profileModelBase(profile, providerModels)
+    const modelInfo = buildEffectiveModelInfo(modelId || baseModel.id, baseModel, {
         ...resolveProfileOverrides(profile),
         preferContextWindowTier: profile.provider === "anthropic",
         contextWindowTiersEnabled:
-            profile.provider === "anthropic" && registryModel
-                ? Boolean(registryModel.capabilities?.contextWindowTiers?.length)
+            profile.provider === "anthropic" && exactModel(providerModels?.models, modelId)
+                ? Boolean(baseModel.capabilities?.contextWindowTiers?.length)
                 : undefined,
     })
+    // /api/tags has no window. This is the local runtime fallback, not a limit on a borrowed model.
+    if (profile.provider === "ollama" && modelInfo.capabilities?.contextWindow === undefined) {
+        modelInfo.capabilities = { ...modelInfo.capabilities, contextWindow: 32_768 }
+    }
     const configuredApiFormat = resolveProfileApiFormat(profile)
     if (configuredApiFormat === undefined) return modelInfo
 

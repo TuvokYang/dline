@@ -2,7 +2,8 @@ import { ApiFormat, type ModelCapabilities, type ModelPricing } from "@shared/pr
 import type { ImageGenerationProfile } from "@shared/proto/dline/profile"
 import { OpenAiCodexProviderConfig } from "@shared/proto/dline/provider/openai_codex"
 import { resolveApiFormat } from "@shared/providers/api-format"
-import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { buildEffectiveModelInfo, editCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { selectedDeclaration } from "@shared/providers/model-declaration"
 import { inheritModelInfo } from "@shared/providers/model-inheritance"
 import { resolveOpenAIModel } from "@shared/providers/openai-model-info"
 import { thinkingModeFacts } from "@shared/providers/openai-thinking-mode"
@@ -20,6 +21,7 @@ import ThinkingControl from "../ThinkingControl"
 import { ImageSourceSettings } from "./ImageSourceSettings"
 import { OpenAiCodexOAuthControl } from "./OpenAiCodexOAuthControl"
 import type { ApiProfile } from "./ProviderProfile"
+import { usePendingProviderConfig } from "./usePendingProviderConfig"
 import { useProviderModelOptions } from "./useProviderModelOptions"
 
 interface OpenAiCodexProviderProps {
@@ -47,10 +49,14 @@ export const OpenAiCodexProvider = ({
     profile,
     imageProfiles,
     webTools,
-    onUpdate,
+    onUpdate: onUpdateProfile,
 }: OpenAiCodexProviderProps) => {
     const { t } = useUiTranslation()
-    const pc = getCodexConfig(profile)
+    const { config: pc, latest, publish } = usePendingProviderConfig(profile.id, getCodexConfig(profile))
+    const onUpdate = (updates: Partial<ApiProfile>) => {
+        if (updates.openaiCodex) publish(updates.openaiCodex)
+        onUpdateProfile(updates)
+    }
     const [authenticatedProfile, setAuthenticatedProfile] = useState<string>()
     const authenticated = authenticatedProfile === profile.id
     const onAuthenticatedChange = useCallback(
@@ -69,7 +75,7 @@ export const OpenAiCodexProvider = ({
     const modelId = resolveProfileModelId(profile, { defaultModelId })
     const registryModel = models[modelId]
     const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
-    const rawModel = registryModel ?? matchingModel
+    const rawModel = selectedDeclaration(profile.provider, modelId, models, matchingModel)
     // Retain the declared layer for help attribution; inherited effort levels are
     // declarations too, even when they equal the generic compatibility choices.
     const declaredModel = inheritModelInfo(modelId, rawModel, models, "gpt")
@@ -95,7 +101,8 @@ export const OpenAiCodexProvider = ({
         thinkingModeFacts(registryModel?.capabilities).persistentSupported === true &&
         thinkingModeFacts(modelInfo.capabilities).persistentSupported === true
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
-        onUpdate({ openaiCodex: { ...pc, capabilities: mergeCapabilities(pc.capabilities, updates) } })
+        const base = latest()
+        onUpdate({ openaiCodex: { ...base, capabilities: editCapabilities(base.capabilities, updates) } })
     }
     const handlePricingUpdate = (updates: Partial<ModelPricing>) => {
         onUpdate({ openaiCodex: { ...pc, pricing: mergePricing(pc.pricing, updates) } })
@@ -184,6 +191,7 @@ export const OpenAiCodexProvider = ({
                         }
                         defaults={baseModel}
                         fields={{ capabilities: ["contextWindow", "maxTokens", "supportsTools"] }}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onPricingUpdate={handlePricingUpdate}
                         pricing={pc.pricing}

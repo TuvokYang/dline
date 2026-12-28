@@ -3,7 +3,7 @@ import { ApiFormat, type ModelCapabilities, type ModelPricing } from "@shared/pr
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import { MoonshotProviderConfig } from "@shared/proto/dline/provider/moonshot"
 import { resolveApiFormat } from "@shared/providers/api-format"
-import { mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { editCapabilities, mergePricing } from "@shared/providers/effective-model-info"
 import { resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { type FormEvent, type ReactNode, useCallback, useMemo } from "react"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
@@ -81,7 +81,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, imageControls, pro
 
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
         const base = configToUpdate()
-        updateProfile({ moonshot: { ...base, capabilities: mergeCapabilities(base.capabilities, updates) } })
+        updateProfile({ moonshot: { ...base, capabilities: editCapabilities(base.capabilities, updates) } })
     }
 
     const handlePricingUpdate = (updates: Partial<ModelPricing>) => {
@@ -198,6 +198,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, imageControls, pro
                             pricing: ["inputPrice", "outputPrice", "cacheReadsPrice"],
                         }}
                         key={`${profile.id}:${modelId}`}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onPricingReset={() => updateProfile({ moonshot: { ...configToUpdate(), pricing: undefined } })}
                         onPricingUpdate={handlePricingUpdate}

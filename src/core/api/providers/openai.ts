@@ -301,6 +301,7 @@ export class OpenAiProtocolHandler extends ApiHandler {
     private buildModelInfo(): ModelInfo {
         const override = this.modelInfo?.id === this.modelId ? this.modelInfo : undefined
         return buildEffectiveModelInfo(this.modelId, this.endpoint.modelInfo(this.modelId, override), {
+            limitSource: override ? "runtime" : "declaration",
             capabilities: this.config?.capabilities,
             pricing: this.config?.pricing,
             enableLongContext: this.config?.enableLongContext,

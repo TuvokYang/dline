@@ -1,6 +1,4 @@
-import { OllamaProviderConfig } from "@shared/proto/dline/provider/ollama"
-import { mergeCapabilities } from "@shared/providers/effective-model-info"
-// Mode import removed — no longer needed in profile-driven architecture
+import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { VSCodeLink } from "@vscode/webview-ui-toolkit/react"
 import type { ReactNode } from "react"
 import UseCustomPromptCheckbox from "@/components/settings/UseCustomPromptCheckbox"
@@ -37,16 +35,8 @@ export const OllamaProvider = ({
     const { t } = useUiTranslation()
     const { apiConfiguration } = useExtensionState()
     const { handleFieldChange } = useApiConfigurationHandlers()
-    const pc = profile.ollama ?? OllamaProviderConfig.create()
-
-    const contextWindow = Number.parseInt(pc.ollamaApiOptionsCtxNum || "32768", 10)
-    const compatibilityCapabilities = mergeCapabilities(profile.modelInfo?.capabilities, {
-        ...(pc.capabilities ?? {}),
-        ...(Number.isSafeInteger(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
-    })
-    const compatibilityNotice = getModelCompatibilityNotice({ capabilities: compatibilityCapabilities }, t)
-
-    const { options, modelRefresh } = useProviderModelOptions(profile)
+    const { models, options, modelRefresh } = useProviderModelOptions(profile)
+    const compatibilityNotice = getModelCompatibilityNotice(resolveProfileModelInfo(profile, { models }), t)
     const ollamaModels = options.map(({ id }) => id)
 
     return (
@@ -87,13 +77,6 @@ export const OllamaProvider = ({
                 <p className="text-sm mt-1 text-description italic">{t("settings.ui.ollama.fetchError")}</p>
             )}
             {capabilitySection}
-            <DebouncedTextField
-                initialValue={pc.ollamaApiOptionsCtxNum || "32768"}
-                onChange={(v) => onUpdate({ ollama: { ...pc, ollamaApiOptionsCtxNum: v ?? undefined } })}
-                placeholder={t("settings.ui.example", { value: "32768" })}
-                style={{ width: "100%" }}>
-                <span className="font-semibold">{t("settings.ui.ollama.context")}</span>
-            </DebouncedTextField>
             {showModelOptions && (
                 <>
                     <DebouncedTextField

@@ -47,6 +47,8 @@ export const en = {
     "settings.ui.temperature": "Temperature",
     "settings.ui.contextWindow": "Context Window Size",
     "settings.ui.maxTokens": "Max Output Tokens",
+    "settings.ui.tokenLimitsHelp":
+        "Clear a field to restore its default. Dline uses both limits for context budgeting. Only supported requests send an output limit.",
     "settings.ui.unknownExample": ({ value }: { value: string }) => `Unknown (for example ${value})`,
     "settings.ui.unknown": "Unknown",
     "settings.ui.notAvailable": "N/A",

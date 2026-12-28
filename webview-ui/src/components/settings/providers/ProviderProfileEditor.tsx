@@ -1,4 +1,6 @@
+import type { ModelCapabilities } from "@shared/proto/dline/models/metadata"
 import type { ImageGenerationProfile } from "@shared/proto/dline/profile"
+import { editCapabilities } from "@shared/providers/effective-model-info"
 import {
     canStoreRegistryModelInfoOverrides,
     getModelInfoOverrideFields,
@@ -6,8 +8,10 @@ import {
     pickModelInfoOverride,
 } from "@shared/providers/model-info-overrides"
 import { pickSearchOverride, supportsSearchOverride } from "@shared/providers/model-web-search"
+import { PROFILE_PROVIDER_KEYS, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
-import { ProfileDisclosure } from "../profile-ui"
+import { ModelConfiguration } from "../common/ModelConfiguration"
 import { AIhubmixProvider } from "./AihubmixProvider"
 import { AnthropicProvider } from "./AnthropicProvider"
 import { AntigravityProvider } from "./AntigravityProvider"
@@ -48,6 +52,7 @@ import { RequestyProvider } from "./RequestyProvider"
 import { SambanovaProvider } from "./SambanovaProvider"
 import { SapAiCoreProvider } from "./SapAiCoreProvider"
 import { TogetherProvider } from "./TogetherProvider"
+import { usePendingProviderConfig } from "./usePendingProviderConfig"
 import { useProviderModels } from "./useProviderModels"
 import { VercelAIGatewayProvider } from "./VercelAIGatewayProvider"
 import { VertexProvider } from "./VertexProvider"
@@ -65,6 +70,47 @@ interface ApiProfileEditorProps {
     onUpdateProfile: (updates: Partial<ApiProfile>) => void
 }
 
+interface SharedCapabilitiesProps {
+    profile: ApiProfile
+    catalog: ReturnType<typeof useProviderModels>
+    onUpdate: (updates: Partial<ApiProfile>) => void
+    children: ReactNode
+}
+
+/** Providers without a dedicated capability editor share the same two Profile overrides. */
+function SharedCapabilities({ profile, catalog, onUpdate, children }: SharedCapabilitiesProps) {
+    const key = PROFILE_PROVIDER_KEYS[profile.provider]
+    const config = key ? profile[key] : undefined
+    const { latest, publish } = usePendingProviderConfig<{ capabilities?: ModelCapabilities }>(profile.id, config ?? {})
+    const local = profile.provider === "lmstudio" || profile.provider === "ollama" || profile.provider === "litellm"
+    const model = resolveProfileModelInfo(profile, {
+        models: catalog.models,
+        defaultModelId: local ? undefined : catalog.defaultModelId,
+    })
+    const update = (edits: Partial<ModelCapabilities>) => {
+        if (!key) return
+        const base = latest()
+        const next = {
+            ...base,
+            capabilities: editCapabilities(base.capabilities, edits),
+            // Retire the old string only when the user replaces or clears the window itself.
+            ...(edits.contextWindow !== undefined && key === "ollama" && { ollamaApiOptionsCtxNum: "" }),
+            ...(edits.contextWindow !== undefined && key === "lmstudio" && { lmStudioNumCtx: "" }),
+        }
+        publish(next)
+        onUpdate({ [key]: next })
+    }
+    return (
+        <ModelConfiguration
+            capabilityControls={children}
+            fields={{ capabilities: ["contextWindow", "maxTokens"] }}
+            key={model.id}
+            limits={model.capabilities}
+            onCapabilitiesUpdate={update}
+        />
+    )
+}
+
 /**
  * Glue component that renders the appropriate existing Provider component
  * based on profile.provider, passing profile + onUpdate for profile-driven API.
@@ -73,7 +119,8 @@ interface ApiProfileEditorProps {
 const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, imageProfiles, onUpdateProfile }) => {
     const { t } = useUiTranslation()
     const showModelOptions = true
-    const { models } = useProviderModels(profile)
+    const catalog = useProviderModels(profile)
+    const { models } = catalog
 
     const onUpdate = (updates: Partial<ApiProfile>) => {
         const normalized = { ...updates }
@@ -106,7 +153,11 @@ const ApiProfileEditor: React.FC<ApiProfileEditorProps> = ({ profile, isPopup, i
             {images}
         </>
     )
-    const sharedSection = <ProfileDisclosure title={t("settings.ui.modelConfiguration")}>{sharedControls}</ProfileDisclosure>
+    const sharedSection = (
+        <SharedCapabilities catalog={catalog} key={`${profile.id}:${profile.provider}`} onUpdate={onUpdate} profile={profile}>
+            {sharedControls}
+        </SharedCapabilities>
+    )
 
     // Every provider the app can select is listed explicitly. A new provider
     // must add its editor here instead of inheriting a catch-all layout.

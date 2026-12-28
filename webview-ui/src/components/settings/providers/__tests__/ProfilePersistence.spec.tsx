@@ -9,6 +9,9 @@ import {
 import { BaseProviderConfig } from "@shared/proto/dline/provider/common"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
+import { useModelProfileFacts } from "@/components/chat/task-header/useModelProfileFacts"
+import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
+import { flushPendingDebouncedInputs } from "../../utils/useDebouncedInput"
 import ApiProfileCard from "../ProviderProfileCard"
 import ApiProfileEditor from "../ProviderProfileEditor"
 import { flushPendingApiProfileWrites, useApiProfiles } from "../useApiProfiles"
@@ -21,6 +24,7 @@ const rpc = vi.hoisted(() => ({
     list: vi.fn(async (): Promise<{ values: string[] }> => ({ values: [] })),
 }))
 vi.mock("../ProviderUsage", () => ({ ProviderUsage: () => null }))
+vi.mock("../../UseCustomPromptCheckbox", () => ({ default: () => null }))
 vi.mock("@/services/grpc-client", () => ({
     FileServiceClient: { getApiProfiles: rpc.get, updateApiProfiles: rpc.update },
     ModelsServiceClient: {
@@ -29,6 +33,13 @@ vi.mock("@/services/grpc-client", () => ({
             if (profileId === "ordered") {
                 const models = [{ id: "zeta" }, { id: "10" }, { id: "2" }]
                 return Promise.resolve({ providers: [{ provider: "groq", models }], status: { profileId } })
+            }
+            if (profileId === "studio") {
+                const models = [
+                    { id: "loaded", capabilities: { contextWindow: 8192 } },
+                    { id: "large", capabilities: { contextWindow: 1_000_000 } },
+                ]
+                return Promise.resolve({ providers: [{ provider: "lmstudio", models }], status: { profileId } })
             }
             if (profileId === "manual-openai") {
                 const models = [{ id: "deployment", capabilities: { contextWindow: 32000, maxTokens: 4096 } }]
@@ -187,16 +198,93 @@ it("completes a custom ID from an exact declaration without switching to list mo
     expect(value("Max Output Tokens")).toBe("2048")
     view.rerender(editor("gpt-6.3-astra"))
     expand()
-    await waitFor(() => expect(value("Context Window Size")).toBe("1050000"))
+    await waitFor(() => expect(value("Context Window Size")).toBe("630000"))
     expect(value("Max Output Tokens")).toBe("2048")
     expect(value("Model ID")).toBe("gpt-6.3-astra")
     view.rerender(editor("deployment-extra"))
     expand()
     await waitFor(() => expect(value("Model ID")).toBe("deployment-extra"))
-    expect(value("Context Window Size")).not.toBe("32000")
-    expect(value("Context Window Size")).not.toBe("1050000")
+    expect(value("Context Window Size")).toBe("")
     expect(update).not.toHaveBeenCalled()
     expect(rpc.list).not.toHaveBeenCalled()
+})
+
+describe("Profile token limits", () => {
+    it("observes the active LM Studio listing for tooltips without reading catalogs for passive rows", async () => {
+        const profile = ApiProfile.create({ id: "studio", provider: "lmstudio", modelId: "loaded" })
+        const passive = ApiProfile.create({ ...profile, id: "passive" })
+        function Facts({ selected, model }: { selected: ApiProfile; model?: string }) {
+            const facts = useModelProfileFacts(selected, selected.id, model)
+            return <span>{`${facts.title}: ${facts.modelId} / ${facts.context ?? "?"}`}</span>
+        }
+        const view = (model?: string) => (
+            <>
+                <Facts selected={passive} />
+                <Facts model={model} selected={profile} />
+                <ApiProfileEditor onUpdateProfile={vi.fn()} profile={profile} />
+            </>
+        )
+        rpc.read.mockClear()
+        rpc.list.mockClear()
+        const { rerender } = render(view())
+        expect(await screen.findByText("studio: loaded / 8.2k")).toBeVisible()
+        fireEvent.click(screen.getByRole("button", { name: "Capability Configuration" }))
+        expect((screen.getByLabelText("Context Window Size") as HTMLInputElement).value).toBe("8192")
+        expect((screen.getByLabelText("Max Output Tokens") as HTMLInputElement).value).toBe("")
+        expect(screen.getByText("passive: loaded / ?")).toBeVisible()
+        rerender(view("large"))
+        expect(screen.getByText("studio: large / 600k")).toBeVisible()
+        expect(rpc.read).toHaveBeenCalledExactlyOnceWith("studio")
+        expect(rpc.list).not.toHaveBeenCalled()
+    })
+
+    it.each(["groq", "openai"])("keeps independent %s edits before echo and restores defaults on clear", async (provider) => {
+        const profile = ApiProfile.create({
+            id: `limits-${provider}`,
+            provider,
+            modelId: "local-engine",
+            modelInfo: { id: "local-engine", capabilities: { contextWindow: 2_000_000, maxTokens: 300_000 } },
+        })
+        const update = vi.fn<(edits: Partial<ApiProfile>) => void>()
+        const editor = (value: ApiProfile, language: "en" | "zh-CN" = "en") => (
+            <UiLanguageProvider language={language}>
+                <ApiProfileEditor onUpdateProfile={update} profile={value} />
+            </UiLanguageProvider>
+        )
+        const { rerender } = render(editor(profile))
+        fireEvent.click(screen.getByRole("button", { name: "Capability Configuration" }))
+        const input = (name: string) => screen.getByLabelText(name) as HTMLInputElement
+        const context = input("Context Window Size")
+        const output = input("Max Output Tokens")
+        expect(context.value).toBe("1200000")
+        expect(output.value).toBe("128000")
+        expect(update).not.toHaveBeenCalled()
+        Object.assign(context, { value: "1500000" })
+        fireEvent.input(context)
+        Object.assign(output, { value: "180000" })
+        fireEvent.input(output)
+        await act(flushPendingDebouncedInputs)
+        const key = provider === "groq" ? "groq" : "openai"
+        const first = update.mock.calls[0][0]
+        expect(first[key]?.capabilities).toEqual({ contextWindow: 1_500_000 })
+        const last = update.mock.calls[1][0]
+        expect(last[key]?.capabilities).toEqual({ contextWindow: 1_500_000, maxTokens: 180_000 })
+        expect(last).not.toHaveProperty("modelInfo")
+        rerender(editor({ ...profile, ...first }, "zh-CN"))
+        expect(input("最大输出 Token 数").value).toBe("180000")
+        expect(input("上下文窗口大小").value).toBe("1500000")
+        const saved = ApiProfile.fromJSON(ApiProfile.toJSON({ ...profile, ...last }))
+        rerender(editor(saved))
+        expect(input("Max Output Tokens").value).toBe("180000")
+        Object.assign(context, { value: "" })
+        fireEvent.input(context)
+        await act(flushPendingDebouncedInputs)
+        const cleared = update.mock.calls[2][0]
+        expect(cleared[key]?.capabilities).toEqual({ maxTokens: 180_000 })
+        rerender(editor({ ...saved, ...cleared }))
+        expect(input("Context Window Size").value).toBe("1200000")
+        expect(input("Max Output Tokens").value).toBe("180000")
+    })
 })
 
 describe("Image generation in provider capabilities", () => {

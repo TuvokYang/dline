@@ -1,9 +1,12 @@
 import { readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import * as path from "node:path"
+import { getProfileModelInfo } from "@core/api/model-info"
 import { mockFetchForTesting } from "@shared/net"
+import { ApiProfile } from "@shared/proto/dline/profile"
 import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
 import { describe, expect, it, vi } from "vitest"
+import { readProfileModels } from "../../profile-models"
 import { listingCacheKey, readCachedListing, writeCachedListing } from "../listing-cache"
 import { discoverProviderModels, readListingSnapshot } from "../model-refresh"
 
@@ -94,6 +97,40 @@ describe("listing cache", () => {
                 "https://second.invalid/get-models",
                 "https://first.invalid/server/get-models",
             ])
+        })
+    })
+
+    it("keeps the selected LM Studio instance in the snapshot and budgets its loaded context without discovery", async () => {
+        await withHomeDir(async () => {
+            const connection = { profileId: "studio", baseUrl: "http://localhost:1234" }
+            const profile = ApiProfile.create({
+                id: connection.profileId,
+                provider: "lmstudio",
+                modelId: "active",
+                baseUrl: connection.baseUrl,
+            })
+            const transport = vi.fn(async () =>
+                Response.json({
+                    data: [
+                        { id: "active", max_context_length: 131_072, loaded_context_length: 8192 },
+                        { id: "offline", max_context_length: 1_048_576, max_output_tokens: 256_000 },
+                        { id: "embed", type: "embeddings" },
+                    ],
+                }),
+            )
+            await mockFetchForTesting(transport, async () => {
+                await discoverProviderModels("lmstudio", connection, { forceRefresh: true, throwOnError: true })
+                const choices = await readProfileModels(profile, connection)
+                expect(choices.models.map(({ id }) => id)).toEqual(["active", "offline"])
+                expect(choices.models[0].capabilities?.contextWindow).toBe(8192)
+                expect(choices.models[1].capabilities).toMatchObject({ contextWindow: 1_048_576, maxTokens: 256_000 })
+                const active = getProfileModelInfo(profile)
+                expect(active.capabilities?.contextWindow).toBe(8192)
+                expect(active.capabilities?.maxTokens).toBeUndefined()
+                const offline = getProfileModelInfo({ ...profile, modelId: "offline" })
+                expect(offline.capabilities).toMatchObject({ contextWindow: 629_000, maxTokens: 128_000 })
+                expect(transport).toHaveBeenCalledTimes(1)
+            })
         })
     })
 

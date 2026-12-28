@@ -1,11 +1,9 @@
-import { LmStudioProviderConfig } from "@shared/proto/dline/provider/lmstudio"
 import { VSCodeLink, VSCodeOption, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import type { FormEvent, ReactNode } from "react"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
 import UseCustomPromptCheckbox from "@/components/settings/UseCustomPromptCheckbox"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { BaseUrlField } from "../common/BaseUrlField"
-import { DebouncedTextField } from "../common/DebouncedTextField"
 import { ModelRefreshButton } from "../common/ModelRefreshButton"
 import { DropdownContainer } from "../common/ModelSelector"
 import { ProviderForm } from "../profile-ui/ProviderForm"
@@ -29,7 +27,6 @@ export const LMStudioProvider = ({
     capabilitySection,
 }: LMStudioProviderProps) => {
     const { t } = useUiTranslation()
-    const pc = profile.lmstudio ?? LmStudioProviderConfig.create()
 
     const { options, modelRefresh } = useProviderModelOptions(profile)
     const modelOptions = options.map(({ id }) => ({ value: id, label: id }))
@@ -82,18 +79,7 @@ export const LMStudioProvider = ({
             {modelOptions.length === 0 && (
                 <p className="text-sm mt-1 text-description italic">{t("settings.ui.lmstudio.fetchError")}</p>
             )}
-            {showModelOptions && (
-                <>
-                    <DebouncedTextField
-                        initialValue={pc.lmStudioNumCtx || ""}
-                        onChange={(v) => onUpdate({ lmstudio: { ...pc, lmStudioNumCtx: v } })}
-                        placeholder={t("settings.ui.example", { value: "4096" })}
-                        style={{ width: "100%" }}>
-                        <span className="font-semibold">{t("settings.ui.lmstudio.context")}</span>
-                    </DebouncedTextField>
-                    {capabilitySection}
-                </>
-            )}
+            {showModelOptions && capabilitySection}
             <UseCustomPromptCheckbox providerId="lmstudio" />
             <p style={{ fontSize: "12px", marginTop: "5px", color: "var(--vscode-descriptionForeground)" }}>
                 {t("settings.ui.lmstudio.help")}{" "}

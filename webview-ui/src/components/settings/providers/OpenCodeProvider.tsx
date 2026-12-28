@@ -2,9 +2,10 @@ import type { ModelInfo } from "@shared/proto/dline/models"
 import { type ModelCapabilities } from "@shared/proto/dline/models/metadata"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import { OpenCodeMode, OpenCodeProviderConfig } from "@shared/proto/dline/provider/opencode"
-import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
+import { buildEffectiveModelInfo, editCapabilities } from "@shared/providers/effective-model-info"
+import { selectedDeclaration } from "@shared/providers/model-declaration"
 import { resolveOpenCodeReasoningConfig, resolveOpenCodeThinkingBudget } from "@shared/providers/opencode-reasoning"
-import { resolveProfileModelId } from "@shared/providers/profile-model-info"
+import { resolveProfileCatalogKey, resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { readProviderConfigField, withProviderConfigField } from "@shared/providers/provider-config"
 import { type ReactNode, useMemo } from "react"
 import { ModelConfiguration } from "../common/ModelConfiguration"
@@ -73,30 +74,9 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
         writeConfig(withProviderConfigField(latest(), field, value) as OpenCodeProviderConfig)
     }
 
-    /**
-     * Apply a context/output limit edit, treating an empty field as "follow the
-     * model again".
-     *
-     * The shared configuration control reports a cleared number input as `0`, and
-     * the effective-model merge keeps any override it is given — a stored `0`
-     * would therefore pin the window at zero instead of restoring the vendor
-     * value. Removing the key is what actually falls back.
-     */
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
-        // Read the override from `latest()`, not from the render-time prop: two
-        // limit fields commit on their own debounce timers, so the second commit
-        // would otherwise rebuild from a config that predates the first edit and
-        // silently restore it.
         const current = readProviderConfigField(latest(), "capabilities")
-        const next: ModelCapabilities = { ...(isObject(current) ? (current as ModelCapabilities) : {}) }
-        for (const [key, value] of Object.entries(updates)) {
-            if ((key === "contextWindow" || key === "maxTokens") && !value) {
-                delete (next as Record<string, unknown>)[key]
-                continue
-            }
-            ;(next as Record<string, unknown>)[key] = value
-        }
-        writeBaseField("capabilities", next)
+        writeBaseField("capabilities", editCapabilities(isObject(current) ? current : undefined, updates))
     }
 
     const {
@@ -108,7 +88,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
 
     const modelId = resolveProfileModelId(profile, { defaultModelId: catalogDefaultModelId })
     // The picker also contains ID-only placeholders. They must not mask matching Profile metadata.
-    const catalogModel = catalogModels[modelId] ?? (profile.modelInfo?.id === modelId ? profile.modelInfo : undefined)
+    const catalogModel = selectedDeclaration(resolveProfileCatalogKey(profile), modelId, catalogModels, profile.modelInfo)
     // User-edited capabilities only. `defaults` below carries the catalog value, so
     // handing the whole effective capability set here would freeze the vendor's
     // numbers as an override the moment the panel opened.
@@ -202,8 +182,8 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
                         capabilityControls={webTools}
                         defaults={catalogModel}
                         fields={{ capabilities: ["contextWindow", "maxTokens", "supportsTools"] }}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
-                        onPricingUpdate={handlePricingUpdate}
                     />
                     <ModelInfoView apiFormat={apiFormat} isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
@@ -211,9 +191,6 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
         </ProviderForm>
     )
 }
-
-/** Pricing is owned by the plan, so an edit here keeps the stored value as-is. */
-function handlePricingUpdate() {}
 
 /** Whether a stored value is a plain object, so an override can be handed to the model builder. */
 function isObject(value: unknown): value is Record<string, unknown> {

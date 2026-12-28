@@ -957,7 +957,7 @@ async function checkListedModels(sidebar: Frame, server: ClineApiServerMock): Pr
     })
 
     // DeepSeek profile: the vendor listing is an OpenAI-style `GET /models`.
-    // This provider has no Capability Configuration disclosure, so expanding the card is enough.
+    // Model discovery is independent of the capability disclosure.
     const deepSeekCard = await openProfileEditor(sidebar, E2E_PROFILE_NAMES.mockDeepSeek)
     await openModelPicker(deepSeekCard)
     await deepSeekCard.getByRole("button", { name: "Refresh models", exact: true }).click()
@@ -975,7 +975,8 @@ async function checkNativeWindow(sidebar: Frame, dlineDir: string, server: Cline
     await expect(card.locator("vscode-checkbox").filter({ hasText: "Enable Long Context" })).toHaveCount(0)
     await expect(card.getByRole("button", { name: "Add Context Tier" })).toHaveCount(0)
     const contextWindow = card.getByRole("textbox", { name: "Context Window Size" })
-    await expect(contextWindow).toHaveValue("1000000")
+    await expect(contextWindow).toHaveValue("600000")
+    await waitForProfile(dlineDir, profileName, (profile) => profile.anthropic?.capabilities?.contextWindow === undefined)
     await setTextField(card, "Context Window Size", "1500000")
     await waitForProfile(
         dlineDir,
