@@ -407,7 +407,7 @@ describe("ProviderCompactionService", () => {
 
     it("measures the next request with the environment block it will carry, as dev does", async () => {
         const { frame, calls } = probe([{ type: "text", text: SUMMARY_TEXT }], { contextWindow: 200_000, maxTokens: 64_000 })
-        const preview = vi.fn(async () => `<environment_details>${"e".repeat(400_000)}</environment_details>`)
+        const preview = vi.fn(async () => ({ text: `<environment_details>${"e".repeat(400_000)}</environment_details>` }))
 
         const result = await run(
             service(frame, () => ({ triggerPercent: 95 }), { environment: { preview } }),

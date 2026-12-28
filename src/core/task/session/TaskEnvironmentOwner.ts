@@ -5,6 +5,7 @@ import type { CommandExecutor } from "@integrations/terminal/CommandExecutor"
 import type { ITerminalManager } from "@integrations/terminal/types"
 import type { BackgroundSubagentProvider } from "../background/BackgroundContextInjector"
 import type { TaskEnvironmentHost } from "../composition/TaskSessionPorts"
+import { captureContext, type RoundContext } from "../environment/RoundContext"
 import { TaskEnvironmentProjection } from "../environment/TaskEnvironmentProjection"
 import type { ComposeEnvironmentPort, RoundEnvironment } from "../executors/compose/ProductionComposeAdapter"
 import type { FocusChainInstructionPort } from "../focus-chain"
@@ -85,19 +86,19 @@ export class TaskEnvironmentOwner implements ComposeEnvironmentPort {
     }
 
     /**
-     * The block the next round would carry, without consuming anything it reports.
+     * The blocks the next round would carry, without consuming anything they report.
      *
      * A compaction measures the request it is condensing toward; that request
      * has not been sent, so the snapshots it describes must still be new to it.
      */
-    async preview(input: { readonly signal: AbortSignal }): Promise<string | undefined> {
+    async preview(input: { readonly signal: AbortSignal }): Promise<RoundContext | undefined> {
         if (input.signal.aborted) throw input.signal.reason
-        const { text } = await this.projection.build(true, undefined, {
+        const snapshot = await this.projection.build(true, undefined, {
             preview: true,
             location: this.options.directory?.location,
             contextLocation: this.options.directory?.contextLocation,
         })
         if (input.signal.aborted) throw input.signal.reason
-        return text
+        return captureContext(snapshot)
     }
 }

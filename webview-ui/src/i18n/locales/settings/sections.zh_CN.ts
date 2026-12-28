@@ -65,7 +65,8 @@ export const zhCN = {
     "settings.ui.context.progressRounds": "未勾选新完成项（轮）",
     "settings.ui.context.progressMinutes": "未勾选新完成项（分钟）",
     "settings.ui.context.slowItemMinutes": "单项运行提醒（分钟）",
-    "settings.ui.context.slowHelp": "提示模型检查耗时原因，必要时汇报并调整做法，不会暂停任务。",
+    "settings.ui.context.slowHelp":
+        "以此为最短工作时长，每次随机延长 0～20%。提示模型检查进度，必要时汇报并调整做法，不会暂停任务。",
     "settings.ui.context.focusInvalid": ({ max }) => `请输入 1 至 ${max} 之间的整数。`,
     "settings.ui.context.saveError": "无法保存该上下文管理设置。请重试。",
     "settings.ui.context.reset.label": "环境重置间隔",

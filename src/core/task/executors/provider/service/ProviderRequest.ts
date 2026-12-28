@@ -6,6 +6,7 @@ import type { PromptProfile } from "@core/prompts/profiles/types"
 import type { ClineStorageMessage } from "@shared/messages/content"
 import type { ClineMessageModelInfo } from "@shared/messages/metrics"
 import type { Mode } from "@shared/storage/types"
+import type { RoundContext } from "../../../environment/RoundContext"
 import type { ExplicitTurnAuthority } from "../../../explicit-instructions/TurnAuthority"
 import type { ExplicitInstructionFailureCode } from "../../../explicit-instructions/types"
 import type { ProviderTurnBlockPlan } from "../../../kernel"
@@ -74,7 +75,7 @@ export interface ProviderRequestFramePort {
         round: { generation: number; commandId: string; planId: string },
         draft: ProviderDraftEnvelope,
         measuredCount: number,
-        environment?: string,
+        environment?: RoundContext,
     ): void
 }
 

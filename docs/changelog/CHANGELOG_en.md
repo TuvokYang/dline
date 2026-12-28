@@ -7,12 +7,16 @@
 - Added the Grok Subscription (`xai-grok`) provider with profile-scoped xAI OAuth sign-in and refresh, shared Grok model and Responses/Chat Completions protocol settings, and subscription plan, weekly/monthly quota window, and positive prepaid balance tracking.
 
 ### Changed
+- The checkpoint menu now shows Restore Task Only first, with Restore Files Only and Restore Files & Task under More options.
+- TODO guidance now appears in a separate text block outside environment details, without internal labels.
+- Long-running item reminders now add a random 0–20% to the configured active time, for a default interval of 30–36 minutes.
 - Each provider’s Capability Configuration now lets you set context and output limits separately and clear them to restore defaults.
 - Context windows of at least 1,000,000 tokens default to 60% rounded down to the nearest 1,000 tokens, and output defaults to at most 128,000 tokens, with explicit settings taking precedence.
 - Capability Configuration groups Web Tools and each Profile’s image generation switch and image source, and hides those controls while global image generation is off.
 - Upgraded the xAI provider with Grok 4.7/4.6/4.5/4.3/4.20 models, `/v1/models` remote discovery, Responses API and hosted web search support, and context window, capability, banded pricing, and thinking effort controls.
 
 ### Fixed
+- Fixed an invalid version error that caused `npm run vsix:dev` to fail when the short Git SHA contained only digits and started with zero.
 - LM Studio now prefers the loaded context length and no longer uses it as the output limit.
 - Ollama sends separate context and output limits and uses a 32,768-token window when neither the model nor the Profile specifies one.
 - Settings, new task drafts, and existing tasks now show models in the same order for a given Profile, without remote requests when opening or searching the list.

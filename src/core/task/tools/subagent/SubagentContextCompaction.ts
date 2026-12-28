@@ -56,7 +56,7 @@ export async function compactSubagentConversation(input: SubagentCompactionInput
     const service = new ProviderCompactionService({
         frames: { frame: async () => frame },
         triggerOptions: () => subagentCompactTriggerOptions(config),
-        environment: { preview: async () => input.environment },
+        environment: { preview: async () => (input.environment ? { text: input.environment } : undefined) },
         instruction: (_frame, budgetGuidance) =>
             renderCompactionInstruction({
                 cwd: config.cwd,

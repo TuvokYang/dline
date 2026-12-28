@@ -1309,21 +1309,8 @@ const checkpointRestoreWebFetchStep = step(
         const restoreButton = restoreCheckpointControl.getByRole("button", { name: "Restore", exact: true })
         await expect(restoreButton).toBeVisible({ timeout: 3_000 })
         await restoreButton.click({ timeout: 3_000 })
-        const moreOptions = sidebar.getByText("More options", { exact: true })
         const restoreTaskButton = sidebar.getByRole("button", { name: "Restore Task Only", exact: true })
-        await expect
-            .poll(
-                async () =>
-                    (await moreOptions.isVisible())
-                        ? "more-options"
-                        : (await restoreTaskButton.isVisible())
-                          ? "task-only"
-                          : "pending",
-                { timeout: 5_000 },
-            )
-            .toMatch(/^(more-options|task-only)$/)
-        if (await moreOptions.isVisible()) await moreOptions.click()
-        await expect(restoreTaskButton).toBeVisible()
+        await expect(restoreTaskButton).toBeVisible({ timeout: 5_000 })
         const restoreStartedAt = Date.now()
         await restoreTaskButton.click()
 

@@ -1,5 +1,6 @@
 import { estimateContextValueBreakdown } from "@core/context/context-management/context-window-projection"
 import type { ClineStorageMessage } from "@shared/messages/content"
+import { captureContext, type RoundContext } from "../../environment/RoundContext"
 import {
     type GenerationLoopChannel,
     mistakeLimit,
@@ -54,8 +55,7 @@ export interface ComposeEnvironmentPort {
     render(input: { readonly turnId?: string; readonly signal: AbortSignal }): Promise<RoundEnvironment | undefined>
 }
 
-export interface RoundEnvironment {
-    readonly text: string
+export interface RoundEnvironment extends RoundContext {
     readonly workingDirectory?: string
     includeWarning?(warning: string): boolean
     acknowledge?(): void
@@ -169,14 +169,14 @@ export interface ComposeContextWindowGuardPort {
 export interface ContextWindowCandidate {
     readonly round?: { generation: number; commandId: string; planId: string }
     readonly signal: AbortSignal
-    readonly environment?: string
-    readonly afterCompaction?: () => Promise<string | undefined>
+    readonly environment?: RoundContext
+    readonly afterCompaction?: () => Promise<RoundContext | undefined>
     readonly includeWarning?: (warning: string) => boolean
 }
 
 /** Whether the measured request may be drafted, and the environment it carries if so. */
 export type ContextWindowAdmission =
-    | { readonly kind: "ready"; readonly environment?: string; bindDraft?: (draft: ProviderDraftEnvelope) => void }
+    | { readonly kind: "ready"; readonly environment?: RoundContext; bindDraft?: (draft: ProviderDraftEnvelope) => void }
     | { readonly kind: "withdrawn"; readonly reason: string }
     | { readonly kind: "failed"; readonly reason: string; readonly presentation?: string }
 
@@ -381,20 +381,20 @@ export class ProductionComposeAdapter implements ComposePort {
         let environment: RoundEnvironment | undefined
         const render = async () => {
             environment = await this.options.environment?.render({ turnId, signal })
-            return environment?.text || undefined
+            return environment && captureContext(environment)
         }
-        const text = await render()
+        const context = await render()
         const admission = (await this.options.contextWindowGuard?.admit({
             ...(plan && input.composeCommandId && input.generation !== undefined
                 ? { round: { generation: input.generation, commandId: input.composeCommandId, planId: plan.id } }
                 : {}),
             signal,
-            environment: text,
+            environment: context,
             afterCompaction: render,
             includeWarning: (warning) => environment?.includeWarning?.(warning) ?? !!environment,
         })) ?? {
             kind: "ready" as const,
-            environment: text,
+            environment: context,
         }
         return { admission, environment }
     }
@@ -477,7 +477,7 @@ export class ProductionComposeAdapter implements ComposePort {
                 },
                 queueJournalReceipt,
             )
-            if (environmentWritten || environment?.text === "") environment?.acknowledge?.()
+            if (environmentWritten || (environment?.text === "" && !environment.reminder)) environment?.acknowledge?.()
             const draft = decodeTaskPayload<ProviderDraftEnvelope>(await this.options.payloads.read(result.draftRef))
             if (!input.signal.aborted) admission.bindDraft?.(draft)
             this.draftedThrough = draft.journalThrough
@@ -706,13 +706,13 @@ export class ProductionComposeAdapter implements ComposePort {
      */
     private async appendEnvironment(
         input: ComposeRoundInput,
-        text: string | undefined,
+        context: RoundContext | undefined,
         revision: number,
         generation: number,
     ): Promise<void> {
-        if (!text) return
+        if (!context) return
         if (input.signal.aborted) throw input.signal.reason
-        const envelope: EnvironmentDetailsEnvelope = { kind: "environment_details", text }
+        const envelope: EnvironmentDetailsEnvelope = { kind: "environment_details", ...context }
         await this.options.journal.append({
             operationId: `environment:${revision}`,
             payloadRef: await this.options.payloads.put(encodeTaskPayload(envelope)),

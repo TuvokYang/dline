@@ -14,6 +14,7 @@ import { startPerfPhase } from "@/services/telemetry/instrumentation/duration-re
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { estimateDurableComposition } from "../ContextWindowIndicatorProjection"
 import { describeDirectory } from "../environment/EnvironmentManager"
+import { contextBlocks, type RoundContext } from "../environment/RoundContext"
 import type { ConversationViewEntry, JournalConversationView } from "../executors/provider/service/JournalConversationView"
 import type { ProviderJournalMessageMaterializer } from "../executors/provider/service/ProviderJournalMessageMaterializer"
 import type {
@@ -58,14 +59,19 @@ interface RequestFrameCandidate extends PrefixIdentity {
     readonly round: PreviewRound
     readonly through: number
     readonly measuredCount: number
-    readonly environment?: string
+    readonly environment?: RoundContext
 }
 
 function matchesTail(candidate: RequestFrameCandidate, messages: ClineStorageMessage[]): boolean {
     if (messages.length !== candidate.measuredCount) return false
     if (candidate.environment === undefined) return true
     const tail = messages.at(-1)?.content
-    return Array.isArray(tail) && tail.length === 1 && tail[0].type === "text" && tail[0].text === candidate.environment
+    const expected = contextBlocks(candidate.environment)
+    return (
+        Array.isArray(tail) &&
+        tail.length === expected.length &&
+        tail.every((block, index) => block.type === "text" && block.text === expected[index].text)
+    )
 }
 
 export interface TaskProviderRequestFactoryOptions {
@@ -288,7 +294,7 @@ export class TaskProviderRequestFactory implements ProviderRequestFactory, Provi
         round: PreviewRound,
         draft: ProviderDraftEnvelope,
         measuredCount: number,
-        environment?: string,
+        environment?: RoundContext,
     ): void {
         const identity = this.previews.get(frame)
         if (

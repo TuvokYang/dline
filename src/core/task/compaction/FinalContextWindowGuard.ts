@@ -17,6 +17,7 @@ import {
     estimateDurableComposition,
 } from "../ContextWindowIndicatorProjection"
 import { formatEnvironmentDetails } from "../environment/EnvironmentManager"
+import { contextBlocks, type RoundContext } from "../environment/RoundContext"
 import { getHighContextPressureWarning, withHighContextPressureWarning } from "../environment-context"
 import type { CompactionFailurePresentationPort } from "../executors/compaction/ProductionCompactionAdapter"
 import type {
@@ -139,9 +140,9 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
             modelId: measured.estimate.modelId,
         })
         if (warning && (input.includeWarning?.(warning) ?? environment !== undefined)) {
-            const warned = withHighContextPressureWarning(environment ?? formatEnvironmentDetails("", false), warning)
-            if (warned !== environment) {
-                environment = warned
+            const warned = withHighContextPressureWarning(environment?.text || formatEnvironmentDetails("", false), warning)
+            if (warned !== environment?.text) {
+                environment = { ...environment, text: warned }
                 measured = await this.measure(frame, environment)
             }
         }
@@ -158,7 +159,7 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
         }
     }
 
-    private async measure(frame: ProviderRequestFrame, environment: string | undefined): Promise<Measurement> {
+    private async measure(frame: ProviderRequestFrame, environment: RoundContext | undefined): Promise<Measurement> {
         const span = startPerfPhase(PerfDomain.TurnPrepare, "context_measure", { taskId: this.options.taskId })
         try {
             return await this.measureCandidate(frame, environment)
@@ -167,10 +168,10 @@ export class FinalContextWindowGuard implements ComposeContextWindowGuardPort {
         }
     }
 
-    private async measureCandidate(frame: ProviderRequestFrame, environment: string | undefined): Promise<Measurement> {
+    private async measureCandidate(frame: ProviderRequestFrame, environment: RoundContext | undefined): Promise<Measurement> {
         const history = await this.options.conversation.messages()
         const messages: ClineStorageMessage[] =
-            environment === undefined ? history : [...history, { role: "user", content: [{ type: "text", text: environment }] }]
+            environment === undefined ? history : [...history, { role: "user", content: contextBlocks(environment) }]
         return this.project(frame, messages, history)
     }
 

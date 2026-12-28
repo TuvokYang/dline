@@ -70,7 +70,7 @@ export const en = {
     "settings.ui.context.progressMinutes": "Minutes without a new completion",
     "settings.ui.context.slowItemMinutes": "Long-running item (minutes)",
     "settings.ui.context.slowHelp":
-        "Ask the model to check for delays, report and adjust if needed, and keep working without pausing.",
+        "Each interval adds a random 0–20% to this minimum active time. The model checks progress, reports delays if needed, and adjusts without pausing.",
     "settings.ui.context.focusInvalid": ({ max }: { max: number }) => `Enter a whole number from 1 to ${max}.`,
     "settings.ui.context.saveError": "Could not save this Context Manager setting. Try again.",
     "settings.ui.context.reset.label": "Environment reset interval",

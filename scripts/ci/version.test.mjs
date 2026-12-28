@@ -15,6 +15,8 @@ const MAIN = "c".repeat(40)
 const SYNC = "d".repeat(40)
 
 function fakeGit({
+    head = COMMIT,
+    shortLength = 9,
     branch = "dev",
     tags = [],
     merges = [],
@@ -25,8 +27,8 @@ function fakeGit({
     packageVersions = {},
 } = {}) {
     return {
-        resolveCommit: (ref) => (!ref || ref === "HEAD" ? COMMIT : ref),
-        shortCommit: (commit) => commit.slice(0, 9),
+        resolveCommit: (ref) => (!ref || ref === "HEAD" ? head : ref),
+        shortCommit: (commit) => commit.slice(0, shortLength),
         isShallow: () => shallow,
         branch: () => branch,
         tagsAt: () => tags,
@@ -218,9 +220,28 @@ test("local dev packages keep the checkout hash independently of distribution ta
     }
 })
 
+for (const [shortHash, version] of [
+    ["006231737", "0.17.0-g006231737"],
+    ["0123456", "0.17.0-g0123456"],
+    ["0000000000", "0.17.0-g0000000000"],
+    ["00623173a", "0.17.0-00623173a"],
+    ["123456789", "0.17.0-123456789"],
+]) {
+    test(`local dev packages preserve short hash ${shortHash} in a valid prerelease identifier`, () => {
+        const head = shortHash.padEnd(40, "a")
+        const git = fakeGit({ head, shortLength: shortHash.length })
+        assert.deepEqual(resolveDevPackage({ packageVersion: "0.17.0", git }), {
+            version,
+            changelogSection: "current",
+            documentationRef: head,
+        })
+    })
+}
+
 test("local packaging preserves main and production versions and identifies untagged feature builds", () => {
     const build = (branch, tags) => resolveDevPackage({ packageVersion: "0.16.0", git: fakeGit({ branch, tags }) })
     assert.equal(build("main", []).version, "0.16.0")
+    assert.equal(build("master", []).version, "0.16.0")
     assert.deepEqual(build(null, ["v0.16.0"]), {
         version: "0.16.0",
         changelogSection: "0.16.0",

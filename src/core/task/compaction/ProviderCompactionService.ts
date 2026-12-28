@@ -35,6 +35,7 @@ import type {
 } from "../ContextCompactionSession"
 import { ContextCompactionSession } from "../ContextCompactionSession"
 import { estimateContextWindowIndicatorSegments } from "../ContextWindowIndicatorProjection"
+import { contextBlocks, type RoundContext } from "../environment/RoundContext"
 import { CompactionRunFailedError } from "../executors/compaction/CompactionCommandExecutor"
 import type { ProductionCompactionService } from "../executors/compaction/ProductionCompactionAdapter"
 import { repairProviderPairing } from "../executors/provider/service/ProviderPairingRepair"
@@ -45,9 +46,9 @@ import type { CompactionTrigger } from "../stores/payload/TaskPayloadEnvelopes"
 import type { CompactionRequestScopeReader } from "./CompactionRequestScopes"
 import type { CompactionProgressPort } from "./MessageStateCompactionCards"
 
-/** The environment block the next request would carry, rendered without consuming what it reports. */
+/** The next request's context blocks, rendered without consuming what they report. */
 export interface CompactionEnvironmentPreview {
-    preview(input: { readonly signal: AbortSignal }): Promise<string | undefined>
+    preview(input: { readonly signal: AbortSignal }): Promise<RoundContext | undefined>
 }
 
 /** Receives the next request each accepted Pass projects, for the context-window indicator. */
@@ -308,7 +309,7 @@ export class ProviderCompactionService implements ProductionCompactionService {
                 // estimating so an orphaned result in the kept tail is not counted.
                 const environment = await this.options.environment?.preview({ signal: sessionInput.signal ?? input.signal })
                 const continuation: ClineStorageMessage[] = environment
-                    ? [{ role: "user", content: [{ type: "text", text: environment }], ts: Date.now() }]
+                    ? [{ role: "user", content: contextBlocks(environment), ts: Date.now() }]
                     : []
                 const messages = projectInternalMessagesForProvider(
                     repairProviderPairing(buildTargetCandidateHistory(state, [...(context.tail ?? []), ...continuation])),

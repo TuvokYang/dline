@@ -555,11 +555,18 @@ it("reminds after five active minutes or the configured regular interval, whiche
     await manager.updateFCListFromToolResponse("- [x] A")
     expect(preview(manager)).toBe("")
     await manager.updateFCListFromToolResponse("- [x] B")
-    expect(send(manager, "finished")).not.toContain('kind="progress"')
+    const completed = send(manager, "finished")
+    expect(completed).toContain("attempt_completion")
+    expect(completed).not.toMatch(/focus_chain_reminder|kind=|task_progress/)
     await manager.dispose()
 })
 
-it.each([30, 2])("checks in at %i minutes of work on the same item without blocking tools", async (minutes) => {
+it.each([
+    { minutes: 30, sample: 0, interval: 1_800_000 },
+    { minutes: 30, sample: 0.5, interval: 1_980_000 },
+    { minutes: 30, sample: 0.99999999, interval: 2_160_000 },
+    { minutes: 2, sample: 0.5, interval: 132_000 },
+])("checks in after $interval ms of active work for a $minutes-minute minimum", async ({ minutes, sample, interval }) => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1000)
     const { manager, taskState } = open({
         ...DEFAULT_FOCUS_CHAIN_SETTINGS,
@@ -570,8 +577,11 @@ it.each([30, 2])("checks in at %i minutes of work on the same item without block
     manager.setWorking(true)
     const list = "# Build\n- [ ] A\n- [ ] B"
     await manager.updateFCListFromToolResponse(list)
-    const due = 1000 + minutes * 60000
+    const random = vi.spyOn(Math, "random").mockReturnValue(sample)
+    const due = 1000 + interval
     clock.mockReturnValue(due - 1)
+    expect(preview(manager)).toBe("")
+    random.mockReturnValue(sample === 0 ? 0.5 : 0)
     expect(preview(manager)).toBe("")
     clock.mockReturnValue(due)
     const reminder = preview(manager)
@@ -581,12 +591,42 @@ it.each([30, 2])("checks in at %i minutes of work on the same item without block
     expect(taskState.currentFocusChainChecklist).toBe(list)
     expect(taskState.consecutiveMistakeCount).toBe(0)
     expect(manager.shouldBlockNextToolCalls()).toBe(false)
+    const next = due + minutes * (sample === 0 ? 66_000 : 60_000)
+    clock.mockReturnValue(next - 1)
+    expect(preview(manager)).toBe("")
+    clock.mockReturnValue(next)
+    expect(send(manager, "again")).toContain("phase_report")
+    random.mockReturnValue(0)
     await manager.updateFCListFromToolResponse("- [x] A\n- [ ] B")
     expect(preview(manager)).toBe("")
-    clock.mockReturnValue(due + minutes * 60000)
+    clock.mockReturnValue(next + minutes * 60_000)
     expect(send(manager, "second")).toContain("phase_report")
     expect((await manager.updateFCListFromToolResponse("- [x] B")).kind).toBe("applied")
     expect(preview(manager)).not.toContain("phase_report")
+    await manager.dispose()
+})
+
+it("keeps each item's sampled interval across switches and discards it for a new list", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0)
+    const { manager } = open({ ...DEFAULT_FOCUS_CHAIN_SETTINGS, progressMinutes: 120 })
+    manager.setWorking(true)
+    await manager.updateFCListFromToolResponse("# First\n- [ ] A\n- [ ] B")
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    expect(preview(manager)).toBe("")
+    clock.mockReturnValue(20 * 60_000)
+    await manager.updateFCListFromToolResponse("- [ ] B")
+    random.mockReturnValue(0)
+    clock.mockReturnValue(50 * 60_000)
+    expect(send(manager, "B")).toContain("phase_report")
+    await manager.updateFCListFromToolResponse("- [ ] A")
+    clock.mockReturnValue(63 * 60_000 - 1)
+    expect(preview(manager)).toBe("")
+    clock.mockReturnValue(63 * 60_000)
+    expect(send(manager, "A")).toContain("phase_report")
+    await manager.updateFCListFromToolResponse("- [x] A\n- [x] B")
+    await manager.updateFCListFromToolResponse("# Next\n- [ ] C")
+    clock.mockReturnValue(93 * 60_000)
+    expect(send(manager, "C")).toContain("phase_report")
     await manager.dispose()
 })
 

@@ -4,6 +4,7 @@ import type { AdmittedInputPart } from "@shared/input-semantics/admitted-parts"
 import type { SemanticInputDocument } from "@shared/input-semantics/document"
 import type { ClineAssistantContent, ClineStorageMessage, ClineUserAttachedDocumentBlock } from "@shared/messages/content"
 import type { ClineMessageModelInfo } from "@shared/messages/metrics"
+import type { RoundContext } from "../../environment/RoundContext"
 import type { ExplicitInstructionDeclaration, ExplicitInstructionFailureCode } from "../../explicit-instructions/types"
 import type {
     GenerationLoopChannel,
@@ -456,9 +457,8 @@ export interface CompactionReplyBoundary {
  * block from user-authored input, and so the latest snapshot can be treated
  * as transient context when measuring the window.
  */
-export interface EnvironmentDetailsEnvelope {
+export interface EnvironmentDetailsEnvelope extends RoundContext {
     readonly kind: "environment_details"
-    readonly text: string
 }
 
 /**

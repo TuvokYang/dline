@@ -53,9 +53,11 @@ async function items(docs: string, task: string): Promise<Array<{ text: string; 
     }))
 }
 
-function latestEnvironment(body: unknown): string {
-    if (!body || typeof body !== "object" || !("messages" in body) || !Array.isArray(body.messages)) return ""
-    const texts = body.messages.flatMap((message: unknown) => {
+/** Ignore instructions from previous turns, including earlier completed phases. */
+function roundTexts(body: unknown): string[] {
+    if (!body || typeof body !== "object" || !("messages" in body) || !Array.isArray(body.messages)) return []
+    const start = body.messages.map((message) => message.role).lastIndexOf("assistant") + 1
+    return body.messages.slice(start).flatMap((message: unknown) => {
         if (!message || typeof message !== "object" || !("role" in message) || message.role !== "user" || !("content" in message))
             return []
         if (typeof message.content === "string") return [message.content]
@@ -64,7 +66,20 @@ function latestEnvironment(body: unknown): string {
             part && typeof part === "object" && "text" in part && typeof part.text === "string" ? [part.text] : [],
         )
     })
-    return texts.filter((text: string) => text.includes("<environment_details>")).at(-1) ?? ""
+}
+
+function latestEnvironment(body: unknown): string {
+    const texts = roundTexts(body)
+    return texts.filter((text) => text.includes("<environment_details>")).at(-1) ?? ""
+}
+
+function completionBlocks(body: unknown): string[] {
+    const texts = roundTexts(body)
+    expect(texts.join("\n")).not.toMatch(/focus_chain_reminder|kind="(?:completed|progress|slow_item)"/)
+    // A rejected repeat also mentions attempt_completion, but does not report the completed item count.
+    const blocks = texts.filter((text) => text.includes("attempt_completion") && /\b1 items?\b/.test(text))
+    for (const block of blocks) expect(block).not.toContain("<environment_details>")
+    return blocks
 }
 
 e2e(
@@ -277,9 +292,8 @@ e2e(
             await expect(sidebar.getByText("BUG266_PHASE_READY", { exact: true }).last()).toBeVisible({ timeout: 60_000 })
             const calls = server.getMockConsumptions("openai-compatible-chat")
             expect(calls).toHaveLength(4)
-            expect([...latestEnvironment(calls[3].requestBody).matchAll(/<focus_chain_reminder\s+kind="completed">/g)]).toEqual(
-                [],
-            )
+            expect(completionBlocks(calls[2].requestBody)).toHaveLength(1)
+            expect(completionBlocks(calls[3].requestBody)).toEqual([])
         } finally {
             await app.close()
         }
@@ -371,12 +385,9 @@ e2e(
             expect(await items(dlineDocsDir, task)).toEqual([{ text: "Inspect", done: true }])
             const calls = server.getMockConsumptions("openai-compatible-chat")
             expect(calls).toHaveLength(16)
-            const reminderRounds = calls.slice(2).flatMap((call, index) => {
-                const env = latestEnvironment(call.requestBody)
-                // This structural marker is the dynamic reminder boundary, not prose or the always-present checklist.
-                const reminders = [...env.matchAll(/<focus_chain_reminder\s+kind="([^"]+)">/g)].map((match) => match[1])
-                return reminders.includes("completed") ? [index + 1] : []
-            })
+            const reminderRounds = calls
+                .slice(2)
+                .flatMap((call, index) => completionBlocks(call.requestBody).map(() => index + 1))
             expect(reminderRounds).toEqual([1, 2, 8, 14])
             expect(calls.every((call) => call.contractError === undefined)).toBe(true)
         } finally {

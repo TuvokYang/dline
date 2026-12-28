@@ -612,7 +612,7 @@ describe("ProductionComposeAdapter frozen retained material", () => {
             environment: {
                 render: async () => {
                     const rendered = text
-                    return { text: rendered, acknowledge: () => confirmed.push(rendered) }
+                    return { text: rendered, reminder: `Review ${rendered}`, acknowledge: () => confirmed.push(rendered) }
                 },
             },
         })
@@ -622,8 +622,13 @@ describe("ProductionComposeAdapter frozen retained material", () => {
         text = "LATER_ENV"
         expect(await adapter.compose(h.input)).toEqual(first)
         expect(confirmed).toEqual(["FIRST_ENV"])
-        expect(JSON.stringify(await h.view.messages())).toContain("FIRST_ENV")
-        expect(JSON.stringify(await h.view.messages())).not.toContain("LATER_ENV")
+        const reopened = new JournalConversationView(h.journal, new ProviderJournalMessageMaterializer(h.store, h.resources))
+        const messages = await reopened.providerMessages()
+        expect(messages.at(-1)?.content).toEqual([
+            { type: "text", text: "FIRST_ENV" },
+            { type: "text", text: "Review FIRST_ENV" },
+        ])
+        expect(JSON.stringify(messages)).not.toContain("LATER_ENV")
     })
 
     it("freezes only the replacement environment and directory when admission compacts", async () => {
@@ -635,7 +640,12 @@ describe("ProductionComposeAdapter frozen retained material", () => {
             environment: {
                 render: async () => {
                     const selected = cwd
-                    return { text: selected, workingDirectory: selected, acknowledge: () => confirmed.push(selected) }
+                    return {
+                        text: selected,
+                        reminder: `Review ${selected}`,
+                        workingDirectory: selected,
+                        acknowledge: () => confirmed.push(selected),
+                    }
                 },
             },
             contextWindowGuard: {
@@ -653,7 +663,12 @@ describe("ProductionComposeAdapter frozen retained material", () => {
         expect(draft.workingDirectory).toBe("/next")
         expect(await adapter.compose(h.input)).toEqual(first)
         expect(confirmed).toEqual(["/next"])
-        expect(JSON.stringify(await h.view.messages())).not.toContain("/first")
+        const messages = await h.view.messages()
+        expect(messages.at(-1)?.content).toEqual([
+            { type: "text", text: "/next" },
+            { type: "text", text: "Review /next" },
+        ])
+        expect(JSON.stringify(messages)).not.toContain("/first")
     })
 
     it("retracts all retained material after request admission refuses the prepared draft", async () => {
@@ -691,14 +706,16 @@ describe("ProductionComposeAdapter draft", () => {
             payloads: store,
             journal,
             readState: () => state,
-            environment: { render: async () => ({ text: "ENVIRONMENT" }) },
+            environment: { render: async () => ({ text: "", reminder: "Review work" }) },
         })
 
         const result = await adapter.compose({ admittedEntryIds: ["entry-1"], signal: new AbortController().signal })
 
         if (!("draftRef" in result)) throw new Error("expected a draft")
         const draft = decodeTaskPayload(await store.read(result.draftRef)) as Record<string, unknown>
-        // Through the environment block, the last entry this round wrote.
+        // A reminder still reaches the model when the environment has no delta.
+        const view = new JournalConversationView(journal, new ProviderJournalMessageMaterializer(store))
+        expect((await view.messages()).at(-1)?.content).toEqual([{ type: "text", text: "Review work" }])
         expect(draft.journalThrough).toEqual(journal.watermark())
         expect(journal.watermark()).toEqual({ seq: 22 })
         expect(draft.inputPayloadRefs).toEqual([entryRef])

@@ -275,6 +275,12 @@ export function computeInsidersState({ packageVersion, commit = "HEAD", git }) {
     return { ...baseline, count, version }
 }
 
+/** @param {string} shortHash */
+function devIdentifier(shortHash) {
+    // SemVer forbids leading zeros in numeric prerelease identifiers. Keep every Git digit.
+    return /^0\d+$/.test(shortHash) ? `g${shortHash}` : shortHash
+}
+
 /**
  * Local dev bundles identify the checkout, not a distribution channel. A tag on
  * dev must not suppress the hash or turn this into an Insiders package.
@@ -289,7 +295,7 @@ export function resolveDevPackage({ packageVersion, git }) {
     const onMain = branch === "main" || branch === "master"
     const includeHash = branch === "dev" || (!onMain && tags.length === 0)
     return {
-        version: includeHash ? `${packageVersion}-${git.shortCommit(documentationRef)}` : packageVersion,
+        version: includeHash ? `${packageVersion}-${devIdentifier(git.shortCommit(documentationRef))}` : packageVersion,
         changelogSection: productionTag?.slice(1) ?? "current",
         documentationRef,
     }
