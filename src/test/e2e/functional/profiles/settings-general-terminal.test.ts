@@ -309,7 +309,7 @@ async function returnToChat(sidebar: Frame): Promise<void> {
  * no task has to be able to finish here as well. The Dline output channel accumulates for
  * the whole launch, so every scenario re-checks it instead of only the first one.
  */
-async function returnToEmptyChat(sidebar: Frame, userDataDir: string, allowed: RegExp[] = []): Promise<void> {
+async function returnToEmptyChat(sidebar: Frame, folderHost: FolderHost, allowed: RegExp[] = []): Promise<void> {
     const closeButton = sidebar.getByRole("button", { name: "Close Task", exact: true })
     if (await closeButton.isVisible()) {
         await closeButton.click()
@@ -319,7 +319,7 @@ async function returnToEmptyChat(sidebar: Frame, userDataDir: string, allowed: R
     const input = sidebar.getByTestId("chat-input")
     await expect(input).toBeEnabled()
     await expectComposerText(input, "")
-    await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir, allowed)
+    await folderHost.expectNoNewDlineErrors(allowed)
 }
 
 async function setAutoApproveAction(sidebar: Frame, label: string, enabled: boolean): Promise<void> {
@@ -368,7 +368,9 @@ async function checkTerminalPersistence({ folderHost, server }: { folderHost: Fo
         }),
     ).toBeVisible()
     await expect(
-        sidebar.getByText(/one healthy terminal on demand.*only within the same task.*three standby processes/),
+        sidebar.getByText("When enabled, VS Code Terminal creates one terminal on demand and reuses it within the same task.", {
+            exact: true,
+        }),
     ).toBeVisible()
     await expect(
         sidebar.getByText("Choose whether Dline runs commands in the VS Code terminal or a background process.", {
@@ -620,7 +622,7 @@ folderE2e(
                     await expect(logTab).toBeVisible()
                     await logTab.getByRole("button", { name: /^Close\b/ }).click()
                     await expect(logTab).toHaveCount(0)
-                    await returnToEmptyChat(sidebar, userDataDir)
+                    await returnToEmptyChat(sidebar, folderHost)
                 },
             },
             {
@@ -697,7 +699,7 @@ folderE2e(
                     await activityCancelButton.click()
                     await expect(activity).toContainText(/cancelled/i)
                     await expect(activityCancelButton).toHaveCount(0)
-                    await returnToEmptyChat(sidebar, userDataDir)
+                    await returnToEmptyChat(sidebar, folderHost)
                 },
             },
             {
@@ -772,7 +774,7 @@ folderE2e(
                     await sidebar.getByRole("button", { name: "All", exact: true }).first().click()
                     const activity = sidebar.getByTestId("activity-item").filter({ hasText: command })
                     await expect(activity.getByTestId("activity-metadata").getByText("Timed out", { exact: true })).toBeVisible()
-                    await returnToEmptyChat(sidebar, userDataDir)
+                    await returnToEmptyChat(sidebar, folderHost)
                 },
             },
             {
@@ -1001,7 +1003,7 @@ const gate = setInterval(() => {
                     expect(persistedLog).toContain(startedMarker)
                     expect(persistedLog).toContain(renderedText)
                     expect(persistedLog).toContain(finishedMarker)
-                    await returnToEmptyChat(sidebar, userDataDir)
+                    await returnToEmptyChat(sidebar, folderHost)
                 },
             },
             {
@@ -1104,7 +1106,7 @@ const gate = setInterval(() => {
                     await expect(activity).not.toContainText("Cancelled by user")
                     // The task stays cancelled, so its toolbar offers Resume instead of Close Task;
                     // the closing helper tolerates that and still asserts the empty composer.
-                    await returnToEmptyChat(sidebar, userDataDir)
+                    await returnToEmptyChat(sidebar, folderHost)
                 },
             },
             {
@@ -1141,7 +1143,7 @@ const gate = setInterval(() => {
                     expect(await popup.evaluate((element) => element.getBoundingClientRect().height)).toBe(initialHeight)
                     await sidebar.getByRole("button", { name: "Hide Dline Rules & Workflows", exact: true }).first().click()
                     // No task was started here, so the closing helper has to tolerate its absence.
-                    await returnToEmptyChat(sidebar, userDataDir)
+                    await returnToEmptyChat(sidebar, folderHost)
                 },
             },
         ]
@@ -1232,7 +1234,11 @@ folderE2e(
                     await expect(workingDirectoryRow.getByText("Working directory:", { exact: true })).toHaveCount(0)
 
                     const completionMarker = sidebar.getByText("E2E_VSCODE_POWERSHELL_COMPLETE", { exact: false }).last()
-                    await expect(sidebar.getByRole("contentinfo").getByText("Start New Task", { exact: true })).toBeVisible()
+                    // The real foreground PowerShell command waits for shell integration before it
+                    // settles, so the completion dialog can open later than the default expectation budget.
+                    await expect(sidebar.getByRole("contentinfo").getByText("Start New Task", { exact: true })).toBeVisible({
+                        timeout: 60_000,
+                    })
                     if (!(await completionMarker.isVisible())) {
                         const scrollToBottom = sidebar.getByRole("button", { name: "Scroll to bottom", exact: true })
                         await expect(scrollToBottom).toBeVisible()
@@ -1255,7 +1261,7 @@ folderE2e(
                     const output = await E2ETestHelper.readDlineOutput(userDataDir)
                     expect(output).toMatch(/\[TerminalPerf\] phase=execute_start[^\r\n]*terminalMode=vscode/)
                     expect(output).toContain("[ShellEnvironment] startupScripts[2] failed")
-                    await returnToEmptyChat(sidebar, userDataDir, SHELL_STARTUP_FAILURE_ALLOWANCE)
+                    await returnToEmptyChat(sidebar, folderHost, SHELL_STARTUP_FAILURE_ALLOWANCE)
                 },
             },
             {
@@ -1324,7 +1330,7 @@ folderE2e(
                     expect((await readFile(shellFixture.postMarkerPath, "utf8")).trim()).toBe("post-ran")
                     const output = await E2ETestHelper.readDlineOutput(userDataDir)
                     expect(output).toContain("[ShellEnvironment] startupScripts[2] failed")
-                    await returnToEmptyChat(sidebar, userDataDir, SHELL_STARTUP_FAILURE_ALLOWANCE)
+                    await returnToEmptyChat(sidebar, folderHost, SHELL_STARTUP_FAILURE_ALLOWANCE)
                 },
             },
         ]

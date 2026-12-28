@@ -4,7 +4,7 @@ import type {
     TransitionDraftHold,
     TransitionDraftSource,
 } from "@core/controller/context-transition/ContextTransitionEngine"
-import { replyableDialog } from "@core/task/kernel"
+import { type DialogInteraction, replyableDialog } from "@core/task/kernel"
 import type { ActiveTaskSession } from "@core/task/session/ActiveTaskSession"
 import type { ChatContent } from "@shared/ChatContent"
 import { isResourceNode } from "@shared/input-semantics/document"
@@ -124,6 +124,38 @@ function transitionReplyDraftOf(content: ChatContent): InteractionDraft {
     }
 }
 
+/** How long an empty-composer Plan -> Act switch waits for its dialog to become replyable. */
+const PLAN_SWITCH_DIALOG_TIMEOUT_MS = 10_000
+const PLAN_SWITCH_DIALOG_POLL_MS = 25
+
+/**
+ * Waits for the awaiting primary dialog an empty-composer Plan -> Act switch answers.
+ *
+ * The switch can commit before the plan response's dialog has finished revealing,
+ * so reading the state once would drop the switch notice. Only the primary dialog
+ * is awaited: an interrupted or approval dialog must never receive that notice.
+ */
+async function awaitPlanReplyableDialog(
+    controller: Controller,
+    session: ActiveTaskSession,
+): Promise<DialogInteraction | undefined> {
+    const deadline = Date.now() + PLAN_SWITCH_DIALOG_TIMEOUT_MS
+    for (;;) {
+        if (controller.task !== session) return undefined
+        const state = session.state()
+        const primary = replyableDialog(state)
+        if (primary) return primary
+        if (state.halt.status === "stopping") return undefined
+        const pending = state.dialog.primary
+        // Only a dialog still being prepared or revealed can become replyable.
+        if (pending ? pending.status !== "planned" && pending.status !== "prepared" : state.flow.phase !== "initializing") {
+            return undefined
+        }
+        if (Date.now() >= deadline) return undefined
+        await new Promise((resolve) => setTimeout(resolve, PLAN_SWITCH_DIALOG_POLL_MS))
+    }
+}
+
 /**
  * Answers the awaiting dialog with the draft the user switched with.
  *
@@ -152,7 +184,8 @@ export async function replyWithTransitionDraft(
     const hasDraft = isAuthoredDraft(chatContent)
     const switchesPlanToAct = options?.switchesPlanToAct === true
     if (!hasDraft && !switchesPlanToAct) return "none"
-    const primary = replyableDialog(session.state())
+    const primary =
+        replyableDialog(session.state()) ?? (switchesPlanToAct ? await awaitPlanReplyableDialog(controller, session) : undefined)
     if (!primary) return "none"
     const planContinuation = switchesPlanToAct && isPlanContinuationDialog(primary.kind)
     if (!hasDraft && !planContinuation) return "none"

@@ -128,6 +128,9 @@ async function switchProfile(context: CaseContext, taskId: string): Promise<void
     await option.click()
     await expect(selector).toHaveText(target.name)
     await expectTargetBinding(context, taskId)
+    // Closing the menu restores focus to its trigger, whose tooltip then covers the footer actions.
+    await selector.blur()
+    await expect(sidebar.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
 }
 
 async function closeTask({ dlineDocsDir, sidebar }: CaseContext, taskId: string): Promise<void> {
