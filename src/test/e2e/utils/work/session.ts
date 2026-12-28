@@ -55,7 +55,8 @@ export async function setWorkAutoApproveAction(sidebar: Frame, label: string, en
     await expect(checkbox).toHaveCount(1, { timeout: 30_000 })
     const isChecked = () => checkbox.evaluate((element) => Boolean((element as HTMLInputElement).checked))
     if ((await isChecked()) !== enabled) {
-        await sidebar.getByText(label, { exact: true }).click()
+        // The menu can be clipped while its open animation settles; dispatch on the row itself so the toggle still runs.
+        await checkbox.evaluate((element) => (element as HTMLElement).click())
         // Toolkit toggles checked before the settings RPC completes. Remount from host state before confirming it.
         await sidebar.getByLabel("Close auto-approve settings").click()
         await sidebar.getByLabel("Open auto-approve settings").click()
