@@ -66,7 +66,6 @@ export const XaiProvider = ({ showModelOptions, isPopup, imageControls, profile,
                     listingEnabled={showModelOptions}
                     onUpdate={updateProfile}
                     profile={profile}
-                    providerId="xai"
                     showPricing
                 />
             )}

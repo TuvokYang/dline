@@ -32,16 +32,13 @@ export const SapAiCoreProvider = ({
     const pc = profile.sapaicore ?? SapAiCoreProviderConfig.create()
     const { clientId, clientSecret, tokenUrl, resourceGroup } = pc
     const baseUrl = profile.baseUrl
-    const { models, defaultModelId, catalogRefresh } = useProviderModels(
-        "sapaicore",
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(
+        profile,
         clientId && clientSecret && baseUrl
-            ? {
-                  key: JSON.stringify([profile.id, baseUrl, clientId, clientSecret, tokenUrl, resourceGroup]),
-                  refresh: () =>
-                      ModelsServiceClient.getSapAiCoreModels(
-                          SapAiCoreModelsRequest.create({ baseUrl, clientId, clientSecret, tokenUrl, resourceGroup }),
-                      ),
-              }
+            ? () =>
+                  ModelsServiceClient.getSapAiCoreModels(
+                      SapAiCoreModelsRequest.create({ baseUrl, clientId, clientSecret, tokenUrl, resourceGroup }),
+                  )
             : undefined,
     )
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
@@ -97,7 +94,7 @@ export const SapAiCoreProvider = ({
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) =>
                             onUpdate({
                                 modelId: (e.target as HTMLSelectElement).value,

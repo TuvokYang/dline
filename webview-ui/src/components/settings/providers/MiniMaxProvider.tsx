@@ -17,7 +17,7 @@ interface MinimaxProviderProps {
 }
 
 export const MinimaxProvider = ({ showModelOptions, isPopup, capabilitySection, profile, onUpdate }: MinimaxProviderProps) => {
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("minimax")
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -31,7 +31,7 @@ export const MinimaxProvider = ({ showModelOptions, isPopup, capabilitySection, 
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) =>
                             onUpdate({
                                 modelId: (e.target as HTMLSelectElement).value,

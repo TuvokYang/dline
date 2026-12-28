@@ -9,6 +9,7 @@ import type { ProviderRemoteSource } from "../model-source"
 import { aiHubMixModelSource } from "./aihubmix"
 import { anthropicModelSource } from "./anthropic"
 import { antigravityModelSource } from "./antigravity"
+import { askSageModelSource } from "./asksage"
 import { basetenModelSource } from "./baseten"
 import { claudeCodeModelSource } from "./claude-code"
 import { clineModelSource } from "./cline"
@@ -37,6 +38,7 @@ export const MODEL_SOURCES: readonly ProviderRemoteSource[] = [
     aiHubMixModelSource,
     anthropicModelSource,
     antigravityModelSource,
+    askSageModelSource,
     basetenModelSource,
     claudeCodeModelSource,
     clineModelSource,

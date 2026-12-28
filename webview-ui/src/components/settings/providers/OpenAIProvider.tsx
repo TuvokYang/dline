@@ -4,6 +4,7 @@ import type { ImageGenerationProfile } from "@shared/proto/dline/profile"
 import { OpenAiProviderConfig } from "@shared/proto/dline/provider/openai"
 import { openAiEndpointToApiFormat, resolveApiFormat } from "@shared/providers/api-format"
 import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { selectedDeclaration } from "@shared/providers/model-declaration"
 import { resolveSearchModel, withSearchChoice } from "@shared/providers/model-web-search"
 import { resolveOpenAIProviderModel } from "@shared/providers/openai-model-info"
 import { hasBands } from "@shared/providers/pricing-shape"
@@ -82,29 +83,16 @@ export const OpenAIProvider = ({
     const customModelFieldId = `${fieldId}-custom-model-id`
     const [customUrlToggle, setCustomUrlToggle] = useState<{ profileId: string; enabled: boolean }>()
     const customUrlEnabled = customUrlToggle?.profileId === profile.id ? customUrlToggle.enabled : !!profile.baseUrl
-    const {
-        models,
-        defaultModelId,
-        options: modelOptions,
-        optionOrigins,
-        modelRefresh,
-    } = useProviderModelOptions({
-        providerId: "openai",
-        profileId: profile.id,
-        listingEnabled: showModelOptions,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        selectedModelId: resolveProfileModelId(profile),
-    })
+    const { models, defaultModelId, options: modelOptions, optionOrigins, modelRefresh } = useProviderModelOptions(profile)
     // The user owns this switch. Deriving it from catalog membership would flip
     // it on for any id that only the provider's listing returned, and the
     // resulting custom-model metadata would then mask the catalog's own
     // capabilities, including its hosted server tools.
     const customModelEnabled = pc.customModelEnabled === true
     const modelId = resolveProfileModelId(profile, customModelEnabled ? undefined : { defaultModelId })
-    const registryModel = customModelEnabled ? undefined : models[modelId]
     const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
-    const declaredModel = registryModel ?? matchingModel
+    const registryModel = selectedDeclaration(profile.provider, modelId, models)
+    const declaredModel = selectedDeclaration(profile.provider, modelId, models, matchingModel)
     const inheritedModel = resolveOpenAIProviderModel(modelId, declaredModel, models)
     const baseModel = resolveSearchModel(inheritedModel, matchingModel)
     const searchUndeclared = resolveOpenAIProviderModel(modelId, registryModel, models).capabilities?.tools === undefined
@@ -115,7 +103,7 @@ export const OpenAIProvider = ({
         pricingTiersEnabled: pc.pricingTiersEnabled,
     })
     const compatibilityCapabilities = customModelEnabled
-        ? mergeCapabilities(matchingModel?.capabilities, pc.capabilities ?? {})
+        ? mergeCapabilities(declaredModel?.capabilities, pc.capabilities ?? {})
         : modelInfo.capabilities
     const compatibilityNotice = getModelCompatibilityNotice(
         {
@@ -143,7 +131,7 @@ export const OpenAIProvider = ({
     // Only describe the helper's undeclared compatibility fallback as tentative.
     // Inherited catalog levels and explicit model/profile declarations keep their normal help.
     const compatibilityThinking =
-        (matchingModel ?? registryModel ?? openAiModelInfoSaneDefaults).capabilities?.thinking === undefined &&
+        (declaredModel ?? openAiModelInfoSaneDefaults).capabilities?.thinking === undefined &&
         pc.capabilities?.thinking === undefined &&
         thinking?.mode === "effort" &&
         thinking.defaultEffort === undefined &&
@@ -190,8 +178,8 @@ export const OpenAIProvider = ({
      * OpenAI-compatible endpoint supports.
      */
     const handleModelChange = (nextModelId: string) => {
-        const nextModel = models[nextModelId]
-        const nextFormats = nextModel?.apiFormats ?? CUSTOM_OPENAI_API_FORMATS
+        const nextModel = selectedDeclaration(profile.provider, nextModelId, models)
+        const nextFormats = nextModel?.apiFormats?.length ? nextModel.apiFormats : CUSTOM_OPENAI_API_FORMATS
         const nextApiFormat = resolveApiFormat(selectedApiFormat, { apiFormats: nextFormats }, ApiFormat.OPENAI_CHAT)
         const current = configToUpdate()
         onUpdate({
@@ -247,6 +235,7 @@ export const OpenAIProvider = ({
                         {customModelEnabled ? (
                             <ProfileField htmlFor={customModelFieldId} label={t("settings.ui.modelId")}>
                                 <DebouncedTextField
+                                    ariaLabel={t("settings.ui.modelId")}
                                     className="w-full"
                                     id={customModelFieldId}
                                     initialValue={profile.modelId ?? ""}

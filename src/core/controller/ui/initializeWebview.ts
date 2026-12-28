@@ -1,6 +1,4 @@
-import { findEnabledProfiles } from "@core/controller/file/getApiProfiles"
 import { getProfileCatalogRepository } from "@core/profiles/profile-catalog-runtime"
-import * as SecretsManager from "@core/storage/secrets"
 import { Empty, EmptyRequest } from "@shared/proto/dline/common"
 import { OpenRouterCompatibleModelInfo } from "@shared/proto/dline/models"
 import { toProtobufModelInfo } from "@shared/proto-conversions/models/typeConversion"
@@ -9,11 +7,6 @@ import { getTelemetryService } from "@/services/telemetry"
 import { Logger } from "@/shared/services/Logger"
 import type { Controller } from "../index"
 import { sendMcpMarketplaceCatalogEvent } from "../mcp/subscribeToMcpMarketplaceCatalog"
-import { refreshBasetenModels } from "../models/refreshBasetenModels"
-import { refreshClineModels } from "../models/refreshClineModels"
-import { refreshGroqModels } from "../models/refreshGroqModels"
-import { refreshHicapModels } from "../models/refreshHicapModels"
-import { refreshLiteLlmModels } from "../models/refreshLiteLlmModels"
 import { sendOpenRouterModelsEvent } from "../models/subscribeToOpenRouterModels"
 
 /**
@@ -39,41 +32,7 @@ export async function initializeWebview(controller: Controller, _request: EmptyR
             })
             .catch((error) => Logger.error("Failed to load cached OpenRouter models:", error))
 
-        // Public gateway refreshes are owned by the current task's Controller lifecycle,
-        // not Webview mounts. Cached OpenRouter delivery above remains network-free.
-
-        // Only refresh provider-specific models if the corresponding credentials are configured.
-        // This avoids unnecessary network requests for unauthenticated users or providers
-        // without configured API keys.
-        // Each provider check looks for any enabled profile with a valid apiKey.
-
-        // Cline models require authentication
-        if (findEnabledProfiles("cline").some((p) => SecretsManager.getApiKey(p.id))) {
-            refreshClineModels(controller)
-        }
-
-        // Groq models require an API key
-        if (findEnabledProfiles("groq").some((p) => SecretsManager.getApiKey(p.id))) {
-            refreshGroqModels(controller)
-        }
-
-        // Baseten models require an API key
-        if (findEnabledProfiles("baseten").some((p) => SecretsManager.getApiKey(p.id))) {
-            refreshBasetenModels(controller)
-        }
-
-        // Hicap models require an API key
-        if (findEnabledProfiles("hicap").some((p) => SecretsManager.getApiKey(p.id))) {
-            refreshHicapModels(controller, EmptyRequest.create())
-        }
-
-        // LiteLLM requires both base URL and API key
-        const liteLlmBaseUrl = controller.stateManager.getGlobalSettingsKey("liteLlmBaseUrl")
-        const hasLiteLlmKey = findEnabledProfiles("litellm").some((p) => SecretsManager.getApiKey(p.id))
-        if (liteLlmBaseUrl && hasLiteLlmKey) {
-            await refreshLiteLlmModels()
-        }
-
+        // Model discovery belongs to the Controller's confirmed binding, not Webview initialization.
         // Send stored MCP marketplace catalog if available
         const mcpMarketplaceCatalog = await readMcpMarketplaceCatalogFromCache()
         if (mcpMarketplaceCatalog) {

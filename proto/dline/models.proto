@@ -12,8 +12,8 @@ option java_package = "bot.dline.proto";
 
 // Service for model-related operations
 service ModelsService {
-  // Returns available models grouped by provider
-  rpc getAvailableModels(EmptyRequest) returns (AvailableModelsResponse);
+  // Read the saved Profile's ordered candidates without starting discovery.
+  rpc getAvailableModels(GetAvailableModelsRequest) returns (AvailableModelsResponse);
   // Refreshes the registry catalog used by a provider's picker.
   rpc refreshModelCatalog(ModelCatalogRequest) returns (Empty);
 
@@ -31,7 +31,7 @@ service ModelsService {
   rpc refreshHuggingFaceModels(EmptyRequest) returns (OpenRouterCompatibleModelInfo);
   // Refreshes and returns OpenAI models
   rpc refreshOpenAiModels(OpenAiModelsRequest) returns (StringArray);
-  // Lists the model ids a provider currently exposes, without persisting them
+  // A Profile-only request is a manual refresh command. Legacy previews specify a provider.
   rpc refreshProviderModels(ProviderModelsRequest) returns (StringArray);
   // Returns model capabilities visible to one authenticated Codex profile.
   rpc refreshOpenAiCodexModels(OpenAiCodexModelsRequest) returns (ProviderModelGroup);
@@ -157,9 +157,25 @@ message ProviderModelGroup {
   optional string default_image_model_id = 6;
 }
 
-/** Response for getAvailableModels RPC. */
+message GetAvailableModelsRequest {
+  // Required by the handler. An empty request never means all profiles.
+  string profile_id = 1;
+}
+
+message ProfileModelStatus {
+  string profile_id = 1;
+  repeated string listed_ids = 2;
+  repeated string custom_ids = 3;
+  bool refreshing = 4;
+  bool refresh_failed = 5;
+  bool has_snapshot = 6;
+  bool stale = 7;
+}
+
+/** Exactly one catalog group, including when its candidate list is empty. */
 message AvailableModelsResponse {
   repeated ProviderModelGroup providers = 1;
+  optional ProfileModelStatus status = 2;
 }
 
 

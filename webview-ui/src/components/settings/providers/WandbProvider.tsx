@@ -18,7 +18,7 @@ interface WandbProviderProps {
 
 /** Weights & Biases provider �?all data from ApiProfile. */
 export const WandbProvider = ({ showModelOptions, isPopup, capabilitySection, profile, onUpdate }: WandbProviderProps) => {
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("wandb")
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -32,7 +32,7 @@ export const WandbProvider = ({ showModelOptions, isPopup, capabilitySection, pr
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) =>
                             onUpdate({
                                 modelId: (e.target as HTMLSelectElement).value,

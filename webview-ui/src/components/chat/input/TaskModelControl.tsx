@@ -37,10 +37,7 @@ export function TaskModelControl({ inherited, override, models, disabled, refres
     const label = selected || inherited || t("chatInput.runtime.model")
     const title = t("chatInput.runtime.modelTitle")
     const query = draft.trim()
-    const choices = [...new Set([selected, ...models])].filter(
-        (id) => id && (id !== inherited || id === selected) && id.toLowerCase().includes(query.toLowerCase()),
-    )
-    if (!query) choices.unshift("")
+    const choices = query ? models.filter((id) => id.toLowerCase().includes(query.toLowerCase())) : ["", ...models]
     const activeIndex = active === undefined ? -1 : choices.indexOf(active)
     const locked = disabled || saving
 

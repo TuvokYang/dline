@@ -23,9 +23,7 @@ export const HuggingFaceProvider = ({
     onUpdate,
     capabilitySection,
 }: HuggingFaceProviderProps) => {
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("huggingface", {
-        openKey: showModelOptions ? profile.id : undefined,
-    })
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -39,7 +37,7 @@ export const HuggingFaceProvider = ({
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) =>
                             onUpdate({
                                 modelId: (e.target as HTMLSelectElement).value,

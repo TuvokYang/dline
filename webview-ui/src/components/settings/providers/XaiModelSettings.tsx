@@ -21,7 +21,6 @@ import { useProviderModelOptions } from "./useProviderModelOptions"
 const DEFAULT_XAI_API_FORMATS: ApiFormat[] = [ApiFormat.OPENAI_RESPONSES, ApiFormat.OPENAI_CHAT]
 
 export interface XaiModelSettingsProps {
-    readonly providerId: "xai" | "xai-grok"
     readonly configKey: "xai" | "xaiGrok"
     readonly config: BaseProviderConfig
     readonly configToUpdate: () => BaseProviderConfig
@@ -38,7 +37,6 @@ export interface XaiModelSettingsProps {
  * capability overrides reused by both API-key `xai` and subscription `xai-grok`.
  */
 export const XaiModelSettings = ({
-    providerId,
     configKey,
     config,
     configToUpdate,
@@ -50,19 +48,7 @@ export const XaiModelSettings = ({
     onUpdate,
 }: XaiModelSettingsProps) => {
     const { t } = useUiTranslation()
-    const {
-        models,
-        defaultModelId,
-        options: modelOptions,
-        optionOrigins,
-        modelRefresh,
-    } = useProviderModelOptions({
-        providerId,
-        profileId: profile.id,
-        listingEnabled,
-        ...(providerId === "xai" ? { baseUrl: profile.baseUrl, apiKey: profile.apiKey } : {}),
-        selectedModelId: resolveProfileModelId(profile),
-    })
+    const { models, defaultModelId, options: modelOptions, optionOrigins, modelRefresh } = useProviderModelOptions(profile)
 
     const updateConfig = (nextConfig: BaseProviderConfig, extra: Partial<ApiProfile> = {}) => {
         onUpdate({
@@ -138,7 +124,7 @@ export const XaiModelSettings = ({
                     onChange={handleModelChange}
                     optionOrigins={optionOrigins}
                     placeholder={t("settings.ui.searchModel")}
-                    refresh={modelRefresh}
+                    refresh={listingEnabled ? modelRefresh : undefined}
                     selectedModelId={modelId}
                 />
 

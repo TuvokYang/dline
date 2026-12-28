@@ -4,8 +4,7 @@ import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import { MoonshotProviderConfig } from "@shared/proto/dline/provider/moonshot"
 import { resolveApiFormat } from "@shared/providers/api-format"
 import { mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
-import { resolveProfileCatalogKey, resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import { MOONSHOT_MAINLAND_CATALOG, resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
+import { resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { type FormEvent, type ReactNode, useCallback, useMemo } from "react"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -21,7 +20,6 @@ import type { ApiProfile } from "./ProviderProfile"
 import { ProviderWebToolsSettings } from "./ProviderWebToolsSettings"
 import { usePendingProviderConfig } from "./usePendingProviderConfig"
 import { useProviderModelOptions } from "./useProviderModelOptions"
-import { useProviderModels } from "./useProviderModels"
 
 const MOONSHOT_API_LINES = ["international", "china"] as const
 type MoonshotApiLine = (typeof MOONSHOT_API_LINES)[number]
@@ -59,20 +57,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, imageControls, pro
         options: moonshotModelOptions,
         optionOrigins,
         modelRefresh,
-    } = useProviderModelOptions({
-        providerId: resolveProfileCatalogKey(profile),
-        profileId: profile.id,
-        listingEnabled: showModelOptions,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        selectedModelId: resolveProfileModelId(profile),
-    })
-
-    // A region change swaps the catalog. The option has exactly two values, so
-    // the catalog being entered is the one this Profile does not read now.
-    const otherCatalog = useProviderModels(
-        apiLine === "china" ? resolvePrimaryCatalogKey(profile.provider) : MOONSHOT_MAINLAND_CATALOG,
-    )
+    } = useProviderModelOptions(profile)
     const modelId = resolveProfileModelId(profile, { defaultModelId: moonshotDefaultModelId })
     const modelDefaults: ModelInfo =
         moonshotModels[modelId] ?? (profile.modelInfo?.id === modelId ? profile.modelInfo : ({ id: modelId } as ModelInfo))
@@ -91,14 +76,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, imageControls, pro
         const nextLine: MoonshotApiLine = line === "china" ? "china" : "international"
         if (nextLine === apiLine) return
         const base = configToUpdate()
-        // A selection the new endpoint does not serve would be sent as-is and
-        // answered with an error. Fall back to that catalog's default.
-        const fallbackId = otherCatalog.models[modelId] ? modelId : otherCatalog.defaultModelId
-        updateProfile({
-            moonshot: { ...base, moonshotApiLine: nextLine },
-            modelId: fallbackId,
-            modelInfo: otherCatalog.models[fallbackId],
-        })
+        updateProfile({ moonshot: { ...base, moonshotApiLine: nextLine } })
     }
 
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {

@@ -1,38 +1,18 @@
 import { resolveSavedCredentials } from "@core/model-registry/remote/model-credentials"
-import { discoverProviderModels } from "@core/model-registry/remote/model-refresh"
 import * as SecretsManager from "@core/storage/secrets"
 import { StringArray } from "@shared/proto/dline/common"
 import { ProviderModelsRequest } from "@shared/proto/dline/models"
 import { getProviderCatalog } from "@shared/providers/model-infos"
 import { Logger } from "@shared/services/Logger"
-import { Controller } from ".."
+import type { Controller } from ".."
+import { refreshProfileListing } from "./profile-refresh"
 
-/**
- * Catalogs whose discovery result is written to disk.
- *
- * OpenCode publishes every limit, cache flag and thinking level the settings
- * page needs, but the catalog that page reads is built from local declarations,
- * so a preview-only listing would leave those facts unreachable. Moonshot's
- * listing publishes limits and reasoning/image flags that its source completes
- * from the declared family when omitted, so that metadata also has to reach the
- * registry catalog for discovered ids to be usable. Other providers keep the
- * preview behaviour: their listings either omit metadata or already have a
- * persisted writer.
- */
-const PERSISTED_DISCOVERY_PROVIDER_IDS: ReadonlySet<string> = new Set(["opencode", "antigravity", "moonshot", "xai", "xai-grok"])
-
-/**
- * List the model ids a provider currently exposes.
- *
- * The settings form calls this while the user is still editing a profile, so
- * unsaved credentials travel with the request.
- *
- * @param request Provider id plus the optional base URL and API key in the form
- * @returns Array of model ids, empty when the provider cannot be listed
- */
+/** Profile commands publish through state. Legacy explicit provider previews still return IDs. */
 export async function refreshProviderModels(controller: Controller, request: ProviderModelsRequest): Promise<StringArray> {
     if (!request.providerId) {
-        Logger.debug("[ModelDiscovery] Dropdown refresh skipped: provider is missing")
+        if (request.profileId && request.forceRefresh && !request.imageModelsOnly) {
+            await refreshProfileListing(controller, request.profileId, true)
+        }
         return StringArray.create({ values: [] })
     }
 
@@ -58,36 +38,23 @@ export async function refreshProviderModels(controller: Controller, request: Pro
             ? { apiKey: SecretsManager.getApiKey(request.profileId), baseUrl: undefined }
             : resolveSavedCredentials(providerId)
         const ownerId = getProviderCatalog(providerId)?.provider.provider ?? providerId
-        const persist = !imageModelsOnly && PERSISTED_DISCOVERY_PROVIDER_IDS.has(ownerId)
         // Explicit refresh must distinguish an unavailable endpoint from a
         // successful listing. Automatic checks may still serve the last good list.
         const manualListing =
-            request.forceRefresh &&
+            request.forceRefresh === true &&
             (ownerId === "openai" || ownerId === "moonshot" || ownerId === "xai" || ownerId === "xai-grok")
         const throwOnError = !imageModelsOnly && (codex || manualListing)
-        const models = await discoverProviderModels(
+        const models = await refreshProfileListing(controller, request.profileId, request.forceRefresh, {
             providerId,
-            {
+            connection: {
                 profileId: request.profileId || undefined,
                 baseUrl: request.baseUrl || saved.baseUrl,
                 apiKey: request.apiKey || saved.apiKey,
                 imageModelsOnly,
             },
-            // A listing carrier persists what it discovers so the catalog the
-            // settings page actually reads can answer with the vendor's limits
-            // and capabilities. Other providers keep the preview-only behaviour.
-            { persist, throwOnError, forceRefresh: request.forceRefresh },
-        )
-        // A persisted catalog is what the settings page reads its limits and
-        // capabilities from, so the write has to reach the Webview. The writer
-        // refreshes the registry entry without publishing, and the file watcher's
-        // publication is debounced behind its stability window; posting here
-        // makes the refreshed catalog visible as soon as this call returns.
+            throwOnError,
+        })
         const values = Object.keys(models)
-        if (persist && values.length > 0) {
-            Logger.debug(`[ModelDiscovery] Publishing catalog provider=${providerId} intent=${intent}`)
-            await controller.postStateToWebview()
-        }
         logRefresh(
             `[ModelDiscovery] Dropdown refresh completed provider=${providerId} intent=${intent} models=${values.length} durationMs=${Date.now() - startedAt}`,
         )

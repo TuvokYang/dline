@@ -1,13 +1,11 @@
-import { ModelEndpointRequest } from "@shared/proto/dline/models"
 import { OllamaProviderConfig } from "@shared/proto/dline/provider/ollama"
 import { mergeCapabilities } from "@shared/providers/effective-model-info"
 // Mode import removed — no longer needed in profile-driven architecture
 import { VSCodeLink } from "@vscode/webview-ui-toolkit/react"
-import { type ReactNode, useCallback, useMemo } from "react"
+import type { ReactNode } from "react"
 import UseCustomPromptCheckbox from "@/components/settings/UseCustomPromptCheckbox"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
-import { ModelsServiceClient } from "@/services/grpc-client"
 import { ApiKeyField } from "../common/ApiKeyField"
 import { BaseUrlField } from "../common/BaseUrlField"
 import { DebouncedTextField } from "../common/DebouncedTextField"
@@ -18,7 +16,7 @@ import { ProviderForm } from "../profile-ui/ProviderForm"
 import { useApiConfigurationHandlers } from "../utils/useApiConfigurationHandlers"
 import { getModelCompatibilityNotice } from "./modelCompatibilityNotice"
 import type { ApiProfile } from "./ProviderProfile"
-import { useModelProbe } from "./useModelProbe"
+import { useProviderModelOptions } from "./useProviderModelOptions"
 
 interface OllamaProviderProps {
     showModelOptions: boolean
@@ -41,7 +39,6 @@ export const OllamaProvider = ({
     const { handleFieldChange } = useApiConfigurationHandlers()
     const pc = profile.ollama ?? OllamaProviderConfig.create()
 
-    const baseUrl = profile.baseUrl || ""
     const contextWindow = Number.parseInt(pc.ollamaApiOptionsCtxNum || "32768", 10)
     const compatibilityCapabilities = mergeCapabilities(profile.modelInfo?.capabilities, {
         ...(pc.capabilities ?? {}),
@@ -49,30 +46,8 @@ export const OllamaProvider = ({
     })
     const compatibilityNotice = getModelCompatibilityNotice({ capabilities: compatibilityCapabilities }, t)
 
-    const probeOllamaModels = useCallback(
-        async (forceRefresh: boolean) => {
-            const response = await ModelsServiceClient.getOllamaModels(
-                ModelEndpointRequest.create({ value: baseUrl, forceRefresh }),
-            )
-            return response?.values ?? []
-        },
-        [baseUrl],
-    )
-
-    const { models: probedModels, modelRefresh } = useModelProbe({
-        credentialsKey: baseUrl,
-        openKey: showModelOptions ? profile.id : undefined,
-        enabled: true,
-        probe: probeOllamaModels,
-        selectedModelId: profile.modelId || undefined,
-    })
-
-    // The picker takes plain ids; the current selection is excluded so its
-    // placeholder still reports when discovery returned nothing.
-    const ollamaModels = useMemo(
-        () => Object.keys(probedModels).filter((modelId) => modelId !== profile.modelId),
-        [probedModels, profile.modelId],
-    )
+    const { options, modelRefresh } = useProviderModelOptions(profile)
+    const ollamaModels = options.map(({ id }) => id)
 
     return (
         <ProviderForm>
@@ -97,7 +72,6 @@ export const OllamaProvider = ({
                 <div className="min-w-0 flex-1">
                     <OllamaModelPicker
                         ollamaModels={ollamaModels}
-                        onFocus={modelRefresh.onOpen}
                         onModelChange={(modelId) => onUpdate({ modelId })}
                         placeholder={
                             ollamaModels.length > 0

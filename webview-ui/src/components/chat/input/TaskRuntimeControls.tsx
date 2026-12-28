@@ -6,7 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@components/ui/tooltip"
 import { useExtensionState } from "@context/ExtensionStateContext"
 import { draftForProfile, useTaskDraftRuntime } from "@context/TaskDraftRuntimeContext"
 import type { Settings } from "@shared/proto/dline/state"
-import { resolveProfileCatalogKey, resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { taskModelId, withTaskModel } from "@shared/providers/task-model"
 import { resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import type { OpenAiServiceTier } from "@shared/storage/types"
@@ -37,20 +37,12 @@ export function TaskRuntimeControls() {
     const base = binding.kind === "selected" ? binding.profile : undefined
     const draft = taskId ? undefined : draftForProfile(draftRuntime?.drafts, mode, base?.id)
     const override = taskId ? taskModelId(apiConfiguration, mode) : draft?.modelOverride
-    const catalogKey = base ? resolveProfileCatalogKey(base) : ""
     const {
         models: providerModels,
         defaultModelId: providerDefaultModelId,
         options,
         modelRefresh,
-        listingError,
-    } = useProviderModelOptions({
-        providerId: catalogKey,
-        profileId: base?.id,
-        baseUrl: base?.baseUrl,
-        listingEnabled: Boolean(base?.id && !taskLockStatus?.isLocked),
-        checkOnOpen: false,
-    })
+    } = useProviderModelOptions(taskId || draftRuntime ? base : undefined)
     const profile = base && withTaskModel(base, override, { models: providerModels, defaultModelId: providerDefaultModelId })
     const effectiveModelInfo = profile
         ? resolveProfileModelInfo(profile, { models: providerModels, defaultModelId: providerDefaultModelId })
@@ -191,18 +183,18 @@ export function TaskRuntimeControls() {
     }
 
     const inherited = resolveProfileModelId(base, { defaultModelId: providerDefaultModelId })
-    const models = Object.keys(options)
+    const models = options.map(({ id }) => id)
     return (
         <>
             <TaskModelControl
                 disabled={taskLockStatus?.isLocked === true}
                 inherited={inherited}
-                key={`${taskId ?? "draft"}:${mode}:${base.id}:${catalogKey}`}
+                key={`${taskId ?? "draft"}:${mode}:${base.id}:${base.provider}`}
                 models={models}
                 onSelect={selectModel}
                 override={override}
                 refresh={modelRefresh}
-                refreshFailed={Boolean(listingError)}
+                refreshFailed={modelRefresh.result?.status === "failed"}
             />
             {(supportsEffort || supportsBudget) && (
                 <div

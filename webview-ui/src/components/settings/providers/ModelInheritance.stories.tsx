@@ -145,10 +145,11 @@ const meta = {
         const getCodexStatus = AccountServiceClient.getOpenAiCodexAuthStatus
         const getClaudeStatus = AccountServiceClient.getClaudeCodeAuthStatus
         const accountRequest = AccountServiceClient.makeUnaryRequest
-        ModelsServiceClient.getAvailableModels = async () => catalog
-        ModelsServiceClient.refreshProviderModels = async ({ providerId }) => ({
-            values: providerId === "openai-codex" ? ["opaque-ui", "gpt-6.1-codex"] : ["claude-opus-6-2", "claude-sonnet-6-2"],
-        })
+        ModelsServiceClient.getAvailableModels = async ({ profileId }) => {
+            const providers = catalog.providers.filter(({ provider }) => profileId === `inheritance-${provider}`)
+            return AvailableModelsResponse.create({ providers, status: { profileId } })
+        }
+        ModelsServiceClient.refreshProviderModels = async () => ({ values: [] })
         AccountServiceClient.getOpenAiCodexAuthStatus = async ({ profileId }) =>
             OpenAiCodexAuthStatusResponse.create({ profileId, status: OpenAiCodexAuthStatus.OPEN_AI_CODEX_AUTH_STATUS_MISSING })
         AccountServiceClient.getClaudeCodeAuthStatus = async ({ profileId }) =>

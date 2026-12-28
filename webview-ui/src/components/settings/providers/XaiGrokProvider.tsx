@@ -53,7 +53,6 @@ export const XaiGrokProvider = ({ showModelOptions, isPopup, imageControls, prof
                     listingEnabled={authenticated && showModelOptions}
                     onUpdate={updateProfile}
                     profile={profile}
-                    providerId="xai-grok"
                     showPricing={false}
                 />
             )}

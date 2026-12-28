@@ -55,14 +55,7 @@ export const DeepSeekProvider = ({ showModelOptions, isPopup, profile, onUpdate,
         options: deepSeekModelOptions,
         optionOrigins,
         modelRefresh,
-    } = useProviderModelOptions({
-        providerId: "deepseek",
-        profileId: profile.id,
-        listingEnabled: showModelOptions,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        selectedModelId: resolveProfileModelId(profile),
-    })
+    } = useProviderModelOptions(profile)
 
     const modelId = resolveProfileModelId(profile, { defaultModelId: deepSeekDefaultModelId })
     const modelDefaults: ModelInfo =

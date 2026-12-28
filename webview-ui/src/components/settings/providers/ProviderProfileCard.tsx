@@ -3,8 +3,7 @@ import { type ImageGenerationProfile, ImageGenerationSource } from "@shared/prot
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import { AntigravityExecutionMode } from "@shared/proto/dline/provider/antigravity"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
-import { PROFILE_PROVIDER_KEYS, resolveProfileCatalogKey, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
+import { PROFILE_PROVIDER_KEYS, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { clampThinkingBudget, resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import type { Mode } from "@shared/storage/types"
 import { resolveProfileReasoningConfig, resolveTaskThinkingConfig } from "@shared/task-reasoning"
@@ -22,7 +21,6 @@ import { ProfileUsageBadges } from "./ProfileUsageBadges"
 import { type ApiProfile, defaultProviderConfig } from "./ProviderProfile"
 import ApiProfileEditor from "./ProviderProfileEditor"
 import { profileDisplayName } from "./profileDisplayName"
-import { getCachedProviderDefaultImageModelId, getCachedProviderDefaultModelId, useProviderModels } from "./useProviderModels"
 
 function formatThinkingSummary(t: UiTranslator, reasoning: ReasoningConfig | undefined, thinking: ThinkingConfig | undefined) {
     if (thinking?.supported !== true || (thinking.mode !== "effort" && thinking.mode !== "budget")) return undefined
@@ -112,8 +110,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     const providerLabel = hasProvider ? profile.provider : t("settings.ui.selectProvider")
     const modelLabel = profile.modelId || (hasProvider ? t("settings.ui.selectModel") : "")
     const profileName = profileDisplayName(profile, t)
-    const currentCatalog = useProviderModels(resolveProfileCatalogKey(profile))
-    const selectedModelInfo = resolveProfileModelInfo(profile, currentCatalog)
+    const selectedModelInfo = resolveProfileModelInfo(profile)
 
     const isAntigravityDelegatedSubagent =
         profile.provider === "antigravity" &&
@@ -257,18 +254,12 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                                     keepsIndependentSource || keepsOpenAISource
                                         ? profile.imageSource
                                         : ImageGenerationSource.IMAGE_GENERATION_SOURCE_UNSPECIFIED
-                                const imageModelId =
-                                    imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT
-                                        ? profile.imageModelId
-                                        : imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION ||
-                                            imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API
-                                          ? getCachedProviderDefaultImageModelId(provider)
-                                          : undefined
+                                const imageModelId = keepsIndependentSource ? profile.imageModelId : undefined
                                 const updates = {
                                     provider,
                                     apiKey: "",
                                     baseUrl: undefined,
-                                    modelId: getCachedProviderDefaultModelId(resolvePrimaryCatalogKey(provider)),
+                                    modelId: "",
                                     imageSource,
                                     imageProfileId: keepsIndependentSource ? profile.imageProfileId : undefined,
                                     imageModelId: imageModelId || undefined,

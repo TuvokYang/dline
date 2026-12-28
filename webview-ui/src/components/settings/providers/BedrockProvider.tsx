@@ -49,21 +49,21 @@ export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate, 
     const awsBedrockUsePromptCache = Boolean(pc.awsBedrockUsePromptCache)
     const awsBedrockCustomSelected = Boolean(pc.awsBedrockCustomSelected)
     const awsBedrockCustomModelBaseId = pc.awsBedrockCustomModelBaseId
-    const { models: bedrockModels, defaultModelId: bedrockDefaultModelId, catalogRefresh } = useProviderModels("bedrock")
+    const { models: bedrockModels, defaultModelId: bedrockDefaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const modelInfoAny = resolveProfileModelInfo(profile, { models: bedrockModels, defaultModelId: bedrockDefaultModelId })
     const modelId = modelInfoAny.id
     const selectedModelLabel = awsBedrockCustomSelected
         ? t("settings.ui.customBadge")
         : modelId === ""
           ? t("settings.ui.selectModel")
-          : Object.keys(bedrockModels).includes(modelId)
+          : Object.hasOwn(bedrockModels, modelId)
             ? modelId
             : undefined
     const selectedBaseModelId = awsBedrockCustomModelBaseId || bedrockDefaultModelId
     const selectedBaseModelLabel =
         selectedBaseModelId === ""
             ? t("settings.ui.selectModel")
-            : Object.keys(bedrockModels).includes(selectedBaseModelId)
+            : Object.hasOwn(bedrockModels, selectedBaseModelId)
               ? selectedBaseModelId
               : undefined
     const modelInfo = modelInfoAny as any
@@ -431,12 +431,10 @@ export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate, 
                                         },
                                     })
                                 }}
-                                onFocus={catalogRefresh.onOpen}
-                                onPointerDown={catalogRefresh.onOpen}
                                 selectedLabel={selectedModelLabel}
                                 value={awsBedrockCustomSelected ? "custom" : modelId}>
                                 <LocalizedOption label={t("settings.ui.selectModel")} value="" />
-                                {Object.keys(bedrockModels).map((mid) => (
+                                {options.map(({ id: mid }) => (
                                     <VSCodeOption className="whitespace-normal wrap-break-word max-w-full" key={mid} value={mid}>
                                         {mid}
                                     </VSCodeOption>
@@ -472,12 +470,10 @@ export const BedrockProvider = ({ showModelOptions, isPopup, profile, onUpdate, 
                                                 bedrock: { ...pc, awsBedrockCustomModelBaseId: e.target.value },
                                             })
                                         }
-                                        onFocus={catalogRefresh.onOpen}
-                                        onPointerDown={catalogRefresh.onOpen}
                                         selectedLabel={selectedBaseModelLabel}
                                         value={awsBedrockCustomModelBaseId || bedrockDefaultModelId}>
                                         <LocalizedOption label={t("settings.ui.selectModel")} value="" />
-                                        {Object.keys(bedrockModels).map((mid) => (
+                                        {options.map(({ id: mid }) => (
                                             <VSCodeOption
                                                 className="whitespace-normal wrap-break-word max-w-full"
                                                 key={mid}

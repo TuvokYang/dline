@@ -38,8 +38,9 @@ export const ClaudeCodeProvider = ({
     const {
         models: claudeCodeModels,
         defaultModelId: claudeCodeDefaultModelId,
+        options,
         catalogRefresh,
-    } = useProviderModels("claude-code", { openKey: showModelOptions ? profile.id : undefined })
+    } = useProviderModels(profile)
 
     const pc = profile.claudeCode ?? ClaudeCodeProviderConfig.create()
     const modelId = resolveProfileModelId(profile, { defaultModelId: claudeCodeDefaultModelId })
@@ -69,7 +70,7 @@ export const ClaudeCodeProvider = ({
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={claudeCodeModels}
+                        models={options}
                         onChange={(e) => {
                             const v = (e.target as HTMLSelectElement).value
                             onUpdate({ modelId: v, modelInfo: claudeCodeModels[v] })

@@ -23,7 +23,7 @@ export const HuaweiCloudMaasProvider = ({
     profile,
     onUpdate,
 }: HuaweiCloudMaasProviderProps) => {
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("huawei-cloud-maas")
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -37,7 +37,7 @@ export const HuaweiCloudMaasProvider = ({
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) =>
                             onUpdate({
                                 modelId: (e.target as HTMLSelectElement).value,

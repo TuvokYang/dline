@@ -18,11 +18,12 @@ import {
 import { type ApiKeyEntry, getAllApiKeys, setApiKeysBatch } from "@core/storage/secrets"
 import { Empty } from "@shared/proto/dline/common"
 import type { ApiProfile } from "@shared/proto/dline/profile"
-import { UpdateApiProfilesRequest } from "@shared/proto/dline/profile"
-import { resolveProfileOverrides } from "@shared/providers/profile-model-info"
+import { ImageGenerationSource, UpdateApiProfilesRequest } from "@shared/proto/dline/profile"
+import { resolveProfileCatalogKey, resolveProfileOverrides } from "@shared/providers/profile-model-info"
 import { Logger } from "@shared/services/Logger"
 import type { Controller } from ".."
 import { applyRegistryModelDefaults, normalizeApiProfile } from "./getApiProfiles"
+import { readImageGenerationProfiles } from "./imageGenerationProfiles"
 import { reconcileOpenAiCodexProfileAuth } from "./openAiCodexProfileAuthLifecycle"
 import { reconcileXaiGrokAuth } from "./xaiGrokAuthLifecycle"
 
@@ -97,6 +98,27 @@ function validatePricingEdits(baseline: readonly ApiProfile[], requested: readon
     }
 }
 
+/** Resolve a plan or region switch against the destination, not the Webview's old Profile. */
+export function applyModelSelection(previous: ApiProfile | undefined, profile: ApiProfile): void {
+    const key = resolveProfileCatalogKey(profile)
+    if (previous && previous.provider === profile.provider && resolveProfileCatalogKey(previous) !== key) {
+        const target = ModelRegistry.getInstance().getProviderCatalog(key)
+        if (profile.modelId === previous.modelId) {
+            if (!target || !Object.hasOwn(target.models, profile.modelId)) {
+                profile.modelId = target?.defaultModelId || Object.keys(target?.models ?? {})[0] || ""
+            }
+            profile.modelInfo = target?.models[profile.modelId]
+        }
+    }
+    applyRegistryModelDefaults([profile])
+    if (!profile.imageModelId && profile.imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT) {
+        const target = readImageGenerationProfiles().find((entry) => entry.enabled && entry.id === profile.imageProfileId)
+        if (target) {
+            profile.imageModelId = ModelRegistry.getInstance().getProviderCatalog(target.provider)?.defaultImageModelId ?? ""
+        }
+    }
+}
+
 async function updateApiProfilesImpl(controller: Controller, request: UpdateApiProfilesRequest): Promise<Empty> {
     const requested = request.profiles.map(normalizeApiProfile)
     const registry = ModelRegistry.getInstance()
@@ -117,7 +139,11 @@ async function updateApiProfilesImpl(controller: Controller, request: UpdateApiP
                   const editedId = mutation.update?.profileId ?? mutation.createProfileId
                   const next = changed.map((entry) => (entry.id === editedId ? normalizeApiProfile(entry) : entry))
                   validatePricingEdits(latest, next)
-                  if (editedId !== undefined) applyRegistryModelDefaults(next.filter(({ id }) => id === editedId))
+                  const edited = editedId ? next.find(({ id }) => id === editedId) : undefined
+                  if (edited) {
+                      const prior = latest.find(({ id }) => id === editedId)
+                      applyModelSelection(prior, edited)
+                  }
                   return next
               })
             : await repository.mutate(legacyBaseline ?? [], requested)

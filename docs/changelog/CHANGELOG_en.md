@@ -11,6 +11,9 @@
 - Upgraded the xAI provider with Grok 4.7/4.6/4.5/4.3/4.20 models, `/v1/models` remote discovery, Responses API and hosted web search support, and context window, capability, banded pricing, and thinking effort controls.
 
 ### Fixed
+- Settings, new task drafts, and existing tasks now show models in the same order for a given Profile, without remote requests when opening or searching the list.
+- An exact match for a custom model ID now fills in missing model details while preserving the entered ID and configured overrides.
+- The host refreshes models on a three-hour cache cycle; the icon spins during manual refresh, and the last successful list stays usable during refresh and after failures.
 - In narrow views, the composer truncates long profile and model names and wraps controls as needed to keep usage and the mode switch accessible.
 - The usage button now matches neighboring composer buttons on hover and keyboard focus.
 - Hovering over an image in the task title keeps its preview inside the chat column without also showing task details.

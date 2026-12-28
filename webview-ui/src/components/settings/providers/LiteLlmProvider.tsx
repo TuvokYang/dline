@@ -9,7 +9,7 @@ import { ModelInfoView } from "../common/ModelInfoView"
 import { LockIcon, RemotelyConfiguredInputWrapper } from "../common/RemotelyConfiguredInputWrapper"
 import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
-import { useModelRefresh } from "./useModelRefresh"
+import { useProviderModelOptions } from "./useProviderModelOptions"
 
 interface LiteLlmProviderProps {
     showModelOptions: boolean
@@ -21,17 +21,10 @@ interface LiteLlmProviderProps {
 
 export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: LiteLlmProviderProps) => {
     const { t } = useUiTranslation()
-    const { remoteConfigSettings, liteLlmModels, refreshLiteLlmModels } = useExtensionState()
+    const { remoteConfigSettings } = useExtensionState()
     const remote = remoteConfigSettings as any
-    const { modelRefresh } = useModelRefresh({
-        openKey: showModelOptions ? profile.id : undefined,
-        load: async (force) => {
-            // A newly selected provider opens before its credentials have been entered.
-            if (force || profile.apiKey?.trim() || remote?.configuredApiKeys?.litellm) await refreshLiteLlmModels(force)
-        },
-        ttlMs: 0,
-    })
-    const modelInfo = resolveProfileModelInfo(profile, { models: liteLlmModels ?? {}, defaultModelId: "" })
+    const { models, options, modelRefresh, optionOrigins } = useProviderModelOptions(profile)
+    const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId: "" })
     const modelId = modelInfo.id
 
     return (
@@ -67,8 +60,9 @@ export const LiteLlmProvider = ({ showModelOptions, isPopup, profile, onUpdate, 
             {showModelOptions && (
                 <>
                     <ModelAutocomplete
-                        models={liteLlmModels}
+                        models={options}
                         onChange={(newModelId, mi) => onUpdate({ modelId: newModelId, modelInfo: mi })}
+                        optionOrigins={optionOrigins}
                         placeholder={t("settings.ui.searchOrEnterModel")}
                         refresh={modelRefresh}
                         selectedModelId={modelId}

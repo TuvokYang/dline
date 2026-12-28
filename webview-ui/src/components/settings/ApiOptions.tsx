@@ -1,16 +1,13 @@
-import { ModelEndpointRequest } from "@shared/proto/dline/models"
 import { PROVIDER_OPTIONS } from "@shared/providers/providers"
 import { Mode } from "@shared/storage/types"
 import { VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import Fuse from "fuse.js"
 import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useInterval } from "react-use"
 import styled from "styled-components"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { PLATFORM_CONFIG, PlatformType } from "@/config/platform.config"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
-import { ModelsServiceClient } from "@/services/grpc-client"
 import { OPENROUTER_MODEL_PICKER_Z_INDEX } from "./OpenRouterModelPicker"
 import { AIhubmixProvider } from "./providers/AihubmixProvider"
 import { AnthropicProvider } from "./providers/AnthropicProvider"
@@ -107,33 +104,6 @@ const ApiOptions = ({ showModelOptions, apiErrorMessage, modelIdErrorMessage, is
         },
         [currentProfile, updateProfile],
     )
-
-    const [_ollamaModels, setOllamaModels] = useState<string[]>([])
-
-    // Poll ollama/vscode-lm models
-    const requestLocalModels = useCallback(async () => {
-        if (selectedProvider === "ollama") {
-            try {
-                const response = await ModelsServiceClient.getOllamaModels(
-                    ModelEndpointRequest.create({
-                        value: currentProfile?.baseUrl || "",
-                    }),
-                )
-                if (response?.values) {
-                    setOllamaModels(response.values)
-                }
-            } catch (error) {
-                console.error("Failed to fetch Ollama models:", error)
-                setOllamaModels([])
-            }
-        }
-    }, [selectedProvider, currentProfile?.baseUrl])
-    useEffect(() => {
-        if (selectedProvider === "ollama") {
-            requestLocalModels()
-        }
-    }, [selectedProvider, requestLocalModels])
-    useInterval(requestLocalModels, selectedProvider === "ollama" ? 2000 : null)
 
     // Provider search state
     const [searchTerm, setSearchTerm] = useState("")

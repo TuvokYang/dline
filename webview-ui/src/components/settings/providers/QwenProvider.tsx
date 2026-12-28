@@ -1,8 +1,7 @@
 import { QwenApiRegions } from "@shared/api"
 import { QwenProviderConfig } from "@shared/proto/dline/provider/qwen"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
-import { resolveProfileCatalogKey, resolveProfileModelId } from "@shared/providers/profile-model-info"
-import { QWEN_MAINLAND_CATALOG, resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
+import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import type { FormEvent, ReactNode } from "react"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -15,7 +14,6 @@ import { ProviderForm } from "../profile-ui/ProviderForm"
 import ThinkingControl from "../ThinkingControl"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModelOptions } from "./useProviderModelOptions"
-import { useProviderModels } from "./useProviderModels"
 
 interface QwenProviderProps {
     showModelOptions: boolean
@@ -47,33 +45,10 @@ export const QwenProvider = ({
         options: qwenModelOptions,
         optionOrigins,
         modelRefresh,
-    } = useProviderModelOptions({
-        providerId: resolveProfileCatalogKey(profile),
-        listingEnabled: showModelOptions,
-        profileId: profile.id,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        selectedModelId: resolveProfileModelId(profile),
-    })
+    } = useProviderModelOptions(profile)
     const modelId = resolveProfileModelId(profile, { defaultModelId: qwenDefaultModelId })
-
-    // Switching the API line swaps the catalog. The option has exactly two values,
-    // so the catalog being entered is the one this Profile does not read now; both
-    // groups are already cached.
-    const otherCatalog = useProviderModels(
-        qwenApiLine === QwenApiRegions.CHINA ? resolvePrimaryCatalogKey(profile.provider) : QWEN_MAINLAND_CATALOG,
-    )
     const changeApiLine = (line: string) => {
-        if (line === qwenApiLine) return
-        // A selection the new endpoint does not serve would be sent as-is and
-        // answered with an error. Fall back to that catalog's default, which
-        // `useProviderModels` already reduces to its first model when it states none.
-        const fallbackId = otherCatalog.models[modelId] ? modelId : otherCatalog.defaultModelId
-        onUpdate({
-            qwen: { ...pc, qwenApiLine: line || "" },
-            modelId: fallbackId,
-            modelInfo: otherCatalog.models[fallbackId],
-        })
+        if (line !== qwenApiLine) onUpdate({ qwen: { ...pc, qwenApiLine: line || "" } })
     }
     const baseModel = profile.modelInfo?.id === modelId ? profile.modelInfo : qwenModels[modelId]
     const modelInfo = buildEffectiveModelInfo(modelId, baseModel, { capabilities: pc.capabilities, pricing: pc.pricing })

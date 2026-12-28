@@ -13,22 +13,37 @@ import ApiProfileCard from "../ProviderProfileCard"
 import ApiProfileEditor from "../ProviderProfileEditor"
 import { flushPendingApiProfileWrites, useApiProfiles } from "../useApiProfiles"
 
-const rpc = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), settings: vi.fn(), list: vi.fn(async () => ({ values: [] })) }))
+const rpc = vi.hoisted(() => ({
+    get: vi.fn(),
+    update: vi.fn(),
+    settings: vi.fn(),
+    read: vi.fn(),
+    list: vi.fn(async (): Promise<{ values: string[] }> => ({ values: [] })),
+}))
 vi.mock("../ProviderUsage", () => ({ ProviderUsage: () => null }))
 vi.mock("@/services/grpc-client", () => ({
     FileServiceClient: { getApiProfiles: rpc.get, updateApiProfiles: rpc.update },
     ModelsServiceClient: {
-        getAvailableModels: async () => ({
-            providers: [
-                {
-                    provider: "xai",
-                    providerName: "xAI",
-                    defaultModelId: xaiDefaultModelId,
-                    models: Object.values(xaiModels),
-                    imageModels: [],
-                },
-            ],
-        }),
+        getAvailableModels: ({ profileId }: { profileId: string }) => {
+            rpc.read(profileId)
+            if (profileId === "ordered") {
+                const models = [{ id: "zeta" }, { id: "10" }, { id: "2" }]
+                return Promise.resolve({ providers: [{ provider: "groq", models }], status: { profileId } })
+            }
+            if (profileId === "manual-openai") {
+                const models = [{ id: "deployment", capabilities: { contextWindow: 32000, maxTokens: 4096 } }]
+                return Promise.resolve({
+                    providers: [{ provider: "openai", models, defaultModelId: "deployment" }],
+                    status: { profileId, listedIds: ["deployment"] },
+                })
+            }
+            const provider = profileId === "sample" ? "opencode-go" : "xai"
+            const models = provider === "xai" ? [...Object.values(xaiModels), { id: "listed-only" }] : [{ id: "go-model" }]
+            return Promise.resolve({
+                providers: [{ provider, models, defaultModelId: provider === "xai" ? xaiDefaultModelId : "go-model" }],
+                status: { profileId, listedIds: ["listed-only"] },
+            })
+        },
         refreshProviderModels: rpc.list,
     },
     StateServiceClient: { updateSettings: rpc.settings },
@@ -66,10 +81,12 @@ function ProfileSettings() {
 
 function deferred<T>() {
     let resolve!: (result: T) => void
-    const promise = new Promise<T>((done) => {
+    let reject!: (error: Error) => void
+    const promise = new Promise<T>((done, fail) => {
         resolve = done
+        reject = fail
     })
-    return { promise, resolve }
+    return { promise, resolve, reject }
 }
 
 it("checks the correct catalog when opening a Profile, not while typing connection edits", async () => {
@@ -81,16 +98,105 @@ it("checks the correct catalog when opening a Profile, not while typing connecti
         />
     )
     const view = render(editor(2))
-    await waitFor(() =>
-        expect(rpc.list).toHaveBeenCalledWith(expect.objectContaining({ providerId: "opencode-go", forceRefresh: false })),
-    )
+    await waitFor(() => expect(screen.getByText("go-model")).toBeInTheDocument())
+    expect(rpc.read).toHaveBeenCalledExactlyOnceWith("sample")
+    const model = screen.getByLabelText("Model")
+    await act(async () => {
+        fireEvent.pointerDown(model)
+        fireEvent.focus(model)
+        fireEvent.keyDown(model, { key: "ArrowDown" })
+    })
+    expect(rpc.list).not.toHaveBeenCalled()
     view.rerender(editor(2, "https://example.invalid"))
     view.rerender(editor(1))
-    await waitFor(() => expect(rpc.list).toHaveBeenCalledWith(expect.objectContaining({ providerId: "opencode-console" })))
-    expect(rpc.list).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.queryByText("go-model")).toBeNull())
     view.unmount()
     render(editor(2))
-    await waitFor(() => expect(rpc.list).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(screen.getByText("go-model")).toBeInTheDocument())
+    expect(rpc.list).not.toHaveBeenCalled()
+})
+
+it("opens the current listing without discovery and keeps it usable through a failed refresh", async () => {
+    rpc.list.mockReset()
+    const profile = ApiProfile.create({ id: "picker", provider: "xai", apiKey: "key", modelId: "grok-4.7" })
+    render(<ApiProfileEditor onUpdateProfile={vi.fn()} profile={profile} />)
+    const model = await screen.findByLabelText("Model")
+    const listed = () => screen.getByRole("option", { name: /listed-only/ })
+    fireEvent.focus(model)
+    await waitFor(() => expect(listed()).toBeVisible())
+    fireEvent.keyDown(model, { key: "Escape" })
+    fireEvent.keyDown(model, { key: "ArrowDown" })
+    expect(listed()).toBeVisible()
+    expect(screen.getByRole("option", { name: "grok-4.7" })).toBeVisible()
+    Object.assign(model, { value: "listed-only" })
+    fireEvent.input(model)
+    await act(async () => {
+        fireEvent.click(model)
+    })
+    expect(rpc.list).not.toHaveBeenCalled()
+    expect(listed()).toBeVisible()
+    expect(screen.queryByRole("option", { name: "grok-4.7" })).toBeNull()
+
+    const pending = deferred<{ values: string[] }>()
+    rpc.list.mockReturnValueOnce(pending.promise)
+    fireEvent.click(screen.getByRole("button", { name: "Refresh models" }))
+    await waitFor(() => expect(rpc.list).toHaveBeenLastCalledWith(expect.objectContaining({ forceRefresh: true })))
+    fireEvent.click(model)
+    expect(listed()).toBeVisible()
+    pending.reject(new Error("offline"))
+    await screen.findByText(/Could not refresh models/)
+    expect(listed()).toBeVisible()
+    expect(rpc.list).toHaveBeenCalledTimes(1)
+})
+
+it("preserves numeric model IDs in the host's order in an ordinary selector", async () => {
+    const profile = ApiProfile.create({ id: "ordered", provider: "groq", modelId: "zeta" })
+    rpc.list.mockClear()
+    render(<ApiProfileEditor onUpdateProfile={vi.fn()} profile={profile} />)
+    const model = await screen.findByLabelText("Model")
+    await waitFor(() => {
+        const ids = Array.from(model.querySelectorAll("vscode-option"), (row) => row.textContent).filter(Boolean)
+        expect(ids.slice(-3)).toEqual(["zeta", "10", "2"])
+    })
+    expect(rpc.list).not.toHaveBeenCalled()
+})
+
+it("completes a custom ID from an exact declaration without switching to list mode or discovering", async () => {
+    rpc.list.mockClear()
+    const update = vi.fn()
+    const editor = (modelId: string) => (
+        <ApiProfileEditor
+            onUpdateProfile={update}
+            profile={ApiProfile.create({
+                id: "manual-openai",
+                provider: "openai",
+                baseUrl: "https://models.invalid/v1",
+                modelId,
+                openai: { customModelEnabled: true, capabilities: { maxTokens: 2048 } },
+            })}
+        />
+    )
+    const expand = () => {
+        const details = screen.getByRole("button", { name: "Capability Configuration" })
+        if (details.getAttribute("aria-expanded") !== "true") fireEvent.click(details)
+    }
+    const view = render(editor("deployment"))
+    expand()
+    const value = (name: string) => (screen.getByLabelText(name) as HTMLInputElement).value
+    await waitFor(() => expect(value("Context Window Size")).toBe("32000"))
+    expect(value("Max Output Tokens")).toBe("2048")
+    view.rerender(editor("gpt-6.3-astra"))
+    expand()
+    await waitFor(() => expect(value("Context Window Size")).toBe("1050000"))
+    expect(value("Max Output Tokens")).toBe("2048")
+    expect(value("Model ID")).toBe("gpt-6.3-astra")
+    view.rerender(editor("deployment-extra"))
+    expand()
+    await waitFor(() => expect(value("Model ID")).toBe("deployment-extra"))
+    expect(value("Context Window Size")).not.toBe("32000")
+    expect(value("Context Window Size")).not.toBe("1050000")
+    expect(update).not.toHaveBeenCalled()
+    expect(rpc.list).not.toHaveBeenCalled()
 })
 
 describe("Image generation in provider capabilities", () => {
@@ -209,7 +315,7 @@ describe("Profile settings persistence", () => {
 })
 
 describe("xAI provider configuration", () => {
-    it("triggers remote model discovery and exposes context window and thinking controls", async () => {
+    it("reads saved model declarations and exposes context window and thinking controls without discovery", async () => {
         rpc.list.mockClear()
         const onUpdateProfile = vi.fn()
         const profile = ApiProfile.create({
@@ -222,11 +328,8 @@ describe("xAI provider configuration", () => {
 
         render(<ApiProfileEditor onUpdateProfile={onUpdateProfile} profile={profile} />)
 
-        await waitFor(() =>
-            expect(rpc.list).toHaveBeenCalledWith(
-                expect.objectContaining({ providerId: "xai", profileId: "xai-profile", forceRefresh: false }),
-            ),
-        )
+        expect(rpc.read).toHaveBeenCalledWith("xai-profile")
+        expect(rpc.list).not.toHaveBeenCalled()
 
         // Flagship grok-4.7 renders ThinkingControl with required thinking (checkbox disabled) and effort selector
         const enableThinking = await screen.findByLabelText("Enable Thinking")

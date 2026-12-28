@@ -11,7 +11,7 @@ import { type ModelRefresh, ModelRefreshButton } from "./ModelRefreshButton"
 import { type MatchSegment, toMatchSegments } from "./modelMatchSegments"
 
 interface ModelAutocompleteProps {
-    models: Record<string, ModelInfo>
+    models: readonly ModelInfo[]
     selectedModelId: string | undefined
     onChange: (modelId: string, modelInfo: ModelInfo | undefined) => void
     /**
@@ -76,7 +76,7 @@ export const ModelAutocomplete = ({
     // query while open, so the visible text is derived rather than stored.
     const displayValue = isDropdownVisible ? searchTerm : (selectedModelId ?? "")
 
-    const modelIds = useMemo(() => Object.keys(models).sort((a, b) => a.localeCompare(b)), [models])
+    const modelIds = useMemo(() => models.map(({ id }) => id), [models])
 
     const searchableItems = useMemo(() => modelIds.map((id) => ({ id })), [modelIds])
 
@@ -85,7 +85,7 @@ export const ModelAutocomplete = ({
             new Fuse(searchableItems, {
                 keys: ["id"],
                 threshold: 0.6,
-                shouldSort: true,
+                shouldSort: false,
                 isCaseSensitive: false,
                 ignoreLocation: false,
                 includeMatches: true,
@@ -125,24 +125,15 @@ export const ModelAutocomplete = ({
         setSearchTerm("")
     }, [])
 
-    const onOpen = refresh?.onOpen
-    const openDropdown = useCallback(() => {
-        // An empty query lists every candidate instead of filtering by the
-        // current selection, which would hide the rest of the catalog.
-        setSearchTerm("")
-        setSelectedIndex(-1)
-        setIsDropdownVisible(true)
-        // Refreshing on every open, not only on the transition from closed,
-        // lets a listing that ran before the credentials were saved be retried
-        // by clicking the field again.
-        onOpen?.()
-    }, [onOpen])
+    // A focus followed by a click is one open, not a request to reset a live search.
+    const openDropdown = () => setIsDropdownVisible(true)
 
     const commitModel = useCallback(
         (newModelId: string) => {
             closeDropdown()
             if (newModelId !== selectedModelId) {
-                onChange(newModelId, models[newModelId])
+                const selected = models.find(({ id }) => id === newModelId)
+                onChange(newModelId, selected)
             }
         },
         [closeDropdown, models, onChange, selectedModelId],
@@ -213,8 +204,8 @@ export const ModelAutocomplete = ({
             error={refresh?.result?.status === "failed" ? t("settings.ui.modelRefreshFailed") : undefined}
             htmlFor={inputId}
             label={label}>
-            <div className="flex min-w-0 items-start gap-1.5">
-                <DropdownWrapper ref={dropdownRef}>
+            <div className="flex min-w-0 items-start gap-1.5" ref={dropdownRef}>
+                <DropdownWrapper>
                     <VSCodeTextField
                         aria-activedescendant={activeDescendantId}
                         aria-autocomplete="list"
@@ -242,6 +233,7 @@ export const ModelAutocomplete = ({
                                     : t("settings.ui.openOptions", { label })
                             }
                             className="flex h-full cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-description hover:text-foreground"
+                            onClick={(event) => event.stopPropagation()}
                             onMouseDown={(event) => {
                                 // Keeping focus on the field means the toggle reads the
                                 // current open state instead of the state a focus-driven

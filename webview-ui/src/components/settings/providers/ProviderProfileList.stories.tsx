@@ -83,9 +83,13 @@ function ProfileListFixture({ count, initialEditMode = false }: { count: number;
 }
 
 function mockCatalog() {
-    const catalog = spyOn(ModelsServiceClient, "getAvailableModels").mockResolvedValue(
-        AvailableModelsResponse.create({ providers: [] }),
-    )
+    const catalog = spyOn(ModelsServiceClient, "getAvailableModels").mockImplementation(async ({ profileId }) => {
+        const index = Number(profileId.slice("profile-".length))
+        return AvailableModelsResponse.create({
+            status: { profileId },
+            providers: [{ provider: providers[index], models: [{ id: `model-${index}` }] }],
+        })
+    })
     const refresh = spyOn(ModelsServiceClient, "refreshModelCatalog").mockResolvedValue({})
     const probe = spyOn(ModelsServiceClient, "refreshProviderModels").mockResolvedValue({ values: [] })
     return () => {

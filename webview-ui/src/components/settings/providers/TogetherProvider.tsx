@@ -17,7 +17,7 @@ interface TogetherProviderProps {
 }
 
 export const TogetherProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: TogetherProviderProps) => {
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("together")
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -31,7 +31,7 @@ export const TogetherProvider = ({ showModelOptions, isPopup, profile, onUpdate,
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) =>
                             onUpdate({
                                 modelId: (e.target as HTMLSelectElement).value,

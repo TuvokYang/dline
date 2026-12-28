@@ -161,11 +161,7 @@ export function OpenCodeProviderCard({
     const formatId = useId()
     const budgetId = useId()
     const [thinkingChecked, setThinkingChecked] = useState(enableThinking)
-    // The declaration a model carries can change while this card stays mounted:
-    // opening the model list persists the vendor listing, and its published
-    // capabilities replace the seed the card first rendered. The checkbox is
-    // driven by that declaration, so it has to follow the prop instead of
-    // freezing the value it saw at mount.
+    // A host refresh may change the declaration without remounting this card.
     useEffect(() => {
         setThinkingChecked(enableThinking)
     }, [enableThinking])
@@ -201,8 +197,6 @@ export function OpenCodeProviderCard({
                             className="min-h-7 w-full"
                             id={modelSelectId}
                             onChange={dropdownChangeHandler(onModelChange)}
-                            onFocus={modelRefresh?.onOpen}
-                            onPointerDown={modelRefresh?.onOpen}
                             value={modelId}>
                             {models.map((candidate) => (
                                 <VSCodeOption key={candidate} value={candidate}>

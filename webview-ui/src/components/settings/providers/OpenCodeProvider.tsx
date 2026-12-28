@@ -5,7 +5,6 @@ import { OpenCodeMode, OpenCodeProviderConfig } from "@shared/proto/dline/provid
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { resolveOpenCodeReasoningConfig, resolveOpenCodeThinkingBudget } from "@shared/providers/opencode-reasoning"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
-import { OPENCODE_CONSOLE_CATALOG, OPENCODE_GO_CATALOG } from "@shared/providers/provider-catalog-key"
 import { readProviderConfigField, withProviderConfigField } from "@shared/providers/provider-config"
 import { type ReactNode, useMemo } from "react"
 import { ModelConfiguration } from "../common/ModelConfiguration"
@@ -15,7 +14,6 @@ import { type OpenCodePlan, OpenCodeProviderCard, resolveOpenCodeApiFormat } fro
 import type { ApiProfile } from "./ProviderProfile"
 import { usePendingProviderConfig } from "./usePendingProviderConfig"
 import { useProviderModelOptions } from "./useProviderModelOptions"
-import { useProviderModels } from "./useProviderModels"
 
 interface OpenCodeProviderProps {
     showModelOptions: boolean
@@ -42,16 +40,6 @@ const PLAN_MODES: Readonly<Record<OpenCodePlan, OpenCodeMode>> = {
 const MODE_PLANS: Readonly<Record<number, OpenCodePlan>> = Object.fromEntries(
     Object.entries(PLAN_MODES).map(([plan, mode]) => [mode, plan as OpenCodePlan]),
 )
-
-/**
- * Every plan reads one of two catalogs.
- *
- * A subscription plan keeps the same model list as Go; only the monthly
- * allowance differs, which is a usage question rather than a catalog one.
- */
-function catalogKeyForPlan(plan: OpenCodePlan): string {
-    return plan === "balance" ? OPENCODE_CONSOLE_CATALOG : OPENCODE_GO_CATALOG
-}
 
 /** Read the stored plan, treating an unset or unknown mode as pay-as-you-go. */
 function planOf(config: OpenCodeProviderConfig | undefined): OpenCodePlan {
@@ -116,19 +104,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
         defaultModelId: catalogDefaultModelId,
         options: modelOptions,
         modelRefresh,
-    } = useProviderModelOptions({
-        providerId: catalogKeyForPlan(plan),
-        profileId: profile.id,
-        listingEnabled: showModelOptions,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        selectedModelId: resolveProfileModelId(profile),
-    })
-
-    // Both catalogs are read so switching the plan can tell whether the current
-    // selection survives. The other catalog is already in the shared cache, so
-    // this costs no extra request.
-    const otherCatalog = useProviderModels(catalogKeyForPlan(plan === "balance" ? "go" : "balance"))
+    } = useProviderModelOptions(profile)
 
     const modelId = resolveProfileModelId(profile, { defaultModelId: catalogDefaultModelId })
     // The picker also contains ID-only placeholders. They must not mask matching Profile metadata.
@@ -162,16 +138,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
     const reasoning = resolveOpenCodeReasoningConfig(modelInfo.capabilities, storedReasoning)
 
     const changePlan = (next: OpenCodePlan) => {
-        const current = latest()
-        const nextConfig = { ...current, mode: PLAN_MODES[next] }
-        if (catalogKeyForPlan(next) === catalogKeyForPlan(planOf(current))) {
-            writeConfig(nextConfig)
-            return
-        }
-        const nextModelId = otherCatalog.models[modelId] ? modelId : otherCatalog.defaultModelId
-        publish(nextConfig)
-        const nextModel = otherCatalog.models[nextModelId]
-        onUpdate({ opencode: nextConfig, modelId: nextModel ? nextModelId : "", modelInfo: nextModel })
+        writeConfig({ ...latest(), mode: PLAN_MODES[next] })
     }
 
     return (
@@ -184,7 +151,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
                 enableThinking={reasoning?.enableThinking}
                 modelId={modelId}
                 modelRefresh={modelRefresh}
-                models={Object.keys(modelOptions)}
+                models={modelOptions.map(({ id }) => id)}
                 // `declaredFormats` leads with the default this build prefers, not
                 // with what the vendor publishes, so it cannot stand in for the
                 // native protocol. Only a single-format model proves one.

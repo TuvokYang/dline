@@ -1,5 +1,5 @@
 import { persistProviderCatalog } from "@core/model-registry/provider-catalog-storage"
-import { discoverProviderModels } from "@core/model-registry/remote/model-refresh"
+import { type DiscoverProviderModelsOptions, discoverProviderModels } from "@core/model-registry/remote/model-refresh"
 import { type ModelInfo, openRouterDefaultModelId } from "@shared/api"
 import { OpenRouterCompatibleModelInfo } from "@shared/proto/dline/models"
 import { toProtobufModels } from "@shared/proto-conversions/models/typeConversion"
@@ -30,11 +30,15 @@ let pendingRefreshForced = false
  * @param controller The controller instance
  * @returns Record of model ID to ModelInfo (application types)
  */
-export async function refreshOpenRouterModels(controller: Controller, forceRefresh = false): Promise<Record<string, ModelInfo>> {
+export async function refreshOpenRouterModels(
+    controller: Controller,
+    forceRefresh = false,
+    events?: Pick<DiscoverProviderModelsOptions, "onChange" | "onExpiry">,
+): Promise<Record<string, ModelInfo>> {
     // If a fetch is already in progress, return the same promise
     if (pendingRefresh) {
         // A manual refresh must not be satisfied by an automatic TTL/cache check.
-        if (forceRefresh && !pendingRefreshForced) {
+        if (forceRefresh && !pendingRefreshForced && !events) {
             const refresh = () => refreshOpenRouterModels(controller, true)
             return pendingRefresh.then(refresh, refresh)
         }
@@ -49,7 +53,7 @@ export async function refreshOpenRouterModels(controller: Controller, forceRefre
     pendingRefreshForced = forceRefresh
     pendingRefresh = (async () => {
         try {
-            return await fetchAndCacheModels(controller, forceRefresh)
+            return await fetchAndCacheModels(controller, forceRefresh, events)
         } finally {
             // Clear pending promise when done (success or error)
             pendingRefresh = null
@@ -59,10 +63,14 @@ export async function refreshOpenRouterModels(controller: Controller, forceRefre
     return pendingRefresh
 }
 
-async function fetchAndCacheModels(controller: Controller, forceRefresh: boolean): Promise<Record<string, ModelInfo>> {
+async function fetchAndCacheModels(
+    controller: Controller,
+    forceRefresh: boolean,
+    events?: Pick<DiscoverProviderModelsOptions, "onChange" | "onExpiry">,
+): Promise<Record<string, ModelInfo>> {
     let models: Record<string, ModelInfo> = {}
     try {
-        const discovered = await discoverProviderModels(OPENROUTER_PROVIDER_ID, undefined, { forceRefresh })
+        const discovered = await discoverProviderModels(OPENROUTER_PROVIDER_ID, undefined, { forceRefresh, ...events })
 
         if (Object.keys(discovered).length > 0) {
             for (const [modelId, listedModel] of Object.entries(discovered)) {

@@ -71,13 +71,8 @@ interface MyNewProviderProps {
 }
 
 export const MyNewProvider = ({ showModelOptions, isPopup, profile, onUpdate }: MyNewProviderProps) => {
-  const { models, defaultModelId, options, optionOrigins, modelRefresh } = useProviderModelOptions({
-    providerId: "mynewprovider",
-    profileId: profile.id,
-    baseUrl: profile.baseUrl,
-    apiKey: profile.apiKey,
-    selectedModelId: resolveProfileModelId(profile),
-  })
+  // The host resolves the saved Profile ID. Preserve its order; only the refresh button requests discovery.
+  const { models, defaultModelId, options, optionOrigins, modelRefresh } = useProviderModelOptions(profile)
   const modelId = resolveProfileModelId(profile, { defaultModelId })
   const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
 

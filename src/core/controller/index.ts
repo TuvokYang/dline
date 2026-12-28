@@ -136,8 +136,9 @@ import { projectMcpServersWithToggleOverrides } from "./mcp/mcp-server-toggle-pr
 import { sendMcpMarketplaceCatalogEvent } from "./mcp/subscribeToMcpMarketplaceCatalog"
 import { ModeSwitchCoordinator } from "./mode-switch/ModeSwitchCoordinator"
 import type { ModeSwitchOperation, ResolvedModeProfile } from "./mode-switch/types"
-import { stopAutomaticModelRefresh, syncAutomaticModelRefresh } from "./models/automaticModelRefresh"
+import { invalidateModelAccount, stopAutomaticModelRefresh, syncAutomaticModelRefresh } from "./models/automaticModelRefresh"
 import { getClineOnboardingModels } from "./models/getClineOnboardingModels"
+import { modelRevision } from "./models/profile-refresh"
 import { appendClineStealthModels } from "./models/refreshOpenRouterModels"
 import { ProfileSwitchCoordinator } from "./profile-switch/ProfileSwitchCoordinator"
 import type { ProfileSwitchOperation, ResolvedProfileTarget } from "./profile-switch/types"
@@ -636,6 +637,7 @@ export class Controller {
     // state-change notifications so closed windows don't keep receiving them.
     private stateManagerCallbacksDispose?: () => void
     private mcpPromptCatalogDispose?: () => void
+    private modelAccountRevision = 0
     private openAiCodexRuntimeMutationDispose?: () => void
     private xaiGrokRuntimeMutationDispose?: () => void
 
@@ -3124,7 +3126,7 @@ export class Controller {
         // deferred flag survives so returning to sight publishes once, from current
         // state, instead of replaying every skipped revision.
         if (this.isSurfaceHidden()) {
-            if (!options?.projection) syncAutomaticModelRefresh(this)
+            if (!options?.projection) stopAutomaticModelRefresh(this)
             this.deferredStatePostWhileHidden = true
             return
         }
@@ -3403,7 +3405,7 @@ export class Controller {
         }
         if (revision > this.latestStateRevision) {
             this.latestStateRevision = revision
-            if (this.isUiAttached()) syncAutomaticModelRefresh(this)
+            if (this.isUiAttached() && !this.isSurfaceHidden()) syncAutomaticModelRefresh(this, state)
         }
         return state
     }
@@ -3707,7 +3709,7 @@ export class Controller {
             taskHistory: processedTaskHistory,
             shouldShowAnnouncement,
             favoritedModelIds,
-            providersVersion: ModelRegistry.getInstance().version,
+            providersVersion: ModelRegistry.getInstance().version + modelRevision() + this.modelAccountRevision,
             profileCatalogRevision: getProfileCatalogRevision(),
             backgroundCommandRunning: this.backgroundCommandRunning,
             backgroundCommandTaskId: this.backgroundCommandTaskId,
@@ -3805,6 +3807,8 @@ export class Controller {
 
     private async invalidateProfileRuntime(profileId: string): Promise<void> {
         if (this.disposed) return
+        this.modelAccountRevision++
+        invalidateModelAccount(this, profileId)
         const taskId = this.task?.taskId
         const apiConfig = taskId
             ? this.stateManager.resolveApiConfiguration(taskId).configuration

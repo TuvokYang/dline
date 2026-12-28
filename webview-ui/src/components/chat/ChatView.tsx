@@ -9,7 +9,7 @@ import type { ModelInfo } from "@shared/proto/dline/models"
 import { AskResponseRequest, CompactTaskRequest } from "@shared/proto/dline/task"
 import { toProtoSemanticInputDocument } from "@shared/proto-conversions/input-semantics/document"
 import { resolveInputMediaTypes } from "@shared/providers/input-media"
-import { resolveProfileCatalogKey, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { taskModelId, withTaskModel } from "@shared/providers/task-model"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { McpResponseModes } from "@/components/mcp/chat-display/McpResponseModes"
@@ -415,7 +415,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
             profileDisplay.kind === "selected" ? profileDisplay.profile : resolveActiveProfile(profiles, apiConfiguration, mode),
         [profileDisplay, profiles, apiConfiguration, mode],
     )
-    const { models, defaultModelId } = useProviderModels(baseProfile ? resolveProfileCatalogKey(baseProfile) : "")
+    const { models, defaultModelId } = useProviderModels(baseProfile)
     const draftModelOverride = hasTaskSurface
         ? undefined
         : draftForProfile(draftRuntime?.drafts, mode, baseProfile?.id)?.modelOverride

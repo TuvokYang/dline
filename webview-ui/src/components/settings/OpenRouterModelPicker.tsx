@@ -18,9 +18,8 @@ import { ContextWindowSwitcher } from "./common/ContextWindowSwitcher"
 import { ModelInfoView } from "./common/ModelInfoView"
 import { ModelRefreshButton } from "./common/ModelRefreshButton"
 import { ProviderForm } from "./profile-ui/ProviderForm"
-import { useModelRefresh } from "./providers/useModelRefresh"
+import { useProviderModelOptions } from "./providers/useProviderModelOptions"
 import ThinkingControl from "./ThinkingControl"
-import { filterOpenRouterModelIds } from "./utils/providerUtils"
 
 // Star icon for favorites
 const StarIcon = ({ isFavorite, onClick }: { isFavorite: boolean; onClick: (e: React.MouseEvent) => void }) => {
@@ -55,13 +54,7 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
     const state = useExtensionState()
     const { favoritedModelIds } = state
     const isCline = profile.provider === "cline"
-    const pickerModels = isCline ? (state.clineModels ?? {}) : state.openRouterModels
-    const { modelRefresh } = useModelRefresh({
-        key: profile.provider,
-        openKey: JSON.stringify([profile.provider, profile.id]),
-        load: isCline ? state.refreshClineModels : state.refreshOpenRouterModels,
-        ttlMs: 0,
-    })
+    const { models: pickerModels, options, modelRefresh } = useProviderModelOptions(profile)
     const selectedModelId = profile.modelId || profile.modelInfo?.id || openRouterDefaultModelId
     const clineConfig = profile.clineProvider ?? ClineProviderConfig.create()
     const openrouterConfig = profile.openrouter ?? OpenRouterProviderConfig.create()
@@ -91,7 +84,6 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
 
     const openPicker = () => {
         setIsDropdownVisible(true)
-        modelRefresh.onOpen()
     }
 
     // Sync external changes when the modelId changes
@@ -118,23 +110,13 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
         }
     }, [])
 
-    const modelIds = useMemo(() => {
-        const unfilteredModelIds = Object.keys(pickerModels).sort((a, b) => a.localeCompare(b))
-        return filterOpenRouterModelIds(unfilteredModelIds, isCline ? "cline" : "openrouter")
-    }, [pickerModels, isCline])
-
-    const searchableItems = useMemo(() => {
-        return modelIds.map((id) => ({
-            id,
-            html: id,
-        }))
-    }, [modelIds])
+    const searchableItems = useMemo(() => options.map(({ id }) => ({ id, html: id })), [options])
 
     const fuse = useMemo(() => {
         return new Fuse(searchableItems, {
             keys: ["html"], // highlight function will update this
             threshold: 0.6,
-            shouldSort: true,
+            shouldSort: false,
             isCaseSensitive: false,
             ignoreLocation: false,
             includeMatches: true,
@@ -142,20 +124,10 @@ const OpenRouterModelPicker: React.FC<OpenRouterModelPickerProps> = ({ isPopup, 
         })
     }, [searchableItems])
 
-    const modelSearchResults = useMemo(() => {
-        // IMPORTANT: highlightjs has a bug where if you use sort/localCompare - "// results.sort((a, b) => a.id.localeCompare(b.id)) ...sorting like this causes ids in objects to be reordered and mismatched"
-
-        // First, get all favorited models
-        const favoritedModels = searchableItems.filter((item) => favoritedModelIds.includes(item.id))
-
-        // Then get search results for non-favorited models
-        const searchResults = searchTerm
-            ? highlight(fuse.search(searchTerm), "model-item-highlight").filter((item) => !favoritedModelIds.includes(item.id))
-            : searchableItems.filter((item) => !favoritedModelIds.includes(item.id))
-
-        // Combine favorited models with search results
-        return [...favoritedModels, ...searchResults]
-    }, [searchableItems, searchTerm, fuse, favoritedModelIds])
+    const modelSearchResults = useMemo(
+        () => (searchTerm ? highlight(fuse.search(searchTerm), "model-item-highlight") : searchableItems),
+        [searchableItems, searchTerm, fuse],
+    )
 
     const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
         if (!isDropdownVisible) {

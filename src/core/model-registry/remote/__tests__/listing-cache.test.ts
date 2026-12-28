@@ -5,7 +5,7 @@ import { mockFetchForTesting } from "@shared/net"
 import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
 import { describe, expect, it, vi } from "vitest"
 import { listingCacheKey, readCachedListing, writeCachedListing } from "../listing-cache"
-import { discoverProviderModels } from "../model-refresh"
+import { discoverProviderModels, readListingSnapshot } from "../model-refresh"
 
 async function withHomeDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
     const dir = path.join(tmpdir(), `dline-listing-cache-${Date.now()}-${Math.random().toString(16).slice(2)}`)
@@ -65,6 +65,85 @@ describe("listing cache", () => {
                 discoverProviderModels("openai", { apiKey: "key" }, { persist: false, forceRefresh: true }),
             )
             expect(requests).toHaveLength(2)
+        })
+    })
+
+    it("caches an anonymous AskSage list by endpoint and keeps the last valid response on failure", async () => {
+        await withHomeDir(async () => {
+            const urls: string[] = []
+            const connection = { apiKey: "not-for-listing", baseUrl: "https://first.invalid/server/" }
+            const read = (baseUrl = connection.baseUrl, forceRefresh = false) =>
+                discoverProviderModels("asksage", { ...connection, baseUrl }, { forceRefresh })
+            await mockFetchForTesting(
+                async (url, init) => {
+                    expect(new Headers(init?.headers).has("authorization")).toBe(false)
+                    expect(init?.signal).toBeInstanceOf(AbortSignal)
+                    urls.push(String(url))
+                    if (urls.length === 3) return Response.json({ error: "offline" })
+                    return Response.json({ response: [`answer-${urls.length}`] })
+                },
+                async () => {
+                    expect(Object.keys(await read())).toEqual(["answer-1"])
+                    expect(Object.keys(await read())).toEqual(["answer-1"])
+                    expect(Object.keys(await read("https://second.invalid"))).toEqual(["answer-2"])
+                    expect(Object.keys(await read(connection.baseUrl, true))).toEqual(["answer-1"])
+                },
+            )
+            expect(urls).toEqual([
+                "https://first.invalid/server/get-models",
+                "https://second.invalid/get-models",
+                "https://first.invalid/server/get-models",
+            ])
+        })
+    })
+
+    it("reads the previous snapshot during discovery and keeps its timestamp after failure", async () => {
+        await withHomeDir(async () => {
+            const connection = { profileId: "pending", baseUrl: "https://test.invalid/v1" }
+            const key = listingCacheKey({ catalogKey: "openai", ...connection })
+            const previous = { fetchedAt: 1, models: { earlier: { id: "earlier" } } }
+            await writeCachedListing(key, "openai", previous)
+            let release!: (response: Response) => void
+            const pending = new Promise<Response>((resolve) => {
+                release = resolve
+            })
+            let started!: () => void
+            const running = new Promise<void>((resolve) => {
+                started = resolve
+            })
+            const network = vi.fn(async () => {
+                started()
+                return pending
+            })
+            await mockFetchForTesting(network, async () => {
+                const read = () => readListingSnapshot("openai", connection)
+                expect(await read()).toEqual(previous)
+                expect(network).not.toHaveBeenCalled()
+                const update = discoverProviderModels("openai", connection, { throwOnError: true })
+                await running
+                try {
+                    expect(await read()).toEqual(previous)
+                    expect(await readListingSnapshot("openai", { ...connection, profileId: "another" })).toBeUndefined()
+                } finally {
+                    release(new Response(null, { status: 503 }))
+                    await expect(update).rejects.toThrow()
+                }
+                expect(await read()).toEqual(previous)
+                expect(network).toHaveBeenCalledTimes(1)
+            })
+        })
+    })
+
+    it("persists a successful empty private listing instead of reviving obsolete IDs on restart", async () => {
+        await withHomeDir(async () => {
+            const connection = { profileId: "empty", baseUrl: "https://empty.invalid/v1" }
+            const key = listingCacheKey({ catalogKey: "openai", ...connection })
+            await writeCachedListing(key, "openai", { fetchedAt: 1, models: { former: { id: "former" } } })
+            await mockFetchForTesting(
+                async () => listing([]),
+                () => discoverProviderModels("openai", connection, { forceRefresh: true, throwOnError: true }),
+            )
+            expect((await readCachedListing(key))?.models).toEqual({})
         })
     })
 

@@ -117,17 +117,20 @@ function Layouts({ initial, override }: { initial: string; override: boolean }) 
 let version = 8000
 function mockCatalog(idOnly: boolean) {
     version++
-    const response = AvailableModelsResponse.create({
-        providers: [...groups, { provider: OPENCODE_GO_CATALOG, models: idOnly ? [] : [flash], defaultModelId: flash.id }],
+    const catalog = spyOn(ModelsServiceClient, "getAvailableModels").mockImplementation(async ({ profileId }) => {
+        const name = profileId.slice("local-".length)
+        const provider = name === "opencode" ? OPENCODE_GO_CATALOG : resolvePrimaryCatalogKey(name)
+        const group = groups.find((entry) => entry.provider === provider)
+        const models =
+            name === "opencode" ? [idOnly ? { id: flash.id } : flash] : name === "openai" ? [{ id: remoteId }] : group?.models
+        return AvailableModelsResponse.create({
+            status: { profileId, listedIds: name === "openai" ? [remoteId] : [] },
+            providers: [{ ...group, provider, models }],
+        })
     })
-    const catalog = spyOn(ModelsServiceClient, "getAvailableModels").mockResolvedValue(response)
-    const refresh = spyOn(ModelsServiceClient, "refreshModelCatalog").mockResolvedValue({})
-    const probe = spyOn(ModelsServiceClient, "refreshProviderModels").mockImplementation(async ({ providerId }) => ({
-        values: providerId === OPENCODE_GO_CATALOG ? [flash.id] : providerId === "openai" ? [remoteId] : [],
-    }))
+    const probe = spyOn(ModelsServiceClient, "refreshProviderModels").mockResolvedValue({ values: [] })
     return () => {
         catalog.mockRestore()
-        refresh.mockRestore()
         probe.mockRestore()
     }
 }
@@ -188,12 +191,13 @@ export const ProfileReopen: Story = {
         }
         const list = ModelsServiceClient.refreshProviderModels
         await expand()
-        await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+        await waitFor(() => expect(ModelsServiceClient.getAvailableModels).toHaveBeenCalledWith({ profileId: "local-openai" }))
+        await expect(list).not.toHaveBeenCalled()
         await userEvent.click(canvas.getByRole("button", { name: "Done" }))
         await userEvent.click(await canvas.findByRole("button", { name: "Reopen settings" }))
         await expect(await canvas.findByRole("button", { name: /expand/i, expanded: false })).toBeVisible()
-        await expect(list).toHaveBeenCalledTimes(1)
+        await expect(list).not.toHaveBeenCalled()
         await expand()
-        await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+        await expect(list).not.toHaveBeenCalled()
     },
 }

@@ -3,6 +3,7 @@ import type { ModelCapabilities, ModelPricing } from "@shared/proto/dline/models
 import { AntigravityExecutionMode, AntigravityProviderConfig } from "@shared/proto/dline/provider/antigravity"
 import { resolveAntigravityModel } from "@shared/providers/antigravity-model-info"
 import { buildEffectiveModelInfo, mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { selectedDeclaration } from "@shared/providers/model-declaration"
 import { hasBands } from "@shared/providers/pricing-shape"
 import { resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
@@ -114,28 +115,16 @@ export const AntigravityProvider = ({
 
     const {
         models,
-        options: modelOptions,
+        options: modelEntries,
         defaultModelId: catalogDefaultModelId,
         modelRefresh,
-    } = useProviderModelOptions({
-        providerId: "antigravity",
-        profileId: profile.id,
-        checkOnOpen: showModelOptions && authState?.status === AntigravityAuthStatus.ANTIGRAVITY_AUTH_STATUS_SIGNED_IN,
-        selectedModelId: resolveProfileModelId(profile),
-    })
+    } = useProviderModelOptions(profile)
 
     const selectedModelId = resolveProfileModelId(
         profile,
         customModelEnabled ? undefined : { defaultModelId: catalogDefaultModelId },
     )
-    const modelEntries = Object.values(modelOptions)
-    const rawBaseModel = customModelEnabled
-        ? profile.modelInfo?.id === selectedModelId
-            ? profile.modelInfo
-            : undefined
-        : (modelOptions[selectedModelId] ??
-          models[selectedModelId] ??
-          (profile.modelInfo?.id === selectedModelId ? profile.modelInfo : undefined))
+    const rawBaseModel = selectedDeclaration(profile.provider, selectedModelId, models, profile.modelInfo)
     const baseModel = resolveAntigravityModel(selectedModelId, rawBaseModel)
     const modelInfo = buildEffectiveModelInfo(selectedModelId, baseModel, {
         capabilities: isModeA ? config.capabilities : undefined,
@@ -190,9 +179,6 @@ export const AntigravityProvider = ({
             )
             setAuthNotice(res.message?.trim() || undefined)
             await refreshAuthStatus()
-            if (res.status === AntigravityAuthStatus.ANTIGRAVITY_AUTH_STATUS_SIGNED_IN) {
-                modelRefresh.onRefresh()
-            }
         } catch (error) {
             setAuthNotice(error instanceof Error ? error.message : String(error))
         } finally {
@@ -373,13 +359,9 @@ export const AntigravityProvider = ({
                                         const nextId = event.target.value
                                         onUpdate({
                                             modelId: nextId,
-                                            ...(modelOptions[nextId]
-                                                ? { modelInfo: modelOptions[nextId] }
-                                                : { modelInfo: undefined }),
+                                            modelInfo: models[nextId],
                                         })
                                     }}
-                                    onFocus={modelRefresh.onOpen}
-                                    onPointerDown={modelRefresh.onOpen}
                                     value={selectedModelId}>
                                     <option value="">{t("settings.ui.selectModel")}</option>
                                     {modelEntries.map((model) => (

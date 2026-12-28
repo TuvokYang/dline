@@ -4,6 +4,7 @@ import type { ApiProfile } from "@shared/proto/dline/profile"
 import { resolveAntigravityModel } from "./antigravity-model-info"
 import { prioritizeApiFormat, resolveApiFormat } from "./api-format"
 import { buildEffectiveModelInfo, type ProviderModelOverrides } from "./effective-model-info"
+import { exactModel, selectedDeclaration } from "./model-declaration"
 import { inheritModelInfo } from "./model-inheritance"
 import { resolveSearchModel, supportsSearchOverride } from "./model-web-search"
 import { resolveOpenAIModel, resolveOpenAIProviderModel } from "./openai-model-info"
@@ -247,17 +248,18 @@ export function resolveProfileModelInfo(
 ): ModelInfo {
     const modelId = resolveProfileModelId(profile, providerModels)
 
-    const registryModel = modelId ? providerModels?.models?.[modelId] : undefined
-
-    const defaultModel = providerModels?.defaultModelId ? providerModels.models[providerModels.defaultModelId] : undefined
+    const registryModel = exactModel(providerModels?.models, modelId)
 
     const configuredBaseId =
         profile.provider === "bedrock" && profile.bedrock?.awsBedrockCustomSelected
             ? profile.bedrock.awsBedrockCustomModelBaseId
             : undefined
-    const configuredBase = configuredBaseId ? providerModels?.models?.[configuredBaseId] : undefined
+    const configuredBase = configuredBaseId ? exactModel(providerModels?.models, configuredBaseId) : undefined
     const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
-    const selected = registryModel ?? configuredBase ?? matchingModel ?? (profile.modelId ? undefined : defaultModel)
+    const selected =
+        !registryModel && configuredBase
+            ? configuredBase
+            : selectedDeclaration(resolveProfileCatalogKey(profile), modelId, providerModels?.models, matchingModel)
     const selectedBase =
         profile.provider !== "openai" && supportsSearchOverride(profile.provider)
             ? resolveSearchModel(selected ?? { id: modelId }, matchingModel)

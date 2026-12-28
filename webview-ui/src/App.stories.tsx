@@ -1,6 +1,6 @@
 import { HeroUIProvider } from "@heroui/react"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
-import { type ApiConfiguration, bedrockModels } from "@shared/api"
+import type { ApiConfiguration } from "@shared/api"
 import type { UiAsk, UiMessage, UiSayTool } from "@shared/ExtensionMessage"
 import { withChecklistTiming } from "@shared/focus-chain-utils"
 import type { HistoryItem } from "@shared/HistoryItem"
@@ -18,12 +18,13 @@ import { expect, spyOn, userEvent, waitFor, within } from "storybook/test"
 import { ChatGrouping } from "@/components/chat/chat-view/hooks/useGroupedChatRows"
 import { type ChatStoryStateOverrides, createChatStoryState } from "@/config/storybook/chatStoryFixtures"
 import { composerState, mockComposer } from "@/config/storybook/composerPreview"
-import { mockLayoutModels } from "@/config/storybook/layoutModels"
+import { mockLayoutModels, mockOpenAi } from "@/config/storybook/layoutModels"
 import { useLayoutTrajectory } from "@/config/storybook/layoutTrajectory"
 import { layoutWorkspaces } from "@/config/storybook/layoutWorkspaces"
 import { groupLayoutRows, sampleImage, toolCardTranscript } from "@/config/storybook/toolCardSamples"
 import { mockActivities, previewCommand } from "@/config/storybook/toolPreview"
 import { ExtensionStateContext, type ExtensionStateContextType, useExtensionState } from "@/context/ExtensionStateContext"
+import { TaskDraftRuntimeProvider } from "@/context/TaskDraftRuntimeContext"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import {
     FileServiceClient,
@@ -262,7 +263,6 @@ const DEFAULT_STORY_STATE: ChatStoryStateOverrides = {
     taskHistory: mockTaskHistory,
     apiConfiguration: mockApiConfiguration,
     onboardingModels: undefined,
-    openRouterModels: bedrockModels,
     showAnnouncement: false,
     backgroundEditEnabled: false,
 }
@@ -1643,17 +1643,20 @@ export const TaskLayout: Story = {
 
 export const ComposerToolbar: Story = {
     beforeEach: mockComposer,
-    decorators: [
-        createStoryDecorator({
-            ...composerState,
-            clineMessages: [createMessage(1, "say", "user_feedback", "检查输入区布局。")],
-        }),
-    ],
+    decorators: [createStoryDecorator({ ...composerState, clineMessages: [createMessage(1, "say", "user_feedback", "布局")] })],
     render: () => (
         <UiLanguageProvider language="zh-CN">
-            <MockApp />
+            <TaskDraftRuntimeProvider>
+                <MockApp />
+            </TaskDraftRuntimeProvider>
         </UiLanguageProvider>
     ),
+}
+
+export const ModelToolbar: Story = { ...ComposerToolbar, beforeEach: mockOpenAi }
+export const DraftToolbar: Story = {
+    ...ModelToolbar,
+    decorators: [createStoryDecorator({ ...composerState, activeTask: false, clineMessages: [] })],
 }
 
 export const SteeringQueue: Story = {

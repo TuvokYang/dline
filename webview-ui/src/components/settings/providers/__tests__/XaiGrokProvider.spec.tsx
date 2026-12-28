@@ -63,7 +63,8 @@ vi.mock("@/services/grpc-client", () => ({
         consumeAccountUsageResetCredit: vi.fn(),
     },
     ModelsServiceClient: {
-        getAvailableModels: async () => ({
+        getAvailableModels: async ({ profileId }: { profileId: string }) => ({
+            status: { profileId },
             providers: [
                 {
                     provider: "xai-grok",
@@ -147,11 +148,10 @@ describe("XaiGrokProvider", () => {
         expect(screen.getByText("Ada Lovelace")).toBeVisible()
         expect(screen.getByText("SuperGrok")).toBeVisible()
 
-        // Remote discovery starts once authenticated.
-        await waitFor(() =>
-            expect(rpc.refreshModels).toHaveBeenCalledWith(
-                expect.objectContaining({ providerId: "xai-grok", profileId: "grok-sub-1", forceRefresh: false }),
-            ),
+        expect(rpc.refreshModels).not.toHaveBeenCalled()
+        fireEvent.click(await screen.findByRole("button", { name: "Refresh models" }))
+        expect(rpc.refreshModels).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ profileId: "grok-sub-1", forceRefresh: true }),
         )
 
         // Emit subscription usage with 7d/monthly quotas and positive prepaid balance.
