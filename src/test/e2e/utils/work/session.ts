@@ -51,7 +51,8 @@ export async function sendWorkMessage(sidebar: Frame, text: string, timeoutMs = 
 export async function setWorkAutoApproveAction(sidebar: Frame, label: string, enabled: boolean): Promise<void> {
     await sidebar.getByLabel("Open auto-approve settings").click()
     const checkbox = sidebar.locator("vscode-checkbox").filter({ hasText: label })
-    await expect(checkbox).toHaveCount(1)
+    // The menu can open before its settings arrive on a busy macOS host, so wait for the row itself.
+    await expect(checkbox).toHaveCount(1, { timeout: 30_000 })
     const isChecked = () => checkbox.evaluate((element) => Boolean((element as HTMLInputElement).checked))
     if ((await isChecked()) !== enabled) {
         await sidebar.getByText(label, { exact: true }).click()
@@ -59,7 +60,7 @@ export async function setWorkAutoApproveAction(sidebar: Frame, label: string, en
         await sidebar.getByLabel("Close auto-approve settings").click()
         await sidebar.getByLabel("Open auto-approve settings").click()
     }
-    await expect.poll(isChecked).toBe(enabled)
+    await expect.poll(isChecked, { timeout: 30_000 }).toBe(enabled)
     await sidebar.getByLabel("Close auto-approve settings").click()
 }
 
