@@ -277,8 +277,8 @@ export function computeInsidersState({ packageVersion, commit = "HEAD", git }) {
 
 /** @param {string} shortHash */
 function devIdentifier(shortHash) {
-    // SemVer forbids leading zeros in numeric prerelease identifiers. Keep every Git digit.
-    return /^0\d+$/.test(shortHash) ? `g${shortHash}` : shortHash
+    // Treat every all-digit Git abbreviation as text, preserving any leading zeros.
+    return /^\d+$/.test(shortHash) ? `d${shortHash}` : shortHash
 }
 
 /**

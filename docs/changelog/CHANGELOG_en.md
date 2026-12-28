@@ -16,7 +16,7 @@
 - Upgraded the xAI provider with Grok 4.7/4.6/4.5/4.3/4.20 models, `/v1/models` remote discovery, Responses API and hosted web search support, and context window, capability, banded pricing, and thinking effort controls.
 
 ### Fixed
-- Fixed an invalid version error that caused `npm run vsix:dev` to fail when the short Git SHA contained only digits and started with zero.
+- `npm run vsix:dev` now prefixes all-numeric short Git SHAs with `d` so leading zeros no longer cause version validation failures.
 - LM Studio now prefers the loaded context length and no longer uses it as the output limit.
 - Ollama sends separate context and output limits and uses a 32,768-token window when neither the model nor the Profile specifies one.
 - Settings, new task drafts, and existing tasks now show models in the same order for a given Profile, without remote requests when opening or searching the list.

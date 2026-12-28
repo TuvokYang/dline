@@ -221,11 +221,12 @@ test("local dev packages keep the checkout hash independently of distribution ta
 })
 
 for (const [shortHash, version] of [
-    ["006231737", "0.17.0-g006231737"],
-    ["0123456", "0.17.0-g0123456"],
-    ["0000000000", "0.17.0-g0000000000"],
+    ["006231737", "0.17.0-d006231737"],
+    ["0123456", "0.17.0-d0123456"],
+    ["0000000000", "0.17.0-d0000000000"],
+    ["123456789", "0.17.0-d123456789"],
     ["00623173a", "0.17.0-00623173a"],
-    ["123456789", "0.17.0-123456789"],
+    ["d12345678", "0.17.0-d12345678"],
 ]) {
     test(`local dev packages preserve short hash ${shortHash} in a valid prerelease identifier`, () => {
         const head = shortHash.padEnd(40, "a")
