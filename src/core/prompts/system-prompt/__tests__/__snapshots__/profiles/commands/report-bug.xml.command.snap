@@ -1,20 +1,34 @@
 <explicit_instructions type="report_bug">
-The user explicitly invoked the report bug command. Help them prepare a complete report from the conversation and command payload. If required details are missing or ambiguous, ask focused follow-up questions and continue gathering information across Provider turns. The pending report intent remains authorized until report_bug is called once. When the required fields are sufficiently clear, call report_bug; use "N/A" only for details the user cannot provide. The user can edit the generated report before the GitHub form opens.
-The report_bug tool can be used in either PLAN or ACT mode.
+# Invocation Requirements
 
-The report_bug tool call is defined below:
+This explicit instruction supplies a tool for this request only. It is not part of your regular tool list. Follow the rules below to determine when to call it and use the XML format shown here.
 
-Description:
-Create a complete GitHub issue draft from the gathered details. Prefer concrete observed behavior and reproduction steps, and ask the user for missing required information before calling the tool when they may know it.
+## Purpose
 
-Parameters:
-- title: (required) Concise description of the issue.
-- what_happened: (required) What happened and also what the user expected to happen instead.
-- steps_to_reproduce: (required) What steps are required to reproduce the bug.
-- api_request_output: (required) Relevant API request output, or "N/A" when unavailable.
-- additional_context: (required) Any other context about this bug, or "N/A" when none is available.
+Prepare a Dline bug report with observed behavior and reproduction steps. The user can edit the draft before opening the GitHub issue form.
 
-Usage:
+## User Feedback
+
+> The panel is blank.
+
+## Rules
+
+- In PLAN or ACT mode, gather details for this report only. Ask focused follow-up questions across multiple replies if necessary.
+- Call report_bug once when the details are clear. The authorization ends on that call or when you finish without reporting.
+- Use "N/A" for unavailable information rather than inventing details.
+
+## Parameters
+
+- `title` (required): Concise description of the issue.
+- `what_happened` (required): Actual and expected behavior.
+- `steps_to_reproduce` (required): Steps that trigger the issue.
+- `api_request_output` (required): Relevant API request output, or "N/A" when unavailable.
+- `additional_context` (required): Other relevant details, or "N/A" when none are available.
+
+report_bug is not in your regular tool list. To invoke it, you must use the exact XML format specified in this explicit instruction. Return only the completed XML document.
+
+**Usage:**
+
 <report_bug>
 <title>Title of the issue</title>
 <what_happened>Description of the issue</what_happened>
@@ -23,6 +37,15 @@ Usage:
 <additional_context>Other issue details not already covered</additional_context>
 </report_bug>
 
-Below is the user's input when they indicated that they wanted to submit a Github issue.
+## Example
+
+<report_bug>
+<title>Blank task panel after reopening a workspace</title>
+<what_happened>The panel stayed blank instead of showing the previous task.</what_happened>
+<steps_to_reproduce>Open a task, close the workspace, then reopen it and open the task panel.</steps_to_reproduce>
+<api_request_output>N/A</api_request_output>
+<additional_context>Opening a new task still works.</additional_context>
+</report_bug>
+
 </explicit_instructions>
 

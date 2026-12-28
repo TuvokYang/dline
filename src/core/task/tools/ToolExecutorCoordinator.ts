@@ -10,11 +10,7 @@ import {
 } from "../executors/tool/ToolAdmissionRegistry"
 import type { ToolApprovalPresentation, ToolPreflightResult } from "../executors/tool/ToolPreflight"
 import { rejectToolCall } from "../executors/tool/ToolPreflight"
-import {
-    authorizeExplicitToolExecution,
-    explicitToolRefusalMessage,
-    findHandlerlessExplicitRefusal,
-} from "../explicit-instructions/explicit-tool-gate"
+import { checkExplicitTool, explicitToolFailure } from "../explicit-instructions/explicit-tool-gate"
 import type { ExplicitInstructionFailureCode } from "../explicit-instructions/types"
 import { ToolExecutionObservation } from "../observability/tool-execution-observation"
 import { AccessMcpResourceHandler } from "./handlers/AccessMcpResourceHandler"
@@ -417,17 +413,14 @@ export class ToolExecutorCoordinator {
         try {
             const handler = this.getHandler(block.name)
             if (!handler) {
-                const refusal = findHandlerlessExplicitRefusal(block.name, config.explicitInstructions)
-                if (refusal) return formatResponse.toolError(explicitToolRefusalMessage(block.name, refusal))
+                // Compaction owns its summary grant; a missing handler must never spend it.
+                const gate = checkExplicitTool(block.name, config.explicitInstructions, "inspect")
+                if (!gate.ok) return explicitToolFailure(block.name, gate.code)
                 throw new Error(`No handler registered for tool: ${block.name}`)
             }
             if (block.dline_tid) this.preparedHandlers.delete(block.dline_tid)
             const authorized = this.authorize(config, handler.name)
-            if (!authorized.ok) {
-                // The code is what the model reads back, so it can tell a missing grant
-                // from a spent one instead of retrying a call that can never run.
-                return formatResponse.toolError(explicitToolRefusalMessage(block.name, authorized.code))
-            }
+            if (!authorized.ok) return explicitToolFailure(block.name, authorized.code)
             // The request is already on the provider wire. A file mutation enters the
             // checkpoint sequence after the admitted round baseline and settles before
             // a later round may inspect workspace changes.
@@ -476,7 +469,7 @@ export class ToolExecutorCoordinator {
     ):
         | { readonly ok: true; readonly config: TaskConfig }
         | { readonly ok: false; readonly code: ExplicitInstructionFailureCode } {
-        const gated = authorizeExplicitToolExecution(tool, config.explicitInstructions)
+        const gated = checkExplicitTool(tool, config.explicitInstructions, "consume")
         if (!gated.ok) return { ok: false, code: gated.code }
         if (!gated.authorization) return { ok: true, config }
         return { ok: true, config: { ...config, explicitInstructionAuthorization: gated.authorization } }

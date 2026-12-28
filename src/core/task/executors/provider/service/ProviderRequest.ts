@@ -7,6 +7,7 @@ import type { ClineStorageMessage } from "@shared/messages/content"
 import type { ClineMessageModelInfo } from "@shared/messages/metrics"
 import type { Mode } from "@shared/storage/types"
 import type { ExplicitTurnAuthority } from "../../../explicit-instructions/TurnAuthority"
+import type { ExplicitInstructionFailureCode } from "../../../explicit-instructions/types"
 import type { ProviderTurnBlockPlan } from "../../../kernel"
 import type { ProviderDraftEnvelope } from "../../../stores/payload/TaskPayloadEnvelopes"
 import type { HostedImageGenerationContext } from "../../../tools/HostedImageGenerationLifecycle"
@@ -15,6 +16,7 @@ import type { HostedImageGenerationContext } from "../../../tools/HostedImageGen
 export type PlannedProviderTool = Pick<ProviderTurnBlockPlan, "attempt" | "lanes" | "turnEnding" | "approval" | "disposition"> & {
     /** The exact parameters sent to admission; the assistant history keeps the provider's original input. */
     readonly executionInput?: ToolUse["params"]
+    readonly explicitRefusal?: ExplicitInstructionFailureCode
     readonly todoRevision?: number
     readonly workingDirectory?: string
 }

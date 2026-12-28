@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import { en as capabilities } from "./locales/capabilities/en"
 import { en as chatInput } from "./locales/chatInput/en"
 import { en as chatRows } from "./locales/chatRows/en"
@@ -29,7 +30,7 @@ export const en = {
     "runtime.slash.deepPlanning": "Create a comprehensive implementation plan before coding",
     "runtime.slash.compact": "Condenses your current context window",
     "runtime.slash.newrule": "Create a new Cline rule based on your conversation",
-    "runtime.slash.reportbug": "Create a Github issue with Cline",
+    "runtime.slash.reportbug": `Draft a GitHub issue for a ${appName} bug`,
     "runtime.slash.away": "Continue this task while you are away",
     "runtime.slash.mcpPrompt": ({ server }: { server: string }) => `MCP prompt from ${server}`,
     "runtime.validation.noProfile": ({ mode }: { mode: string }) => `No enabled profile found for ${mode} mode.`,

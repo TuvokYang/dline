@@ -1,5 +1,8 @@
 // English deep-planning 5-step variant prompts — key-value pairs.
 
+import { EXPLICIT_INTRO, FEEDBACK_SLOT } from "../system/toolUseGuidelines"
+import { PLAN_HANDOFF } from "./commands"
+
 const prompts: Record<string, string> = {
     powershellCommands: `# Discover project structure and file types
 Get-ChildItem -Recurse -Include "*.py","*.js","*.ts","*.java","*.cpp","*.go" | Select-Object -First 30 | Select-Object FullName
@@ -34,10 +37,10 @@ grep -r "TODO\\|FIXME\\|XXX\\|HACK\\|NOTE" --include="*.py" --include="*.js" --i
     focusChainNote:
         "Track each step by its verifiable outcome. Update task_progress as soon as work advances. If the task changes, reconcile the checklist immediately and use change_todo_list for structural changes.",
     focusChainTaskProgressLine: "A task_progress list of steps that will need to be completed during the implementation",
-    focusChainTaskNote: "The task must include a <task_progress> list that breaks down the implementation into trackable steps.",
+    focusChainTaskNote: "Include the implementation checklist as Markdown in the context, not as another XML parameter.",
 
     focusChainTaskProgress: `**Task Progress Format:**
-You absolutely MUST include the task_progress contents in context when creating the new task. When providing it, do not wrap it in XML tags- instead provide it like this:
+Use this format inside the context:
 
 task_progress Items:
 # Save workspace settings
@@ -49,21 +52,18 @@ task_progress Items:
 You also MUST include the path to the markdown file you have created in your new task prompt. You should do this as follows:
   Refer to @path/to/file/markdown.md for a complete breakdown of the task requirements and steps. You should periodically read this file again.`,
 
-    xmlToolDef: `**new_task Tool Definition:**
-
-When you are ready to create the implementation task, you must call the new_task tool with the following structure:
-
-<new_task>
-<task>Implement the plan in implementation_plan.md</task>
-<context>Your detailed context here following the 5-point structure...</context>
-</new_task>
-
-The task parameter states what the new task should do; the context parameter should include all five sections as described above.
-
-`,
+    xmlToolDef: PLAN_HANDOFF,
 
     main: `<explicit_instructions type="deep-planning">
-Your task is to create a comprehensive implementation plan before writing any code. This process has five distinct steps that must be completed in order:
+${EXPLICIT_INTRO}
+
+Prepare an implementation plan before writing code. Only after the plan is complete, propose one new_task to implement it.
+
+${FEEDBACK_SLOT}
+
+## Rules
+
+Complete these five steps in order:
 1. Silent Read Investigation
 2. Silent Terminal Investigation
 3. Discussion and Questions
@@ -79,13 +79,13 @@ You must thoroughly understand the existing codebase before proposing any change
 Perform your research without commentary or narration. Execute commands and read files without explaining what you're about to do. Only speak up if you have specific questions for the user.
 </IMPORTANT>
 
-## STEP 1: Silent Read Investigation
+### STEP 1: Silent Read Investigation
 
 ### Required Research Activities
 You MUST first use the read_file tool to examine several source files, configuration files, and documentation to better inform subsequent research steps. You should only use read_file to prepare for more granular searching. Use this step to get the big picture, then you will use the next step for granular details by searching using terminal commands. Use this tool to determine the language(s) used in the codebase, and to identify the domain(s) relevant to the user's request.
 
 
-## STEP 2: Silent Terminal Investigation
+### STEP 2: Silent Terminal Investigation
 
 ### Required Research Activities
 You MUST use terminal commands to gather information about the codebase structure and patterns relevant to the user's request.
@@ -98,7 +98,7 @@ Here are some example commands, remember to adjust them as instructed previously
 @SHELL_COMMANDS@
 
 
-## STEP 3: Discussion and Questions
+### STEP 3: Discussion and Questions
 
 Ask the user brief, targeted questions that will influence your implementation plan. Keep your questions concise and conversational. Ask only essential questions needed to create an accurate plan.
 
@@ -110,7 +110,7 @@ Ask the user brief, targeted questions that will influence your implementation p
 
 Your questions should be direct and specific. Avoid long explanations or multiple questions in one response. Only ask one question at a time. You may ask several questions if required and within scope of the task.
 
-## STEP 4: Create Implementation Plan Document
+### STEP 4: Create Implementation Plan Document
 
 Once you have obtained sufficient context to understand all code modifications that will be required, create a structured markdown document containing your complete implementation plan. The document must follow this exact format with clearly marked sections:
 
@@ -169,7 +169,7 @@ Numbered steps showing the logical order of changes to minimize conflicts and en
 
 </example_implementation_plan>
 
-## STEP 5: Create Implementation new_task
+### STEP 5: Create Implementation new_task
 
 Use the new_task command to create a task for implementing the plan. @FOCUS_CHAIN_TASK_NOTE@
 
@@ -182,14 +182,13 @@ Your new task should be self-contained and reference the plan document rather th
 @FOCUS_CHAIN_TASK_PROGRESS@
 </IMPORTANT>
 
-@TOOL_DEFINITION@
 ### Mode Switching
 
 <IMPORTANT>
-When creating the new task, request a switch to "act mode" if you are currently in "plan mode". This ensures the implementation agent operates in execution mode rather than planning mode.
+If you are in Plan mode, include the request to switch to Act mode for implementation in the context, not in a separate call.
 </IMPORTANT>
 
-## Quality Standards
+### Quality Standards
 
 You must be specific with exact file paths, function names, and class names. You must be comprehensive and avoid assuming implicit understanding. You must be practical and consider real-world constraints and edge cases. You must use precise technical language and avoid ambiguity.
 
@@ -199,7 +198,8 @@ Your implementation plan should be detailed enough that another developer could 
 
 **Execute all five steps in sequence. Your role is to plan thoroughly, not to implement. Code creation begins only after the new task is created and you receive explicit instruction to proceed.**
 
-Below is the user's input from when they indicated that they wanted to create this comprehensive implementation plan.
+@TOOL_DEFINITION@
+
 </explicit_instructions>
 `,
 }

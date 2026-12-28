@@ -28,16 +28,22 @@ import {
 } from "../DefaultProductionToolExecutionService"
 import type { ProductionToolHandlerRuntime } from "../ProductionToolHandlerRuntime"
 
-const REFUSAL = "Explicit-only tool 'summarize_task' was rejected: explicit_instruction_missing."
+const REFUSAL = "Unexpected handler result"
 
 const INVOCATION: ToolInvocationEnvelope = {
     kind: "tool_invocation",
-    toolName: "summarize_task",
-    input: { context: "SECRET_SUMMARY" },
+    toolName: DlineDefaultTool.WEB_SEARCH,
+    input: { query: "test" },
     functionId: "dline_function_01",
     dlineTid: "dline_tid_01",
     presentationId: 1,
     isNativeToolCall: false,
+}
+
+const SUMMARY: ToolInvocationEnvelope = {
+    ...INVOCATION,
+    toolName: DlineDefaultTool.SUMMARIZE_TASK,
+    input: { context: "SECRET_SUMMARY" },
 }
 
 /** The task facts the handler service reads around every call. */
@@ -85,7 +91,7 @@ function budgetInvocationInput(toolName: string): ToolInvocationEnvelope["input"
     return INVOCATION.input
 }
 
-/** A handler runtime whose gate refuses every call, as the central explicit-only gate does. */
+/** A distinct sentinel makes it observable if a refused call ever reaches the handler. */
 function refusingRuntime(): ProductionToolHandlerRuntime {
     return {
         coordinator: admittedCoordinator(),
@@ -105,6 +111,8 @@ async function execute(invocation: ToolInvocationEnvelope): Promise<string> {
         invocation,
         surface: createDeniedSurface("detached_domain"),
     })
+    expect(result).toMatchObject({ failed: true, failure: { stage: "authorization", code: "explicit_instruction_missing" } })
+    expect(result.content).not.toContain("SECRET_SUMMARY")
     return result.content
 }
 
@@ -113,13 +121,15 @@ describe("DefaultProductionToolExecutionService", () => {
     // wrote, so the refusal must reach the model as prose rather than as a result
     // paired with a call id the provider never issued.
     it("persists the result of a call that was never recorded so it replays as prose", async () => {
-        const content = await execute({ ...INVOCATION, resultReplay: "text" })
+        const content = await execute({ ...SUMMARY, resultReplay: "text" })
 
-        expect(replayDurableToolResult(content)).toEqual([{ type: "text", text: `[summarize_task] Result:\n${REFUSAL}` }])
+        expect(replayDurableToolResult(content)).toEqual([
+            { type: "text", text: expect.stringMatching(/^\[summarize_task\] Result:\n.*explicit_instruction_missing/s) },
+        ])
     })
 
     it("persists the result of a recorded call as a result paired with that call", async () => {
-        const content = await execute(INVOCATION)
+        const content = await execute(SUMMARY)
 
         // A string result opens with the call it answers, as main sends it.
         expect(replayDurableToolResult(content)).toEqual([
@@ -127,7 +137,8 @@ describe("DefaultProductionToolExecutionService", () => {
                 type: "tool_result",
                 function_id: "dline_function_01",
                 dline_tid: "dline_tid_01",
-                content: `[summarize_task] Result:\n${REFUSAL}`,
+                is_error: true,
+                content: expect.stringMatching(/^\[summarize_task\] Result:\n.*explicit_instruction_missing/s),
             },
         ])
     })
@@ -808,7 +819,7 @@ describe("DefaultProductionToolExecutionService context budget", () => {
 
         const text = replayedText((await run("tid-c")).content)
 
-        expect(text).toBe(`[summarize_task] Result:\n${"c".repeat(10_000)}`)
+        expect(text).toBe(`[web_search] Result:\n${"c".repeat(10_000)}`)
         expect(ledger.snapshot().stagedTokens).toBe(Math.ceil(Buffer.byteLength(text) * 0.25))
     })
 

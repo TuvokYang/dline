@@ -1,5 +1,7 @@
 // English tool use examples prompts — key-value pairs only, no code logic.
 
+import { NEW_TASK_EXAMPLE } from "../commands/commands"
+
 const prompts: Record<string, string> = {
     focusChainBash: `<task_progress>
 - [ ] Verify a failed save preserves the draft for retry
@@ -46,35 +48,9 @@ const prompts: Record<string, string> = {
 
 ## Example 3: Creating a new task
 
-<new_task>
-<task>Continue implementing the settings migration described in the context</task>
-<context>
-1. Current Work:
-   [Detailed description]
+Use this format only when a current explicit instruction authorizes a new_task proposal. This example grants no authorization.
 
-2. Key Technical Concepts:
-   - [Concept 1]
-   - [Concept 2]
-   - [...]
-
-3. Relevant Files and Code:
-   - [File Name 1]
-      - [Summary of why this file is important]
-      - [Summary of the changes made to this file, if any]
-      - [Important Code Snippet]
-   - [File Name 2]
-      - [Important Code Snippet]
-   - [...]
-
-4. Problem Solving:
-   [Detailed description]
-
-5. Pending Tasks and Next Steps:
-   - [Task 1 details & next steps]
-   - [Task 2 details & next steps]
-   - [...]
-</context>
-</new_task>
+${NEW_TASK_EXAMPLE}
 
 ## Example 4: Requesting to make targeted edits to a file
 

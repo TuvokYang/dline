@@ -4,6 +4,7 @@ import { PromptProfile } from "@core/prompts/profiles/types"
 import { type ClineStorageMessage, projectInternalMessagesForProvider } from "@shared/messages/content"
 import { describe, expect, it, vi } from "vitest"
 import type { ProviderRequestFrame } from "../../executors/provider/service/ProviderRequest"
+import { renderCompactionInstruction } from "../CompactionInstruction"
 import { CompactionRequestScopes } from "../CompactionRequestScopes"
 import { ProviderCompactionService } from "../ProviderCompactionService"
 
@@ -63,6 +64,14 @@ function probe(chunks: readonly unknown[], limits: ModelLimits = { contextWindow
 
 type ServiceOptions = ConstructorParameters<typeof ProviderCompactionService>[0]
 
+function guidanceService(frame: ProviderRequestFrame): ProviderCompactionService {
+    return new ProviderCompactionService({
+        frames: { frame: async () => frame },
+        instruction: (resolved, budgetGuidance) =>
+            renderCompactionInstruction({ cwd: process.cwd(), profile: resolved.profile, multiRoot: false, budgetGuidance }),
+    })
+}
+
 function service(
     frame: ProviderRequestFrame,
     triggerOptions?: ServiceOptions["triggerOptions"],
@@ -72,7 +81,8 @@ function service(
         frames: { frame: async () => frame },
         // The budget block is stated only when the window leaves output room, so
         // it is kept out of the instruction text these cases compare.
-        instruction: (resolved, budget) => `SUMMARIZE_INSTRUCTION:${resolved.profile}${budget ? `\n${budget}` : ""}`,
+        instruction: (resolved, budget) =>
+            `<explicit_instructions type="summarize_task">\nSUMMARIZE_INSTRUCTION:${resolved.profile}${budget ? `\n${budget}` : ""}\n</explicit_instructions>`,
         ...(triggerOptions ? { triggerOptions } : {}),
         ...ports,
     })
@@ -136,12 +146,37 @@ describe("ProviderCompactionService", () => {
             {
                 role: "user",
                 content: [
-                    { type: "text", text: expect.stringMatching(/^SUMMARIZE_INSTRUCTION:lite\n# Compaction Window Budget/) },
+                    {
+                        type: "text",
+                        text: expect.stringMatching(
+                            /^<explicit_instructions type="summarize_task">\nSUMMARIZE_INSTRUCTION:lite\n# Compaction Window Budget/,
+                        ),
+                    },
                 ],
                 ts: expect.any(Number),
             },
         ])
         expect(result).toMatchObject({ summary: "THE SUMMARY" })
+    })
+
+    it("only consumes a manual summary after its XML matches the declared template", async () => {
+        const summarize = (text: string) => {
+            const { frame } = probe([{ type: "text", text }])
+            return new ProviderCompactionService({
+                frames: { frame: async () => frame },
+                instruction: () => '<explicit_instructions type="summarize_task">Summarize</explicit_instructions>',
+                waitForRetry: async () => undefined,
+            }).run({
+                compactionId: "manual",
+                attempt: "first",
+                trigger: "manual",
+                context: { sourceHistory: SOURCE },
+                signal: new AbortController().signal,
+                publish: () => undefined,
+            })
+        }
+        await expect(summarize(SUMMARY_TEXT.replace("THE SUMMARY", "A \x26amp; B"))).resolves.toMatchObject({ summary: "A & B" })
+        await expect(summarize(SUMMARY_TEXT.replace("THE SUMMARY", "<![CDATA[hidden]]>"))).rejects.toThrow()
     })
 
     it("lets the summary use the model's output ceiling when the window holds it", async () => {
@@ -287,7 +322,7 @@ describe("ProviderCompactionService", () => {
     it("folds the user's guidance into the instruction of this request only", async () => {
         const { frame, calls } = probe([{ type: "text", text: SUMMARY_TEXT }])
 
-        await run(service(frame), { sourceHistory: SOURCE, guidance: " keep the audit " })
+        await run(guidanceService(frame), { sourceHistory: SOURCE, guidance: " keep the audit " })
 
         const messages = calls[0]?.[1] as ClineStorageMessage[]
         // The source prefix is untouched, so the cache the ordinary request built still applies.
@@ -298,7 +333,7 @@ describe("ProviderCompactionService", () => {
                 {
                     type: "text",
                     text: expect.stringMatching(
-                        /^SUMMARIZE_INSTRUCTION:lite[\s\S]*\n\n<user_guidance>\nkeep the audit\n<\/user_guidance>$/,
+                        /^<explicit_instructions type="summarize_task">[\s\S]*\n## User Feedback\n\n> keep the audit\n\n## Rules\n[\s\S]*<\/explicit_instructions>\s*$/,
                     ),
                 },
             ],
@@ -310,14 +345,16 @@ describe("ProviderCompactionService", () => {
     it("replaces the guidance with rejection feedback on a regenerated request", async () => {
         const { frame, calls } = probe([{ type: "text", text: SUMMARY_TEXT }])
 
-        await run(service(frame), { sourceHistory: SOURCE, guidance: "keep the audit", feedback: "mention the tests" })
+        await run(guidanceService(frame), { sourceHistory: SOURCE, guidance: "keep the audit", feedback: "mention the tests" })
+
+        expect(lastText(calls)).not.toContain("keep the audit")
 
         const messages = calls[0]?.[1] as ClineStorageMessage[]
         expect(messages[messages.length - 1]?.content).toEqual([
             {
                 type: "text",
                 text: expect.stringMatching(
-                    /^SUMMARIZE_INSTRUCTION:lite[\s\S]*\n\n<summary_feedback>\nmention the tests\n<\/summary_feedback>$/,
+                    /^<explicit_instructions type="summarize_task">[\s\S]*\n## User Feedback\n\n> mention the tests\n\n## Rules\n[\s\S]*<\/explicit_instructions>\s*$/,
                 ),
             },
         ])
@@ -326,11 +363,14 @@ describe("ProviderCompactionService", () => {
     it("sends the bare instruction when guidance and feedback are blank", async () => {
         const { frame, calls } = probe([{ type: "text", text: SUMMARY_TEXT }])
 
-        await run(service(frame), { sourceHistory: SOURCE, guidance: "  ", feedback: "" })
+        await run(guidanceService(frame), { sourceHistory: SOURCE, guidance: "  ", feedback: "" })
 
         const messages = calls[0]?.[1] as ClineStorageMessage[]
         expect(messages[messages.length - 1]?.content).toEqual([
-            { type: "text", text: expect.stringMatching(/^SUMMARIZE_INSTRUCTION:lite/) },
+            {
+                type: "text",
+                text: expect.stringMatching(/## User Feedback\n\nNone provided\.\n\n## Rules/),
+            },
         ])
     })
 

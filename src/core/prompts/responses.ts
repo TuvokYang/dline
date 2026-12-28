@@ -5,6 +5,7 @@ import * as path from "path"
 import { type IgnoreController, LOCK_TEXT_SYMBOL } from "../ignore/IgnoreController"
 import { RuntimePromptGenerator } from "./generators/RuntimePromptGenerator"
 import { englishTemplateStore } from "./i18n/en"
+import { quotedFeedback } from "./instruction-xml"
 import type { PromptEnv } from "./template/types"
 
 const CONTEXT_WINDOW_WARNING_THRESHOLD_PERCENT = 50
@@ -69,6 +70,9 @@ export const formatResponse = {
 
     toolError: (error?: string) => generateToolResponse("toolHandlers", "toolError", { ERROR: error ?? "" }),
 
+    explicitRefusal: (tool: string, code: string) =>
+        generateToolResponse("toolHandlers", "explicitRefusal", { TOOL_NAME: tool, CODE: code }),
+
     clineIgnoreError: (pathStr: string) => generateToolResponse("executeCommand", "clineIgnoreError", { PATH: pathStr }),
 
     searchAgentRestricted: (pathStr: string) => generateToolResponse("toolHandlers", "searchAgentRestricted", { PATH: pathStr }),
@@ -97,7 +101,7 @@ export const formatResponse = {
         }),
 
     newTaskDeclinedFeedback: (feedback: string) =>
-        generateToolResponse("toolHandlers", "newTaskDeclinedFeedback", { FEEDBACK: feedback }),
+        generateToolResponse("toolHandlers", "newTaskDeclinedFeedback", { FEEDBACK: quotedFeedback(feedback) }),
 
     toolScopeWidened: () => generateToolResponse("toolHandlers", "toolScopeWidened"),
 

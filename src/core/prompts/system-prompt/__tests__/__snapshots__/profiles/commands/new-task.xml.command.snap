@@ -1,25 +1,47 @@
 <explicit_instructions type="new_task">
-The user has explicitly asked you to help them create a new task with preloaded context, which you will generate. The user may have provided instructions or additional information for you to consider when summarizing existing work and creating the context for the new task.
-Irrespective of whether additional information or instructions are given, you are ONLY allowed to respond to this message by calling the new_task tool.
+# Invocation Requirements
 
-The new_task tool is defined below:
+This explicit instruction supplies a tool for this request only. It is not part of your regular tool list. Follow the rules below to determine when to call it and use the XML format shown here.
 
-Description:
-Your task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests and your previous actions. This summary should be thorough in capturing technical details, code patterns, and architectural decisions that would be essential for continuing with the new task.
-The user will be presented with a preview of your generated context and can choose to create a new task or keep chatting in the current conversation.
+## Purpose
 
-Parameters:
-- Task: (required) What the new task should do next, stated as a direct instruction. The new task receives it as its <task>, the same way a spawned task does.
-- Context: (required) The context to preload the new task with. The new task receives it as its <context>, after the task. If applicable based on the current task, this should include:
-  1. Current Work: Describe in detail what was being worked on prior to this request to create a new task. Pay special attention to the more recent messages / conversation.
-  2. Key Technical Concepts: List all important technical concepts, technologies, coding conventions, and frameworks discussed, which might be relevant for the new task.
-  3. Relevant Files and Code: If applicable, enumerate specific files and code sections examined, modified, or created for the task continuation. Pay special attention to the most recent messages and changes.
-  4. Problem Solving: Document problems solved thus far and any ongoing troubleshooting efforts.
-  5. Pending Tasks and Next Steps: Outline all pending tasks that you have explicitly been asked to work on, as well as list the next steps you will take for all outstanding work, if applicable. Include code snippets where they add clarity. For any next steps, include direct quotes from the most recent conversation showing exactly what task you were working on and where you left off. This should be verbatim to ensure there's no information loss in context between tasks.
-Example:
+Prepare a new task with enough context to continue the user's work. The user can review the proposal and choose whether to start the new task or keep chatting here.
+
+## User Feedback
+
+> Review the changes.
+
+## Rules
+
+- Propose one task now. This authorization expires when the user sends the next message. A request to regenerate the context authorizes only that revision.
+- Base the proposal on the conversation and the user's feedback. Keep the user's instructions distinct from work already performed.
+- Use the two fields below in order, with XML-escaped text. Do not substitute a native function call or spawn_task.
+
+## Parameters
+
+- `task` (required): State what the new task should do next as a direct instruction.
+- `context` (required): Summarize the conversation in enough detail to continue the work. Include the following where applicable:
+  1. Current Work: Describe what was in progress immediately before this request, giving priority to recent messages.
+  2. Key Technical Concepts: Identify relevant technologies, conventions, frameworks and architectural decisions.
+  3. Relevant Files and Code: List files and sections examined, created or changed. Explain their roles and include useful code snippets.
+  4. Problem Solving: Record resolved problems, verification results and ongoing troubleshooting.
+  5. Pending Tasks and Next Steps: Identify the user's outstanding requests, where work stopped and the next action for each. Preserve exact wording where it matters to the task.
+
+new_task is not in your regular tool list. To invoke it, you must use the exact XML format specified in this explicit instruction. Return only the completed XML document.
+
+**Usage:**
+
 <new_task>
 <task>[What the new task should do next, stated as a direct instruction]</task>
-<context>1. Current Work:
+<context>[Background needed to continue the work]</context>
+</new_task>
+
+## Example
+
+<new_task>
+<task>Continue implementing the settings migration described in the context</task>
+<context>
+1. Current Work:
    [Detailed description]
 
 2. Key Technical Concepts:
@@ -40,10 +62,11 @@ Example:
    [Detailed description]
 
 5. Pending Tasks and Next Steps:
-   - [Task 1 details & next steps]
-   - [Task 2 details & next steps]
-   - [...]</context>
+   - [Task 1 details &amp; next steps]
+   - [Task 2 details &amp; next steps]
+   - [...]
+</context>
 </new_task>
-Below is the the user's input when they indicated that they wanted to create a new task.
+
 </explicit_instructions>
 

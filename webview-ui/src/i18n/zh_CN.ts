@@ -1,3 +1,4 @@
+import { appName } from "@shared/brand/product"
 import type { UiMessages } from "./en"
 import { zhCN as capabilities } from "./locales/capabilities/zh_CN"
 import { zhCN as chatInput } from "./locales/chatInput/zh_CN"
@@ -28,7 +29,7 @@ export const zhCN = {
     "runtime.slash.deepPlanning": "编码前制定完整的实施计划",
     "runtime.slash.compact": "压缩当前上下文窗口",
     "runtime.slash.newrule": "根据对话创建新的 Cline 规则",
-    "runtime.slash.reportbug": "通过 Cline 创建 GitHub 问题",
+    "runtime.slash.reportbug": `为 ${appName} 起草 GitHub 缺陷报告`,
     "runtime.slash.away": "在你离开时继续当前任务",
     "runtime.slash.mcpPrompt": ({ server }) => `来自 ${server} 的 MCP 提示词`,
     "runtime.validation.noProfile": ({ mode }) => `未找到适用于 ${mode} 模式的已启用配置。`,

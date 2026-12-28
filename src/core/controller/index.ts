@@ -1971,7 +1971,7 @@ export class Controller {
                 )
                 return DispatchInteractionResponse.create({ accepted: false, result: "invalid_runtime_event" })
             }
-            const actionId = resolveCompatibleHistoryAction(interaction, request.actionId)
+            const actionId = resolveCompatibleHistoryAction(interaction, request)
             if (!actionId) {
                 Logger.warn(
                     `[HistoryDisplay] Promoted task ${session.taskId} offers no compatible ${request.actionId}: ${describeDialogState(state)}`,

@@ -1,28 +1,41 @@
 <explicit_instructions type="new_rule">
-The user has explicitly asked you to help them create a new Dline rule file inside the .agents/rules directory based on the conversation up to this point in time. The user may have provided instructions or additional information for you to consider when creating the new Dline rule.
-When creating a new Dline rule file, you should NOT overwrite or alter an existing Dline rule file. To create the Dline rule file you MUST use the new_rule tool. The new_rule tool can be used in either of the PLAN or ACT modes.
+# Invocation Requirements
 
-The new_rule tool is defined below:
+This explicit instruction supplies a tool for this request only. It is not part of your regular tool list. Follow the rules below to determine when to call it and use the XML format shown here.
 
-Description:
-Your task is to create a new Dline rule file which includes guidelines on how to approach developing code in tandem with the user, which can be either project specific or cover more global rules. This includes but is not limited to: desired conversational style, favorite project dependencies, coding styles, naming conventions, architectural choices, ui/ux preferences, etc.
-The Dline rule file must be formatted as markdown and be a '.md' file. The name of the file you generate must be as succinct as possible and be encompassing the main overarching concept of the rules you added to the file (e.g., 'memory-bank.md' or 'project-overview.md').
+## Purpose
 
-Parameters:
-- Path: (required) The path of the file to write to (relative to the current working directory). This will be the Dline rule file you create, and it must be placed inside the .agents/rules directory (create this if it doesn't exist). The filename created CANNOT be "default-clineignore.md". For filenames, use hyphens ("-") instead of underscores ("_") to separate words.
-- Content: (required) The content to write to the file. ALWAYS provide the COMPLETE intended content of the file, without any truncation or omissions. You MUST include ALL parts of the file, even if they haven't been modified. The content for the Dline rule file MUST be created according to the following instructions:
+Create a Dline rule that captures the user's project-specific or general development preferences, such as communication style, dependencies, coding conventions, architecture or UI design.
+
+## User Feedback
+
+> Record the review &amp; testing conventions.
+
+## Rules
+
+- This request authorizes one new_rule call in PLAN or ACT mode. Use it to create a new Markdown file in `.agents/rules`; never overwrite or edit an existing rule.
+- Base the rule on the conversation and the user's feedback. Choose a concise filename that describes the main subject, such as `memory-bank.md` or `project-overview.md`.
+
+## Parameters
+
+- `path` (required): A new `.md` file in `.agents/rules`, relative to the working directory. Use hyphens rather than underscores and never name the file "default-clineignore.md".
+- `content` (required): Provide the complete rule file without truncation or omissions. Follow these guidelines:
   1. Format the Dline rule file to have distinct guideline sections, each with their own markdown heading, starting with "## Brief overview". Under each of these headings, include bullet points fully fleshing out the details, with examples and/or trigger cases ONLY when applicable.
   2. These guidelines can be specific to the task(s) or project worked on thus far, or cover more high-level concepts. Guidelines can include coding conventions, general design patterns, preferred tech stack including favorite libraries and language, communication style with Dline (verbose vs concise), prompting strategies, naming conventions, testing strategies, comment verbosity, time spent on architecting prior to development, and other preferences.
   3. When creating guidelines, you should not invent preferences or make assumptions based on what you think a typical user might want. These should be specific to the conversation you had with the user. Your guidelines / rules should not be overly verbose.
   4. Your guidelines should NOT be a recollection of the conversation up to this point in time, meaning you should NOT be including arbitrary details of the conversation.
 
-Usage:
+new_rule is not in your regular tool list. To invoke it, you must use the exact XML format specified in this explicit instruction. Return only the completed XML document.
+
+**Usage:**
+
 <new_rule>
 <path>.agents/rules/{file name}.md</path>
 <content>Dline rule file content here</content>
 </new_rule>
 
-Example:
+## Example
+
 <new_rule>
 <path>.agents/rules/project-preferences.md</path>
 <content>
@@ -51,6 +64,5 @@ Example:
 </content>
 </new_rule>
 
-Below is the user's input when they indicated that they wanted to create a new Dline rule file.
 </explicit_instructions>
 

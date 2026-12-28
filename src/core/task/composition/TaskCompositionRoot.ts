@@ -96,6 +96,7 @@ export interface TaskCompositionOptions {
     readonly automaticResponses?: AutomaticDialogDeliveryPort
     /** The chat rows restored dialogs anchor to; see OpenTaskShellOptions. */
     readonly readAnchorRows?: OpenTaskShellOptions["readAnchorRows"]
+    readonly restoreApprovals?: OpenTaskShellOptions["restoreApprovals"]
     /** Condenses the conversation before a round is drafted; see ComposeCompactionBarrierPort. */
     readonly compactionBarrier?: ComposeCompactionBarrierPort
     /** Measures each round's complete request before it is drafted; see ComposeContextWindowGuardPort. */

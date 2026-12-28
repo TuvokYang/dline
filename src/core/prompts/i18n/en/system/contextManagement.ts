@@ -1,15 +1,20 @@
 // English context management prompts — key-value pairs only, no code logic.
 
+import { EXPLICIT_INTRO, EXPLICIT_USAGE, FEEDBACK_SLOT } from "./toolUseGuidelines"
+
 const prompts: Record<string, string> = {
     summarizeMain: `<explicit_instructions type="summarize_task">
-@COMPACTION_WINDOW_BUDGET@Summarize the task state needed to continue, including the user's goal, applicable constraints, technical decisions, verified progress, and next actions. Keep the summary within the budget.
-Omit instructions for producing this summary. Preserve task requirements from the latest user message that still apply, giving them priority over conflicting earlier requests.
+${EXPLICIT_INTRO}
+
+Summarize the task state needed to continue, including the user's goal, applicable constraints, technical decisions, verified progress and next actions. This summary replaces the earlier conversation.
+
+${FEEDBACK_SLOT}
+
+## Rules
+
+@COMPACTION_WINDOW_BUDGET@Keep the summary within the budget. Omit instructions for producing this summary. Preserve task requirements from the latest user message that still apply, giving them priority over conflicting earlier requests.
 
 @SUMMARY_DECISION@
-
-This is an explicit instruction. Invoke summarize_task exactly as shown in the Usage and example below by writing that XML directly in your reply. summarize_task is not in your tool list: do not use function or tool calling, and do not call attempt_completion or any other tool. Include all information in the summary required for continuing with the task at hand. This is because you will lose access to all messages other than this summary.
-
-When invoking summarize_task, follow these instructions:
 
 - Stop adding optional detail as the recommended upper bound or hard limit is approached.
 - Follow the invocation format exactly: one <summarize_task> element containing <context>...</context>, optionally followed by <task_progress>...</task_progress>. Do not rename, omit, or reorder these elements.
@@ -32,7 +37,10 @@ Before providing your final summary, analyze the conversation to ensure you've c
 2. Reconcile the active Task-owned file set against every visible write, edit, rename, and delete operation plus any earlier compaction summary. If ownership or current workspace status is uncertain, preserve the path and label the uncertainty instead of silently dropping it.
 3. Double-check for technical accuracy and completeness, addressing each required element.
 
-Your summary should include the following sections. Record each fact once, in the section that owns it, and refer to it elsewhere instead of repeating it.
+## Parameters
+
+- \`context\` (required): Include the following sections. Record each fact once, in the section that owns it, and refer to it elsewhere instead of repeating it.
+
 1. Previous Conversation: A brief, high-level account of the conversation flow, enough to follow how the work reached its current state. Do not repeat requests, files, or status that later sections cover.
 2. Primary Request and Intent: Capture the user's current requests and intents in detail, including constraints, prohibitions, approved plans or decisions, and the scope of any permission granted or withheld.
 3. Key Technical Concepts: List the technical concepts, technologies, and frameworks that the remaining work depends on.
@@ -57,15 +65,14 @@ When space is limited, keep content in this order: user requests, constraints, a
 
 @FOCUS_CHAIN_PARAM@
 
-Usage:
+summarize_task ${EXPLICIT_USAGE}
 <summarize_task>
 <context>Your detailed summary</context>
 @FOCUS_CHAIN_USAGE@
 </summarize_task>
 
-Here's an example of how your output should be structured. When you invoke summarize_task, do not include the <example> and </example> tags:
+## Example
 
-<example>
 <summarize_task>
 <context>
 1. Previous Conversation:
@@ -106,7 +113,6 @@ Here's an example of how your output should be structured. When you invoke summa
 </context>
 @FOCUS_CHAIN_EXAMPLE@
 </summarize_task>
-</example>
 
 </explicit_instructions>
 `,

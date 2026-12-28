@@ -1,5 +1,6 @@
 import { estimateContextValueBreakdown } from "@core/context/context-management/context-window-projection"
 import { formatResponse } from "@core/prompts/responses"
+import { DlineDefaultTool } from "@shared/tools"
 import { serializeDurableToolResult, toolResultReplayOf } from "../../DurableToolResult"
 import type { ToolTerminalManifest, ToolTerminalPhase } from "../../kernel"
 import type { ConversationJournal, JournalEntry, TaskPayloadStore } from "../../stores"
@@ -197,16 +198,34 @@ export async function materializeToolTerminalManifest(input: {
         for (const ref of rawRefs.get(block.blockId) ?? []) superseded.add(ref)
         const recordedFeedback = feedback.get(block.blockId)
         if (recordedFeedback) superseded.add(recordedFeedback)
-        const result = restored
+        let result = restored
             ? restored.payload
             : (block.phase === "completed" || block.phase === "failed") && raw
               ? raw.payload
               : await terminalResult(block, invocation, input.denial)
         for (const ref of result.feedbackInputRefs ?? []) feedbackInputRefs.add(ref)
-        const feedbackRef = block.approvalTimedOut ? undefined : (block.approvalFeedbackRef ?? recordedFeedback)
+        let feedbackRef = block.approvalTimedOut ? undefined : (block.approvalFeedbackRef ?? recordedFeedback)
         if (feedbackRef) {
             const draft = decodeTaskPayload<DialogDraftEnvelope>(await input.payloads.read(feedbackRef))
             if (draft.admittedInputRef) feedbackInputRefs.add(draft.admittedInputRef)
+            if (
+                invocation.toolName === DlineDefaultTool.NEW_TASK &&
+                block.phase === "rejected" &&
+                block.deniedByUser &&
+                !restored &&
+                !draft.roundMaterialOwned
+            ) {
+                result = syntheticResult(block, invocation, {
+                    text: formatResponse.newTaskDeclinedFeedback(draft.text),
+                    isError: false,
+                })
+                // Keep native attachments beside the result, without repeating the feedback as a second message.
+                const resources = draft.admittedParts?.filter((part) => part.kind === "resource")
+                feedbackRef =
+                    resources?.length || draft.images.length || draft.files.length
+                        ? await input.payloads.put(encodeTaskPayload({ ...draft, text: "", admittedParts: resources }))
+                        : undefined
+            }
         }
         results.push({
             blockId: block.blockId,

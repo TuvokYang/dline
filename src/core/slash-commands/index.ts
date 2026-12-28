@@ -1,4 +1,5 @@
 import type { ApiProviderInfo } from "@core/api"
+import { capabilityInstructions } from "@core/prompts/instruction-xml"
 import type { ExplicitInstructionDeclaration } from "@core/task/explicit-instructions/types"
 import type { UserInputControl } from "@shared/away"
 import { ClineRulesToggles } from "@shared/cline-rules"
@@ -8,7 +9,6 @@ import { McpPromptResponse } from "@shared/mcp"
 import type { GlobalInstructionsFile } from "@shared/remote-config/schema"
 import { resolvePromptProfile } from "@shared/resolve-prompt-profile"
 import { pathToCommandName } from "@shared/slashCommands"
-import { SLASH_TYPE_DESC } from "@shared/slashContext"
 import type { TaskCapabilityToggles } from "@shared/TaskCapabilityToggles"
 import { DlineDefaultTool } from "@shared/tools"
 import fs from "fs/promises"
@@ -238,7 +238,7 @@ async function expandSkill(skillName: string, context: SlashCommandExpansionCont
     if (!skillContent) return undefined
     telemetryService.captureSlashCommandUsed(context.taskIncarnationId, `skills:${skillName}`, "skill")
     return {
-        text: `<explicit_instructions type="skill" name="${skillName}" desc="${SLASH_TYPE_DESC.skill}">\n${skillContent.instructions}\n</explicit_instructions>\n`,
+        text: capabilityInstructions("skill", skillName, skillContent.instructions),
         needsClinerulesFileCheck: false,
         explicitInstructions: [{ type: "skill", source: "skill_injection", metadata: { name: skillName } }],
     }
@@ -273,7 +273,7 @@ async function expandWorkflow(name: string, context: SlashCommandExpansionContex
         const content = workflow.isRemote ? workflow.contents.trim() : (await fs.readFile(workflow.fullPath, "utf8")).trim()
         telemetryService.captureSlashCommandUsed(context.taskIncarnationId, `workflow:${name}`, "workflow")
         return {
-            text: `<explicit_instructions type="workflow" name="${workflow.fileName}" desc="${SLASH_TYPE_DESC.workflow}">\n${content}\n</explicit_instructions>\n`,
+            text: capabilityInstructions("workflow", workflow.fileName, content),
             needsClinerulesFileCheck: false,
             explicitInstructions: [{ type: "workflow", source: "workflow_injection", metadata: { name: workflow.fileName } }],
         }

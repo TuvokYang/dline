@@ -50,6 +50,8 @@ export class ExplicitInstructionRequestScope {
         const identity = Object.freeze({ ...this.identity })
         return Object.freeze({
             identity,
+            inspectTool: (targetTool: DlineDefaultTool): ConsumeExplicitInstructionResult =>
+                this.registry.inspectTool({ ...identity, targetTool }),
             getPendingToolAuthorization: (targetTool: DlineDefaultTool): ExplicitInstructionAuthorization | undefined =>
                 this.registry.findPendingTool(identity, targetTool),
             consumeTool: (targetTool: DlineDefaultTool): ConsumeExplicitInstructionResult =>

@@ -1,3 +1,4 @@
+import { feedbackFrame, feedbackText } from "@core/prompts/instruction-xml"
 import type { UserInputControl } from "@shared/away"
 import { type AdmittedInputPart, appendAdmittedPart, trimAdmittedParts } from "@shared/input-semantics/admitted-parts"
 import {
@@ -331,7 +332,8 @@ export class SemanticInputAdmissionService {
                     declarationsBefore = declarations.length
                 }
                 if (expansion.userControl?.kind === "enter_away") userControl = expansion.userControl
-                segments.push(textSegment(expansion.text))
+                const explicit = expansion.explicitInstructions?.some((item) => item.source === "slash_command")
+                segments.push({ ...textSegment(expansion.text), command: explicit ? "explicit" : "other" })
                 declarations.push(...(expansion.explicitInstructions ?? []))
                 continue
             }
@@ -349,11 +351,12 @@ export class SemanticInputAdmissionService {
         }
         if (unavailable.length > 0) return { ok: false, diagnostics: unavailable }
 
-        const parts = partsOf(segments)
-        const projection = { text: textOf(segments), parts, explicitInstructions: declarations, userControl }
+        const rendered = renderCommands(segments)
+        const parts = partsOf(rendered)
+        const projection = { text: textOf(rendered), parts, explicitInstructions: declarations, userControl }
         if (!plan.barrier || barrierSegment === undefined) return { ok: true, value: projection }
         const after = segments.slice(barrierSegment + 1)
-        const turn = [...segments.slice(0, barrierSegment), ...after.filter(isResourceSegment)]
+        const turn = [...renderCommands(segments.slice(0, barrierSegment)), ...after.filter(isResourceSegment)]
         const premessage = after.filter((segment) => !isResourceSegment(segment))
         return {
             ok: true,
@@ -382,9 +385,42 @@ interface Projection {
 
 /** One node's projection, both as an ordered part and as text. */
 interface ProjectedSegment {
+    readonly command?: "explicit" | "other"
     readonly part: AdmittedInputPart
     /** The node's projection as text; a resource keeps its presentation placeholder here. */
     readonly text: string
+}
+
+/** A command owns subsequent input up to the next active command, never a quoted slash or a prior instruction. */
+function renderCommands(segments: readonly ProjectedSegment[]): readonly ProjectedSegment[] {
+    if (!segments.some((segment) => segment.command === "explicit")) return segments
+    const output: ProjectedSegment[] = []
+    for (let i = 0; i < segments.length; i++) {
+        const segment = segments[i]
+        if (segment.command !== "explicit") {
+            output.push(segment)
+            continue
+        }
+        let end = i + 1
+        while (end < segments.length && !segments[end].command) end++
+        const feedback = segments.slice(i + 1, end)
+        if (!feedback.some((item) => isResourceSegment(item) || item.text.trim())) {
+            output.push(segment)
+            continue
+        }
+        const frame = feedbackFrame(segment.text)
+        output.push(textSegment(`${frame.opening}> `))
+        for (const [index, item] of feedback.entries()) {
+            if (isResourceSegment(item)) output.push(item)
+            else {
+                const text = index === 0 ? item.text.trimStart() : item.text
+                output.push(textSegment(feedbackText(index === feedback.length - 1 ? text.trimEnd() : text)))
+            }
+        }
+        output.push(textSegment(frame.closing))
+        i = end - 1
+    }
+    return output
 }
 
 function textSegment(text: string): ProjectedSegment {

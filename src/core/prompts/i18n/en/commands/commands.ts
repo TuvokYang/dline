@@ -1,10 +1,29 @@
 // English command prompts — key-value pairs only, no code logic.
 
-const prompts: Record<string, string> = {
-    newTaskXmlToolCallFormat: `Example:
+import { EXPLICIT_INTRO, EXPLICIT_USAGE, FEEDBACK_SLOT } from "../system/toolUseGuidelines"
+
+export const PLAN_HANDOFF = `## Parameters
+
+- \`task\` (required): Direct the new task to implement the completed plan.
+- \`context\` (required): Include the plan path, key decisions, relevant files, implementation steps and verification criteria. Include any required checklist as Markdown within this field.
+
+new_task ${EXPLICIT_USAGE}
 <new_task>
-<task>[What the new task should do next, stated as a direct instruction]</task>
-<context>1. Current Work:
+<task>[Implementation task]</task>
+<context>[Self-contained handoff for the completed plan]</context>
+</new_task>
+
+## Example
+
+<new_task>
+<task>Implement the plan in implementation_plan.md</task>
+<context>Include the plan path, key decisions, relevant files, implementation steps and verification criteria.</context>
+</new_task>`
+
+export const NEW_TASK_EXAMPLE = `<new_task>
+<task>Continue implementing the settings migration described in the context</task>
+<context>
+1. Current Work:
    [Detailed description]
 
 2. Key Technical Concepts:
@@ -25,47 +44,67 @@ const prompts: Record<string, string> = {
    [Detailed description]
 
 5. Pending Tasks and Next Steps:
-   - [Task 1 details & next steps]
-   - [Task 2 details & next steps]
-   - [...]</context>
-</new_task>`,
+   - [Task 1 details \x26amp; next steps]
+   - [Task 2 details \x26amp; next steps]
+   - [...]
+</context>
+</new_task>`
 
+const prompts: Record<string, string> = {
     newTaskMain: `<explicit_instructions type="new_task">
-The user has explicitly asked you to help them create a new task with preloaded context, which you will generate. The user may have provided instructions or additional information for you to consider when summarizing existing work and creating the context for the new task.
-Irrespective of whether additional information or instructions are given, you are ONLY allowed to respond to this message by calling the new_task tool.
+${EXPLICIT_INTRO}
 
-The new_task tool is defined below:
+Prepare a new task with enough context to continue the user's work. The user can review the proposal and choose whether to start the new task or keep chatting here.
 
-Description:
-Your task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests and your previous actions. This summary should be thorough in capturing technical details, code patterns, and architectural decisions that would be essential for continuing with the new task.
-The user will be presented with a preview of your generated context and can choose to create a new task or keep chatting in the current conversation.
+${FEEDBACK_SLOT}
 
-Parameters:
-- Task: (required) What the new task should do next, stated as a direct instruction. The new task receives it as its <task>, the same way a spawned task does.
-- Context: (required) The context to preload the new task with. The new task receives it as its <context>, after the task. If applicable based on the current task, this should include:
-  1. Current Work: Describe in detail what was being worked on prior to this request to create a new task. Pay special attention to the more recent messages / conversation.
-  2. Key Technical Concepts: List all important technical concepts, technologies, coding conventions, and frameworks discussed, which might be relevant for the new task.
-  3. Relevant Files and Code: If applicable, enumerate specific files and code sections examined, modified, or created for the task continuation. Pay special attention to the most recent messages and changes.
-  4. Problem Solving: Document problems solved thus far and any ongoing troubleshooting efforts.
-  5. Pending Tasks and Next Steps: Outline all pending tasks that you have explicitly been asked to work on, as well as list the next steps you will take for all outstanding work, if applicable. Include code snippets where they add clarity. For any next steps, include direct quotes from the most recent conversation showing exactly what task you were working on and where you left off. This should be verbatim to ensure there's no information loss in context between tasks.
+## Rules
+
+- Propose one task now. This authorization expires when the user sends the next message. A request to regenerate the context authorizes only that revision.
+- Base the proposal on the conversation and the user's feedback. Keep the user's instructions distinct from work already performed.
+- Use the two fields below in order, with XML-escaped text. Do not substitute a native function call or spawn_task.
+
+## Parameters
+
+- \`task\` (required): State what the new task should do next as a direct instruction.
+- \`context\` (required): Summarize the conversation in enough detail to continue the work. Include the following where applicable:
+  1. Current Work: Describe what was in progress immediately before this request, giving priority to recent messages.
+  2. Key Technical Concepts: Identify relevant technologies, conventions, frameworks and architectural decisions.
+  3. Relevant Files and Code: List files and sections examined, created or changed. Explain their roles and include useful code snippets.
+  4. Problem Solving: Record resolved problems, verification results and ongoing troubleshooting.
+  5. Pending Tasks and Next Steps: Identify the user's outstanding requests, where work stopped and the next action for each. Preserve exact wording where it matters to the task.
+
 @TOOL_CALL_FORMAT@
-Below is the the user's input when they indicated that they wanted to create a new task.
+
 </explicit_instructions>
 `,
 
+    newTaskXmlToolCallFormat: `new_task ${EXPLICIT_USAGE}
+<new_task>
+<task>[What the new task should do next, stated as a direct instruction]</task>
+<context>[Background needed to continue the work]</context>
+</new_task>
+
+## Example
+
+${NEW_TASK_EXAMPLE}`,
+
     newRuleToolResponse: `<explicit_instructions type="new_rule">
-The user has explicitly asked you to help them create a new Dline rule file inside the .agents/rules directory based on the conversation up to this point in time. The user may have provided instructions or additional information for you to consider when creating the new Dline rule.
-When creating a new Dline rule file, you should NOT overwrite or alter an existing Dline rule file. To create the Dline rule file you MUST use the new_rule tool. The new_rule tool can be used in either of the PLAN or ACT modes.
+${EXPLICIT_INTRO}
 
-The new_rule tool is defined below:
+Create a Dline rule that captures the user's project-specific or general development preferences, such as communication style, dependencies, coding conventions, architecture or UI design.
 
-Description:
-Your task is to create a new Dline rule file which includes guidelines on how to approach developing code in tandem with the user, which can be either project specific or cover more global rules. This includes but is not limited to: desired conversational style, favorite project dependencies, coding styles, naming conventions, architectural choices, ui/ux preferences, etc.
-The Dline rule file must be formatted as markdown and be a '.md' file. The name of the file you generate must be as succinct as possible and be encompassing the main overarching concept of the rules you added to the file (e.g., 'memory-bank.md' or 'project-overview.md').
+${FEEDBACK_SLOT}
 
-Parameters:
-- Path: (required) The path of the file to write to (relative to the current working directory). This will be the Dline rule file you create, and it must be placed inside the .agents/rules directory (create this if it doesn't exist). The filename created CANNOT be "default-clineignore.md". For filenames, use hyphens ("-") instead of underscores ("_") to separate words.
-- Content: (required) The content to write to the file. ALWAYS provide the COMPLETE intended content of the file, without any truncation or omissions. You MUST include ALL parts of the file, even if they haven't been modified. The content for the Dline rule file MUST be created according to the following instructions:
+## Rules
+
+- This request authorizes one new_rule call in PLAN or ACT mode. Use it to create a new Markdown file in \`.agents/rules\`; never overwrite or edit an existing rule.
+- Base the rule on the conversation and the user's feedback. Choose a concise filename that describes the main subject, such as \`memory-bank.md\` or \`project-overview.md\`.
+
+## Parameters
+
+- \`path\` (required): A new \`.md\` file in \`.agents/rules\`, relative to the working directory. Use hyphens rather than underscores and never name the file "default-clineignore.md".
+- \`content\` (required): Provide the complete rule file without truncation or omissions. Follow these guidelines:
   1. Format the Dline rule file to have distinct guideline sections, each with their own markdown heading, starting with "## Brief overview". Under each of these headings, include bullet points fully fleshing out the details, with examples and/or trigger cases ONLY when applicable.
   2. These guidelines can be specific to the task(s) or project worked on thus far, or cover more high-level concepts. Guidelines can include coding conventions, general design patterns, preferred tech stack including favorite libraries and language, communication style with Dline (verbose vs concise), prompting strategies, naming conventions, testing strategies, comment verbosity, time spent on architecting prior to development, and other preferences.
   3. When creating guidelines, you should not invent preferences or make assumptions based on what you think a typical user might want. These should be specific to the conversation you had with the user. Your guidelines / rules should not be overly verbose.
@@ -73,17 +112,17 @@ Parameters:
 
 @TOOL_CALL_FORMAT@
 
-Below is the user's input when they indicated that they wanted to create a new Dline rule file.
 </explicit_instructions>
 `,
 
-    newRuleXmlToolCallFormat: `Usage:
+    newRuleXmlToolCallFormat: `new_rule ${EXPLICIT_USAGE}
 <new_rule>
 <path>.agents/rules/{file name}.md</path>
 <content>Dline rule file content here</content>
 </new_rule>
 
-Example:
+## Example
+
 <new_rule>
 <path>.agents/rules/project-preferences.md</path>
 <content>
@@ -113,40 +152,62 @@ Example:
 </new_rule>`,
 
     reportBugToolResponse: `<explicit_instructions type="report_bug">
-The user explicitly invoked the report bug command. Help them prepare a complete report from the conversation and command payload. If required details are missing or ambiguous, ask focused follow-up questions and continue gathering information across Provider turns. The pending report intent remains authorized until report_bug is called once. When the required fields are sufficiently clear, call report_bug; use "N/A" only for details the user cannot provide. The user can edit the generated report before the GitHub form opens.
-The report_bug tool can be used in either PLAN or ACT mode.
+${EXPLICIT_INTRO}
 
-The report_bug tool call is defined below:
+Prepare a Dline bug report with observed behavior and reproduction steps. The user can edit the draft before opening the GitHub issue form.
 
-Description:
-Create a complete GitHub issue draft from the gathered details. Prefer concrete observed behavior and reproduction steps, and ask the user for missing required information before calling the tool when they may know it.
+${FEEDBACK_SLOT}
 
-Parameters:
-- title: (required) Concise description of the issue.
-- what_happened: (required) What happened and also what the user expected to happen instead.
-- steps_to_reproduce: (required) What steps are required to reproduce the bug.
-- api_request_output: (required) Relevant API request output, or "N/A" when unavailable.
-- additional_context: (required) Any other context about this bug, or "N/A" when none is available.
+## Rules
+
+- In PLAN or ACT mode, gather details for this report only. Ask focused follow-up questions across multiple replies if necessary.
+- Call report_bug once when the details are clear. The authorization ends on that call or when you finish without reporting.
+- Use "N/A" for unavailable information rather than inventing details.
+
+## Parameters
+
+- \`title\` (required): Concise description of the issue.
+- \`what_happened\` (required): Actual and expected behavior.
+- \`steps_to_reproduce\` (required): Steps that trigger the issue.
+- \`api_request_output\` (required): Relevant API request output, or "N/A" when unavailable.
+- \`additional_context\` (required): Other relevant details, or "N/A" when none are available.
 
 @TOOL_CALL_FORMAT@
 
-Below is the user's input when they indicated that they wanted to submit a Github issue.
 </explicit_instructions>
 `,
 
-    reportBugXmlToolCallFormat: `Usage:
+    reportBugXmlToolCallFormat: `report_bug ${EXPLICIT_USAGE}
 <report_bug>
 <title>Title of the issue</title>
 <what_happened>Description of the issue</what_happened>
 <steps_to_reproduce>Steps to reproduce the issue</steps_to_reproduce>
 <api_request_output>Output from the LLM API related to the bug</api_request_output>
 <additional_context>Other issue details not already covered</additional_context>
+</report_bug>
+
+## Example
+
+<report_bug>
+<title>Blank task panel after reopening a workspace</title>
+<what_happened>The panel stayed blank instead of showing the previous task.</what_happened>
+<steps_to_reproduce>Open a task, close the workspace, then reopen it and open the task panel.</steps_to_reproduce>
+<api_request_output>N/A</api_request_output>
+<additional_context>Opening a new task still works.</additional_context>
 </report_bug>`,
 
     explainChangesToolResponse: `<explicit_instructions type="explain_changes">
-The user has asked you to explain code changes. You have access to a tool called **generate_explanation** that opens a multi-file diff view with AI-generated inline comments explaining code changes between two git references.
+${EXPLICIT_INTRO}
 
-# Important: Use Non-Interactive Commands
+Explain the requested code changes in a multi-file diff with inline explanations.
+
+${FEEDBACK_SLOT}
+
+## Rules
+
+Gather the changes and identify the references first. This instruction authorizes one generate_explanation call for those changes only. If no feedback is provided, analyze uncommitted changes in the working directory, including staged changes.
+
+### Use Non-Interactive Commands
 
 When running git or gh commands, always use non-interactive variants to ensure output is returned immediately without requiring user interaction:
 
@@ -155,11 +216,7 @@ When running git or gh commands, always use non-interactive variants to ensure o
 
 This prevents commands from entering interactive/pager mode which would hang waiting for user input.
 
-# Workflow
-
-Follow these steps to explain code changes:
-
-## 1. Gather Information About the Changes
+### 1. Gather Information About the Changes
 
 First, use git or gh CLI tools to understand what changes exist. **Always get the full unified diff output**, not just stats:
 
@@ -184,7 +241,7 @@ echo "=== COMMITS ==="; git --no-pager log --oneline <from_ref>..<to_ref>; echo 
 
 Replace \`<from_ref>\` and \`<to_ref>\` with the appropriate git references (commit hashes, branch names, tags, HEAD~1, etc.).
 
-## 2. Build Context for Better Explanations
+### 2. Build Context for Better Explanations
 
 Before calling generate_explanation, gather context that will help produce more insightful explanations:
 
@@ -196,7 +253,7 @@ Before calling generate_explanation, gather context that will help produce more 
 
 The more context you have in your conversation history, the better the explanations will be since generate_explanation uses the full conversation context when generating comments.
 
-## 3. Determine Git References
+### 3. Determine Git References
 
 Identify the appropriate git references for the diff:
 
@@ -210,30 +267,26 @@ Examples of reference combinations:
 - Staged changes: from_ref="HEAD" (omit to_ref to compare to working directory with staged changes)
 - PR changes: from_ref="main", to_ref="pr-branch-name"
 
-## 4. Call generate_explanation
+## Parameters
 
-Use the generate_explanation tool with:
-- **title**: A descriptive title for the diff view (e.g., "Changes in commit abc123", "PR #42: Add user authentication")
-- **from_ref**: The git reference for the "before" state
-- **to_ref**: The git reference for the "after" state (optional)
+- \`title\` (required): A descriptive title for the diff view (e.g., "Changes in commit abc123", "PR #42: Add user authentication").
+- \`from_ref\` (required): The Git reference for the before state.
+- \`to_ref\` (optional): The Git reference for the after state. Omit it to compare against the working directory.
 
 @TOOL_CALL_FORMAT@
 
-Below is the user's input describing what changes they want explained. If no input is provided, default to analyzing uncommitted changes in the working directory (may or may not be staged).
 </explicit_instructions>
 `,
 
-    explainChangesXmlToolCallFormat: `Tool call format (XML):
-Emit exactly one XML tool call and no prose outside it once the references are known.
-
-Usage:
+    explainChangesXmlToolCallFormat: `generate_explanation ${EXPLICIT_USAGE}
 <generate_explanation>
 <title>Descriptive title for the changes</title>
 <from_ref>Git reference for the before state</from_ref>
 <to_ref>Optional git reference for the after state</to_ref>
 </generate_explanation>
 
-Example:
+## Example
+
 <generate_explanation>
 <title>Changes in the latest commit</title>
 <from_ref>HEAD~1</from_ref>

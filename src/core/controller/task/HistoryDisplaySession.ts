@@ -21,10 +21,12 @@ import { listTiming } from "@/core/task/focus-chain/ItemClock"
 import { readHistoryContextWindowIndicator } from "@/core/task/HistoryContextWindow"
 import { getInteraction } from "@/core/task/interaction/InteractionRegistry"
 import { createInitialTaskState, type TaskState } from "@/core/task/kernel"
+import { settleRestoredApprovals } from "@/core/task/kernel/recovery"
+import { restoreExplicitApprovals } from "@/core/task/new-task/restored-new-task-approval"
 import type { ApiRateSnapshot } from "@/core/task/performance/api-rate-tracker"
 import { TaskPerformanceOwner } from "@/core/task/performance/TaskPerformanceOwner"
 import type { TaskRateMetricsQuery, TaskRateMetricsQueryResult } from "@/core/task/performance/task-rate-metrics-types"
-import { FileTaskStateVault, openTaskPayloadStore } from "@/core/task/stores"
+import { FileTaskStateVault, openTaskJournalStores, openTaskPayloadStore } from "@/core/task/stores"
 import { TaskPhase } from "@/core/task/TaskPhase"
 import { projectCanonicalTaskView } from "@/core/task/view/canonical/projectCanonicalTaskView"
 import { type HistoryDisplayProjection, projectHistoryDisplayState } from "@/core/task/view/canonical/projectHistoryDisplayState"
@@ -559,7 +561,20 @@ export class HistoryDisplaySession {
         try {
             // Reading a historical snapshot must not create directories for a task being viewed.
             const layout = await resolveInstanceLayout({ taskId: this.taskId })
-            return (await new FileTaskStateVault(layout.stateFile).load(this.taskId))?.state
+            const snapshot = (await new FileTaskStateVault(layout.stateFile).load(this.taskId))?.state
+            if (!snapshot?.turn.manualApprovalBlockIds.length) return snapshot
+            // History cannot mint authority. Verify pending proposals against the same evidence as promotion.
+            if (!(await instanceDatabaseExists(layout, InstanceDatabase.Journal))) {
+                return settleRestoredApprovals(snapshot, new Set(snapshot.turn.manualApprovalBlockIds))
+            }
+            const storage = openInstanceStorage(layout.root)
+            try {
+                const database = await storage.openDatabase(InstanceDatabase.Journal, "history-approval-reader")
+                const stores = await openTaskJournalStores(database)
+                return await restoreExplicitApprovals(snapshot, stores)
+            } finally {
+                await storage.close()
+            }
         } catch {
             return undefined
         }

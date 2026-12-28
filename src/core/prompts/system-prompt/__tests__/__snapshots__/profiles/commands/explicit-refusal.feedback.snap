@@ -1,0 +1,4 @@
+The tool execution failed with the following error:
+<error>
+Explicit-only tool 'new_task' was rejected: explicit_instruction_expired. This invocation did not run. Do not retry it, change formats, or substitute another tool. Follow the latest user request. A new invocation requires fresh explicit authorization.
+</error>

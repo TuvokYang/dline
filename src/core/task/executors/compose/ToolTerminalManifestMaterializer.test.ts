@@ -1,3 +1,4 @@
+import { newTaskToolResponse } from "@core/prompts/commands"
 import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it } from "vitest"
 import { parseDurableToolResult, serializeDurableToolResult } from "../../DurableToolResult"
@@ -252,7 +253,11 @@ describe("ToolTerminalManifestMaterializer refusal wording", () => {
             .filter((block) => block.type === "tool_result")
 
         expect(declined?.is_error).not.toBe(true)
-        expect(resultText(declined!)).toContain("KEEP_COMPATIBILITY")
+        const revision = resultText(declined!)
+        expect(revision.startsWith('<explicit_instructions type="new_task">')).toBe(true)
+        expect(revision).toMatch(/## User Feedback\n\n> KEEP_COMPATIBILITY\n\n## Rules/)
+        expect(revision.endsWith("</explicit_instructions>")).toBe(true)
+        expect(revision.match(/KEEP_COMPATIBILITY/g)).toHaveLength(1)
         const assistant = {
             role: "assistant" as const,
             content: [
@@ -263,6 +268,31 @@ describe("ToolTerminalManifestMaterializer refusal wording", () => {
             type: "new_task",
             operationId: "new-task-feedback:b0",
         })
+    })
+
+    it("recognizes prior revision formats only on the matching successful new_task result", () => {
+        const identity = { function_id: "function:1", dline_tid: "b0" }
+        const call = { type: "tool_use", name: "new_task", input: {}, ...identity } as const
+        const derive = (content: string, isError = false, id = identity.function_id) =>
+            deriveNewTaskFeedbackContinuationFromConversation([
+                { role: "assistant", content: [call], ts: 1 },
+                {
+                    role: "user",
+                    ts: 2,
+                    content: [{ type: "tool_result", ...identity, function_id: id, content, is_error: isError }],
+                },
+            ])
+        for (const text of [
+            "<!-- dline:new-task-feedback:v1 -->\nPlease revise.",
+            '<explicit_instructions type="new_task">\n<feedback>\nRevise\n</feedback>\n</explicit_instructions>',
+            declinedNewTaskDenialResponse(),
+        ]) {
+            expect(derive(text)?.operationId).toBe("new-task-feedback:b0")
+            expect(derive(text, true)).toBeUndefined()
+            expect(derive(text, false, "another")).toBeUndefined()
+        }
+        expect(derive(newTaskToolResponse().trimEnd())).toBeUndefined()
+        expect(derive("## User Feedback\n\n> Revise")).toBeUndefined()
     })
 })
 

@@ -71,7 +71,17 @@ export function dispatchableDialog(state: TaskState, actionId?: string): DialogI
 }
 
 /** Map a lightweight History continue intent onto the canonical dialog that promotion restored. */
-export function resolveCompatibleHistoryAction(interaction: DialogInteraction, requestedActionId: string): string | undefined {
+export function resolveCompatibleHistoryAction(
+    interaction: DialogInteraction,
+    request: { turnId: string; interactionId: string; actionId: string },
+): string | undefined {
+    const requestedActionId = request.actionId
+    // An approval is consent for one particular call, not for whichever card survived promotion.
+    if (
+        (requestedActionId === "approve" || requestedActionId === "reject") &&
+        (request.turnId !== interaction.turnId || request.interactionId !== interaction.interactionId)
+    )
+        return undefined
     if (interaction.actionRules.some((rule) => rule.actionId === requestedActionId)) return requestedActionId
     if (requestedActionId !== "resume" && requestedActionId !== "reply") return undefined
     const compatibleActionId = requestedActionId === "resume" ? "reply" : "resume"

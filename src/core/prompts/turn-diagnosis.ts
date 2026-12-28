@@ -1,4 +1,5 @@
 import type { ApiStopReason } from "@core/api/transform/stream"
+import { getPrompt } from "./i18n"
 
 /**
  * Diagnosis of a model response that did not advance the task.
@@ -93,9 +94,7 @@ export function describeTurnFailure(failure: TurnFailure, usesNativeToolCalls: b
         case "content_filter":
             return `The provider stopped the previous response with a content filter${tokens} before any tool call.`
         case "tool_markup_in_text":
-            return usesNativeToolCalls
-                ? "The previous response wrote tool-call markup as plain text. Text is never executed; tools must be called through the native tool-calling interface."
-                : "The previous response contained tool markup that could not be parsed into a valid tool call (unknown tool name, wrong nesting, or an unclosed tag)."
+            return getPrompt("toolHandlers", usesNativeToolCalls ? "nativeMarkupFailure" : "xmlMarkupFailure")
         case "text_only":
             return "The previous response contained text but no tool call. Text alone does not advance the task."
         case "missing_completion_result":

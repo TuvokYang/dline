@@ -1,3 +1,4 @@
+import { REVISION_HEADER } from "@core/prompts/i18n/en/tools/toolHandlers"
 import type { ExplicitInstructionDeclaration } from "@core/task/explicit-instructions/types"
 import type {
     ClineAssistantToolUseBlock,
@@ -7,8 +8,8 @@ import type {
 } from "@shared/messages/content"
 import { DlineDefaultTool } from "@shared/tools"
 
-/** Stable handler-owned marker for one New Task feedback tool result. */
-export const NEW_TASK_FEEDBACK_CONTINUATION_MARKER = "<!-- dline:new-task-feedback:v1 -->"
+/** Only a paired, non-error result may carry a revision. Old journals used a comment before the feedback. */
+const LEGACY_FEEDBACK_MARKER = "<!-- dline:new-task-feedback:v1 -->"
 
 export interface NewTaskContinuationToolUse {
     readonly type: "tool_use"
@@ -29,9 +30,12 @@ export interface NewTaskFeedbackContinuationInput {
 
 /** Return whether a tool result contains the handler-owned continuation marker. */
 function hasFeedbackMarker(block: ClineUserToolResultContentBlock): boolean {
-    if (typeof block.content === "string") return block.content.includes(NEW_TASK_FEEDBACK_CONTINUATION_MARKER)
-    return block.content.some(
-        (content) => content.type === "text" && content.text.includes(NEW_TASK_FEEDBACK_CONTINUATION_MARKER),
+    const first =
+        typeof block.content === "string" ? block.content : block.content[0]?.type === "text" ? block.content[0].text : ""
+    return (
+        (first.startsWith(`${REVISION_HEADER}\n`) && first.endsWith("</new_task>\n</explicit_instructions>")) ||
+        first.includes(LEGACY_FEEDBACK_MARKER) ||
+        (first.startsWith('<explicit_instructions type="new_task">\n') && first.endsWith("</feedback>\n</explicit_instructions>"))
     )
 }
 
