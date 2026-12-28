@@ -17,6 +17,7 @@ import { DropdownContainer } from "../common/ModelSelector"
 import { ProviderForm } from "../profile-ui/ProviderForm"
 import ReasoningEffortSelector from "../ReasoningEffortSelector"
 import type { ApiProfile } from "./ProviderProfile"
+import { ProviderUsage } from "./ProviderUsage"
 import { ProviderWebToolsSettings } from "./ProviderWebToolsSettings"
 import { usePendingProviderConfig } from "./usePendingProviderConfig"
 import { useProviderModelOptions } from "./useProviderModelOptions"
@@ -134,6 +135,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, imageControls, pro
                         : "https://platform.moonshot.ai/console/api-keys"
                 }
             />
+            {profile.id && profile.enabled !== false ? <ProviderUsage enabled profileId={profile.id} /> : null}
             {showModelOptions && (
                 <>
                     <ModelAutocomplete

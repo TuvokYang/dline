@@ -14,6 +14,7 @@ For providers that report account usage, Dline shows a usage chip in the input t
 | **OpenAI Codex** (ChatGPT sign-in) | Quota windows and available reset cards | Automatic or manual |
 | **Claude Code** (Claude sign-in) | Five-hour, weekly, and per-model quotas | **Refresh** only, including the first reading |
 | **DeepSeek** | Remaining account balance | Automatic or manual |
+| **Moonshot** | Available balance, cash, vouchers, and today's local Profile usage | Automatic or manual |
 | **Antigravity** (`agy`) | Quota windows for the selected model | Automatic or manual |
 | **OpenCode Go, Go Plus, Go Teams** | Subscription quota windows | Automatic or manual |
 
@@ -23,7 +24,9 @@ OpenCode Console does not provide a usage query. OpenRouter shows the key balanc
 
 Chat, Settings and task panels in the same workspace and extension host share one request and one schedule per Profile. Different Profiles are independent even if they use the same account. A visible view starts the first automatic read immediately. After a successful read, the next one normally runs in **60–72 seconds**. **Refresh** requests a reading immediately or joins an ongoing read.
 
-If a lookup fails, the input toolbar keeps only the last successful reading. The usage area stays blank if the first lookup fails. Hover over or click the area to see the error and the time of the last successful reading, if available. The next successful lookup updates the reading and clears the error.
+If a lookup fails temporarily, the input toolbar keeps only the last successful reading. The usage area stays blank if the first lookup fails. Hover over or click the area to see the error and the time of the last successful reading, if available. The next successful lookup updates the reading and clears the error.
+
+If Moonshot rejects the credentials (`401` or `403`), Dline clears the balance and pauses automatic reads. Check the API key and region in the Profile, then select **Refresh**.
 
 All nonzero delays start when the request finishes and include an independent random increase of 0–20%.
 

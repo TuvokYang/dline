@@ -1,14 +1,18 @@
 import { Anthropic } from "@anthropic-ai/sdk"
+import { readLocalUsageSnapshot } from "@core/metrics/LocalUsageSnapshot"
+import { moonshotBaseUrl, moonshotBilling } from "@shared/providers/moonshot-endpoint"
 import { resolveRuntimeModel } from "@shared/providers/profile-model-info"
+import { shouldVisitLoopbackUrlDirectly } from "@utils/e2e-loopback-visit"
 import OpenAI from "openai"
 import type { ChatCompletionTool as OpenAITool } from "openai/resources/chat/completions"
+import { z } from "zod"
 import { buildExternalBasicHeaders } from "@/services/EnvUtils"
 import { ModelInfo, moonshotDefaultModelId, moonshotModels } from "@/shared/api"
 import { ClineStorageMessage } from "@/shared/messages/content"
-import { createOpenAIClient, providerFetch } from "@/shared/net"
+import { createOpenAIClient, fetch, providerFetch } from "@/shared/net"
 import { ApiFormat } from "@/shared/proto/dline/models/metadata"
 import { prioritizeApiFormat, resolveApiFormat } from "@/shared/providers/api-format"
-import { ApiHandler, ApiHandlerContext, type ApiRequestOptions } from "../ApiHandler"
+import { type AccountUsage, ApiHandler, ApiHandlerContext, type ApiRequestOptions } from "../ApiHandler"
 import { withRetry } from "../retry"
 import { getOpenAIChatOutputLimitError } from "../stream/OutputLimitExceededError"
 import { sanitizeAnthropicMessages } from "../transform/anthropic-format"
@@ -30,7 +34,27 @@ interface MoonshotUsage extends OpenAI.CompletionUsage {
     cached_tokens?: number
 }
 
+const balanceResponse = z.object({
+    code: z.literal(0),
+    status: z.literal(true),
+    data: z.object({
+        available_balance: z.number().finite(),
+        cash_balance: z.number().finite(),
+        voucher_balance: z.number().finite().nonnegative(),
+    }),
+})
+const BALANCE_TIMEOUT_MS = 15_000
+
+function billingTarget(profile: ApiHandlerContext["profile"]) {
+    if (process.env.E2E_TEST !== "true") return moonshotBilling(profile)
+    // Tests may use only their own explicitly selected loopback gateway, never redirect a live Profile's key.
+    const mock = process.env.DLINE_E2E_MOONSHOT_BASE_URL
+    if (!mock || mock !== profile.baseUrl || !shouldVisitLoopbackUrlDirectly(mock, process.env)) return undefined
+    return { url: `${mock}/users/me/balance`, currency: profile.moonshot?.moonshotApiLine === "china" ? "CNY" : "USD" }
+}
+
 export class MoonshotHandler extends ApiHandler {
+    private balanceController?: AbortController
     private client: OpenAI | undefined
     private anthropicClient: Anthropic | undefined
     private requestController: AbortController | undefined
@@ -49,15 +73,9 @@ export class MoonshotHandler extends ApiHandler {
     private get apiKey() {
         return this.ctx.profile.apiKey
     }
-    private get baseUrl() {
-        return this.ctx.profile.baseUrl
-    }
 
     private getOpenAiBaseUrl(): string {
-        return (
-            this.baseUrl ||
-            (this.config?.moonshotApiLine === "china" ? "https://api.moonshot.cn/v1" : "https://api.moonshot.ai/v1")
-        )
+        return moonshotBaseUrl(this.ctx.profile)
     }
 
     /** Kimi serves Anthropic Messages under `<root>/anthropic`, while the profile base URL points at `<root>/v1`. */
@@ -155,6 +173,56 @@ export class MoonshotHandler extends ApiHandler {
 
     override abort(): void {
         this.requestController?.abort()
+        this.balanceController?.abort()
+        this.balanceController = undefined
+    }
+
+    override async getAccountUsage(): Promise<AccountUsage | undefined> {
+        const key = this.apiKey?.trim()
+        const billing = billingTarget(this.ctx.profile)
+        if (!key || !billing) return undefined
+
+        this.balanceController?.abort()
+        const controller = new AbortController()
+        this.balanceController = controller
+        const timeoutMs = Math.min(this.ctx.requestTimeoutMs ?? BALANCE_TIMEOUT_MS, BALANCE_TIMEOUT_MS)
+        const timeout = setTimeout(() => controller.abort(), Math.max(1, timeoutMs))
+        const { currency } = billing
+        try {
+            const response = await fetch(billing.url, {
+                headers: { ...buildExternalBasicHeaders(), Authorization: `Bearer ${key}` },
+                signal: controller.signal,
+                redirect: "error",
+            })
+            if (!response.ok) {
+                await response.body?.cancel().catch(() => undefined)
+                const lastError = `Moonshot balance request failed (HTTP ${response.status})`
+                return response.status === 401 || response.status === 403
+                    ? { currency, isAvailable: false, lastError: `${lastError}. Check the API key and region.` }
+                    : { currency, lastError }
+            }
+            const parsed = balanceResponse.safeParse(await response.json())
+            if (!parsed.success) return { currency, lastError: "Invalid Moonshot balance response" }
+            const balance = parsed.data.data
+            // Cash can be negative; the provider's available balance is not always cash plus vouchers.
+            return {
+                currency,
+                remainingBalance: balance.available_balance,
+                toppedUpBalance: balance.cash_balance,
+                grantedBalance: balance.voucher_balance,
+                isAvailable: balance.available_balance > 0,
+                local: await readLocalUsageSnapshot(this.ctx.profile.id),
+            }
+        } catch {
+            if (this.balanceController !== controller) return undefined
+            return {
+                currency,
+                lastError: controller.signal.aborted ? "Moonshot balance request timed out" : "Moonshot balance request failed",
+            }
+        } finally {
+            clearTimeout(timeout)
+            if (this.balanceController === controller) this.balanceController = undefined
+        }
     }
 
     /** Used by the shared retry decorator to make backoff cancellation-aware. */

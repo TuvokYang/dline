@@ -273,6 +273,7 @@ function LocalDailyUsage({ usage }: { usage: AccountUsageData }) {
 
     return (
         <div className="flex flex-col gap-1 text-description">
+            {usage.providerId === "moonshot" ? <span>{t("settings.ui.usage.localProfile")}</span> : null}
             <div className="flex flex-wrap gap-x-4 gap-y-1">
                 <span className="whitespace-nowrap">
                     {t("settings.ui.usage.todayInput", { count: formatTokenMetric(localInput) })}
@@ -292,6 +293,27 @@ function LocalDailyUsage({ usage }: { usage: AccountUsageData }) {
                 </span>
             ))}
         </div>
+    )
+}
+
+function UsageBalance({ usage }: { usage: AccountUsageData }) {
+    const { t } = useUiTranslation()
+    const { remainingBalance, currency, planType, providerId } = usage
+    if (remainingBalance === undefined || (planType && !(providerId === "xai-grok" && remainingBalance > 0))) return null
+    const moonshot = providerId === "moonshot"
+    const line = (label: string, amount: number | undefined) =>
+        amount === undefined ? null : (
+            <div className="flex min-w-0 items-center justify-between gap-2">
+                <span className="text-description">{label}</span>
+                <span className="break-all text-right font-medium text-foreground">{formatCurrencyAmount(amount, currency)}</span>
+            </div>
+        )
+    return (
+        <>
+            {line(moonshot ? t("settings.ui.usage.available") : t("settings.ui.usage.balance"), remainingBalance)}
+            {moonshot && line(t("settings.ui.usage.cash"), usage.toppedUpBalance)}
+            {moonshot && line(t("settings.ui.usage.vouchers"), usage.grantedBalance)}
+        </>
     )
 }
 
@@ -360,15 +382,7 @@ export function ProviderUsageDetails({
                         <span className="font-medium text-foreground">{planLabel}</span>
                     </div>
                 ) : null}
-                {usage.remainingBalance !== undefined &&
-                (!usage.planType || (usage.providerId === "xai-grok" && usage.remainingBalance > 0)) ? (
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="text-description">{t("settings.ui.usage.balance")}</span>
-                        <span className="font-medium text-foreground">
-                            {formatCurrencyAmount(usage.remainingBalance, usage.currency)}
-                        </span>
-                    </div>
-                ) : null}
+                <UsageBalance usage={usage} />
                 <LocalDailyUsage usage={usage} />
                 {/* Filtered like the chat bar: an unusable reading rendered as
 				    "0% remaining" would claim the window is exhausted. */}

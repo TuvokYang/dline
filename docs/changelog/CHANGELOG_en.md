@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- The composer and Moonshot settings now show available funds, cash, vouchers, and today's usage for the current Profile on this device.
 - Before a task starts, the composer can temporarily choose a Plan or Act model, thinking effort or budget, and service tier; starting the task applies those choices.
 - Added the Grok Subscription (`xai-grok`) provider with profile-scoped xAI OAuth sign-in and refresh, shared Grok model and Responses/Chat Completions protocol settings, and subscription plan, weekly/monthly quota window, and positive prepaid balance tracking.
 

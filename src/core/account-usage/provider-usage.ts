@@ -15,7 +15,7 @@ export interface UsageTarget {
 
 export type UsageReading =
     | { kind: "success"; usage: AccountUsage }
-    | { kind: "unsupported" | "unavailable" }
+    | { kind: "unsupported" | "unavailable"; message?: string }
     | { kind: "failed"; message: string }
 
 export function usageKey(target: UsageTarget): string {
@@ -46,6 +46,7 @@ export function usagePolicy({ profile, policy }: UsageTarget): Partial<UsageRefr
             return policy ?? {}
         case "antigravity":
         case "deepseek":
+        case "moonshot":
         case "openai-codex":
         case "xai-grok":
             return policy ?? {}
@@ -69,7 +70,7 @@ function failureReason(error: unknown): string {
 /** Own exactly one provider read. Never start an authentication or billing operation here. */
 export async function readUsage(target: UsageTarget, signal: AbortSignal): Promise<UsageReading> {
     const { profile } = target
-    if ((profile.provider === "opencode" || profile.provider === "deepseek") && !profile.apiKey?.trim()) {
+    if (["opencode", "deepseek", "moonshot"].includes(profile.provider) && !profile.apiKey?.trim()) {
         return { kind: "unavailable" }
     }
     let handler: UsageHandler | undefined
@@ -85,13 +86,14 @@ export async function readUsage(target: UsageTarget, signal: AbortSignal): Promi
         signal.addEventListener("abort", release, { once: true })
         const value = await handler.getAccountUsage()
         if (!value) {
-            if (profile.provider === "openai-codex" || profile.provider === "xai-grok") return { kind: "unavailable" }
+            if (["openai-codex", "xai-grok", "moonshot"].includes(profile.provider)) return { kind: "unavailable" }
             return { kind: "failed", message: "Provider returned no usage reading" }
         }
-        if (value.lastError) return { kind: "failed", message: failureReason(new Error(value.lastError)) }
-        if (value.isAvailable === false && value.remainingBalance === undefined && !value.quotas?.length) {
-            return { kind: "unavailable" }
+        const unavailable = value.isAvailable === false && value.remainingBalance === undefined && !value.quotas?.length
+        if (value.lastError) {
+            return { kind: unavailable ? "unavailable" : "failed", message: failureReason(new Error(value.lastError)) }
         }
+        if (unavailable) return { kind: "unavailable" }
         if (value.remainingBalance !== undefined && !Number.isFinite(value.remainingBalance)) {
             return { kind: "failed", message: "Invalid account balance" }
         }

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- 聊天栏和 Moonshot 设置页可查看账户可用余额、现金、代金券及本机当前 Profile 的今日用量。
 - 未开始任务时，输入栏可为 Plan 和 Act 临时选择模型、思考强度或预算和服务等级，开始任务时应用这些选择。
 - 新增 Grok Subscription（`xai-grok`）订阅 Provider：支持与 `openai-codex` 一致的 Profile 级 xAI OAuth 登录与自动刷新、与 xAI 共享的 Grok 模型与 Responses/Chat Completions 协议配置，以及订阅套餐、周/月配额窗口与正数预付余额查询。
 

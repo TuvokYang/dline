@@ -234,6 +234,11 @@ export class WorkspaceAccountUsageService {
                     break
                 case "unavailable":
                 case "unsupported":
+                    // A rejected credential is not a transient failure. Do not present a prior balance as current.
+                    if (reading.message) {
+                        slot.lastSuccess = undefined
+                        slot.failure = { lastError: reading.message, lastAttemptAt: new Date(started).toISOString() }
+                    }
                     slot.unavailable = true
                     slot.schedule.suspend()
                     break
