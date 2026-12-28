@@ -162,28 +162,13 @@ vscode-dropdown::part(listbox) {
     opacity: 0.4;
 }
 
-/* Context mentions */
-
-/* Needs to match the highlightLayerRef in ChatTextArea for proper positioning */
-.mention-context-textarea-highlight,
+/* Commands and mentions in submitted messages. */
 .mention-context-highlight,
-.mention-context-highlight-with-shadow,
-.slash-command-match-textarea-highlight {
+.mention-context-highlight-with-shadow {
     font-family: var(--vscode-font-family);
     font-size: var(--vscode-editor-font-size);
     /* Must match CHAT_INPUT_LINE_HEIGHT: webviews expose no editor line height. */
     line-height: var(--vscode-editor-line-height, calc(var(--vscode-editor-font-size, 13px) * 1.5));
-}
-
-.mention-context-textarea-highlight {
-    background-color: color-mix(in srgb, var(--vscode-badge-foreground) 30%, transparent);
-    border-radius: 3px;
-    box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--vscode-badge-foreground) 30%, transparent);
-    color: transparent;
-    /* padding: 0.5px;
-	margin: -0.5px;
-	position: relative;
-	bottom: -0.5px; */
 }
 
 .mention-context-highlight {
@@ -195,13 +180,6 @@ vscode-dropdown::part(listbox) {
     background-color: color-mix(in srgb, var(--vscode-badge-foreground) 30%, transparent);
     border-radius: 3px;
     box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--vscode-badge-foreground) 30%, transparent);
-}
-
-.slash-command-match-textarea-highlight {
-    background-color: color-mix(in srgb, var(--vscode-focusBorder) 30%, transparent);
-    border-radius: 3px;
-    box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--vscode-focusBorder) 30%, transparent);
-    color: transparent;
 }
 
 /* Pulse animation for running command indicator */

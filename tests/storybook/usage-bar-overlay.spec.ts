@@ -52,6 +52,8 @@ for (const [theme, story, reading] of [
         await expect(details.getByRole("status")).toContainText("Provider offline")
         await expect(details).toHaveCSS("background-color", surface)
         await expect(trigger).toHaveText(reading)
+        await expect(trigger).not.toHaveCSS("background-color", TRANSPARENT)
+        await details.hover()
         await expect(trigger).toHaveCSS("background-color", TRANSPARENT)
     })
 }

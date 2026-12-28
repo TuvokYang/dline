@@ -1,5 +1,6 @@
 import { type ReactElement, useCallback, useId, useRef, useState } from "react"
 import { checklistSections } from "@/components/common/checklistSections"
+import { ImageHoverContext } from "@/components/common/ImagePreviewTooltip"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { TOOLTIP_OPEN_DELAY_MS } from "@/components/ui/tooltip"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -52,6 +53,7 @@ export function TaskHover({ taskId, text, checklist, children }: TaskHoverProps)
     const { t } = useUiTranslation()
     const detailsId = useId()
     const [open, setOpen] = useState(false)
+    const [overImage, setOverImage] = useState(false)
     const suppressNextFocusOpen = useRef(false)
     const keyboardFocused = useRef(false)
     const pointerMovedInTrigger = useRef(false)
@@ -74,46 +76,53 @@ export function TaskHover({ taskId, text, checklist, children }: TaskHoverProps)
     }, [])
 
     return (
-        <HoverCard onOpenChange={handleOpenChange} open={open} openDelay={TOOLTIP_OPEN_DELAY_MS}>
-            <HoverCardTrigger
-                aria-describedby={detailsId}
-                aria-label={t("chatInput.header.details")}
-                asChild
-                onBlur={() => {
-                    keyboardFocused.current = false
-                    suppressNextFocusOpen.current = false
-                }}
-                onClick={() => {
-                    suppressNextFocusOpen.current = false
-                    pointerMovedInTrigger.current = false
-                    setOpen(false)
-                }}
-                onFocus={() => {
-                    if (suppressNextFocusOpen.current) {
+        <HoverCard onOpenChange={handleOpenChange} open={open && !overImage} openDelay={TOOLTIP_OPEN_DELAY_MS}>
+            <ImageHoverContext.Provider value={setOverImage}>
+                <HoverCardTrigger
+                    aria-describedby={detailsId}
+                    aria-label={t("chatInput.header.details")}
+                    asChild
+                    onBlur={() => {
                         keyboardFocused.current = false
-                        return
-                    }
-                    keyboardFocused.current = true
-                }}
-                onPointerDown={() => {
-                    suppressNextFocusOpen.current = true
-                    keyboardFocused.current = false
-                    pointerMovedInTrigger.current = false
-                    setOpen(false)
-                }}
-                onPointerEnter={() => {
-                    pointerMovedInTrigger.current = false
-                }}
-                onPointerLeave={() => {
-                    pointerMovedInTrigger.current = false
-                    suppressNextFocusOpen.current = false
-                }}
-                onPointerMove={() => {
-                    pointerMovedInTrigger.current = true
-                }}
-                tabIndex={0}>
-                {children}
-            </HoverCardTrigger>
+                        suppressNextFocusOpen.current = false
+                    }}
+                    onClick={() => {
+                        suppressNextFocusOpen.current = false
+                        pointerMovedInTrigger.current = false
+                        setOpen(false)
+                    }}
+                    onFocus={() => {
+                        if (suppressNextFocusOpen.current) {
+                            keyboardFocused.current = false
+                            return
+                        }
+                        keyboardFocused.current = true
+                    }}
+                    onPointerDown={() => {
+                        suppressNextFocusOpen.current = true
+                        keyboardFocused.current = false
+                        pointerMovedInTrigger.current = false
+                        setOpen(false)
+                    }}
+                    onPointerEnter={() => {
+                        pointerMovedInTrigger.current = false
+                    }}
+                    onPointerLeave={() => {
+                        pointerMovedInTrigger.current = false
+                        suppressNextFocusOpen.current = false
+                        // Leaving the entire title must not reveal a suppressed hover.
+                        if (overImage) {
+                            setOpen(false)
+                            setOverImage(false)
+                        }
+                    }}
+                    onPointerMove={() => {
+                        pointerMovedInTrigger.current = true
+                    }}
+                    tabIndex={0}>
+                    {children}
+                </HoverCardTrigger>
+            </ImageHoverContext.Provider>
             <HoverCardContent
                 align="start"
                 arrowClassName="hidden"

@@ -2,15 +2,14 @@ import { ApiProfilesResponse } from "@shared/proto/dline/profile"
 import { spyOn } from "storybook/test"
 import { FileServiceClient, ModelsServiceClient } from "@/services/grpc-client"
 
-/** Only the existing Task Layout preview owns these local model responses. */
-export function mockLayoutModels() {
-    const modelId = "gpt-6.3-astra"
+/** Local model responses for chat layout previews. */
+export function mockLayoutModels(name = "Codex", modelId = "gpt-6.3-astra") {
     const profiles = spyOn(FileServiceClient, "getApiProfiles").mockResolvedValue(
         ApiProfilesResponse.create({
             profiles: [
                 {
                     id: "layout-profile",
-                    name: "Codex",
+                    name,
                     provider: "openai-codex",
                     modelId,
                     openaiCodex: { serviceTier: "auto", serviceTierEnabled: true, reasoning: { effort: "high" } },

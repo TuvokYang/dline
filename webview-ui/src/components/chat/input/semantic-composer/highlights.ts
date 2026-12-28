@@ -4,7 +4,7 @@ import type { ComposerDecoration } from "./dom"
 import type { ComposerProjection } from "./projection"
 
 /** A typed command or mention the catalog recognizes; it runs when sent. */
-export const TYPED_ENTITY_CLASS = "mention-context-textarea-highlight"
+export const TYPED_ENTITY_CLASS = "composer-typed-entity"
 /** A pasted or restored candidate the catalog knows; it is sent as text until the user picks it. */
 export const HELD_CANDIDATE_CLASS = "composer-held-candidate"
 

@@ -26,7 +26,10 @@
     vertical-align: middle;
 }
 
-.semantic-composer .mention-context-textarea-highlight {
+/* This is the editable text itself, not a highlight painted behind a textarea. */
+.semantic-composer .composer-typed-entity {
+    color: inherit;
+    background-color: color-mix(in srgb, currentColor 15%, transparent);
     border-radius: 3px;
 }
 

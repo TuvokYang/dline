@@ -225,7 +225,7 @@ export const UsageBar = () => {
     }
 
     return (
-        <div className="relative inline-flex h-[18.5px] shrink-0 items-center" ref={containerRef}>
+        <div className="relative inline-flex h-[18.5px] max-w-full shrink-0 items-center" ref={containerRef}>
             <Tooltip onOpenChange={handleTooltipOpenChange} open={!open && tooltipOpen}>
                 {!open && tooltipOpen ? (
                     <TooltipContent
@@ -254,12 +254,12 @@ export const UsageBar = () => {
                         aria-expanded={open}
                         aria-haspopup="dialog"
                         aria-label={t("chatRows.usage.trigger")}
-                        className="chat-input-control-outline inline-flex h-[18.5px] min-w-[18.5px] shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent px-1 py-0 text-xs font-medium leading-[18px] text-foreground shadow-none"
+                        className="chat-input-control-outline inline-flex h-[18.5px] min-w-[18.5px] max-w-full cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent px-1 py-0 text-xs font-medium leading-[18px] text-foreground shadow-none transition-colors duration-150 hover:bg-toolbar-hover focus-visible:bg-toolbar-hover"
                         data-chat-input-slot="provider-usage"
                         onClick={handleDetailsClick}
                         onPointerDownCapture={() => setTooltipOpen(false)}
                         type="button">
-                        {quotaSummary}
+                        {quotaSummary && <span className="truncate">{quotaSummary}</span>}
                     </button>
                 </TooltipTrigger>
             </Tooltip>

@@ -148,8 +148,7 @@ const ButtonGroup = styled.div`
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	flex: 1 1 0;
-	min-width: 0;
+	flex-shrink: 0;
 
 	@container composer (max-width: 310px) {
 		gap: var(--compact-control-gap);
@@ -635,7 +634,7 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                         />
                     </div>
                 </div>
-                <div className="composer-toolbar flex items-center gap-2 whitespace-nowrap px-3 pb-2.5 @max-[310px]/composer:gap-(--compact-control-gap) @max-[310px]/composer:px-1">
+                <div className="composer-toolbar flex flex-wrap items-center gap-[4px] whitespace-nowrap px-3 pb-2.5 @max-[310px]/composer:gap-(--compact-control-gap) @max-[310px]/composer:px-1">
                     <ButtonGroup className="z-10 min-h-6">
                         <Tooltip>
                             <TooltipContent>{t("chatInput.composer.addContext")}</TooltipContent>
@@ -675,22 +674,19 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                         <ServersToggleModal editorRef={editorRef} />
 
                         <ClineRulesToggleModal editorRef={editorRef} />
-
-                        <ComposerBoundary editorRef={editorRef}>
-                            <ChatInputRuntimeControls
-                                profileControl={
-                                    <ModelSwitcher
-                                        draft={modeSwitchDraft}
-                                        draftComposer={transitionComposer}
-                                        onOpenSettings={() => navigateToSettings("api-config")}
-                                    />
-                                }
-                            />
-                        </ComposerBoundary>
-
-                        <UsageBar />
                     </ButtonGroup>
-                    {/* Tooltip for Plan/Act toggle remains outside the conditional rendering */}
+                    <ComposerBoundary editorRef={editorRef}>
+                        <ChatInputRuntimeControls
+                            profileControl={
+                                <ModelSwitcher
+                                    draft={modeSwitchDraft}
+                                    draftComposer={transitionComposer}
+                                    onOpenSettings={() => navigateToSettings("api-config")}
+                                />
+                            }
+                        />
+                    </ComposerBoundary>
+                    <UsageBar />
                     <div className="ml-auto flex shrink-0 items-center">
                         <ModeSwitchDialog
                             onCancel={modeSwitchFlow.cancelSwitch}

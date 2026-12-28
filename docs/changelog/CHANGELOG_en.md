@@ -11,6 +11,10 @@
 - Upgraded the xAI provider with Grok 4.7/4.6/4.5/4.3/4.20 models, `/v1/models` remote discovery, Responses API and hosted web search support, and context window, capability, banded pricing, and thinking effort controls.
 
 ### Fixed
+- In narrow views, the composer truncates long profile and model names and wraps controls as needed to keep usage and the mode switch accessible.
+- The usage button now matches neighboring composer buttons on hover and keyboard focus.
+- Hovering over an image in the task title keeps its preview inside the chat column without also showing task details.
+- Recognized slash commands, skills, and `@` mentions now show their text instead of an empty highlight in the composer.
 - Calls without valid explicit authorization are rejected directly instead of showing an approval card that cannot authorize the action.
 - Corrected native tool mode guidance to tell the model to reply directly with complete XML for authorized explicit calls.
 - Explicit slash commands now include user feedback in the instruction block, while Skills and Workflows use their own formats.

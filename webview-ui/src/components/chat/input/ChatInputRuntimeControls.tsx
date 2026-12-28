@@ -8,13 +8,14 @@ interface ChatInputRuntimeControlsProps {
 /** Existing Profile entry followed by Task-local runtime controls in the chat input toolbar. */
 export function ChatInputRuntimeControls({ profileControl }: ChatInputRuntimeControlsProps) {
     return (
-        <div
-            className="flex min-h-[18.5px] min-w-min flex-[0_1_auto] items-center gap-[4px] @max-[310px]/composer:gap-(--compact-control-gap)"
-            data-chat-input-runtime-controls>
-            <div className="min-w-[18.5px] max-w-full flex-[0_1_auto]" data-chat-input-slot="profile">
+        <>
+            {/* Share the toolbar's flex line so names can shrink before fixed actions wrap. */}
+            <div
+                className="min-w-[18.5px] max-w-max flex-[1_1_3rem] @max-[310px]/composer:flex-none"
+                data-chat-input-slot="profile">
                 {profileControl}
             </div>
             <TaskRuntimeControls />
-        </div>
+        </>
     )
 }

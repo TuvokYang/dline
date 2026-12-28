@@ -206,7 +206,7 @@ export function TaskRuntimeControls() {
             />
             {(supportsEffort || supportsBudget) && (
                 <div
-                    className="flex h-[18.5px] min-w-[18.5px] max-w-full flex-[0_1_auto] items-center justify-center"
+                    className="flex h-[18.5px] min-w-[18.5px] max-w-full shrink-0 items-center justify-center"
                     data-chat-input-slot="thinking">
                     <Select onValueChange={updateThinking} value={thinkingValue}>
                         <Tooltip>
@@ -249,7 +249,7 @@ export function TaskRuntimeControls() {
                     {thinkingValue === "budget" && supportsBudget && (
                         <input
                             aria-label={t("chatInput.runtime.thinkingBudget")}
-                            className="w-20 rounded-sm border border-dropdown-border bg-input-background px-1 py-0.5 text-xs text-input-foreground"
+                            className="w-20 min-w-0 rounded-sm border border-dropdown-border bg-input-background px-1 py-0.5 text-xs text-input-foreground"
                             max={maxBudget}
                             min={minBudget}
                             onBlur={commitBudget}
@@ -265,7 +265,7 @@ export function TaskRuntimeControls() {
             )}
             {supportsServiceTier ? <TaskServiceTierControl onSelect={updateServiceTier} value={configuredServiceTier} /> : null}
             {error && (
-                <span className="text-[10px] text-error" role="status" title={error}>
+                <span className="min-w-0 wrap-anywhere whitespace-normal text-[10px] text-error" role="status" title={error}>
                     {error}
                 </span>
             )}

@@ -8,6 +8,7 @@ import { createStorybookDecorator } from "@/config/StorybookDecorator"
 import { sampleImage } from "@/config/storybook/toolCardSamples"
 import { FileServiceClient } from "@/services/grpc-client"
 import { InputQueuePanel, type InputQueuePanelEntry } from "./input/InputQueuePanel"
+import TaskHeader from "./task-header/TaskHeader"
 import UserMessage from "./UserMessage"
 
 /*
@@ -143,6 +144,29 @@ type Story = StoryObj<typeof HistoryCards>
 
 /** Hover the chip / thumbnail to see the enlarged preview. */
 export const HistoryCardsStory: Story = { name: "History cards" }
+
+export const TaskTitle: Story = {
+    decorators: [createStorybookDecorator({ expandTaskHeader: true }, "max-w-none")],
+    render: () => (
+        <div className="view-column h-[90vh]" data-testid="chat-column">
+            <TaskHeader
+                doesModelSupportPromptCache={false}
+                onClose={async () => {}}
+                task={{
+                    ts: 1,
+                    type: "say",
+                    say: "task",
+                    text: structuredRow.text,
+                    submittedInputs: structuredRow.submittedInputs,
+                }}
+                taskId="storybook-task"
+                tokensIn={0}
+                tokensOut={0}
+                totalCost={0}
+            />
+        </div>
+    ),
+}
 
 export const InputQueueStory: Story = {
     name: "Input queue",

@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState } from "react"
 import { expect, spyOn, userEvent, waitFor, within } from "storybook/test"
 import { ChatGrouping } from "@/components/chat/chat-view/hooks/useGroupedChatRows"
 import { type ChatStoryStateOverrides, createChatStoryState } from "@/config/storybook/chatStoryFixtures"
+import { composerState, mockComposer } from "@/config/storybook/composerPreview"
 import { mockLayoutModels } from "@/config/storybook/layoutModels"
 import { useLayoutTrajectory } from "@/config/storybook/layoutTrajectory"
 import { layoutWorkspaces } from "@/config/storybook/layoutWorkspaces"
@@ -1638,6 +1639,21 @@ export const TaskLayout: Story = {
         )
         await userEvent.keyboard("{Escape}")
     },
+}
+
+export const ComposerToolbar: Story = {
+    beforeEach: mockComposer,
+    decorators: [
+        createStoryDecorator({
+            ...composerState,
+            clineMessages: [createMessage(1, "say", "user_feedback", "检查输入区布局。")],
+        }),
+    ],
+    render: () => (
+        <UiLanguageProvider language="zh-CN">
+            <MockApp />
+        </UiLanguageProvider>
+    ),
 }
 
 export const SteeringQueue: Story = {
