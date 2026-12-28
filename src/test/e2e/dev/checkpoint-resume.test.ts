@@ -19,10 +19,14 @@ async function restoreFirst(sidebar: Frame, label: string): Promise<void> {
     await checkpoint.scrollIntoViewIfNeeded()
     await checkpoint.hover()
     await checkpoint.getByRole("button", { name: "Restore", exact: true }).click()
-    if (label !== "Restore Files & Task") {
-        await sidebar.getByText("More options", { exact: true }).click()
+    const menu = sidebar.getByRole("group", { name: "Restore", exact: true })
+    const actions = menu.getByRole("button", { name: /^Restore / })
+    await expect(actions).toHaveText(["Restore Task Only"])
+    if (label !== "Restore Task Only") {
+        await menu.getByRole("button", { name: "More options", exact: true }).click()
+        await expect(actions).toHaveText(["Restore Task Only", "Restore Files Only", "Restore Files & Task"])
     }
-    const option = sidebar.getByRole("button", { name: label, exact: true })
+    const option = menu.getByRole("button", { name: label, exact: true })
     await expect(option).toBeEnabled({ timeout: 10_000 })
     await option.click()
     await expect(option).not.toBeVisible({ timeout: 30_000 })

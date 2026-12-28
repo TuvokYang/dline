@@ -60,8 +60,6 @@ export const BrowserSettingsSection: React.FC<BrowserSettingsSectionProps> = ({ 
     const [connectionStatus, setConnectionStatus] = useState<boolean | null>(null)
     const [relaunchResult, setRelaunchResult] = useState<{ success: true } | { success: false; message: string } | null>(null)
     const [debugMode, setDebugMode] = useState(false)
-    const [isBundled, setIsBundled] = useState(false)
-    const [detectedChromePath, setDetectedChromePath] = useState<string | null>(null)
 
     // Auto-clear relaunch result message after 15 seconds
     useEffect(() => {
@@ -72,18 +70,6 @@ export const BrowserSettingsSection: React.FC<BrowserSettingsSectionProps> = ({ 
             return () => clearTimeout(timer)
         }
     }, [relaunchResult])
-
-    // Request detected Chrome path on mount
-    useEffect(() => {
-        BrowserServiceClient.getDetectedChromePath(EmptyRequest.create({}))
-            .then((result) => {
-                setDetectedChromePath(result.path)
-                setIsBundled(result.isBundled)
-            })
-            .catch((error) => {
-                console.error("Error getting detected Chrome path:", error)
-            })
-    }, [])
 
     // Function to check connection once without changing UI state immediately
     const checkConnectionOnce = useCallback(() => {
@@ -259,7 +245,7 @@ export const BrowserSettingsSection: React.FC<BrowserSettingsSectionProps> = ({ 
                                     color: "var(--vscode-descriptionForeground)",
                                     margin: "0 0 6px 0px",
                                 }}>
-                                {t("settings.ui.browser.chromeHelp", { path: detectedChromePath ?? "", bundled: isBundled })}
+                                {t("settings.ui.browser.chromeHelp")}
                                 {browserSettings.remoteBrowserEnabled ? (
                                     <>
                                         {" "}

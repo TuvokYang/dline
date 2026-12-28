@@ -1,3 +1,4 @@
+import { reduceTurn } from "./machines/turn"
 import type { BlockId, DialogActionRule, DialogInteraction, TaskState } from "./types"
 
 /**
@@ -61,6 +62,45 @@ export function restorableApprovals(state: Pick<TaskState, "turn" | "dialog">): 
             )
         }),
     )
+}
+
+/** Only a verified proposal with an accepted reject action can become user feedback. */
+export function settleRestoredApprovals(
+    state: TaskState,
+    refused: ReadonlySet<BlockId>,
+    declined: readonly BlockId[] = [],
+): TaskState {
+    if (!refused.size && !declined.length) return state
+    let turn = state.turn
+    for (const blockId of declined) {
+        const dialog = state.dialog.approvalsByBlock[blockId]
+        turn = reduceTurn(turn, {
+            type: "approval.responded",
+            generation: state.generation,
+            interactionId: dialog.interactionId,
+            turnId: dialog.turnId,
+            blockId,
+            approved: false,
+            feedbackRef: dialog.acceptedResponse?.draftRef,
+        }).state
+    }
+    const manualApprovalBlockIds = turn.manualApprovalBlockIds.filter((id) => !refused.has(id))
+    return {
+        ...state,
+        turn: {
+            ...turn,
+            manualApprovalBlockIds,
+            blocks: turn.blocks.map((block) =>
+                refused.has(block.blockId) ? { ...block, phase: "rejected" as const, deniedByUser: undefined } : block,
+            ),
+        },
+        dialog: {
+            ...state.dialog,
+            approvalsByBlock: Object.fromEntries(
+                Object.entries(state.dialog.approvalsByBlock).filter(([id]) => manualApprovalBlockIds.includes(id)),
+            ),
+        },
+    }
 }
 
 /** Plan the dialog a stopped task offers so the user can put it back to work. */

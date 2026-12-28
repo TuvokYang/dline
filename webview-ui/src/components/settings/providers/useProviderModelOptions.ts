@@ -1,129 +1,91 @@
-import type { ModelInfo } from "@shared/proto/dline/models"
-import { ProviderModelsRequest } from "@shared/proto/dline/models"
-import { useCallback, useMemo } from "react"
-import { ModelsServiceClient } from "@/services/grpc-client"
+import { type AvailableModelsResponse, ModelInfo } from "@shared/proto/dline/models"
+import type { ApiProfile } from "@shared/proto/dline/profile"
+import { resolveProfileCatalogKey, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { withTaskModel } from "@shared/providers/task-model"
+import { useContext, useEffect, useMemo, useSyncExternalStore } from "react"
+import { ExtensionStateContext } from "@/context/ExtensionStateContext"
+import { profileCatalog, refreshModelList } from "@/services/model-catalog"
 import type { ModelRefresh } from "../common/ModelRefreshButton"
-import { useModelProbe } from "./useModelProbe"
-import { type ProviderModelsResult, useProviderModels } from "./useProviderModels"
 
-/**
- * Where a picker entry came from.
- *
- * `catalog` entries carry pricing and capabilities the local registry ships.
- * `remote` entries exist only in the vendor's listing, so the picker marks
- * them as newly discovered without inventing capabilities or prices.
- */
 export type ModelOptionOrigin = "catalog" | "remote"
 
-export interface ProviderModelOptions extends ProviderModelsResult {
-    /**
-     * Local catalog entries merged with the ids the provider currently lists.
-     * Catalog metadata wins, so remote discovery only adds models the local
-     * registry does not know about yet.
-     */
-    options: Record<string, ModelInfo>
-    /** The current connection's listing before catalog defaults are applied. */
-    discoveredModels: Record<string, ModelInfo>
-    /**
-     * Origin per option id. The picker reads this to badge models the local
-     * catalog does not know about; ids missing from the map are free-form
-     * entries the user typed.
-     */
-    optionOrigins: Record<string, ModelOptionOrigin>
-    modelRefresh: ModelRefresh
-    listingError?: Error
+/** Index for metadata lookup only. The server's array remains the sole presentation order. */
+function indexChoices(response?: AvailableModelsResponse) {
+    const group = response?.providers[0]
+    const options = group?.models ?? []
+    const models = Object.fromEntries(options.map((model) => [model.id, model]))
+    const defaultModelId = group?.defaultModelId || options[0]?.id || ""
+    const listed = new Set(response?.status?.listedIds)
+    const custom = new Set(response?.status?.customIds)
+    const optionOrigins: Record<string, ModelOptionOrigin> = Object.create(null)
+    for (const { id } of options) {
+        if (!custom.has(id)) optionOrigins[id] = listed.has(id) ? "remote" : "catalog"
+    }
+    return {
+        options,
+        models,
+        optionOrigins,
+        defaultModelId,
+        modelInfoSaneDefaults: models[defaultModelId] ?? options[0] ?? ModelInfo.create(),
+        imageModels: group?.imageModels ?? [],
+        defaultImageModelId: group?.defaultImageModelId ?? "",
+    }
 }
 
-export interface ProviderModelOptionsInput {
-    providerId: string
-    /**
-     * Reads the profile's stored secret when the form has no API key of its
-     * own, which is the normal case because keys live in secrets rather than
-     * on the profile. Without it the listing falls back to whichever profile
-     * of the provider happens to hold a key.
-     */
-    profileId?: string
-    /** Unsaved base URL from the settings form; empty falls back to saved credentials. */
-    baseUrl?: string
-    /** Unsaved API key from the settings form; empty falls back to saved credentials. */
-    apiKey?: string
-    /** Kept in the list so the current selection stays visible before a listing returns. */
-    selectedModelId?: string
-    /** An account-scoped listing can return declared metadata instead of IDs alone. */
-    listModels?: (forceRefresh: boolean) => Promise<readonly ModelInfo[]>
-    listingEnabled?: boolean
-    /** Some sources require a confirmed login before automatic discovery can start. */
-    checkOnOpen?: boolean
+/** Passive rows can observe a mounted editor's snapshot without issuing a catalog RPC per Profile. */
+function useProfileCatalog(profile: ApiProfile | undefined, intent: "observe" | "read") {
+    const state = useContext(ExtensionStateContext)
+    const profileId = profile?.provider ? profile.id : ""
+    const key = profile && resolveProfileCatalogKey(profile)
+    const catalog = profileCatalog(profileId, state?.profileCatalogRevision ?? 0)
+    const version = state?.providersVersion ?? 0
+    const favorites = JSON.stringify(state?.favoritedModelIds ?? [])
+    const snapshot = useSyncExternalStore(catalog.subscribe, catalog.getSnapshot)
+    useEffect(() => {
+        if (intent === "read") void catalog.read(version, favorites)
+    }, [catalog, version, favorites, intent])
+    const response = snapshot.response?.providers[0]?.provider === key ? snapshot.response : undefined
+    return { catalog, snapshot, response, profileId }
 }
 
-/**
- * The model picker's data source.
- *
- * A provider's models come from two places: the local catalog, which carries
- * pricing and capabilities, and the vendor's listing endpoint, which knows
- * about models released after the catalog was written. Both belong in the same
- * dropdown, so the merge lives here instead of in each provider component.
- */
-export function useProviderModelOptions({
-    providerId,
-    profileId,
-    baseUrl,
-    apiKey,
-    selectedModelId,
-    listModels,
-    listingEnabled = true,
-    checkOnOpen = true,
-}: ProviderModelOptionsInput): ProviderModelOptions {
-    const catalog = useProviderModels(providerId)
-    const remoteOnly = (providerId === "anthropic" || providerId === "openai") && Boolean(baseUrl?.trim())
-
-    const probe = useCallback(
-        async (forceRefresh: boolean) => {
-            if (listModels) return listModels(forceRefresh)
-            const response = await ModelsServiceClient.refreshProviderModels(
-                ProviderModelsRequest.create({ providerId, profileId, baseUrl, apiKey, forceRefresh }),
-            )
-            return response.values
-        },
-        [apiKey, baseUrl, listModels, profileId, providerId],
-    )
-
-    const {
-        models: discovered,
-        modelRefresh,
-        error: listingError,
-    } = useModelProbe({
-        probe,
-        credentialsKey: `${providerId}|${profileId ?? ""}|${baseUrl ?? ""}|${apiKey ?? ""}|${listingEnabled}`,
-        openKey: checkOnOpen ? JSON.stringify([providerId, profileId]) : undefined,
-        enabled: listingEnabled,
-    })
-
-    const options = useMemo<Record<string, ModelInfo>>(() => {
-        // A custom OpenAI/Anthropic endpoint owns its catalog: local entries must not
-        // be mixed into what its remote listing returned.
-        const merged: Record<string, ModelInfo> = remoteOnly ? { ...discovered } : { ...discovered, ...catalog.models }
-        if (!remoteOnly && selectedModelId && !merged[selectedModelId]) {
-            merged[selectedModelId] = { id: selectedModelId, name: selectedModelId }
+/** Only an explicit temporary model needs a catalog read independent of the active picker. */
+export function useSelectedModel(profile: ApiProfile | undefined, modelId?: string) {
+    const borrowed = modelId && modelId !== profile?.modelId
+    const { response } = useProfileCatalog(profile, borrowed ? "read" : "observe")
+    const options = response?.providers[0]?.models
+    return useMemo(() => {
+        if (!profile) return undefined
+        if (borrowed) {
+            const { models, defaultModelId } = indexChoices(response)
+            const catalog = { models, defaultModelId }
+            return resolveProfileModelInfo(withTaskModel(profile, modelId, catalog), catalog)
         }
-        return merged
-    }, [catalog.models, discovered, remoteOnly, selectedModelId])
+        const declared = options?.find((model) => model.id === profile.modelId)
+        return resolveProfileModelInfo(profile, declared ? { models: { [declared.id]: declared } } : undefined)
+    }, [profile, borrowed, modelId, options, response])
+}
 
-    // The merged record loses each id's source because catalog metadata
-    // overwrites the synthesized entry, so the origin is derived from the
-    // catalog membership rather than from a flag on the merged value.
-    const optionOrigins = useMemo<Record<string, ModelOptionOrigin>>(() => {
-        const origins: Record<string, ModelOptionOrigin> = {}
-        for (const id of Object.keys(discovered)) {
-            origins[id] = "remote"
-        }
-        if (!remoteOnly) {
-            for (const id of Object.keys(catalog.models)) {
-                origins[id] = "catalog"
+/** Subscribing or changing versions can only read. The command is exclusively a button handler. */
+export function useProviderModelOptions(profile?: ApiProfile, command?: () => Promise<unknown>) {
+    const { catalog, snapshot, response, profileId } = useProfileCatalog(profile, "read")
+    const choices = useMemo(() => indexChoices(response), [response])
+    const failed = Boolean(snapshot.error || response?.status?.refreshFailed)
+    const modelRefresh: ModelRefresh = {
+        refreshing: Boolean(snapshot.manual || response?.status?.refreshing),
+        result: failed ? { status: "failed" } : undefined,
+        onRefresh: async () => {
+            if (!profileId || catalog.getSnapshot().manual) return
+            catalog.update({ manual: true, error: undefined })
+            try {
+                if (command) await command()
+                else await refreshModelList(profileId)
+                await catalog.read(undefined, undefined, true)
+            } catch (error) {
+                catalog.update({ error: error instanceof Error ? error : new Error("Model refresh failed") })
+            } finally {
+                catalog.update({ manual: false })
             }
-        }
-        return origins
-    }, [catalog.models, discovered, remoteOnly])
-
-    return { ...catalog, options, optionOrigins, modelRefresh, listingError, discoveredModels: discovered }
+        },
+    }
+    return { ...choices, modelRefresh, status: response?.status, error: snapshot.error, loading: !response && !failed }
 }

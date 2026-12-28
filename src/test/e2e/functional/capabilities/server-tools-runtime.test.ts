@@ -323,10 +323,9 @@ async function expectWebLayout(card: Locator, results: Locator, long = false): P
     const area = await card.evaluate((element) => {
         const scroller = element.closest('[data-virtuoso-scroller="true"]')
         if (!scroller) throw new Error("Web card is outside the message area")
-        return { card: element.getBoundingClientRect().height, viewport: window.innerHeight }
+        return { height: scroller.getBoundingClientRect().height, card: element.getBoundingClientRect().height }
     })
-    // Chat cards cap at 60% of the viewport and scroll internally instead of fitting the message area.
-    expect(area.card).toBeLessThanOrEqual(area.viewport * 0.6 + 0.5)
+    expect(area.card).toBeLessThanOrEqual(area.height * 0.8 + 0.5)
     await expect(results).toHaveCSS("overflow-y", "auto")
     if (long) {
         const position = await results.evaluate((element) => {
@@ -1310,21 +1309,8 @@ const checkpointRestoreWebFetchStep = step(
         const restoreButton = restoreCheckpointControl.getByRole("button", { name: "Restore", exact: true })
         await expect(restoreButton).toBeVisible({ timeout: 3_000 })
         await restoreButton.click({ timeout: 3_000 })
-        const moreOptions = sidebar.getByText("More options", { exact: true })
         const restoreTaskButton = sidebar.getByRole("button", { name: "Restore Task Only", exact: true })
-        await expect
-            .poll(
-                async () =>
-                    (await moreOptions.isVisible())
-                        ? "more-options"
-                        : (await restoreTaskButton.isVisible())
-                          ? "task-only"
-                          : "pending",
-                { timeout: 5_000 },
-            )
-            .toMatch(/^(more-options|task-only)$/)
-        if (await moreOptions.isVisible()) await moreOptions.click()
-        await expect(restoreTaskButton).toBeVisible()
+        await expect(restoreTaskButton).toBeVisible({ timeout: 5_000 })
         const restoreStartedAt = Date.now()
         await restoreTaskButton.click()
 
@@ -2024,8 +2010,7 @@ const preToolUseCancellationStep = step(
         await sendTask(sidebar, taskText)
 
         const fetchCard = sidebar.getByTestId("web-fetch-card").filter({ hasText: url })
-        // The hook runs a real PowerShell script on Windows, which can outlast the default expectation budget.
-        await expect(fetchCard.getByText(errorMessage, { exact: true })).toBeVisible({ timeout: 30_000 })
+        await expect(fetchCard.getByText(errorMessage, { exact: true })).toBeVisible()
         await expect(fetchCard).toHaveCount(1)
         await expect(fetchCard.getByTestId("web-fetch-results")).toHaveCount(0)
         await expect(sidebar.getByText("Approve", { exact: true })).toHaveCount(0)

@@ -6,7 +6,6 @@ import { cn } from "@/lib/utils"
 
 /** Product-owned tips; the message key keeps the rotating choice stable across a language switch. */
 const FEATURE_TIP_KEYS = [
-    "chatRows.tips.doubleCheck",
     "chatRows.tips.rules",
     "chatRows.tips.planMode",
     "chatRows.tips.mentions",

@@ -2,16 +2,20 @@
  * Unit tests for ModelRegistry.
  */
 
+import { getProfileModelInfo, resolveTaskProfile } from "@core/api/model-info"
 import { resolveOpenRouterReasoning } from "@core/api/providers/openrouter/reasoning"
 import { resolveVercelReasoning } from "@core/api/providers/vercel-ai-gateway/reasoning"
 import type { Controller } from "@core/controller"
+import * as profileStore from "@core/controller/file/getApiProfiles"
 import { getAvailableModels } from "@core/controller/models/getAvailableModels"
 import { refreshModelCatalog } from "@core/controller/models/refreshModelCatalog"
+import { refreshOpenAiCodexModels } from "@core/controller/models/refreshOpenAiCodexModels"
 import { refreshProviderModels } from "@core/controller/models/refreshProviderModels"
 import { mockFetchForTesting } from "@shared/net"
-import type { ProviderModelsRequest } from "@shared/proto/dline/models"
+import { type ModelInfo, OpenAiCodexModelsRequest, type ProviderModelsRequest } from "@shared/proto/dline/models"
 import { ApiFormat, ServerTool } from "@shared/proto/dline/models/metadata"
 import { ApiProfile } from "@shared/proto/dline/profile"
+import { OpenCodeMode } from "@shared/proto/dline/provider/opencode"
 import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
 import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
 import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
@@ -21,9 +25,13 @@ import * as path from "path"
 import { afterEach, beforeEach, describe, it, vi } from "vitest"
 import { openAiCodexOAuthManager } from "@/integrations/openai-codex/oauth"
 import { ModelRegistry } from "../ModelRegistry"
+import { readProfileModels } from "../profile-models"
 import { persistProviderCatalog } from "../provider-catalog-storage"
+import { discoverCodexModels } from "../remote/codex-models"
+import { listingCacheKey, writeCachedListing } from "../remote/listing-cache"
 import { discoverProviderModels } from "../remote/model-refresh"
 import { OpenAiCodexModelSource } from "../remote/vendors/openai-codex"
+import { openAiCodexClientVersionResolver } from "../remote/vendors/openai-codex-client-version"
 
 /**
  * Wait for a watcher-driven effect the test cannot await directly.
@@ -293,6 +301,15 @@ describe("ModelRegistry", () => {
         })
     })
 
+    async function profileGroup(provider: string, mode?: OpenCodeMode) {
+        const profile = ApiProfile.create({ id: "test-profile", provider, opencode: mode ? { mode } : undefined })
+        vi.spyOn(profileStore, "readApiProfilesFresh").mockResolvedValue([profile])
+        const controller = { stateManager: { getGlobalStateKey: () => [] } } as unknown as Controller
+        const response = await getAvailableModels(controller, { profileId: profile.id })
+        expect(response.providers).to.have.length(1)
+        return response.providers[0]
+    }
+
     describe("getAllModels", () => {
         it("projects an alternative catalog through the models RPC without creating a selectable provider", async () => {
             await fsPromises.writeFile(
@@ -307,17 +324,18 @@ describe("ModelRegistry", () => {
             await registry.initialize()
             await registry.waitForDeferredProviders()
 
-            const response = await getAvailableModels({} as never)
             expect(registry.getAllProviders().map(({ provider }) => provider)).to.deep.equal(["opencode", "openai"])
-            expect(response.providers.map(({ provider }) => provider)).to.deep.equal([
+            expect(registry.getAllModels().map(({ provider }) => provider)).to.deep.equal([
                 "opencode-console",
                 "opencode-go",
                 "openai",
             ])
-            expect(response.providers[0].models.map((model) => model.id)).to.deep.equal(["console-only"])
-            // The Go catalog declares no model of its own; it is populated by
-            // discovery, so an empty stored catalog reads back empty.
-            expect(response.providers[1].models).to.deep.equal([])
+            const primary = await profileGroup("opencode")
+            expect(primary.provider).to.equal("opencode-console")
+            expect(primary.models.map((model) => model.id)).to.deep.equal(["console-only"])
+            const go = await profileGroup("opencode", OpenCodeMode.OPEN_CODE_MODE_GO)
+            expect(go.provider).to.equal("opencode-go")
+            expect(go.models).to.deep.equal([])
         })
 
         it("loads vercel.json under the Vercel provider ID and ignores the legacy duplicate", async () => {
@@ -435,6 +453,115 @@ describe("ModelRegistry", () => {
         })
     })
 
+    describe("Profile choices", () => {
+        it("reads only the matching OpenAI snapshot after restart, preserving provider order and declared limits", async () => {
+            const baseUrl = "https://saved.invalid/v1"
+            const profile = ApiProfile.create({ id: "first", provider: "openai", modelId: "gpt-6.3-astra", baseUrl })
+            const key = listingCacheKey({ catalogKey: "openai", profileId: profile.id, baseUrl })
+            await writeCachedListing(key, "openai", {
+                fetchedAt: 1,
+                models: { zebra: { id: "zebra" }, "gpt-6.3-astra": { id: "gpt-6.3-astra" }, alpha: { id: "alpha" } },
+            })
+            await registry.initialize()
+            const network = vi.fn(async () => new Response(null, { status: 503 }))
+            await mockFetchForTesting(network, async () => {
+                const read = (id: string) => readProfileModels({ ...profile, id }, { profileId: id, baseUrl })
+                const expected = ["alpha", "gpt-6.3-astra", "zebra"]
+                const result = await read(profile.id)
+                expect(result.models.map((item) => item.id)).to.deep.equal(expected)
+                expect(result.models[1].capabilities?.contextWindow).to.equal(1_050_000)
+                expect(result.listedIds).to.deep.equal(["alpha", "zebra"])
+                expect(result.fetchedAt).to.equal(1)
+                const disconnected = await read("different-profile")
+                expect(disconnected.models.map((item) => item.id)).not.to.deep.equal(expected)
+                expect(disconnected.models).to.have.length(0)
+                const local = await readProfileModels({ ...profile, baseUrl: undefined }, { profileId: profile.id })
+                expect(local.models.map((item) => item.id)).to.include.members(["gpt-6.2-sol", "gpt-6.3-astra"])
+                expect(local.models.map((item) => item.id)).not.to.include("zebra")
+            })
+            expect(network.mock.calls).to.have.length(0)
+        })
+
+        it("completes listed and manual IDs without publishing metadata as candidates or crossing routes", async () => {
+            await registry.initialize()
+            const connection = { profileId: "private", baseUrl: "https://private.invalid/v1" }
+            const id = "maker/engine"
+            const profile = ApiProfile.create({
+                id: connection.profileId,
+                provider: "openai",
+                baseUrl: connection.baseUrl,
+                modelId: id,
+                openai: { customModelEnabled: true, capabilities: { contextWindow: 8000, supportsImages: false } },
+            })
+            const key = listingCacheKey({ ...connection, catalogKey: "openai" })
+            await writeCachedListing(key, "openai", {
+                fetchedAt: 1,
+                models: { [id]: { id, capabilities: { contextWindow: 16000, supportsTools: false } } },
+            })
+            const provider = new Map<string, ModelInfo>([
+                [id, { id, apiFormats: [ApiFormat.OPENAI_CHAT], capabilities: { supportsTools: true, maxTokens: 4000 } }],
+                ["manual", { id: "manual", capabilities: { contextWindow: 1000, supportsPromptCache: false } }],
+                ["alias", { id: "different", capabilities: { maxTokens: 5000 } }],
+            ])
+            const manufacturer = new Map<string, ModelInfo>([
+                [
+                    "engine",
+                    {
+                        id: "engine",
+                        apiFormats: [ApiFormat.OPENAI_RESPONSES],
+                        pricing: { currency: "USD", strategy: { flat: { prices: { inputPrice: 3 } } } },
+                        capabilities: { maxTokens: 12000, supportsImages: true, tools: [ServerTool.WEB_SEARCH] },
+                    },
+                ],
+            ])
+            const version = registry.version
+            const metadata = new Map([
+                ["openai", provider],
+                ["maker", manufacturer],
+            ])
+            registry.publishMetadata(metadata)
+            expect(registry.version).to.be.greaterThan(version)
+            const network = vi.fn(async () => new Response(null, { status: 503 }))
+            await mockFetchForTesting(network, async () => {
+                const choices = await readProfileModels(profile, connection)
+                expect(choices.models.map(({ id }) => id)).to.deep.equal([id])
+                expect(choices.models[0].capabilities).to.include({ contextWindow: 16000, maxTokens: 4000, supportsTools: false })
+                expect(choices.models[0].capabilities?.supportsImages).to.equal(true)
+                expect(choices.models[0].capabilities?.tools).to.equal(undefined)
+                expect(choices.models[0].pricing).to.equal(undefined)
+                const effective = getProfileModelInfo(profile)
+                expect(effective.id).to.equal(id)
+                expect(effective.apiFormats).to.deep.equal([ApiFormat.OPENAI_CHAT])
+                expect(effective.capabilities).to.include({ contextWindow: 8000, maxTokens: 4000, supportsImages: false })
+                const manual = getProfileModelInfo(resolveTaskProfile(profile, "manual"))
+                expect(manual.capabilities).to.include({ contextWindow: 1000, supportsPromptCache: false })
+                for (const other of ["alias", "other/engine", "maker/engine-extra", "constructor", "__proto__"]) {
+                    const miss = getProfileModelInfo(resolveTaskProfile(profile, other))
+                    expect(miss.id).to.equal(other)
+                    expect(miss.capabilities?.maxTokens).to.equal(undefined)
+                    expect(miss.pricing).to.equal(undefined)
+                }
+                const other = getProfileModelInfo({ ...profile, id: "another", openai: undefined })
+                expect(other.capabilities?.contextWindow).to.equal(undefined)
+                expect(registry.getProviderCatalog("openai")?.models[id]).to.equal(undefined)
+                expect((await readProfileModels(profile, connection)).models.map((model) => model.id)).to.deep.equal([id])
+            })
+            expect(network.mock.calls).to.have.length(0)
+        })
+
+        it("keeps provider-specific filtering and favorites in the shared list", async () => {
+            const catalogKey = "openrouter"
+            await writeCachedListing(listingCacheKey({ catalogKey }), catalogKey, {
+                fetchedAt: 1,
+                models: { zebra: { id: "zebra" }, alpha: { id: "alpha" }, "cline/hidden": { id: "cline/hidden" } },
+            })
+            await registry.initialize()
+            const profile = ApiProfile.create({ id: "router-profile", provider: catalogKey })
+            const result = await readProfileModels(profile, { profileId: profile.id }, ["zebra"])
+            expect(result.models.map((item) => item.id)).to.deep.equal(["zebra", "alpha"])
+        })
+    })
+
     describe("getProviderModels", () => {
         it("rereads a local-only catalog without querying a vendor", async () => {
             const provider = "local-catalog-test"
@@ -449,10 +576,7 @@ describe("ModelRegistry", () => {
                         models: { [id]: { id } },
                     }),
                 )
-            const modelIds = async () =>
-                (await getAvailableModels({} as Controller)).providers
-                    .find((group) => group.provider === provider)
-                    ?.models.map(({ id }) => id)
+            const modelIds = async () => (await profileGroup(provider)).models.map(({ id }) => id)
             await writeCatalog("previous-model")
             await registry.initialize()
             expect(await modelIds()).to.deep.equal(["previous-model"])
@@ -538,9 +662,8 @@ describe("ModelRegistry", () => {
             )
             expect(discovered.values).to.deep.equal([])
 
-            const settings = await getAvailableModels({} as Controller)
-            const openai = settings.providers.find((group) => group.provider === "openai")
-            const astra = openai?.models.find((model) => model.id === "gpt-6.3-astra")
+            const openai = await profileGroup("openai")
+            const astra = openai.models.find((model) => model.id === "gpt-6.3-astra")
             expect(astra?.apiFormats).to.deep.equal([ApiFormat.OPENAI_RESPONSES])
             expect(astra?.capabilities?.contextWindow).to.equal(1_050_000)
             expect(astra?.capabilities?.thinking?.persistentSupported).to.equal(true)
@@ -584,6 +707,43 @@ describe("ModelRegistry", () => {
             expect(model("gpt-6.5-astra").capabilities?.supportsTools).to.equal(false)
             expect(model("gpt-6.5-astra").capabilities?.tools).to.include(ServerTool.WEB_SEARCH)
             expect(model("private").capabilities?.supportsTools).to.equal(true)
+        })
+
+        it("shares the subscription listing across picker and runtime reads until expiry, manual refresh or account change", async () => {
+            const profileId = "subscription-profile"
+            vi.spyOn(profileStore, "readApiProfilesFresh").mockResolvedValue([
+                ApiProfile.create({ id: profileId, provider: "openai-codex", enabled: true }),
+            ])
+            const credential = { accessToken: "test-token", accountId: "account-a", expires: 1_900_000_000_000 }
+            vi.spyOn(openAiCodexOAuthManager, "getCredentialContext").mockResolvedValue(credential)
+            vi.spyOn(openAiCodexClientVersionResolver, "resolve").mockResolvedValue("0.177.4")
+            const read = async (forceRefresh = false) => {
+                const request = OpenAiCodexModelsRequest.create({ profileId, forceRefresh })
+                const response = await refreshOpenAiCodexModels({} as Controller, request)
+                return response.models.map((model) => model.id)
+            }
+            const requests: (string | null)[] = []
+            const clock = vi.spyOn(Date, "now").mockReturnValue(1_000)
+            await mockFetchForTesting(
+                async (_, init) => {
+                    requests.push(new Headers(init?.headers).get("ChatGPT-Account-Id"))
+                    return Response.json({ models: [{ slug: `preset-${requests.length}` }] })
+                },
+                async () => {
+                    expect(await read()).to.deep.equal(["preset-1"])
+                    clock.mockReturnValue(1_000 + MODEL_LIST_TTL_MS - 1)
+                    expect(Object.keys(await discoverCodexModels(profileId, credential))).to.deep.equal(["preset-1"])
+                    expect(await read()).to.deep.equal(["preset-1"])
+                    clock.mockReturnValue(1_000 + MODEL_LIST_TTL_MS)
+                    expect(await read()).to.deep.equal(["preset-2"])
+                    expect(await read(true)).to.deep.equal(["preset-3"])
+                    expect(await read()).to.deep.equal(["preset-3"])
+                    credential.accountId = "account-b"
+                    expect(await read()).to.deep.equal(["preset-4"])
+                },
+            )
+            expect(requests).to.deep.equal(["account-a", "account-a", "account-a", "account-b"])
+            expect(await fsPromises.readdir(tempDir)).not.to.include("openai-codex.json")
         })
 
         it("decodes subscription persistent reasoning only when this model's account listing declares it", async () => {
@@ -671,9 +831,8 @@ describe("ModelRegistry", () => {
 
             await registry.initialize()
 
-            const settings = await getAvailableModels({} as Controller)
-            const openai = settings.providers.find((group) => group.provider === "openai")
-            const model = openai?.models.find(({ id }) => id === "custom-responses-model")
+            const openai = await profileGroup("openai")
+            const model = openai.models.find(({ id }) => id === "custom-responses-model")
             expect(model?.capabilities?.tools).to.deep.equal([ServerTool.WEB_SEARCH])
             expect(openai?.models.map(({ id }) => id)).not.to.include("gpt-image-2")
             expect(openai?.models.map(({ id }) => id)).not.to.include("dall-e-3")
@@ -1139,6 +1298,35 @@ describe("ModelRegistry", () => {
             })
         })
 
+        it("materializes a preview once and does not republish an unchanged listing on a cache hit", async () => {
+            const providerId = "opencode-go"
+            const request = { providerId } as ProviderModelsRequest
+            const published: number[] = []
+            const controller = { postStateToWebview: async () => published.push(registry.version) } as unknown as Controller
+            const api = { chat: { base_url: "https://opencode.ai/inference/go/openai/v1" } }
+            let requests = 0
+            await mockFetchForTesting(
+                async () => Response.json({ data: [{ id: `model-${++requests}`, api }] }),
+                async () => {
+                    await discoverProviderModels(providerId, {}, { persist: false })
+                    const initial = await refreshProviderModels(controller, request)
+                    expect(initial.values).to.deep.equal(["model-1"])
+                    expect(registry.getProviderCatalog(providerId)?.models).to.have.property("model-1")
+                    const version = registry.version
+                    const read = vi.spyOn(fsPromises, "readFile")
+                    const again = await refreshProviderModels(controller, request)
+                    expect(again.values).to.deep.equal(initial.values)
+                    expect(requests).to.equal(1)
+                    expect(published).to.deep.equal([version])
+                    expect(read.mock.calls).to.be.empty
+                    read.mockRestore()
+                    const manual = await refreshProviderModels(controller, { ...request, forceRefresh: true })
+                    expect(manual.values).to.deep.equal(["model-2"])
+                    expect(published).to.deep.equal([version, version + 1])
+                },
+            )
+        })
+
         it("persists Moonshot discovery metadata with declared family fallback", async () => {
             await registry.initialize()
             const postStateToWebview = vi.fn(async () => undefined)
@@ -1589,15 +1777,14 @@ describe("ModelRegistry", () => {
             Object.defineProperty(registry, "startWatch", { value: vi.fn(), configurable: true })
             await registry.initialize()
             await registry.waitForDeferredProviders()
-            const response = await getAvailableModels({} as Controller)
-            const consoleModels = response.providers.find((group) => group.provider === "opencode-console")
+            const consoleModels = await profileGroup("opencode")
+            expect(consoleModels.provider).to.equal("opencode-console")
             expect(consoleModels?.defaultModelId).to.equal("disk-custom")
             expect(consoleModels?.models.find((model) => model.id === "listed-console")?.capabilities?.contextWindow).to.equal(
                 32768,
             )
-            expect(
-                response.providers.find((group) => group.provider === "opencode-go")?.models.map((model) => model.id),
-            ).to.include("go-kept")
+            const go = await profileGroup("opencode", OpenCodeMode.OPEN_CODE_MODE_GO)
+            expect(go.models.map((model) => model.id)).to.include("go-kept")
         })
 
         it("writes a Go listing into its own catalog and keeps it across a restart", async () => {

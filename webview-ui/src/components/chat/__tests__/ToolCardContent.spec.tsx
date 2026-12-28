@@ -529,6 +529,24 @@ describe("tool card content across disclosure and history", () => {
         expect(frame).toBeVisible()
     })
 
+    it("styles scrollbars inside preview documents and keeps the card body out of scrolling", () => {
+        const preview = { framework: "html", title: "Card", previewId: "card", versionId: "v1" } as const
+        const tall = '<main style="height: 600px">Tall card</main>'
+        for (const scripts of [[], [{ path: "run.js", content: "" }]]) {
+            const { unmount } = render(
+                <PreviewCard preview={{ ...preview, inline: { kind: "html" as const, html: tall, scripts } }} />,
+            )
+            const frame = screen.getByTestId("preview-card").querySelector("iframe")!
+            const doc = new DOMParser().parseFromString(frame.getAttribute("srcdoc")!, "text/html")
+            const style = [...doc.querySelectorAll("style")].map((node) => node.textContent).join("\n")
+            expect(style).toContain("scrollbar-width:thin")
+            expect(style).toContain("::-webkit-scrollbar-thumb")
+            expect(frame.parentElement).toHaveClass("overflow-hidden")
+            expect(frame.parentElement).not.toHaveClass("overflow-y-auto")
+            unmount()
+        }
+    })
+
     it("never counts an unfinished separator as an edit while streaming a replacement", () => {
         const view = (patch: string, isLoading = true) => (
             <DiffEditRow isLoading={isLoading} patch={patch} path="sample.ts" startLineNumbers={[8]} />

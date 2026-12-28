@@ -56,7 +56,7 @@ export const systemPromptModules = [
     }),
     defineLegacyModule("feedback", "system", feedback),
     defineLegacyModule("focusChain", "system", focusChain, {
-        slowItem: createRuntimeContract("MINUTES"),
+        progressUpdateWhenSupported: createRuntimeContract("COMPLETED", "TOTAL", "PERCENT"),
         planModeReminder: createRuntimeContract("REMINDER"),
         recommended: createRuntimeContract("LIST_INSTRUCTIONS_RECOMMENDED"),
         apiRequestCount: createRuntimeContract("API_REQUEST_COUNT", "REMINDER"),

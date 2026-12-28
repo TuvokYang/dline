@@ -1,5 +1,6 @@
 import type { AccountUsage } from "@core/api"
 import { openAiCodexOAuthManager } from "@integrations/openai-codex/oauth"
+import { xaiGrokOAuthManager } from "@integrations/xai-grok/oauth"
 import { Logger } from "@shared/services/Logger"
 import { readUsage, type UsageTarget, usageKey, usagePolicy, usageRevision } from "./provider-usage"
 import { UsageSchedule } from "./UsageSchedule"
@@ -233,6 +234,11 @@ export class WorkspaceAccountUsageService {
                     break
                 case "unavailable":
                 case "unsupported":
+                    // A rejected credential is not a transient failure. Do not present a prior balance as current.
+                    if (reading.message) {
+                        slot.lastSuccess = undefined
+                        slot.failure = { lastError: reading.message, lastAttemptAt: new Date(started).toISOString() }
+                    }
                     slot.unavailable = true
                     slot.schedule.suspend()
                     break
@@ -262,6 +268,11 @@ export class WorkspaceAccountUsageService {
     }
 }
 
-export const workspaceAccountUsageService = new WorkspaceAccountUsageService(Date.now, Math.random, (notify) =>
-    openAiCodexOAuthManager.subscribeToRuntimeMutations((event) => notify(event.profileId)),
-)
+export const workspaceAccountUsageService = new WorkspaceAccountUsageService(Date.now, Math.random, (notify) => {
+    const disposeCodex = openAiCodexOAuthManager.subscribeToRuntimeMutations((event) => notify(event.profileId))
+    const disposeXaiGrok = xaiGrokOAuthManager.subscribeToRuntimeMutations((event) => notify(event.profileId))
+    return () => {
+        disposeCodex()
+        disposeXaiGrok()
+    }
+})

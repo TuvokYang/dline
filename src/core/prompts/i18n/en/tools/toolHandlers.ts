@@ -1,5 +1,13 @@
 // English tool handler error/prompt messages — key-value pairs only, no code logic.
 
+import { EXPLICIT_INTRO, EXPLICIT_USAGE, FEEDBACK_HEADING } from "../system/toolUseGuidelines"
+
+// The general heading is shared with the initial proposal; only this purpose identifies a revision.
+export const REVISION_HEADER = `<explicit_instructions type="new_task">
+${EXPLICIT_INTRO}
+
+Revise the previous proposal for the user's review. No new task was created.`
+
 const prompts: Record<string, string> = {
     toolDenied: "The user denied this operation.",
     generationLoopWarning:
@@ -21,10 +29,16 @@ const prompts: Record<string, string> = {
         "This command was interrupted while waiting for a decision and was not executed. Reassess the current task before proposing further work.",
     interactionFeedbackRecorded: "The user response was received. Its content follows this tool result.",
     toolError: "The tool execution failed with the following error:\n<error>\n@ERROR@\n</error>",
+    explicitRefusal:
+        "Explicit-only tool '@TOOL_NAME@' was rejected: @CODE@. This invocation did not run. Do not retry it, change formats, or substitute another tool. Follow the latest user request. A new invocation requires fresh explicit authorization.",
+    nativeMarkupFailure:
+        "No complete tool call was recognized. Use native function calls for listed tools. Only for a currently authorized explicit XML operation, write the exact XML directly as the entire reply, with all tags closed. Do not repeat an expired or rejected invocation.",
+    xmlMarkupFailure:
+        "No complete XML call was recognized. Check the root name, parameter names, nesting and closing tags. Use only a currently authorized call; do not repeat an expired or rejected invocation.",
     noToolsAway: `[ERROR] No tool call was received. Use a work tool now, not plain text or a request for a user response. Continue from the established facts and prior authorizations. Do not redo completed work. Use \`attempt_completion\` only for a fully verified result.
 
 @TOOL_REMINDER@`,
-    noToolsUsed: `[ERROR] You did not use a tool in your previous response! Please retry with a tool use.
+    noToolsUsed: `[ERROR] No complete tool call was received. Continue with an available action for the latest request. This reminder grants no new authorization.
 
 @TOOL_REMINDER@
 
@@ -129,7 +143,35 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
 
     // NewTaskHandler
     newTaskCreated: "The user has created a new task with the provided context.",
-    newTaskDeclinedFeedback: "The user provided feedback instead of creating a new task:\n<feedback>\n@FEEDBACK@\n</feedback>",
+    newTaskDeclinedFeedback: `${REVISION_HEADER}
+
+${FEEDBACK_HEADING}
+
+@FEEDBACK@
+
+## Rules
+
+- This request authorizes one revision of that proposal only.
+- If the user has moved on, follow the latest request instead. Otherwise, apply the feedback and reply now.
+
+## Parameters
+
+- \`task\` (required): State the revised work as a direct instruction.
+- \`context\` (required): Update the handoff with the requested corrections and retain the details needed to continue.
+
+new_task ${EXPLICIT_USAGE}
+<new_task>
+<task>State the revised task.</task>
+<context>Supply the revised context needed to continue.</context>
+</new_task>
+
+## Example
+
+<new_task>
+<task>Finish the settings migration and verify compatibility.</task>
+<context>The migration is implemented. Run the remaining checks for both existing and new workspaces before reporting completion.</context>
+</new_task>
+</explicit_instructions>`,
 
     // ReportBugHandler
     reportBugOpened: "The editable GitHub issue form was opened for the user to review and submit.",

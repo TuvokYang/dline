@@ -45,7 +45,7 @@ async function openSidebar(
 }
 
 async function openFeatureSettings(page: Page, sidebar: Frame): Promise<void> {
-    const settingsHeading = sidebar.getByRole("heading", { name: "API Configuration" })
+    const settingsHeading = sidebar.getByRole("heading", { name: "Model Configuration" })
     const composer = sidebar.getByRole("textbox", { name: "Message input" })
 
     // A window that has just opened can swallow the first click because the webview is still

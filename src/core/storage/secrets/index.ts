@@ -52,6 +52,23 @@ export {
     OpenAiCodexProfileAuthRepository,
     parseOpenAiOAuthCredentials,
 } from "./OpenAiCodexProfileAuthRepository"
+export {
+    getXaiGrokAuthFileName,
+    getXaiGrokAuthPath,
+    isXaiGrokAuthFileName,
+} from "./XaiGrokAuthPath"
+export type {
+    XaiGrokAuthDeleteIfMatchesResult,
+    XaiGrokAuthGcResult,
+    XaiGrokAuthReadResult,
+    XaiGrokAuthReplaceResult,
+    XaiGrokAuthRepositoryOptions,
+    XaiGrokOAuthCredentials,
+} from "./XaiGrokAuthRepository"
+export {
+    parseXaiGrokOAuthCredentials,
+    XaiGrokAuthRepository,
+} from "./XaiGrokAuthRepository"
 
 import * as WandbStore from "./WandbStore"
 

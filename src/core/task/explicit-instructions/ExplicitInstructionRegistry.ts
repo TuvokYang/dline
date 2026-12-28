@@ -53,7 +53,21 @@ export class ExplicitInstructionRegistry {
         return this.snapshot(authorization)
     }
 
+    inspectTool(input: ConsumeExplicitToolInput): ConsumeExplicitInstructionResult {
+        const match = this.resolveTool(input)
+        return match.ok ? { ok: true, authorization: this.snapshot(match.authorization) } : match
+    }
+
     consumeTool(input: ConsumeExplicitToolInput): ConsumeExplicitInstructionResult {
+        const match = this.resolveTool(input)
+        if (!match.ok) return match
+        match.authorization.state = "consumed"
+        return { ok: true, authorization: this.snapshot(match.authorization) }
+    }
+
+    private resolveTool(
+        input: ConsumeExplicitToolInput,
+    ): { ok: true; authorization: MutableAuthorization } | Extract<ConsumeExplicitInstructionResult, { ok: false }> {
         const candidates = Array.from(this.authorizations.values()).filter(
             (authorization) => authorization.targetTool === input.targetTool,
         )
@@ -74,8 +88,7 @@ export class ExplicitInstructionRegistry {
         }
         if (attemptCandidate.state === "expired") return { ok: false, code: "explicit_instruction_expired" }
         if (attemptCandidate.state === "cancelled") return { ok: false, code: "explicit_instruction_cancelled" }
-        attemptCandidate.state = "consumed"
-        return { ok: true, authorization: this.snapshot(attemptCandidate) }
+        return { ok: true, authorization: attemptCandidate }
     }
 
     consumeBehaviorInstructions(identity: ExplicitInstructionRequestIdentity): readonly ExplicitInstructionAuthorization[] {

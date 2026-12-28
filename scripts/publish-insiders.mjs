@@ -7,7 +7,7 @@
  * This script:
  * 1. Backs up the original package.json
  * 2. Updates package.json with:
- *    - New version (major.minor.timestamp format)
+ *    - New version (major.minor.commit-count format from the latest main sync)
  *    - Changes name to "dline-insiders"
  *    - Changes displayName to "Dline (Insiders)"
  * 3. Packages the extension as a .vsix file
@@ -23,14 +23,9 @@
  *   Note on version ordering: because VS Code serves pre-release users
  *   whichever version is highest across *both* channels, the pre-release
  *   build only stays selected while its version number is greater than
- *   the latest release insiders build. Since both channels use
- *   `major.minor.<unix-timestamp>`, the most recently published build
- *   wins. When this script is used for a manual pre-release publish, the
- *   scheduled release insiders workflow will eventually publish a newer
- *   timestamp and pull pre-release users forward onto release - which is
- *   the desired behavior once an experimental branch is abandoned, but
- *   means ongoing previews require re-publishing from the branch at
- *   least as often as the scheduled release insiders build runs.
+ *   the latest release insiders build. Both channels use
+ *   `major.minor.<commit-count>` from complete git history, so the version
+ *   is reproducible from the checkout rather than wall-clock time.
  *
  * Usage:
  *   npm run publish:marketplace:insiders                    # release channel
@@ -51,7 +46,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { createDistributionManifest, INSIDERS_PACKAGE_NAME } from "./extension-manifest-identity.mjs"
 import { restore as restoreMarketplaceReadme, swapIn as swapInMarketplaceReadme } from "./marketplace-readme.mjs"
-import { createInsidersVersion } from "./release-version-policy.mjs"
+import { computeInsidersState, createGitPort } from "./version-state.mjs"
 
 // Get __dirname equivalent in ES modules
 const __filename = fileURLToPath(import.meta.url)
@@ -209,8 +204,15 @@ class InsidersPublisher {
 
         log.info(`Current version: ${currentVersion}`)
 
-        const newVersion = createInsidersVersion(currentVersion)
-        log.info(`New version: ${newVersion}`)
+        const insidersState = computeInsidersState({
+            packageVersion: currentVersion,
+            commit: "HEAD",
+            git: createGitPort({ cwd: config.projectRoot }),
+        })
+        const newVersion = insidersState.version
+        log.info(
+            `New version: ${newVersion} (${insidersState.count} commits after sync baseline ${insidersState.baseline.slice(0, 9)})`,
+        )
 
         const insidersManifest = createDistributionManifest(sourceManifest, INSIDERS_PACKAGE_NAME, newVersion)
 

@@ -25,7 +25,7 @@ Dline 的 Webview 产品界面支持英文与简体中文，覆盖设置与提�
 
 What's New 显示当前语言版本。完整更新日志链接在中文界面打开 `CHANGELOG.md`，英文界面打开 `docs/changelog/CHANGELOG_en.md`。这两份文件本身就是对应语言的当前更新日志正文，链接直接打开真实说明，发布版本与确认状态保持不变。
 
-当前正文就是 `CHANGELOG.md` 和 `docs/changelog/CHANGELOG_en.md`，两份都只包含一个同名区块：开发期为 `## [Unreleased]`，版本冻结且与 manifest 一致后替换为一个准确的 `## [X.Y.Z]`。历史版本位于 `docs/changelog/history.zh-CN.md` 和 `docs/changelog/history.en.md`：每种语言一个历史文件，不使用每版本一个目录。版本准备时，若当前仍有旧准确版本，先用 `npm run changelog:append -- --version <X.Y.Z> [--dry-run]` 归档；若从 `Unreleased` 准备，则核实基线与最终净变化后把该区块改名为冻结候选。随后同步 package/lock 和双语 What's New，运行只读的 `npm run changelog:check`。完整流程见[参与贡献](/zh-cn/developer-guide/contributing/#更新日志与版本)。
+当前正文就是 `CHANGELOG.md` 和 `docs/changelog/CHANGELOG_en.md`，两份都只包含一个同名区块：`dev` 上为 `## [Unreleased]`（预发布与 Insiders 标签不会改名或冻结它），正式发布在 `main` 发布提交中冻结为准确的 `## [X.Y.Z]`。历史版本位于 `docs/changelog/history.zh-CN.md` 和 `docs/changelog/history.en.md`：每种语言一个历史文件，不使用每版本一个目录。预发布和 Insiders 打包直接读取当前正文并报告标签或 manifest 版本；只有 `main` 的生产发布才归档上一版本、冻结候选，并同步 package/lock 与双语 What's New，再运行只读的 `npm run changelog:check`。完整流程见[参与贡献](/zh-cn/developer-guide/contributing/#更新日志与版本)。
 
 打包更新日志的语言导航显示 `English | 中文`：当前语言为纯文本，另一语言链接到包固定 tag 或 commit 下对应语言的仓库当前正文。`dist/docs` 生成两个官方英文 README/Changelog 资产和两个中文副本。
 

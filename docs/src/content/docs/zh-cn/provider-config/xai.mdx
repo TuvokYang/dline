@@ -1,15 +1,20 @@
 ---
-title: xAI
-description: 获取 xAI API Key，并在 Dline 中配置 Grok 模型。
+title: xAI / Grok 订阅
+description: 使用 xAI API Key 或通过 Grok 订阅 OAuth 登录，在 Dline 中使用 Grok 模型。
 ---
 
 import { Steps } from "@astrojs/starlight/components"
 
-xAI 通过自有 API 平台提供 Grok 模型系列。在 Dline 的 **Provider** 中显示为 **xAI**。
-
 **官网：** [x.ai](https://x.ai/) | **API 控制台：** [console.x.ai](https://console.x.ai/)
 
-## 获取 API Key
+Dline 提供两种使用 xAI Grok 模型的方式：
+
+- **xAI**：使用 xAI API Key（`https://api.x.ai/v1`），按 Token 计费。
+- **Grok Subscription**：使用 xAI / Grok 订阅账号通过 OAuth 登录（`https://cli-chat-proxy.grok.com/v1`），无需管理 API Key，并支持查看订阅配额。
+
+## xAI API Key
+
+### 获取 API Key
 
 <Steps>
 
@@ -23,7 +28,7 @@ xAI 通过自有 API 平台提供 Grok 模型系列。在 Dline 的 **Provider**
 
 </Steps>
 
-## 配置 Dline
+### 配置 Dline
 
 通用流程见 [模型配置](/zh-cn/getting-started/authorizing-with-dline/)。
 
@@ -33,40 +38,79 @@ xAI 通过自有 API 平台提供 Grok 模型系列。在 Dline 的 **Provider**
 
 2. 把 **Provider** 设为 **xAI**。
 
-3. 把 Key 粘贴到 **xAI API Key** 字段。
+3. 把 Key 粘贴到 **xAI API Key** 字段。如需使用其他 xAI 区域端点或兼容代理，可启用 **Use Custom Base URL** 自定义地址。
 
-4. 在 **Model** 下选择模型。
+4. 在 **Model** 下搜索、选择或刷新模型。填写 API Key 后，Dline 会从 `/v1/models` 拉取账号可用模型，并将实时的上下文长度、思考强度选项与价格叠加到内置目录上。
+
+5. 按需要选择 **API Format**（默认 **Responses API**，支持兼容模型的 **Chat Completions**）、调整思考设置，并可在 **Capability Configuration** 与 **Pricing Configuration** 中覆盖上下文窗口、最大输出 Token、工具、托管网页搜索或分档定价。
 
 </Steps>
 
-Dline 把请求发往 `https://api.x.ai/v1`。
+Dline 默认把请求发往 `https://api.x.ai/v1`。
 
 ## 模型
 
-| 模型 | 上下文窗口 | 说明 |
-| --- | --- | --- |
-| `grok-4` | 262,144 | 默认模型。先推理再作答，推理内容不显示。 |
-| `grok-4-1-fast-reasoning` | 2,000,000 | 先推理再作答，推理内容不显示。 |
-| `grok-4-1-fast-non-reasoning` | 2,000,000 | 直接作答。 |
-| `grok-4-fast-reasoning` | 2,000,000 | 先推理再作答，推理内容不显示。 |
-| `grok-code-fast-1` | 256,000 | 面向编码任务。 |
+| 模型 | 上下文窗口 | 思考配置 | 说明 |
+| --- | --- | --- | --- |
+| `grok-4.7` | 500,000 | `low` / `medium` / `high` / `xhigh`（默认 `high`，不可关闭） | 默认旗舰模型，面向编码、Agent 任务与知识工作。 |
+| `grok-4.6` | 500,000 | `low` / `medium` / `high` / `xhigh`（默认 `high`，不可关闭） | 前沿编码与 Agent 模型。 |
+| `grok-4.5` | 500,000 | `low` / `medium` / `high` / `xhigh`（默认 `high`，不可关闭） | 编码与 Agent 工作流模型。 |
+| `grok-4.3` | 1,000,000 | `none` / `low` / `medium` / `high` / `xhigh`（默认 `low`，可关闭） | 快速 1M 上下文模型，支持开关思考。 |
+| `grok-4.20-0309-reasoning` | 1,000,000 | 固定开启推理 | 1M 上下文推理模型，支持工具调用。 |
+| `grok-4.20-0309-non-reasoning` | 1,000,000 | 不推理 | 1M 上下文直接回复模型，支持工具调用。 |
+| `grok-4.20-multi-agent-0309` | 1,000,000 | `low` / `medium` / `high` / `xhigh`（默认 `low`，不可关闭） | 多智能体深度研究模型（仅支持 Responses API，不支持客户端函数调用）。 |
 
-卡片里还列出了较早的 Grok 3、Grok 2 系列，以及 `grok-beta` 与 `grok-vision-beta`。只有当任务需要新版系列已不再提供的模型时才选择它们。
+点击 **Model** 旁的刷新按钮，即可从 xAI `/v1/models` 拉取新发布或账号专属的 Grok 模型。
 
-## 推理
+## 协议、思考与托管网页搜索
 
-xAI 卡片没有思考控件，因为推理等级由模型 ID 决定：名字带 `reasoning` 的模型总是推理，带 `non-reasoning` 的模型从不推理。在 **Model** 下按需要选择变体即可。
+- **Responses API（默认）：** xAI 官方推荐协议，支持跨轮加密思考状态回传、思考强度控制（`reasoning.effort`）、托管网页搜索（`web_search`），以及基于 `cost_in_usd_ticks` 的单次费用统计。
+- **Chat Completions：** 除 `grok-4.20-multi-agent-0309` 外均可选用，将支持的思考强度映射为 `reasoning_effort`，并在服务端返回 `reasoning_content` 时流式展示。
+- **思考控件：** 旗舰模型（`grok-4.7`、`grok-4.6`、`grok-4.5`）与 `grok-4.20-multi-agent-0309` 始终开启推理并提供强度选择器；`grok-4.3` 还支持关闭 **Enable Thinking**（发送 `none`）。固定模式的 `grok-4.20-0309-reasoning` 与 `grok-4.20-0309-non-reasoning` 不发送强度参数。
 
+## 提示缓存与费用统计
 
-## 提示缓存
+支持提示缓存的模型会复用已缓存的前缀，Dline 在用量面板中单独统计缓存命中的输入 Token。当响应包含 `cost_in_usd_ticks` 时，Dline 直接采用服务端返回的美元费用；否则按模型配置的 200K 长上下文分档价格计算。
 
-支持提示缓存的模型会复用已缓存的前缀。Dline 在用量面板中单独统计缓存部分的输入，因此重复的系统提示词与工作区上下文按缓存价计费，而不是按完整输入价计费。
+<span id="grok-subscription"></span>
+
+## Grok 订阅
+
+<Steps>
+
+1. 点击 Dline 面板标题栏的 **Settings** 按钮，把 **Provider** 设为 **Grok Subscription**。
+
+2. 点击 **登录**（**Sign in**）。Dline 会打开 **登录 Grok** 对话框并拉起系统浏览器前往 `auth.x.ai` 授权。
+
+3. 在浏览器中完成授权。本地回调自动返回后，对话框会关闭、状态变为 **已登录**，并自动拉取账号可用模型与订阅配额。
+
+4. 在 **Model** 中选择模型，按需调整 **API Format**（默认 **Responses API**，也支持 **Chat Completions**）、思考强度或能力覆盖。
+
+</Steps>
+
+### 浏览器无法自动返回时
+
+1. 保持 **登录 Grok** 对话框处于打开状态，不要取消。
+2. 在浏览器授权完成后，复制地址栏中的完整回调 URL（或直接复制授权码）。
+3. 粘贴到对话框中的 **回调 URL 或授权码** 输入框，然后点击 **完成登录**。
+
+### 订阅配额与计费说明
+
+登录后，Dline 会从 Grok 订阅账单接口读取当前套餐、周配额（`7 day`）与月配额（`Monthly`）使用进度，以及正数的预付充值余额。订阅模式不输出按 Token 计算的单次美元费用。每个 **Grok Subscription** Profile 都会在 Dline 密钥目录中维护相互隔离的 OAuth 凭据文件，并在令牌过期前自动刷新。
+
+### 客户端版本与 User-Agent 覆盖
+
+发往 `https://cli-chat-proxy.grok.com/v1` 的请求会自动携带 Grok CLI 代理所需的协议头（内置版本下限 `1.0.116`），默认使用 Dline 的 `User-Agent`（`Dline/<version>`）。若上游在 Dline 更新前要求更高版本号或 CLI 格式 `User-Agent`，可通过环境变量调整：
+
+- `XAI_GROK_CLI_VERSION`：高于或等于内置下限的语义化版本号覆盖。
+- `XAI_GROK_USER_AGENT`：设为 `cli` 可切换为 `grok-pager/<version> grok-shell/<version>` 格式，或填写自定义字符串。
 
 ## 常见问题
 
 | 现象 | 处理方式 |
 | --- | --- |
-| 每个请求都返回 `401` | Key 对 `https://api.x.ai/v1` 无效。在控制台新建 Key 后重新粘贴。 |
-| 返回 `403`，提到模型或 team | 该 team 未获得这个模型的权限，或没有额度。到控制台检查模型权限与账单状态。 |
+| 每个请求都返回 `401` | 使用 **xAI** 时说明 Key 对 `https://api.x.ai/v1` 无效，请新建 Key 重新粘贴；使用 **Grok Subscription** 时请点击 **重新登录** 刷新 OAuth 会话。 |
+| 返回 `403`，提到模型或 team | 该账号或 team 未获得此模型权限，或缺少额度／有效订阅。请到 xAI 检查权限与账单状态。 |
 | 选择某个模型后返回 `404` | 该账号下不存在这个模型 ID。请从列表中选择，不要手动输入 ID。 |
-| 返回 `429` | 账号触发速率限制。稍后重试，或减少任务发送的上下文量。 |
+| Grok 订阅返回 `426` | 代理端点拒绝了当前客户端版本头。设置更高的 `XAI_GROK_CLI_VERSION` 或更新 Dline。 |
+| 返回 `429` | 账号触发速率限制或订阅配额窗口已用尽。可查看用量面板等待重置，或减少单次上下文量。 |

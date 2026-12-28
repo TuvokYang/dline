@@ -527,6 +527,7 @@ export class VsCodeLmHandler extends ApiHandler implements SingleCompletionHandl
 
     // Return model information based on the current client state
     getModel(): { id: string; info: ModelInfo } {
+        const { contextWindow, maxTokens } = this.config?.capabilities ?? {}
         if (this.client) {
             // Validate client properties
             const requiredProps = {
@@ -565,7 +566,15 @@ export class VsCodeLmHandler extends ApiHandler implements SingleCompletionHandl
                 pricing: this.ctx.profile.modelInfo?.id === modelId ? this.ctx.profile.modelInfo.pricing : undefined,
             }
 
-            return { id: modelId, info: modelInfo }
+            // The host owns the input ceiling and non-numeric capabilities. Only local budgets are editable.
+            const available = modelInfo.capabilities?.contextWindow
+            const info = buildEffectiveModelInfo(modelId, modelInfo, {
+                capabilities: {
+                    contextWindow: contextWindow && available ? Math.min(contextWindow, available) : contextWindow,
+                    maxTokens,
+                },
+            })
+            return { id: modelId, info }
         }
 
         // Fallback when no client is available
@@ -580,7 +589,7 @@ export class VsCodeLmHandler extends ApiHandler implements SingleCompletionHandl
             info: buildEffectiveModelInfo(
                 fallbackId,
                 { ...openAiModelInfoSaneDefaults, description: `VSCode Language Model (Fallback): ${fallbackId}` },
-                {},
+                { capabilities: { contextWindow, maxTokens } },
             ),
         }
     }

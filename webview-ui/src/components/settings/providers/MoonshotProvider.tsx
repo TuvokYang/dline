@@ -3,9 +3,8 @@ import { ApiFormat, type ModelCapabilities, type ModelPricing } from "@shared/pr
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import { MoonshotProviderConfig } from "@shared/proto/dline/provider/moonshot"
 import { resolveApiFormat } from "@shared/providers/api-format"
-import { mergeCapabilities, mergePricing } from "@shared/providers/effective-model-info"
-import { resolveProfileCatalogKey, resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import { MOONSHOT_MAINLAND_CATALOG, resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
+import { editCapabilities, mergePricing } from "@shared/providers/effective-model-info"
+import { resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { type FormEvent, type ReactNode, useCallback, useMemo } from "react"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -18,10 +17,10 @@ import { DropdownContainer } from "../common/ModelSelector"
 import { ProviderForm } from "../profile-ui/ProviderForm"
 import ReasoningEffortSelector from "../ReasoningEffortSelector"
 import type { ApiProfile } from "./ProviderProfile"
+import { ProviderUsage } from "./ProviderUsage"
 import { ProviderWebToolsSettings } from "./ProviderWebToolsSettings"
 import { usePendingProviderConfig } from "./usePendingProviderConfig"
 import { useProviderModelOptions } from "./useProviderModelOptions"
-import { useProviderModels } from "./useProviderModels"
 
 const MOONSHOT_API_LINES = ["international", "china"] as const
 type MoonshotApiLine = (typeof MOONSHOT_API_LINES)[number]
@@ -59,20 +58,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, imageControls, pro
         options: moonshotModelOptions,
         optionOrigins,
         modelRefresh,
-    } = useProviderModelOptions({
-        providerId: resolveProfileCatalogKey(profile),
-        profileId: profile.id,
-        listingEnabled: showModelOptions,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        selectedModelId: resolveProfileModelId(profile),
-    })
-
-    // A region change swaps the catalog. The option has exactly two values, so
-    // the catalog being entered is the one this Profile does not read now.
-    const otherCatalog = useProviderModels(
-        apiLine === "china" ? resolvePrimaryCatalogKey(profile.provider) : MOONSHOT_MAINLAND_CATALOG,
-    )
+    } = useProviderModelOptions(profile)
     const modelId = resolveProfileModelId(profile, { defaultModelId: moonshotDefaultModelId })
     const modelDefaults: ModelInfo =
         moonshotModels[modelId] ?? (profile.modelInfo?.id === modelId ? profile.modelInfo : ({ id: modelId } as ModelInfo))
@@ -91,19 +77,12 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, imageControls, pro
         const nextLine: MoonshotApiLine = line === "china" ? "china" : "international"
         if (nextLine === apiLine) return
         const base = configToUpdate()
-        // A selection the new endpoint does not serve would be sent as-is and
-        // answered with an error. Fall back to that catalog's default.
-        const fallbackId = otherCatalog.models[modelId] ? modelId : otherCatalog.defaultModelId
-        updateProfile({
-            moonshot: { ...base, moonshotApiLine: nextLine },
-            modelId: fallbackId,
-            modelInfo: otherCatalog.models[fallbackId],
-        })
+        updateProfile({ moonshot: { ...base, moonshotApiLine: nextLine } })
     }
 
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
         const base = configToUpdate()
-        updateProfile({ moonshot: { ...base, capabilities: mergeCapabilities(base.capabilities, updates) } })
+        updateProfile({ moonshot: { ...base, capabilities: editCapabilities(base.capabilities, updates) } })
     }
 
     const handlePricingUpdate = (updates: Partial<ModelPricing>) => {
@@ -156,6 +135,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, imageControls, pro
                         : "https://platform.moonshot.ai/console/api-keys"
                 }
             />
+            {profile.id && profile.enabled !== false ? <ProviderUsage enabled profileId={profile.id} /> : null}
             {showModelOptions && (
                 <>
                     <ModelAutocomplete
@@ -220,6 +200,7 @@ export const MoonshotProvider = ({ showModelOptions, isPopup, imageControls, pro
                             pricing: ["inputPrice", "outputPrice", "cacheReadsPrice"],
                         }}
                         key={`${profile.id}:${modelId}`}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onPricingReset={() => updateProfile({ moonshot: { ...configToUpdate(), pricing: undefined } })}
                         onPricingUpdate={handlePricingUpdate}

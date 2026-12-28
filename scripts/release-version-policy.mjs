@@ -8,9 +8,9 @@
  * pre-releases use odd minors (0.11.z), so a pre-release can never occupy a
  * number that a production release needs.
  *
- * Insiders is a separate extension. It follows the pre-release line's major and
- * minor and replaces the patch with a timestamp, so every Insiders build sorts
- * above the production release it is built after.
+ * Insiders is a separate extension. It follows the pre-release line's odd minor
+ * and uses the number of commits since the latest main-to-dev sync merge as its
+ * patch, so every Insiders build is directly computable from git history.
  */
 
 const RELEASE_VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)$/
@@ -62,18 +62,23 @@ export function assertChannelVersion(channel, version) {
 }
 
 /**
- * Create the Insiders version for the current package version.
+ * Create the Insiders version for an odd-minor development package version.
  *
- * An odd package minor is already the pre-release line. An even package minor
- * is a production version being prepared or just released, whose pre-release
- * line is the next odd minor.
+ * The patch is the commit count from the latest main-to-dev sync baseline to
+ * the packaged commit (`git rev-list --count B..HEAD`), so the version is
+ * reproducible from history instead of depending on wall-clock time.
  *
  * @param {string} packageVersion Version currently in package.json.
- * @param {number} [nowMs] Current time in milliseconds; injectable for tests.
+ * @param {number} count Commit count produced from the sync baseline to the packaged commit.
  * @returns {string}
  */
-export function createInsidersVersion(packageVersion, nowMs = Date.now()) {
+export function createInsidersVersion(packageVersion, count) {
     const { major, minor } = parseReleaseVersion(packageVersion)
-    const preReleaseMinor = isPreReleaseMinor(minor) ? minor : minor + 1
-    return `${major}.${preReleaseMinor}.${Math.floor(nowMs / 1000)}`
+    if (!isPreReleaseMinor(minor)) {
+        throw new Error(`Insiders version requires an odd-minor development version, but package.json is ${packageVersion}.`)
+    }
+    if (!Number.isSafeInteger(count) || count < 1) {
+        throw new Error(`Insiders commit count '${String(count)}' must be a positive integer.`)
+    }
+    return `${major}.${minor}.${count}`
 }

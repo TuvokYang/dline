@@ -115,7 +115,6 @@ function resourceChipResolverOf(document: SemanticInputDocument): ResourceChipRe
         return {
             node,
             resource,
-            imagePreview: node.kind === "image",
             onOpen: openable ? () => void openTaskResource(resource) : undefined,
         }
     }
@@ -130,7 +129,6 @@ function LegacyImages({ images }: { images: readonly string[] }) {
                 const displayName = t("shell.thumbnails.imageAlt", { index: index + 1 })
                 return (
                     <ResourceChip
-                        imagePreview
                         key={displayName}
                         node={{ kind: "image", displayName, entityId: displayName, resourceId: displayName }}
                         onOpen={() => {

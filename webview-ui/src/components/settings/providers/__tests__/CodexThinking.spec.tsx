@@ -29,9 +29,8 @@ describe("Codex Profile reasoning options", () => {
 
     it("offers and restores Persistent from the selected account's model declaration only", async () => {
         Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() })
-        vi.spyOn(ModelsServiceClient, "getAvailableModels").mockResolvedValue(AvailableModelsResponse.create())
-        const list = vi.spyOn(ModelsServiceClient, "refreshOpenAiCodexModels").mockImplementation(async ({ profileId }) =>
-            ProviderModelGroup.create({
+        const list = vi.spyOn(ModelsServiceClient, "getAvailableModels").mockImplementation(async ({ profileId }) => {
+            const account = ProviderModelGroup.create({
                 provider: "openai-codex",
                 models: [
                     {
@@ -48,8 +47,9 @@ describe("Codex Profile reasoning options", () => {
                         },
                     },
                 ],
-            }),
-        )
+            })
+            return AvailableModelsResponse.create({ providers: [account], status: { profileId, hasSnapshot: true } })
+        })
         const update = vi.fn()
         const settings = (profileId: string, effort: string) => (
             <UiLanguageProvider language="en">

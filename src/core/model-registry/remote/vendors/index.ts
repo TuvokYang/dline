@@ -9,6 +9,7 @@ import type { ProviderRemoteSource } from "../model-source"
 import { aiHubMixModelSource } from "./aihubmix"
 import { anthropicModelSource } from "./anthropic"
 import { antigravityModelSource } from "./antigravity"
+import { askSageModelSource } from "./asksage"
 import { basetenModelSource } from "./baseten"
 import { claudeCodeModelSource } from "./claude-code"
 import { clineModelSource } from "./cline"
@@ -29,12 +30,15 @@ import { qwenModelSource } from "./qwen"
 import { requestyModelSource } from "./requesty"
 import { sapAiCoreModelSource } from "./sapaicore"
 import { vercelAiGatewayModelSource } from "./vercel"
+import { xAiModelSource } from "./xai"
+import { xAiGrokModelSource } from "./xai-grok"
 import { zAiModelSource } from "./zai"
 
 export const MODEL_SOURCES: readonly ProviderRemoteSource[] = [
     aiHubMixModelSource,
     anthropicModelSource,
     antigravityModelSource,
+    askSageModelSource,
     basetenModelSource,
     claudeCodeModelSource,
     clineModelSource,
@@ -55,6 +59,8 @@ export const MODEL_SOURCES: readonly ProviderRemoteSource[] = [
     requestyModelSource,
     sapAiCoreModelSource,
     vercelAiGatewayModelSource,
+    xAiModelSource,
+    xAiGrokModelSource,
     zAiModelSource,
 ]
 

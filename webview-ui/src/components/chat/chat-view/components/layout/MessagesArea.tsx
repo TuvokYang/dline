@@ -3,7 +3,7 @@ import type { UiMessage } from "@shared/ExtensionMessage"
 import { convertProtoToClineMessage } from "@shared/proto-conversions/cline-message"
 import type React from "react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { type SizeFunction, Virtuoso } from "react-virtuoso"
+import { type ListItem, type SizeFunction, Virtuoso } from "react-virtuoso"
 import {
     FLOATING_CONTROL_LAYOUT_STYLE,
     FLOATING_CONTROL_SURFACE,
@@ -61,6 +61,9 @@ const LOAD_COUNT = DEFAULT_MESSAGE_WINDOW_LIMITS.loadCount
  */
 const ROW_LOAD_THRESHOLD = 8
 const USER_SCROLL_INTENT_TTL_MS = 750
+// Resolve the tail dynamically so an early prepend during Virtuoso's initial
+// positioning still lands on the latest row rather than a stale numeric index.
+const INITIAL_BOTTOM_INDEX = { index: "LAST", align: "end" } as const
 
 // Per-row rounding accumulates across fractional font metrics and leaves the tail clipped.
 const measureMessageRow: SizeFunction = (element, field) =>
@@ -174,6 +177,7 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
      */
     const replayDeferredWindowGrowthRef = useRef<(() => void) | null>(null)
     const [scroller, setScroller] = useState<HTMLElement | null>(null)
+    const [measuredInstanceKey, setMeasuredInstanceKey] = useState<string | null>(null)
     const scrollerRef = useCallback((element: HTMLElement | Window | null) => {
         setScroller(element instanceof HTMLElement ? element : null)
     }, [])
@@ -750,11 +754,25 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         requestWindowExtensions({ firstMessageIndex: start, lastMessageIndex: start }, "leading")
     }, [currentMessageWindow, requestWindowExtensions])
 
+    const virtuosoInstanceKey = `${taskKey}:${clineMessages.length === 0 ? "empty" : "loaded"}`
+
+    const handleItemsRendered = useCallback(
+        (items: ListItem<UiMessage | UiMessage[]>[]) => {
+            if (items.some((item) => item.size > 0)) {
+                setMeasuredInstanceKey((current) => (current === virtuosoInstanceKey ? current : virtuosoInstanceKey))
+            }
+            scheduleBrowsingViewportAnchorRestore()
+        },
+        [scheduleBrowsingViewportAnchorRestore, virtuosoInstanceKey],
+    )
+
     // Page size counts stored records, not visible chat rows. A page can even
     // add zero rows, so remeasure after each committed prepend, not only when
-    // Virtuoso reports a different range. Never fill a hidden or replaced view.
+    // Virtuoso reports a different range. Wait until Virtuoso has measured rows
+    // for this instance so an unmeasured mount does not falsely look underfilled.
     useEffect(() => {
         if (!scroller || isWebviewHidden || firstItemIndex <= 0 || !clineMessages.length) return
+        if (measuredInstanceKey !== virtuosoInstanceKey) return
         if (firstItemIndex + clineMessages.length < (totalMessageCount ?? 0)) return
         const frame = requestAnimationFrame(() => {
             if (taskKeyRef.current !== taskKey || firstItemIndexRef.current !== firstItemIndex) return
@@ -771,6 +789,8 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         totalMessageCount,
         disableAutoScrollRef,
         requestPreviousPage,
+        measuredInstanceKey,
+        virtuosoInstanceKey,
     ])
 
     /**
@@ -1124,8 +1144,6 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
         requestWindowExtensions(visible)
     }, [clineMessages.length, firstItemIndex, requestWindowExtensions])
 
-    const virtuosoInstanceKey = `${taskKey}:${clineMessages.length === 0 ? "empty" : "loaded"}`
-
     // Scrolling schedules window growth; wheel input also selects the navigation direction.
     // Attached to Virtuoso inner scroller, not the outer scrollContainerRef.
     useEffect(() => {
@@ -1230,10 +1248,10 @@ export const MessagesArea: React.FC<MessagesAreaProps> = ({
                     data={visibleGroupedMessages}
                     firstItemIndex={rowCoordinate.firstItemIndex}
                     increaseViewportBy={{ top: 400, bottom: 400 }}
-                    initialTopMostItemIndex={{ index: Math.max(visibleGroupedMessages.length - 1, 0), align: "end" }}
+                    initialTopMostItemIndex={INITIAL_BOTTOM_INDEX}
                     itemContent={itemContent}
                     itemSize={measureMessageRow}
-                    itemsRendered={scheduleBrowsingViewportAnchorRestore}
+                    itemsRendered={handleItemsRendered}
                     key={virtuosoInstanceKey}
                     rangeChanged={handleRangeChanged}
                     ref={virtuosoRef}

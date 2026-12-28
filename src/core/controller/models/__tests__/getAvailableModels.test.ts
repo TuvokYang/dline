@@ -1,327 +1,209 @@
-/**
- * Unit tests for getAvailableModels handler.
- */
-
-// sinon import removed: using vitest globals
+import type { Controller } from "@core/controller"
+import * as profiles from "@core/controller/file/getApiProfiles"
+import { applyModelSelection } from "@core/controller/file/updateApiProfiles"
 import { ModelRegistry } from "@core/model-registry/ModelRegistry"
+import * as cache from "@core/model-registry/remote/listing-cache"
+import { mockFetchForTesting } from "@shared/net"
+import { AvailableModelsResponse, GetAvailableModelsRequest, ProviderModelsRequest } from "@shared/proto/dline/models"
 import { ApiFormat, ServerTool } from "@shared/proto/dline/models/metadata"
+import { ApiProfile } from "@shared/proto/dline/profile"
+import { OpenCodeMode } from "@shared/proto/dline/provider/opencode"
+import { MODEL_LIST_TTL_MS } from "@shared/providers/model-list-ttl"
 import { migrateModelPricing, readCurrency } from "@shared/providers/pricing-shape"
-import { expect } from "chai"
-import { afterEach, beforeEach, describe, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { stopAutomaticModelRefresh, syncAutomaticModelRefresh } from "../automaticModelRefresh"
 import { getAvailableModels } from "../getAvailableModels"
+import { modelRevision } from "../profile-refresh"
+import { refreshProviderModels } from "../refreshProviderModels"
 
-describe("getAvailableModels handler", () => {
-    let sandbox: any /* sinon.SinonSandbox → vitest */
+const controller = { stateManager: { getGlobalStateKey: () => [] } } as unknown as Controller
+const registry = ModelRegistry.getInstance()
+const profile = ApiProfile.create({ id: "first", provider: "openai", enabled: true })
 
+async function read(profileId: string) {
+    const request = GetAvailableModelsRequest.decode(GetAvailableModelsRequest.encode({ profileId }).finish())
+    const response = await getAvailableModels(controller, request)
+    return AvailableModelsResponse.decode(AvailableModelsResponse.encode(response).finish())
+}
+
+describe("Profile models across the catalog, selection and ProtoBus boundary", () => {
     beforeEach(() => {
-        sandbox = { mockRestore: () => {} }
+        vi.spyOn(profiles, "readApiProfilesFresh").mockResolvedValue([profile])
+        vi.spyOn(cache, "readCachedListing").mockResolvedValue(undefined)
+        vi.spyOn(registry, "getAllModels").mockImplementation(() => {
+            throw new Error("A Profile read must not enumerate every catalog")
+        })
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    it("rejects legacy empty requests, missing profiles and unconfigured drafts", async () => {
+        vi.mocked(profiles.readApiProfilesFresh).mockResolvedValue([ApiProfile.create({ id: "draft" })])
+        await expect(read("")).rejects.toThrow(/Profile ID/)
+        await expect(read("missing")).rejects.toThrow(/unavailable/)
+        await expect(read("draft")).rejects.toThrow(/unavailable/)
+        expect(cache.readCachedListing).not.toHaveBeenCalled()
     })
 
-    afterEach(() => {
-        vi.restoreAllMocks()
+    it("reads concurrent Profiles of the same provider independently without vendor access", async () => {
+        const baseUrl = "https://profile.invalid/v1"
+        const other = { ...profile, id: "second", baseUrl }
+        vi.mocked(profiles.readApiProfilesFresh).mockResolvedValue([{ ...profile, baseUrl }, other])
+        const key = cache.listingCacheKey({ catalogKey: "openai", profileId: other.id, baseUrl })
+        vi.mocked(cache.readCachedListing).mockImplementation(async (id) =>
+            id === key ? { fetchedAt: 1, models: { private: { id: "private" } } } : undefined,
+        )
+        const network = vi.fn(async () => new Response(null, { status: 500 }))
+        const [a, b] = await mockFetchForTesting(network, () => Promise.all([read(profile.id), read(other.id)]))
+        expect(a.providers).toHaveLength(1)
+        expect(a.providers[0].models).toEqual([])
+        expect(b.providers).toHaveLength(1)
+        expect(b.providers[0].models.map(({ id }) => id)).toEqual(["private"])
+        expect(b.status).toMatchObject({ profileId: "second", stale: true, listedIds: ["private"] })
+        expect(network).not.toHaveBeenCalled()
     })
 
-    it("should return models with defaultModelId", async () => {
-        // Stub ModelRegistry
-        const mockRegistry = {
-            isInitialized: true,
-            waitForDeferredProviders: vi.fn().mockResolvedValue(undefined),
-            getAllModels: vi.fn().mockReturnValue([
-                {
-                    provider: "doubao",
-                    providerName: "Doubao",
-                    defaultModelId: "doubao-pro-256k",
-                    models: [
-                        {
-                            id: "doubao-pro-256k",
-                            name: "Doubao Pro 256K",
-                            maxTokens: 12288,
-                            contextWindow: 256000,
-                            capabilities: {
-                                supportsImages: false,
-                                supportsPromptCache: false,
-                                contextWindow: 256000,
-                            },
-                        },
-                    ],
+    it("honors a restored deadline, joins manual work, retains failures and isolates a late response", async () => {
+        vi.useFakeTimers()
+        const saved = { ...profile, id: "active", baseUrl: "https://active.invalid/v1", apiKey: "test" }
+        const binding = { apiConfiguration: { actModeProfileId: saved.id }, mode: "act" as const, welcomeViewCompleted: true }
+        const panel = {
+            ...controller,
+            getCurrentTaskId: () => undefined,
+            isUiAttached: () => true,
+            postStateToWebview: vi.fn(async () => syncAutomaticModelRefresh(panel, binding)),
+        } as unknown as Controller
+        const manual = () =>
+            refreshProviderModels(panel, ProviderModelsRequest.create({ profileId: saved.id, forceRefresh: true }))
+        const current = () => read(saved.id)
+        const ids = async () => (await current()).providers[0].models.map(({ id }) => id)
+        vi.spyOn(profiles, "readApiProfiles").mockReturnValue([saved])
+        vi.mocked(profiles.readApiProfilesFresh).mockResolvedValue([saved])
+        const fetchedAt = Date.now() - MODEL_LIST_TTL_MS + 500
+        vi.mocked(cache.readCachedListing).mockResolvedValueOnce({ fetchedAt, models: { before: { id: "before" } } })
+        const writes = vi.spyOn(cache, "writeCachedListing").mockResolvedValue(undefined)
+        let release!: (response: Response) => void
+        const network = vi.fn(() => new Promise<Response>((resolve) => (release = resolve)))
+        const revision = modelRevision()
+        try {
+            await mockFetchForTesting(network, async () => {
+                syncAutomaticModelRefresh(panel, binding)
+                await vi.advanceTimersByTimeAsync(499)
+                expect(await ids()).toEqual(["before"])
+                expect(network).not.toHaveBeenCalled()
+                await vi.advanceTimersByTimeAsync(1)
+                expect(network).toHaveBeenCalledTimes(1)
+                const pending = Promise.all([manual(), manual()])
+                await vi.advanceTimersByTimeAsync(0)
+                expect((await current()).status).toMatchObject({ refreshing: true, stale: true })
+                expect(await ids()).toEqual(["before"])
+                release(Response.json({ data: [{ id: "after" }] }))
+                await pending
+                expect(await ids()).toEqual(["after"])
+                expect(network).toHaveBeenCalledTimes(1)
+                expect(modelRevision()).toBe(revision + 2)
+                expect(panel.postStateToWebview).toHaveBeenCalledTimes(2)
+                const failed = expect(manual()).rejects.toThrow(/503/)
+                await vi.advanceTimersByTimeAsync(0)
+                release(new Response(null, { status: 503 }))
+                await failed
+                expect(await ids()).toEqual(["after"])
+                expect((await current()).status).toMatchObject({ refreshing: false, refreshFailed: true })
+                expect(writes).toHaveBeenCalledTimes(1)
+                const late = manual()
+                await vi.advanceTimersByTimeAsync(0)
+                saved.baseUrl = "https://replacement.invalid/v1"
+                stopAutomaticModelRefresh(panel)
+                release(Response.json({ data: [{ id: "not-for-replacement" }] }))
+                await late
+                expect(await ids()).toEqual([])
+                const taskLockStatus = { isLocked: true, lockedBy: "other", lockedAt: Date.now(), isStale: false }
+                syncAutomaticModelRefresh(panel, { ...binding, taskLockStatus })
+                await vi.advanceTimersByTimeAsync(2 * MODEL_LIST_TTL_MS)
+                expect(network).toHaveBeenCalledTimes(3)
+            })
+        } finally {
+            stopAutomaticModelRefresh(panel)
+            vi.useRealTimers()
+        }
+    })
+
+    it("preserves model declarations, image separation and migrated metered prices through the wire", async () => {
+        const formats = [ApiFormat.OPENAI_CHAT, ApiFormat.OPENAI_RESPONSES, ApiFormat.ANTHROPIC_CHAT]
+        vi.spyOn(registry, "getProviderCatalog").mockReturnValue({
+            provider: "openai",
+            providerName: "OpenAI",
+            billingMode: "token",
+            defaultModelId: "chat",
+            models: {
+                chat: {
+                    id: "chat",
+                    description: "Example",
+                    apiFormats: formats,
+                    capabilities: {
+                        contextWindow: 256000,
+                        supportsImages: true,
+                        supportsStreaming: true,
+                        supportsTools: true,
+                        supportsPromptCache: true,
+                        tools: [ServerTool.WEB_SEARCH],
+                        thinking: { maxBudget: 24576 },
+                    },
+                    pricing: { currency: "USD", strategy: { flat: { prices: { inputPrice: 0, outputPrice: 0 } } } },
                 },
-            ]),
-        }
-        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue(mockRegistry as any)
-
-        const controller = {} as any
-        const response = await getAvailableModels(controller)
-
-        expect(response.providers).to.have.lengthOf(1)
-        expect(response.providers?.[0].provider).to.equal("doubao")
-        expect(response.providers?.[0].defaultModelId).to.equal("doubao-pro-256k")
-        expect(response.providers?.[0].models).to.have.lengthOf(1)
-        expect(response.providers?.[0].models?.[0].id).to.equal("doubao-pro-256k")
-        expect(response.providers?.[0].models?.[0].capabilities?.contextWindow).to.equal(256000)
-    })
-
-    it("projects the image model catalog without mixing it into chat models", async () => {
-        const mockRegistry = {
-            isInitialized: true,
-            waitForDeferredProviders: vi.fn().mockResolvedValue(undefined),
-            getAllModels: vi.fn().mockReturnValue([
-                {
-                    provider: "openai",
-                    providerName: "OpenAI",
-                    defaultModelId: "gpt-chat",
-                    models: [{ id: "gpt-chat", name: "GPT Chat" }],
-                    defaultImageModelId: "gpt-image-2",
-                    imageModels: [{ id: "gpt-image-2", name: "GPT Image 2" }],
+                legacy: {
+                    id: "legacy",
+                    pricing: migrateModelPricing({
+                        metered: { currency: "EUR", strategy: { flat: { prices: { inputPrice: 1, outputPrice: 2 } } } },
+                    }),
                 },
-            ]),
-        }
-        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue(mockRegistry as any)
-
-        const response = await getAvailableModels({} as any)
-        const provider = response.providers[0] as unknown as {
-            defaultImageModelId?: string
-            imageModels?: Array<{ id: string }>
-            models: Array<{ id: string }>
-        }
-
-        expect(provider.models.map((model) => model.id)).to.deep.equal(["gpt-chat"])
-        expect(provider.defaultImageModelId).to.equal("gpt-image-2")
-        expect(provider.imageModels?.map((model) => model.id)).to.deep.equal(["gpt-image-2"])
+            },
+            defaultImageModelId: "image",
+            imageModels: { image: { id: "image" } },
+        })
+        const { providers } = await read(profile.id)
+        const [group] = providers
+        expect(group.defaultModelId).toBe("chat")
+        expect(group.defaultImageModelId).toBe("image")
+        expect(group.models.map(({ id }) => id)).toEqual(["chat", "legacy"])
+        expect(group.imageModels.map(({ id }) => id)).toEqual(["image"])
+        const [chat, legacy] = group.models
+        expect(chat.description).toBe("Example")
+        expect(chat.apiFormats).toEqual(formats)
+        expect(chat.capabilities).toMatchObject({
+            contextWindow: 256000,
+            supportsImages: true,
+            supportsTools: true,
+            supportsStreaming: true,
+            supportsPromptCache: true,
+            tools: [ServerTool.WEB_SEARCH],
+            thinking: { maxBudget: 24576 },
+        })
+        expect(readCurrency(chat.pricing)).toBe("USD")
+        expect(readCurrency(legacy.pricing)).toBe("EUR")
+        expect(legacy.pricing?.metered).toBeUndefined()
+        expect(legacy.pricing?.strategy?.flat?.prices?.outputPrice).toBe(2)
     })
 
-    it("should pass thinking config when model declares thinking metadata", async () => {
-        const mockRegistry = {
-            isInitialized: true,
-            waitForDeferredProviders: vi.fn().mockResolvedValue(undefined),
-            getAllModels: vi.fn().mockReturnValue([
-                {
-                    provider: "gemini",
-                    providerName: "Gemini",
-                    models: [
-                        {
-                            id: "gemini-2.5-pro",
-                            name: "Gemini 2.5 Pro",
-                            capabilities: {
-                                supportsImages: true,
-                                supportsPromptCache: false,
-                                supportsReasoning: true,
-                                maxTokens: 65536,
-                                contextWindow: 1048576,
-                                thinking: {
-                                    maxBudget: 24576,
-                                },
-                            },
-                        },
-                    ],
-                },
-            ]),
-        }
-        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue(mockRegistry as any)
-
-        const controller = {} as any
-        const response = await getAvailableModels(controller)
-
-        const model = response.providers?.[0].models?.[0]
-        expect(model.capabilities?.thinking?.maxBudget).to.equal(24576)
-    })
-
-    it("should initialize registry if not initialized", async () => {
-        const initStub = vi.fn().mockResolvedValue(undefined)
-        const mockRegistry = {
-            isInitialized: false,
-            initialize: initStub,
-            waitForDeferredProviders: vi.fn().mockResolvedValue(undefined),
-            getAllModels: vi.fn().mockReturnValue([]),
-        }
-        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue(mockRegistry as any)
-
-        const controller = {} as any
-        await getAvailableModels(controller)
-
-        expect(initStub.mock.calls.length === 1).to.be.true
-    })
-
-    it("should return multiple providers in response", async () => {
-        const mockRegistry = {
-            isInitialized: true,
-            waitForDeferredProviders: vi.fn().mockResolvedValue(undefined),
-            getAllModels: vi.fn().mockReturnValue([
-                {
-                    provider: "anthropic",
-                    providerName: "Anthropic",
-                    defaultModelId: "claude-sonnet-4-6",
-                    models: [
-                        {
-                            id: "claude-sonnet-4-6",
-                            name: "Claude Sonnet 4.6",
-                            maxTokens: 8192,
-                            contextWindow: 200000,
-                            capabilities: {
-                                supportsImages: true,
-                                supportsPromptCache: true,
-                                contextWindow: 200000,
-                            },
-                        },
-                    ],
-                },
-                {
-                    provider: "openai",
-                    providerName: "OpenAI",
-                    defaultModelId: "gpt-5",
-                    models: [
-                        {
-                            id: "gpt-5",
-                            name: "GPT-5",
-                            maxTokens: 4096,
-                            contextWindow: 128000,
-                            capabilities: {
-                                supportsImages: false,
-                                supportsPromptCache: false,
-                                contextWindow: 128000,
-                            },
-                        },
-                    ],
-                },
-            ]),
-        }
-        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue(mockRegistry as any)
-
-        const controller = {} as any
-        const response = await getAvailableModels(controller)
-
-        expect(response.providers).to.have.lengthOf(2)
-        expect(response.providers?.[0].provider).to.equal("anthropic")
-        expect(response.providers?.[1].provider).to.equal("openai")
-        expect(response.providers?.[0].models).to.have.lengthOf(1)
-        expect(response.providers?.[1].models).to.have.lengthOf(1)
-    })
-
-    it("should include optional model fields like supportsImages and description", async () => {
-        const mockRegistry = {
-            isInitialized: true,
-            waitForDeferredProviders: vi.fn().mockResolvedValue(undefined),
-            getAllModels: vi.fn().mockReturnValue([
-                {
-                    provider: "test-provider",
-                    providerName: "Test Provider",
-                    models: [
-                        {
-                            id: "test-model",
-                            name: "Test Model",
-                            maxTokens: 4096,
-                            contextWindow: 128000,
-                            capabilities: {
-                                supportsImages: true,
-                                supportsPromptCache: true,
-                                contextWindow: 128000,
-                            },
-                            description: "A model for testing",
-                            // The current declaration: `metered` is deprecated read-compatibility
-                            // only, and writers emit `currency`/`strategy` at the top level.
-                            pricing: {
-                                currency: "USD",
-                                strategy: { flat: { prices: { inputPrice: 0, outputPrice: 0 } } },
-                            },
-                        },
-                    ],
-                },
-            ]),
-        }
-        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue(mockRegistry as any)
-
-        const controller = {} as any
-        const response = await getAvailableModels(controller)
-
-        const model = response.providers?.[0].models?.[0]
-        expect(model.capabilities?.supportsImages).to.be.true
-        expect(model.capabilities?.supportsPromptCache).to.be.true
-        expect(model.description).to.equal("A model for testing")
-        expect(readCurrency(model.pricing)).to.equal("USD")
-    })
-
-    it("keeps a stored deprecated metered currency readable instead of reporting no currency", async () => {
-        // Profiles saved before pricing moved to the current fields carry
-        // `metered.currency`. A read must still answer with that currency, which
-        // is why the registry migrates it inbound; the deprecated envelope itself
-        // must not survive into what the Webview receives.
-        const mockRegistry = {
-            isInitialized: true,
-            waitForDeferredProviders: vi.fn().mockResolvedValue(undefined),
-            getAllModels: vi.fn().mockReturnValue([
-                {
-                    provider: "test-provider",
-                    providerName: "Test Provider",
-                    models: [
-                        {
-                            id: "legacy-model",
-                            name: "Legacy Model",
-                            maxTokens: 4096,
-                            contextWindow: 128000,
-                            pricing: migrateModelPricing({
-                                metered: {
-                                    currency: "EUR",
-                                    strategy: { flat: { prices: { inputPrice: 1, outputPrice: 2 } } },
-                                },
-                            }),
-                        },
-                    ],
-                },
-            ]),
-        }
-        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue(mockRegistry as any)
-
-        const response = await getAvailableModels({} as any)
-        const model = response.providers?.[0].models?.[0]
-
-        expect(readCurrency(model?.pricing)).to.equal("EUR")
-        expect(model?.pricing?.metered).to.equal(undefined)
-        expect(model?.pricing?.strategy?.flat?.prices?.outputPrice).to.equal(2)
-    })
-
-    it("preserves API formats and server-tool capabilities for the Webview catalog", async () => {
-        const mockRegistry = {
-            isInitialized: true,
-            waitForDeferredProviders: vi.fn().mockResolvedValue(undefined),
-            getAllModels: vi.fn().mockReturnValue([
-                {
-                    provider: "deepseek",
-                    providerName: "DeepSeek",
-                    models: [
-                        {
-                            id: "deepseek-v4-pro",
-                            apiFormats: [ApiFormat.OPENAI_CHAT, ApiFormat.OPENAI_RESPONSES, ApiFormat.ANTHROPIC_CHAT],
-                            capabilities: {
-                                supportsTools: true,
-                                supportsStreaming: true,
-                                tools: [ServerTool.WEB_SEARCH],
-                            },
-                        },
-                    ],
-                },
-            ]),
-        }
-        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue(mockRegistry as any)
-
-        const response = await getAvailableModels({} as any)
-        const model = response.providers[0]?.models[0]
-
-        expect(model?.apiFormats).to.deep.equal([ApiFormat.OPENAI_CHAT, ApiFormat.OPENAI_RESPONSES, ApiFormat.ANTHROPIC_CHAT])
-        expect(model?.capabilities?.supportsTools).to.equal(true)
-        expect(model?.capabilities?.supportsStreaming).to.equal(true)
-        expect(model?.capabilities?.tools).to.deep.equal([ServerTool.WEB_SEARCH])
-    })
-
-    it("should handle empty model list gracefully", async () => {
-        const mockRegistry = {
-            isInitialized: true,
-            waitForDeferredProviders: vi.fn().mockResolvedValue(undefined),
-            getAllModels: vi.fn().mockReturnValue([]),
-        }
-        vi.spyOn(ModelRegistry, "getInstance").mockReturnValue(mockRegistry as any)
-
-        const controller = {} as any
-        const response = await getAvailableModels(controller)
-
-        expect(response.providers).to.deep.equal([])
+    it.each([
+        ["shared", "shared"],
+        ["old-plan-only", "go-default"],
+    ])("resolves %s at the destination when switching a saved plan", (modelId, expected) => {
+        const old = ApiProfile.create({ provider: "opencode", id: "choice", modelId })
+        const next = ApiProfile.create({ ...old, opencode: { mode: OpenCodeMode.OPEN_CODE_MODE_GO } })
+        vi.spyOn(registry, "getProviderCatalog").mockImplementation((key) =>
+            key === "opencode-go"
+                ? {
+                      provider: "opencode",
+                      providerName: "OpenCode",
+                      billingMode: "go",
+                      models: { shared: { id: "shared" }, "go-default": { id: "go-default" } },
+                      defaultModelId: "go-default",
+                  }
+                : undefined,
+        )
+        applyModelSelection(old, next)
+        expect(next.modelId).toBe(expected)
+        expect(next.modelInfo?.id).toBe(expected)
+        expect(old.modelId).toBe(modelId)
     })
 })

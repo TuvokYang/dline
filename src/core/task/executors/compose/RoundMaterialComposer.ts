@@ -1,4 +1,5 @@
 import { formatResponse } from "@core/prompts/responses"
+import type { RoundContext } from "../../environment/RoundContext"
 import {
     type IntakeEntry,
     type QueueJournalReceipt,
@@ -111,7 +112,7 @@ export class RoundMaterialComposer {
 
     async appendTail(
         plan: RoundMaterialPlan,
-        environment: string | undefined,
+        environment: RoundContext | undefined,
         subagentsAvailable: boolean,
         signal: AbortSignal,
     ): Promise<boolean> {
@@ -119,7 +120,7 @@ export class RoundMaterialComposer {
         const environmentWritten = environment
             ? await this.appendOnce(
                   `material:${plan.id}:environment`,
-                  () => ({ kind: "environment_details", text: environment }),
+                  () => ({ kind: "environment_details", ...environment }),
                   signal,
               )
             : false

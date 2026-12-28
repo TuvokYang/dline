@@ -112,7 +112,7 @@ export const redirects = {
     "/provider-config/together": "/provider-config/other-30-plus-providers/#together",
     "/provider-config/vercel-ai-gateway": "/provider-config/other-30-plus-providers/#vercel-ai-gateway",
     "/provider-config/vscode-language-model-api": "/provider-config/other-30-plus-providers/#vs-code-language-model-api",
-    "/provider-config/xai-grok": "/provider-config/xai/",
+    "/provider-config/xai-grok": "/provider-config/xai/#grok-subscription",
     "/tools-reference/browser-automation": "/tools-reference/all-dline-tools/",
     "/troubleshooting/task-history-recovery": "/core-workflows/task-management/",
     "/troubleshooting/terminal-quick-fixes": "/core-workflows/using-commands/",

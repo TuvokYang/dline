@@ -10,6 +10,7 @@ import { createStreamNormalizer, normalizeApiStream } from "@core/api/transform/
 import { createZaiToolMarkup, type ZaiToolMarkupOptions } from "@core/api/transform/zai-format"
 import { advanceUsageLimitWait, takeFinalQuotaRetry, type UsageLimitWaitState } from "@core/api/usage-limit"
 import { parseAssistantMessage, type ToolUse } from "@core/assistant-message"
+import { explicitParameters, explicitRoot } from "@core/assistant-message/explicit-call"
 import { isDeterministicToolPairingError } from "@core/context/context-management/compaction-retryability"
 import { checkContextWindowExceededError } from "@core/context/context-management/context-error-handling"
 import type { ClineAssistantContent, ClineAssistantToolUseBlock, ClineStorageMessage } from "@shared/messages/content"
@@ -19,6 +20,7 @@ import { Logger } from "@shared/services/Logger"
 import { isTurnEndingToolName, orderTurnEndingContentBlocks } from "../../../assistant-message-order"
 import { isRetryableProviderError } from "../../../auto-retry"
 import { ContextWindowReceivingTracker } from "../../../ContextWindowReceivingTracker"
+import { isExplicitOnlyTool } from "../../../explicit-instructions/policy"
 import { calculateApiRequestTiming } from "../../../performance/api-request-timing"
 import { ReasoningIndicator } from "../../../reasoning-indicator"
 import { StreamResponseHandler } from "../../../StreamResponseHandler"
@@ -447,7 +449,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
         const request = turn.request
         // The reply is parsed from the model's dialect, while history keeps what it sent.
         const replyText = replyMarkup(text)
-        const written = replyText === undefined ? { text, tools: [] } : this.materializeXmlTools(replyText, xmlPreview)
+        const written = replyText === undefined ? { text, tools: [] } : this.materializeXmlTools(replyText, xmlPreview, text)
         const materialized =
             request.nativeTools || nativeTools.size > 0 ? this.materializeNativeTools(nativeTools, written) : written
         // The provider opens its reply with the results of calls an earlier reply
@@ -865,7 +867,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
      * Only a call whose closing tag arrived is materialized; one the stream left
      * open never runs, and its card is withdrawn rather than shown as prose.
      */
-    private materializeXmlTools(text: string, preview: XmlToolPreview): { text: string; tools: ToolUse[] } {
+    private materializeXmlTools(text: string, preview: XmlToolPreview, original: string): { text: string; tools: ToolUse[] } {
         const identities = new Map<string, { function_id: string; dline_tid: string }>()
         const blocks = parseAssistantMessage(
             text,
@@ -877,10 +879,23 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                 return created
             }),
         )
-        return {
-            text: proseOf(blocks),
-            tools: blocks.filter((block): block is ToolUse => block.type === "tool_use" && !block.partial),
+        const tools = blocks.filter((block): block is ToolUse => block.type === "tool_use" && !block.partial)
+        const root = explicitRoot(original)
+        if (!root && !tools.some((tool) => isExplicitOnlyTool(tool.name))) return { text: proseOf(blocks), tools }
+        // The scanner tolerates unknown markup for ordinary tools. An explicit call must match its own template.
+        if (!root || !tools.length || tools.some((tool) => tool.name !== root)) return { text: original, tools: [] }
+        const closing = `</${root}>`
+        let start = 0
+        for (const tool of tools) {
+            const end = original.indexOf(closing, start)
+            if (end < 0) return { text: original, tools: [] }
+            const params = explicitParameters(root, original.slice(start, end + closing.length))
+            if (!params) return { text: original, tools: [] }
+            tool.params = params
+            start = end + closing.length
         }
+        // Preserve duplicate identities so the planner can explicitly refuse every use after the first.
+        return original.slice(start).trim() ? { text: original, tools: [] } : { text: "", tools }
     }
 
     private async createBlock(
@@ -894,6 +909,7 @@ export class DefaultProductionProviderService implements ProductionProviderServi
             kind: "tool_invocation",
             toolName: tool.name,
             input: planned.executionInput ?? tool.params,
+            ...(planned.explicitRefusal ? { explicitRefusal: planned.explicitRefusal } : {}),
             ...(planned.todoRevision === undefined
                 ? {}
                 : {

@@ -39,18 +39,19 @@ it.each([
     state.errorReportingSetting = errors
     const view = render(settings())
     expect(screen.queryByTestId("tab-experimental")).toBeNull()
-    expect(screen.getByRole("switch", { name: "Worktrees" })).toBeVisible()
-    expect(screen.queryByRole("switch", { name: "Yolo Mode" })).toBeNull()
+    expect(screen.queryByRole("switch", { name: "Worktrees" })).toBeNull()
+    expect(screen.getByRole("switch", { name: "Yolo Mode" })).toBeDisabled()
+    expect(screen.getByTestId("speech-input-settings")).toBeVisible()
     state.usageReportingSetting = "enabled"
     state.errorReportingSetting = "enabled"
     view.rerender(settings())
     fireEvent.click(screen.getByTestId("tab-experimental"))
-    expect(screen.getByRole("switch", { name: "Yolo Mode" })).toBeDisabled()
+    expect(screen.getByRole("switch", { name: "Worktrees" })).toBeVisible()
     expect(screen.queryByTestId("speech-input-settings")).toBeNull()
-    expect(screen.queryByRole("switch", { name: "Worktrees" })).toBeNull()
     state.usageReportingSetting = usage
     state.errorReportingSetting = errors
     view.rerender(settings())
     expect(screen.queryByTestId("tab-experimental")).toBeNull()
-    expect(await screen.findByRole("switch", { name: "Worktrees" })).toBeVisible()
+    expect(screen.queryByRole("switch", { name: "Worktrees" })).toBeNull()
+    expect(await screen.findByTestId("speech-input-settings")).toBeVisible()
 })

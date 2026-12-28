@@ -93,6 +93,8 @@ export function convertProtoToApiProvider(provider: ProtoApiProvider): ApiProvid
             return "opencode"
         case ProtoApiProvider.ANTIGRAVITY:
             return "antigravity"
+        case ProtoApiProvider.XAI_GROK:
+            return "xai-grok"
         default:
             return "anthropic"
     }

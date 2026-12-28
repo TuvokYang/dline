@@ -57,6 +57,7 @@ import type { TaskCompletionProjection, TaskCompletionProjectionUpdate } from ".
 import { TaskCompletionProjector } from "../history/TaskCompletionProjector"
 import type { TaskState } from "../kernel"
 import { MessageStateHandler } from "../message-state"
+import { restoreExplicitApprovals } from "../new-task/restored-new-task-approval"
 import { createSuccessorHandoffPublisher, type TaskSuccessorPort } from "../new-task/successor-handoff"
 import { observeTaskStateVault, TaskTurnTelemetry } from "../observability/task-turn-telemetry"
 import { formatApiRequestTiming } from "../performance/api-request-timing"
@@ -1015,6 +1016,12 @@ export class TaskSessionCompositionService {
             deferRestoredCommands: options.deferRestoredCommands,
             upgradeImportPending,
             readAnchorRows: () => messages.durableClineMessages,
+            restoreApprovals: (state) =>
+                restoreExplicitApprovals(
+                    state,
+                    { journal: persistence.ports.journal, payloads: persistence.payloads },
+                    turnAuthority,
+                ),
             persistence: runtimePersistence,
             conversationView,
             // A request's figure stays in flight until the run it belongs to comes
@@ -1248,13 +1255,6 @@ export class TaskSessionCompositionService {
             releases: [resources],
         })
         session = opened
-        // A New Task approval restored from disk runs under its original turn,
-        // whose in-memory grant the restart lost; re-derive it before the user can answer.
-        await providerRequests
-            .restoreNewTaskApproval(opened.state(), persistence.payloads)
-            .catch((error) =>
-                Logger.warn(`[Task ${options.taskId}] Could not restore New Task approval authority: ${String(error)}`),
-            )
         opened.bindBackgroundIngress(backgroundIngress)
         collaboration = new TaskCollaborationSessionOwner({
             runtime: options.prompt.ports.collaboration,

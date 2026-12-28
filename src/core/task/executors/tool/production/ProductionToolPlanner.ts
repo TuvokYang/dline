@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import type { ToolUse } from "@core/assistant-message"
 import { DlineDefaultTool } from "@shared/tools"
 import { isTurnEndingToolUse } from "../../../assistant-message-order"
+import { checkExplicitTool } from "../../../explicit-instructions/explicit-tool-gate"
+import type { ExplicitInstructionConsumePort } from "../../../explicit-instructions/types"
 import { getInteraction, specializedToolApprovalKind } from "../../../interaction/InteractionRegistry"
 import {
     type DialogActionRule,
@@ -19,7 +21,7 @@ import { isAwayFeedbackTool } from "./AwayToolPolicy"
 
 /** The block plan fields a tool decides before admission, named on the kernel contract both executors share. */
 type PlannedTool = Pick<ProviderTurnBlockPlan, "attempt" | "lanes" | "turnEnding" | "approval" | "disposition"> &
-    Pick<PlannedProviderTool, "todoRevision">
+    Pick<PlannedProviderTool, "todoRevision" | "explicitRefusal">
 
 function riskFacts(
     block: ToolUse,
@@ -92,8 +94,12 @@ export async function planProviderTool(
     tool: ToolUse,
     readSnapshot: (block: ToolUse, cwd?: string) => ToolAdmissionSnapshot | Promise<ToolAdmissionSnapshot>,
     directory?: string,
+    scope?: { readonly port: ExplicitInstructionConsumePort; readonly claimed: Set<string> },
 ): Promise<PlannedProviderTool> {
-    if (!directory) return planProductionTool(coordinator, tool, await readSnapshot(tool))
+    // Parallel snapshot reads can finish out of order. Only the first call may propose use of a one-shot grant.
+    const options = { port: scope?.port, duplicate: scope?.claimed.has(tool.name) }
+    scope?.claimed.add(tool.name)
+    if (!directory) return planProductionTool(coordinator, tool, await readSnapshot(tool), options)
     const bindCommand =
         tool.name === DlineDefaultTool.BASH &&
         tool.params.workdirectory === undefined &&
@@ -101,11 +107,12 @@ export async function planProviderTool(
         !commandWorkspaceHint(tool.params.command)
     const effective = bindCommand ? { ...tool, params: { ...tool.params, workdirectory: directory } } : tool
     const snapshot = await readSnapshot(effective, directory)
-    const plan = planProductionTool(coordinator, effective, {
-        ...snapshot,
-        cwd: directory,
-        usesCommandDefault: tool.name === DlineDefaultTool.BASH,
-    })
+    const plan = planProductionTool(
+        coordinator,
+        effective,
+        { ...snapshot, cwd: directory, usesCommandDefault: tool.name === DlineDefaultTool.BASH },
+        options,
+    )
     return { ...plan, workingDirectory: directory, ...(bindCommand ? { executionInput: effective.params } : {}) }
 }
 
@@ -114,7 +121,11 @@ export function planProductionTool(
     coordinator: ToolExecutorCoordinator,
     block: ToolUse,
     snapshot: ToolAdmissionSnapshot,
-    options: { readonly aiApproverAvailable?: boolean } = {},
+    options: {
+        readonly aiApproverAvailable?: boolean
+        readonly port?: ExplicitInstructionConsumePort
+        readonly duplicate?: boolean
+    } = {},
 ): PlannedTool {
     if (snapshot.awayActive && isAwayFeedbackTool(block.name))
         return {
@@ -124,6 +135,21 @@ export function planProductionTool(
             approval: { kind: "none" },
             disposition: "away_feedback_only",
         }
+    const gate = checkExplicitTool(block.name, options.port, "inspect")
+    if (!gate.ok || (gate.authorization && (options.duplicate || block.isNativeToolCall))) {
+        // Only the paired failure is scheduled. It must not hold a lane or end a sibling's turn.
+        return {
+            attempt: randomUUID(),
+            lanes: [],
+            turnEnding: false,
+            approval: { kind: "none" },
+            explicitRefusal: !gate.ok
+                ? gate.code
+                : options.duplicate
+                  ? "explicit_instruction_duplicate"
+                  : "explicit_instruction_invalid_format",
+        }
+    }
     const preflight = coordinator.prepareAdmission(block, snapshot, async () => undefined)
     return {
         attempt: randomUUID(),

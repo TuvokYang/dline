@@ -35,7 +35,7 @@ export const VertexProvider = ({ showModelOptions, isPopup, profile, onUpdate, c
     const vertexProjectId = pc.vertexProjectId ?? ""
     const vertexRegion = pc.vertexRegion ?? ""
 
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("vertex")
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     const thinking = modelInfo.capabilities?.thinking
@@ -107,7 +107,7 @@ export const VertexProvider = ({ showModelOptions, isPopup, profile, onUpdate, c
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) =>
                             onUpdate({
                                 modelId: (e.target as HTMLSelectElement).value,

@@ -56,6 +56,11 @@ export const CheckmarkControl = ({
         !checkpointManagerErrorMessage &&
         opening !== undefined
     const canCompare = workspaceCheckpointAvailable
+    const taskHelp = compactionRestore
+        ? "shell.checkmark.compactionHelp"
+        : workspaceCheckpointAvailable
+          ? "shell.checkmark.restoreTaskOnlyHelp"
+          : "shell.checkmark.taskHelp"
     const checkpointIdentity = {
         number: messageTs,
         checkpointRowTs: messageTs,
@@ -271,36 +276,25 @@ export const CheckmarkControl = ({
                             {showRestoreConfirm &&
                                 createPortal(
                                     <RestoreConfirmTooltip
+                                        aria-label={t("shell.checkpoint.restore")}
                                         data-placement={placement}
                                         ref={refs.setFloating}
+                                        role="group"
                                         style={floatingStyles}>
-                                        {compactionRestore || !workspaceCheckpointAvailable ? (
-                                            <RestoreOption>
-                                                <Button
-                                                    disabled={restoreTaskDisabled}
-                                                    onClick={handleRestoreTask}
-                                                    style={{ cursor: restoreTaskDisabled ? "wait" : "pointer" }}>
-                                                    {t("shell.checkmark.restoreTaskOnly")}
-                                                </Button>
-                                                <p>
-                                                    {compactionRestore
-                                                        ? t("shell.checkmark.compactionHelp")
-                                                        : t("shell.checkmark.taskHelp")}
-                                                </p>
-                                            </RestoreOption>
-                                        ) : (
-                                            <div>
-                                                <PrimaryRestoreOption>
-                                                    <Button
-                                                        disabled={restoreBothDisabled}
-                                                        onClick={handleRestoreBoth}
-                                                        style={{ cursor: restoreBothDisabled ? "wait" : "pointer" }}>
-                                                        {t("shell.checkmark.restoreFilesTask")}
-                                                    </Button>
-                                                    <p>{t("shell.checkmark.restoreFilesTaskHelp")}</p>
-                                                </PrimaryRestoreOption>
-
-                                                <MoreOptionsToggle onClick={() => setShowMoreOptions(!showMoreOptions)}>
+                                        <RestoreOption>
+                                            <Button
+                                                disabled={restoreTaskDisabled}
+                                                onClick={handleRestoreTask}
+                                                style={{ cursor: restoreTaskDisabled ? "wait" : "pointer" }}>
+                                                {t("shell.checkmark.restoreTaskOnly")}
+                                            </Button>
+                                            <p>{t(taskHelp)}</p>
+                                        </RestoreOption>
+                                        {workspaceCheckpointAvailable && (
+                                            <>
+                                                <MoreOptionsToggle
+                                                    aria-expanded={showMoreOptions}
+                                                    onClick={() => setShowMoreOptions((visible) => !visible)}>
                                                     {t("shell.checkmark.moreOptions")}
                                                     <i
                                                         aria-hidden="true"
@@ -334,24 +328,23 @@ export const CheckmarkControl = ({
                                                         </RestoreOption>
                                                         <RestoreOption>
                                                             <Button
-                                                                disabled={restoreTaskDisabled}
-                                                                onClick={handleRestoreTask}
-                                                                style={{
-                                                                    cursor: restoreTaskDisabled ? "wait" : "pointer",
-                                                                }}
+                                                                className="max-w-full whitespace-normal"
+                                                                disabled={restoreBothDisabled}
+                                                                onClick={handleRestoreBoth}
+                                                                style={{ cursor: restoreBothDisabled ? "wait" : "pointer" }}
                                                                 variant="secondary">
                                                                 <i
                                                                     aria-hidden="true"
-                                                                    className="codicon codicon-comment-discussion"
+                                                                    className="codicon codicon-discard"
                                                                     style={{ marginRight: "6px" }}
                                                                 />
-                                                                {t("shell.checkmark.restoreTaskOnly")}
+                                                                {t("shell.checkmark.restoreFilesTask")}
                                                             </Button>
-                                                            <p>{t("shell.checkmark.restoreTaskOnlyHelp")}</p>
+                                                            <p>{t("shell.checkmark.restoreFilesTaskHelp")}</p>
                                                         </RestoreOption>
                                                     </AdditionalOptions>
                                                 )}
-                                            </div>
+                                            </>
                                         )}
                                     </RestoreConfirmTooltip>,
                                     document.body,
@@ -486,17 +479,6 @@ const CustomButton = styled.button<{ disabled?: boolean; $isActive?: boolean; $i
 	&:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
-	}
-`
-
-const PrimaryRestoreOption = styled.div`
-	margin-bottom: 12px;
-
-	p {
-		margin: 8px 0 0 0;
-		color: var(--vscode-descriptionForeground);
-		font-size: 11px;
-		line-height: 14px;
 	}
 `
 

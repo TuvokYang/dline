@@ -171,6 +171,7 @@ export function OpenAiCodexOAuthControl({
                 onCancel={flow.cancel}
                 onComplete={flow.complete}
                 onImport={flow.importCredential}
+                onReopenBrowser={flow.reopenBrowser}
                 onRestart={flow.start}
                 onTimedOut={flow.markTimedOut}
                 open={flow.dialog.phase !== "closed"}

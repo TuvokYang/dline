@@ -5,6 +5,7 @@ import {
     writeApiProfilesToFile,
 } from "@core/controller/file/getApiProfiles"
 import { reconcileOpenAiCodexProfileAuth } from "@core/controller/file/openAiCodexProfileAuthLifecycle"
+import { reconcileXaiGrokAuth } from "@core/controller/file/xaiGrokAuthLifecycle"
 import { OrchestratorController } from "@core/orchestrator/OrchestratorController"
 import { getDlineDataDir } from "@core/storage/disk"
 import type { ApiProfile } from "@shared/proto/dline/profile"
@@ -28,7 +29,10 @@ export async function handleExternalProfileCatalogCommit(
     dependencies: ExternalProfileCatalogCommitDependencies = {
         invalidateReadCache: invalidateApiProfilesReadCache,
         advanceRevision: advanceProfileCatalogRevision,
-        reconcile: reconcileOpenAiCodexProfileAuth,
+        reconcile: async (before, after) => {
+            await reconcileOpenAiCodexProfileAuth(before, after)
+            await reconcileXaiGrokAuth(before, after)
+        },
         publish: (before, after) => OrchestratorController.getInstance().profileChanges.publish(before, after),
     },
 ): Promise<void> {

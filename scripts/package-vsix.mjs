@@ -12,7 +12,7 @@
  * | ci           | dline            | package.json version                    | -                 |
  * | production   | dline            | X.EVEN.Z (from `vX.Y.Z`)                | release           |
  * | pre-release  | dline            | X.ODD.Z (from `dev-vX.Y.Z`)             | pre-release       |
- * | insiders     | dline-insiders   | major.<pre-release minor>.<unix seconds> | release           |
+ * | insiders     | dline-insiders   | major.<odd minor>.<commit count>         | release           |
  *
  * Pre-release and production share the `tuvokyang.dline` extension; only the
  * VSIX pre-release marker (vsce `preRelease`) puts a build on the pre-release
@@ -23,13 +23,12 @@
  * - untagged main runs CI only and is rejected by automatic release packaging;
  * - vX.Y.Z publishes stable assets after full validation or a manager override;
  * - dev-vX.Y.Z publishes a public GitHub pre-release and the Marketplace pre-release track;
- * - every dev push publishes a per-commit maintainers-only Insiders draft and registries,
- *   including the dev head that a dev-vX.Y.Z tag names.
+ * - only an `insiders-v<version>` tag at the dev head publishes an Insiders draft
+ *   and registries; ordinary dev pushes do not publish Insiders.
  *
- * Tagged channels require the tag and package.json to agree, and each channel
- * selects its content section here: a tagged release uses the exact tag version.
- * CI and Insiders read the sole current section, while displaying the manifest
- * version or the timestamped version, respectively.
+ * Tagged channels require the tag and package.json to agree. Production selects
+ * the exact tag version; pre-release, CI and Insiders read the sole current
+ * section while displaying the tag, manifest or computed version.
  * package.json is restored even when packaging aborts; the README is no longer
  * swapped, because generated documents are handed to VSCE by explicit path.
  *
@@ -47,8 +46,8 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { createDistributionManifest, resolveTargetIdentity } from "./extension-manifest-identity.mjs"
-import { assertChannelVersion, createInsidersVersion as createPolicyInsidersVersion } from "./release-version-policy.mjs"
 import { withSignalSafeCleanup } from "./signal-safe-cleanup.mjs"
+import { createGitPort, resolvePackagingChannel } from "./version-state.mjs"
 import { packageVsix } from "./vsix-packager.mjs"
 
 const __filename = fileURLToPath(import.meta.url)
@@ -58,16 +57,11 @@ const PROJECT_ROOT = path.join(__dirname, "..")
 const PACKAGE_JSON_PATH = path.join(PROJECT_ROOT, "package.json")
 const DIST_DIR = path.join(PROJECT_ROOT, "dist")
 
-const PRODUCTION_TAG_PATTERN = /^v(\d+\.\d+\.\d+)$/
-const DEV_TAG_PATTERN = /^dev-v(\d+\.\d+\.\d+)$/
-const INSIDERS_DRAFT_TAG_PATTERN = /^insiders-[0-9a-f]{40}$/
-
 const PRE_RELEASE_CHANNEL = "pre-release"
 const SUPPORTED_CHANNELS = new Set(["auto", "ci", "production", PRE_RELEASE_CHANNEL, "insiders"])
 
 const VSCODE_MARKETPLACE_REGISTRY = "vscode-marketplace"
 const SUPPORTED_REGISTRIES = new Set(["open-vsx", VSCODE_MARKETPLACE_REGISTRY])
-const VSCODE_MARKETPLACE_PUBLISHER = "tuvokyangdline"
 
 /**
  * Run a git command and return its trimmed output.
@@ -89,43 +83,6 @@ function tryGit(command) {
  */
 function getGitHash() {
     return tryGit("git rev-parse --short HEAD") ?? "unknown"
-}
-
-/**
- * Get the public release tag that points exactly at HEAD.
- *
- * Per-commit Insiders drafts use an internal `insiders-<SHA>` release tag.
- * Ignore those tags so rerunning an Insiders package remains valid and a later
- * dev-vX.Y.Z tag on the same commit is selected deterministically.
- *
- * @returns {string|null} Public or unsupported tag name, or null when HEAD has only internal draft tags.
- */
-function getExactTag() {
-    const rawTags = tryGit("git tag --points-at HEAD")
-    if (!rawTags) return null
-
-    const tags = rawTags.split(/\r?\n/).filter(Boolean)
-    const unsupportedTags = tags.filter(
-        (tag) => !PRODUCTION_TAG_PATTERN.test(tag) && !DEV_TAG_PATTERN.test(tag) && !INSIDERS_DRAFT_TAG_PATTERN.test(tag),
-    )
-    if (unsupportedTags.length > 0) return unsupportedTags[0]
-
-    const releaseTags = tags.filter((tag) => PRODUCTION_TAG_PATTERN.test(tag) || DEV_TAG_PATTERN.test(tag))
-    if (releaseTags.length > 1) {
-        fail(`HEAD has multiple public release tags: ${releaseTags.join(", ")}. Keep exactly one release channel tag.`)
-    }
-    return releaseTags[0] ?? null
-}
-
-/**
- * Get the current branch name.
- *
- * Returns null in detached HEAD, which is how CI normally checks out a tag.
- * @returns {string|null}
- */
-function getCurrentBranch() {
-    const branch = tryGit("git branch --show-current")
-    return branch ? branch : null
 }
 
 /**
@@ -177,129 +134,23 @@ function fail(reason) {
 }
 
 /**
- * Reject a tagged release whose version is not consistent everywhere.
- *
- * The bilingual notes for that version are validated by the shared generator, so
- * this gate only refuses a tag that disagrees with the version it publishes.
- *
- * @param {"production"|"pre-release"} channel Channel the tag selects.
- * @param {string} tag Tag pointing at HEAD.
- * @param {string} tagVersion Version parsed out of the tag.
- * @param {string} packageVersion Version currently in package.json.
- */
-function assertReleaseVersionConsistency(channel, tag, tagVersion, packageVersion) {
-    try {
-        assertChannelVersion(channel, tagVersion)
-    } catch (error) {
-        fail(`Tag '${tag}': ${error.message}`)
-    }
-    if (tagVersion !== packageVersion) {
-        fail(`Tag '${tag}' declares version ${tagVersion} but package.json is ${packageVersion}. Bump the version first.`)
-    }
-}
-
-/**
- * Create the monotonically increasing Marketplace-compatible insiders version.
- *
- * @param {string} packageVersion Version currently in package.json.
- * @returns {string}
- */
-function createInsidersVersion(packageVersion) {
-    try {
-        return createPolicyInsidersVersion(packageVersion)
-    } catch (error) {
-        fail(`Cannot derive the Insiders version: ${error.message}`)
-    }
-}
-
-/**
- * Resolve which channel the current HEAD belongs to.
- *
- * @param {string} packageVersion Version currently in package.json.
- * @returns {ResolvedChannel}
- */
-function resolveChannel(packageVersion) {
-    const branch = getCurrentBranch()
-    const tag = getExactTag()
-    const productionTag = tag?.match(PRODUCTION_TAG_PATTERN)
-    const devTag = tag?.match(DEV_TAG_PATTERN)
-
-    if (productionTag) {
-        if (branch !== null && branch !== "main" && branch !== "master") {
-            fail(`Production tag '${tag}' is checked out on '${branch}'. A production tag must live on main.`)
-        }
-        assertReleaseVersionConsistency("production", tag, productionTag[1], packageVersion)
-        return { channel: "production", version: productionTag[1], tag, changelogSection: productionTag[1] }
-    }
-
-    if (devTag) {
-        if (branch !== null && branch !== "dev") {
-            fail(`Development tag '${tag}' is checked out on '${branch}'. A dev release tag must live on dev.`)
-        }
-        assertReleaseVersionConsistency(PRE_RELEASE_CHANNEL, tag, devTag[1], packageVersion)
-        return { channel: PRE_RELEASE_CHANNEL, version: devTag[1], tag, changelogSection: devTag[1] }
-    }
-
-    if (tag !== null) {
-        fail(`Tag '${tag}' matches neither vX.Y.Z nor dev-vX.Y.Z. Remove it or use a supported release tag.`)
-    }
-
-    if (branch === "main" || branch === "master") {
-        fail("main has no release tag. Packaging is only allowed from a tagged main commit; tag the promotion first.")
-    }
-
-    if (branch !== "dev") {
-        fail(`Branch '${branch ?? "detached HEAD"}' has no packaging channel. Package from main, dev, or a release tag.`)
-    }
-
-    return {
-        channel: "insiders",
-        version: createInsidersVersion(packageVersion),
-        tag: null,
-        changelogSection: "current",
-    }
-}
-
-/**
- * Resolve an explicitly requested CI channel without relying on checkout mode.
+ * Resolve the packaging channel from repository git state and tags.
  *
  * @param {string} requestedChannel Requested channel.
  * @param {string} packageVersion Version currently in package.json.
  * @returns {ResolvedChannel}
  */
 function resolveRequestedChannel(requestedChannel, packageVersion) {
-    if (requestedChannel === "auto") {
-        return resolveChannel(packageVersion)
+    try {
+        return resolvePackagingChannel({
+            requestedChannel,
+            packageVersion,
+            commit: "HEAD",
+            git: createGitPort({ cwd: PROJECT_ROOT }),
+        })
+    } catch (error) {
+        fail(error instanceof Error ? error.message : String(error))
     }
-
-    if (requestedChannel === "insiders") {
-        // Insiders is a separate extension versioned by timestamp, so a release
-        // tag cannot change its identity. A dev-vX.Y.Z tag must name the dev head,
-        // which is exactly the commit the dev push packages as Insiders; rejecting
-        // tagged commits would fail every pre-release's dev Tests run.
-        return {
-            channel: "insiders",
-            version: createInsidersVersion(packageVersion),
-            tag: null,
-            changelogSection: "current",
-        }
-    }
-
-    const tag = getExactTag()
-    if (requestedChannel === "ci") {
-        // CI documents the checkout's sole current section without inventing a
-        // numbered candidate beside development notes.
-        return { channel: "ci", version: packageVersion, tag, changelogSection: "current" }
-    }
-
-    const pattern = requestedChannel === "production" ? PRODUCTION_TAG_PATTERN : DEV_TAG_PATTERN
-    const match = tag?.match(pattern)
-    if (!match) {
-        const expected = requestedChannel === "production" ? "vX.Y.Z" : "dev-vX.Y.Z"
-        fail(`${requestedChannel} packaging requires an exact ${expected} tag at HEAD.`)
-    }
-    assertReleaseVersionConsistency(requestedChannel, tag, match[1], packageVersion)
-    return { channel: requestedChannel, version: match[1], tag, changelogSection: match[1] }
 }
 
 /**

@@ -23,7 +23,7 @@ export const FireworksProvider = ({
     onUpdate,
     capabilitySection,
 }: FireworksProviderProps) => {
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("fireworks")
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -37,7 +37,7 @@ export const FireworksProvider = ({
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) =>
                             onUpdate({
                                 modelId: (e.target as HTMLSelectElement).value,

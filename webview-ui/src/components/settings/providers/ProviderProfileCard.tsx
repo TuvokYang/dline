@@ -3,13 +3,12 @@ import { type ImageGenerationProfile, ImageGenerationSource } from "@shared/prot
 import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import { AntigravityExecutionMode } from "@shared/proto/dline/provider/antigravity"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
-import { PROFILE_PROVIDER_KEYS, resolveProfileCatalogKey, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
+import { PROFILE_PROVIDER_KEYS } from "@shared/providers/profile-model-info"
 import { clampThinkingBudget, resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import type { Mode } from "@shared/storage/types"
 import { resolveProfileReasoningConfig, resolveTaskThinkingConfig } from "@shared/task-reasoning"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
-import type { ReactNode } from "react"
+import { type ReactNode, useEffect, useRef } from "react"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { getCurrencySymbol } from "@/utils/currency"
@@ -22,7 +21,7 @@ import { ProfileUsageBadges } from "./ProfileUsageBadges"
 import { type ApiProfile, defaultProviderConfig } from "./ProviderProfile"
 import ApiProfileEditor from "./ProviderProfileEditor"
 import { profileDisplayName } from "./profileDisplayName"
-import { getCachedProviderDefaultImageModelId, getCachedProviderDefaultModelId, useProviderModels } from "./useProviderModels"
+import { useSelectedModel } from "./useProviderModelOptions"
 
 function formatThinkingSummary(t: UiTranslator, reasoning: ReasoningConfig | undefined, thinking: ThinkingConfig | undefined) {
     if (thinking?.supported !== true || (thinking.mode !== "effort" && thinking.mode !== "budget")) return undefined
@@ -71,6 +70,9 @@ interface ApiProfileCardProps {
     selected?: boolean
     onToggleSelect?: () => void
     dragHandle?: ReactNode
+    /** Focus the name input once after a newly added profile expands. */
+    focusRequest?: boolean
+    onFocusHandled?: () => void
 }
 
 /**
@@ -89,14 +91,27 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     selected,
     onToggleSelect,
     dragHandle,
+    focusRequest,
+    onFocusHandled,
 }) => {
     const { t } = useUiTranslation()
+    const nameInputRef = useRef<HTMLInputElement>(null)
+    const cardRef = useRef<HTMLDivElement>(null)
+
+    useEffect(() => {
+        if (!isExpanded || !focusRequest) return
+        const input = nameInputRef.current
+        if (!input) return
+        cardRef.current?.scrollIntoView({ block: "nearest" })
+        input.focus({ preventScroll: true })
+        input.select()
+        onFocusHandled?.()
+    }, [isExpanded, focusRequest, onFocusHandled])
     const hasProvider = !!profile.provider
     const providerLabel = hasProvider ? profile.provider : t("settings.ui.selectProvider")
     const modelLabel = profile.modelId || (hasProvider ? t("settings.ui.selectModel") : "")
     const profileName = profileDisplayName(profile, t)
-    const currentCatalog = useProviderModels(resolveProfileCatalogKey(profile))
-    const selectedModelInfo = resolveProfileModelInfo(profile, currentCatalog)
+    const selectedModelInfo = useSelectedModel(profile)
 
     const isAntigravityDelegatedSubagent =
         profile.provider === "antigravity" &&
@@ -160,7 +175,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
     const cardTooltip = tooltipLines.join("\n")
 
     return (
-        <div className="mb-1.5 border-b border-editor-widget-border/35" data-testid="api-profile-card">
+        <div className="mb-1.5 scroll-mb-24 border-b border-editor-widget-border/35" data-testid="api-profile-card" ref={cardRef}>
             <div
                 className="flex min-w-0 items-start gap-1 px-1 py-1 hover:bg-(--vscode-list-hoverBackground)"
                 title={cardTooltip}>
@@ -197,6 +212,7 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                                 if (event.target.value !== profile.name) onUpdate({ name: event.target.value })
                             }}
                             placeholder={profileName}
+                            ref={nameInputRef}
                         />
                     ) : (
                         <span className="col-span-2 truncate text-sm font-medium leading-5 text-foreground xs:col-span-1 xs:col-start-1 xs:row-start-1">
@@ -239,18 +255,12 @@ const ApiProfileCard: React.FC<ApiProfileCardProps> = ({
                                     keepsIndependentSource || keepsOpenAISource
                                         ? profile.imageSource
                                         : ImageGenerationSource.IMAGE_GENERATION_SOURCE_UNSPECIFIED
-                                const imageModelId =
-                                    imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_INDEPENDENT
-                                        ? profile.imageModelId
-                                        : imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_SUBSCRIPTION ||
-                                            imageSource === ImageGenerationSource.IMAGE_GENERATION_SOURCE_GPT_API
-                                          ? getCachedProviderDefaultImageModelId(provider)
-                                          : undefined
+                                const imageModelId = keepsIndependentSource ? profile.imageModelId : undefined
                                 const updates = {
                                     provider,
                                     apiKey: "",
                                     baseUrl: undefined,
-                                    modelId: getCachedProviderDefaultModelId(resolvePrimaryCatalogKey(provider)),
+                                    modelId: "",
                                     imageSource,
                                     imageProfileId: keepsIndependentSource ? profile.imageProfileId : undefined,
                                     imageModelId: imageModelId || undefined,

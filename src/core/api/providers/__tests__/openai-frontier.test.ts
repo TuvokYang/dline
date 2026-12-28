@@ -28,8 +28,9 @@ describe("OpenAI GPT-6.2 and 6.3 bundled metadata", () => {
         expect(openAiModels[id]).toBeDefined()
         const { info } = createHandler(id).getModel()
         expect(info.apiFormats).toEqual([ApiFormat.OPENAI_RESPONSES])
+        expect(openAiModels[id].capabilities?.contextWindow).toBe(1_050_000)
         expect(info.capabilities).toMatchObject({
-            contextWindow: 1_050_000,
+            contextWindow: 630_000,
             maxTokens: 128_000,
             supportsImages: true,
             supportsStreaming: true,
@@ -96,8 +97,9 @@ describe("GPT-6.1 Terra", () => {
         expect(model.id).toBe(id)
         expect(model.info.name).toBe("GPT-6.1 Terra")
         expect(model.info.apiFormats).toEqual([ApiFormat.OPENAI_RESPONSES])
+        expect(openAiModels[id].capabilities?.contextWindow).toBe(1_050_000)
         expect(model.info.capabilities).toMatchObject({
-            contextWindow: 1_050_000,
+            contextWindow: 630_000,
             maxTokens: 128_000,
             supportsImages: true,
             supportsStreaming: true,

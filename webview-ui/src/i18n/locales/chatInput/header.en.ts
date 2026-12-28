@@ -66,7 +66,7 @@ export const headerEn = {
     "chatInput.profile.split": "Split Model",
     "chatInput.profile.disableSplit": "Disable per-mode models",
     "chatInput.profile.enableSplit": "Use different models per mode",
-    "chatInput.profile.settings": "Open API Configuration",
+    "chatInput.profile.settings": "Open Model Configuration",
     "chatInput.profile.emptyMode": "No profiles for this mode.",
     "chatInput.profile.unnamed": "Unnamed",
     "chatInput.profile.allModes": "all modes",

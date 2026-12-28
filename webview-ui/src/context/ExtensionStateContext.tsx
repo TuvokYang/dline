@@ -16,35 +16,21 @@ import { DEFAULT_FOCUS_CHAIN_SETTINGS } from "@shared/FocusChainSettings"
 import { DEFAULT_MCP_DISPLAY_MODE } from "@shared/McpDisplayMode"
 import type { UserInfo } from "@shared/proto/dline/account"
 import { EmptyRequest, StringRequest } from "@shared/proto/dline/common"
-import type { OpenRouterCompatibleModelInfo } from "@shared/proto/dline/models"
 import { OnboardingModelGroup, type TerminalProfile } from "@shared/proto/dline/state"
 import { protoToAccountUsage } from "@shared/proto-conversions/account-usage-conversion"
 import { convertProtoToClineMessage } from "@shared/proto-conversions/cline-message"
 import { convertProtoMcpServersToMcpServers } from "@shared/proto-conversions/mcp/mcp-server-conversion"
-import { fromProtobufModels } from "@shared/proto-conversions/models/typeConversion"
 import { DEFAULT_UI_LANGUAGE_PREFERENCE, normalizeUiLanguagePreference, resolveUiLanguage } from "@shared/UiLanguage"
 import type React from "react"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
-import {
-    type ModelInfo,
-    openRouterDefaultModelId,
-    openRouterDefaultModelInfo,
-    requestyDefaultModelId,
-    requestyDefaultModelInfo,
-} from "../../../src/shared/api"
+import { type ModelInfo, requestyDefaultModelId, requestyDefaultModelInfo } from "../../../src/shared/api"
 import { Environment } from "../../../src/shared/config-types"
 import type { McpMarketplaceCatalog, McpServer, McpViewTab } from "../../../src/shared/mcp"
 import { orderMessagesByTs } from "../../../src/shared/message-order"
 import type { TaskCapabilityToggles } from "../../../src/shared/TaskCapabilityToggles"
 import { type HistoryTaskOpening, type HistoryTaskTarget, useHistoryTaskOpening } from "../hooks/useHistoryTaskOpening"
 import { translateUi } from "../i18n/messages"
-import {
-    McpServiceClient,
-    ModelsServiceClient,
-    StateServiceClient,
-    TaskServiceClient,
-    UiServiceClient,
-} from "../services/grpc-client"
+import { McpServiceClient, StateServiceClient, TaskServiceClient, UiServiceClient } from "../services/grpc-client"
 import { fetchTaskMessages, getTaskViewKey } from "../services/task-messages"
 import {
     applyRealtimeFrame,
@@ -169,11 +155,6 @@ export interface ExtensionStateContextType extends ExtensionState {
     retryHydration: () => void
     showWelcome: boolean
     onboardingModels: OnboardingModelGroup | undefined
-    clineModels: Record<string, ModelInfo> | null
-    openRouterModels: Record<string, ModelInfo>
-    vercelAiGatewayModels: Record<string, ModelInfo>
-    hicapModels: Record<string, ModelInfo>
-    liteLlmModels: Record<string, ModelInfo>
     openAiModels: string[]
     requestyModels: Record<string, ModelInfo>
     mcpServers: McpServer[]
@@ -221,12 +202,6 @@ export interface ExtensionStateContextType extends ExtensionState {
     firstItemIndex: number
     setFirstItemIndex: React.Dispatch<React.SetStateAction<number>>
 
-    // Refresh functions
-    refreshClineModels: (forceRefresh?: boolean) => Promise<void>
-    refreshOpenRouterModels: (forceRefresh?: boolean) => Promise<void>
-    refreshVercelAiGatewayModels: (forceRefresh?: boolean) => Promise<void>
-    refreshHicapModels: () => void
-    refreshLiteLlmModels: (forceRefresh?: boolean) => Promise<void>
     setUserInfo: (userInfo?: UserInfo) => void
 
     // Navigation state setters
@@ -990,13 +965,6 @@ export const ExtensionStateContextProvider: React.FC<{
     const [showWelcome, setShowWelcome] = useState(false)
     const [onboardingModels, setOnboardingModels] = useState<OnboardingModelGroup | undefined>(undefined)
 
-    const [clineModels, setClineModels] = useState<Record<string, ModelInfo> | null>(null)
-    const [openRouterModels, setOpenRouterModels] = useState<Record<string, ModelInfo>>({
-        [openRouterDefaultModelId]: openRouterDefaultModelInfo,
-    })
-    const [vercelAiGatewayModels, setVercelAiGatewayModels] = useState<Record<string, ModelInfo>>({})
-    const [hicapModels, setHicapModels] = useState<Record<string, ModelInfo>>({})
-    const [liteLlmModels, setLiteLlmModels] = useState<Record<string, ModelInfo>>({})
     const [totalTasksSize, setTotalTasksSize] = useState<number | null>(null)
     const [availableTerminalProfiles, setAvailableTerminalProfiles] = useState<TerminalProfile[]>([])
 
@@ -1020,8 +988,6 @@ export const ExtensionStateContextProvider: React.FC<{
     const worktreesButtonClickedSubscriptionRef = useRef<(() => void) | null>(null)
     const partialMessageUnsubscribeRef = useRef<(() => void) | null>(null)
     const mcpMarketplaceUnsubscribeRef = useRef<(() => void) | null>(null)
-    const openRouterModelsUnsubscribeRef = useRef<(() => void) | null>(null)
-    const liteLlmModelsUnsubscribeRef = useRef<(() => void) | null>(null)
     const workspaceUpdatesUnsubscribeRef = useRef<(() => void) | null>(null)
     const relinquishControlUnsubscribeRef = useRef<(() => void) | null>(null)
 
@@ -1310,37 +1276,6 @@ export const ExtensionStateContextProvider: React.FC<{
             },
         })
 
-        // Subscribe to OpenRouter models updates
-        openRouterModelsUnsubscribeRef.current = ModelsServiceClient.subscribeToOpenRouterModels(EmptyRequest.create({}), {
-            onResponse: (response: OpenRouterCompatibleModelInfo) => {
-                const models = fromProtobufModels(response.models)
-                setOpenRouterModels({
-                    [openRouterDefaultModelId]: openRouterDefaultModelInfo, // in case the extension sent a model list without the default model
-                    ...models,
-                })
-            },
-            onError: (error) => {
-                console.error("Error in OpenRouter models subscription:", error)
-            },
-            onComplete: () => {
-                console.log("OpenRouter models subscription completed")
-            },
-        })
-
-        // Subscribe to LiteLLM models updates
-        liteLlmModelsUnsubscribeRef.current = ModelsServiceClient.subscribeToLiteLlmModels(EmptyRequest.create({}), {
-            onResponse: (response: OpenRouterCompatibleModelInfo) => {
-                const models = fromProtobufModels(response.models)
-                setLiteLlmModels(models)
-            },
-            onError: (error) => {
-                console.error("Error in LiteLLM models subscription:", error)
-            },
-            onComplete: () => {
-                console.log("LiteLLM models subscription completed")
-            },
-        })
-
         // Initialize webview using gRPC
         UiServiceClient.initializeWebview(EmptyRequest.create({}))
             .then(() => {
@@ -1426,14 +1361,6 @@ export const ExtensionStateContextProvider: React.FC<{
                 mcpMarketplaceUnsubscribeRef.current()
                 mcpMarketplaceUnsubscribeRef.current = null
             }
-            if (openRouterModelsUnsubscribeRef.current) {
-                openRouterModelsUnsubscribeRef.current()
-                openRouterModelsUnsubscribeRef.current = null
-            }
-            if (liteLlmModelsUnsubscribeRef.current) {
-                liteLlmModelsUnsubscribeRef.current()
-                liteLlmModelsUnsubscribeRef.current = null
-            }
             if (workspaceUpdatesUnsubscribeRef.current) {
                 workspaceUpdatesUnsubscribeRef.current()
                 workspaceUpdatesUnsubscribeRef.current = null
@@ -1479,88 +1406,6 @@ export const ExtensionStateContextProvider: React.FC<{
 
         prevHistoryTaskViewKeyRef.current = currentTaskViewKey
     }, [state.taskViewState, showHistory, navigateToChat])
-
-    const refreshOpenRouterModels = useCallback((forceRefresh = false) => {
-        return ModelsServiceClient.refreshOpenRouterModelsRpc({ forceRefresh })
-            .then((response: OpenRouterCompatibleModelInfo) => {
-                const models = fromProtobufModels(response.models)
-                setOpenRouterModels({
-                    [openRouterDefaultModelId]: openRouterDefaultModelInfo, // in case the extension sent a model list without the default model
-                    ...models,
-                })
-            })
-            .catch((error: Error) => console.error("Failed to refresh OpenRouter models:", error))
-    }, [])
-
-    const refreshHicapModels = useCallback(() => {
-        ModelsServiceClient.refreshHicapModels(EmptyRequest.create({}))
-            .then((response: OpenRouterCompatibleModelInfo) => {
-                setHicapModels(fromProtobufModels(response.models))
-            })
-            .catch((error: Error) => console.error("Failed to refresh Hicap models:", error))
-    }, [])
-
-    const refreshLiteLlmModels = useCallback((forceRefresh = false) => {
-        return ModelsServiceClient.refreshLiteLlmModelsRpc({ forceRefresh })
-            .then((response: OpenRouterCompatibleModelInfo) => {
-                const models = fromProtobufModels(response.models)
-                setLiteLlmModels(models)
-            })
-            .catch((error: Error) => console.error("Failed to refresh LiteLLM models:", error))
-    }, [])
-
-    const refreshVercelAiGatewayModels = useCallback((forceRefresh = false) => {
-        return ModelsServiceClient.refreshVercelAiGatewayModelsRpc({ forceRefresh })
-            .then((response: OpenRouterCompatibleModelInfo) => {
-                const models = fromProtobufModels(response.models)
-                setVercelAiGatewayModels(models)
-            })
-            .catch((error: Error) => console.error("Failed to refresh Vercel AI Gateway models:", error))
-    }, [])
-
-    // Backend periodic refreshes publish the registry version, not an extra
-    // vendor request from each Webview. Ignore an older/unmounted cache read.
-    useEffect(() => {
-        let current = true
-        void ModelsServiceClient.getAvailableModels(EmptyRequest.create({}))
-            .then((response) => {
-                if (!current) return
-                const models = response.providers.find((provider) => provider.provider === "vercel-ai-gateway")?.models
-                if (models) setVercelAiGatewayModels(Object.fromEntries(models.map((model) => [model.id, model])))
-            })
-            .catch((error: unknown) => console.error("Failed to load cached Vercel AI Gateway models:", error))
-        return () => {
-            current = false
-        }
-    }, [state.providersVersion])
-
-    // OpenRouter/Vercel periodic refreshes belong to the backend task lifecycle.
-    // Keep the existing LiteLLM bootstrap independent of those public catalogs.
-    const modelRefreshAttempted = useRef(false)
-    useEffect(() => {
-        if (modelRefreshAttempted.current) return
-        modelRefreshAttempted.current = true
-        if (state.apiConfiguration?.planModeProfile) refreshLiteLlmModels()
-    }, [state.apiConfiguration?.planModeProfile, refreshLiteLlmModels])
-
-    // Refresh Cline models function
-    const refreshClineModels = useCallback((forceRefresh = false) => {
-        return ModelsServiceClient.refreshClineModelsRpc({ forceRefresh })
-            .then((response: OpenRouterCompatibleModelInfo) => {
-                const models = fromProtobufModels(response.models)
-                setClineModels((prev) => (Object.keys(models).length > 0 ? models : (prev ?? null)))
-            })
-            .catch((error: Error) => console.error("Failed to refresh Cline models:", error))
-    }, [])
-
-    // Auto-refresh Cline models when provider is cline
-    useEffect(() => {
-        const hasClineProvider =
-            state.apiConfiguration?.actModeProfile === "cline" || state.apiConfiguration?.planModeProfile === "cline"
-        if (hasClineProvider && clineModels === null) {
-            refreshClineModels()
-        }
-    }, [state.apiConfiguration?.actModeProfile, state.apiConfiguration?.planModeProfile, clineModels, refreshClineModels])
 
     const capabilityStateSetters = useMemo<
         Pick<ExtensionStateContextType, Extract<keyof ExtensionStateContextType, `set${string}Toggles`>>
@@ -1609,11 +1454,6 @@ export const ExtensionStateContextProvider: React.FC<{
             retryHydration,
             showWelcome,
             onboardingModels,
-            clineModels,
-            openRouterModels,
-            vercelAiGatewayModels,
-            hicapModels,
-            liteLlmModels,
             openAiModels,
             requestyModels,
             mcpServers,
@@ -1670,11 +1510,6 @@ export const ExtensionStateContextProvider: React.FC<{
             ...capabilityStateSetters,
             setMcpTab,
             setTotalTasksSize,
-            refreshClineModels,
-            refreshOpenRouterModels,
-            refreshVercelAiGatewayModels,
-            refreshHicapModels,
-            refreshLiteLlmModels,
             onRelinquishControl,
             setUserInfo,
             expandTaskHeader,
@@ -1692,11 +1527,6 @@ export const ExtensionStateContextProvider: React.FC<{
             retryHydration,
             showWelcome,
             onboardingModels,
-            clineModels,
-            openRouterModels,
-            vercelAiGatewayModels,
-            hicapModels,
-            liteLlmModels,
             openAiModels,
             requestyModels,
             mcpServers,
@@ -1726,11 +1556,6 @@ export const ExtensionStateContextProvider: React.FC<{
             setShouldShowAnnouncement,
             closeMcpView,
             capabilityStateSetters,
-            refreshClineModels,
-            refreshOpenRouterModels,
-            refreshVercelAiGatewayModels,
-            refreshHicapModels,
-            refreshLiteLlmModels,
             onRelinquishControl,
             setUserInfo,
             expandTaskHeader,

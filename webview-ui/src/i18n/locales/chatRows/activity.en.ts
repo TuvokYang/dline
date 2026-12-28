@@ -190,7 +190,6 @@ export const activityEn = {
     "chatRows.usage.refresh": "Refresh Provider usage",
     "chatRows.usage.refreshFailed": "Provider usage could not be refreshed.",
     "chatRows.usage.resetFailed": "The Provider rate-limit reset could not be completed.",
-    "chatRows.tips.doubleCheck": `Enable "Double-Check Completion" in settings to have ${appName} verify its work before finishing a task.`,
     "chatRows.tips.rules": `Add a .clinerules file to your project root to give ${appName} project-specific instructions.`,
     "chatRows.tips.planMode": `Switch to Plan Mode to discuss and plan an approach before ${appName} takes action.`,
     "chatRows.tips.mentions": "Use @ in the chat input to add files, folders, or URLs as context for your task.",

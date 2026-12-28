@@ -2,7 +2,6 @@ import { getPrompt } from "@core/prompts/i18n"
 import { formatResponse } from "@core/prompts/responses"
 import type { StartSuccessorTaskPostCommitDirective } from "../tools/ToolExecutionResult"
 import type { ToolResponse } from "../tools/ToolResponse"
-import { NEW_TASK_FEEDBACK_CONTINUATION_MARKER } from "./new-task-continuation"
 
 /**
  * How a `new_task` call is answered.
@@ -38,13 +37,9 @@ export function successorDirective(call: NewTaskCall): StartSuccessorTaskPostCom
     }
 }
 
-function newTaskDeclinedText(feedback: string): string {
-    return `${NEW_TASK_FEEDBACK_CONTINUATION_MARKER}\n${formatResponse.newTaskDeclinedFeedback(feedback)}`
-}
-
 /** Denial wording used when the external approval owner refuses the handoff. */
 export function declinedNewTaskDenialResponse(): string {
-    return newTaskDeclinedText("")
+    return formatResponse.newTaskDeclinedFeedback("")
 }
 
 /**
@@ -55,7 +50,7 @@ export function declinedNewTaskDenialResponse(): string {
  * `/newtask`; see `deriveNewTaskFeedbackContinuation`.
  */
 export function declinedNewTaskResponse(feedback: string, images?: string[], fileContent?: string): ToolResponse {
-    return formatResponse.toolResult(newTaskDeclinedText(feedback), images, fileContent)
+    return formatResponse.toolResult(formatResponse.newTaskDeclinedFeedback(feedback), images, fileContent)
 }
 
 /**

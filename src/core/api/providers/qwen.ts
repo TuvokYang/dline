@@ -79,10 +79,11 @@ export class QwenHandler extends ApiHandler {
         const models = this.useChinaApi() ? mainlandQwenModels : internationalQwenModels
         const defaultId = this.useChinaApi() ? mainlandQwenDefaultModelId : internationalQwenDefaultModelId
         const id = this.modelId || this.modelInfo?.id || defaultId
-        const baseModel = this.modelInfo?.id === id ? this.modelInfo : models[id]
+        const selected = this.modelInfo?.id === id ? this.modelInfo : undefined
         return {
             id,
-            info: buildEffectiveModelInfo(id, baseModel, {
+            info: buildEffectiveModelInfo(id, selected ?? models[id], {
+                limitSource: selected ? "runtime" : "declaration",
                 capabilities: this.config?.capabilities,
                 pricing: this.config?.pricing,
             }),

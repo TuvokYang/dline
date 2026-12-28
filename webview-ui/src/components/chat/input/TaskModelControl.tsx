@@ -1,9 +1,7 @@
 import { validTaskModel } from "@shared/providers/task-model"
-import type { Mode } from "@shared/storage/types"
 import { CheckIcon } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 import { type ModelRefresh, ModelRefreshButton } from "@/components/settings/common/ModelRefreshButton"
-import { updateTaskSetting } from "@/components/settings/utils/settingsHandlers"
 import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -15,17 +13,16 @@ import { TaskModelLabel } from "./TaskModelLabel"
 type OpenMethod = "pointer" | "keyboard"
 
 interface ModelProps {
-    taskId: string
-    mode: Mode
     inherited: string
     override?: string
     models: string[]
     refresh: ModelRefresh
     refreshFailed: boolean
     disabled: boolean
+    onSelect: (model: string) => Promise<void>
 }
 
-export function TaskModelControl({ taskId, mode, inherited, override, models, disabled, refresh, refreshFailed }: ModelProps) {
+export function TaskModelControl({ inherited, override, models, disabled, refresh, refreshFailed, onSelect }: ModelProps) {
     const { t } = useUiTranslation()
     const [openedBy, setOpenedBy] = useState<OpenMethod>()
     const open = openedBy !== undefined
@@ -40,10 +37,7 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
     const label = selected || inherited || t("chatInput.runtime.model")
     const title = t("chatInput.runtime.modelTitle")
     const query = draft.trim()
-    const choices = [...new Set([selected, ...models])].filter(
-        (id) => id && (id !== inherited || id === selected) && id.toLowerCase().includes(query.toLowerCase()),
-    )
-    if (!query) choices.unshift("")
+    const choices = query ? models.filter((id) => id.toLowerCase().includes(query.toLowerCase())) : ["", ...models]
     const activeIndex = active === undefined ? -1 : choices.indexOf(active)
     const locked = disabled || saving
 
@@ -63,7 +57,7 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
         setSaving(true)
         setFailure(undefined)
         try {
-            await updateTaskSetting(taskId, mode === "plan" ? "planModeModelOverride" : "actModeModelOverride", model)
+            await onSelect(model)
             setDraft("")
             setOpenedBy(undefined)
             setActive(undefined)
@@ -88,7 +82,9 @@ export function TaskModelControl({ taskId, mode, inherited, override, models, di
     }
 
     return (
-        <div className="flex min-w-[18.5px] max-w-32 items-center" data-chat-input-slot="model">
+        <div
+            className="flex min-w-[18.5px] max-w-max flex-[1_1_3rem] items-center @max-[430px]/composer:flex-none"
+            data-chat-input-slot="model">
             <Popover onOpenChange={(next) => changeOpen(next ? "pointer" : undefined)} open={open && !disabled}>
                 <Tooltip>
                     {!open && <TooltipContent side="top">{t("chatInput.runtime.modelHint", { model: label })}</TooltipContent>}

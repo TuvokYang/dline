@@ -9,7 +9,7 @@ export function TaskModelLabel({ model, overridden }: { model: string; overridde
                 aria-hidden="true"
                 className={cn("hidden size-[15px] shrink-0 @max-[430px]/composer:block", overridden && "text-link")}
             />
-            <span className="min-w-0 truncate @max-[430px]/composer:hidden">{model}</span>
+            <span className="min-w-0 max-w-32 truncate @max-[430px]/composer:hidden">{model}</span>
         </>
     )
 }

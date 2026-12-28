@@ -47,7 +47,7 @@ const floatingE2e = e2e.extend<{ chat: FloatingChat }>({
             await E2ETestHelper.dismissWhatsNewModal(sidebar)
             await helper.signin(sidebar)
             await page.getByRole("button", { name: "Settings", exact: true }).click()
-            await sidebar.getByTestId("tab-general").click()
+            await sidebar.getByTestId("tab-experimental").click()
             await sidebar.locator("#aggressive-rendering").click()
             await sidebar.getByRole("option", { name: "Per user turn", exact: true }).click()
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()
@@ -139,16 +139,11 @@ async function capture({ app, page, sidebar }: FloatingChat, testInfo: TestInfo,
     return metrics
 }
 
-/** The reveal fades after a scroll event; a loaded machine can delay it past the default expectation budget. */
-const REVEAL_TIMEOUT = { timeout: 30_000 }
-
 async function expectShown(sidebar: Frame) {
-    await expect(trajectoryRail(sidebar).rail).toHaveCSS("opacity", "1", REVEAL_TIMEOUT)
-    await expect(trajectoryRail(sidebar).rail).toHaveCSS("pointer-events", "auto", REVEAL_TIMEOUT)
-    await expect(foldButton(sidebar).locator("..")).toHaveCSS("opacity", "1", REVEAL_TIMEOUT)
-    if (await scrollButton(sidebar).count()) {
-        await expect(scrollButton(sidebar).locator("..")).toHaveCSS("opacity", "1", REVEAL_TIMEOUT)
-    }
+    await expect(trajectoryRail(sidebar).rail).toHaveCSS("opacity", "1")
+    await expect(trajectoryRail(sidebar).rail).toHaveCSS("pointer-events", "auto")
+    await expect(foldButton(sidebar).locator("..")).toHaveCSS("opacity", "1")
+    if (await scrollButton(sidebar).count()) await expect(scrollButton(sidebar).locator("..")).toHaveCSS("opacity", "1")
 }
 
 async function expectHidden(sidebar: Frame) {
@@ -158,8 +153,8 @@ async function expectHidden(sidebar: Frame) {
         scrollButton(sidebar).locator(".."),
     ]) {
         if (!(await surface.count())) continue
-        await expect(surface).toHaveCSS("opacity", "0", REVEAL_TIMEOUT)
-        await expect(surface).toHaveCSS("pointer-events", "none", REVEAL_TIMEOUT)
+        await expect(surface).toHaveCSS("opacity", "0")
+        await expect(surface).toHaveCSS("pointer-events", "none")
     }
 }
 
@@ -168,21 +163,10 @@ async function checkScrollReveal(chat: FloatingChat, testInfo: TestInfo) {
     const scroller = chatScroller(sidebar)
     await pointerOutside(page, sidebar)
     await expect(trajectoryRail(sidebar).rail).toHaveCSS("opacity", "0")
-    const readScroll = () =>
-        scroller.evaluate((element) => ({
-            top: element.scrollTop,
-            rows: element.querySelectorAll("[data-index]").length,
-        }))
-    // The virtual list can still recycle rows after the previous step; capture once it settles.
-    await expect
-        .poll(async () => {
-            const first = await readScroll()
-            await page.waitForTimeout(100)
-            const second = await readScroll()
-            return first.rows > 0 && first.top === second.top && first.rows === second.rows
-        })
-        .toBe(true)
-    const before = await readScroll()
+    const before = await scroller.evaluate((element) => ({
+        top: element.scrollTop,
+        rows: element.querySelectorAll("[data-index]").length,
+    }))
     const requests = requestCount()
     await scroller.hover({ position: { x: 2, y: 100 } })
     await capture(chat, testInfo, "hover-without-scroll")

@@ -21,7 +21,7 @@ interface QwenCodeProviderProps {
 /** Qwen Code provider â€?all data from ApiProfile. qwenCodeOauthPath stored in providerConfig. */
 export const QwenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate, capabilitySection }: QwenCodeProviderProps) => {
     const { t } = useUiTranslation()
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("qwen-code")
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const pc = profile.qwenCode ?? QwenCodeProviderConfig.create()
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
@@ -59,7 +59,7 @@ export const QwenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) => {
                             const v = (e.target as HTMLSelectElement).value
                             onUpdate({ modelId: v, modelInfo: models[v] })

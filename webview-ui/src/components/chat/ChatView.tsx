@@ -9,7 +9,7 @@ import type { ModelInfo } from "@shared/proto/dline/models"
 import { AskResponseRequest, CompactTaskRequest } from "@shared/proto/dline/task"
 import { toProtoSemanticInputDocument } from "@shared/proto-conversions/input-semantics/document"
 import { resolveInputMediaTypes } from "@shared/providers/input-media"
-import { resolveProfileCatalogKey, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
+import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { taskModelId, withTaskModel } from "@shared/providers/task-model"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { McpResponseModes } from "@/components/mcp/chat-display/McpResponseModes"
@@ -17,6 +17,7 @@ import { useApiProfiles } from "@/components/settings/providers/useApiProfiles"
 import { useProviderModels } from "@/components/settings/providers/useProviderModels"
 import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useShowNavbar } from "@/context/PlatformContext"
+import { draftForProfile, useTaskDraftRuntime } from "@/context/TaskDraftRuntimeContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { FileServiceClient, SlashServiceClient, TaskServiceClient, UiServiceClient } from "@/services/grpc-client"
 import { useInputSemanticCatalog } from "@/services/input-semantics/useInputSemanticCatalog"
@@ -396,6 +397,7 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
 
     // handleFocusChange is already provided by chatState
 
+    const draftRuntime = useTaskDraftRuntime()
     const { profiles, loaded: profilesLoaded, error: profilesError } = useApiProfiles()
     const profileDisplay = useMemo(
         () =>
@@ -408,11 +410,25 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
             }),
         [apiConfiguration, mode, profiles, profilesError, profilesLoaded],
     )
-    const activeProfile = useMemo(() => {
-        const base =
-            profileDisplay.kind === "selected" ? profileDisplay.profile : resolveActiveProfile(profiles, apiConfiguration, mode)
-        return base && withTaskModel(base, taskModelId(apiConfiguration, mode))
-    }, [profileDisplay, profiles, apiConfiguration, mode])
+    const baseProfile = useMemo(
+        () =>
+            profileDisplay.kind === "selected" ? profileDisplay.profile : resolveActiveProfile(profiles, apiConfiguration, mode),
+        [profileDisplay, profiles, apiConfiguration, mode],
+    )
+    const { models, defaultModelId } = useProviderModels(baseProfile)
+    const draftModelOverride = hasTaskSurface
+        ? undefined
+        : draftForProfile(draftRuntime?.drafts, mode, baseProfile?.id)?.modelOverride
+    const activeModelOverride = hasTaskSurface ? taskModelId(apiConfiguration, mode) : draftModelOverride
+    const activeProfile = useMemo(
+        () =>
+            baseProfile &&
+            withTaskModel(baseProfile, activeModelOverride, {
+                models,
+                defaultModelId,
+            }),
+        [activeModelOverride, baseProfile, models, defaultModelId],
+    )
     const submitLocalReportBug = useCallback(
         async (_draft: InteractionDraft, semanticDocument = draftSubmission.projection.document): Promise<boolean> => {
             if (
@@ -427,7 +443,6 @@ const ChatView = ({ isHidden, showAnnouncement, hideAnnouncement, showHistoryVie
         },
         [draftSubmission.projection.document, profileDisplay, taskViewState?.activeInteraction?.kind],
     )
-    const { models, defaultModelId } = useProviderModels(activeProfile ? resolveProfileCatalogKey(activeProfile) : "")
     const selectedModelInfo = useMemo(() => {
         if (!activeProfile) {
             return EMPTY_MODEL_INFO

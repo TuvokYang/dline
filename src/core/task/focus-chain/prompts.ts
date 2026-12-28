@@ -8,9 +8,15 @@ const listInstructionsRecommended = getPrompt("focusChain", "listInstructionsRec
 
 export const FocusChainPrompts = {
     initial: getPrompt("focusChain", "initial"),
-    progressUpdateWhenSupported: getPrompt("focusChain", "progressUpdateWhenSupported"),
+    progressUpdateWhenSupported: (completed: number, total: number) =>
+        renderPrompt("focusChain", "progressUpdateWhenSupported", {
+            COMPLETED: completed,
+            TOTAL: total,
+            PERCENT: total > 0 ? Math.round((completed / total) * 100) : 0,
+        }),
+    userEdited: getPrompt("focusChain", "userEdited"),
     progressCheck: getPrompt("focusChain", "progressCheck"),
-    slowItem: (minutes: number) => renderPrompt("focusChain", "slowItem", { MINUTES: minutes }),
+    slowItem: getPrompt("focusChain", "slowItem"),
     reminder,
     recommended: renderPrompt("focusChain", "recommended", {
         LIST_INSTRUCTIONS_RECOMMENDED: listInstructionsRecommended,

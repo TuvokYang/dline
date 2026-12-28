@@ -66,7 +66,7 @@ export const headerZhCN = {
     "chatInput.profile.split": "分模式模型",
     "chatInput.profile.disableSplit": "禁用分模式模型",
     "chatInput.profile.enableSplit": "为不同模式使用不同模型",
-    "chatInput.profile.settings": "打开 API 配置",
+    "chatInput.profile.settings": "打开模型配置",
     "chatInput.profile.emptyMode": "此模式没有可用配置。",
     "chatInput.profile.unnamed": "未命名",
     "chatInput.profile.allModes": "所有模式",

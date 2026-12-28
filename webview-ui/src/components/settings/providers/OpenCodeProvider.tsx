@@ -2,10 +2,10 @@ import type { ModelInfo } from "@shared/proto/dline/models"
 import { type ModelCapabilities } from "@shared/proto/dline/models/metadata"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import { OpenCodeMode, OpenCodeProviderConfig } from "@shared/proto/dline/provider/opencode"
-import { buildEffectiveModelInfo } from "@shared/providers/effective-model-info"
+import { buildEffectiveModelInfo, editCapabilities } from "@shared/providers/effective-model-info"
+import { selectedDeclaration } from "@shared/providers/model-declaration"
 import { resolveOpenCodeReasoningConfig, resolveOpenCodeThinkingBudget } from "@shared/providers/opencode-reasoning"
-import { resolveProfileModelId } from "@shared/providers/profile-model-info"
-import { OPENCODE_CONSOLE_CATALOG, OPENCODE_GO_CATALOG } from "@shared/providers/provider-catalog-key"
+import { resolveProfileCatalogKey, resolveProfileModelId } from "@shared/providers/profile-model-info"
 import { readProviderConfigField, withProviderConfigField } from "@shared/providers/provider-config"
 import { type ReactNode, useMemo } from "react"
 import { ModelConfiguration } from "../common/ModelConfiguration"
@@ -15,7 +15,6 @@ import { type OpenCodePlan, OpenCodeProviderCard, resolveOpenCodeApiFormat } fro
 import type { ApiProfile } from "./ProviderProfile"
 import { usePendingProviderConfig } from "./usePendingProviderConfig"
 import { useProviderModelOptions } from "./useProviderModelOptions"
-import { useProviderModels } from "./useProviderModels"
 
 interface OpenCodeProviderProps {
     showModelOptions: boolean
@@ -42,16 +41,6 @@ const PLAN_MODES: Readonly<Record<OpenCodePlan, OpenCodeMode>> = {
 const MODE_PLANS: Readonly<Record<number, OpenCodePlan>> = Object.fromEntries(
     Object.entries(PLAN_MODES).map(([plan, mode]) => [mode, plan as OpenCodePlan]),
 )
-
-/**
- * Every plan reads one of two catalogs.
- *
- * A subscription plan keeps the same model list as Go; only the monthly
- * allowance differs, which is a usage question rather than a catalog one.
- */
-function catalogKeyForPlan(plan: OpenCodePlan): string {
-    return plan === "balance" ? OPENCODE_CONSOLE_CATALOG : OPENCODE_GO_CATALOG
-}
 
 /** Read the stored plan, treating an unset or unknown mode as pay-as-you-go. */
 function planOf(config: OpenCodeProviderConfig | undefined): OpenCodePlan {
@@ -85,30 +74,9 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
         writeConfig(withProviderConfigField(latest(), field, value) as OpenCodeProviderConfig)
     }
 
-    /**
-     * Apply a context/output limit edit, treating an empty field as "follow the
-     * model again".
-     *
-     * The shared configuration control reports a cleared number input as `0`, and
-     * the effective-model merge keeps any override it is given — a stored `0`
-     * would therefore pin the window at zero instead of restoring the vendor
-     * value. Removing the key is what actually falls back.
-     */
     const handleCapabilitiesUpdate = (updates: Partial<ModelCapabilities>) => {
-        // Read the override from `latest()`, not from the render-time prop: two
-        // limit fields commit on their own debounce timers, so the second commit
-        // would otherwise rebuild from a config that predates the first edit and
-        // silently restore it.
         const current = readProviderConfigField(latest(), "capabilities")
-        const next: ModelCapabilities = { ...(isObject(current) ? (current as ModelCapabilities) : {}) }
-        for (const [key, value] of Object.entries(updates)) {
-            if ((key === "contextWindow" || key === "maxTokens") && !value) {
-                delete (next as Record<string, unknown>)[key]
-                continue
-            }
-            ;(next as Record<string, unknown>)[key] = value
-        }
-        writeBaseField("capabilities", next)
+        writeBaseField("capabilities", editCapabilities(isObject(current) ? current : undefined, updates))
     }
 
     const {
@@ -116,23 +84,11 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
         defaultModelId: catalogDefaultModelId,
         options: modelOptions,
         modelRefresh,
-    } = useProviderModelOptions({
-        providerId: catalogKeyForPlan(plan),
-        profileId: profile.id,
-        listingEnabled: showModelOptions,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        selectedModelId: resolveProfileModelId(profile),
-    })
-
-    // Both catalogs are read so switching the plan can tell whether the current
-    // selection survives. The other catalog is already in the shared cache, so
-    // this costs no extra request.
-    const otherCatalog = useProviderModels(catalogKeyForPlan(plan === "balance" ? "go" : "balance"))
+    } = useProviderModelOptions(profile)
 
     const modelId = resolveProfileModelId(profile, { defaultModelId: catalogDefaultModelId })
     // The picker also contains ID-only placeholders. They must not mask matching Profile metadata.
-    const catalogModel = catalogModels[modelId] ?? (profile.modelInfo?.id === modelId ? profile.modelInfo : undefined)
+    const catalogModel = selectedDeclaration(resolveProfileCatalogKey(profile), modelId, catalogModels, profile.modelInfo)
     // User-edited capabilities only. `defaults` below carries the catalog value, so
     // handing the whole effective capability set here would freeze the vendor's
     // numbers as an override the moment the panel opened.
@@ -162,16 +118,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
     const reasoning = resolveOpenCodeReasoningConfig(modelInfo.capabilities, storedReasoning)
 
     const changePlan = (next: OpenCodePlan) => {
-        const current = latest()
-        const nextConfig = { ...current, mode: PLAN_MODES[next] }
-        if (catalogKeyForPlan(next) === catalogKeyForPlan(planOf(current))) {
-            writeConfig(nextConfig)
-            return
-        }
-        const nextModelId = otherCatalog.models[modelId] ? modelId : otherCatalog.defaultModelId
-        publish(nextConfig)
-        const nextModel = otherCatalog.models[nextModelId]
-        onUpdate({ opencode: nextConfig, modelId: nextModel ? nextModelId : "", modelInfo: nextModel })
+        writeConfig({ ...latest(), mode: PLAN_MODES[next] })
     }
 
     return (
@@ -184,7 +131,7 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
                 enableThinking={reasoning?.enableThinking}
                 modelId={modelId}
                 modelRefresh={modelRefresh}
-                models={Object.keys(modelOptions)}
+                models={modelOptions.map(({ id }) => id)}
                 // `declaredFormats` leads with the default this build prefers, not
                 // with what the vendor publishes, so it cannot stand in for the
                 // native protocol. Only a single-format model proves one.
@@ -235,8 +182,8 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
                         capabilityControls={webTools}
                         defaults={catalogModel}
                         fields={{ capabilities: ["contextWindow", "maxTokens", "supportsTools"] }}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
-                        onPricingUpdate={handlePricingUpdate}
                     />
                     <ModelInfoView apiFormat={apiFormat} isPopup={isPopup} modelInfo={modelInfo} selectedModelId={modelId} />
                 </>
@@ -244,9 +191,6 @@ export const OpenCodeProvider = ({ showModelOptions, isPopup, profile, onUpdate,
         </ProviderForm>
     )
 }
-
-/** Pricing is owned by the plan, so an edit here keeps the stored value as-is. */
-function handlePricingUpdate() {}
 
 /** Whether a stored value is a plain object, so an override can be handed to the model builder. */
 function isObject(value: unknown): value is Record<string, unknown> {

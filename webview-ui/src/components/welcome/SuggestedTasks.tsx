@@ -1,5 +1,7 @@
 import { NewTaskRequest } from "@shared/proto/dline/task"
 import React from "react"
+import { useDraftTaskSettings } from "@/components/chat/input/useDraftTaskSettings"
+import { useTaskDraftRuntime } from "@/context/TaskDraftRuntimeContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { UiText } from "@/i18n/UiText"
 import { TaskServiceClient } from "@/services/grpc-client"
@@ -8,15 +10,20 @@ import { QuickWinTask, quickWinTasks } from "./quickWinTasks"
 
 export const SuggestedTasks: React.FC<{ shouldShowQuickWins: boolean }> = ({ shouldShowQuickWins }) => {
     const { t } = useUiTranslation()
+    const draftRuntime = useTaskDraftRuntime()
+    const buildDraftSettings = useDraftTaskSettings()
 
     const handleExecuteQuickWin = async (prompt: string) => {
         // `prompt` is model input and is forwarded unchanged.
+        const draftSettings = buildDraftSettings()
         await TaskServiceClient.newTask(
             NewTaskRequest.create({
                 text: prompt,
                 images: [],
+                ...(draftSettings ? { taskSettings: draftSettings } : {}),
             }),
         )
+        draftRuntime?.clear()
     }
 
     if (shouldShowQuickWins) {

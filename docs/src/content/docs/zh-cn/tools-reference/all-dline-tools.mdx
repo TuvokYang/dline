@@ -50,7 +50,7 @@ import { Aside } from "@astrojs/starlight/components"
 | `browser_action` | 操作由 Puppeteer 控制的浏览器 | 仅 Standard；模型支持浏览器操作，且未在浏览器设置中禁用 |
 | `web_fetch` | 抓取并分析指定 URL | 仅 Standard；开启 **Web Tools** |
 | `web_search` | 搜索网页，返回标题和链接 | 仅 Standard；开启 **Web Tools** |
-| `generate_image` | 通过已配置的图像来源生成或编辑图片 | 开启 **Enable Image Generation**，且有可用的图像模型 |
+| `generate_image` | 通过已配置的图像来源生成或编辑图片 | 在 **设置 → 功能** 和该 Profile 中都开启 **Enable Image Generation**，且有可用的图像模型 |
 
 <Aside>
 开启 **Web Tools** 后，部分服务商会使用其托管的网页搜索或抓取能力，此时由服务商执行，Dline 不再提供对应的内置工具。

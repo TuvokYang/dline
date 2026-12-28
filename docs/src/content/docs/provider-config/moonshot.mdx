@@ -68,6 +68,12 @@ See [Model configuration](/getting-started/authorizing-with-dline/) for the gene
 
 For every Kimi K3 model, **API Format** offers OpenAI Chat, OpenAI Responses, and Anthropic Messages.
 
+## Balance and usage
+
+The input toolbar shows the available balance for the active Profile. Click it or expand **Usage** below the API key in Settings to see cash, vouchers, and the last update time. The China endpoint reports CNY and the international endpoint reports USD. Dline uses the available balance reported by Moonshot rather than adding cash and vouchers, since cash can be negative.
+
+The existing API key is enough. Dline does not query third-party gateways for balances or try your key on another region. Today's input, output, and cache hit rate (when reported) come from this Profile on this device, not your organization's billing history. See [Usage and balance](/features/usage-and-balance/) for refresh behavior.
+
 ## Models
 
 | Model | Context window | Notes |

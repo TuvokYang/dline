@@ -1,6 +1,5 @@
 import { ZAiProviderConfig } from "@shared/proto/dline/provider/zai"
-import { resolveProfileCatalogKey, resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
-import { resolvePrimaryCatalogKey, ZAI_MAINLAND_CATALOG } from "@shared/providers/provider-catalog-key"
+import { resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { VSCodeDropdown, VSCodeOption } from "@vscode/webview-ui-toolkit/react"
 import type { ReactNode } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -11,7 +10,6 @@ import { DropdownContainer } from "../common/ModelSelector"
 import { ProviderForm } from "../profile-ui/ProviderForm"
 import type { ApiProfile } from "./ProviderProfile"
 import { useProviderModelOptions } from "./useProviderModelOptions"
-import { useProviderModels } from "./useProviderModels"
 
 interface ZAiProviderProps {
     showModelOptions: boolean
@@ -36,34 +34,11 @@ export const ZAiProvider = ({ showModelOptions, isPopup, profile, onUpdate, capa
         options: zaiModelOptions,
         optionOrigins,
         modelRefresh,
-    } = useProviderModelOptions({
-        providerId: resolveProfileCatalogKey(profile),
-        listingEnabled: showModelOptions,
-        profileId: profile.id,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        selectedModelId: resolveProfileModelId(profile),
-    })
+    } = useProviderModelOptions(profile)
     const modelInfo = resolveProfileModelInfo(profile, { models: zaiModels, defaultModelId: zaiDefaultModelId })
     const modelId = modelInfo.id
-
-    // A region change swaps the catalog. The region option has exactly two values,
-    // so the catalog being entered is always the one this Profile does not read
-    // now; both groups are already cached, so this costs no extra request.
-    const otherCatalog = useProviderModels(
-        zaiApiLine === "china" ? resolvePrimaryCatalogKey(profile.provider) : ZAI_MAINLAND_CATALOG,
-    )
     const changeEntrypoint = (line: string) => {
-        if (line === zaiApiLine) return
-        // A selection the new endpoint does not serve would be sent as-is and
-        // answered with an error. Fall back to that catalog's default, which
-        // `useProviderModels` already reduces to its first model when it states none.
-        const fallbackId = otherCatalog.models[modelId] ? modelId : otherCatalog.defaultModelId
-        onUpdate({
-            zai: { ...pc, zaiApiLine: line },
-            modelId: fallbackId,
-            modelInfo: otherCatalog.models[fallbackId],
-        })
+        if (line !== zaiApiLine) onUpdate({ zai: { ...pc, zaiApiLine: line } })
     }
 
     return (

@@ -69,14 +69,15 @@ const meta = {
     beforeEach: () => {
         catalogVersion += 1
         const getCatalog = ModelsServiceClient.getAvailableModels
-        const listModels = ModelsServiceClient.refreshOpenAiCodexModels
+        const listModels = ModelsServiceClient.refreshProviderModels
         const getAuth = AccountServiceClient.getOpenAiCodexAuthStatus
         const getUsage = AccountServiceClient.getProviderUsage
         const subscribe = AccountServiceClient.subscribeToProviderUsage
         const accountRequest = AccountServiceClient.makeUnaryRequest
         // Astra is declared by the mock account, not the general provider catalog.
-        ModelsServiceClient.getAvailableModels = async () => AvailableModelsResponse.create()
-        ModelsServiceClient.refreshOpenAiCodexModels = async () => accountModels
+        ModelsServiceClient.getAvailableModels = async ({ profileId }) =>
+            AvailableModelsResponse.create({ providers: [accountModels], status: { profileId, hasSnapshot: true } })
+        ModelsServiceClient.refreshProviderModels = async () => ({ values: [] })
         AccountServiceClient.getOpenAiCodexAuthStatus = async ({ profileId }) =>
             OpenAiCodexAuthStatusResponse.create({
                 profileId,
@@ -93,7 +94,7 @@ const meta = {
         }
         return () => {
             ModelsServiceClient.getAvailableModels = getCatalog
-            ModelsServiceClient.refreshOpenAiCodexModels = listModels
+            ModelsServiceClient.refreshProviderModels = listModels
             AccountServiceClient.getOpenAiCodexAuthStatus = getAuth
             AccountServiceClient.getProviderUsage = getUsage
             AccountServiceClient.subscribeToProviderUsage = subscribe

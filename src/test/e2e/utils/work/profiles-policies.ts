@@ -70,7 +70,7 @@ export async function waitForWorkSetting<T>(dlineDir: string, key: string, expec
 
 export async function openWorkSettings(page: Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible({ timeout: 60_000 })
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible({ timeout: 60_000 })
 }
 
 export async function finishWorkSettings(sidebar: Frame): Promise<void> {

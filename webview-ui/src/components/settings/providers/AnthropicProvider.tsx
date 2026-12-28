@@ -4,11 +4,12 @@ import { AnthropicProviderConfig } from "@shared/proto/dline/provider/anthropic"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import {
     buildEffectiveModelInfo,
+    editCapabilities,
     mergeCapabilities,
     mergePricing,
-    selectContextTier,
     updateSelectedContextWindow,
 } from "@shared/providers/effective-model-info"
+import { selectedDeclaration } from "@shared/providers/model-declaration"
 import { inheritModelInfo } from "@shared/providers/model-inheritance"
 import { resolveSearchModel, withSearchChoice } from "@shared/providers/model-web-search"
 import { hasBands } from "@shared/providers/pricing-shape"
@@ -76,14 +77,7 @@ export const AnthropicProvider = ({
         options: anthropicModelOptions,
         optionOrigins,
         modelRefresh,
-    } = useProviderModelOptions({
-        providerId: "anthropic",
-        profileId: profile.id,
-        listingEnabled: showModelOptions,
-        baseUrl: profile.baseUrl,
-        apiKey: profile.apiKey,
-        selectedModelId: resolveProfileModelId(profile),
-    })
+    } = useProviderModelOptions(profile)
 
     const propConfig = useMemo(() => profile.anthropic ?? AnthropicProviderConfig.create(), [profile.anthropic])
     const { config: pc, latest: configToUpdate, publish } = usePendingProviderConfig(profile.id, propConfig)
@@ -102,7 +96,7 @@ export const AnthropicProvider = ({
     const { t } = useUiTranslation()
     const customModelEnabled = pc.customModelEnabled === true
     const matchingModel = profile.modelInfo?.id === modelId ? profile.modelInfo : undefined
-    const declaredModel = anthropicModels[modelId] ?? matchingModel ?? { id: modelId }
+    const declaredModel = selectedDeclaration(profile.provider, modelId, anthropicModels, matchingModel) ?? { id: modelId }
     const searchUndeclared = declaredModel.capabilities?.tools === undefined
     const registryModel = inheritModelInfo(modelId, resolveSearchModel(declaredModel, matchingModel), anthropicModels, "claude")
     const contextWindowTiersEnabled = customModelEnabled || Boolean(registryModel.capabilities?.contextWindowTiers?.length)
@@ -116,8 +110,6 @@ export const AnthropicProvider = ({
         preferContextWindowTier: true,
         contextWindowTiersEnabled,
     })
-    const selectedContextTier = selectContextTier(modelInfo.capabilities, enableLongContext)
-    const contextWindowValue = selectedContextTier?.contextWindow ?? modelInfo.capabilities?.contextWindow
 
     const thinking = modelInfo.capabilities?.thinking
     const thinkingSupported = thinking?.supported === true && modelInfo.capabilities?.supportsReasoning !== false
@@ -176,7 +168,7 @@ export const AnthropicProvider = ({
         onUpdate({
             anthropic: {
                 ...configToUpdate(),
-                capabilities: mergeCapabilities(configToUpdate().capabilities, updates),
+                capabilities: editCapabilities(configToUpdate().capabilities, updates),
             },
         })
     }
@@ -325,7 +317,6 @@ export const AnthropicProvider = ({
                         apiFormat={ApiFormat.ANTHROPIC_CHAT}
                         capabilities={pc.capabilities}
                         capabilityControls={webTools}
-                        contextWindowValue={contextWindowValue}
                         defaults={registryModel}
                         disabledServerTools={pc.disabledServerTools}
                         fields={{
@@ -345,6 +336,7 @@ export const AnthropicProvider = ({
                                 : [],
                         }}
                         key={`${profile.id}:${modelId}`}
+                        limits={modelInfo.capabilities}
                         onCapabilitiesUpdate={handleCapabilitiesUpdate}
                         onContextWindowUpdate={handleContextWindowUpdate}
                         onDisabledServerToolsUpdate={handleDisabledServerToolsUpdate}

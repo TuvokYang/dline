@@ -1,10 +1,13 @@
 import { resolveMaxParallelToolCalls } from "@shared/concurrency-limits"
-import type { ToolRunBlock } from "../../kernel"
+import type { ToolRunBlock, TurnSlice } from "../../kernel"
+import { TERMINAL_BLOCK_PHASES } from "../../kernel/turn/turn-progress"
 import { type PooledOutcome, TurnExecutionPool } from "./TurnExecutionPool"
 
 export interface TurnToolSchedulerOptions {
     /** Persisted `maxParallelToolCalls`, re-read on every admission decision. */
     readConfiguredLimit(): number | undefined
+    /** On reopen, earlier terminal calls will never be submitted to this pool again. */
+    readTurn?(): TurnSlice
 }
 
 /** One kernel-released block together with its unstarted effect. */
@@ -86,13 +89,15 @@ export class TurnToolScheduler {
         // skipped or cancelled by the kernel, which never releases it again.
         this.active?.pool.cancelAll()
         const parallel = mode === "parallel"
+        const turn = this.options.readTurn?.()
+        const settled = turn?.turnId === turnId ? turn.blocks.filter((block) => TERMINAL_BLOCK_PHASES.has(block.phase)) : []
         this.active = {
             turnId,
             pool: new TurnExecutionPool<void>({
                 limit: () => resolveMaxParallelToolCalls(this.options.readConfiguredLimit(), parallel),
                 name: "turn-tool-pool",
             }),
-            released: new Set(),
+            released: new Set(settled.map((block) => block.index)),
             firstTurnEndingIndex: undefined,
         }
         return this.active

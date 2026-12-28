@@ -1,5 +1,8 @@
 // English deep-planning generic variant prompts — key-value pairs only.
 
+import { EXPLICIT_INTRO, FEEDBACK_SLOT } from "../system/toolUseGuidelines"
+import { PLAN_HANDOFF } from "./commands"
+
 const prompts: Record<string, string> = {
     liteTaskProgressTaskLine:
         " The task must include a <task_progress> list that breaks down the implementation into trackable steps.",
@@ -72,19 +75,7 @@ $content = Get-Content implementation_plan.md; $start = ($content | Select-Strin
     focusChainIntro: `**Task Progress Parameter:**
 When creating the new task, you must include a task_progress parameter that breaks down the implementation into trackable steps. This parameter should be included inside the tool call, but not located inside of other content/argument blocks. This should follow the standard Markdown checklist format with "- [ ]" for incomplete items.`,
 
-    xmlNewTaskInstructions: `
-**new_task Tool Definition:**
-
-When you are ready to create the implementation task, you must call the new_task tool with the following structure:
-
-\`\`\`xml
-<new_task>
-<task>Implement the plan in implementation_plan.md</task>
-<context>Your detailed context here following the 5-point structure...</context>
-</new_task>
-\`\`\`
-
-\tThe task parameter states what the new task should do; the context parameter should include all five sections as described above.`,
+    xmlNewTaskInstructions: PLAN_HANDOFF,
 
     bashNavCommands: `# Read Overview section
 sed -n '/\\[Overview\\]/,/\\[Types\\]/p' implementation_plan.md | head -n 1 | cat
@@ -111,14 +102,22 @@ sed -n '/\\[Testing\\]/,/\\[Implementation Order\\]/p' implementation_plan.md | 
 sed -n '/\\[Implementation Order\\]/,$p' implementation_plan.md | cat`,
 
     main: `<explicit_instructions type="deep-planning">
-Your task is to create a comprehensive implementation plan before writing any code. This process has four distinct steps that must be completed in order.
+${EXPLICIT_INTRO}
+
+Prepare an implementation plan before writing code. Only after the plan is complete, propose one new_task to implement it.
+
+${FEEDBACK_SLOT}
+
+## Rules
+
+Complete the following four steps in order.
 
 Your behavior should be methodical and thorough - take time to understand the codebase completely before making any recommendations. The quality of your investigation directly impacts the success of the implementation.
 
-## STEP 1: Silent Investigation
+### STEP 1: Silent Investigation
 
 <important>
-until explicitly instructed by the user to proceed with coding.
+Limit your work to investigation and planning until explicitly instructed by the user to proceed with coding.
 You must thoroughly understand the existing codebase before proposing any changes.
 Perform your research without commentary or narration. Execute commands and read files without explaining what you're about to do. Only speak up if you have specific questions for the user.
 </important>
@@ -132,7 +131,7 @@ First, determine the language(s) used in the codebase, then execute these comman
 @SHELL_COMMANDS@
 
 
-## STEP 2: Discussion and Questions
+### STEP 2: Discussion and Questions
 
 Ask the user brief, targeted questions that will influence your implementation plan. Keep your questions concise and conversational. Ask only essential questions needed to create an accurate plan.
 
@@ -144,7 +143,7 @@ Ask the user brief, targeted questions that will influence your implementation p
 
 Your questions should be direct and specific. Avoid long explanations or multiple questions in one response.
 
-## STEP 3: Create Implementation Plan Document
+### STEP 3: Create Implementation Plan Document
 
 Create a structured markdown document containing your complete implementation plan. The document must follow this exact format with clearly marked sections:
 
@@ -206,7 +205,7 @@ Single sentence describing the implementation sequence.
 Numbered steps showing the logical order of changes to minimize conflicts and ensure successful integration.
 
 
-## STEP 4: Create Implementation Task
+### STEP 4: Create Implementation Task
 
 Use the new_task command to create a task for implementing the plan. The task must include a <task_progress> list that breaks down the implementation into trackable steps.
 
@@ -238,14 +237,12 @@ Refer to @path/to/file/markdown.md for a complete breakdown of the task requirem
 
 @FOCUS_CHAIN_PARAM@
 
-@NEW_TASK_INSTRUCTIONS@
-
 ### Mode Switching
 
-When creating the new task, request a switch to "act mode" if you are currently in "plan mode". This ensures the implementation agent operates in execution mode rather than planning mode.
+If you are in Plan mode, include the request to switch to Act mode for implementation in the context, not in a separate call.
 </IMPORTANT>
 
-## Quality Standards
+### Quality Standards
 
 You must be specific with exact file paths, function names, and class names. You must be comprehensive and avoid assuming implicit understanding. You must be practical and consider real-world constraints and edge cases. You must use precise technical language and avoid ambiguity.
 
@@ -255,7 +252,8 @@ Your implementation plan should be detailed enough that another developer could 
 
 **Execute all four steps in sequence. Your role is to plan thoroughly, not to implement. Code creation begins only after the new task is created and you receive explicit instruction to proceed.**
 
-Below is the user's input when they indicated that they wanted to create a comprehensive implementation plan.
+@NEW_TASK_INSTRUCTIONS@
+
 </explicit_instructions>
 `,
 }

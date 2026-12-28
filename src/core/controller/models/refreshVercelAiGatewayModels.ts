@@ -1,6 +1,6 @@
 import { ModelRegistry } from "@core/model-registry/ModelRegistry"
 import { persistProviderCatalog } from "@core/model-registry/provider-catalog-storage"
-import { discoverProviderModels } from "@core/model-registry/remote/model-refresh"
+import { type DiscoverProviderModelsOptions, discoverProviderModels } from "@core/model-registry/remote/model-refresh"
 import type { ModelInfo } from "@shared/api"
 import { Logger } from "@/shared/services/Logger"
 import type { Controller } from ".."
@@ -43,11 +43,12 @@ let pendingRefreshForced = false
 export async function refreshVercelAiGatewayModels(
     controller: Controller,
     forceRefresh = false,
+    events?: Pick<DiscoverProviderModelsOptions, "onChange" | "onExpiry">,
 ): Promise<Record<string, ModelInfo>> {
     // If a fetch is already in progress, return the same promise
     if (pendingRefresh) {
         // A manual refresh must not be satisfied by an automatic TTL/cache check.
-        if (forceRefresh && !pendingRefreshForced) {
+        if (forceRefresh && !pendingRefreshForced && !events) {
             const refresh = () => refreshVercelAiGatewayModels(controller, true)
             return pendingRefresh.then(refresh, refresh)
         }
@@ -62,7 +63,7 @@ export async function refreshVercelAiGatewayModels(
     pendingRefreshForced = forceRefresh
     pendingRefresh = (async () => {
         try {
-            return await fetchAndCacheModels(controller, forceRefresh)
+            return await fetchAndCacheModels(controller, forceRefresh, events)
         } finally {
             // Clear pending promise when done (success or error)
             pendingRefresh = null
@@ -72,11 +73,15 @@ export async function refreshVercelAiGatewayModels(
     return pendingRefresh
 }
 
-async function fetchAndCacheModels(controller: Controller, forceRefresh: boolean): Promise<Record<string, ModelInfo>> {
+async function fetchAndCacheModels(
+    controller: Controller,
+    forceRefresh: boolean,
+    events?: Pick<DiscoverProviderModelsOptions, "onChange" | "onExpiry">,
+): Promise<Record<string, ModelInfo>> {
     let models: Record<string, ModelInfo> = {}
 
     try {
-        const discovered = await discoverProviderModels(VERCEL_PROVIDER_ID, undefined, { forceRefresh })
+        const discovered = await discoverProviderModels(VERCEL_PROVIDER_ID, undefined, { forceRefresh, ...events })
 
         if (Object.keys(discovered).length > 0) {
             models = discovered

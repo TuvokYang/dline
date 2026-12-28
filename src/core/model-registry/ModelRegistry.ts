@@ -8,6 +8,7 @@ import { getDlineHomePath } from "@core/storage/disk"
 import { isOpenAIImageModelId } from "@shared/image-generation"
 import { ApiFormat, apiFormatFromJSON, ServerTool, serverToolFromJSON } from "@shared/proto/dline/models/metadata"
 import { mergeDefined } from "@shared/providers/effective-model-info"
+import type { ModelMetadataSnapshot } from "@shared/providers/model-declaration"
 import { getProviderCatalog, getProviderCatalogKeys, getProviderSeedConfig } from "@shared/providers/model-infos"
 import { migrateModelPricing } from "@shared/providers/pricing-shape"
 import { resolvePrimaryCatalogKey } from "@shared/providers/provider-catalog-key"
@@ -74,6 +75,20 @@ export class ModelRegistry {
     /** Tail of the reload passes, so a newer snapshot never lands before an older one. */
     private reloadQueue: Promise<void> = Promise.resolve()
     private _version = 0
+    private metadata?: ModelMetadataSnapshot
+
+    /** Supplementary declarations are not a list of routable models. No I/O occurs on the read path. */
+    get modelMetadata(): ModelMetadataSnapshot | undefined {
+        return this.metadata
+    }
+
+    /** A host updater may publish a validated, immutable snapshot without rewriting provider catalogs. */
+    publishMetadata(snapshot: ModelMetadataSnapshot): void {
+        if (snapshot === this.metadata) return
+        this.metadata = snapshot
+        this._version++
+        this.onChangeCallbacks.forEach((notify) => notify())
+    }
 
     /** Monotonically increasing version number, incremented on each reload. */
     get version(): number {
@@ -300,6 +315,7 @@ export class ModelRegistry {
         this.initialized = false
         this.deferredProvidersPromise = null
         this.onChangeCallbacks = []
+        this.metadata = undefined
     }
 
     /**

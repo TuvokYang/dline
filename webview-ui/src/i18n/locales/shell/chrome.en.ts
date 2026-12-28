@@ -111,7 +111,7 @@ export const en = {
         "Restore the conversation to the checkpoint before this Pass. Workspace files are unchanged.",
     "shell.checkmark.taskHelp": "Restore the conversation to this checkpoint. Workspace files are unchanged.",
 
-    "shell.resourceChip.openHint": "Click to open.",
+    "shell.resourceChip.openHint": "Click to open",
 
     "shell.metric.bar": "Bar chart",
     "shell.metric.line": "Line chart",

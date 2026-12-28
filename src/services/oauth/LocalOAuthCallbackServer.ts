@@ -23,6 +23,8 @@ export interface LocalOAuthCallbackServerOptions {
     onCallback: (callbackUri: string) => Promise<OAuthAccountPresentation | void>
     /** Pages served after the callback; defaults to the profile sign-in pages. */
     pages?: LocalOAuthCallbackPages
+    /** Browser origins permitted to call the loopback callback via CORS / Private Network Access. */
+    allowedOrigins?: readonly string[]
 }
 
 function renderSuccessPage(account: OAuthAccountPresentation | undefined): string {
@@ -48,9 +50,33 @@ const CALLBACK_RESPONSE_HEADERS = {
     "Content-Type": "text/html; charset=utf-8",
 } as const
 
+/** Upper bound for waiting on an in-flight callback response before forcibly tearing down sockets. */
+const CLOSE_FORCE_TIMEOUT_MS = 1_000
+
+interface CallbackServerState {
+    activeRequests: number
+    closing: boolean
+    closePromise?: Promise<void>
+    onDrained?: () => void
+}
+
+function buildCorsHeaders(
+    requestOrigin: string | undefined,
+    allowedOrigins: readonly string[] | undefined,
+): Record<string, string> {
+    if (!requestOrigin || !allowedOrigins?.includes(requestOrigin)) return {}
+    return {
+        "Access-Control-Allow-Origin": requestOrigin,
+        "Access-Control-Allow-Methods": "GET, OPTIONS",
+        "Access-Control-Allow-Private-Network": "true",
+        Vary: "Origin",
+    }
+}
+
 export class LocalOAuthCallbackServer {
     private constructor(
         private readonly server: http.Server,
+        private readonly state: CallbackServerState,
         readonly redirectUri: string,
     ) {}
 
@@ -58,20 +84,45 @@ export class LocalOAuthCallbackServer {
         const host = options.host ?? "127.0.0.1"
         const redirectHost = options.redirectHost ?? host
         let baseUrl = `http://${host}:${options.port}`
+        const state: CallbackServerState = { activeRequests: 0, closing: false }
         const server = http.createServer(async (request, response) => {
+            state.activeRequests += 1
+            let released = false
+            const release = () => {
+                if (released) return
+                released = true
+                state.activeRequests = Math.max(0, state.activeRequests - 1)
+                if (state.closing && state.activeRequests === 0) {
+                    state.onDrained?.()
+                }
+            }
+            // Wait for socket close rather than response finish so Connection: close
+            // flushes the result HTML before closeAllConnections tears down sockets.
+            response.once("close", release)
+
             const callback = new URL(request.url ?? "/", baseUrl)
+            const corsHeaders = buildCorsHeaders(request.headers.origin, options.allowedOrigins)
             if (callback.pathname !== options.callbackPath) {
                 response.writeHead(404, { ...CALLBACK_RESPONSE_HEADERS, "Content-Type": "text/plain; charset=utf-8" })
                 response.end("Not Found")
                 return
             }
+            if (request.method === "OPTIONS") {
+                response.writeHead(204, {
+                    "Cache-Control": "no-store",
+                    Connection: "close",
+                    ...corsHeaders,
+                })
+                response.end()
+                return
+            }
             try {
                 const account = await options.onCallback(callback.toString())
-                response.writeHead(200, CALLBACK_RESPONSE_HEADERS)
+                response.writeHead(200, { ...CALLBACK_RESPONSE_HEADERS, ...corsHeaders })
                 response.end(options.pages?.success ?? renderSuccessPage(account ?? undefined))
             } catch (error) {
                 const status = error instanceof OAuthFlowError && error.code === "TOKEN_EXCHANGE_FAILED" ? 500 : 400
-                response.writeHead(status, CALLBACK_RESPONSE_HEADERS)
+                response.writeHead(status, { ...CALLBACK_RESPONSE_HEADERS, ...corsHeaders })
                 response.end(options.pages?.failure ?? FAILURE_HTML)
             }
         })
@@ -97,13 +148,40 @@ export class LocalOAuthCallbackServer {
         }
         baseUrl = `http://${host}:${address.port}`
         const redirectBaseUrl = `http://${redirectHost}:${address.port}`
-        return new LocalOAuthCallbackServer(server, new URL(options.callbackPath, redirectBaseUrl).toString())
+        return new LocalOAuthCallbackServer(server, state, new URL(options.callbackPath, redirectBaseUrl).toString())
     }
 
     async close(): Promise<void> {
+        if (this.state.closePromise) return this.state.closePromise
         if (!this.server.listening) return
-        await new Promise<void>((resolve, reject) => {
-            this.server.close((error) => (error ? reject(error) : resolve()))
+        this.state.closing = true
+        this.state.closePromise = new Promise<void>((resolve, reject) => {
+            const tearDownSockets = () => {
+                this.server.closeIdleConnections?.()
+                this.server.closeAllConnections?.()
+            }
+            let forceTimer: ReturnType<typeof setTimeout> | undefined
+            this.state.onDrained = tearDownSockets
+            this.server.close((error) => {
+                if (forceTimer) clearTimeout(forceTimer)
+                this.state.onDrained = undefined
+                if (error) {
+                    reject(error)
+                } else {
+                    resolve()
+                }
+            })
+            // Drop idle keep-alive sockets immediately; if no callback response is
+            // in flight, also drop half-open browser preconnect/PNA sockets so
+            // manual paste completion never stalls waiting on browser socket timeouts.
+            this.server.closeIdleConnections?.()
+            if (this.state.activeRequests === 0) {
+                this.server.closeAllConnections?.()
+            } else {
+                forceTimer = setTimeout(tearDownSockets, CLOSE_FORCE_TIMEOUT_MS)
+                forceTimer.unref?.()
+            }
         })
+        await this.state.closePromise
     }
 }

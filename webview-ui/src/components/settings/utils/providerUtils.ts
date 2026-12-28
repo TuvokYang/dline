@@ -28,6 +28,7 @@ import {
     sapAiCoreModels,
     vertexModels,
     wandbModels,
+    xaiGrokModels,
     xaiModels,
 } from "@shared/api"
 
@@ -68,6 +69,8 @@ export function getModelsForProvider(
             return askSageModels
         case "xai":
             return xaiModels
+        case "xai-grok":
+            return xaiGrokModels
         case "moonshot":
             return moonshotModels
         case "nebius":

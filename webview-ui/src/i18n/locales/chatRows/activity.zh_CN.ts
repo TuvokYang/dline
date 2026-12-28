@@ -184,7 +184,6 @@ export const activityZhCN = {
     "chatRows.usage.refresh": "刷新提供方用量",
     "chatRows.usage.refreshFailed": "无法刷新提供方用量。",
     "chatRows.usage.resetFailed": "无法完成提供方速率限制重置。",
-    "chatRows.tips.doubleCheck": `在设置中启用“双重检查完成”，让 ${appName} 在结束任务前验证其工作。`,
     "chatRows.tips.rules": `在项目根目录添加 .clinerules 文件，为 ${appName} 提供项目专属说明。`,
     "chatRows.tips.planMode": `切换到 Plan 模式，在 ${appName} 采取行动前先讨论并规划方案。`,
     "chatRows.tips.mentions": "在聊天输入框中使用 @ 添加文件、文件夹或 URL 作为任务上下文。",

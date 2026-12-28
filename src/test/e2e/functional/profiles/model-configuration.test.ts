@@ -108,7 +108,7 @@ async function waitForApiKey(dlineDir: string, profileId: string, apiKey: string
 
 async function openApiSettings(page: Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 }
 
 /**
@@ -228,25 +228,19 @@ async function checkEnteredCredentials(sidebar: Frame, dlineDir: string, server:
     await setPlaceholderField(card, "Enter API Key...", modelDiscoveryApiKey)
     await waitForApiKey(dlineDir, profile.id, modelDiscoveryApiKey)
 
-    // Reopening discovers with the saved credentials. Use only requests after the edit.
+    await openModelPicker(card)
     const before = server.getModelListRequests().length
-    const discovered = sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })
-    await expect
-        .poll(async () => {
-            await openModelPicker(card)
-            return (
-                (await discovered.isVisible()) &&
-                server
-                    .getModelListRequests()
-                    .slice(before)
-                    .some(
-                        (request) =>
-                            request.path === "/mock/openai-compatible/chat/v1/models" &&
-                            request.authorization === `Bearer ${modelDiscoveryApiKey}`,
-                    )
-            )
-        })
-        .toBe(true)
+    await card.getByRole("button", { name: "Refresh models", exact: true }).click()
+    const requests = () => server.getModelListRequests().slice(before)
+    await expect.poll(requests).toContainEqual(
+        expect.objectContaining({
+            path: "/mock/openai-compatible/chat/v1/models",
+            authorization: `Bearer ${modelDiscoveryApiKey}`,
+        }),
+    )
+    await openModelPicker(card)
+    await expect(sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })).toBeVisible()
+    expect(requests().filter((request) => request.path === "/mock/openai-compatible/chat/v1/models")).toHaveLength(1)
 }
 
 e2e(
@@ -275,8 +269,17 @@ e2e(
             await helper.signin(firstSidebar)
             await openApiSettings(firstPage, firstSidebar)
 
+            const target = "openai-official-responses"
+            const requests = () => server.getModelListRequests().filter((request) => request.target === target).length
+            server.setModelList(target, ["gpt-5.4-mini", "cached-before-restart"])
+            const before = requests()
             const officialCard = await openModelConfiguration(firstSidebar, E2E_PROFILE_NAMES.mockOpenAiOfficialResponses)
             await expect(modelPickerInput(officialCard)).toHaveValue("gpt-5.4-mini")
+            await officialCard.getByRole("button", { name: "Refresh models", exact: true }).click()
+            await openModelPicker(officialCard)
+            await expect(officialCard.getByRole("option", { name: modelOptionName("cached-before-restart") })).toBeVisible()
+            await modelPickerInput(officialCard).press("Escape")
+            expect(requests()).toBe(before + 1)
             const officialApiFormat = officialCard.getByRole("combobox", { name: "API Format" })
             await expect(officialApiFormat).toHaveValue(String(ApiFormat.OPENAI_RESPONSES))
             expect(await officialApiFormat.evaluate((element) => (element as HTMLElement).style.backgroundColor)).toBe(
@@ -421,6 +424,7 @@ e2e(
             firstApp = undefined
             helper.clearCachedFrame()
 
+            server.setModelList(target, ["fresh-only-after-manual-refresh"])
             reopenedApp = await openVSCode(workspaceDir)
             const reopenedPage = await reopenedApp.firstWindow()
             await E2ETestHelper.openClineSidebar(reopenedPage, { restoring: true })
@@ -428,6 +432,19 @@ e2e(
             await helper.signin(reopenedSidebar)
             await openApiSettings(reopenedPage, reopenedSidebar)
 
+            const restored = await openProfileEditor(reopenedSidebar, E2E_PROFILE_NAMES.mockOpenAiOfficialResponses)
+            const picker = await openModelPicker(restored)
+            await expect(restored.getByRole("option", { name: modelOptionName("cached-before-restart") })).toBeVisible()
+            await picker.fill("cached-before")
+            await picker.press("Escape")
+            await picker.click()
+            await expect(restored.getByRole("option", { name: modelOptionName("gpt-5.4-mini") })).toBeVisible()
+            expect(requests()).toBe(before + 1)
+            await restored.getByRole("button", { name: "Refresh models", exact: true }).click()
+            await expect(restored.getByRole("option", { name: /fresh-only-after-manual-refresh/ })).toBeVisible()
+            await expect(restored.getByRole("option", { name: /cached-before-restart/ })).toHaveCount(0)
+            expect(requests()).toBe(before + 2)
+            await picker.press("Escape")
             const reopenedCard = await openModelConfiguration(reopenedSidebar, profileName)
             await expect(reopenedCard.locator('vscode-text-field[placeholder="Enter base URL..."] input')).toHaveValue(
                 modelDiscoveryBaseUrl,
@@ -483,6 +500,22 @@ e2e(
     async ({ dlineDir, helper, page, server, sidebar, userDataDir }) => {
         e2e.setTimeout(180_000)
         await helper.signin(sidebar)
+        const requests = () => server.getModelListRequests().filter((entry) => entry.target === "openai-compatible-chat")
+        await expect.poll(requests).toHaveLength(1)
+        const verifyOpenAi = async () => {
+            const trigger = sidebar.getByRole("combobox", { name: "Task model", exact: true })
+            await trigger.click()
+            const menu = sidebar.getByRole("dialog", { name: "Switch model temporarily" })
+            await expect(menu.getByRole("option")).toHaveText([
+                "dline-e2e-model (Follow Profile)",
+                "dline-e2e-discovered-model",
+                "dline-e2e-model",
+            ])
+            await menu.getByRole("combobox", { name: "Model ID" }).press("Escape")
+            await expect(menu).toBeHidden()
+        }
+        await verifyOpenAi()
+        expect(requests()).toHaveLength(1)
         await openApiSettings(page, sidebar)
 
         const mockCard = await openModelConfiguration(sidebar, E2E_PROFILE_NAMES.mockOpenAi)
@@ -546,6 +579,8 @@ e2e(
         await sidebar.getByTestId("send-button").click()
         await expect(sidebar.getByText("E2E_OPENAI_CHAT_PROFILE_OK", { exact: false }).last()).toBeVisible()
         await expect.poll(() => server.getRequestCount("openai-compatible-chat")).toBe(1)
+        await verifyOpenAi()
+        expect(requests()).toHaveLength(0)
         const chatRequest = server.getMockConsumptions("openai-compatible-chat")[0]
         expect(chatRequest).toMatchObject({
             protocol: "openai-chat",
@@ -837,7 +872,7 @@ async function checkPricingTiers(sidebar: Frame, dlineDir: string): Promise<void
 }
 
 /**
- * The picker merges catalog and listed models. Its placeholder differs per
+ * The picker displays the host's Profile candidates. Its placeholder differs per
  * provider, and the toolkit field renders its input inside a shadow root, so
  * the field is matched on the shared `role="combobox"` the picker sets.
  */
@@ -847,8 +882,7 @@ function modelPickerInput(card: Locator): Locator {
 
 /**
  * Opens the listed-model picker, switching away from a persisted custom-model
- * field when necessary. Opening clears the query and triggers remote discovery,
- * so the assertions that follow cover both catalog and freshly listed models.
+ * field when necessary. Opening only clears the query; discovery is a separate command.
  */
 async function openModelPicker(card: Locator): Promise<Locator> {
     const customModelToggle = card.locator("vscode-checkbox").filter({ hasText: "Use custom model ID" })
@@ -889,25 +923,29 @@ async function checkListedModels(sidebar: Frame, server: ClineApiServerMock): Pr
     const before = server.getModelListRequests().length
     const listedSinceStart = () => server.getModelListRequests().slice(before)
 
-    // A custom OpenAI endpoint owns its catalog: the picker lists only what the remote
-    // listing returned, and the custom model ID switch stays available for other ids.
+    // OpenAI official profile: one picker covers catalog and remote models while
+    // the custom model ID switch stays available for ids no listing returns.
+    server.setModelList("openai-official-responses", ["gpt-5.4-mini", "dline-e2e-discovered-model"])
     const openAiCard = await openModelConfiguration(sidebar, E2E_PROFILE_NAMES.mockOpenAiOfficialResponses)
     await expect(openAiCard.locator("vscode-checkbox").filter({ hasText: "Use custom model ID" })).toHaveCount(1)
-    await openModelPicker(openAiCard)
-    await expect(sidebar.getByRole("option", { name: modelOptionName("dline-e2e-model") })).toBeVisible()
+    const input = await openModelPicker(openAiCard)
+    await input.fill("unlisted-model")
+    await expect(openAiCard.getByRole("option", { name: modelOptionName("unlisted-model") })).toBeVisible()
+    await input.press("Escape")
+    await input.click()
+    expect(listedSinceStart().filter((request) => request.target === "openai-official-responses")).toHaveLength(0)
+    await openAiCard.getByRole("button", { name: "Refresh models", exact: true }).click()
+    await expect(sidebar.getByRole("option", { name: modelOptionName("gpt-5.4-mini") })).toBeVisible()
     // Models only the provider lists are badged as newly discovered.
     const discoveredOption = sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })
     await expect(discoveredOption).toBeVisible()
     await expect(discoveredOption).toContainText("New")
-    // Local catalog entries must not be mixed into a custom endpoint's listing.
-    await expect(sidebar.getByRole("option", { name: modelOptionName("gpt-5.4-mini") })).toHaveCount(0)
-    await expect
-        .poll(() => listedSinceStart().filter((request) => request.target === "openai-official-responses").length)
-        .toBeGreaterThan(0)
+    await expect.poll(() => listedSinceStart().filter((request) => request.target === "openai-official-responses").length).toBe(1)
 
     // Anthropic profile: same merged contract, listed with x-api-key.
     const anthropicCard = await openModelConfiguration(sidebar, E2E_PROFILE_NAMES.mockAnthropic)
     await openModelPicker(anthropicCard)
+    await anthropicCard.getByRole("button", { name: "Refresh models", exact: true }).click()
     await expect(sidebar.getByRole("option", { name: modelOptionName("claude-sonnet-4-6") })).toBeVisible()
     await expect(sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })).toBeVisible()
     await expect
@@ -919,9 +957,10 @@ async function checkListedModels(sidebar: Frame, server: ClineApiServerMock): Pr
     })
 
     // DeepSeek profile: the vendor listing is an OpenAI-style `GET /models`.
-    // This provider has no Capability Configuration disclosure, so expanding the card is enough.
+    // Model discovery is independent of the capability disclosure.
     const deepSeekCard = await openProfileEditor(sidebar, E2E_PROFILE_NAMES.mockDeepSeek)
     await openModelPicker(deepSeekCard)
+    await deepSeekCard.getByRole("button", { name: "Refresh models", exact: true }).click()
     await expect(sidebar.getByRole("option", { name: modelOptionName("deepseek-flash") })).toBeVisible()
     await expect(sidebar.getByRole("option", { name: modelOptionName("dline-e2e-discovered-model") })).toBeVisible()
     await expect.poll(() => listedSinceStart().filter((request) => request.target === "deepseek-chat").length).toBeGreaterThan(0)
@@ -936,7 +975,8 @@ async function checkNativeWindow(sidebar: Frame, dlineDir: string, server: Cline
     await expect(card.locator("vscode-checkbox").filter({ hasText: "Enable Long Context" })).toHaveCount(0)
     await expect(card.getByRole("button", { name: "Add Context Tier" })).toHaveCount(0)
     const contextWindow = card.getByRole("textbox", { name: "Context Window Size" })
-    await expect(contextWindow).toHaveValue("1000000")
+    await expect(contextWindow).toHaveValue("600000")
+    await waitForProfile(dlineDir, profileName, (profile) => profile.anthropic?.capabilities?.contextWindow === undefined)
     await setTextField(card, "Context Window Size", "1500000")
     await waitForProfile(
         dlineDir,
@@ -983,7 +1023,7 @@ async function checkNativeWindow(sidebar: Frame, dlineDir: string, server: Cline
 
 async function finishModelSettings(sidebar: Frame, server: ClineApiServerMock): Promise<void> {
     await sidebar.getByRole("button", { name: "Done", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toHaveCount(0)
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toHaveCount(0)
     const input = sidebar.getByTestId("chat-input")
     await expect(input).toBeEnabled()
     await expectComposerText(input, "")

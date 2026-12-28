@@ -1,5 +1,5 @@
 import type { ApiProfile } from "@shared/proto/dline/profile"
-import { taskModelId, withTaskModel } from "@shared/providers/task-model"
+import { taskModelId } from "@shared/providers/task-model"
 import { BoxIcon, CheckIcon, SettingsIcon } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useApiProfiles } from "@/components/settings/providers/useApiProfiles"
@@ -147,10 +147,7 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
     // Identity, provider and declared limits of the bound Profile, resolved from
     // the same effective metadata the request will use. A state that is not a
     // resolved selection (loading, missing, create) reports no Profile facts.
-    const tooltipFacts = useModelProfileFacts(
-        currentProfile && withTaskModel(currentProfile, taskModelId(apiConfiguration, mode)),
-        displayLine,
-    )
+    const tooltipFacts = useModelProfileFacts(currentProfile, displayLine, taskModelId(apiConfiguration, mode))
     const detailLine = "detail" in displayState && displayState.detail ? displayState.detail : undefined
 
     // Handle profile selection

@@ -119,9 +119,9 @@ npm run vsix
 |---|---|---|---|
 | `main` 且有 `vX.Y.Z` 标签 | `dline` | 标签中的 `X.Y.Z` | 正式版 |
 | `dev` 且有 `dev-vX.Y.Z` 标签 | `dline` | 标签中的 `X.Y.Z` | 预发布版 |
-| `dev` 且没有标签 | `dline-insiders` | `主版本.次版本.<Unix 秒>` | 正式版 |
+| `dev` 且没有标签 | `dline-insiders` | `主版本.奇数次版本.<count>` | 正式版 |
 
-预发布版保留其目标市场的正式版扩展 ID，通过 VSIX 预发布标记选择预发布轨道，而不是使用另一个扩展名。
+预发布版保留其目标市场的正式版扩展 ID，通过 VSIX 预发布标记选择预发布轨道，而不是使用另一个扩展名。Insiders 版本使用 `主版本.<奇数次版本>.<count>`，其中 `count = git rev-list --count B..HEAD`，`B` 为最近一次 `main`→`dev` 同步合并的第一父；推送指向 dev head 的 `insiders-v<version>` 标签才会触发 Insiders 发布。
 
 在其他分支上默认会拒绝打包。需要在功能分支上打一个本地测试包时，显式指定渠道：
 

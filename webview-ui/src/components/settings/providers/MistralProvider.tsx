@@ -30,7 +30,7 @@ export const MistralProvider = ({
     onUpdate,
     capabilitySection,
 }: MistralProviderProps) => {
-    const { models: mistralModels, defaultModelId: mistralDefaultModelId, catalogRefresh } = useProviderModels("mistral")
+    const { models: mistralModels, defaultModelId: mistralDefaultModelId, options, catalogRefresh } = useProviderModels(profile)
 
     const modelInfo = resolveProfileModelInfo(profile, { models: mistralModels, defaultModelId: mistralDefaultModelId })
     const modelId = modelInfo.id
@@ -47,7 +47,7 @@ export const MistralProvider = ({
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={mistralModels}
+                        models={options}
                         onChange={(e: any) =>
                             onUpdate({ modelId: e.target.value, modelInfo: mistralModels[e.target.value] as any })
                         }

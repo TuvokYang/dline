@@ -212,10 +212,9 @@ folderE2e(
 
             await outputToggle.click()
             await expect(outputToggle).toHaveAttribute("aria-expanded", "true")
-            // Expanded output drops the preview height limit and grows inside the card's own cap.
             await expect
-                .poll(() => outputScroll.evaluate((element) => element.clientHeight))
-                .toBeGreaterThan(collapsedMetrics.clientHeight)
+                .poll(() => outputScroll.evaluate((element) => Number.parseFloat(getComputedStyle(element).maxHeight)))
+                .toBeGreaterThan(120)
             const expandedMetrics = await outputScroll.evaluate((element) => ({
                 overflowY: getComputedStyle(element).overflowY,
                 clientHeight: element.clientHeight,

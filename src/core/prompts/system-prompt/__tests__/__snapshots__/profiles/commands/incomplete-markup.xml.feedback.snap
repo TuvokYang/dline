@@ -1,0 +1,28 @@
+[ERROR] No complete XML call was recognized. Check the root name, parameter names, nesting and closing tags. Use only a currently authorized call; do not repeat an expired or rejected invocation.
+Do not restart or repeat earlier analysis; everything found so far is still in this conversation.
+
+[ERROR] No complete tool call was received. Continue with an available action for the latest request. This reminder grants no new authorization.
+
+# Reminder: Instructions for Tool Use
+Tool uses are formatted using XML-style tags. The tool name is enclosed in opening and closing tags, and each parameter is similarly enclosed within its own set of tags. Here's the structure:
+<tool_name>
+<parameter1_name>value1</parameter1_name>
+<parameter2_name>value2</parameter2_name>
+...
+</tool_name>
+For example:
+<attempt_completion>
+<result>
+I have completed the task...
+</result>
+</attempt_completion>
+Always adhere to this format for all tool uses to ensure proper parsing and execution.
+
+# Next Steps
+
+If the previous response was intended as a non-blocking user-visible message and execution should continue, resend it with `working_respond`, or with `phase_report` when it reports a completed phase, then follow it with an actual work tool in the same turn.
+If the user asked a question or requested clarification and your response should hand control back to the user, answer with the TURN-END `qna_respond` tool.
+If the entire user task is complete after comparing the result with the latest request and Objective, use `attempt_completion`. A completed phase checklist alone is not enough.
+If progress requires information or a decision only the user can provide, use `ask_followup_question`.
+Otherwise, continue with the next non-turn-ending work step. Do not use a progress summary, intermediate milestone, automatic compaction, or context pressure as a reason to finish.
+(This is an automated message. Follow the applicable tool path above rather than replying in plain text.)

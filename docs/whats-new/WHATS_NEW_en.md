@@ -6,15 +6,23 @@ The What's New dialog in the Dline sidebar shows the newest release section in E
 
 <!--
 Format rules, enforced by webview-ui/vite-whats-new.ts at build time:
-- Each release starts with a bare "## X.Y.Z" heading, newest first. The first "##" heading is the
-  release that ships, so do not put any other "##" heading above it. During development it may be
-  "## Unreleased"; dev and insiders builds show it, and freezing the version renames it to
-  "## X.Y.Z" matching package.json.
+- Each production version starts with a bare "## X.Y.Z" heading, newest first. The first "##"
+  heading is the release that ships, so do not put any other "##" heading above it. On dev it
+  stays "## Unreleased" for dev and Insiders builds (pre-release and Insiders tags never rename
+  it); only a production release on main freezes it to "## X.Y.Z" matching package.json.
 - A release holds one flat "- " list. Indent a continuation line by at least two spaces.
 - Inline syntax is limited to **bold**, `code`, and [text](https://...) links, without nesting.
-- Every version bump adds a section here. WHATS_NEW.md must carry the same version with the same
+- Every production version bump adds a section here. WHATS_NEW.md must carry the same version with the same
   number of items. Unit tests enforce both.
 -->
+
+## 0.18.0
+
+- **Temporary model choices**: pick a Plan or Act model, effort or budget, and service tier in the composer before starting.
+- **Unified capability settings**: Capability Configuration groups Web Tools and each Profile’s image settings.
+- **Model and preview fixes**: switching models keeps settings; previews scroll inside and the Profile image switch is fixed.
+- **xAI provider upgrade**: updated Grok models, remote discovery, Responses API, context window, and thinking controls.
+- **Grok Subscription**: sign in with xAI OAuth to run Grok models and view plan, weekly/monthly quotas, and balance.
 
 ## 0.16.0
 

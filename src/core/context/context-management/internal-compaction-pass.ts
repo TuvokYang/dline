@@ -3,6 +3,7 @@ import { isOutputLimitExceededError } from "@core/api/stream/OutputLimitExceeded
 import { createIdentityFactory } from "@core/api/transform/block-identity"
 import type { ApiProviderStreamChunk } from "@core/api/transform/stream"
 import { parseAssistantMessage, type ToolUse } from "@core/assistant-message"
+import { explicitParameters } from "@core/assistant-message/explicit-call"
 import type { CompactionProviderInput } from "@core/task/compaction/CompactionProviderInput"
 import type { ExplicitInstructionRequestScope } from "@core/task/explicit-instructions/ExplicitInstructionRequestScope"
 import { TaskRequestUsageTracker } from "@core/task/TaskRequestUsageTracker"
@@ -370,15 +371,22 @@ export async function runInternalCompactionPass(input: RunInternalCompactionPass
         throw failure
     }
 
+    const pending = consumePort.getPendingToolAuthorization(DlineDefaultTool.SUMMARIZE_TASK)
+    const manual = pending?.source === "manual_compact_command"
+    const params = manual ? explicitParameters(DlineDefaultTool.SUMMARIZE_TASK, observation.text) : accepted.call.params
+    if (!params || (manual && observation.calledToolNames.length > 0)) {
+        reportAttempt({ outcome: "failed", failureKind: "missing_block" })
+        throw new CompactionSummaryRejectedError("missing_block")
+    }
     const consumed = consumePort.consumeTool(DlineDefaultTool.SUMMARIZE_TASK)
     if (!consumed.ok) {
         reportAttempt({ outcome: "failed", failureKind: "authorization_failed" })
         throw new CompactionAuthorizationError(consumed.code)
     }
     reportAttempt({ outcome: "accepted", trailingChars: accepted.trailingChars })
-    const taskProgress = accepted.call.params.task_progress?.trim()
+    const taskProgress = params.task_progress?.trim()
     return {
-        summary: accepted.summary,
+        summary: params.context?.trim() ?? accepted.summary,
         ...(taskProgress ? { taskProgress } : {}),
         ...(usage ? { usage } : {}),
         timing,

@@ -65,6 +65,7 @@ export interface ConsumeExplicitToolInput extends ExplicitInstructionRequestIden
 
 export interface ExplicitInstructionConsumePort {
     readonly identity: ExplicitInstructionRequestIdentity
+    inspectTool(targetTool: DlineDefaultTool): ConsumeExplicitInstructionResult
     getPendingToolAuthorization(targetTool: DlineDefaultTool): ExplicitInstructionAuthorization | undefined
     consumeTool(targetTool: DlineDefaultTool): ConsumeExplicitInstructionResult
 }
@@ -86,6 +87,8 @@ export type ExplicitInstructionFailureCode =
     | "explicit_instruction_tool_mismatch"
     | "explicit_instruction_request_mismatch"
     | "explicit_instruction_attempt_mismatch"
+    | "explicit_instruction_invalid_format"
+    | "explicit_instruction_duplicate"
     | "explicit_instruction_already_consumed"
     | "explicit_instruction_expired"
     | "explicit_instruction_cancelled"

@@ -1,3 +1,5 @@
+import { appName } from "./brand/product"
+
 /**
  * Strips the path prefix and file extension (.md/.txt) from a file path,
  * returning only the base name usable as a slash command name.
@@ -86,7 +88,7 @@ export const BASE_SLASH_COMMANDS: SlashCommand[] = [
     },
     {
         name: "reportbug",
-        description: "Create a Github issue with Cline",
+        description: `Draft a GitHub issue for a ${appName} bug`,
         section: "default",
         cliCompatible: true,
     },

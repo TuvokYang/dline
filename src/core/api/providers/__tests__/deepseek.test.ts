@@ -397,7 +397,7 @@ describe("DeepSeekHandler", () => {
             await requestOutputCaps(handler)
 
             expect(responsesCreate.mock.calls.map(([request]) => request.max_output_tokens)).to.deep.equal([
-                393_216, 30_000, 393_216,
+                128_000, 30_000, 128_000,
             ])
         })
 
@@ -418,7 +418,7 @@ describe("DeepSeekHandler", () => {
 
             await requestOutputCaps(handler)
 
-            expect(create.mock.calls.map(([request]) => request.max_completion_tokens)).to.deep.equal([393_216, 30_000, 393_216])
+            expect(create.mock.calls.map(([request]) => request.max_completion_tokens)).to.deep.equal([128_000, 30_000, 128_000])
         })
 
         it("emits reasoning before tool calls when DeepSeek coalesces them in one Chat delta", async () => {
@@ -640,7 +640,7 @@ describe("DeepSeekHandler", () => {
 
             await requestOutputCaps(handler)
 
-            expect(messagesCreate.mock.calls.map(([request]) => request.max_tokens)).to.deep.equal([393_216, 30_000, 393_216])
+            expect(messagesCreate.mock.calls.map(([request]) => request.max_tokens)).to.deep.equal([128_000, 30_000, 128_000])
         })
 
         for (const [configuredEffort, expectedEffort] of [
@@ -796,7 +796,7 @@ describe("DeepSeekHandler", () => {
         const changed = buildApiHandlerFromProfile(bound.configuration, "act", profile)
         const plan = buildApiHandlerFromProfile(config, "plan", profile)
         const other = buildApiHandlerFromProfile({}, "act", profile)
-        expect(changed.getModel().info.capabilities?.contextWindow).not.to.equal(12345)
+        expect(changed.getModel().info.capabilities?.contextWindow).to.equal(12345)
         expect(other.getModel().info.capabilities?.contextWindow).to.equal(12345)
         for (const handler of [changed, plan, other]) {
             for await (const _chunk of handler.createMessage("system", [{ role: "user", content: "hi" }])) {
@@ -834,7 +834,7 @@ describe("DeepSeekHandler", () => {
         expect(resolved.id).to.equal("deepseek-v4-pro")
         expect(resolved.info.id).to.equal("deepseek-v4-pro")
         expect(resolved.info.capabilities?.contextWindow).to.equal(262_144)
-        expect(resolved.info.capabilities?.maxTokens).to.equal(393_216)
+        expect(resolved.info.capabilities?.maxTokens).to.equal(128_000)
         expect(resolved.info.capabilities?.supportsReasoning).to.equal(true)
     })
 

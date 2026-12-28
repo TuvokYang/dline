@@ -167,7 +167,7 @@ export class TaskEnvironmentProjection {
         frame.field("Context Window Usage", this.contextUsageSection(api))
         frame.field("Current Mode", this.modeSection(mode))
         const reminder = this.focusChainSection(frame, api, mode, profile)
-        return frame.finish(() => {
+        const snapshot = frame.finish(() => {
             conversation.taskState.didEditFile = false
             conversation.focusChain?.beginRequest(input.requestId)
             if (reminder && conversation.focusChain?.project({ mode, preview: true }) === reminder) {
@@ -177,6 +177,7 @@ export class TaskEnvironmentProjection {
             execution.commands.markBackgroundCommandOutputSent(background.commandLineCounts)
             active?.acknowledge()
         })
+        return { ...snapshot, reminder: reminder?.trim() || undefined }
     }
 
     private async paths(raw: readonly string[], cwd: string) {
@@ -305,9 +306,7 @@ export class TaskEnvironmentProjection {
             if (current) entries.push({ id: "CURRENT", text: `CURRENT:\n${current}` })
             frame.items("task_progress", entries)
         }
-        const reminder = this.options.conversation.focusChain?.project({ mode, preview: true, nextRequest: true })
-        if (reminder) frame.event(reminder)
-        return reminder
+        return this.options.conversation.focusChain?.project({ mode, preview: true, nextRequest: true })
     }
 }
 

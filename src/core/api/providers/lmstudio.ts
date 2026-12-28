@@ -18,23 +18,8 @@ export class LmStudioHandler extends ApiHandler {
         super()
     }
 
-    private get config() {
-        return this.ctx.profile.lmstudio
-    }
-    private get apiKey() {
-        return this.ctx.profile.apiKey
-    }
-    private get modelId() {
-        return this.ctx.profile.modelId || ""
-    }
-    private get modelInfo() {
-        return this.ctx.profile.modelInfo as ModelInfo | undefined
-    }
     private get baseUrl() {
         return this.ctx.profile.baseUrl
-    }
-    private get lmStudioMaxTokens() {
-        return this.config?.lmStudioNumCtx
     }
 
     private ensureClient(): OpenAI {
@@ -62,13 +47,15 @@ export class LmStudioHandler extends ApiHandler {
 
         try {
             const model = this.getModel()
+            const maxTokens = model.info.capabilities?.maxTokens
             const sentAtMs = Date.now()
             const stream = await client.chat.completions.create({
                 model: model.id,
                 messages: openAiMessages,
                 stream: true,
                 stream_options: { include_usage: true },
-                max_completion_tokens: this.lmStudioMaxTokens ? Number(this.lmStudioMaxTokens) : undefined,
+                // The v0 server loads context separately. Only the generation limit belongs in chat requests.
+                ...(maxTokens && maxTokens > 0 ? { max_tokens: maxTokens } : {}),
                 ...getOpenAIToolParams(tools),
             })
 
@@ -117,9 +104,6 @@ export class LmStudioHandler extends ApiHandler {
     }
 
     getModel(): { id: string; info: ModelInfo } {
-        const model = resolveRuntimeModel(this.ctx.profile)
-        const contextWindow = Number(this.lmStudioMaxTokens)
-        if (Number.isNaN(contextWindow)) return model
-        return { ...model, info: { ...model.info, capabilities: { ...model.info.capabilities, contextWindow } } }
+        return resolveRuntimeModel(this.ctx.profile)
     }
 }

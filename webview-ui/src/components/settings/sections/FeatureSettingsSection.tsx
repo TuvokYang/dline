@@ -16,6 +16,7 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import type { UiTranslator } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { SpeechServiceClient, UiServiceClient } from "@/services/grpc-client"
+import AggressiveRenderingSetting from "../AggressiveRenderingSetting"
 import AwayModeSettings from "../AwayModeSettings"
 import Section from "../Section"
 import SettingsSlider from "../SettingsSlider"
@@ -101,6 +102,20 @@ const agentFeatures = (t: UiTranslator): FeatureToggle[] => [
         stateKey: "clineWebToolsEnabled",
         settingKey: "clineWebToolsEnabled",
     },
+    {
+        id: "yolo",
+        label: t("settings.ui.features.yolo"),
+        description: t("settings.ui.features.yoloHelp"),
+        stateKey: "yoloModeToggled",
+        settingKey: "yoloModeToggled",
+    },
+    {
+        id: "lazy-teammate",
+        label: t("settings.ui.features.lazy"),
+        description: t("settings.ui.features.lazyHelp"),
+        stateKey: "lazyTeammateModeEnabled",
+        settingKey: "lazyTeammateModeEnabled",
+    },
 ]
 
 const editorFeatures = (t: UiTranslator): FeatureToggle[] => [
@@ -124,51 +139,6 @@ const editorFeatures = (t: UiTranslator): FeatureToggle[] => [
         description: t("settings.ui.features.checkpointsHelp"),
         stateKey: "enableCheckpointsSetting",
         settingKey: "enableCheckpointsSetting",
-    },
-    {
-        id: "worktrees",
-        label: t("settings.ui.features.worktrees"),
-        description: t("settings.ui.features.worktreesHelp"),
-        stateKey: "worktreesEnabled",
-        settingKey: "worktreesEnabled",
-    },
-]
-
-const experimentalFeatures = (t: UiTranslator): FeatureToggle[] => [
-    {
-        id: "yolo",
-        label: t("settings.ui.features.yolo"),
-        description: t("settings.ui.features.yoloHelp"),
-        stateKey: "yoloModeToggled",
-        settingKey: "yoloModeToggled",
-    },
-    {
-        id: "double-check-completion",
-        label: t("settings.ui.features.doubleCheck"),
-        description: t("settings.ui.features.doubleCheckHelp"),
-        stateKey: "doubleCheckCompletionEnabled",
-        settingKey: "doubleCheckCompletionEnabled",
-    },
-    {
-        id: "lazy-teammate",
-        label: t("settings.ui.features.lazy"),
-        description: t("settings.ui.features.lazyHelp"),
-        stateKey: "lazyTeammateModeEnabled",
-        settingKey: "lazyTeammateModeEnabled",
-    },
-    {
-        id: "account",
-        label: t("settings.ui.features.account"),
-        description: t("settings.ui.features.accountHelp"),
-        stateKey: "accountEnabled",
-        settingKey: "accountEnabled",
-    },
-    {
-        id: "external-file-checkpoints",
-        label: t("settings.ui.features.external"),
-        description: t("settings.ui.features.externalHelp"),
-        stateKey: "externalFileCheckpoints",
-        settingKey: "externalFileCheckpointsEnabled",
     },
 ]
 
@@ -239,46 +209,94 @@ interface FeatureSettingsSectionProps {
     renderSectionHeader: (tabId: string) => JSX.Element | null
 }
 
+interface ExperimentalGroup {
+    id: string
+    heading: string
+    visible: boolean
+    content: ReactNode
+}
+
 export function ExperimentalSettingsSection({ renderSectionHeader }: FeatureSettingsSectionProps) {
     const { t } = useUiTranslation()
     const state = useExtensionState()
-    const managedYolo = state.remoteConfigSettings?.yoloModeToggled
-    const values: Record<string, boolean | undefined> = {
-        yoloModeToggled: managedYolo ?? state.yoloModeToggled,
-        accountEnabled: state.accountEnabled?.user,
-        externalFileCheckpoints: state.externalFileCheckpoints?.user,
-        doubleCheckCompletionEnabled: state.doubleCheckCompletionEnabled,
-        lazyTeammateModeEnabled: state.lazyTeammateModeEnabled,
-    }
-    const visibility: Record<string, boolean> = {
-        accountEnabled: state.accountEnabled?.featureFlag === true,
-        externalFileCheckpoints: state.externalFileCheckpoints?.featureFlag === true,
-    }
-    return (
-        <div className="mb-2">
-            {renderSectionHeader("experimental")}
-            <Section>
-                <div
-                    className="relative w-full rounded-md border border-editor-widget-border/50 p-3 pt-0"
-                    id="experimental-features">
+    const groups: ExperimentalGroup[] = [
+        {
+            id: "account",
+            heading: t("settings.ui.experimental.groupAccount"),
+            visible: state.accountEnabled?.featureFlag === true,
+            content: (
+                <FeatureRow
+                    checked={state.accountEnabled?.user}
+                    description={t("settings.ui.features.accountHelp")}
+                    label={t("settings.ui.features.account")}
+                    onChange={(checked) => updateSetting("accountEnabled", checked)}
+                />
+            ),
+        },
+        {
+            id: "chat",
+            heading: t("settings.ui.experimental.groupChat"),
+            visible: state.awayModeGateEnabled === true || state.aggressiveRendering?.featureFlag === true,
+            content: (
+                <>
                     <AwayModeSettings
                         automatic={state.autoAwayModeEnabled ?? false}
                         enabled={state.awayModeEnabled ?? false}
                         gateEnabled={state.awayModeGateEnabled ?? false}
                         onChange={updateSetting}
                     />
-                    {experimentalFeatures(t).map((feature) => (
-                        <FeatureRow
-                            checked={values[feature.stateKey]}
-                            description={feature.description}
-                            isRemoteLocked={feature.id === "yolo" && managedYolo !== undefined}
-                            isVisible={visibility[feature.stateKey] ?? true}
-                            key={feature.id}
-                            label={feature.label}
-                            onChange={(checked) => updateSetting(feature.settingKey, checked)}
-                            remoteTooltip={t("settings.ui.managed")}
-                        />
-                    ))}
+                    <AggressiveRenderingSetting />
+                </>
+            ),
+        },
+        {
+            id: "workspace",
+            heading: t("settings.ui.experimental.groupWorkspace"),
+            visible: state.worktreesEnabled?.featureFlag === true,
+            content: (
+                <FeatureRow
+                    checked={state.worktreesEnabled?.user}
+                    description={t("settings.ui.features.worktreesHelp")}
+                    label={t("settings.ui.features.worktrees")}
+                    onChange={(checked) => updateSetting("worktreesEnabled", checked)}
+                />
+            ),
+        },
+        {
+            id: "checkpoints",
+            heading: t("settings.ui.experimental.groupCheckpoints"),
+            visible: state.externalFileCheckpoints?.featureFlag === true,
+            content: (
+                <FeatureRow
+                    checked={state.externalFileCheckpoints?.user}
+                    description={t("settings.ui.features.externalHelp")}
+                    label={t("settings.ui.features.external")}
+                    onChange={(checked) => updateSetting("externalFileCheckpointsEnabled", checked)}
+                />
+            ),
+        },
+    ]
+    const visibleGroups = groups.filter((group) => group.visible)
+
+    return (
+        <div className="mb-2">
+            {renderSectionHeader("experimental")}
+            <Section>
+                <div className="flex flex-col gap-5" id="experimental-features">
+                    {visibleGroups.length === 0 ? (
+                        <p className="m-0 text-xs text-description">{t("settings.ui.experimental.empty")}</p>
+                    ) : (
+                        visibleGroups.map((group) => (
+                            <div id={`experimental-${group.id}`} key={group.id}>
+                                <div className="text-xs font-medium text-foreground/80 uppercase tracking-wider mb-3">
+                                    {group.heading}
+                                </div>
+                                <div className="relative rounded-md border border-editor-widget-border/50 p-3 pt-0">
+                                    {group.content}
+                                </div>
+                            </div>
+                        ))
+                    )}
                 </div>
             </Section>
         </div>
@@ -299,7 +317,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         clineWebToolsEnabled,
         localWebSearchEngine,
         searxngSearchUrl,
-        worktreesEnabled,
         maxParallelToolCalls,
         maxParallelSubagents,
         backgroundEditEnabled,
@@ -308,7 +325,11 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         speechInputEnabled,
         speechProfileId,
         profileCatalogRevision,
+        yoloModeToggled,
+        lazyTeammateModeEnabled,
+        remoteConfigSettings,
     } = useExtensionState()
+    const managedYolo = remoteConfigSettings?.yoloModeToggled
 
     const [speechProfiles, setSpeechProfiles] = useState<SpeechProfileOption[]>([])
 
@@ -364,13 +385,13 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
         mcpToolsOnDemandEnabled,
         imageGenerationEnabled,
         clineWebToolsEnabled,
-        worktreesEnabled: worktreesEnabled?.user,
         backgroundEditEnabled,
+        yoloModeToggled: managedYolo ?? yoloModeToggled,
+        lazyTeammateModeEnabled,
     }
 
     // Visibility lookup for features with feature flags
     const featureVisibility: Record<string, boolean | undefined> = {
-        worktreesEnabled: worktreesEnabled?.featureFlag,
         // How MCP tools reach the model only matters while MCP itself is on.
         mcpToolsOnDemandEnabled: mcpEnabled !== false,
     }
@@ -397,10 +418,12 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
                                     <FeatureRow
                                         checked={featureState[feature.stateKey]}
                                         description={feature.description}
+                                        isRemoteLocked={feature.id === "yolo" && managedYolo !== undefined}
                                         isVisible={featureVisibility[feature.stateKey] ?? true}
                                         key={feature.id}
                                         label={feature.label}
                                         onChange={(checked) => handleFeatureChange(feature, checked)}
+                                        remoteTooltip={t("settings.ui.managed")}
                                     />
                                     {feature.id === "subagents" && featureState[feature.stateKey] && (
                                         <SettingsSlider
@@ -486,7 +509,6 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
                                 <Label className="text-sm font-medium text-foreground">
                                     {t("settings.ui.features.mcpDisplay")}
                                 </Label>
-                                <p className="text-xs text-muted-foreground">{t("settings.ui.features.mcpDisplayHelp")}</p>
                                 <Select onValueChange={handleMcpDisplayModeChange} value={mcpDisplayMode}>
                                     <SelectTrigger className="w-full">
                                         <SelectValue />

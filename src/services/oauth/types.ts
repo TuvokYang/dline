@@ -107,6 +107,14 @@ export interface OAuthAuthorizationStrategy<TCredential> {
      * allow-list registers `localhost` rejects an otherwise equivalent `127.0.0.1` callback.
      */
     readonly callbackRedirectHost?: string
+    /**
+     * Browser origins allowed to deliver the loopback callback via CORS fetch.
+     *
+     * Some identity providers (for example `https://accounts.x.ai`) invoke the loopback
+     * callback with `fetch(..., { mode: "cors" })` and trigger a Private Network Access
+     * preflight before completing sign-in.
+     */
+    readonly callbackAllowedOrigins?: readonly string[]
     /** Provider label rendered on the callback page when the strategy supplies one. */
     readonly providerDisplayName?: string
     /**
@@ -201,4 +209,22 @@ export interface CompleteOAuthCallbackInput {
 export interface CancelOAuthFlowInput {
     flowId: string
     profileId: string
+}
+
+export interface ReopenOAuthFlowInput {
+    flowId: string
+    profileId: string
+    /** When true, reopen `manualAuthorizationUrl` (if configured) instead of the primary URL. */
+    useManualUrl?: boolean
+}
+
+export interface OAuthFlowReopened {
+    flowId: string
+    profileId: string
+    authorizationUrl: string
+    redirectUri: string
+    expiresAtMs: number
+    browserOpenStatus: OAuthBrowserOpenStatus
+    manualAuthorizationUrl?: string
+    loopbackListening: boolean
 }

@@ -1,6 +1,7 @@
 import type { ModelInfo } from "@shared/proto/dline/models"
 import { type ApiFormat, type ModelCapabilities, type ModelPricing, ServerTool } from "@shared/proto/dline/models/metadata"
 import { nativeToolSupport } from "@shared/providers/api-format"
+import { defaultTokenLimits } from "@shared/providers/effective-model-info"
 import type { PricingShapeKind } from "@shared/providers/pricing-shape"
 import { declaredServerTools, isServerToolEnabled, withServerToolSwitch } from "@shared/providers/server-tool-switches"
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
@@ -47,7 +48,7 @@ interface ModelConfigurationProps {
     onCapabilitiesUpdate: (updates: Partial<ModelCapabilities>) => void
 
     // Update callback for provider pricing.
-    onPricingUpdate: (updates: Partial<ModelPricing>) => void
+    onPricingUpdate?: (updates: Partial<ModelPricing>) => void
     onPricingReset?: () => void
     fixedPricingShape?: PricingShapeKind
     peakOffPeakLabels?: boolean
@@ -92,8 +93,8 @@ interface ModelConfigurationProps {
     // Whether pricing tiers are an explicit provider override, including an empty list.
     pricingTiersEnabled?: boolean
 
-    // Optional provider-selected context window projection and update handler.
-    contextWindowValue?: number
+    // Effective limits are for display only. Edits always start from the stored overrides.
+    limits?: Pick<ModelCapabilities, "contextWindow" | "maxTokens">
     onContextWindowUpdate?: (value: number) => void
 }
 
@@ -118,7 +119,7 @@ export const ModelConfiguration = ({
     fields,
     defaults,
     tiersEditable = false,
-    contextWindowValue: selectedContextWindowValue,
+    limits,
     onContextWindowUpdate,
 }: ModelConfigurationProps) => {
     const { t } = useUiTranslation()
@@ -282,19 +283,17 @@ export const ModelConfiguration = ({
     const hasPricingFields = pricingFields.length > 0
     const hasCachePricingFields =
         supportsPromptCache && (pricingFields.includes("cacheWritesPrice") || pricingFields.includes("cacheReadsPrice"))
-    const defaultContextWindow = defaults?.capabilities?.contextWindow ?? BUILT_IN_CONTEXT_WINDOW
-    const defaultMaxTokens = defaults?.capabilities?.maxTokens ?? BUILT_IN_MAX_TOKENS
-    // A limit may only be shown as a value when somebody actually declared it:
-    // the profile selection, the profile override, or the registry catalog. The
-    // built-in fallback stays out of the value chain because a real model whose
-    // limit is unpublished would otherwise read 128k, look exactly like a
-    // published 128k window, and make compaction trust a number nobody stated.
-    // The built-in size is offered in the placeholder only.
-    const declaredContextWindow =
-        selectedContextWindowValue ?? capabilities.contextWindow ?? defaults?.capabilities?.contextWindow
-    const declaredMaxTokens = capabilities.maxTokens ?? defaults?.capabilities?.maxTokens
-    const contextWindowValue = declaredContextWindow === undefined ? "" : String(declaredContextWindow)
-    const maxTokensValue = declaredMaxTokens === undefined ? "" : String(declaredMaxTokens)
+    const inherited = limits ?? defaultTokenLimits(defaults?.capabilities)
+    const context = limits ? limits.contextWindow : (capabilities.contextWindow ?? inherited.contextWindow)
+    const output = limits ? limits.maxTokens : (capabilities.maxTokens ?? inherited.maxTokens)
+    const contextWindowValue = context && context > 0 ? String(context) : ""
+    const maxTokensValue = output && output > 0 ? String(output) : ""
+    const updateLimit = (field: "contextWindow" | "maxTokens", text: string) => {
+        const value = Number(text)
+        if (!Number.isSafeInteger(value) || value < 0 || (field === "maxTokens" && value > 0xffff_ffff)) return
+        if (field === "contextWindow" && onContextWindowUpdate) onContextWindowUpdate(value)
+        else updateCapability(field, value)
+    }
     const contextTiers = draftContextTiers
 
     const capabilitySections = (
@@ -406,14 +405,11 @@ export const ModelConfiguration = ({
                                     className={fieldControlClass}
                                     id={contextWindowId}
                                     initialValue={contextWindowValue}
-                                    onChange={(value) =>
-                                        onContextWindowUpdate
-                                            ? onContextWindowUpdate(Number(value) || 0)
-                                            : updateCapability("contextWindow", Number(value) || 0)
-                                    }
+                                    onChange={(value) => updateLimit("contextWindow", value)}
                                     placeholder={t("settings.ui.unknownExample", {
-                                        value: defaultContextWindow.toLocaleString(),
+                                        value: BUILT_IN_CONTEXT_WINDOW.toLocaleString(),
                                     })}
+                                    restoreOnClear
                                 />
                             </ProfileField>
                         ) : null}
@@ -424,12 +420,14 @@ export const ModelConfiguration = ({
                                     className={fieldControlClass}
                                     id={maxTokensId}
                                     initialValue={maxTokensValue}
-                                    onChange={(value) => updateCapability("maxTokens", Number(value) || 0)}
-                                    placeholder={t("settings.ui.unknownExample", { value: defaultMaxTokens.toLocaleString() })}
+                                    onChange={(value) => updateLimit("maxTokens", value)}
+                                    placeholder={t("settings.ui.unknownExample", { value: BUILT_IN_MAX_TOKENS.toLocaleString() })}
+                                    restoreOnClear
                                 />
                             </ProfileField>
                         ) : null}
                     </ProfileInlineGrid>
+                    <p className="m-0 text-xs text-description">{t("settings.ui.tokenLimitsHelp")}</p>
                     {capabilityFields.includes("contextWindowTiers") ? (
                         <ContextTierEditor editable={tiersEditable} onChange={updateContextTiers} tiers={contextTiers} />
                     ) : null}
@@ -446,7 +444,7 @@ export const ModelConfiguration = ({
                     {capabilityControls}
                 </ProfileDisclosure>
             ) : null}
-            {hasPricingFields ? (
+            {hasPricingFields && onPricingUpdate ? (
                 <ProfileDisclosure title={t("settings.ui.pricingConfiguration")}>
                     <PricingEditor
                         defaults={defaults?.pricing}

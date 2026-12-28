@@ -642,7 +642,6 @@ export class McpHub {
                     global.EventSource = ReconnectingEventSource
                     transport = new SSEClientTransport(new URL(expandedConfig.url), {
                         ...sseOptions,
-                        fetch,
                         eventSourceInit: reconnectingEventSourceOptions,
                     })
 

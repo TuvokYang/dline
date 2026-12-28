@@ -30,7 +30,7 @@ demo("R2", async ({ dlineDir, finishRecording, focusCamera, helper, pace, page, 
     const settingsButton = page.getByRole("button", { name: "Settings", exact: true })
     await focusStep(settingsButton)
     await settingsButton.click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration", exact: true })).toBeVisible()
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration", exact: true })).toBeVisible()
     const addProfile = sidebar.getByRole("button", { name: "Add profile", exact: true })
     await focusStep(addProfile)
     await addProfile.click()

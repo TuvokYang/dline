@@ -20,12 +20,8 @@ const PreferredLanguageSetting: React.FC = () => {
     }
 
     return (
-        <ProfileField
-            description={<span id="preferred-language-description">{t("settings.general.preferredLanguage.description")}</span>}
-            htmlFor="preferred-language-dropdown"
-            label={t("settings.general.preferredLanguage.label")}>
+        <ProfileField htmlFor="preferred-language-dropdown" label={t("settings.general.preferredLanguage.label")}>
             <VSCodeDropdown
-                aria-describedby="preferred-language-description"
                 aria-label={t("settings.general.preferredLanguage.label")}
                 id="preferred-language-dropdown"
                 onChange={(event) => {

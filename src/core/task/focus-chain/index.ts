@@ -290,57 +290,18 @@ export class FocusChainManager {
             return `\n\n${msg}\n`
         }
 
-        // If list exists, show progress reminder (no full checklist — it's in environment_details)
         if (this.taskState.currentFocusChainChecklist) {
             const { totalItems, completedItems } = parseFocusChainListCounts(this.taskState.currentFocusChainChecklist)
-            const percentComplete = totalItems > 0 ? Math.round((completedItems / totalItems) * 100) : 0
-
             const policy = selectFocusChainInstructionPolicy(completedItems, totalItems)
-            const listCurrentProgress = `**Current Progress: ${completedItems}/${totalItems} items completed (${percentComplete}%)**`
-            const noteChecklistInEnv = getPrompt("runtimeEnvironment", "checklistContext")
-
-            if (policy.kind === "terminal") {
-                return `\n
-				${listCurrentProgress}\n
-				${noteChecklistInEnv}\n
-				<focus_chain_reminder kind="completed">${FocusChainPrompts.completed(totalItems)}</focus_chain_reminder>\n
-				`
-            }
-
-            const progressInstruction = policy.requireTaskProgressWhenSupported
-                ? FocusChainPrompts.progressUpdateWhenSupported
-                : ""
-
-            // If user has updated the list, inform the model
-            if (this.taskState.todoListWasUpdatedByUser) {
-                return `\n\n
-				${progressInstruction}\n
-				${listCurrentProgress}\n
-				${noteChecklistInEnv}\n
-				**CRITICAL:** The user has modified this todo list. Review the checklist in environment_details carefully.\n
-				${FocusChainPrompts.reminder}\n
-			`
-            }
-
-            let progressBasedMessageStub = ""
-            if (completedItems === 0 && totalItems > 0) {
-                progressBasedMessageStub =
-                    "\n\n**Note:** No items are marked complete yet. Report completed items via task_progress as you work."
-            } else if (percentComplete >= 25 && percentComplete < 50) {
-                progressBasedMessageStub = `\n\n**Note:** ${percentComplete}% of items are complete.`
-            } else if (percentComplete >= 50 && percentComplete < 75) {
-                progressBasedMessageStub = `\n\n**Note:** ${percentComplete}% of items are complete. Proceed with the task.`
-            } else if (percentComplete >= 75) {
-                progressBasedMessageStub = `\n\n**Note:** ${percentComplete}% of items are complete! Focus on finishing the remaining items.`
-            }
-
-            return `\n
-				${progressInstruction}\n
-				${listCurrentProgress}\n
-				${noteChecklistInEnv}\n
-				${FocusChainPrompts.reminder}\n
-				${progressBasedMessageStub}\n
-				`
+            if (policy.kind === "terminal") return FocusChainPrompts.completed(totalItems).trim()
+            return [
+                this.taskState.todoListWasUpdatedByUser && FocusChainPrompts.userEdited,
+                policy.requireTaskProgressWhenSupported &&
+                    FocusChainPrompts.progressUpdateWhenSupported(completedItems, totalItems),
+                getPrompt("runtimeEnvironment", "checklistContext"),
+            ]
+                .filter(Boolean)
+                .join("\n")
         }
         // When switching from Plan to Act, request that a new list be generated
         if (options.didSwitchFromPlan || this.taskState.didRespondToPlanAskBySwitchingMode) {
@@ -438,9 +399,7 @@ export class FocusChainManager {
             if (active) this.reminders.acknowledge(run, review)
         }
         if (!active) return guidance
-        return [guidance, FocusChainPrompts.progressCheck, review && FocusChainPrompts.slowItem(slowItemMinutes)]
-            .filter(Boolean)
-            .join("\n")
+        return [guidance, FocusChainPrompts.progressCheck, review && FocusChainPrompts.slowItem].filter(Boolean).join("\n")
     }
 
     private trackCompletions(previous: string | null, next: string | null): void {

@@ -8,6 +8,8 @@ export interface ProviderModelOverrides {
     pricingTiersEnabled?: boolean
     preferContextWindowTier?: boolean
     contextWindowTiersEnabled?: boolean
+    /** A handler may still need to merge reasoning or pricing into an already budgeted runtime selection. */
+    limitSource?: "declaration" | "runtime"
 }
 
 /**
@@ -40,6 +42,32 @@ export function mergeCapabilities(base: ModelCapabilities | undefined, updates: 
         }
     }
     return merged
+}
+
+/** Empty limit inputs remove the override. Catalog merges must still preserve explicit zeroes. */
+export function editCapabilities(base: ModelCapabilities | undefined, edits: Partial<ModelCapabilities>): ModelCapabilities {
+    const next = mergeCapabilities(base, edits)
+    for (const field of ["contextWindow", "maxTokens"] as const) {
+        if (edits[field] === 0) delete next[field]
+    }
+    return next
+}
+
+const LARGE_WINDOW = 1_000_000
+const WINDOW_STEP = 1_000
+const MIN_REDUCED_WINDOW = 400_000
+const DEFAULT_OUTPUT_CEILING = 128_000
+
+/** Derive working limits from a declaration, never from another working limit. */
+export function defaultTokenLimits({ contextWindow, maxTokens }: ModelCapabilities = {}) {
+    const reduced =
+        contextWindow !== undefined && contextWindow >= LARGE_WINDOW
+            ? Math.floor((contextWindow * 60) / 100 / WINDOW_STEP) * WINDOW_STEP
+            : 0
+    return {
+        contextWindow: reduced >= MIN_REDUCED_WINDOW ? reduced : contextWindow,
+        maxTokens: maxTokens === undefined ? undefined : Math.min(maxTokens, DEFAULT_OUTPUT_CEILING),
+    }
 }
 
 /**
@@ -90,12 +118,12 @@ export function updateSelectedContextWindow(
 ): ModelCapabilities {
     if (!contextWindowTiersEnabled) {
         const { contextWindowTiers: _staleTiers, ...remainingOverrides } = overrideCapabilities ?? {}
-        return { ...remainingOverrides, contextWindow } as ModelCapabilities
+        return editCapabilities(remainingOverrides, { contextWindow })
     }
 
     const tiers = overrideCapabilities?.contextWindowTiers ?? baseCapabilities?.contextWindowTiers ?? []
     if (tiers.length === 0) {
-        return mergeCapabilities(overrideCapabilities, { contextWindow })
+        return editCapabilities(overrideCapabilities, { contextWindow })
     }
 
     const selectedTier = selectContextTier(
@@ -103,12 +131,14 @@ export function updateSelectedContextWindow(
         enableLongContext,
     )
     const { contextWindow: _legacyContextWindow, ...remainingOverrides } = overrideCapabilities ?? {}
-    return {
-        ...remainingOverrides,
-        contextWindowTiers: tiers.map((tier) =>
-            tier === selectedTier || tier.id === selectedTier?.id ? { ...tier, contextWindow } : tier,
-        ),
-    } as ModelCapabilities
+    const inherited = baseCapabilities?.contextWindowTiers?.find((tier) => tier.id === selectedTier?.id)
+    const replacement = contextWindow || inherited?.contextWindow
+    const next = tiers.map((tier) => (tier === selectedTier && replacement ? { ...tier, contextWindow: replacement } : tier))
+    if (!contextWindow && inherited && JSON.stringify(next) === JSON.stringify(baseCapabilities?.contextWindowTiers)) {
+        delete remainingOverrides.contextWindowTiers
+        return remainingOverrides
+    }
+    return { ...remainingOverrides, contextWindowTiers: next }
 }
 
 /**
@@ -164,13 +194,24 @@ export function buildEffectiveModelInfo(
         overrides.preferContextWindowTier === true || explicitContextWindow === undefined
             ? selectContextTier(mergedCapabilities, overrides.enableLongContext)
             : undefined
+    const defaults =
+        overrides.limitSource === "runtime"
+            ? (base.capabilities ?? {})
+            : defaultTokenLimits({
+                  contextWindow: contextTier?.contextWindow ?? base.capabilities?.contextWindow,
+                  maxTokens: base.capabilities?.maxTokens,
+              })
+    const configuredWindow = contextTier
+        ? capabilityOverrides?.contextWindowTiers?.find((tier) => tier.id === contextTier.id)?.contextWindow
+        : explicitContextWindow
     // This is the single place the product default lives. Every listing source
     // reports only what the vendor declared, so a silence reaching here means the
     // provider said nothing about caching; the catalog treats that as enabled
     // rather than as a denial, and no source has to invent the value.
     const capabilities = {
         ...mergedCapabilities,
-        ...(contextTier ? { contextWindow: contextTier.contextWindow } : {}),
+        contextWindow: configuredWindow ?? defaults.contextWindow,
+        maxTokens: capabilityOverrides?.maxTokens ?? defaults.maxTokens,
         supportsPromptCache: mergedCapabilities?.supportsPromptCache ?? true,
     } as ModelCapabilities
     const pricing = resolvePricingOverrides(base.pricing, overrides)

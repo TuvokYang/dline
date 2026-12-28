@@ -50,9 +50,24 @@ export const PREVIEW_BOOTSTRAP = `(() => {
     for (const source of scripts) (0, eval)(source);
 })();`
 
+/**
+ * Scrollbar treatment for opaque preview documents.
+ *
+ * A preview frame is a separate document: the Webview's scrollbar rules do not reach it, so an
+ * inner scroll fell back to the OS light scrollbar. Keep the same thin, translucent scrollbar the
+ * Webview uses as its fallback, in a frame a theme cannot tint.
+ */
+export const PREVIEW_BASE_STYLE =
+    "html,body{margin:0}" +
+    "*{scrollbar-width:thin;scrollbar-color:rgba(121,121,121,0.45) transparent}" +
+    "*::-webkit-scrollbar{width:8px;height:8px}" +
+    "*::-webkit-scrollbar-track{background:transparent}" +
+    "*::-webkit-scrollbar-thumb{background:rgba(121,121,121,0.45);border-radius:4px}" +
+    "*::-webkit-scrollbar-thumb:hover{background:rgba(121,121,121,0.65)}"
+
 /** The nonce belongs only to the child policy, never to the Webview. */
 export function interactiveDocument(input: Extract<InlinePreview, { kind: "html" }>, nonce: string): string {
     const policy = `default-src 'none'; script-src 'nonce-${nonce}' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'`
     const payload = JSON.stringify(input).replaceAll("<", "\\u003c")
-    return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>body{margin:0}</style><body><script type="application/json" id="payload">${payload}</script><script nonce="${nonce}">${PREVIEW_BOOTSTRAP}</script>`
+    return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><style>${PREVIEW_BASE_STYLE}</style><body><script type="application/json" id="payload">${payload}</script><script nonce="${nonce}">${PREVIEW_BOOTSTRAP}</script>`
 }

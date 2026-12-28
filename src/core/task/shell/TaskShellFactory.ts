@@ -70,6 +70,8 @@ export interface OpenTaskShellOptions {
      * assemblies, which have no chat to repair.
      */
     readonly readAnchorRows?: () => readonly DialogAnchorRow[]
+    /** Resolve request-scoped approval evidence before hydration issues any dialog commands. */
+    readonly restoreApprovals?: (state: TaskState) => Promise<TaskState>
 }
 
 /** An opened task; opening an existing task always succeeds, see `hydrate`. */
@@ -267,9 +269,13 @@ export async function openTaskShell(options: OpenTaskShellOptions): Promise<Open
         durable?.state && !options.deferRestoredCommands
             ? await inspectQueueSettlements(durable.state, persistence, options.diagnostics)
             : []
+    const snapshot = durable?.state
     const restored = hydrate({
         taskId: options.taskId,
-        snapshot: durable?.state,
+        snapshot:
+            snapshot?.taskId === options.taskId && snapshot.turn?.manualApprovalBlockIds?.length && options.restoreApprovals
+                ? await options.restoreApprovals(snapshot)
+                : snapshot,
         journalTail: persistence.ports.journal.watermark(),
         openReason: options.openReason,
         unavailablePayloads: await unavailablePayloads(persistence.payloads, durable?.state),

@@ -188,7 +188,10 @@ export class LiteLlmHandler extends ApiHandler {
             temperature = undefined
         }
         // Keep an explicit endpoint denial or Profile opt-out; only silence uses the shared default.
-        const cacheInfo = buildEffectiveModelInfo(modelId, model.info, { capabilities: this.config?.capabilities })
+        const cacheInfo = buildEffectiveModelInfo(modelId, model.info, {
+            capabilities: this.config?.capabilities,
+            limitSource: "runtime",
+        })
         const cacheEnabled =
             cacheInfo.capabilities?.supportsPromptCache === true &&
             fetchedModelInfo?.model_info?.supports_prompt_caching !== false

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { CopyButton } from "@/components/common/CopyButton"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
-import { FileServiceClient, WebServiceClient } from "@/services/grpc-client"
+import { FileServiceClient } from "@/services/grpc-client"
 import type { ClaudeCodeOAuthDialogPhase } from "./useClaudeCodeOAuthFlow"
 
 interface ClaudeCodeOAuthDialogProps {
@@ -15,6 +15,7 @@ interface ClaudeCodeOAuthDialogProps {
     error?: string
     onCancel: () => Promise<void>
     onComplete: (pastedValue: string) => Promise<void>
+    onReopenBrowser: (useManualUrl?: boolean) => Promise<OpenAiCodexBrowserOpenStatus>
     onRestart: () => Promise<void>
     onTimedOut: () => void
 }
@@ -41,12 +42,14 @@ export function ClaudeCodeOAuthDialog({
     error,
     onCancel,
     onComplete,
+    onReopenBrowser,
     onRestart,
     onTimedOut,
 }: ClaudeCodeOAuthDialogProps) {
     const { t } = useUiTranslation()
     const [pastedValue, setPastedValue] = useState("")
     const [nowMs, setNowMs] = useState(Date.now())
+    const [reopening, setReopening] = useState(false)
     const [browserActionError, setBrowserActionError] = useState<"settings.ui.auth.browserError">()
     const timedOut = phase === "timed-out"
     const active = phase === "active" || phase === "completing"
@@ -54,6 +57,7 @@ export function ClaudeCodeOAuthDialog({
     useEffect(() => {
         if (!open) {
             setPastedValue("")
+            setReopening(false)
             setBrowserActionError(undefined)
         }
     }, [open])
@@ -84,12 +88,20 @@ export function ClaudeCodeOAuthDialog({
         await onCancel()
     }
 
-    const openInBrowser = async (url: string) => {
+    const openInBrowser = async (useManualUrl = false) => {
+        if (!flow?.authorizationUrl || reopening) return
         setBrowserActionError(undefined)
+        setReopening(true)
         try {
-            await WebServiceClient.openInBrowser(StringRequest.create({ value: url }))
+            const openStatus = await onReopenBrowser(useManualUrl)
+            setNowMs(Date.now())
+            if (openStatus === OpenAiCodexBrowserOpenStatus.OPEN_AI_CODEX_BROWSER_OPEN_STATUS_FAILED) {
+                setBrowserActionError("settings.ui.auth.browserError")
+            }
         } catch {
             setBrowserActionError("settings.ui.auth.browserError")
+        } finally {
+            setReopening(false)
         }
     }
 
@@ -160,8 +172,9 @@ export function ClaudeCodeOAuthDialog({
                                             />
                                         </div>
                                         <button
-                                            className="self-start text-sm text-link underline"
-                                            onClick={() => void openInBrowser(flow.authorizationUrl)}
+                                            className="self-start text-sm text-link underline disabled:opacity-50"
+                                            disabled={busy || reopening}
+                                            onClick={() => void openInBrowser(false)}
                                             type="button">
                                             {t("settings.ui.auth.openBrowser")}
                                         </button>
@@ -171,8 +184,9 @@ export function ClaudeCodeOAuthDialog({
                                             </div>
                                         ) : flow.manualAuthorizationUrl ? (
                                             <button
-                                                className="self-start text-sm text-link underline"
-                                                onClick={() => void openInBrowser(flow.manualAuthorizationUrl as string)}
+                                                className="self-start text-sm text-link underline disabled:opacity-50"
+                                                disabled={busy || reopening}
+                                                onClick={() => void openInBrowser(true)}
                                                 type="button">
                                                 {t("settings.ui.auth.codePage")}
                                             </button>

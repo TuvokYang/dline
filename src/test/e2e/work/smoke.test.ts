@@ -78,7 +78,7 @@ async function seedSmokeCapabilities(workspaceDir: string, dlineDir: string): Pr
 
 async function verifySettings(page: import("@playwright/test").Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible({
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible({
         timeout: 20_000,
     })
     const card = sidebar.getByTestId("api-profile-card").filter({

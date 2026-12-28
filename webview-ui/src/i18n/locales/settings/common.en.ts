@@ -47,6 +47,8 @@ export const en = {
     "settings.ui.temperature": "Temperature",
     "settings.ui.contextWindow": "Context Window Size",
     "settings.ui.maxTokens": "Max Output Tokens",
+    "settings.ui.tokenLimitsHelp":
+        "Clear a field to restore its default. Dline uses both limits for context budgeting. Only supported requests send an output limit.",
     "settings.ui.unknownExample": ({ value }: { value: string }) => `Unknown (for example ${value})`,
     "settings.ui.unknown": "Unknown",
     "settings.ui.notAvailable": "N/A",
@@ -199,9 +201,9 @@ export const en = {
     "settings.ui.selectProfile": ({ name }: { name: string }) => `Select ${name}`,
     "settings.ui.collapseProfile": ({ name }: { name: string }) => `Collapse ${name}`,
     "settings.ui.expandProfile": ({ name }: { name: string }) => `Expand ${name}`,
-    "settings.ui.imageScope": "This switch applies to all profiles. Each profile keeps its own image source when disabled.",
-    "settings.ui.imageToggleFailed": "Could not save the image generation setting. Try again.",
-    "settings.ui.imageIndependentHelp": "Add or enable an independent image profile in API Configuration to select it here.",
+    "settings.ui.imageScope":
+        "Enable image generation for this profile. The global feature switch in Feature Settings controls whether the feature is available.",
+    "settings.ui.imageIndependentHelp": "Add or enable an independent image profile in Model Configuration to select it here.",
     "settings.ui.imageSource": "Image source",
     "settings.ui.none": "None",
     "settings.ui.gptSubscription": "GPT Subscription",

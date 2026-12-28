@@ -62,7 +62,7 @@ e2e(
             )
             await sidebar.getByText(TASK, { exact: true }).last().click()
             await page.getByRole("button", { name: "Settings", exact: true }).click()
-            await sidebar.getByTestId("tab-general").click()
+            await sidebar.getByTestId("tab-experimental").click()
             await sidebar.locator("#aggressive-rendering").click()
             await sidebar.getByRole("option", { name: "Per user turn", exact: true }).click()
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()

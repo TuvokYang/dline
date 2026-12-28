@@ -1,7 +1,21 @@
 <explicit_instructions type="explain_changes">
-The user has asked you to explain code changes. You have access to a tool called **generate_explanation** that opens a multi-file diff view with AI-generated inline comments explaining code changes between two git references.
+# Invocation Requirements
 
-# Important: Use Non-Interactive Commands
+This explicit instruction supplies a tool for this request only. It is not part of your regular tool list. Follow the rules below to determine when to call it and use the XML format shown here.
+
+## Purpose
+
+Explain the requested code changes in a multi-file diff with inline explanations.
+
+## User Feedback
+
+> HEAD~1 to HEAD
+
+## Rules
+
+Gather the changes and identify the references first. This instruction authorizes one generate_explanation call for those changes only. If no feedback is provided, analyze uncommitted changes in the working directory, including staged changes.
+
+### Use Non-Interactive Commands
 
 When running git or gh commands, always use non-interactive variants to ensure output is returned immediately without requiring user interaction:
 
@@ -10,11 +24,7 @@ When running git or gh commands, always use non-interactive variants to ensure o
 
 This prevents commands from entering interactive/pager mode which would hang waiting for user input.
 
-# Workflow
-
-Follow these steps to explain code changes:
-
-## 1. Gather Information About the Changes
+### 1. Gather Information About the Changes
 
 First, use git or gh CLI tools to understand what changes exist. **Always get the full unified diff output**, not just stats:
 
@@ -39,7 +49,7 @@ echo "=== COMMITS ==="; git --no-pager log --oneline <from_ref>..<to_ref>; echo 
 
 Replace `<from_ref>` and `<to_ref>` with the appropriate git references (commit hashes, branch names, tags, HEAD~1, etc.).
 
-## 2. Build Context for Better Explanations
+### 2. Build Context for Better Explanations
 
 Before calling generate_explanation, gather context that will help produce more insightful explanations:
 
@@ -51,7 +61,7 @@ Before calling generate_explanation, gather context that will help produce more 
 
 The more context you have in your conversation history, the better the explanations will be since generate_explanation uses the full conversation context when generating comments.
 
-## 3. Determine Git References
+### 3. Determine Git References
 
 Identify the appropriate git references for the diff:
 
@@ -65,30 +75,29 @@ Examples of reference combinations:
 - Staged changes: from_ref="HEAD" (omit to_ref to compare to working directory with staged changes)
 - PR changes: from_ref="main", to_ref="pr-branch-name"
 
-## 4. Call generate_explanation
+## Parameters
 
-Use the generate_explanation tool with:
-- **title**: A descriptive title for the diff view (e.g., "Changes in commit abc123", "PR #42: Add user authentication")
-- **from_ref**: The git reference for the "before" state
-- **to_ref**: The git reference for the "after" state (optional)
+- `title` (required): A descriptive title for the diff view (e.g., "Changes in commit abc123", "PR #42: Add user authentication").
+- `from_ref` (required): The Git reference for the before state.
+- `to_ref` (optional): The Git reference for the after state. Omit it to compare against the working directory.
 
-Tool call format (XML):
-Emit exactly one XML tool call and no prose outside it once the references are known.
+generate_explanation is not in your regular tool list. To invoke it, you must use the exact XML format specified in this explicit instruction. Return only the completed XML document.
 
-Usage:
+**Usage:**
+
 <generate_explanation>
 <title>Descriptive title for the changes</title>
 <from_ref>Git reference for the before state</from_ref>
 <to_ref>Optional git reference for the after state</to_ref>
 </generate_explanation>
 
-Example:
+## Example
+
 <generate_explanation>
 <title>Changes in the latest commit</title>
 <from_ref>HEAD~1</from_ref>
 <to_ref>HEAD</to_ref>
 </generate_explanation>
 
-Below is the user's input describing what changes they want explained. If no input is provided, default to analyzing uncommitted changes in the working directory (may or may not be staged).
 </explicit_instructions>
 

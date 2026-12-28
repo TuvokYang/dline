@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { UsageHandler, UsageTarget } from "@core/account-usage/provider-usage"
 import { workspaceAccountUsageService } from "@core/account-usage/WorkspaceAccountUsageService"
 import { type AccountUsage, type AccountUsageResetResult, buildApiHandler, buildApiHandlerFromProfile } from "@core/api"
-import { getProfileModelInfo } from "@core/api/model-info"
+import { getProfileModelInfo, resolveTaskProfile } from "@core/api/model-info"
 import { createGlobalConfigurationSnapshot, type GlobalConfigurationSnapshot } from "@core/configuration/GlobalConfiguration"
 import { GlobalConfigurationManager, type GlobalConfigurationResult } from "@core/configuration/GlobalConfigurationManager"
 import { resolveTargetContextScope } from "@core/context/context-management/target-context-scope"
@@ -32,6 +32,7 @@ import { detectWorkspaceRoots } from "@core/workspace/detection"
 import { setupWorkspaceManager } from "@core/workspace/setup"
 import type { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import { type OpenAiCodexRuntimeMutationEvent, openAiCodexOAuthManager } from "@integrations/openai-codex/oauth"
+import { type XaiGrokRuntimeMutationEvent, xaiGrokOAuthManager } from "@integrations/xai-grok/oauth"
 import { ClineAccountService } from "@services/account/ClineAccountService"
 import { McpHub } from "@services/mcp/McpHub"
 import { projectAggressiveRendering } from "@shared/AggressiveRendering"
@@ -56,7 +57,7 @@ import type { ProfileSwitchRequestResult } from "@shared/profile-switch"
 import type { ApiProfile } from "@shared/proto/dline/profile"
 import { DispatchInteractionRequest, DispatchInteractionResponse, type TaskLockStatus } from "@shared/proto/dline/task"
 import { convertClineMessageToProto } from "@shared/proto-conversions/cline-message"
-import { taskModelId, withTaskModel } from "@shared/providers/task-model"
+import { taskModelId } from "@shared/providers/task-model"
 import { type Settings } from "@shared/storage/state-keys"
 import type { Mode } from "@shared/storage/types"
 import {
@@ -135,8 +136,9 @@ import { projectMcpServersWithToggleOverrides } from "./mcp/mcp-server-toggle-pr
 import { sendMcpMarketplaceCatalogEvent } from "./mcp/subscribeToMcpMarketplaceCatalog"
 import { ModeSwitchCoordinator } from "./mode-switch/ModeSwitchCoordinator"
 import type { ModeSwitchOperation, ResolvedModeProfile } from "./mode-switch/types"
-import { stopAutomaticModelRefresh, syncAutomaticModelRefresh } from "./models/automaticModelRefresh"
+import { invalidateModelAccount, stopAutomaticModelRefresh, syncAutomaticModelRefresh } from "./models/automaticModelRefresh"
 import { getClineOnboardingModels } from "./models/getClineOnboardingModels"
+import { modelRevision } from "./models/profile-refresh"
 import { appendClineStealthModels } from "./models/refreshOpenRouterModels"
 import { ProfileSwitchCoordinator } from "./profile-switch/ProfileSwitchCoordinator"
 import type { ProfileSwitchOperation, ResolvedProfileTarget } from "./profile-switch/types"
@@ -635,7 +637,9 @@ export class Controller {
     // state-change notifications so closed windows don't keep receiving them.
     private stateManagerCallbacksDispose?: () => void
     private mcpPromptCatalogDispose?: () => void
+    private modelAccountRevision = 0
     private openAiCodexRuntimeMutationDispose?: () => void
+    private xaiGrokRuntimeMutationDispose?: () => void
 
     /** Public getter for account usage data, used by subscribeToState/getLatestState without stale cross-profile carry-over. */
     getAccountUsage(): AccountUsage | undefined {
@@ -652,7 +656,12 @@ export class Controller {
         return {
             profile,
             workspaceId: this.stateManager.getRequestDefaults().workspaceId ?? "",
-            credentialRevision: profile.provider === "openai-codex" ? openAiCodexOAuthManager.getRuntimeRevision(profile.id) : 0,
+            credentialRevision:
+                profile.provider === "openai-codex"
+                    ? openAiCodexOAuthManager.getRuntimeRevision(profile.id)
+                    : profile.provider === "xai-grok"
+                      ? xaiGrokOAuthManager.getRuntimeRevision(profile.id)
+                      : 0,
             buildHandler,
         }
     }
@@ -850,6 +859,11 @@ export class Controller {
         this.openAiCodexRuntimeMutationDispose = openAiCodexOAuthManager.subscribeToRuntimeMutations((event) =>
             this.handleOpenAiCodexRuntimeMutation(event).catch(() =>
                 Logger.error("[CodexRuntime] Failed to invalidate the target Profile runtime."),
+            ),
+        )
+        this.xaiGrokRuntimeMutationDispose = xaiGrokOAuthManager.subscribeToRuntimeMutations((event) =>
+            this.handleXaiGrokRuntimeMutation(event).catch(() =>
+                Logger.error("[XaiGrokRuntime] Failed to invalidate the target Profile runtime."),
             ),
         )
         this.stateManagerCallbacksDispose = StateManager.get().registerCallbacks({
@@ -1302,6 +1316,8 @@ export class Controller {
         await this.capabilityPanel?.dispose().catch((error) => Logger.warn("Failed to release capability watchers", error))
         this.openAiCodexRuntimeMutationDispose?.()
         this.openAiCodexRuntimeMutationDispose = undefined
+        this.xaiGrokRuntimeMutationDispose?.()
+        this.xaiGrokRuntimeMutationDispose = undefined
         // Clear the remote config timer
         if (this.remoteConfigTimer) {
             clearInterval(this.remoteConfigTimer)
@@ -1957,7 +1973,7 @@ export class Controller {
                 )
                 return DispatchInteractionResponse.create({ accepted: false, result: "invalid_runtime_event" })
             }
-            const actionId = resolveCompatibleHistoryAction(interaction, request.actionId)
+            const actionId = resolveCompatibleHistoryAction(interaction, request)
             if (!actionId) {
                 Logger.warn(
                     `[HistoryDisplay] Promoted task ${session.taskId} offers no compatible ${request.actionId}: ${describeDialogState(state)}`,
@@ -2426,7 +2442,7 @@ export class Controller {
         const profileReference = this.resolveTaskProfileId(mode) ?? this.resolveTaskProfileName(mode)
         const resolution = resolveProfileReference(readApiProfiles(), profileReference)
         if (resolution.status !== "resolved") return undefined
-        const selected = withTaskModel(resolution.profile, taskModelId(config, mode))
+        const selected = resolveTaskProfile(resolution.profile, taskModelId(config, mode))
         const providerContextWindow = getProfileModelInfo(selected).capabilities?.contextWindow
         if (!providerContextWindow) return undefined
 
@@ -3110,7 +3126,7 @@ export class Controller {
         // deferred flag survives so returning to sight publishes once, from current
         // state, instead of replaying every skipped revision.
         if (this.isSurfaceHidden()) {
-            if (!options?.projection) syncAutomaticModelRefresh(this)
+            if (!options?.projection) stopAutomaticModelRefresh(this)
             this.deferredStatePostWhileHidden = true
             return
         }
@@ -3389,7 +3405,7 @@ export class Controller {
         }
         if (revision > this.latestStateRevision) {
             this.latestStateRevision = revision
-            if (this.isUiAttached()) syncAutomaticModelRefresh(this)
+            if (this.isUiAttached() && !this.isSurfaceHidden()) syncAutomaticModelRefresh(this, state)
         }
         return state
     }
@@ -3693,7 +3709,7 @@ export class Controller {
             taskHistory: processedTaskHistory,
             shouldShowAnnouncement,
             favoritedModelIds,
-            providersVersion: ModelRegistry.getInstance().version,
+            providersVersion: ModelRegistry.getInstance().version + modelRevision() + this.modelAccountRevision,
             profileCatalogRevision: getProfileCatalogRevision(),
             backgroundCommandRunning: this.backgroundCommandRunning,
             backgroundCommandTaskId: this.backgroundCommandTaskId,
@@ -3782,7 +3798,17 @@ export class Controller {
     }
 
     private async handleOpenAiCodexRuntimeMutation(event: OpenAiCodexRuntimeMutationEvent): Promise<void> {
+        await this.invalidateProfileRuntime(event.profileId)
+    }
+
+    private async handleXaiGrokRuntimeMutation(event: XaiGrokRuntimeMutationEvent): Promise<void> {
+        await this.invalidateProfileRuntime(event.profileId)
+    }
+
+    private async invalidateProfileRuntime(profileId: string): Promise<void> {
         if (this.disposed) return
+        this.modelAccountRevision++
+        invalidateModelAccount(this, profileId)
         const taskId = this.task?.taskId
         const apiConfig = taskId
             ? this.stateManager.resolveApiConfiguration(taskId).configuration
@@ -3792,7 +3818,7 @@ export class Controller {
             (mode === "plan" ? apiConfig.planModeProfileId : apiConfig.actModeProfileId) ??
             (mode === "plan" ? apiConfig.planModeProfile : apiConfig.actModeProfile)
         const selectedProfile = resolveProfileReference(readApiProfiles(), selectedProfileReference)
-        if (selectedProfile.status === "invalid" || selectedProfile.profile.id !== event.profileId) return
+        if (selectedProfile.status === "invalid" || selectedProfile.profile.id !== profileId) return
         this.restartAccountUsagePolling()
         await this.task?.owners.api.rebuild({ abortPrevious: true })
     }

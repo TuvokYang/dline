@@ -10,6 +10,7 @@ import { ProviderUsage } from "../ProviderUsage"
 
 const mocks = vi.hoisted(() => ({
     accountUsage: undefined as AccountUsageData | undefined,
+    mode: "act" as "act" | "plan",
     getOpenAiCodexAuthStatus: vi.fn<() => Promise<OpenAiCodexAuthStatusResponse>>(),
     getProviderUsage: vi.fn(),
     cancel: vi.fn(),
@@ -19,8 +20,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/context/ExtensionStateContext", () => ({
     useExtensionState: () => ({
         accountUsage: mocks.accountUsage,
-        apiConfiguration: { actModeProfileId: "profile-usage", planModeProfileId: "profile-usage" },
-        mode: "act",
+        apiConfiguration: { actModeProfileId: "profile-usage", planModeProfileId: "profile-plan" },
+        mode: mocks.mode,
     }),
 }))
 
@@ -53,10 +54,10 @@ function buildOpenCodeUsage(used: { fiveHour: number; weekly: number; monthly: n
     }
 }
 
-function renderUsageSurfaces(usage: AccountUsageData) {
+function renderUsageSurfaces(usage: AccountUsageData, language: "en" | "zh-CN" = "en") {
     mocks.accountUsage = usage
     return render(
-        <UiLanguageProvider language="en">
+        <UiLanguageProvider language={language}>
             <UsageBar />
             <ProviderUsage enabled profileId="profile-usage" />
         </UiLanguageProvider>,
@@ -67,8 +68,75 @@ describe("Provider usage summary and Codex plan presentation", () => {
     beforeEach(() => {
         vi.clearAllMocks()
         mocks.accountUsage = undefined
+        mocks.mode = "act"
         mocks.getProviderUsage.mockResolvedValue({})
         mocks.subscribe.mockReturnValue(mocks.cancel)
+    })
+
+    it.each(["en", "zh-CN"] as const)("shows Moonshot funds and local tokens in both %s surfaces", async (language) => {
+        const cn = language === "zh-CN"
+        const amount = cn ? "¥4.50" : "$4.50"
+        const usage: AccountUsageData = {
+            profileId: "profile-usage",
+            providerId: "moonshot",
+            currency: cn ? "CNY" : "USD",
+            remainingBalance: 4.5,
+            toppedUpBalance: -1,
+            grantedBalance: 4.5,
+            local: {
+                usageReported: true,
+                inputTokens: 60,
+                cacheReadTokens: 40,
+                cacheHitTokens: 40,
+                cacheMissTokens: 60,
+                outputTokens: 12,
+                thoughtsTokens: 4,
+            },
+        }
+        renderUsageSurfaces(usage, language)
+        const trigger = screen.getByRole("button", { name: cn ? "提供方用量" : "Provider usage" })
+        expect(trigger).toHaveTextContent(amount)
+        fireEvent.focus(trigger)
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(cn ? "-¥1.00" : "-$1.00")
+        fireEvent.blur(trigger)
+        fireEvent.click(screen.getByRole("button", { name: `${cn ? "用量" : "Usage"} ${amount}` }))
+        fireEvent.click(trigger)
+        for (const surface of [screen.getByRole("group"), screen.getByRole("dialog")]) {
+            const details = within(surface)
+            expect(details.getByText(cn ? "可用余额" : "Available balance")).toBeVisible()
+            expect(details.getByText(cn ? "代金券" : "Vouchers")).toBeVisible()
+            expect(details.getByText(cn ? "-¥1.00" : "-$1.00")).toBeVisible()
+            expect(details.getByText(cn ? "今日输入：100" : "Today In: 100")).toBeVisible()
+            expect(details.getByText(cn ? "今日输出：12" : "Today Out: 12")).toBeVisible()
+            expect(details.getByText(/40%/)).toBeVisible()
+        }
+        const next = AccountUsage.create({ ...usage, remainingBalance: 0, grantedBalance: 0, local: undefined })
+        mocks.getProviderUsage.mockResolvedValueOnce(next)
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button"))
+        await waitFor(() => expect(trigger).toHaveTextContent(cn ? "¥0.00" : "$0.00"))
+        expect(screen.getByRole("dialog")).not.toHaveTextContent("40%")
+    })
+
+    it("does not show a stale Moonshot balance across mode switches or voucher labels on DeepSeek", () => {
+        const base = { profileId: "profile-usage", currency: "CNY", remainingBalance: 8, grantedBalance: 2, toppedUpBalance: 6 }
+        mocks.accountUsage = { ...base, providerId: "moonshot" }
+        const view = () => (
+            <UiLanguageProvider language="en">
+                <UsageBar />
+            </UiLanguageProvider>
+        )
+        const { rerender } = render(view())
+        fireEvent.click(screen.getByRole("button", { name: "Provider usage" }))
+        expect(screen.getByRole("dialog")).toHaveTextContent("¥2.00")
+        mocks.mode = "plan"
+        rerender(view())
+        expect(screen.queryByRole("dialog")).toBeNull()
+        expect(screen.queryByText("¥8.00")).toBeNull()
+        mocks.accountUsage = { ...base, providerId: "deepseek", profileId: "profile-plan", remainingBalance: 9 }
+        rerender(view())
+        fireEvent.click(screen.getByRole("button", { name: "Provider usage" }))
+        expect(screen.getByRole("dialog")).toHaveTextContent("¥9.00")
+        expect(screen.getByRole("dialog")).not.toHaveTextContent("¥2.00")
     })
 
     it("observes another Profile, retains data on failure, recovers and unsubscribes without a unary request", () => {

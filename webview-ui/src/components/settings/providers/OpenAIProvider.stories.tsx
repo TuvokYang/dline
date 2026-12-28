@@ -9,6 +9,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useCallback, useState } from "react"
 import { expect, userEvent, within } from "storybook/test"
 import { createStorybookDecorator } from "@/config/StorybookDecorator"
+import { openAiChoices } from "@/config/storybook/layoutModels"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
 import { ModelsServiceClient } from "@/services/grpc-client"
 import { OpenAIProvider } from "./OpenAIProvider"
@@ -26,7 +27,7 @@ import ApiProfileCard from "./ProviderProfileCard"
 /** A flagship OpenAI-compatible catalog price, per 1M tokens in USD. */
 const CATALOG_PRICING: ModelPricing = flatMeteredPricing(2.5, 10, 3.75, 1.25, "USD")
 
-/** A local catalog, separate from the listing-only identities returned by the mock probe. */
+/** Pricing fixtures keep their own declared prices. */
 const MODEL_CATALOG = AvailableModelsResponse.create({
     providers: [
         {
@@ -186,8 +187,16 @@ const meta = {
         catalogVersion += 1
         const getAvailableModels = ModelsServiceClient.getAvailableModels
         const refreshProviderModels = ModelsServiceClient.refreshProviderModels
-        ModelsServiceClient.getAvailableModels = async () => MODEL_CATALOG
-        ModelsServiceClient.refreshProviderModels = async () => ({ values: ["remote-unknown-model", "gpt-6.2-astra"] })
+        let refreshed = false
+        ModelsServiceClient.getAvailableModels = async ({ profileId }) =>
+            profileId === "profile-remote-openai-story"
+                ? openAiChoices(profileId, refreshed)
+                : AvailableModelsResponse.create({ ...MODEL_CATALOG, status: { profileId } })
+        ModelsServiceClient.refreshProviderModels = async ({ forceRefresh, profileId }) => {
+            if (!forceRefresh || !profileId) throw new Error("Unexpected model discovery")
+            refreshed = true
+            return { values: [] }
+        }
         return () => {
             ModelsServiceClient.getAvailableModels = getAvailableModels
             ModelsServiceClient.refreshProviderModels = refreshProviderModels

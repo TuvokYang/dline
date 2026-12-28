@@ -1,0 +1,39 @@
+<explicit_instructions type="new_task">
+# Invocation Requirements
+
+This explicit instruction supplies a tool for this request only. It is not part of your regular tool list. Follow the rules below to determine when to call it and use the XML format shown here.
+
+## Purpose
+
+Revise the previous proposal for the user's review. No new task was created.
+
+## User Feedback
+
+> Keep the verification steps.
+
+## Rules
+
+- This request authorizes one revision of that proposal only.
+- If the user has moved on, follow the latest request instead. Otherwise, apply the feedback and reply now.
+
+## Parameters
+
+- `task` (required): State the revised work as a direct instruction.
+- `context` (required): Update the handoff with the requested corrections and retain the details needed to continue.
+
+new_task is not in your regular tool list. To invoke it, you must use the exact XML format specified in this explicit instruction. Return only the completed XML document.
+
+**Usage:**
+
+<new_task>
+<task>State the revised task.</task>
+<context>Supply the revised context needed to continue.</context>
+</new_task>
+
+## Example
+
+<new_task>
+<task>Finish the settings migration and verify compatibility.</task>
+<context>The migration is implemented. Run the remaining checks for both existing and new workspaces before reporting completion.</context>
+</new_task>
+</explicit_instructions>

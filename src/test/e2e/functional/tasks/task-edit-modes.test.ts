@@ -10,7 +10,7 @@ import { expect, type Frame, type Page } from "@playwright/test"
 const editorTabs = (page: Page) => page.locator(".tabs-container .tab")
 
 async function openFeatureSettings(page: Page, sidebar: Frame): Promise<void> {
-    const settingsHeading = sidebar.getByRole("heading", { name: "API Configuration" })
+    const settingsHeading = sidebar.getByRole("heading", { name: "Model Configuration" })
     const composer = sidebar.getByRole("textbox", { name: "Message input" })
     // The first click can land before the webview attaches, which leaves the Welcome view.
     await expect(async () => {

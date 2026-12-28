@@ -68,7 +68,7 @@ function journaledEventNames(dlineDir: string): string[] {
 async function openSettings(page: Page, sidebar: Frame): Promise<void> {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
     // Settings can take several seconds when the extension host is still busy.
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 }
 
 function diagnosticsConsentCheckbox(sidebar: Frame) {
@@ -158,8 +158,5 @@ folderE2e(
         }
 
         await folderHost.expectNoNewDlineErrors()
-        // The folder host is shared with the next file in the worker; return to the chat surface.
-        await sidebar.getByRole("button", { name: "Done", exact: true }).click()
-        await expect(sidebar.getByTestId("chat-input")).toBeVisible()
     },
 )

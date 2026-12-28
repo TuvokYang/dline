@@ -1,263 +1,212 @@
 /**
  * xAI provider model definitions.
- * Extracted from api.ts xaiModels (lines 3690-3886).
+ *
+ * Metadata authority: local catalog + remote `/v1/models` listing (`overlay-remote`).
+ * Verified against official xAI documentation on 2026-12-25:
+ * - https://docs.x.ai/developers/models
+ * - https://docs.x.ai/developers/model-capabilities/text/reasoning
+ * - https://docs.x.ai/developers/model-capabilities/text/multi-agent
+ * - https://docs.x.ai/developers/rest-api-reference/inference/models
+ * - https://docs.x.ai/developers/migration/may-15-retirement
+ *
+ * Earlier Grok 2 / Grok 3 / Grok 4 (0709, fast, 4.1 fast) and grok-code-fast-1 models
+ * were retired on May 15, 2026. The `/v1/models` listing publishes `context_length`,
+ * `capabilities.reasoning_effort`, `capabilities.default_reasoning_effort` and banded
+ * token prices, while omitting output limits, tool/server-tool declarations and API
+ * formats; this catalog supplies those facts and remote discovery overlays live changes.
  */
 import type { ModelInfo } from "@shared/api"
-import { flatPricing } from "./pricing"
+import { ApiFormat, ServerTool, type ThinkingConfig } from "@shared/proto/dline/models/metadata"
+import { band, bandedPricing } from "./pricing"
+
+/** Default output limit documented by xAI when max_output_tokens / max_completion_tokens is unset. */
+const XAI_DEFAULT_MAX_OUTPUT_TOKENS = 128_000
+
+/** Prompt token threshold at which xAI's long-context rates apply. */
+const XAI_LONG_CONTEXT_THRESHOLD = 200_000
+
+/** Responses API is xAI's recommended protocol; Chat Completions remains selectable for compatibility. */
+export const XAI_STANDARD_API_FORMATS: readonly ApiFormat[] = [ApiFormat.OPENAI_RESPONSES, ApiFormat.OPENAI_CHAT]
+
+/** Flagship Grok 4.5+ reasoning models require reasoning and accept low / medium / high / xhigh (default high). */
+const GROK_FLAGSHIP_THINKING: ThinkingConfig = {
+    supported: true,
+    mode: "effort",
+    effortLevels: ["low", "medium", "high", "xhigh"],
+    defaultEffort: "high",
+    defaultEnabled: true,
+    canDisable: false,
+}
+
+/** Grok 4.3 supports optional reasoning with effort "none" to disable thinking (default low). */
+const GROK_4_3_THINKING: ThinkingConfig = {
+    supported: true,
+    mode: "effort",
+    effortLevels: ["none", "low", "medium", "high", "xhigh"],
+    defaultEffort: "low",
+    defaultEnabled: true,
+    canDisable: true,
+}
+
+/** Grok 4.20 Multi-Agent maps reasoning.effort to agent count (4 or 16) and cannot disable reasoning. */
+const GROK_MULTI_AGENT_THINKING: ThinkingConfig = {
+    supported: true,
+    mode: "effort",
+    effortLevels: ["low", "medium", "high", "xhigh"],
+    defaultEffort: "low",
+    defaultEnabled: true,
+    canDisable: false,
+}
+
+function longContextPricing(
+    input: number,
+    output: number,
+    cacheRead: number,
+    longInput: number,
+    longOutput: number,
+    longCacheRead: number,
+) {
+    return bandedPricing([
+        band(XAI_LONG_CONTEXT_THRESHOLD, input, output, undefined, cacheRead),
+        band(undefined, longInput, longOutput, undefined, longCacheRead),
+    ])
+}
 
 export const xaiModels: Record<string, ModelInfo> = {
-    "grok-4-1-fast-reasoning": {
-        id: "grok-4-1-fast-reasoning",
-        name: "grok-4-1-fast-reasoning",
-        description: "xAI's Grok 4.1 Reasoning Fast - multimodal model with 2M context.",
+    "grok-4.7": {
+        id: "grok-4.7",
+        name: "Grok 4.7",
+        description: "xAI's flagship model for coding, agentic tasks, and knowledge work with 500K context.",
+        apiFormats: [...XAI_STANDARD_API_FORMATS],
         capabilities: {
-            maxTokens: 0,
-            contextWindow: 2_000_000,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(0.2, 0.5, undefined, 0.05),
-    },
-    "grok-4-1-fast-non-reasoning": {
-        id: "grok-4-1-fast-non-reasoning",
-        name: "grok-4-1-fast-non-reasoning",
-        description: "xAI's Grok 4.1 Non-Reasoning Fast - multimodal model with 2M context.",
-        capabilities: {
-            maxTokens: 0,
-            contextWindow: 2_000_000,
+            contextWindow: 500_000,
+            maxTokens: XAI_DEFAULT_MAX_OUTPUT_TOKENS,
             supportsImages: true,
             supportsPromptCache: true,
+            supportsTools: true,
+            supportsReasoning: true,
+            tools: [ServerTool.WEB_SEARCH],
+            thinking: { ...GROK_FLAGSHIP_THINKING, effortLevels: [...GROK_FLAGSHIP_THINKING.effortLevels!] },
         },
-        pricing: flatPricing(0.2, 0.5, undefined, 0.05),
+        pricing: longContextPricing(2.0, 6.0, 0.5, 4.0, 12.0, 1.0),
     },
-    "grok-code-fast-1": {
-        id: "grok-code-fast-1",
-        name: "grok-code-fast-1",
-        description: "xAI's Grok Coding model.",
+    "grok-4.6": {
+        id: "grok-4.6",
+        name: "Grok 4.6",
+        description: "xAI's frontier model for coding, agentic tasks, and knowledge work with 500K context.",
+        apiFormats: [...XAI_STANDARD_API_FORMATS],
         capabilities: {
-            maxTokens: 0,
-            contextWindow: 256_000,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(0.2, 1.5, undefined, 0.02),
-    },
-    "grok-4-fast-reasoning": {
-        id: "grok-4-fast-reasoning",
-        name: "grok-4-fast-reasoning",
-        description: "xAI's Grok 4 Fast (free) multimodal model with 2M context.",
-        capabilities: {
-            maxTokens: 30000,
-            contextWindow: 2000000,
-            supportsImages: true,
-            supportsPromptCache: false,
-        },
-        pricing: flatPricing(0.2, 0.5, undefined, 0.05),
-    },
-    "grok-4": {
-        id: "grok-4",
-        name: "grok-4",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 262144,
+            contextWindow: 500_000,
+            maxTokens: XAI_DEFAULT_MAX_OUTPUT_TOKENS,
             supportsImages: true,
             supportsPromptCache: true,
+            supportsTools: true,
+            supportsReasoning: true,
+            tools: [ServerTool.WEB_SEARCH],
+            thinking: { ...GROK_FLAGSHIP_THINKING, effortLevels: [...GROK_FLAGSHIP_THINKING.effortLevels!] },
         },
-        pricing: flatPricing(3.0, 15.0, undefined, 0.75),
+        pricing: longContextPricing(2.0, 6.0, 0.5, 4.0, 12.0, 1.0),
     },
-    "grok-3-beta": {
-        id: "grok-3-beta",
-        name: "grok-3-beta",
-        description: "X AI's Grok-3 beta model with 131K context window",
+    "grok-4.5": {
+        id: "grok-4.5",
+        name: "Grok 4.5",
+        description: "xAI's coding model for agentic software engineering and workflow tasks with 500K context.",
+        apiFormats: [...XAI_STANDARD_API_FORMATS],
         capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(3.0, 15.0),
-    },
-    "grok-3-fast-beta": {
-        id: "grok-3-fast-beta",
-        name: "grok-3-fast-beta",
-        description: "X AI's Grok-3 fast beta model with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(5.0, 25.0),
-    },
-    "grok-3-mini-beta": {
-        id: "grok-3-mini-beta",
-        name: "grok-3-mini-beta",
-        description: "X AI's Grok-3 mini beta model with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(0.3, 0.5),
-    },
-    "grok-3-mini-fast-beta": {
-        id: "grok-3-mini-fast-beta",
-        name: "grok-3-mini-fast-beta",
-        description: "X AI's Grok-3 mini fast beta model with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(0.6, 4.0),
-    },
-    "grok-3": {
-        id: "grok-3",
-        name: "grok-3",
-        description: "X AI's Grok-3 model with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(3.0, 15.0),
-    },
-    "grok-3-fast": {
-        id: "grok-3-fast",
-        name: "grok-3-fast",
-        description: "X AI's Grok-3 fast model with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(5.0, 25.0),
-    },
-    "grok-3-mini": {
-        id: "grok-3-mini",
-        name: "grok-3-mini",
-        description: "X AI's Grok-3 mini model with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(0.3, 0.5),
-    },
-    "grok-3-mini-fast": {
-        id: "grok-3-mini-fast",
-        name: "grok-3-mini-fast",
-        description: "X AI's Grok-3 mini fast model with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: true,
-        },
-        pricing: flatPricing(0.6, 4.0),
-    },
-    "grok-2-latest": {
-        id: "grok-2-latest",
-        name: "grok-2-latest",
-        description: "X AI's Grok-2 model - latest version with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: false,
-        },
-        pricing: flatPricing(2.0, 10.0),
-    },
-    "grok-2": {
-        id: "grok-2",
-        name: "grok-2",
-        description: "X AI's Grok-2 model with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: false,
-        },
-        pricing: flatPricing(2.0, 10.0),
-    },
-    "grok-2-1212": {
-        id: "grok-2-1212",
-        name: "grok-2-1212",
-        description: "X AI's Grok-2 model (version 1212) with 131K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: false,
-        },
-        pricing: flatPricing(2.0, 10.0),
-    },
-    "grok-2-vision-latest": {
-        id: "grok-2-vision-latest",
-        name: "grok-2-vision-latest",
-        description: "X AI's Grok-2 Vision model - latest version with image support and 32K context window",
-        capabilities: {
-            maxTokens: 8192,
-            contextWindow: 32768,
+            contextWindow: 500_000,
+            maxTokens: XAI_DEFAULT_MAX_OUTPUT_TOKENS,
             supportsImages: true,
-            supportsPromptCache: false,
+            supportsPromptCache: true,
+            supportsTools: true,
+            supportsReasoning: true,
+            tools: [ServerTool.WEB_SEARCH],
+            thinking: { ...GROK_FLAGSHIP_THINKING, effortLevels: [...GROK_FLAGSHIP_THINKING.effortLevels!] },
         },
-        pricing: flatPricing(2.0, 10.0),
+        pricing: longContextPricing(2.0, 6.0, 0.3, 4.0, 12.0, 0.6),
     },
-    "grok-2-vision": {
-        id: "grok-2-vision",
-        name: "grok-2-vision",
-        description: "X AI's Grok-2 Vision model with image support and 32K context window",
+    "grok-4.3": {
+        id: "grok-4.3",
+        name: "Grok 4.3",
+        description: "Fast 1M-context Grok model with configurable reasoning that can be disabled.",
+        apiFormats: [...XAI_STANDARD_API_FORMATS],
         capabilities: {
-            maxTokens: 8192,
-            contextWindow: 32768,
+            contextWindow: 1_000_000,
+            maxTokens: XAI_DEFAULT_MAX_OUTPUT_TOKENS,
             supportsImages: true,
-            supportsPromptCache: false,
+            supportsPromptCache: true,
+            supportsTools: true,
+            supportsReasoning: true,
+            tools: [ServerTool.WEB_SEARCH],
+            thinking: { ...GROK_4_3_THINKING, effortLevels: [...GROK_4_3_THINKING.effortLevels!] },
         },
-        pricing: flatPricing(2.0, 10.0),
+        pricing: longContextPricing(1.25, 2.5, 0.2, 2.5, 5.0, 0.4),
     },
-    "grok-2-vision-1212": {
-        id: "grok-2-vision-1212",
-        name: "grok-2-vision-1212",
-        description: "X AI's Grok-2 Vision model (version 1212) with image support and 32K context window",
+    "grok-4.20-0309-reasoning": {
+        id: "grok-4.20-0309-reasoning",
+        name: "Grok 4.20 Reasoning",
+        description: "High-performance 1M-context reasoning model with agentic tool calling.",
+        apiFormats: [...XAI_STANDARD_API_FORMATS],
         capabilities: {
-            maxTokens: 8192,
-            contextWindow: 32768,
+            contextWindow: 1_000_000,
+            maxTokens: XAI_DEFAULT_MAX_OUTPUT_TOKENS,
             supportsImages: true,
-            supportsPromptCache: false,
+            supportsPromptCache: true,
+            supportsTools: true,
+            supportsReasoning: true,
+            tools: [ServerTool.WEB_SEARCH],
         },
-        pricing: flatPricing(2.0, 10.0),
+        pricing: longContextPricing(1.25, 2.5, 0.2, 2.5, 5.0, 0.4),
     },
-    "grok-vision-beta": {
-        id: "grok-vision-beta",
-        name: "grok-vision-beta",
-        description: "X AI's Grok Vision Beta model with image support and 8K context window",
+    "grok-4.20-0309-non-reasoning": {
+        id: "grok-4.20-0309-non-reasoning",
+        name: "Grok 4.20 Non-Reasoning",
+        description: "High-performance 1M-context direct-response model with agentic tool calling.",
+        apiFormats: [...XAI_STANDARD_API_FORMATS],
         capabilities: {
-            maxTokens: 8192,
-            contextWindow: 8192,
+            contextWindow: 1_000_000,
+            maxTokens: XAI_DEFAULT_MAX_OUTPUT_TOKENS,
             supportsImages: true,
-            supportsPromptCache: false,
+            supportsPromptCache: true,
+            supportsTools: true,
+            supportsReasoning: false,
+            tools: [ServerTool.WEB_SEARCH],
         },
-        pricing: flatPricing(5.0, 15.0),
+        pricing: longContextPricing(1.25, 2.5, 0.2, 2.5, 5.0, 0.4),
     },
-    "grok-beta": {
-        id: "grok-beta",
-        name: "grok-beta",
-        description: "X AI's Grok Beta model (legacy) with 131K context window",
+    "grok-4.20-multi-agent-0309": {
+        id: "grok-4.20-multi-agent-0309",
+        name: "Grok 4.20 Multi-Agent",
+        description: "Multi-agent deep research model (Responses API only; client-side function calling unsupported).",
+        apiFormats: [ApiFormat.OPENAI_RESPONSES],
         capabilities: {
-            maxTokens: 8192,
-            contextWindow: 131072,
-            supportsImages: false,
-            supportsPromptCache: false,
+            contextWindow: 1_000_000,
+            maxTokens: XAI_DEFAULT_MAX_OUTPUT_TOKENS,
+            supportsImages: true,
+            supportsPromptCache: true,
+            supportsTools: false,
+            supportsReasoning: true,
+            tools: [ServerTool.WEB_SEARCH],
+            thinking: { ...GROK_MULTI_AGENT_THINKING, effortLevels: [...GROK_MULTI_AGENT_THINKING.effortLevels!] },
         },
-        pricing: flatPricing(5.0, 15.0),
+        pricing: longContextPricing(1.25, 2.5, 0.2, 2.5, 5.0, 0.4),
     },
 }
 
 /** Default model ID for xAI provider */
-export const xaiDefaultModelId = "grok-4"
+export const xaiDefaultModelId = "grok-4.7"
+
+/**
+ * Subscription view of the xAI model catalog.
+ *
+ * Shares model identities, context windows, formats and thinking declarations
+ * with {@link xaiModels} while omitting pay-as-you-go token USD pricing.
+ */
+export const xaiGrokModels: Record<string, ModelInfo> = Object.fromEntries(
+    Object.entries(xaiModels).map(([id, model]) => {
+        const { pricing: _pricing, ...subscriptionModel } = model
+        return [id, subscriptionModel]
+    }),
+)
+
+/** Default model ID for xAI Grok Subscription provider */
+export const xaiGrokDefaultModelId = xaiDefaultModelId

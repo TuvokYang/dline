@@ -20,9 +20,7 @@ interface HicapProviderProps {
 
 export const HicapProvider = ({ showModelOptions, isPopup, capabilitySection, profile, onUpdate }: HicapProviderProps) => {
     const { t } = useUiTranslation()
-    const { models, defaultModelId, catalogRefresh } = useProviderModels("hicap", {
-        openKey: showModelOptions ? profile.id : undefined,
-    })
+    const { models, defaultModelId, options, catalogRefresh } = useProviderModels(profile)
     const modelInfo = resolveProfileModelInfo(profile, { models, defaultModelId })
     const modelId = modelInfo.id
     return (
@@ -44,7 +42,7 @@ export const HicapProvider = ({ showModelOptions, isPopup, capabilitySection, pr
             {showModelOptions && (
                 <>
                     <ModelSelector
-                        models={models}
+                        models={options}
                         onChange={(e) =>
                             onUpdate({
                                 modelId: (e.target as HTMLSelectElement).value,

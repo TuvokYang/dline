@@ -290,8 +290,11 @@ export async function dispatchInteraction(
             ((interaction.kind === "error_retry" && request.actionId === "retry") ||
                 (["resume", "cancelled_resume"].includes(interaction.kind) && request.actionId === "resume")),
     )
+    // A revision is rendered inside its paired new_task result, not again as a separate round input.
+    const revisingTask = approvalEntry?.[1].presentationAsk === "new_task" && request.actionId === "reject"
     const roundMaterialOwned = Boolean(
-        hasDraftContent(request.draft, attachments) &&
+        !revisingTask &&
+            hasDraftContent(request.draft, attachments) &&
             (approvalEntry ||
                 [
                     "followup",

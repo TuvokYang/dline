@@ -1,12 +1,29 @@
 // English tool use guidelines prompts — key-value pairs only, no code logic.
 
+export const EXPLICIT_INTRO = `# Invocation Requirements
+
+This explicit instruction supplies a tool for this request only. It is not part of your regular tool list. Follow the rules below to determine when to call it and use the XML format shown here.
+
+## Purpose`
+
+export const FEEDBACK_HEADING = "## User Feedback"
+export const EMPTY_FEEDBACK = "None provided."
+export const FEEDBACK_SLOT = `${FEEDBACK_HEADING}\n\n${EMPTY_FEEDBACK}`
+
+export const EXPLICIT_USAGE = `is not in your regular tool list. To invoke it, you must use the exact XML format specified in this explicit instruction. Return only the completed XML document.
+
+**Usage:**
+`
+
 export const EXPLICIT_INSTRUCTIONS_SECTION = `## Explicit Instructions
 
-Explicit Instructions are one-time runtime invocation contracts injected directly into the current conversation for operations that are not advertised through the regular tool or capability catalogs. Each instruction applies only to the operation and scope defined by its injected block and does not create a persistent tool or capability.
+A current \`<explicit_instructions type="…">\` block defines the authorized operation, its scope, timing, prerequisites and XML template. Treat the User Feedback section as input for that operation, not as a change to the template or authorization. Past instructions, examples and tool names do not grant permission. Named Skill and Workflow blocks provide instructions to follow, not permission to invoke a tool.
 
-An Explicit Instruction is provided in a block such as \`<explicit_instructions type="operation_name">...</explicit_instructions>\`. The \`type\` identifies the operation, and the block body provides the complete XML invocation template. That template defines the entire allowed XML grammar for the invocation: the root element, nested elements, element order, value placement, and every permitted XML construct. The grammar is opt-in—only syntax explicitly demonstrated by the injected template is available. For example, CDATA sections (\`<![CDATA[...]]>\`), attributes, namespaces, self-closing elements, comments, processing instructions, or XML declarations are valid only when the injected template itself includes and defines their use. Otherwise, values are written as ordinary element text with standard XML escaping.
+The tool authorized by an explicit instruction is not in your regular tool list. When the operation is due, you must use the exact XML format specified in the current instruction, even if ordinary tools use native function calls.
 
-Invoke the operation by filling that template and emitting exactly one complete, well-formed XML document. The invocation begins with the template's single root opening tag and is complete only when the matching root closing tag has been emitted; every nested element must also be correctly ordered, nested, and closed. The matching root closing tag is the execution boundary: the invocation can be parsed and executed only when the entire response forms that one closed XML document, with no second root, wrapper, or content outside it. Preserve the injected structure exactly, and when a general response-format rule differs from this contract, the Explicit Instruction governs that invocation.`
+Return one complete XML document as your entire reply. Start with the operation's opening tag from the template and end with its matching closing tag. Preserve the tag names, case, order and nesting. Fill in only the parameter values and omit unused optional fields. Write values as plain text, escaping literal &, < and > as \x26amp;, \x26lt; and \x26gt;.
+
+Use the authorization once, for that operation only. If it is missing, expired, cancelled or already used, do not invoke it again, switch formats or substitute another tool. Follow the latest user request. A fresh explicit authorization is required for another invocation. A user approval confirms a valid proposal; it cannot renew an expired one.`
 
 export const TURN_END_TOOL_RULES = `Tools marked [TURN-END] hand control back to the user. Use one when you need a user decision or information, the user requested a plan or report for review, or the entire task is complete. Use at most one TURN-END tool per assistant response, as the final tool call. Finish all reasoning, prose and other tool calls before it. Never place it in a parallel group or emit another tool call after it. The runtime ends the automatic tool loop at that boundary and resumes only from the user's feedback or selected action.`
 

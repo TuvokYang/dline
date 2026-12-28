@@ -157,7 +157,7 @@ e2e(
             const firstSidebar = await helper.getSidebar(firstPage)
             await helper.signin(firstSidebar)
             await firstPage.getByRole("button", { name: "Settings", exact: true }).click()
-            await expect(firstSidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+            await expect(firstSidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 
             const selectProvider = async (provider: string) => {
                 const { card, id } = await addProfile(firstSidebar, profilesPath)
@@ -238,7 +238,7 @@ e2e(
             const reopenedSidebar = await helper.getSidebar(reopenedPage)
             await helper.signin(reopenedSidebar)
             await reopenedPage.getByRole("button", { name: "Settings", exact: true }).click()
-            await expect(reopenedSidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+            await expect(reopenedSidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 
             const anthropicCard = getProfileCard(reopenedSidebar, anthropicName)
             await expect(anthropicCard).toHaveCount(1)
@@ -304,7 +304,7 @@ e2e(
             const sidebar = await helper.getSidebar(page)
             await helper.signin(sidebar)
             await page.getByRole("button", { name: "Settings", exact: true }).click()
-            await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+            await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
 
             const profilesPath = path.join(dlineDir, "data", "settings", "api_profiles.json")
             const { card: profileCard, id: profileId } = await addProfile(sidebar, profilesPath)
@@ -365,7 +365,7 @@ e2e(
 
 async function addTestProfile({ dlineDir, page, sidebar }: FolderHost) {
     await page.getByRole("button", { name: "Settings", exact: true }).click()
-    await expect(sidebar.getByRole("heading", { name: "API Configuration" })).toBeVisible()
+    await expect(sidebar.getByRole("heading", { name: "Model Configuration" })).toBeVisible()
     const profilesPath = path.join(dlineDir, "data", "settings", "api_profiles.json")
     const existingIds = new Set((await readJson<StoredProfile[]>(profilesPath)).map((profile) => profile.id))
     await sidebar.getByRole("button", { name: "Add profile" }).click()

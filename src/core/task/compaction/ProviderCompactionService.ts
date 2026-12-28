@@ -22,6 +22,7 @@ import { decideTargetWindowFitting } from "@core/context/context-management/Targ
 import type { TargetWindowFittingState } from "@core/context/context-management/target-window-fitting"
 import { buildCompactionPassHistory, buildTargetCandidateHistory } from "@core/context/context-management/target-window-fitting"
 import { resolveTokenPerByte } from "@core/context/context-management/token-estimation"
+import { withInstructionFeedback } from "@core/prompts/instruction-xml"
 import { type ClineContent, type ClineStorageMessage, projectInternalMessagesForProvider } from "@shared/messages/content"
 import { DlineDefaultTool } from "@shared/tools"
 import { getRetryDelay, MAX_AUTO_RETRY_ATTEMPTS } from "../auto-retry-schedule"
@@ -34,6 +35,7 @@ import type {
 } from "../ContextCompactionSession"
 import { ContextCompactionSession } from "../ContextCompactionSession"
 import { estimateContextWindowIndicatorSegments } from "../ContextWindowIndicatorProjection"
+import { contextBlocks, type RoundContext } from "../environment/RoundContext"
 import { CompactionRunFailedError } from "../executors/compaction/CompactionCommandExecutor"
 import type { ProductionCompactionService } from "../executors/compaction/ProductionCompactionAdapter"
 import { repairProviderPairing } from "../executors/provider/service/ProviderPairingRepair"
@@ -44,9 +46,9 @@ import type { CompactionTrigger } from "../stores/payload/TaskPayloadEnvelopes"
 import type { CompactionRequestScopeReader } from "./CompactionRequestScopes"
 import type { CompactionProgressPort } from "./MessageStateCompactionCards"
 
-/** The environment block the next request would carry, rendered without consuming what it reports. */
+/** The next request's context blocks, rendered without consuming what they report. */
 export interface CompactionEnvironmentPreview {
-    preview(input: { readonly signal: AbortSignal }): Promise<string | undefined>
+    preview(input: { readonly signal: AbortSignal }): Promise<RoundContext | undefined>
 }
 
 /** Receives the next request each accepted Pass projects, for the context-window indicator. */
@@ -127,11 +129,8 @@ function isCompactionContext(value: unknown): value is CompactionContext {
  * so the request is steered by the user's latest word on the summary.
  */
 function passGuidanceOf(context: CompactionContext): ClineContent[] {
-    if (context.feedback?.trim()) {
-        return [{ type: "text", text: `<summary_feedback>\n${context.feedback.trim()}\n</summary_feedback>` }]
-    }
-    if (context.guidance?.trim()) return [{ type: "text", text: `<user_guidance>\n${context.guidance.trim()}\n</user_guidance>` }]
-    return []
+    const text = context.feedback?.trim() || context.guidance?.trim()
+    return text ? [{ type: "text", text }] : []
 }
 
 /**
@@ -144,7 +143,7 @@ function passGuidanceOf(context: CompactionContext): ClineContent[] {
 function closingContentOf(instruction: string, closing: readonly ClineContent[]): ClineContent[] {
     const texts = closing.flatMap((block) => (block.type === "text" ? [block.text] : []))
     const others = closing.filter((block) => block.type !== "text")
-    return [{ type: "text", text: [instruction, ...texts].join("\n\n") }, ...others]
+    return [{ type: "text", text: withInstructionFeedback(instruction, texts.join("\n\n")) }, ...others]
 }
 
 /** A manual run is reviewed by the user, so a failure is theirs to retry rather than the run's. */
@@ -310,7 +309,7 @@ export class ProviderCompactionService implements ProductionCompactionService {
                 // estimating so an orphaned result in the kept tail is not counted.
                 const environment = await this.options.environment?.preview({ signal: sessionInput.signal ?? input.signal })
                 const continuation: ClineStorageMessage[] = environment
-                    ? [{ role: "user", content: [{ type: "text", text: environment }], ts: Date.now() }]
+                    ? [{ role: "user", content: contextBlocks(environment), ts: Date.now() }]
                     : []
                 const messages = projectInternalMessagesForProvider(
                     repairProviderPairing(buildTargetCandidateHistory(state, [...(context.tail ?? []), ...continuation])),

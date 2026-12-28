@@ -6,7 +6,9 @@ import type { PromptProfile } from "@core/prompts/profiles/types"
 import type { ClineStorageMessage } from "@shared/messages/content"
 import type { ClineMessageModelInfo } from "@shared/messages/metrics"
 import type { Mode } from "@shared/storage/types"
+import type { RoundContext } from "../../../environment/RoundContext"
 import type { ExplicitTurnAuthority } from "../../../explicit-instructions/TurnAuthority"
+import type { ExplicitInstructionFailureCode } from "../../../explicit-instructions/types"
 import type { ProviderTurnBlockPlan } from "../../../kernel"
 import type { ProviderDraftEnvelope } from "../../../stores/payload/TaskPayloadEnvelopes"
 import type { HostedImageGenerationContext } from "../../../tools/HostedImageGenerationLifecycle"
@@ -15,6 +17,7 @@ import type { HostedImageGenerationContext } from "../../../tools/HostedImageGen
 export type PlannedProviderTool = Pick<ProviderTurnBlockPlan, "attempt" | "lanes" | "turnEnding" | "approval" | "disposition"> & {
     /** The exact parameters sent to admission; the assistant history keeps the provider's original input. */
     readonly executionInput?: ToolUse["params"]
+    readonly explicitRefusal?: ExplicitInstructionFailureCode
     readonly todoRevision?: number
     readonly workingDirectory?: string
 }
@@ -72,7 +75,7 @@ export interface ProviderRequestFramePort {
         round: { generation: number; commandId: string; planId: string },
         draft: ProviderDraftEnvelope,
         measuredCount: number,
-        environment?: string,
+        environment?: RoundContext,
     ): void
 }
 

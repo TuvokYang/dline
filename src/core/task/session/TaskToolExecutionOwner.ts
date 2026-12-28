@@ -109,6 +109,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
         this.progress = new ToolProgressOrder(options.readState)
         this.turnScheduler = new TurnToolScheduler({
             readConfiguredLimit: () => this.options.stateManager.getGlobalSettingsKey("maxParallelToolCalls"),
+            readTurn: () => this.options.readState().turn,
         })
         this.blockState = {
             wasRejected: (blockId) => this.blockPhase(blockId) === "rejected",

@@ -138,7 +138,12 @@ describe("workspace usage refresh", () => {
         expect(service.getCachedUsage(active)?.lastError).toBeUndefined()
     })
 
-    it.each(["deepseek", "openai-codex", "antigravity"])("polls %s once across surfaces and renames", async (provider) => {
+    it.each([
+        "deepseek",
+        "moonshot",
+        "openai-codex",
+        "antigravity",
+    ])("polls %s once across surfaces and renames", async (provider) => {
         const load = vi.fn(async () => usage(11))
         const active = target(load, provider)
         watch(active)
@@ -289,6 +294,61 @@ describe("workspace usage refresh", () => {
         await service.refreshProfile(active)
         expect(updates.at(-1)?.remainingBalance).toBe(0)
         expect(updates.at(-1)?.lastError).toBeUndefined()
+    })
+
+    it("preserves a Moonshot balance on throttling, suspends on auth rejection and resumes on manual recovery", async () => {
+        const read = vi
+            .fn<() => Promise<AccountUsage>>()
+            .mockResolvedValueOnce({ currency: "CNY", remainingBalance: 3 })
+            .mockResolvedValueOnce({ currency: "CNY", lastError: "HTTP 429" })
+            .mockResolvedValueOnce({ currency: "CNY", isAvailable: false, lastError: "HTTP 401" })
+            .mockResolvedValueOnce({ currency: "CNY", isAvailable: false, remainingBalance: 0 })
+            .mockResolvedValue({ currency: "CNY", remainingBalance: 9 })
+        const active = target(read, "moonshot")
+        const updates = watch(active)
+        await tick()
+        const first = updates.at(-1)
+        await tick(60_000)
+        expect(updates.at(-1)).toMatchObject({ remainingBalance: 3, retrievedAt: first?.retrievedAt, lastError: "HTTP 429" })
+        await tick(15_000)
+        expect(updates.at(-1)?.lastError).toBe("HTTP 401")
+        expect(updates.at(-1)?.remainingBalance).toBeUndefined()
+        await tick(600_000)
+        expect(read).toHaveBeenCalledTimes(3)
+        await service.refreshProfile(active)
+        expect(updates.at(-1)?.remainingBalance).toBe(0)
+        expect(updates.at(-1)?.lastError).toBeUndefined()
+        await tick(60_000)
+        expect(updates.at(-1)?.remainingBalance).toBe(9)
+    })
+
+    it("isolates Moonshot regions and keys, including a manual refresh sharing an obsolete read", async () => {
+        let finish!: (usage: AccountUsage) => void
+        const pending = new Promise<AccountUsage>((resolve) => {
+            finish = resolve
+        })
+        const old = vi.fn(() => pending)
+        let active = target(old, "moonshot")
+        const view = subscriber(() => active)
+        service.registerSubscriber("chat", view.subscriber, { visible: true })
+        const obsolete = service.refreshProfile(active)
+        await tick()
+        expect(old).toHaveBeenCalledOnce()
+        const china = target(async () => ({ currency: "CNY", remainingBalance: 5 }), "moonshot")
+        active = { ...china, profile: ApiProfile.create({ ...china.profile, moonshot: { moonshotApiLine: "china" } }) }
+        service.restartSubscriber("chat")
+        await tick()
+        finish({ currency: "USD", remainingBalance: 100 })
+        await expect(obsolete).resolves.toBeUndefined()
+        expect(view.published.at(-1)).toMatchObject({ currency: "CNY", remainingBalance: 5 })
+        active = { ...active, profile: { ...active.profile, apiKey: "" } }
+        service.invalidateProfile(active.profile.id)
+        await tick(90_000)
+        expect(view.published.at(-1)?.remainingBalance).toBeUndefined()
+        active = { ...active, profile: { ...active.profile, apiKey: "new-test-key" } }
+        service.invalidateProfile(active.profile.id)
+        await tick()
+        expect(view.published.at(-1)?.remainingBalance).toBe(5)
     })
 
     it("retries an unreadable Codex response without retrying missing credentials", async () => {

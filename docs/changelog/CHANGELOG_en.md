@@ -1,101 +1,37 @@
 # Changelog
 
-## [0.16.0]
+## [0.18.0]
 
 ### Added
-- Choose a workspace folder for the current task and keep it with the task so commands run there by default without changing other tasks.
-- Pause or resume individual queued messages and keep paused messages on hold after reopening the task.
-- Refresh model suggestions and pick a Plan or Act model or custom ID in the composer while keeping the choice after reopening the task.
-- With notifications enabled, system notifications handle short approvals and questions on supported desktops, and Windows desktop notifications show the workspace, task title, current status, and the Dline app icon.
-- Click the notification body to return to the original task and message or use View task in VS Code after a native delivery failure.
-- Enable voice input with a transcription Profile to turn recordings into a draft you edit before sending.
-- Chat cards show images and play videos and can operate HTML prototypes and reopen a saved version in VS Code.
-- Save the current file to disk from the preview editor with a system dialog that first opens in the current workspace.
-- Play approved MP4 and WebM files up to 1 GB directly from the workspace without copying the video.
-- The file tool creates and manages files and folders under your approval settings and sends deletions to the system trash without falling back to permanent removal.
-- File operation cards show a model-reported danger marker that does not block enabled workspace auto-approval.
-- Main tasks using models with PDF input can read web-fetched PDFs directly within the file size and page limits.
-- Plan and completion cards show each stage’s start and end times and usage and cache hit rate when timing data exists.
-- Azure OpenAI is a separate provider with resource API key or Microsoft Entra ID sign-in and migrates existing Azure resource Profiles from OpenAI.
-- The built-in OpenAI chat model list adds GPT-6.3 Astra without a remote refresh.
-- Profiles can select persistent reasoning for supported models and Codex options follow the current account’s model capabilities.
-- Moonshot Profiles choose the China or International API line and switch between the Chat Completions and Responses and Anthropic Messages protocols.
-- The Moonshot model list covers the K3 series and refreshes from the remote listing while keeping local capability declarations when the listing omits them.
-- MiniMax adds `MiniMax-M4` and `MiniMax-M4-highspeed` to the model list.
-- The preview editor can edit content and save drafts and publish new versions that a chat can reference.
-- Chat and Settings and MCP and history share one centered layout with refined shared button colors.
-- Tool cards and Activities share status and folding with consistent command and subagent display and controls.
-- File operation cards show progress and link paths to the editor.
-- Markdown cards render inline PNG and SVG and video.
+- The composer and Moonshot settings now show available funds, cash, vouchers, and today's usage for the current Profile on this device.
+- Before a task starts, the composer can temporarily choose a Plan or Act model, thinking effort or budget, and service tier; starting the task applies those choices.
+- Added the Grok Subscription (`xai-grok`) provider with profile-scoped xAI OAuth sign-in and refresh, shared Grok model and Responses/Chat Completions protocol settings, and subscription plan, weekly/monthly quota window, and positive prepaid balance tracking.
 
 ### Changed
-- Multi-root workspaces save each task’s selected workspace root.
-- Sending messages and steering a running task and switching Profiles take less time when several tasks share a workspace.
-- Reopening a long conversation makes earlier messages and task controls available sooner.
-- The checkpoint initialization notice appears after 30 seconds instead of 15 and follows the interface language.
-- Terminal reuse stays within one task and reuses a terminal named `Dline` plus the task ID while waiting commands queue or cancel.
-- With reuse enabled Background Exec keeps three standby processes and replaces each after a single command.
-- Automated commands stay out of manual session history in supported shells.
-- Windows PowerShell pre-command failures report the entry index and exit code or error category in the log.
-- Long commands move the expand arrow beside the text and long output uses a bottom-center semicircular button to reduce empty space.
-- The queue count and steering indicator and arrow are vertically centered between the toolbar and the input box.
-- Queued images show thumbnails you can hover over to enlarge or click to open.
-- With VS Code shell integration active the terminal omits exit-code delimiter lines and each command card shows its output and exit code.
-- Independent tool calls run in parallel subject to approvals and a concurrency limit adjustable in Settings.
-- Context Manager groups compaction and checklist and environment settings and defaults to sending only environment changes until a full refresh after compaction.
-- Each workspace saves its own default Profile selected on the start screen.
-- Experimental features have a separate settings page visible only when both usage and error reporting are enabled.
-- About explains how usage reports support future public statistics and how error and warning reports help improve stability.
-- Model lists support manual refresh and reuse cached results after restart and refresh on open only when missing or expired.
-- OpenAI defaults to GPT-6.2 Sol and uses `xhigh` on supported models when thinking is enabled without a selected effort.
-- The DeepSeek model list shows capabilities reported by the provider.
-- Chat and Settings share usage refresh per Profile in each workspace and normally update every 60–72 seconds.
-- The chat toolbar shows only the usage reading and stays blank after a first lookup failure while hover or click reveals errors.
-- Capability Configuration groups Web Tools and image sources and retains each Profile’s bindings when image generation is off.
-- MCP settings control workspace server defaults and opening a window or restoring a task skips automatic startup when MCP or the server is disabled.
-- Disabling an MCP server for a workspace or task leaves established shared connections available to other tasks.
-- The MCP quick menu and settings list connecting servers immediately without waiting for slow connections.
-- MCP results detect embedded images and Markdown and let you switch views or copy the original text per result.
-- Running MCP calls show elapsed time and timeout limits and stay collapsed across panel switches and incoming results when folded.
-- Subagent MCP tool selection groups tools by server.
-- Only subagents without an explicit Profile inherit the main task’s Act settings while an unavailable explicit Profile stops that subagent with an error.
-- In narrow sidebars Activities gives the command environment name and execution mode their own line.
-- In short message areas trajectory previews leave room for the expand and scroll buttons.
-- Environment settings refresh on file changes and recheck external updates received during a save while keeping newer drafts.
-- File operations expand while running and collapse on completion by default with line numbers and change markers in expanded edits.
-- Narrow sidebars prioritize input and output and cache hit rate and keep the toolbar on one line with menus fitting the composer.
-- The context bar renames “Durable” to “Cache prefix” and shows percentages in the details and compaction dialog.
-- Follow-up questions offer 2–5 choices and accept typed answers and include all choices when copied.
-- Checklists show total and per-item work time and pause timing while waiting for a reply and retain start and end times after archival.
-- Focus Chain can remind the model to review progress by round or active time and check long-running items without pausing the task.
-- Dline-specific changes use Apache 2.0-NC with its No Claude exclusion while the original Cline code keeps Apache 2.0.
-- Moonshot settings use model selection and capability configuration and thinking level instead of a fixed API version option.
-- Capability Configuration moves into the model configuration area instead of always being appended at the end of the form.
-- Activities adds status and type filters for subagents and commands and MCP and skills and workflows.
-- Environment updates can be set to send a full environment refresh every 1–256 rounds.
-- Selecting MCP capabilities for a subagent can select or clear tools and resources per server.
-- Approved checklists can be revised in place while keeping completed items and the list identity.
-- Chat cards default to a 60vh maximum and report and plan and completion cards to 200vh with fixed titles and scrolling bodies only.
-- Every scroll area uses the themed scrollbar by default instead of a white system scrollbar in dark themes.
+- The checkpoint menu now shows Restore Task Only first, with Restore Files Only and Restore Files & Task under More options.
+- TODO guidance now appears in a separate text block outside environment details, without internal labels.
+- Long-running item reminders now add a random 0–20% to the configured active time, for a default interval of 30–36 minutes.
+- Each provider’s Capability Configuration now lets you set context and output limits separately and clear them to restore defaults.
+- Context windows of at least 1,000,000 tokens default to 60% rounded down to the nearest 1,000 tokens, and output defaults to at most 128,000 tokens, with explicit settings taking precedence.
+- Capability Configuration groups Web Tools and each Profile’s image generation switch and image source, and hides those controls while global image generation is off.
+- Upgraded the xAI provider with Grok 4.7/4.6/4.5/4.3/4.20 models, `/v1/models` remote discovery, Responses API and hosted web search support, and context window, capability, banded pricing, and thinking effort controls.
 
 ### Fixed
-- Fixed the missing Retry action after a 401 authentication rejection while these failures still skip automatic retry and allow a manual retry after fixing or switching the Profile.
-- Output card borders and scroll positions no longer jump repeatedly as consecutive commands finish.
-- Chat follows streaming replies and compaction summaries and holds your place when you scroll up.
-- Image thumbnails appear again in the input queue and task header.
-- Reopened tasks can use Explain Changes on a completion card even without a running session.
-- Reopening a task loads earlier messages when the last page alone leaves too little content to scroll.
-- Checkpoints no longer miss edits that preserve file size and modification time when file notifications are unavailable.
-- Opening a task no longer initializes checkpoints or shows past errors while current failures show the full message with a retry action.
-- Number input arrows in Settings follow the editor theme without a white patch in dark mode.
-- Saving a Profile no longer lets an older settings response overwrite newer edits.
-- Refreshing the remote MCP server list no longer overwrites unsaved edits.
-- OpenAI image-only models no longer appear in the chat model list and can be selected separately under the image source.
-- Responses streams record usage when they end with `response.completed` or `response.done`.
-- Quota reset times in error messages use the local time zone.
-- Antigravity usage queries now retry after temporary failures and keep the last reading and timestamp with an error.
-- Moonshot models now declare native tool calling and pass the selected thinking effort to the request.
-- Fixed a late write during task close re-claiming the database and preventing the task from resuming.
-- DeepSeek also recognizes and executes DSML tool calls written in reply text outside native tool mode.
-- Stale checkpoint shadow index locks are removed and retried automatically after a restart.
-- Concurrent OAuth token refreshes for the same MCP server no longer overwrite each other’s sign-in state across windows, and a transient refresh failure keeps the saved credentials.
+- `npm run vsix:dev` now prefixes all-numeric short Git SHAs with `d` so leading zeros no longer cause version validation failures.
+- LM Studio now prefers the loaded context length and no longer uses it as the output limit.
+- Ollama sends separate context and output limits and uses a 32,768-token window when neither the model nor the Profile specifies one.
+- Settings, new task drafts, and existing tasks now show models in the same order for a given Profile, without remote requests when opening or searching the list.
+- An exact match for a custom model ID now fills in missing model details while preserving the entered ID and configured overrides.
+- The host refreshes models on a three-hour cache cycle; the icon spins during manual refresh, and the last successful list stays usable during refresh and after failures.
+- In narrow views, the composer truncates long profile and model names and wraps controls as needed to keep usage and the mode switch accessible.
+- The usage button now matches neighboring composer buttons on hover and keyboard focus.
+- Hovering over an image in the task title keeps its preview inside the chat column without also showing task details.
+- Recognized slash commands, skills, and `@` mentions now show their text instead of an empty highlight in the composer.
+- Calls without valid explicit authorization are rejected directly instead of showing an approval card that cannot authorize the action.
+- Corrected native tool mode guidance to tell the model to reply directly with complete XML for authorized explicit calls.
+- Explicit slash commands now include user feedback in the instruction block, while Skills and Workflows use their own formats.
+- Explicit tool calls no longer accept attributes, fields, or CDATA not declared by the template.
+- Corrected the product name in the `/reportbug` command description to Dline.
+- Switching the task model keeps configured model capabilities, context window, and thinking settings; overrides the selected model does not support are skipped at runtime.
+- Preview cards no longer scroll as a whole: only inner content scrolls with themed scrollbars, and card heights round down to whole pixels.
+- Fixed the Profile image generation switch being tied to the global Features switch; it now controls image generation for that Profile only, and Profile image generation controls stay hidden while the global switch is off.

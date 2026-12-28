@@ -8,6 +8,7 @@ import type { ClineToolResponseContent, ClineUserAttachedDocumentBlock } from "@
 import { WebToolsMode } from "@shared/proto/dline/provider/common"
 import { CONVERSATIONAL_TOOL_NAMES, DlineDefaultTool } from "@shared/tools"
 import { serializeDurableToolResult, toolResultReplayOf } from "../../../DurableToolResult"
+import { checkExplicitTool, explicitToolFailure } from "../../../explicit-instructions/explicit-tool-gate"
 import { LOOP_DETECTION_SOFT_THRESHOLD, recordToolCall, toolCallSignature } from "../../../loop-detection"
 import { ToolExecutionObservation, type ToolFailureObservation } from "../../../observability/tool-execution-observation"
 import type { ToolInvocationEnvelope } from "../../../stores/payload/TaskPayloadEnvelopes"
@@ -95,7 +96,19 @@ function createLocalWebSearchFallbackConfig(config: TaskConfig, notice: string):
 
 function hostedSearchProvider(config: TaskConfig): { readonly id: string; readonly label: string } {
     const id = config.api.getProviderId?.() ?? "provider"
-    return { id, label: id === "openai" ? "OpenAI" : id === "deepseek" ? "DeepSeek" : id }
+    return {
+        id,
+        label:
+            id === "openai"
+                ? "OpenAI"
+                : id === "deepseek"
+                  ? "DeepSeek"
+                  : id === "xai"
+                    ? "xAI"
+                    : id === "xai-grok"
+                      ? "Grok Subscription"
+                      : id,
+    }
 }
 
 /** What the user is told when a hosted search came back as a local function call. */
@@ -317,7 +330,11 @@ export class DefaultProductionToolExecutionService implements ProductionToolExec
     ): Promise<SerializedToolResult> {
         const block = materializeToolInvocation(input.invocation)
         const description = ToolDisplayUtils.getToolDescription(block, this.options.runtime.coordinator)
-        const { workingDirectory } = input.invocation
+        const { workingDirectory, explicitRefusal } = input.invocation
+        if (explicitRefusal) {
+            const failure = explicitToolFailure(block.name, explicitRefusal)
+            return serializeResult(input.invocation, failure.response, description, failure.failure)
+        }
         const snapshot = await (this.options.config.prepareAdmissionSnapshot?.(block, workingDirectory) ??
             this.options.config.readAdmissionSnapshot(block, workingDirectory))
         if (usesAwayFeedback(block.name, snapshot.awayActive === true, input.invocation.disposition)) {
@@ -375,6 +392,12 @@ export class DefaultProductionToolExecutionService implements ProductionToolExec
                 )
             }
             config = { ...config, admissionOutcome: { ...outcome, source: "manual" } }
+        }
+        // A grant can lapse while awaiting approval. Do not inspect the target in that case.
+        const gate = checkExplicitTool(block.name, config.explicitInstructions, "inspect")
+        if (!gate.ok) {
+            const failure = explicitToolFailure(block.name, gate.code)
+            return serializeResult(input.invocation, failure.response, description, failure.failure)
         }
         const boundary = await reviewRegisteredToolBoundary(block, block.name as DlineDefaultTool, snapshot)
         if (boundary.outcome === "rejected") {

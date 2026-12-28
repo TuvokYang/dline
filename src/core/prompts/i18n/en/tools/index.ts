@@ -145,6 +145,7 @@ export const toolPromptModules = [
         previewResult: createRuntimeContract("RESULT"),
         previewError: createRuntimeContract("CODE"),
         toolError: createRuntimeContract("ERROR"),
+        explicitRefusal: createRuntimeContract("TOOL_NAME", "CODE"),
         mcpServerNotConnected: createRuntimeContract("SERVER_NAME"),
         mcpServerAuthorizationFailed: createRuntimeContract("SERVER_NAME"),
         noToolsAway: createRuntimeContract("TOOL_REMINDER"),

@@ -12,8 +12,6 @@ import { convertToOllamaMessages } from "../transform/ollama-format"
 import type { ApiStream } from "../transform/stream"
 import { ToolCallProcessor } from "../transform/tool-call-processor"
 
-const DEFAULT_CONTEXT_WINDOW = 32768
-
 export class OllamaHandler extends ApiHandler {
     private client: Ollama | undefined
 
@@ -21,23 +19,11 @@ export class OllamaHandler extends ApiHandler {
         super()
     }
 
-    private get config() {
-        return this.ctx.profile.ollama
-    }
     private get apiKey() {
         return this.ctx.profile.apiKey
     }
-    private get modelId() {
-        return this.ctx.profile.modelId || ""
-    }
-    private get modelInfo() {
-        return this.ctx.profile.modelInfo as ModelInfo | undefined
-    }
     private get baseUrl() {
         return this.ctx.profile.baseUrl
-    }
-    private get ollamaApiOptionsCtxNum() {
-        return (this.config?.ollamaApiOptionsCtxNum ?? DEFAULT_CONTEXT_WINDOW).toString()
     }
 
     private ensureClient(): Ollama {
@@ -77,12 +63,14 @@ export class OllamaHandler extends ApiHandler {
             const timeoutError = new Error(`Ollama request timed out after ${timeoutMs / 1000} seconds`)
             let timedOut = false
 
+            const { contextWindow, maxTokens } = model.info.capabilities ?? {}
             const request = {
                 model: model.id,
                 messages: ollamaMessages,
                 stream: true as const,
                 options: {
-                    num_ctx: Number(this.ollamaApiOptionsCtxNum),
+                    ...(contextWindow && contextWindow > 0 ? { num_ctx: contextWindow } : {}),
+                    ...(maxTokens && maxTokens > 0 ? { num_predict: maxTokens } : {}),
                 },
                 tools: tools as any,
             }
@@ -195,14 +183,7 @@ export class OllamaHandler extends ApiHandler {
     }
 
     getModel(): { id: string; info: ModelInfo } {
-        const model = resolveRuntimeModel(this.ctx.profile)
-        return {
-            ...model,
-            info: {
-                ...model.info,
-                capabilities: { ...model.info.capabilities, contextWindow: Number(this.ollamaApiOptionsCtxNum) },
-            },
-        }
+        return resolveRuntimeModel(this.ctx.profile)
     }
 
     override abort(): void {

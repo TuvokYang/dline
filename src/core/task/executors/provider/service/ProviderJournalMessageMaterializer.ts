@@ -1,5 +1,6 @@
 import type { ClineContent, ClineStorageMessage, ClineUserContent } from "@shared/messages/content"
 import { replayDurableToolResult } from "../../../DurableToolResult"
+import { contextBlocks } from "../../../environment/RoundContext"
 import type { ExplicitInstructionDeclaration } from "../../../explicit-instructions/types"
 import type { TaskPayloadStore } from "../../../stores"
 import { readAttachedDocuments } from "../../../stores/payload/AttachedDocuments"
@@ -304,7 +305,7 @@ export class ProviderJournalMessageMaterializer {
             case "round_active_away":
                 return textMessage((payload as RoundNoticeEnvelope).text)
             case "environment_details":
-                return textMessage((payload as EnvironmentDetailsEnvelope).text)
+                return { role: "user", content: contextBlocks(payload as EnvironmentDetailsEnvelope), ts: Date.now() }
             case "background_results":
                 return textMessage((payload as BackgroundResultsEnvelope).text)
             case "cotask_message":

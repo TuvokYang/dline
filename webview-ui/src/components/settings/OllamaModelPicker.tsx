@@ -12,8 +12,6 @@ export interface OllamaModelPickerProps {
     selectedModelId: string
     onModelChange: (modelId: string) => void
     placeholder?: string
-    /** Called when the field gains focus, so the owner can refresh the list on demand. */
-    onFocus?: () => void
 }
 
 const OllamaModelPicker: React.FC<OllamaModelPickerProps> = ({
@@ -21,7 +19,6 @@ const OllamaModelPicker: React.FC<OllamaModelPickerProps> = ({
     selectedModelId,
     onModelChange,
     placeholder: customPlaceholder,
-    onFocus,
 }) => {
     const { t } = useUiTranslation()
     const placeholder = customPlaceholder ?? t("settings.ui.searchSelectModel")
@@ -34,7 +31,6 @@ const OllamaModelPicker: React.FC<OllamaModelPickerProps> = ({
 
     const openPicker = () => {
         setIsDropdownVisible(true)
-        onFocus?.()
     }
 
     const handleModelChange = (newModelId: string) => {

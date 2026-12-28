@@ -49,6 +49,7 @@ import { VertexHandler } from "./providers/vertex"
 import { VsCodeLmHandler } from "./providers/vscode-lm"
 import { WandbHandler } from "./providers/wandb"
 import { XAIHandler } from "./providers/xai"
+import { XaiGrokHandler } from "./providers/xai-grok"
 import { ZAiHandler } from "./providers/zai"
 import { applyTaskRuntimeOverrides } from "./runtime-profile"
 import { withCrossModelHistory } from "./transform/cross-model-history-handler"
@@ -140,6 +141,9 @@ function createHandlerForProvider(ctx: ApiHandlerContext): ApiHandler {
             break
         case "xai":
             handler = new XAIHandler(ctx)
+            break
+        case "xai-grok":
+            handler = new XaiGrokHandler(ctx)
             break
         case "sambanova":
             handler = new SambanovaHandler(ctx)

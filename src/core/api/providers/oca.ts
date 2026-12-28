@@ -575,6 +575,7 @@ export class OcaHandler extends ApiHandler {
         return {
             id,
             info: buildEffectiveModelInfo(id, baseModel, {
+                limitSource: "runtime",
                 capabilities: this.config?.capabilities,
                 pricing: this.config?.pricing,
             }),

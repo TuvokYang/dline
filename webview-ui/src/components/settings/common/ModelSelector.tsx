@@ -1,5 +1,5 @@
 import { VSCodeOption } from "@vscode/webview-ui-toolkit/react"
-import { type FormEventHandler, type KeyboardEvent, useId } from "react"
+import { type FormEventHandler, useId } from "react"
 import styled from "styled-components"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -43,7 +43,7 @@ export const DropdownContainer = styled.div.attrs<{ zIndex?: number }>(({ zIndex
  * Props for the ModelSelector component
  */
 interface ModelSelectorProps {
-    models: Record<string, { id: string }>
+    models: readonly { id: string }[]
     selectedModelId: string | undefined
     onChange: ((e: Event) => unknown) & FormEventHandler<HTMLElement>
     zIndex?: number
@@ -78,21 +78,16 @@ export const ModelSelector = ({ models, selectedModelId, onChange, zIndex, label
                         className="min-h-7 w-full"
                         id={inputId}
                         onChange={onChange}
-                        onFocus={refresh.onOpen}
-                        onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
-                            if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown") refresh.onOpen()
-                        }}
-                        onPointerDown={refresh.onOpen}
                         selectedLabel={
                             selectedModelId === ""
                                 ? t("settings.ui.selectModel")
-                                : selectedModelId !== undefined && Object.keys(models).includes(selectedModelId)
+                                : models.some(({ id }) => id === selectedModelId)
                                   ? selectedModelId
                                   : undefined
                         }
                         value={selectedModelId}>
                         <LocalizedOption label={t("settings.ui.selectModel")} value="" />
-                        {Object.keys(models).map((modelId) => (
+                        {models.map(({ id: modelId }) => (
                             <VSCodeOption className="max-w-full break-words whitespace-normal" key={modelId} value={modelId}>
                                 {modelId}
                             </VSCodeOption>

@@ -27,12 +27,14 @@ export async function flushPendingDebouncedInputs(): Promise<void> {
  * @param initialValue - The initial value for the input
  * @param onChange - Callback function to save the value (e.g., to backend)
  * @param debounceMs - Debounce delay in milliseconds (default: 100ms)
+ * @param restoreOnClear - A committed empty input removes an override and receives the inherited value.
  * @returns A tuple of [currentValue, setValue, flush] similar to useState
  */
 export function useDebouncedInput<T>(
     initialValue: T,
     onChange: DebouncedInputChange<T>,
     debounceMs = 100,
+    restoreOnClear = false,
 ): [T, (value: T) => void, FlushPendingInput] {
     const [localValue, setLocalValue] = useState(initialValue)
     const prevInitialValueRef = useRef<T>(initialValue)
@@ -90,8 +92,11 @@ export function useDebouncedInput<T>(
         // The draft is only uncommitted while it differs from both the value it was
         // derived from and the value now arriving, which is how a round-tripped save
         // is told apart from an edit that has not been saved yet.
+        const cleared = restoreOnClear && localValueRef.current === "" && !pendingUserChangeRef.current
         const hasUncommittedDraft =
-            !Object.is(localValueRef.current, prevInitialValueRef.current) && !Object.is(localValueRef.current, initialValue)
+            !cleared &&
+            !Object.is(localValueRef.current, prevInitialValueRef.current) &&
+            !Object.is(localValueRef.current, initialValue)
 
         prevInitialValueRef.current = initialValue
         if (hasUncommittedDraft) {
@@ -100,7 +105,7 @@ export function useDebouncedInput<T>(
 
         localValueRef.current = initialValue
         setLocalValue(initialValue)
-    }, [initialValue])
+    }, [initialValue, restoreOnClear])
 
     // Structural editors flush mounted drafts; unmount submits only edits not yet attempted.
     useEffect(() => {
