@@ -39,6 +39,8 @@ Dline 不会自行实现 Google OAuth，也不会读取或存储 Antigravity 的
 | **模式 A：标准提供商** | Plan / Act / 子代理 | Dline XML 工具通道 | 在隔离空工作区中通过 `--include-default-customizations=false` 与内置零工具 `dline-provider` agent 启动（若未覆盖 `--agent`），禁用 ACP `fs` / `terminal` 能力，并无条件拒绝任何 `session/request_permission`（`reject_once`）。 |
 | **模式 B：委托子代理** | 仅限子代理 | Antigravity CLI | 将 `session/request_permission` 桥接到 Dline 自动批准规则、`.agentignore` 与命令权限规则。 |
 
+在**模式 A** 下，Dline 将当前上下文窗口的 token 数直接传给 `agy acp` 子进程的 `AGY_CLI_AUTO_COMPACT_OVERRIDE`。例如，窗口为 600,000 token 时，AGY 自动压缩阈值设为 `600000`。该覆盖需要 Antigravity CLI `1.5.32` 或更高版本，不改变系统环境变量或 Dline 自身的压缩设置。
+
 选择 **模式 B：委托子代理** 时：
 
 - 配置用途会锁定为仅 `subagents`，设置界面与运行时都会阻止在 Plan 或 Act 中直接调用。

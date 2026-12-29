@@ -357,19 +357,20 @@ const server = agent({ name: "fake-agy-acp" })
                 sessionUpdate: "agent_message_chunk",
                 content: {
                     type: "text",
-                    text: `Echo[model=${activeModel}|turn=${turn}|args=${cliArgs.join(",")}]${echoConfig}${echoCwd}${echoSysMeta}${echoClosed}: ${textBlocks}`,
+                    text:
+                        scenario === "window_probe"
+                            ? JSON.stringify({ pid: process.pid, threshold: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE })
+                            : `Echo[model=${activeModel}|turn=${turn}|args=${cliArgs.join(",")}]${echoConfig}${echoCwd}${echoSysMeta}${echoClosed}: ${textBlocks}`,
                 },
             },
         })
 
-        await client.notify(CLIENT_METHODS.session_update, {
-            sessionId,
-            update: {
-                sessionUpdate: "usage_update",
-                used: 120,
-                size: 1000,
-            },
-        })
+        if (scenario !== "upload_window_only" || turn === 1) {
+            await client.notify(CLIENT_METHODS.session_update, {
+                sessionId,
+                update: { sessionUpdate: "usage_update", used: 120, size: 1000 },
+            })
+        }
 
         return {
             stopReason: "end_turn",

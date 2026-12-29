@@ -39,6 +39,8 @@ Antigravity supports two explicit execution modes per profile:
 | **Mode A: Standard Provider** | Plan, Act, Subagents | Dline XML tools | Runs in an isolated workspace with `--include-default-customizations=false` and Dline's zero-tool `dline-provider` agent (unless `--agent` is overridden), disables ACP `fs`/`terminal` capabilities, and rejects any `session/request_permission` request (`reject_once`). |
 | **Mode B: Delegated Subagent** | Subagents only | Antigravity CLI | ACP `session/request_permission` requests are bridged through Dline Auto-Approval settings, `.agentignore`, and command permission rules. |
 
+In **Mode A**, Dline sets `AGY_CLI_AUTO_COMPACT_OVERRIDE` for its `agy acp` process to the current Dline context window in tokens. For example, a 600,000-token window sets the threshold to `600000`. This override requires Antigravity CLI `1.5.32` or later. It does not change your system environment or Dline's own compaction settings.
+
 When **Mode B: Delegated Subagent** is selected:
 
 - Profile usage is locked to `subagents`. Assigning it to Plan or Act is blocked in both the settings UI and runtime guards.

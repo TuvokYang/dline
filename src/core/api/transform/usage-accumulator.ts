@@ -19,12 +19,27 @@ const EMPTY_USAGE: NormalizedApiUsage = {
     cacheReadTokens: 0,
 }
 
+/** A session window is not a bill. Never infer an exact input sample from a window total. */
+export function resolveWindowUsage(usage: NormalizedApiUsage, windowTokens?: number | null) {
+    if (windowTokens !== undefined) {
+        return {
+            contextTokens: windowTokens ?? 0,
+            contextInputTokens: 0,
+            outputTokens: Math.min(usage.outputTokens, windowTokens ?? 0),
+        }
+    }
+    const contextInputTokens = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
+    return { contextTokens: contextInputTokens + usage.outputTokens, contextInputTokens, outputTokens: usage.outputTokens }
+}
+
 /** Resolve mixed Provider usage snapshots and explicit deltas into one request total. */
 export class ApiUsageAccumulator {
     private usage: NormalizedApiUsage = { ...EMPTY_USAGE }
     private receivedExplicitDelta = false
+    private windowTokens?: number | null
 
     apply(chunk: ApiStreamUsageChunk): AppliedApiUsage {
+        if (chunk.windowTokens !== undefined) this.windowTokens = chunk.windowTokens
         const before = this.getUsage()
         const next = normalizeUsage(chunk)
         if (chunk.usageMode === "delta") {
@@ -47,6 +62,10 @@ export class ApiUsageAccumulator {
             }
         }
         return { usage: this.getUsage(), delta: subtractUsage(this.usage, before) }
+    }
+
+    getWindowUsage() {
+        return resolveWindowUsage(this.usage, this.windowTokens)
     }
 
     getUsage(): NormalizedApiUsage {

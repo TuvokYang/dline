@@ -1,4 +1,5 @@
 import type { ApiHandler } from "@core/api"
+import { resolveWindowUsage } from "@core/api/transform/usage-accumulator"
 import * as ContextWindowManagement from "@core/context/context-management/context-window-utils"
 import { Logger } from "@shared/services/Logger"
 import type { UiApiReqCancelReason, UiApiReqInfo, UiMessage } from "@/shared/ExtensionMessage"
@@ -200,11 +201,10 @@ export class TaskProviderRequestReporter implements ProviderRequestReport.Provid
         const tokens = readSettledUsageTokens(settlement.usage)
         const contextUsage = occupancyUsageOf(settlement)
         const contextUsageTokens = readSettledUsageTokens(contextUsage)
-        const contextTokens =
-            contextUsageTokens.inputTokens +
-            contextUsageTokens.cacheWriteTokens +
-            contextUsageTokens.cacheReadTokens +
-            contextUsageTokens.outputTokens
+        const { contextTokens, contextInputTokens, outputTokens } = resolveWindowUsage(
+            contextUsageTokens,
+            settlement.windowTokens,
+        )
         await updateApiReqMsg({
             messageStateHandler: this.options.messages,
             lastApiReqIndex: index,
@@ -213,8 +213,7 @@ export class TaskProviderRequestReporter implements ProviderRequestReport.Provid
             cacheWriteTokens: tokens.cacheWriteTokens,
             cacheReadTokens: tokens.cacheReadTokens,
             contextTokens,
-            contextInputTokens:
-                contextUsageTokens.inputTokens + contextUsageTokens.cacheWriteTokens + contextUsageTokens.cacheReadTokens,
+            contextInputTokens,
             totalCost: tokens.totalCost,
             currency: settlement.currency,
             api,
@@ -245,7 +244,7 @@ export class TaskProviderRequestReporter implements ProviderRequestReport.Provid
             await this.options.usage?.record({
                 turnId,
                 contextTokens,
-                outputTokens: contextUsageTokens.outputTokens,
+                outputTokens,
                 contextWindow,
             })
         else await this.options.usage?.unmeasured({ turnId })

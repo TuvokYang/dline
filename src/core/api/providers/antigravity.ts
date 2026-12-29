@@ -592,6 +592,7 @@ export class AntigravityHandler extends ApiHandler {
             mode: "provider",
             cwd,
             agentName,
+            autoCompactTokens: model.info.capabilities?.contextWindow,
             enableSandbox: this.config?.enableSandbox,
             disableTelemetry: this.config?.disableTelemetry ?? true,
             includeDefaultCustomizations: false,
@@ -716,7 +717,7 @@ export class AntigravityHandler extends ApiHandler {
             const promptBatches = partitionAcpPromptBlocks(promptBlocks)
             let emitOutput = promptBatches.length <= 1
             const queue = createAsyncQueue<ApiProviderStreamChunk>(cleanupAbort)
-            let lastUsage: { used: number; size: number } | undefined
+            let windowTokens: number | null = null
             // The CLI reports an exhausted quota as assistant text. On the final
             // batch, hold the first matching chunk (and preserve any subsequent
             // chunks in order) until verified against `agy usage --json`. On
@@ -768,14 +769,13 @@ export class AntigravityHandler extends ApiHandler {
                         }
                         queue.push(chunk)
                     } else if (update.sessionUpdate === "usage_update") {
+                        // Upload batches do not measure the window left by the reply.
                         if (!emitOutput) {
                             options?.onStreamActivity?.()
+                            return
                         }
-                        if (typeof update.used === "number" && Number.isFinite(update.used)) {
-                            lastUsage = {
-                                used: Math.max(0, update.used),
-                                size: typeof update.size === "number" && Number.isFinite(update.size) ? update.size : 0,
-                            }
+                        if (Number.isSafeInteger(update.used) && update.used >= 0) {
+                            windowTokens = update.used || null
                         }
                     }
                 },
@@ -875,6 +875,7 @@ export class AntigravityHandler extends ApiHandler {
                         )
                         queue.push({
                             type: "usage",
+                            windowTokens,
                             inputTokens: promptUsage.inputTokens,
                             outputTokens: promptUsage.outputTokens,
                             ...(promptUsage.cacheReadTokens !== undefined
@@ -889,18 +890,20 @@ export class AntigravityHandler extends ApiHandler {
                             ...(cost.kind === "calculated" ? { totalCost: cost.amount, currency: cost.currency } : {}),
                             stopReason: toStopReason(finalResponse.stopReason),
                         })
-                    } else if (lastUsage) {
+                    } else if (windowTokens !== null) {
+                        // Preserve legacy pricing for servers that omit PromptResponse.usage.
                         const cost = ApiHandler.calculateUsageCost(
                             model.info.pricing,
                             {
-                                inputTokens: lastUsage.used,
+                                inputTokens: windowTokens,
                                 outputTokens: 0,
                             },
                             sentAtMs,
                         )
                         queue.push({
                             type: "usage",
-                            inputTokens: lastUsage.used,
+                            windowTokens,
+                            inputTokens: windowTokens,
                             outputTokens: 0,
                             ...(cost.kind === "calculated" ? { totalCost: cost.amount, currency: cost.currency } : {}),
                             stopReason: toStopReason(finalResponse.stopReason),
@@ -908,6 +911,7 @@ export class AntigravityHandler extends ApiHandler {
                     } else {
                         queue.push({
                             type: "usage",
+                            windowTokens: null,
                             inputTokens: 0,
                             outputTokens: 0,
                             stopReason: toStopReason(finalResponse.stopReason),

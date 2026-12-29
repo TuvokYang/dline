@@ -293,17 +293,22 @@ export class ContextWindowIndicator {
         ) {
             return this.getSnapshot()
         }
-        const pendingSendTokens = normalizeTokens(this.current.pendingSendTokens)
+        // The first delta moves the admitted input into staged. Later estimates must retain it.
+        const pendingSendTokens = this.current.phase === "sending" ? this.current.pendingSendTokens : this.completedExchangeTokens
+        const environmentTokens =
+            authoritativeContextTokens > 0
+                ? Math.min(this.current.environmentTokens, Math.max(0, authoritativeContextTokens - receivingTokens))
+                : this.current.environmentTokens
         const durableContextTokens =
             authoritativeContextTokens > 0
                 ? Math.min(
                       this.current.durableContextTokens,
-                      Math.max(0, authoritativeContextTokens - this.current.environmentTokens - receivingTokens),
+                      Math.max(0, authoritativeContextTokens - environmentTokens - receivingTokens),
                   )
                 : this.current.durableContextTokens
         const availableCurrentInputTokens = Math.max(
             0,
-            authoritativeContextTokens - durableContextTokens - this.current.environmentTokens - receivingTokens,
+            authoritativeContextTokens - durableContextTokens - environmentTokens - receivingTokens,
         )
         const stagedTokens = authoritativeContextTokens > 0 ? availableCurrentInputTokens : pendingSendTokens
         this.completedExchangeTokens = stagedTokens
@@ -313,6 +318,7 @@ export class ContextWindowIndicator {
             revision: this.current.revision + 1,
             phase: "receiving",
             durableContextTokens,
+            environmentTokens,
             pendingSendTokens: 0,
             receivingTokens,
             stagedTokens,

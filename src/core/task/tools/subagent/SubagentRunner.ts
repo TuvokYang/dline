@@ -880,6 +880,17 @@ export class SubagentRunner {
                 },
             ]
 
+            const contextInput = (pending?: FrozenSubagentRoundContext) => ({
+                api,
+                systemPrompt,
+                tools: nativeTools,
+                webSearchRoutingPlan,
+                messages: contextState.roundContexts.project(
+                    contextManager.getTruncatedMessages(conversation, contextState.conversationHistoryDeletedRange),
+                    contextState.conversationHistoryDeletedRange,
+                    pending,
+                ),
+            })
             let hostedServerToolRecoveries = 0
 
             while (true) {
@@ -901,17 +912,10 @@ export class SubagentRunner {
                 const autoCompactEnabled = this.baseConfig.services.stateManager.getGlobalSettingsKey("useAutoCondense") === true
                 if (autoCompactEnabled && !this.finishRequested) {
                     const compactionInput = {
-                        api,
+                        ...contextInput(),
                         config: this.baseConfig,
-                        systemPrompt,
-                        tools: nativeTools,
                         profile: generated.profile,
                         environment: workspaceMetadataEnvironmentBlock ?? undefined,
-                        webSearchRoutingPlan,
-                        messages: contextState.roundContexts.project(
-                            contextManager.getTruncatedMessages(conversation, contextState.conversationHistoryDeletedRange),
-                            contextState.conversationHistoryDeletedRange,
-                        ),
                         signal: this.activeRetryAbortController.signal,
                     }
                     const pressure = Math.max(usageState.lastRequest?.totalTokens ?? 0, estimateSubagentContext(compactionInput))
@@ -962,11 +966,6 @@ export class SubagentRunner {
                 // hosted-tool failure. Skipping it would drop this request's cost and
                 // leave the next turn's compaction check reading a stale token sample.
                 const settleRequestUsage = (): void => {
-                    requestUsage.totalTokens =
-                        requestUsage.inputTokens +
-                        requestUsage.outputTokens +
-                        requestUsage.cacheWriteTokens +
-                        requestUsage.cacheReadTokens
                     usageState.lastRequest = { ...requestUsage }
                 }
                 let recoveredFromHostedServerToolFailure = false
@@ -1129,11 +1128,13 @@ export class SubagentRunner {
                                 requestUsage.outputTokens = settled.outputTokens
                                 requestUsage.cacheWriteTokens = settled.cacheWriteTokens
                                 requestUsage.cacheReadTokens = settled.cacheReadTokens
-                                requestUsage.totalTokens =
-                                    requestUsage.inputTokens +
-                                    requestUsage.outputTokens +
-                                    requestUsage.cacheWriteTokens +
-                                    requestUsage.cacheReadTokens
+                                if (chunk.windowTokens === null) {
+                                    const input = contextInput(roundContext)
+                                    input.messages.push({ role: "assistant", content: assistantText })
+                                    requestUsage.totalTokens = estimateSubagentContext(input)
+                                } else {
+                                    requestUsage.totalTokens = roundUsageAccumulator.getWindowUsage().contextTokens
+                                }
                                 if (chunk.totalCost !== undefined) {
                                     const previousCost = requestUsage.totalCost ?? 0
                                     requestUsage.totalCost =

@@ -26,6 +26,8 @@ export interface AntigravityAcpLaunchConfig {
     readonly enableSandbox?: boolean
     readonly disableTelemetry?: boolean
     readonly includeDefaultCustomizations?: boolean
+    /** Effective Dline window for provider processes. Other ACP clients inherit the CLI default. */
+    readonly autoCompactTokens?: number
     readonly env?: Readonly<Record<string, string>>
 }
 

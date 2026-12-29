@@ -30,7 +30,12 @@ export interface ApiStreamUsageChunk {
     type: "usage"
     /** Usage chunks are Provider snapshots unless an adapter explicitly emits request-local deltas. */
     usageMode?: "snapshot" | "delta"
-    /** Non-cache input only; cache read/write fields are disjoint segments of the request context. */
+    /**
+     * A separate, absolute context measurement. Null means the provider's counters are
+     * billing only and no measurement arrived. Omitted for disjoint per-request usage.
+     */
+    windowTokens?: number | null
+    /** Non-cache input only; cache read/write fields are disjoint segments of the billed input. */
     inputTokens: number
     outputTokens: number
     cacheWriteTokens?: number

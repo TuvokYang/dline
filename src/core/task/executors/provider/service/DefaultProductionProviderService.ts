@@ -221,7 +221,12 @@ export class DefaultProductionProviderService implements ProductionProviderServi
                         switch (chunk.type) {
                             case "usage":
                                 const increment = usage.next(chunk)
-                                yield { kind: "usage", usage: increment, ...(usage.currency ? { currency: usage.currency } : {}) }
+                                yield {
+                                    kind: "usage",
+                                    usage: increment,
+                                    ...(chunk.windowTokens === undefined ? {} : { windowTokens: chunk.windowTokens }),
+                                    ...(usage.currency ? { currency: usage.currency } : {}),
+                                }
                                 break
                             case "text": {
                                 text += chunk.text
