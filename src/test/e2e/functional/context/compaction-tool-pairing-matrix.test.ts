@@ -189,6 +189,13 @@ function seededTool(id: string, name: string, input: Record<string, unknown>, re
     }
 }
 
+/** Explicit-only tools are invoked as XML markup, never as a provider-native function call. */
+function newTaskMarkup(argumentsValue: Record<string, unknown>): string {
+    const task = typeof argumentsValue.task === "string" ? argumentsValue.task : ""
+    const context = typeof argumentsValue.context === "string" ? argumentsValue.context : ""
+    return `<new_task>\n<task>\n${task}\n</task>\n<context>\n${context}\n</context>\n</new_task>`
+}
+
 async function configureManualCompaction(dlineDir: string): Promise<void> {
     const profiles = JSON.parse(await readFile(profilesPath(dlineDir), "utf8")) as StoredProfile[]
     const profile = profiles.find((candidate) => candidate.name === E2E_PROFILE_NAMES.mockOpenAiResponses)
@@ -374,6 +381,14 @@ function expectTurnEndAnswerDeliveredOnce(consumption: MockApiConsumption, scena
     const turnEndOutput = consumption.requestToolResults.find(
         (result) => result.callId === `call_pairing_turn_end_${scenario.id}`,
     )?.content
+    if (scenario.tool.name === "new_task") {
+        // A `new_task` reply is explicit XML. Its denial result replays as canonical user text,
+        // so the answer never carries a provider-native function call id.
+        expect(turnEndOutput, diagnostic).toBeUndefined()
+        expect(userCount, diagnostic).toBe(1)
+        expect(outputCount, diagnostic).toBe(0)
+        return
+    }
     expect(turnEndOutput?.trim().length ?? 0, diagnostic).toBeGreaterThan(0)
     if (scenario.tool.name === "attempt_completion") {
         expect(turnEndOutput, diagnostic).toContain("[attempt_completion] Result: Done")
@@ -384,43 +399,79 @@ async function checkLivePairing(sidebar: Frame, server: ClineApiServerMock, scen
     const target = "openai-compatible-responses"
     const pauseText = `E2E_COMPACTION_PAIRING_PAUSE_${scenario.id.toUpperCase()}`
     const summary = `E2E_TURN_END_PAIRING_SUMMARY_${scenario.id.toUpperCase()}`
+    const xmlNewTask = scenario.tool.name === "new_task"
+    const readCallId = `call_pairing_read_${scenario.id}`
     await expect(sidebar.getByTestId("chat-input")).toBeEnabled()
     await expectComposerText(sidebar.getByTestId("chat-input"), "")
     expect(server.getRequestCount(target)).toBe(0)
-    server.enqueueResponses(
-        target,
-        {
-            type: "tool",
-            id: `call_pairing_turn_end_${scenario.id}`,
-            name: scenario.tool.name,
-            arguments: scenario.tool.arguments,
-        },
-        {
-            type: "tool",
-            id: `call_pairing_pause_${scenario.id}`,
-            name: "qna_respond",
-            arguments: { response: pauseText },
-            expectedRequestIncludes: [scenario.feedback],
-            expectedToolResultCount: 1,
-            requireCompleteToolPairing: true,
-        },
-        {
-            type: "message",
-            text: `<thinking>Validate canonical tool pairing.</thinking><summarize_task><context>${summary}</context></summarize_task>`,
-            expectedRequestIncludes: [COMPACT_INSTRUCTION_MARKER],
-            requireCompleteToolPairing: true,
-        },
-    )
+    const responses = xmlNewTask
+        ? [
+              { type: "message" as const, text: newTaskMarkup(scenario.tool.arguments) },
+              {
+                  type: "tool" as const,
+                  id: readCallId,
+                  name: "read_file",
+                  arguments: { path: "README.md" },
+                  expectedRequestIncludes: [scenario.feedback],
+                  expectedToolResultCount: 0,
+                  requireCompleteToolPairing: true,
+              },
+              {
+                  type: "tool" as const,
+                  id: `call_pairing_pause_${scenario.id}`,
+                  name: "qna_respond",
+                  arguments: { response: pauseText },
+                  expectedToolResultCount: 1,
+                  expectedToolResults: [{ callId: readCallId, contentIncludes: "# Test Workspace" }],
+                  requireCompleteToolPairing: true,
+              },
+          ]
+        : [
+              {
+                  type: "tool" as const,
+                  id: `call_pairing_turn_end_${scenario.id}`,
+                  name: scenario.tool.name,
+                  arguments: scenario.tool.arguments,
+              },
+              {
+                  type: "tool" as const,
+                  id: `call_pairing_pause_${scenario.id}`,
+                  name: "qna_respond",
+                  arguments: { response: pauseText },
+                  expectedRequestIncludes: [scenario.feedback],
+                  expectedToolResultCount: 1,
+                  requireCompleteToolPairing: true,
+              },
+          ]
+    server.enqueueResponses(target, ...responses, {
+        type: "message",
+        text: `<thinking>Validate canonical tool pairing.</thinking><summarize_task><context>${summary}</context></summarize_task>`,
+        expectedRequestIncludes: [COMPACT_INSTRUCTION_MARKER],
+        requireCompleteToolPairing: true,
+    })
 
     await submitText(sidebar, scenario.initialTaskText)
     await expect(sidebar.getByText(scenario.tool.visibleText, { exact: false }).last()).toBeVisible()
     await submitTurnEndFeedback(sidebar, scenario)
     await expect(sidebar.getByText(pauseText, { exact: false }).last()).toBeVisible()
-    await expect.poll(() => server.getRequestCount(target)).toBe(2)
+    await expect.poll(() => server.getRequestCount(target)).toBe(xmlNewTask ? 3 : 2)
     expectTurnEndAnswerDeliveredOnce(server.getMockConsumptions(target)[1], scenario)
+    if (xmlNewTask) {
+        // The XML denial is replayed as user text, so an answered native read is what gives
+        // the pending question an answered span to compact before the hidden Pass runs.
+        expectCompletePairing(server.getMockConsumptions(target)[2], scenario)
+    }
     await triggerTaskHeaderCompaction(sidebar)
-    await expect.poll(() => server.getRequestCount(target)).toBe(3)
-    expectCompletePairing(server.getMockConsumptions(target)[2], scenario)
+    const compactionIndex = xmlNewTask ? 3 : 2
+    await expect.poll(() => server.getRequestCount(target)).toBe(compactionIndex + 1)
+    const compactionConsumption = server.getMockConsumptions(target)[compactionIndex]
+    expectCompletePairing(compactionConsumption, scenario)
+    if (xmlNewTask) {
+        expect(compactionConsumption.requestToolPairing).toMatchObject({
+            callIds: [readCallId],
+            outputIds: [readCallId],
+        })
+    }
 
     const review = sidebar.getByTestId("condensation-review").filter({ hasText: summary })
     await expect(review).toBeVisible()
@@ -437,7 +488,7 @@ async function checkLivePairing(sidebar: Frame, server: ClineApiServerMock, scen
     await expectComposerText(input, "")
     await expect(review).toHaveCount(0)
     const requests = server.getMockConsumptions(target)
-    expect(requests).toHaveLength(3)
+    expect(requests).toHaveLength(xmlNewTask ? 4 : 3)
     for (const request of requests) {
         expect(request.contractError).toBeUndefined()
         expect(request.completedAtMs).toBeDefined()
