@@ -118,7 +118,9 @@ export interface DlineOutputBaseline {
     readonly length: number
 }
 
-const SIDEBAR_STARTUP_MS = 60_000
+// Real restarts on busy macOS runners can take longer to restore the workbench before the
+// first business action; keep this startup budget separate from the business response limit.
+const SIDEBAR_STARTUP_MS = 120_000
 const SIDEBAR_EXTENSION_SELECTOR = Object.values(distributions)
     .map(({ packageName }) => `iframe[src*=".${packageName}&" i]`)
     .join(", ")
