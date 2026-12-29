@@ -451,7 +451,7 @@ const FeatureSettingsSection = ({ renderSectionHeader }: FeatureSettingsSectionP
                                 onChange={handleMaxParallelToolCallsChange}
                                 step={1}
                                 value={resolveMaxParallelToolCalls(maxParallelToolCalls)}
-                                valueWidth="w-6"
+                                valueWidth="w-8"
                             />
                             <SpeechInputSettings
                                 enabled={speechInputEnabled === true}

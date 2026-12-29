@@ -86,12 +86,20 @@ describe("FeatureSettingsSection", () => {
 
     it("keeps the concurrency ceiling adjustable without a parallel-tool switch", () => {
         mockUpdateSetting.mockClear()
-        render(<FeatureSettingsSection renderSectionHeader={() => null} />)
+        const tree = (language: UiLanguage) => (
+            <UiLanguageProvider language={language}>
+                <FeatureSettingsSection renderSectionHeader={() => null} />
+            </UiLanguageProvider>
+        )
+        const view = render(tree("en"))
         expect(screen.queryByRole("switch", { name: "Parallel Tool Calling" })).toBeNull()
-        const limit = screen.getByRole("slider", { name: /Max Parallel Tool Calls/ })
-        expect(limit).toHaveAttribute("aria-valuenow", "32")
+        const limit = screen.getByRole("slider", { name: /Max Parallel Tool Calls.*terminal/i })
+        expect(limit).toHaveAttribute("aria-valuemax", "128")
+        expect(limit).toHaveAttribute("aria-valuenow", "128")
+        view.rerender(tree("zh-CN"))
+        expect(screen.getByRole("slider", { name: /最大并行工具调用数.*终端/ })).toBe(limit)
         fireEvent.keyDown(limit, { key: "ArrowLeft" })
-        expect(mockUpdateSetting).toHaveBeenCalledWith("maxParallelToolCalls", 31)
+        expect(mockUpdateSetting).toHaveBeenCalledWith("maxParallelToolCalls", 127)
     })
 
     it("renders Hooks feature toggle", () => {

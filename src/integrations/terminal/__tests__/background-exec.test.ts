@@ -127,6 +127,29 @@ describe("backgroundExec process ownership", () => {
         expect(initial.some(alive)).toBe(false)
     }, 30_000)
 
+    it("keeps two same-task shells live in the same directory and terminates only the selected process", async () => {
+        const manager = connect()
+        await ready(pool)
+        const owner = { taskId: "same", signal: new AbortController().signal }
+        const terminals = await Promise.all([1, 2].map(() => manager.getOrCreateTerminal(root, undefined, owner)))
+        const commands = terminals.map((info) =>
+            manager.runCommand(info, windows ? "Start-Sleep -Seconds 30" : "while :; do :; done"),
+        )
+        try {
+            const pids = await Promise.all(terminals.map((info) => info.terminal.processId))
+            expect(new Set(pids).size).toBe(2)
+            expect(pids.every((pid) => pid !== undefined && alive(pid))).toBe(true)
+            await commands[0].terminate?.()
+            await commands[0]
+            expect(alive(pids[0]!)).toBe(false)
+            expect(alive(pids[1]!)).toBe(true)
+            expect(manager.getTerminals(true).map(({ id }) => id)).toEqual([terminals[1].id])
+        } finally {
+            await Promise.all(commands.map((command) => command.terminate?.()))
+            await Promise.allSettled(commands)
+        }
+    }, 30_000)
+
     it("cancels before dispatch and during silent work, then drains on opt-out", async () => {
         const manager = connect()
         const initial = await ready(pool)

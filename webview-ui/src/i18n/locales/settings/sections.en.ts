@@ -48,7 +48,8 @@ export const en = {
         "No model profile supports voice input. Enable speech on a compatible profile such as DeepSeek, or configure a speech-capable model first.",
     "settings.ui.speech.configure": "Open Model Configuration",
     "settings.ui.features.parallelSubagents": ({ max }: { max: number }) => `Max Parallel Subagents (1-${max})`,
-    "settings.ui.features.parallelTools": ({ max }: { max: number }) => `Max Parallel Tool Calls (1-${max})`,
+    "settings.ui.features.parallelTools": ({ max }: { max: number }) =>
+        `Max Parallel Tool Calls (1-${max}, excluding terminal commands)`,
     "settings.ui.features.mcpDisplay": "MCP Display Mode",
     "settings.ui.features.plain": "Plain Text",
     "settings.ui.features.rich": "Rich Display",

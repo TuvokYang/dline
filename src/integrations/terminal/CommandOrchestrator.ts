@@ -16,6 +16,7 @@
 import { formatResponse } from "@core/prompts/responses"
 import { processFilesIntoText } from "@integrations/misc/extract-text"
 import { TerminalHangStage, telemetryService } from "@services/telemetry"
+import { findLastIndex } from "@shared/array"
 import * as fs from "fs"
 import { formatCommandLogNotice, formatLargeOutputLogNotice } from "@/shared/command-log-notice"
 import { Logger } from "@/shared/services/Logger"
@@ -116,32 +117,25 @@ export async function orchestrateCommandExecution(
         return callbacks.ask(type, text, partial, options)
     }
 
-    // Track command execution state
-    callbacks.updateBackgroundCommandState(true)
-
-    // Use commandTs from options if provided (handler passes block.ts).
-    // Fall back to searching for pending command for backward compatibility.
-    let cmdTs: number | undefined = options.commandTs
-    const initialMessages = callbacks.getClineMessages() as Array<{ ask?: string; say?: string; ts: number }>
-    if (!cmdTs) {
-        for (let i = initialMessages.length - 1; i >= 0; i--) {
-            if (
-                (initialMessages[i] as any).commandStatus === "pending" &&
-                (initialMessages[i].ask === "command" || initialMessages[i].say === "command")
-            ) {
-                cmdTs = initialMessages[i].ts
-                break
-            }
-        }
-    }
+    // Silent subagents never own a parent chat row, even while other commands are pending.
+    const initialMessages = callbacks.getClineMessages() as Array<{
+        ask?: string
+        say?: string
+        ts: number
+        commandStatus?: string
+    }>
+    const initialCmdIndex = suppressUserInteraction
+        ? -1
+        : findLastIndex(
+              initialMessages,
+              (message) =>
+                  (options.commandTs === undefined || message.ts === options.commandTs) &&
+                  (message.ask === "command" || message.say === "command") &&
+                  message.commandStatus === "pending",
+          )
+    const cmdTs = suppressUserInteraction ? undefined : (options.commandTs ?? initialMessages[initialCmdIndex]?.ts)
     const didCancelViaUi = false
-    const initialCmdIndex = initialMessages.findIndex(
-        (m) => (m.ask === "command" || m.say === "command") && (m as any).commandStatus === "pending",
-    )
-
     const clearCommandState = async (details?: TerminalCompletionDetails, didError = false) => {
-        callbacks.updateBackgroundCommandState(false)
-
         // Do not overwrite any canonical cancellation terminal state.
         if (didCancelViaUi || options.isCancellationRequested?.()) {
             return
@@ -153,7 +147,7 @@ export async function orchestrateCommandExecution(
             const idx = msgs.findIndex((m) => m.ts === cmdTs)
             if (idx !== -1) {
                 // Preserve skipped status set by the cancel branch
-                if ((msgs[idx] as any).commandStatus === "skipped") {
+                if (msgs[idx].commandStatus === "skipped") {
                     return
                 }
                 try {
@@ -176,26 +170,6 @@ export async function orchestrateCommandExecution(
         if (process.getCompletionDetails?.().signal) return
         shellWarning = shouldSuggestBackground?.() ? "shell_integration_warning_with_suggestion" : "shell_integration_warning"
     })
-
-    let pendingCompletion: { details?: TerminalCompletionDetails } | undefined
-    let processCompletion: ((details?: TerminalCompletionDetails) => void) | undefined
-    process.once("completed", (details) => {
-        void clearCommandState(details)
-        if (processCompletion) processCompletion(details)
-        else pendingCompletion = { details }
-    })
-    process.once("error", () => {
-        void clearCommandState(undefined, true)
-    })
-    process.catch(() => {
-        void clearCommandState(undefined, true)
-    })
-
-    // Completion listeners must exist before the first asynchronous presentation
-    // update. EventEmitter does not replay a fast process completion.
-    if (initialCmdIndex !== -1) {
-        await callbacks.updateClineMessage(initialCmdIndex, { commandStatus: "running" })
-    }
 
     let userFeedback: { text?: string; images?: string[]; files?: string[] } | undefined
     // Command output is presentation state, not an interaction. Stream it from
@@ -420,7 +394,8 @@ export async function orchestrateCommandExecution(
         }, COMPLETION_TIMEOUT_MS)
     }
 
-    processCompletion = (details?: TerminalCompletionDetails) => {
+    process.once("completed", (details) => {
+        void clearCommandState(details)
         completed = true
         completionDetails = details
         // Clear the completion timer
@@ -442,13 +417,14 @@ export async function orchestrateCommandExecution(
             }
             Logger.error(`[CommandOrchestrator] Failed to finalize terminal output: ${error}`)
         })
+    })
+    process.once("error", () => void clearCommandState(undefined, true))
+    process.catch(() => clearCommandState(undefined, true))
+
+    // Bind both output and completion before the first asynchronous presentation update.
+    if (initialCmdIndex !== -1) {
+        await callbacks.updateClineMessage(initialCmdIndex, { commandStatus: "running" })
     }
-    if (pendingCompletion) {
-        const { details } = pendingCompletion
-        pendingCompletion = undefined
-        processCompletion(details)
-    }
-    process.once("error", () => undefined)
 
     const startedAt = configuredStartedAt ?? (process.started ? await process.started : Date.now())
     const hasFiniteTimeout = timeoutSeconds !== undefined && timeoutSeconds > 0

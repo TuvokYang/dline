@@ -277,7 +277,6 @@ export interface TaskCallbacks {
         options?: CommandExecutionOptions,
     ) => Promise<CommandExecutionOutcome>
     killCommandTool?: (functionId: string) => Promise<CommandCancellationResult>
-    cancelRunningCommandTool?: () => Promise<boolean>
 
     /** `completionMessageTs` names the completion row, which its dialog may already have rewritten. */
     doesLatestTaskCompletionHaveNewChanges: (completionMessageTs?: number) => Promise<boolean>

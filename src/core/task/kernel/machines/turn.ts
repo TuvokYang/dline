@@ -64,6 +64,7 @@ export function reduceTurn(state: TurnSlice, event: TaskEvent): TurnReduction {
                       ? "pending"
                       : "ready",
             attempt: block.attempt,
+            pool: block.pool,
             lanes: block.lanes,
             turnEnding: block.turnEnding,
             ...(block.disposition ? { disposition: block.disposition } : {}),

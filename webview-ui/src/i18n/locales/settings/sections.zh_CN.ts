@@ -46,7 +46,7 @@ export const zhCN = {
         "暂无支持语音输入的模型配置。请在支持语音的配置（如 DeepSeek）中启用语音用途后再选择，或先配置一个支持语音的 API。",
     "settings.ui.speech.configure": "打开模型配置",
     "settings.ui.features.parallelSubagents": ({ max }) => `最大并行子代理数（1-${max}）`,
-    "settings.ui.features.parallelTools": ({ max }) => `最大并行工具调用数（1-${max}）`,
+    "settings.ui.features.parallelTools": ({ max }) => `最大并行工具调用数（1-${max}，终端命令另计）`,
     "settings.ui.features.mcpDisplay": "MCP 显示模式",
     "settings.ui.features.plain": "纯文本",
     "settings.ui.features.rich": "丰富显示",

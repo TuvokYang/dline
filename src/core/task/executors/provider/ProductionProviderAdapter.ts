@@ -1,5 +1,5 @@
 import type { ClineAssistantContent } from "@shared/messages/content"
-import type { GenerationLoopChannel, ProviderTurnPlan } from "../../kernel"
+import { type GenerationLoopChannel, type ProviderTurnPlan, toolPool } from "../../kernel"
 import type { TaskPayloadStore } from "../../stores"
 import { decodeTaskPayload, encodeTaskPayload } from "../../stores/payload/TaskPayloadCodec"
 import type {
@@ -176,6 +176,7 @@ export class ProductionProviderAdapter implements ProviderExecutionPort {
                     blockId: block.blockId,
                     attempt: block.attempt,
                     index: block.index,
+                    pool: toolPool(block.invocation.toolName),
                     lanes: block.lanes,
                     turnEnding: block.turnEnding,
                     ...(block.disposition ? { disposition: block.disposition } : {}),

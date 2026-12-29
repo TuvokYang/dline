@@ -282,7 +282,8 @@ export class SubagentRunner {
     private readonly allowedTools: DlineDefaultTool[]
     private readonly identityFactory = createIdentityFactory()
     private activeApiAbort: (() => void) | undefined
-    private activeRetryAbortController: AbortController | undefined
+    /** Retries, compaction and commands stop on either cancellation or a request to finish. */
+    private workAbort: AbortController | undefined
     private abortRequested = false
     private finishRequested: SubagentFinishReason | undefined
     private completionOnly = false
@@ -291,8 +292,6 @@ export class SubagentRunner {
     private activeRun: Promise<SubagentRunResult> | undefined
     /** This run's share of the main task's context budget; absent when the call carried none. */
     private activeBudget: TaskConfig["contextBudget"]
-    private activeCommandExecutions = 0
-    private abortingCommands = false
     private apiLogRequestIndex = 0
     /** The instrumented Usage request of the turn in flight; each turn runs its own tools. */
     private readonly roundUsage: SubagentRoundUsageSettlement
@@ -375,13 +374,13 @@ export class SubagentRunner {
     async abort(): Promise<void> {
         this.abortRequested = true
         this.activeToolState?.cancelOperations("subagent_run_cancelled")
-        await this.interruptActiveWork("abort")
+        this.interruptActiveWork("abort")
     }
 
     async requestFinish(reason: SubagentFinishReason): Promise<boolean> {
         if (!this.canAcceptFinishRequest()) return false
         this.finishRequested = reason
-        await this.interruptActiveWork("finish")
+        this.interruptActiveWork("finish")
         return true
     }
 
@@ -552,8 +551,8 @@ export class SubagentRunner {
         return verdict
     }
 
-    private async interruptActiveWork(action: "abort" | "finish"): Promise<void> {
-        this.activeRetryAbortController?.abort()
+    private interruptActiveWork(action: "abort" | "finish"): void {
+        this.workAbort?.abort()
         // Only an abort abandons an in-flight tool. `finish` is a cooperative
         // wind-down that still wants the current tool's result before steering the
         // next turn to attempt_completion.
@@ -562,17 +561,6 @@ export class SubagentRunner {
             this.activeApiAbort?.()
         } catch (error) {
             Logger.error(`[SubagentRunner] failed to ${action} active API stream`, error)
-        }
-
-        if (this.activeCommandExecutions > 0 && !this.abortingCommands && this.baseConfig.callbacks.cancelRunningCommandTool) {
-            this.abortingCommands = true
-            try {
-                await this.baseConfig.callbacks.cancelRunningCommandTool()
-            } catch (error) {
-                Logger.error(`[SubagentRunner] failed to ${action} running command execution`, error)
-            } finally {
-                this.abortingCommands = false
-            }
         }
     }
 
@@ -651,7 +639,7 @@ export class SubagentRunner {
         this.finishRequested = undefined
         this.completionOnly = false
         this.running = true
-        this.activeRetryAbortController = new AbortController()
+        this.workAbort = new AbortController()
         this.interruptionController = new AbortController()
         const state = new DefaultToolHandlerState()
         this.activeToolState = state
@@ -902,7 +890,7 @@ export class SubagentRunner {
                 }
                 if (this.finishRequested && !this.completionOnly) {
                     this.completionOnly = true
-                    this.activeRetryAbortController = new AbortController()
+                    this.workAbort = new AbortController()
                     conversation.push({
                         role: "user",
                         content: [{ type: "text", text: buildFinishReminder(this.finishRequested, useNativeToolCalls) }],
@@ -916,7 +904,7 @@ export class SubagentRunner {
                         config: this.baseConfig,
                         profile: generated.profile,
                         environment: workspaceMetadataEnvironmentBlock ?? undefined,
-                        signal: this.activeRetryAbortController.signal,
+                        signal: this.workAbort.signal,
                     }
                     const pressure = Math.max(usageState.lastRequest?.totalTokens ?? 0, estimateSubagentContext(compactionInput))
                     if (this.shouldCompactBeforeNextRequest(pressure, api)) {
@@ -1292,7 +1280,7 @@ export class SubagentRunner {
                         const delayMs = loopStopBackoffMs(this.consecutiveLoopStops)
                         if (delayMs > 0) {
                             try {
-                                await waitForSubagentRetry(delayMs, this.activeRetryAbortController?.signal)
+                                await waitForSubagentRetry(delayMs, this.workAbort?.signal)
                             } catch (waitError) {
                                 if (this.shouldAbort()) throw waitError
                             }
@@ -1359,7 +1347,7 @@ export class SubagentRunner {
                     })
                     if (!validCompletion) {
                         this.completionOnly = true
-                        this.activeRetryAbortController = new AbortController()
+                        this.workAbort = new AbortController()
                         conversation.push({
                             role: "user",
                             content: [{ type: "text", text: buildFinishReminder(this.finishRequested, useNativeToolCalls) }],
@@ -1704,7 +1692,7 @@ export class SubagentRunner {
                 await activeHostedServerToolLifecycle?.failDeferred(HOSTED_SERVER_TOOL_DEFERRED_ABANDONED_REASON)
             } finally {
                 this.activeApiAbort = undefined
-                this.activeRetryAbortController = undefined
+                this.workAbort = undefined
                 this.interruptionController = undefined
                 this.activeToolState = undefined
                 this.inheritedOperationSignal = undefined
@@ -1749,6 +1737,8 @@ export class SubagentRunner {
         allowedTools: ReadonlySet<DlineDefaultTool>,
     ): TaskConfig {
         const baseCallbacks = this.baseConfig.callbacks
+        // Capture this run's signal before any asynchronous validation. A retry gets its own scope.
+        const signal = this.workAbort?.signal
         const coordinator = new ToolExecutorCoordinator()
         const validator = new ToolValidator(this.baseConfig.services.ignoreController)
 
@@ -1777,18 +1767,14 @@ export class SubagentRunner {
                 sayUserReply: async () => undefined,
                 sayAndCreateMissingParamError: async (_toolName, paramName) =>
                     formatResponse.toolError(formatResponse.missingToolParameterError(paramName)),
-                executeCommandTool: async (command: string, timeoutSeconds: number | undefined, options) => {
-                    this.activeCommandExecutions += 1
-                    try {
-                        return await baseCallbacks.executeCommandTool(command, timeoutSeconds, {
-                            ...options,
-                            useBackgroundExecution: true,
-                            suppressUserInteraction: true,
-                        })
-                    } finally {
-                        this.activeCommandExecutions = Math.max(0, this.activeCommandExecutions - 1)
-                    }
-                },
+                executeCommandTool: (command, timeoutSeconds, options) =>
+                    baseCallbacks.executeCommandTool(command, timeoutSeconds, {
+                        ...options,
+                        signal,
+                        commandTs: undefined,
+                        useBackgroundExecution: true,
+                        suppressUserInteraction: true,
+                    }),
             },
         }
     }
@@ -1942,7 +1928,7 @@ export class SubagentRunner {
                 })
                 Logger.warn(`[SubagentRunner] Stream failed. Retrying attempt ${attempt + 1} after ${delayMs}ms.`, error)
                 try {
-                    await waitForSubagentRetry(delayMs, this.activeRetryAbortController?.signal)
+                    await waitForSubagentRetry(delayMs, this.workAbort?.signal)
                 } catch (waitError) {
                     if (startedBeforeFinish && this.finishRequested && !this.shouldAbort()) return
                     throw waitError

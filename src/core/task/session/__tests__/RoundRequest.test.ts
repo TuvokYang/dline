@@ -389,7 +389,7 @@ function accepted(result: TransitionResult) {
 }
 
 /** Use the durable draft, both provider adapters and the real planner. Only the provider stream is synthetic. */
-async function proposalRound(
+async function toolRound(
     declarations: readonly ExplicitInstructionDeclaration[],
     options: {
         text?: string
@@ -463,9 +463,10 @@ async function proposalRound(
             }) as unknown as TaskConfig,
     }
     const execution = new DefaultProductionToolExecutionService({ taskId: "one", config, runtime: tools })
+    const partialBlocks: unknown[] = []
     for await (const chunk of adapter.start({ draftRef, signal: s.signal, turnId })) {
         if (chunk.kind === "partial" && chunk.projection?.kind === "provider.tool_partial") {
-            expect(chunk.projection.block).toBeUndefined()
+            partialBlocks.push(chunk.projection.block)
         }
         if (chunk.kind !== "final") continue
         const { watermark } = await journal.append({
@@ -506,9 +507,15 @@ async function proposalRound(
                 surface: createDeniedSurface("detached_domain"),
                 invocation: calls[index],
             })
-        return { ...ready, calls, authority, payloads, journal, tools, run }
+        return { ...ready, calls, authority, payloads, journal, tools, run, partialBlocks }
     }
     throw new Error("Missing provider reply")
+}
+
+async function proposalRound(...args: Parameters<typeof toolRound>) {
+    const round = await toolRound(...args)
+    for (const block of round.partialBlocks) expect(block).toBeUndefined()
+    return round
 }
 
 function answerProposal(state: TaskState, blockId: string, actionId: "approve" | "reject") {
@@ -546,6 +553,57 @@ function answerProposal(state: TaskState, blockId: string, actionId: "approve" |
         }),
     )
 }
+
+it("preserves parallel scheduling and separate terminal capacity through the provider and approval paths", async () => {
+    const text = [
+        "<read_file><path>fixture.ts</path></read_file>",
+        ...["alpha", "bravo"].map((task) => `<use_subagent><task>${task}</task><context>Review</context></use_subagent>`),
+        ...["first", "second"].map(
+            (command) =>
+                `<execute_command><command>${command}</command><requires_approval>false</requires_approval><background>true</background></execute_command>`,
+        ),
+    ].join("\n")
+    const round = await toolRound([], { text })
+    expect(round.partialBlocks).toContainEqual(expect.objectContaining({ name: "read_file", partial: true }))
+    expect(round.calls.map((call) => call.toolName)).toEqual([
+        "read_file",
+        "use_subagent",
+        "use_subagent",
+        "execute_command",
+        "execute_command",
+    ])
+    let state = round.state
+    const scheduler = new TurnToolScheduler({ readConfiguredLimit: () => 3 })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const started: string[] = []
+    const jobs: Promise<unknown>[] = []
+    try {
+        for (const command of round.commands) {
+            if (command.type !== "approval.evaluate") throw new Error(`Unexpected command: ${command.type}`)
+            const approved = accepted(transition(state, { ...command, type: "approval.evaluated", approved: true }))
+            state = approved.state
+            const [run] = approved.commands
+            if (run.type !== "tool.run") throw new Error(`Unexpected command: ${run.type}`)
+            const [block] = run.blocks
+            jobs.push(
+                scheduler.schedule({
+                    turnId: run.turnId,
+                    mode: run.mode,
+                    block,
+                    run: async () => {
+                        started.push(block.blockId)
+                        await held
+                    },
+                }),
+            )
+        }
+        await vi.waitFor(() => expect(started).toEqual(round.calls.map((call) => call.dlineTid)))
+    } finally {
+        release()
+        await Promise.all(jobs)
+    }
+})
 
 describe("explicit proposal admission", () => {
     it("accepts the published new_task usage and example only with a current grant", async () => {

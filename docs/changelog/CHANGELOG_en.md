@@ -8,6 +8,7 @@
 - Added the Grok Subscription (`xai-grok`) provider with profile-scoped xAI OAuth sign-in and refresh, shared Grok model and Responses/Chat Completions protocol settings, and subscription plan, weekly/monthly quota window, and positive prepaid balance tracking.
 
 ### Changed
+- Raised the default and maximum number of concurrent tool calls from 32 to 128, preserving lower configured values and counting terminal commands separately.
 - The checkpoint menu now shows Restore Task Only first, with Restore Files Only and Restore Files & Task under More options.
 - TODO guidance now appears in a separate text block outside environment details, without internal labels.
 - Long-running item reminders now add a random 0–20% to the configured active time, for a default interval of 30–36 minutes.
@@ -17,6 +18,8 @@
 - Upgraded the xAI provider with Grok 4.7/4.6/4.5/4.3/4.20 models, `/v1/models` remote discovery, Responses API and hosted web search support, and context window, capability, banded pricing, and thinking effort controls.
 
 ### Fixed
+- Fixed forced serialization of independent subagents, reads of different files, and separate background commands in the same turn.
+- Fixed status and cancellation interference between concurrent commands and prevented cancelled subagents from starting after waiting in the queue.
 - `execute_command` now supports `task_progress` and updates the checklist only after a confirmed successful exit with code 0.
 - Only successful tool calls can update the checklist through `task_progress`; failed, denied, cancelled, or partially successful calls no longer check off items.
 - Switching Profiles now keeps the draft in the composer instead of sending it automatically.

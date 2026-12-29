@@ -18,6 +18,7 @@ import { type ConfigurableCeilings, type PermissionScopeContext, resolveLaneCont
 import { type ApprovedFilesystemCall, filesystemPaths, parseFilesystemCall } from "../../tools/filesystem/FilesystemCall"
 import { samePath } from "../../tools/filesystem/FilesystemTree"
 import type { FilesystemOperationRequest } from "../../tools/filesystem/types"
+import { parseCommandExecutionOptions } from "../../tools/handlers/command-execution-options"
 import { commandWorkspaceHint } from "../../tools/handlers/command-workdirectory"
 import { parseFollowup } from "../../tools/utils/FollowupQuestion"
 import { findReplaceTextFiles } from "../../tools/utils/replace-text-files"
@@ -48,6 +49,7 @@ export interface ToolAdmissionSnapshot {
     awayActive?: boolean
     awayCommandScope?: "workspace" | "external"
     usesCommandDefault?: boolean
+    terminalExecutionMode?: "vscodeTerminal" | "backgroundExec"
 }
 
 /** Inputs supplied by the coordinator for one registered handler. */
@@ -676,6 +678,15 @@ export function prepareRegisteredToolAdmission<T>(input: RegisteredToolAdmission
             ? resolveFilesystemCall(input.block, input.snapshot)
             : undefined
     const baseLaneContext = resolveLaneContext({ ...input.block, name: input.canonicalToolName })
+    if (input.canonicalToolName === DlineDefaultTool.FILE_READ) {
+        baseLaneContext.readCacheKey = resolveLexicalPath(input.block.params.path, input.snapshot)?.toLowerCase()
+    }
+    if (input.canonicalToolName === DlineDefaultTool.BASH) {
+        const { command, background, timeout } = input.block.params
+        baseLaneContext.standaloneTerminal =
+            input.snapshot.terminalExecutionMode === "backgroundExec" ||
+            parseCommandExecutionOptions(command ?? "", background, timeout).background
+    }
     // These are lexical resource keys, not permission evidence. The filesystem lane also excludes aliases and descendants.
     if (filesystem && !("invalid" in filesystem)) baseLaneContext.declaredWritePaths = filesystemPaths(filesystem.request)
     const admissionFor = (

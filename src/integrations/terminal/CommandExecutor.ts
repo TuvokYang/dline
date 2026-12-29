@@ -14,7 +14,6 @@
  */
 
 import { randomUUID } from "node:crypto"
-import { findLastIndex } from "@shared/array"
 import { DEFAULT_TERMINAL_COMMAND_HANDOFF_SECONDS } from "@shared/terminal-settings"
 import { markPerfPhase, recordPerfPhase, startPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
@@ -50,6 +49,12 @@ import type {
     TerminalProcessResultPromise,
 } from "./types"
 
+interface CommandHandoff {
+    readonly promise: Promise<void>
+    resolve(): void
+    state: "waiting" | "ready" | "requested"
+}
+
 /**
  * CommandExecutor - Unified command executor for all terminal modes.
  *
@@ -68,8 +73,6 @@ export class CommandExecutor {
     private readonly shellEnvironmentLoader: ShellEnvironmentConfigLoader
     private readonly workspaceRoots: readonly string[]
 
-    // Track the currently executing foreground process for cancellation
-    private currentProcess: TerminalProcessResultPromise | null = null
     private pendingTerminals = new AbortController()
     private readonly processes = new Map<string, TerminalProcessResultPromise>()
     private readonly activityIdsByFunctionId = new Map<string, string>()
@@ -78,10 +81,8 @@ export class CommandExecutor {
     private readonly commandMessageTimestamps = new Map<string, number>()
     private readonly cancellationOwners = new Map<string, CommandCancellationOwner>()
     private readonly cancelledActivityIds = new Set<string>()
-    private readonly pendingHandoffs = new Map<string, { promise: Promise<void>; resolve: () => void }>()
+    private readonly pendingHandoffs = new Map<string, CommandHandoff>()
     private releaseBackgroundCommandSettlement: (() => void) | undefined
-    private readyBackgroundHandoffActivityId: string | undefined
-    private requestedBackgroundHandoffActivityId: string | undefined
 
     private readonly handoffSeconds: number
 
@@ -180,7 +181,9 @@ export class CommandExecutor {
         timeoutSeconds: number | undefined,
         options?: CommandExecutionOptions,
     ): Promise<CommandExecutionOutcome> {
-        const { signal } = this.pendingTerminals
+        const signal = options?.signal
+            ? AbortSignal.any([this.pendingTerminals.signal, options.signal])
+            : this.pendingTerminals.signal
         const workdirectory = options?.workdirectory ?? this.cwd
         const activityId = `command_${options?.commandTs ?? Date.now()}_${this.nextActivityNumber++}`
         const executeStartedAt = performance.now()
@@ -315,13 +318,13 @@ export class CommandExecutor {
         const cancellationOwner: CommandCancellationOwner = options?.startInBackground ? "explicit" : "task"
         // Synchronous foreground commands stay in the foreground loop; the UI can
         // request a manual move to background once the handoff wait has elapsed.
-        let handoffRequest: { promise: Promise<void>; resolve: () => void } | undefined
+        let handoffRequest: CommandHandoff | undefined
         if (options?.synchronous) {
             let resolveHandoff!: () => void
             const promise = new Promise<void>((resolve) => {
                 resolveHandoff = resolve
             })
-            handoffRequest = { promise, resolve: resolveHandoff }
+            handoffRequest = { promise, resolve: resolveHandoff, state: "waiting" }
             this.pendingHandoffs.set(activityId, handoffRequest)
         }
         let activityLineCount = 0
@@ -357,12 +360,12 @@ export class CommandExecutor {
             },
         })
 
-        // Track the current foreground process until completion or background handoff.
-        this.currentProcess = process
-        const clearCurrentProcess = () => {
-            if (this.currentProcess === process) this.currentProcess = null
-            this.processes.delete(activityId)
-            this.pendingHandoffs.delete(activityId)
+        const cancel = () => {
+            void this.cancelCommand(activityId).catch((error) => Logger.error(`Failed to cancel command ${activityId}`, error))
+        }
+        const releaseProcess = () => {
+            if (!this.processes.delete(activityId)) return
+            options?.signal?.removeEventListener("abort", cancel)
             this.clearBackgroundHandoffState(activityId)
             const functionId = this.functionIdsByActivityId.get(activityId)
             if (functionId) {
@@ -372,9 +375,10 @@ export class CommandExecutor {
             this.cancellationOwners.delete(activityId)
             this.commandsByActivityId.delete(activityId)
             this.commandMessageTimestamps.delete(activityId)
+            if (this.processes.size === 0) this.callbacks.updateBackgroundCommandState(false)
         }
-        process.once("completed", clearCurrentProcess)
-        process.once("error", clearCurrentProcess)
+        process.once("completed", releaseProcess)
+        process.once("error", releaseProcess)
         process.once("completed", (details) => {
             const cancelled = this.cancelledActivityIds.has(activityId)
             const failed = !isCommandCompletionSuccessful(details)
@@ -435,6 +439,9 @@ export class CommandExecutor {
             if (cancelled) void this.markCommandMessageCancelled(activityId)
         })
 
+        options?.signal?.addEventListener("abort", cancel, { once: true })
+        if (this.processes.size === 1) this.callbacks.updateBackgroundCommandState(true)
+
         // Use shared orchestration logic
         // The StandaloneTerminalManager handles background command tracking internally
         let backgroundCommand: BackgroundCommand | undefined
@@ -469,9 +476,9 @@ export class CommandExecutor {
             handoffSeconds: this.handoffSeconds,
             handoffRequest,
             onHandoffAvailable: () => {
-                if (!this.pendingHandoffs.has(activityId)) return
-                this.readyBackgroundHandoffActivityId = activityId
-                this.requestedBackgroundHandoffActivityId = undefined
+                const pending = this.pendingHandoffs.get(activityId)
+                if (!pending) return
+                pending.state = "ready"
                 this.callbacks.onHandoffAvailabilityChanged?.()
             },
             onTimeout: markTimedOut,
@@ -547,6 +554,7 @@ export class CommandExecutor {
                 }
                 // A successful handoff detaches the command from the foreground Task
                 // lifecycle while preserving explicit command/activity cancellation.
+                options?.signal?.removeEventListener("abort", cancel)
                 this.cancellationOwners.set(activityId, "explicit")
                 this.callbacks.updateCommandActivity?.(activityId, {
                     cancellationOwner: "explicit",
@@ -601,14 +609,14 @@ export class CommandExecutor {
                     error: undefined,
                     lineCount: activityLineCount,
                 })
-                clearCurrentProcess()
+                releaseProcess()
                 return {
                     userRejected: true,
                     result: "Command was cancelled by the user.",
                     completed: false,
                 }
             }
-            clearCurrentProcess()
+            releaseProcess()
             const message = error instanceof Error ? error.message : String(error)
             this.callbacks.updateCommandActivity?.(activityId, {
                 status: "failed",
@@ -680,45 +688,37 @@ export class CommandExecutor {
         }
     }
 
-    /** Cancel exactly one command by its stable activity identity. */
-    /**
-     * Move a synchronous foreground command to background tracking on request.
-     * Returns false when the activity is not awaiting a manual handoff.
-     */
+    /** Request only the named command, even if another one became eligible meanwhile. */
     async requestBackgroundHandoff(activityId: string): Promise<boolean> {
         const pending = this.pendingHandoffs.get(activityId)
-        if (!pending || this.readyBackgroundHandoffActivityId !== activityId) return false
-        this.pendingHandoffs.delete(activityId)
-        this.requestedBackgroundHandoffActivityId = activityId
+        if (pending?.state !== "ready") return false
+        pending.state = "requested"
         this.callbacks.onHandoffAvailabilityChanged?.()
         pending.resolve()
         return true
     }
 
-    /** Return the exact foreground command currently eligible for manual background handoff. */
+    /** The footer shows the newest eligible command until it settles or moves. */
     getReadyBackgroundHandoffActivityId(): string | undefined {
-        return this.readyBackgroundHandoffActivityId
+        let latest: string | undefined
+        for (const [id, handoff] of this.pendingHandoffs) {
+            if (handoff.state !== "waiting") latest = id
+        }
+        return latest
     }
 
-    /** Return whether the eligible handoff has been accepted and is transitioning. */
     isBackgroundHandoffRequested(activityId: string): boolean {
-        return this.requestedBackgroundHandoffActivityId === activityId
+        return this.pendingHandoffs.get(activityId)?.state === "requested"
     }
 
-    /** Clear one command's projected handoff action after completion, failure, or successful handoff. */
     private clearBackgroundHandoffState(activityId: string): void {
-        let changed = false
-        if (this.readyBackgroundHandoffActivityId === activityId) {
-            this.readyBackgroundHandoffActivityId = undefined
-            changed = true
-        }
-        if (this.requestedBackgroundHandoffActivityId === activityId) {
-            this.requestedBackgroundHandoffActivityId = undefined
-            changed = true
-        }
-        if (changed) this.callbacks.onHandoffAvailabilityChanged?.()
+        const handoff = this.pendingHandoffs.get(activityId)
+        if (!handoff) return
+        this.pendingHandoffs.delete(activityId)
+        if (handoff.state !== "waiting") this.callbacks.onHandoffAvailabilityChanged?.()
     }
 
+    /** Cancel exactly one command by its stable activity identity. */
     async cancelCommand(activityId: string): Promise<boolean> {
         const process = this.processes.get(activityId)
         if (!process?.terminate || !this.markCancellationRequested(activityId)) return false
@@ -768,7 +768,6 @@ export class CommandExecutor {
     private markCancellationRequested(activityId: string): boolean {
         if (this.cancelledActivityIds.has(activityId)) return false
         this.cancelledActivityIds.add(activityId)
-        this.pendingHandoffs.delete(activityId)
         this.clearBackgroundHandoffState(activityId)
         this.callbacks.updateCommandActivity?.(activityId, {
             status: "cancelling",
@@ -777,15 +776,7 @@ export class CommandExecutor {
         return true
     }
 
-    /**
-     * Cancel all running commands (both foreground and background).
-     *
-     * This method cancels:
-     * 1. All detached background commands (those that were "proceeded while running")
-     * 2. The current foreground process (if one is actively running)
-     *
-     * @returns true if any commands were cancelled, false otherwise
-     */
+    /** Explicit cancellation includes commands already handed to background tracking. */
     async cancelBackgroundCommand(): Promise<boolean> {
         return this.cancelCommands()
     }
@@ -800,67 +791,11 @@ export class CommandExecutor {
         // Waiting acquisitions have no process or activity to cancel yet.
         this.pendingTerminals.abort()
         this.pendingTerminals = new AbortController()
-        let cancelled = false
-
-        // 1. Cancel detached background commands owned by this lifecycle.
-        // The manager may be shared with other tasks, so the task identity is part
-        // of the scope: cancelling this task must never terminate another task's work.
-        const runningCommands = this.standaloneManager.getRunningBackgroundCommands({
-            cancellationOwner,
-            taskId: this.taskId,
-        })
-        const detachedActivityIds = new Set<string>()
-        for (const cmd of runningCommands) {
-            if (!this.markCancellationRequested(cmd.id)) continue
-            const commandTs = this.commandMessageTimestamps.get(cmd.id)
-            if (await this.standaloneManager.cancelBackgroundCommand(cmd.id)) {
-                await this.markCommandMessageCancelled(cmd.id, commandTs)
-                detachedActivityIds.add(cmd.id)
-                cancelled = true
-                // The command line is user content; only its identity is logged.
-                Logger.info(`Cancelled background command: activityId=${cmd.id}`)
-            } else {
-                this.cancelledActivityIds.delete(cmd.id)
-            }
-        }
-
-        // 2. Cancel the current foreground process when it was not already terminated as detached work.
-        const currentActivity = [...this.processes.entries()].find(([, process]) => process === this.currentProcess)
-        const currentOwner = currentActivity ? this.cancellationOwners.get(currentActivity[0]) : undefined
-        if (currentActivity && detachedActivityIds.has(currentActivity[0])) {
-            this.currentProcess = null
-        } else if (currentActivity && (!cancellationOwner || currentOwner === cancellationOwner)) {
-            if (await this.cancelCommand(currentActivity[0])) {
-                this.currentProcess = null
-                cancelled = true
-                Logger.info("Cancelled foreground command")
-            }
-        }
-
-        // 3. Update UI state and notify user by modifying existing message
-        // We modify the previous command_output message instead of sending a new say()
-        // to avoid interfering with any pending ask() dialogs (which would cause
-        // "Current ask promise was ignored" errors)
-        if (cancelled) {
-            this.callbacks.updateBackgroundCommandState(false)
-
-            // Wait for terminal buffers to flush before updating the message
-            // This prevents the cancellation notice from appearing in the middle of output
-            await new Promise((resolve) => setTimeout(resolve, 300))
-
-            // Find the last command_output message and update it
-            const messages = this.callbacks.getClineMessages()
-            const lastCommandOutputIndex = findLastIndex(messages, (m) => m.ask === "command_output")
-            if (lastCommandOutputIndex !== -1) {
-                const existingText = messages[lastCommandOutputIndex].text || ""
-                const cancellationNotice = "\n\nCommand(s) cancelled by user."
-                await this.callbacks.updateClineMessage(lastCommandOutputIndex, {
-                    text: existingText + cancellationNotice,
-                })
-            }
-        }
-
-        return cancelled
+        // Snapshot this executor's own activities before termination can remove them.
+        // An explicit handoff changes the owner but keeps the same activity and process.
+        const targets = [...this.cancellationOwners].filter(([, owner]) => !cancellationOwner || owner === cancellationOwner)
+        const results = await Promise.all(targets.map(([id]) => this.cancelCommand(id)))
+        return results.some(Boolean)
     }
 
     /**
@@ -884,7 +819,6 @@ export class CommandExecutor {
         this.cancelledActivityIds.clear()
         for (const handoff of this.pendingHandoffs.values()) handoff.resolve()
         this.pendingHandoffs.clear()
-        this.currentProcess = null
 
         if (!this.ownsStandaloneManager) return
         try {
@@ -896,13 +830,7 @@ export class CommandExecutor {
 
     /** Return whether any active command is owned by the Task lifecycle. */
     hasTaskOwnedCommand(): boolean {
-        const taskOwned = this.standaloneManager.getRunningBackgroundCommands({
-            cancellationOwner: "task",
-            taskId: this.taskId,
-        })
-        if (taskOwned.length > 0) return true
-        const currentActivity = [...this.processes.entries()].find(([, process]) => process === this.currentProcess)
-        return Boolean(currentActivity && this.cancellationOwners.get(currentActivity[0]) === "task")
+        return [...this.cancellationOwners.values()].includes("task")
     }
 
     /**

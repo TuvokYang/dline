@@ -286,12 +286,8 @@ const USER_SETTINGS_FIELDS = {
     showFeatureTips: { default: true as boolean },
     showActiveTasksInEnvDetails: { default: true as boolean },
 
-    // Concurrency ceilings. These are two independent budgets: tool calls
-    // contend for local editor, terminal and browser resources, while subagents
-    // contend for provider capacity. Throttling a saturated provider must not
-    // force local tool work to run serially, so neither limit derives from the
-    // other. Both are clamped on read, because a persisted or remote value can
-    // be out of range while the running limit must always be usable.
+    // Independent limits for non-terminal tool calls and subagent runs. Clamp on
+    // read as well as write because persisted or remote values may be out of range.
     maxParallelToolCalls: { default: DEFAULT_MAX_PARALLEL_TOOL_CALLS as number },
     maxParallelSubagents: { default: DEFAULT_MAX_PARALLEL_SUBAGENTS as number },
 

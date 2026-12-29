@@ -6,11 +6,8 @@ import {
     hasDeclaredLaneAssignment,
     LANE_BROWSER_SESSION,
     LANE_DIFF_EDITOR,
-    LANE_FILE_READ_ACCOUNTING,
     LANE_FILESYSTEM,
-    LANE_FOREGROUND_TERMINAL,
     LANE_MCP_NOTIFICATIONS,
-    LANE_SUBAGENT_EXECUTION,
     LANE_USER_INTERACTION,
     lanesAreCompatible,
     MCP_SCOPED_TOOLS,
@@ -147,25 +144,11 @@ describe("tool lanes", () => {
             expect(lanesAreCompatible(patch, overlapsSecondFileOnly)).toBe(false)
         })
 
-        it("keeps subagent entry points off each other, because both own one flag", () => {
-            const single = resolveToolLanes(DlineDefaultTool.USE_SUBAGENT)
-            const batch = resolveToolLanes(DlineDefaultTool.USE_SUBAGENTS)
-
-            expect(single).toContain(LANE_SUBAGENT_EXECUTION)
-            expect(batch).toContain(LANE_SUBAGENT_EXECUTION)
-            // The first to finish clears taskState.isExecutingSubagent while the
-            // second is still running, so they cannot overlap.
-            expect(lanesAreCompatible(single, batch)).toBe(false)
-        })
-
-        it("serialises file reads because they share the read accounting cache", () => {
-            const first = resolveToolLanes(DlineDefaultTool.FILE_READ)
-            const second = resolveToolLanes(DlineDefaultTool.FILE_READ)
-
-            expect(first).toEqual([LANE_FILE_READ_ACCOUNTING])
-            expect(lanesAreCompatible(first, second)).toBe(false)
-            // A search is unaffected; it does not touch that cache.
-            expect(lanesAreCompatible(first, resolveToolLanes(DlineDefaultTool.SEARCH))).toBe(true)
+        it("orders only reads that update the same counter", () => {
+            const read = (readCacheKey: string) => resolveToolLanes(DlineDefaultTool.FILE_READ, { readCacheKey })
+            expect(lanesAreCompatible(read("/repo/a"), read("/repo/a"))).toBe(false)
+            expect(lanesAreCompatible(read("/repo/a"), read("/repo/b"))).toBe(true)
+            expect(lanesAreCompatible(read("/repo/a"), resolveToolLanes(DlineDefaultTool.SEARCH))).toBe(true)
         })
 
         it("shares a browser lane that excludes unrelated tools", () => {
@@ -178,12 +161,18 @@ describe("tool lanes", () => {
             expect(lanesAreCompatible(browser, read)).toBe(true)
         })
 
-        it("separates commands by the foreground terminal", () => {
-            const run = resolveToolLanes(DlineDefaultTool.BASH)
-            const kill = resolveToolLanes(DlineDefaultTool.KILL_COMMAND)
-
-            expect(run).toContain(LANE_FOREGROUND_TERMINAL)
-            expect(lanesAreCompatible(run, kill)).toBe(false)
+        it("allows targeted cancellation and delegation alongside independent running calls", () => {
+            const command = resolveToolLanes(DlineDefaultTool.BASH)
+            const single = resolveToolLanes(DlineDefaultTool.USE_SUBAGENT)
+            const batch = resolveToolLanes(DlineDefaultTool.USE_SUBAGENTS)
+            const external = resolveToolLanes(DlineDefaultTool.BASH, { standaloneTerminal: true })
+            expect(lanesAreCompatible(command, command)).toBe(false)
+            expect(lanesAreCompatible(command, external)).toBe(true)
+            expect(lanesAreCompatible(external, external)).toBe(true)
+            expect(lanesAreCompatible(command, resolveToolLanes(DlineDefaultTool.KILL_COMMAND))).toBe(true)
+            expect(lanesAreCompatible(single, single)).toBe(true)
+            expect(lanesAreCompatible(single, batch)).toBe(true)
+            expect(lanesAreCompatible(batch, batch)).toBe(true)
         })
 
         it("separates MCP calls per server", () => {

@@ -330,6 +330,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
                 ? { todoRevision: this.options.toolState.focusChainTiming?.revision ?? 0 }
                 : {}),
             cwd: cwd ?? this.defaultCwd,
+            terminalExecutionMode: this.options.stateManager.getGlobalStateKey("vscodeTerminalExecutionMode"),
             workspaceRoots: workspaceRoots?.length ? workspaceRoots.map((root) => root.path) : [this.options.cwd],
             workspaceRootEntries: workspaceRoots?.map((root) => ({
                 name: root.name || path.basename(root.path),

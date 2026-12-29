@@ -518,6 +518,8 @@ export interface CommandExecutorCallbacks {
  * Optional per-command execution behavior overrides.
  */
 export interface CommandExecutionOptions {
+    /** Cancel this invocation while acquiring a terminal or running before handoff. */
+    signal?: AbortSignal
     /** Canonical function identity of the execute_command tool call. */
     functionId?: string
     /** Canonical directory in which the command must execute. */

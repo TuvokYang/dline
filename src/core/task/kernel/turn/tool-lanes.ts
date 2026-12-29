@@ -8,9 +8,8 @@ import { KernelToolId } from "./tool-identities"
  * two writes to different paths still collide, because the editor they drive is
  * a single Task-level instance holding per-edit state.
  *
- * Lanes are strings rather than an enum because two of them are parameterised
- * by a runtime value — the MCP server name and the resolved write path — and
- * those cannot be enumerated ahead of time.
+ * Resource keys such as MCP server names and file paths are not enumerable
+ * ahead of time.
  */
 export type ToolLane = string
 
@@ -26,7 +25,7 @@ const LANE_PREVIEW = "preview"
 /** The shared browser session, which unrelated tools also close and replace. */
 export const LANE_BROWSER_SESSION = "browser-session"
 
-/** The foreground terminal, which is one visible device with ordered output. */
+/** Only commands sharing the visible VS Code terminal require this lane. */
 export const LANE_FOREGROUND_TERMINAL = "foreground-terminal"
 
 /** The single user-interaction slot the reducer permits. */
@@ -46,22 +45,8 @@ export const LANE_MCP_NOTIFICATIONS = "mcp-notifications"
 /** Conservative lane for write fan-out whose final targets are discovered at execution time. */
 export const LANE_DYNAMIC_WRITE_FANOUT = "dynamic-write-fanout"
 
-/**
- * The task-level subagent execution flag.
- *
- * Both subagent paths set `taskState.isExecutingSubagent` on entry and clear it
- * in `finally`, so two overlapping outer subagent tools would have the first to
- * finish clear the flag while the second is still running.
- */
-export const LANE_SUBAGENT_EXECUTION = "subagent-execution"
-
-/**
- * The shared file-read accounting cache.
- *
- * Read handlers perform a read/increment/write against one cache, so concurrent
- * reads of the same file can both observe no entry and each store a first read.
- */
-export const LANE_FILE_READ_ACCOUNTING = "file-read-accounting"
+/** Only reads updating the same file's counter need to wait for one another. */
+const LANE_FILE_READ_ACCOUNTING = "file-read-accounting"
 
 /** One MCP server connection, which serialises its own request stream. */
 export function mcpServerLane(serverName: string): ToolLane {
@@ -82,6 +67,10 @@ export function writePathLane(canonicalPath: string): ToolLane {
 export interface ToolLaneContext {
     /** Resolved MCP server name, for tools that address one server. */
     mcpServerName?: string
+    /** Lexical absolute path, normalized like the read handler's cache key. */
+    readCacheKey?: string
+    /** Explicit background commands and Background Exec each use an independent process. */
+    standaloneTerminal?: boolean
     /**
      * Canonical absolute write paths this execution will modify.
      *
@@ -136,24 +125,6 @@ const STATIC_LANES: Partial<Record<KernelToolId, readonly ToolLane[]>> = {
     // so a concurrent action would address a session that no longer exists.
     [KernelToolId.BROWSER]: [LANE_BROWSER_SESSION],
 
-    // Command execution owns the foreground terminal device.
-    //
-    // A command can also rewrite files it never named, which no lane here can
-    // express. That reach is deliberately not contained by an exclusivity lane:
-    // the prompt discourages it today, and the intended mechanisms are the AI
-    // approver and a command sandbox allowlist. Serialising every command
-    // against every edit would be a large standing cost for a guarantee this
-    // lane cannot actually provide.
-    [KernelToolId.BASH]: [LANE_FOREGROUND_TERMINAL],
-    [KernelToolId.KILL_COMMAND]: [LANE_FOREGROUND_TERMINAL],
-
-    // Both subagent entry points own the same task-level execution flag.
-    [KernelToolId.USE_SUBAGENT]: [LANE_SUBAGENT_EXECUTION],
-    [KernelToolId.USE_SUBAGENTS]: [LANE_SUBAGENT_EXECUTION],
-
-    // Read handlers share the file-read accounting cache.
-    [KernelToolId.FILE_READ]: [LANE_FILE_READ_ACCOUNTING],
-
     // MCP calls drain the hub-wide notification queue around their request.
     [KernelToolId.MCP_USE]: [LANE_MCP_NOTIFICATIONS],
 
@@ -188,6 +159,11 @@ const STATIC_LANES: Partial<Record<KernelToolId, readonly ToolLane[]>> = {
 export function resolveToolLanes(toolName: string, context: ToolLaneContext = {}): ToolLane[] {
     const lanes = new Set<ToolLane>(STATIC_LANES[toolName as KernelToolId] ?? [])
 
+    if (toolName === KernelToolId.BASH && !context.standaloneTerminal) lanes.add(LANE_FOREGROUND_TERMINAL)
+    if (toolName === KernelToolId.FILE_READ) {
+        const key = context.readCacheKey
+        lanes.add(key ? `${LANE_FILE_READ_ACCOUNTING}:${key}` : LANE_FILE_READ_ACCOUNTING)
+    }
     if (context.mcpServerName) {
         lanes.add(mcpServerLane(context.mcpServerName))
     }
@@ -245,11 +221,15 @@ export const PATH_SCOPED_TOOLS: ReadonlySet<KernelToolId> = new Set([
 /**
  * Tools that are free of exclusivity constraints.
  *
- * Membership is an assertion that the tool touches no shared mutable runtime
- * resource. It exists so a newly added tool fails the coverage check rather
- * than silently defaulting to unrestricted concurrency.
+ * These calls need no exclusive resource at turn admission. Their own capacity
+ * limits and per-invocation ownership still apply.
  */
 export const UNRESTRICTED_TOOLS: ReadonlySet<KernelToolId> = new Set([
+    // Cancellation targets one activity and never acquires a terminal.
+    KernelToolId.KILL_COMMAND,
+    // Both entry points acquire the same task-wide budget per child, not per batch.
+    KernelToolId.USE_SUBAGENT,
+    KernelToolId.USE_SUBAGENTS,
     KernelToolId.LEGACY_READ_PREVIEW,
     KernelToolId.SEARCH,
     KernelToolId.LIST_FILES,
@@ -278,6 +258,8 @@ export const UNRESTRICTED_TOOLS: ReadonlySet<KernelToolId> = new Set([
 export function hasDeclaredLaneAssignment(toolName: string): boolean {
     const tool = toolName as KernelToolId
     return (
+        tool === KernelToolId.BASH ||
+        tool === KernelToolId.FILE_READ ||
         STATIC_LANES[tool] !== undefined ||
         MCP_SCOPED_TOOLS.has(tool) ||
         PATH_SCOPED_TOOLS.has(tool) ||

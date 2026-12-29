@@ -14,6 +14,8 @@ export interface CreateSubagentRunnerOptions extends AntigravitySubagentRunnerOp
 /** Only explicit bindings are pinned. A default retry still follows Act. */
 export interface BoundSubagentRunner {
     readonly runner: SubagentRunnerLike
+    /** The activity's current attempt may be cancelled before the runner starts. */
+    admissionSignal?: AbortSignal
     readonly profileId?: string
     readonly profileName?: string
 }

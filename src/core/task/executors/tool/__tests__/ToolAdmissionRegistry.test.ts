@@ -2,6 +2,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { ToolUse } from "@core/assistant-message"
+import type { IgnoreController } from "@core/ignore/IgnoreController"
 import { resolveWorkspacePath } from "@core/workspace"
 import { WorkspaceRootManager } from "@core/workspace/WorkspaceRootManager"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
@@ -17,6 +18,7 @@ import { GenerateImageToolHandler } from "../../../tools/handlers/GenerateImageT
 import { UseMcpToolHandler } from "../../../tools/handlers/UseMcpToolHandler"
 import { WebFetchToolHandler } from "../../../tools/handlers/WebFetchToolHandler"
 import { ToolExecutorCoordinator } from "../../../tools/ToolExecutorCoordinator"
+import { ToolValidator } from "../../../tools/ToolValidator"
 import { ProductionApprovalPolicyAdapter } from "../../policy/ProductionApprovalPolicyAdapter"
 import { planProductionTool, planProviderTool } from "../production/ProductionToolPlanner"
 import {
@@ -24,6 +26,7 @@ import {
     reviewRegisteredToolBoundary,
     type ToolAdmissionSnapshot,
 } from "../ToolAdmissionRegistry"
+import { TurnToolScheduler } from "../TurnToolScheduler"
 
 function snapshot(overrides: Partial<ToolAdmissionSnapshot> = {}): ToolAdmissionSnapshot {
     return {
@@ -58,6 +61,57 @@ function block(name: DlineDefaultTool, params: ToolUse["params"]): ToolUse {
 }
 
 describe("ToolAdmissionRegistry", () => {
+    it.each([
+        "backgroundExec",
+        "vscodeTerminal",
+    ] as const)("starts independent calls in %s without sharing a shell or read counter", async (terminalExecutionMode) => {
+        const coordinator = new ToolExecutorCoordinator()
+        const validator = new ToolValidator({} as IgnoreController)
+        const agent = { task: "Inspect", context: "Local fixture" }
+        const calls = [
+            block(DlineDefaultTool.BASH, { command: "first", requires_approval: "false", synchronous: "true" }),
+            block(DlineDefaultTool.BASH, { command: "second", requires_approval: "false", synchronous: "true" }),
+            block(DlineDefaultTool.USE_SUBAGENT, agent),
+            block(DlineDefaultTool.USE_SUBAGENT, { ...agent, task: "Review" }),
+            block(DlineDefaultTool.USE_SUBAGENTS, { subagents: JSON.stringify([agent]) }),
+            block(DlineDefaultTool.FILE_READ, { path: "src/a.ts" }),
+            block(DlineDefaultTool.FILE_READ, { path: "./src/../src/a.ts" }),
+            block(DlineDefaultTool.FILE_READ, { path: "src/b.ts" }),
+            block(DlineDefaultTool.BASH, { command: "third", requires_approval: "false", background: "true" }),
+            block(DlineDefaultTool.BASH, { command: "fourth", requires_approval: "false", background: "true" }),
+        ]
+        for (const name of new Set(calls.map((call) => call.name))) {
+            coordinator.registerByName(name as DlineDefaultTool, validator)
+        }
+        const scheduler = new TurnToolScheduler({ readConfiguredLimit: () => undefined })
+        const started = new Set<number>()
+        let release!: () => void
+        const held = new Promise<void>((resolve) => (release = resolve))
+        const jobs = calls.map((call, index) => {
+            const blockId = `block-${index}`
+            const tool = { ...call, dline_tid: blockId, function_id: `call-${index}`, ts: index + 1 }
+            const plan = planProductionTool(coordinator, tool, snapshot({ terminalExecutionMode, blanket: { approveAll: true } }))
+            expect(plan.approval.kind).toBe("automatic")
+            return scheduler.schedule({
+                mode: "parallel",
+                turnId: "turn",
+                block: { ...plan, index, blockId, invocationRef: `ref-${index}` },
+                run: async () => {
+                    started.add(index)
+                    await held
+                },
+            })
+        })
+        try {
+            const expected = terminalExecutionMode === "backgroundExec" ? [0, 1, 2, 3, 4, 5, 7, 8, 9] : [0, 2, 3, 4, 5, 7, 8, 9]
+            await vi.waitFor(() => expect([...started]).toEqual(expected))
+        } finally {
+            release()
+            await Promise.all(jobs)
+        }
+        expect(started.size).toBe(calls.length)
+    })
+
     it.each([
         { question: " ", options: '["A","B"]' },
         { question: "Which?", options: undefined },
