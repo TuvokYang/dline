@@ -54,6 +54,24 @@ describe("Profile limits", () => {
 })
 
 describe("applyTaskRuntimeOverrides", () => {
+    it("applies a zero budget to a migrated Profile without editing its catalog entry", () => {
+        const profile = ApiProfile.create({
+            provider: "gemini",
+            modelId: "legacy-budget",
+            modelInfo: {
+                id: "legacy-budget",
+                capabilities: { thinking: { supported: true, mode: "budget", canDisable: true } },
+            },
+        })
+        const runtime = applyTaskRuntimeOverrides(
+            profile,
+            { planModeReasoningOverride: { kind: "budget", budgetTokens: 0 } },
+            "plan",
+        )
+        expect(runtime.gemini?.reasoning).toMatchObject({ enableThinking: false, thinkingBudget: 0 })
+        expect(profile.gemini).toBeUndefined()
+    })
+
     it.each([
         "openai",
         "azure-openai",

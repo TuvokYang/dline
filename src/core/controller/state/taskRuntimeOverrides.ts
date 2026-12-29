@@ -4,6 +4,7 @@ import { resolveProfileReference } from "@core/profiles/profile-binding"
 import type { ApiConfiguration } from "@shared/api"
 import type { Settings as ProtoSettings } from "@shared/proto/dline/state"
 import { validTaskModel } from "@shared/providers/task-model"
+import type { SpawnOverrides } from "@shared/spawn-task"
 import type { SettingsKey } from "@shared/storage/state-keys"
 import type { Mode } from "@shared/storage/types"
 import {
@@ -62,6 +63,18 @@ const MODE_FIELDS: Record<Mode, ModeFieldNames> = {
         serviceTierKind: "actModeServiceTierOverrideKind",
         serviceTier: "actModeServiceTierOverrideTier",
     },
+}
+
+/** Only the startup mode receives the overrides accepted with this spawn approval. */
+export function spawnRuntimeSettings(mode: Mode, overrides: SpawnOverrides = {}) {
+    const fields = MODE_FIELDS[mode]
+    const { modelId, effort, budgetTokens, serviceTier } = overrides
+    return {
+        ...(modelId && { [fields.model]: modelId }),
+        ...(effort && { [fields.reasoningKind]: "effort", [fields.reasoningEffort]: effort }),
+        ...(budgetTokens !== undefined && { [fields.reasoningKind]: "budget", [fields.thinkingBudget]: budgetTokens }),
+        ...(serviceTier && { [fields.serviceTierKind]: "tier", [fields.serviceTier]: serviceTier }),
+    }
 }
 
 /** Parse and validate every mode-scoped Task runtime override before any state mutation. */

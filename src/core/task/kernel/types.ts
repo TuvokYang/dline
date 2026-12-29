@@ -839,6 +839,8 @@ export interface ToolRunBlock {
     readonly lanes: readonly string[]
     readonly turnEnding: boolean
     readonly invocationRef: string
+    /** Selection of the accepted approval, distinct from provider-visible feedback. */
+    readonly approvalSelectionRef?: string
 }
 export type ToolRunCommand = CommandBase & {
     readonly type: "tool.run"

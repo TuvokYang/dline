@@ -48,6 +48,11 @@ export const rowsEn = {
     "chatRows.header.newTask": "New task",
     "chatRows.header.spawnTask": ({ ask }: { ask: boolean }) =>
         ask ? `${appName} wants to spawn an independent task:` : "Independent task",
+    "chatRows.spawn.profile": "Independent task Profile",
+    "chatRows.spawn.choose": "Select the independent task Profile",
+    "chatRows.spawn.selected": "Selected Profile",
+    "chatRows.spawn.approved": "Approved",
+    "chatRows.spawn.invalid": "The selected Profile or its runtime options are no longer available. Review them and try again.",
     "chatRows.header.condense": "Condense conversation",
     "chatRows.header.reportBug": "GitHub issue draft",
     "chatRows.shellIntegration.warning": ({ timeout, profile }: { timeout: string; profile: string }) =>

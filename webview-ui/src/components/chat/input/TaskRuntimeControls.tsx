@@ -5,13 +5,23 @@ import { Select, SelectItem, SelectTrigger, SelectValue } from "@components/ui/s
 import { Tooltip, TooltipContent, TooltipTrigger } from "@components/ui/tooltip"
 import { useExtensionState } from "@context/ExtensionStateContext"
 import { draftForProfile, useTaskDraftRuntime } from "@context/TaskDraftRuntimeContext"
+import type { ApiProfile } from "@shared/proto/dline/profile"
 import type { Settings } from "@shared/proto/dline/state"
 import { resolveProfileModelId, resolveProfileModelInfo } from "@shared/providers/profile-model-info"
 import { taskModelId, withTaskModel } from "@shared/providers/task-model"
 import { resolveThinkingBudgetBounds } from "@shared/providers/thinking-budget"
 import type { OpenAiServiceTier } from "@shared/storage/types"
-import { profileServiceTierEnabled, resolveProfileServiceTier } from "@shared/task-provider-overrides"
-import { resolveProfileReasoningConfig, resolveTaskThinkingConfig, validateTaskReasoningOverride } from "@shared/task-reasoning"
+import {
+    profileServiceTierEnabled,
+    resolveProfileServiceTier,
+    type TaskServiceTierOverride,
+} from "@shared/task-provider-overrides"
+import {
+    resolveProfileReasoningConfig,
+    resolveTaskThinkingConfig,
+    type TaskReasoningOverride,
+    validateTaskReasoningOverride,
+} from "@shared/task-reasoning"
 import { BrainIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
@@ -23,32 +33,111 @@ import { TaskServiceTierControl } from "./TaskServiceTierControl"
 
 /** Task-local model, reasoning and service-tier controls for the chat input toolbar. */
 export function TaskRuntimeControls() {
-    const { t } = useUiTranslation()
     const { apiConfiguration, taskLockStatus, mode, taskViewState } = useExtensionState()
     const { profiles, loaded, error: loadError } = useApiProfiles()
     const draftRuntime = useTaskDraftRuntime()
-    const [errorState, setError] = useState<RuntimeControlError>()
-    const error = errorState ? runtimeControlErrorText(errorState, t) : undefined
 
     const taskId = taskViewState?.taskId
     const profileId = mode === "plan" ? apiConfiguration?.planModeProfileId : apiConfiguration?.actModeProfileId
     const profileName = mode === "plan" ? apiConfiguration?.planModeProfile : apiConfiguration?.actModeProfile
     const binding = resolveProfileDisplayState({ profiles, loaded, error: loadError, profileId, profileName })
     const base = binding.kind === "selected" ? binding.profile : undefined
-    const draft = taskId ? undefined : draftForProfile(draftRuntime?.drafts, mode, base?.id)
-    const override = taskId ? taskModelId(apiConfiguration, mode) : draft?.modelOverride
+    if (!base || (!taskId && !draftRuntime)) return null
+    const draft = taskId ? undefined : draftForProfile(draftRuntime?.drafts, mode, base.id)
+    const plan = mode === "plan"
+    const commit = async (settings: Partial<Settings>) => {
+        if (taskId) await updateTaskSettings(taskId, settings)
+    }
+    return (
+        <RuntimePicker
+            base={base}
+            disabled={taskLockStatus?.isLocked === true}
+            key={`${taskId ?? "draft"}:${mode}:${base.id}:${base.provider}`}
+            onModel={async (model) => {
+                if (!taskId) return draftRuntime?.selectModel(mode, base.id, model || undefined)
+                await commit(plan ? { planModeModelOverride: model } : { actModeModelOverride: model })
+            }}
+            onReasoning={async (reasoning) => {
+                if (!taskId) return draftRuntime?.selectReasoning(mode, base.id, reasoning)
+                if (reasoning.kind === "effort") {
+                    await commit(
+                        plan
+                            ? { planModeReasoningOverrideKind: "effort", planModeReasoningOverrideEffort: reasoning.effort }
+                            : { actModeReasoningOverrideKind: "effort", actModeReasoningOverrideEffort: reasoning.effort },
+                    )
+                } else {
+                    await commit(
+                        plan
+                            ? { planModeReasoningOverrideKind: "budget", planModeThinkingBudgetTokens: reasoning.budgetTokens }
+                            : { actModeReasoningOverrideKind: "budget", actModeThinkingBudgetTokens: reasoning.budgetTokens },
+                    )
+                }
+            }}
+            onTier={async (tier) => {
+                if (!taskId) return draftRuntime?.selectServiceTier(mode, base.id, { kind: "tier", tier })
+                await commit(
+                    plan
+                        ? { planModeServiceTierOverrideKind: "tier", planModeServiceTierOverrideTier: tier }
+                        : { actModeServiceTierOverrideKind: "tier", actModeServiceTierOverrideTier: tier },
+                )
+            }}
+            override={taskId ? taskModelId(apiConfiguration, mode) : draft?.modelOverride}
+            reasoningOverride={
+                taskId
+                    ? plan
+                        ? apiConfiguration?.planModeReasoningOverride
+                        : apiConfiguration?.actModeReasoningOverride
+                    : draft?.reasoningOverride
+            }
+            serviceTierOverride={
+                taskId
+                    ? plan
+                        ? apiConfiguration?.planModeServiceTierOverride
+                        : apiConfiguration?.actModeServiceTierOverride
+                    : draft?.serviceTierOverride
+            }
+        />
+    )
+}
+
+interface RuntimePickerProps {
+    base: ApiProfile
+    disabled?: boolean
+    override?: string
+    reasoningOverride?: TaskReasoningOverride
+    serviceTierOverride?: TaskServiceTierOverride
+    onModel: (id: string) => Promise<void>
+    onReasoning: (value: { kind: "effort"; effort: string } | { kind: "budget"; budgetTokens: number }) => Promise<void>
+    onTier: (tier: OpenAiServiceTier) => Promise<void>
+    onInvalidBudget?: (invalid: boolean) => void
+}
+
+/** Model capabilities and controls are shared; the caller owns the destination of edits. */
+export function RuntimePicker({
+    base,
+    disabled = false,
+    override,
+    reasoningOverride,
+    serviceTierOverride,
+    onModel,
+    onReasoning,
+    onTier,
+    onInvalidBudget,
+}: RuntimePickerProps) {
+    const { t } = useUiTranslation()
+    const [errorState, setError] = useState<RuntimeControlError>()
+    const error = errorState ? runtimeControlErrorText(errorState, t) : undefined
     const {
         models: providerModels,
         defaultModelId: providerDefaultModelId,
         options,
         modelRefresh,
-    } = useProviderModelOptions(taskId || draftRuntime ? base : undefined)
-    const profile = base && withTaskModel(base, override, { models: providerModels, defaultModelId: providerDefaultModelId })
-    const effectiveModelInfo = profile
-        ? resolveProfileModelInfo(profile, { models: providerModels, defaultModelId: providerDefaultModelId })
-        : undefined
-    const profileReasoning = resolveProfileReasoningConfig(profile, effectiveModelInfo?.capabilities)
-    const thinking = resolveTaskThinkingConfig(effectiveModelInfo?.capabilities)
+    } = useProviderModelOptions(base)
+    const catalog = { models: providerModels, defaultModelId: providerDefaultModelId }
+    const profile = withTaskModel(base, override, catalog)
+    const { capabilities } = resolveProfileModelInfo(profile, catalog)
+    const profileReasoning = resolveProfileReasoningConfig(profile, capabilities)
+    const thinking = resolveTaskThinkingConfig(capabilities)
     const effortLevels = (thinking?.effortLevels ?? []).filter((effort) => thinking?.canDisable !== false || effort !== "none")
     const budgetBounds = thinking ? resolveThinkingBudgetBounds(thinking) : undefined
     const maxBudget = budgetBounds?.maximum
@@ -57,16 +146,6 @@ export function TaskRuntimeControls() {
     const supportsBudget = thinking?.mode === "budget" && budgetBounds !== undefined
     const supportsServiceTier = profileServiceTierEnabled(profile)
 
-    const reasoningOverride = taskId
-        ? mode === "plan"
-            ? apiConfiguration?.planModeReasoningOverride
-            : apiConfiguration?.actModeReasoningOverride
-        : draft?.reasoningOverride
-    const serviceTierOverride = taskId
-        ? mode === "plan"
-            ? apiConfiguration?.planModeServiceTierOverride
-            : apiConfiguration?.actModeServiceTierOverride
-        : draft?.serviceTierOverride
     const profileThinkingValue =
         supportsBudget && (profileReasoning?.thinkingBudget ?? 0) > 0
             ? "budget"
@@ -106,13 +185,10 @@ export function TaskRuntimeControls() {
     useEffect(() => setThinkingValue(configuredThinkingValue), [configuredThinkingValue])
     useEffect(() => setBudgetValue(String(configuredBudget)), [configuredBudget])
 
-    if (!base || (!taskId && !draftRuntime)) return null
-
-    const commit = async (settings: Partial<Settings>) => {
-        if (!taskId) return
+    const commit = async (operation: Promise<void>) => {
         setError(undefined)
         try {
-            await updateTaskSettings(taskId, settings)
+            await operation
         } catch (caught) {
             setError({ kind: "rpc", detail: caught instanceof Error ? caught.message : undefined })
         }
@@ -120,32 +196,23 @@ export function TaskRuntimeControls() {
 
     const selectModel = async (model: string) => {
         setError(undefined)
-        if (taskId) {
-            await updateTaskSettings(taskId, mode === "plan" ? { planModeModelOverride: model } : { actModeModelOverride: model })
-            return
-        }
-        draftRuntime?.selectModel(mode, base.id, model || undefined)
+        await onModel(model)
     }
 
     const updateThinking = (value: string) => {
         setThinkingValue(value)
-        if (value === "budget") return
-        const effort = value.slice("effort:".length)
-        if (!taskId) {
-            setError(undefined)
-            draftRuntime?.selectReasoning(mode, base.id, { kind: "effort", effort })
+        if (value === "budget") {
+            // The approval can be submitted without the budget input ever receiving focus.
+            if (onInvalidBudget) commitBudget(budgetValue)
             return
         }
-        void commit(
-            mode === "plan"
-                ? { planModeReasoningOverrideKind: "effort", planModeReasoningOverrideEffort: effort }
-                : { actModeReasoningOverrideKind: "effort", actModeReasoningOverrideEffort: effort },
-        )
+        void commit(onReasoning({ kind: "effort", effort: value.slice("effort:".length) }))
     }
 
-    const commitBudget = () => {
-        const budgetTokens = budgetValue.trim() === "" ? Number.NaN : Number(budgetValue)
+    const commitBudget = (value: string) => {
+        const budgetTokens = value.trim() === "" ? Number.NaN : Number(value)
         const validation = validateTaskReasoningOverride({ kind: "budget", budgetTokens }, thinking)
+        onInvalidBudget?.(!validation.valid)
         if (!validation.valid) {
             setError({
                 kind: "validation",
@@ -157,39 +224,17 @@ export function TaskRuntimeControls() {
             })
             return
         }
-        if (!taskId) {
-            setError(undefined)
-            draftRuntime?.selectReasoning(mode, base.id, { kind: "budget", budgetTokens })
-            return
-        }
-        void commit(
-            mode === "plan"
-                ? { planModeReasoningOverrideKind: "budget", planModeThinkingBudgetTokens: budgetTokens }
-                : { actModeReasoningOverrideKind: "budget", actModeThinkingBudgetTokens: budgetTokens },
-        )
+        void commit(onReasoning({ kind: "budget", budgetTokens }))
     }
 
-    const updateServiceTier = (tier: OpenAiServiceTier) => {
-        if (!taskId) {
-            setError(undefined)
-            draftRuntime?.selectServiceTier(mode, base.id, { kind: "tier", tier })
-            return
-        }
-        void commit(
-            mode === "plan"
-                ? { planModeServiceTierOverrideKind: "tier", planModeServiceTierOverrideTier: tier }
-                : { actModeServiceTierOverrideKind: "tier", actModeServiceTierOverrideTier: tier },
-        )
-    }
-
+    const updateServiceTier = (tier: OpenAiServiceTier) => void commit(onTier(tier))
     const inherited = resolveProfileModelId(base, { defaultModelId: providerDefaultModelId })
     const models = options.map(({ id }) => id)
     return (
         <>
             <TaskModelControl
-                disabled={taskLockStatus?.isLocked === true}
+                disabled={disabled}
                 inherited={inherited}
-                key={`${taskId ?? "draft"}:${mode}:${base.id}:${base.provider}`}
                 models={models}
                 onSelect={selectModel}
                 override={override}
@@ -244,10 +289,14 @@ export function TaskRuntimeControls() {
                             className="w-20 min-w-0 rounded-sm border border-dropdown-border bg-input-background px-1 py-0.5 text-xs text-input-foreground"
                             max={maxBudget}
                             min={minBudget}
-                            onBlur={commitBudget}
-                            onChange={(event) => setBudgetValue(event.target.value)}
+                            onBlur={() => commitBudget(budgetValue)}
+                            onChange={(event) => {
+                                const value = event.currentTarget.value
+                                setBudgetValue(value)
+                                if (onInvalidBudget) commitBudget(value)
+                            }}
                             onKeyDown={(event) => {
-                                if (event.key === "Enter") commitBudget()
+                                if (event.key === "Enter") commitBudget(budgetValue)
                             }}
                             type="number"
                             value={budgetValue}

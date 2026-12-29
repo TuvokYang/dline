@@ -684,7 +684,7 @@ Usage:
 </preview>
 
 ## spawn_task
-Description: Spawn a first-class peer task, not a subagent. The spawned task runs independently with its own conversation context and the normal task capability and approval model. It does NOT inherit the parent's conversation history. Use the task parameter for goals, mode to choose whether it starts in PLAN or ACT mode, and context for background information. The task starts immediately in the background, inheriting the parent's API profile for the selected mode, MCP servers, and rules. The user must approve before creation.
+Description: Spawn a first-class peer task, not a subagent. The spawned task runs independently with its own conversation context and the normal task capability and approval model. It does NOT inherit the parent's conversation history. Use the task parameter for goals, mode to choose whether it starts in PLAN or ACT mode, and context for background information. The task starts immediately in the background, inheriting the parent's MCP servers and rules. The user must approve before creation.
 Parameters:
 - task: (required) Describe what the spawned task should investigate or execute. Be specific about the goals and expected work to be done.
 - mode: (required) Required startup mode. Use "plan" for investigation or planning and "act" for implementation or other state-changing work.

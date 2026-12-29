@@ -97,6 +97,12 @@ import { Aside } from "@astrojs/starlight/components"
 | `use_subagent` / `use_subagents` | 运行一个或一批子代理 | 仅 Standard；启用子代理功能，且当前不在子代理中 |
 | `spawn_task` | 启动一个独立运行的新任务，创建前需要用户批准 | 仅 Standard；当前不在子代理或派生任务中 |
 
+### 为独立任务选择配置
+
+手动审批 `spawn_task` 时，点击**模式**下方的配置名，选择已启用且适用于该启动模式的 Profile。默认显示父任务在该模式下使用的 Profile。选好后，可以更换模型，并按可用选项调整思考等级、思考预算或服务等级。切换 Profile 会清除本次卡片中的临时选项。
+
+点击**批准**后，新任务从第一次请求起使用这些选择。父任务和已保存的 Profile 不变。展开历史卡片可以查看批准时的配置。选择不会写入给模型的审批备注或工具结果。若配置已失效，请重新选择后批准；点击**拒绝**不会创建任务。
+
 ## Strict Plan Mode
 
 在 **Settings → Features** 中开启 **Strict Plan Mode** 后，Plan 模式下会拒绝 `write_to_file`、`replace_in_file` 和 `apply_patch`，以及 `/newrule` 使用的规则创建工具。

@@ -142,8 +142,10 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
     patchInvalidSentinels: "Invalid patch text - incomplete sentinels. Try breaking it into smaller patches.",
 
     // SpawnTaskHandler
-    spawnTaskFailed:
-        "Spawn task failed: unable to access extension context from parent task. The parent task must have an active controller context.",
+    spawnTaskFailed: "Unable to start the independent task.",
+    spawnTaskInvalidMode: "Invalid mode for spawn_task. Expected 'plan' or 'act'.",
+    spawnTaskAborted: "Task was aborted before spawn could complete.",
+    spawnTaskStarted: `Spawned new @MODE@ task "@TASK@" with ID: @CHILD_ID@. The task has been created in a new editor tab.`,
 
     // SearchFilesToolHandler
     searchNoResults: "Found 0 results.",

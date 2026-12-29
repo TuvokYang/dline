@@ -122,6 +122,7 @@ export class ToolCommandExecutor implements CommandExecutor, HaltParticipant {
             dlineTid: block.blockId,
             mode: command.mode,
             invocationRef: block.invocationRef,
+            ...(block.approvalSelectionRef && { approvalSelectionRef: block.approvalSelectionRef }),
         }
         const outcome = await this.scheduler.schedule({
             turnId: command.turnId,

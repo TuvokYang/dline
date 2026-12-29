@@ -36,6 +36,7 @@ import type {
 } from "./proto/dline/file"
 import { OnboardingModelGroup } from "./proto/dline/state"
 import type { TaskLockStatus } from "./proto/dline/task"
+import type { SpawnSelection } from "./spawn-task"
 import { Mode } from "./storage/types"
 import type { TaskCapabilityToggles } from "./TaskCapabilityToggles"
 import { TelemetrySetting } from "./TelemetrySetting"
@@ -1109,7 +1110,8 @@ export interface UiAskNewTask {
 export interface UiAskSpawnTask {
     task: string
     mode: Mode
-    context: string
+    context?: string
+    approved?: SpawnSelection
 }
 
 export interface UiApiReqInfo {

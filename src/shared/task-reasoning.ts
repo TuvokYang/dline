@@ -1,5 +1,5 @@
 import type { ModelCapabilities, ThinkingConfig } from "@shared/proto/dline/models/metadata"
-import type { ApiProfile } from "@shared/proto/dline/profile"
+import { ApiProfile } from "@shared/proto/dline/profile"
 import type { ReasoningConfig } from "@shared/proto/dline/provider/common"
 import { resolveOpenCodeReasoningConfig } from "@shared/providers/opencode-reasoning"
 import { PROFILE_PROVIDER_KEYS } from "@shared/providers/profile-model-info"
@@ -164,11 +164,12 @@ export function applyTaskReasoningOverride(profile: ApiProfile, override: TaskRe
         throw new Error(`Provider '${profile.provider}' does not expose a reasoning configuration.`)
     }
 
-    const providerConfig = readProviderConfig(profile[providerKey])
-    if (!providerConfig) {
-        if (normalized.kind === "inherit") return { ...profile }
-        throw new Error(`Provider '${profile.provider}' has no runtime configuration for a reasoning override.`)
-    }
+    // Migrated Profiles can have credentials and a model but no provider_config arm.
+    // Create that arm on the runtime copy only, with the provider's own proto defaults.
+    if (!profile[providerKey] && normalized.kind === "inherit") return { ...profile }
+    const config = profile[providerKey] ?? ApiProfile.fromJSON({ [providerKey]: {} })[providerKey]
+    const providerConfig = readProviderConfig(config)
+    if (!providerConfig) throw new Error(`Provider '${profile.provider}' has no runtime configuration for a reasoning override.`)
 
     const inheritedReasoning = readReasoningConfig(providerConfig)
     return {

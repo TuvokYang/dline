@@ -81,6 +81,12 @@ const STORY_INTERACTIONS: Partial<Record<UiAsk, StoryInteractionDefinition>> = {
         input: APPROVAL_INPUT,
         actions: APPROVAL_ACTIONS,
     },
+    spawn_task: {
+        kind: "tool_approval",
+        presentationKind: "tool_approval",
+        input: APPROVAL_INPUT,
+        actions: APPROVAL_ACTIONS,
+    },
     new_task: {
         kind: "new_task",
         presentationKind: "new_task",

@@ -726,13 +726,15 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
         const before = previous.turn.blocks.find((block) => block.blockId === event.blockId)
         const after = next.turn.blocks.find((block) => block.blockId === event.blockId)
         if (before?.phase !== "ready" && after?.phase === "ready" && next.turn.turnId && after) {
+            const selectionRef = previous.dialog.approvalsByBlock[event.blockId]?.acceptedResponse?.selectionRef
+            const block = runnableBlock(after)
             return [
                 {
                     ...commandBase(next, 0),
                     type: "tool.run",
                     turnId: next.turn.turnId,
                     mode: next.turn.mode,
-                    blocks: [runnableBlock(after)],
+                    blocks: [selectionRef ? { ...block, approvalSelectionRef: selectionRef } : block],
                 },
             ]
         }

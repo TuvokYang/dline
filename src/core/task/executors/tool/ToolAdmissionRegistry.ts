@@ -606,6 +606,11 @@ function buildPresentation(
         const url = parameterValue(block, "url")
         return { ask, body: typeof url === "string" ? url : description, notify }
     }
+    if (ask === "spawn_task") {
+        // Approval details belong to the host, never to provider-supplied extra parameters.
+        const { task, mode, context } = block.params
+        return { ask, body: JSON.stringify({ task, mode, context }), notify }
+    }
     if (ask === "change_todo_list") {
         const plan = parameterValue(block, "new_plan")
         return { ask, body: JSON.stringify({ plan, reason: parameterValue(block, "reason") }), notify }

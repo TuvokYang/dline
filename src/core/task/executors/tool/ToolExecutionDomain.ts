@@ -15,6 +15,7 @@ export interface ToolRunCommand {
     readonly turnId?: string
     readonly dlineTid: string
     readonly invocationRef: string
+    readonly approvalSelectionRef?: string
     /** Resolved by the reducer; the domain does not re-derive it. */
     readonly mode?: "serial" | "parallel"
 }

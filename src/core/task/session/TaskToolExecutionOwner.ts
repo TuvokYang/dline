@@ -11,7 +11,7 @@ import { resolveMcpServerAvailability } from "@/services/mcp/connection-error"
 import type { TaskActivityStore } from "../activity/TaskActivityStore"
 import type { BackgroundResultDeliveryPort } from "../background/BackgroundResultDeliveryPort"
 import { approvalPolicySnapshotOf } from "../executors/policy/ProductionApprovalPolicyAdapter"
-import type { PeerTaskSpawnPort } from "../executors/spawn/PeerTaskSpawnPort"
+import type { PeerTaskSpawnPort, SpawnApproval } from "../executors/spawn/PeerTaskSpawnPort"
 import { isAwayFeedbackTool } from "../executors/tool/production/AwayToolPolicy"
 import type {
     ProductionToolConfigFactory,
@@ -219,6 +219,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
                   }
                 : undefined
         const admissionOutcome = input.invocation && this.options.approvalFeedback.takeOutcome(input.invocation.dlineTid)
+        const spawnRef = input.invocation?.toolName === DlineDefaultTool.SPAWN_TASK && input.command?.approvalSelectionRef
         const progress =
             turnId && blockId
                 ? {
@@ -289,6 +290,14 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             activityStore: this.options.activities,
             backgroundResults: this.options.backgroundResults,
             peerTaskSpawner: this.options.peerTaskSpawner,
+            ...(spawnRef && {
+                readSpawnApproval: async () => {
+                    const approval = decodeTaskPayload<SpawnApproval>(await this.options.payloads.read(spawnRef))
+                    if (approval.kind !== "spawn_approval" || approval.blockId !== blockId)
+                        throw new Error("Invalid spawn approval")
+                    return approval
+                },
+            }),
             subagentJobManager: this.subagentJobManager,
             subagentFanoutBudget: this.subagentFanoutBudget,
         }

@@ -361,6 +361,15 @@ message InteractionSelection {
   repeated string values = 1;
 }
 
+// Private to a spawn approval. Omitted overrides follow the selected Profile.
+message SpawnTaskChoice {
+  string profile_id = 1;
+  optional string model_id = 2;
+  optional string effort = 3;
+  optional int64 budget_tokens = 4;
+  optional string service_tier = 5;
+}
+
 // Causally identified response to the active task interaction
 message DispatchInteractionRequest {
   string task_id = 1;
@@ -371,6 +380,7 @@ message DispatchInteractionRequest {
   optional InteractionDraft draft = 6;
   optional InteractionSelection selection = 7;
   string task_instance_id = 8;
+  optional SpawnTaskChoice spawn_choice = 9;
 }
 
 // Expected result of dispatching an interaction response

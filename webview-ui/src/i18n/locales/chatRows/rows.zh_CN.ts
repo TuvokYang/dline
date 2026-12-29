@@ -43,6 +43,11 @@ export const rowsZhCN = {
     "chatRows.header.searchFiles": ({ ask, regex }) => (ask ? `${appName} 想要在此目录中搜索 ${regex}：` : `搜索文件：${regex}`),
     "chatRows.header.newTask": "新任务",
     "chatRows.header.spawnTask": ({ ask }) => (ask ? `${appName} 想要派生一个独立任务：` : "独立任务"),
+    "chatRows.spawn.profile": "独立任务 Profile",
+    "chatRows.spawn.choose": "选择独立任务配置",
+    "chatRows.spawn.selected": "所选配置",
+    "chatRows.spawn.approved": "已授权",
+    "chatRows.spawn.invalid": "所选配置或运行选项已不可用，请检查后重新批准。",
     "chatRows.header.condense": "精简对话",
     "chatRows.header.reportBug": "GitHub 问题草稿",
     "chatRows.shellIntegration.warning": ({ timeout, profile }) =>
