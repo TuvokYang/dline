@@ -2,11 +2,11 @@ import type { ToolUse } from "@core/assistant-message"
 import { getPrompt } from "@core/prompts/i18n"
 import { formatResponse } from "@core/prompts/responses"
 import type { Mode } from "@shared/storage/types"
-
 import { DlineDefaultTool } from "@/shared/tools"
+import { approvalInteractionId, isApprovalRowOf } from "../approval-interaction"
 import type { IToolHandler } from "../ToolExecutorCoordinator"
 import type { ToolResponse } from "../ToolResponse"
-import type { TaskConfig } from "../types/TaskConfig"
+import { interactionId, interactionTurnId, type TaskConfig } from "../types/TaskConfig"
 
 /** Reports whether a tool-provided startup mode is supported. */
 function isSpawnTaskMode(value: string | undefined): value is Mode {
@@ -50,6 +50,23 @@ export class SpawnTaskHandler implements IToolHandler {
         // Check if parent task was aborted before starting async spawn operations
         if (config.taskState.operationSignal.aborted) {
             return formatResponse.toolError("Task was aborted before spawn could complete")
+        }
+
+        // Manual approval already committed this card. Blanket approval has no dialog to draw it.
+        if (config.interactions.present) {
+            const tid = interactionId(block)
+            const recorded = config.messageState.clineMessages.some(
+                (row) => row.ask === "spawn_task" && isApprovalRowOf(row.interactionId, tid),
+            )
+            if (!recorded) {
+                await config.interactions.present({
+                    kind: "spawn_task_approval",
+                    turnId: interactionTurnId(block),
+                    interactionId: approvalInteractionId(tid),
+                    presentation: JSON.stringify({ task: taskDescription, mode: requestedMode, context: contextParam }),
+                    existingTs: block.ts,
+                })
+            }
         }
 
         try {

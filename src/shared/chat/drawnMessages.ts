@@ -54,8 +54,8 @@ export function filterDrawnMessages(messages: readonly UiMessage[]): UiMessage[]
             case "resume_task":
             case "resume_completed_task":
                 return false
+            // Only a subagent request is replaced by a batch. A peer task owns its own card.
             case "use_subagents":
-            case "spawn_task":
                 if (arr.slice(index + 1).some((candidate) => candidate.type === "say" && candidate.say === "subagent")) {
                     return false
                 }

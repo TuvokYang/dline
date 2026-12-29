@@ -7,6 +7,7 @@ import { createInitialTaskState, type DialogInteraction, type TaskState } from "
 import type { MessageStateHandler } from "../../message-state"
 import type { RuntimeDiagnostic } from "../../runtime"
 import type { TaskPayloadStore } from "../../stores"
+import { SpawnTaskHandler } from "../../tools/handlers/SpawnTaskHandler"
 import { DefaultToolHandlerState } from "../../tools/state/ToolHandlerState"
 import { ToolCallProgress } from "../../tools/ToolCallSideEffects"
 import type { TaskConfig } from "../../tools/types/TaskConfig"
@@ -495,6 +496,48 @@ describe("TaskInteractionOwner", () => {
 
         expect(messages.finalizeClineMessage).not.toHaveBeenCalled()
         expect(rows.at(-1)).toMatchObject({ ts: 50, type: "ask", ask: "tool", interactionId: "approval:tid-fetch" })
+    })
+
+    it.each(["manual", "automatic"])("keeps one peer task card after %s approval without opening a dialog", async (approval) => {
+        const params = { task: "Check billing", context: "Use the offline fixtures", mode: "plan" }
+        const rows: UiMessage[] = []
+        const messages = createMessages(rows)
+        vi.mocked(messages.addToClineMessages).mockImplementation(async (row) => {
+            rows.push(row as UiMessage)
+        })
+        const { owner, submitted } = createOwner({ messages, nextPresentationId: () => 50 })
+        if (approval === "manual") {
+            await owner.anchor({
+                interactionId: "approval:peer",
+                kind: "tool_approval",
+                ask: "spawn_task",
+                body: JSON.stringify(params),
+            })
+        }
+        const spawn = vi.fn(async () => ({ childTaskId: "independent" }))
+        const config = {
+            taskId: "task-1",
+            messageState: messages,
+            taskState: new DefaultToolHandlerState(),
+            interactions: owner,
+            services: { stateManager: { resolveApiConfiguration: () => ({ configuration: { planModeProfile: "local" } }) } },
+            peerTaskSpawner: { spawn },
+        } as unknown as TaskConfig
+        await new SpawnTaskHandler().execute(config, {
+            type: "tool_use",
+            name: DlineDefaultTool.SPAWN_TASK,
+            params,
+            partial: false,
+            ts: 10,
+            function_id: "call-peer",
+            dline_tid: "peer",
+        })
+        expect(spawn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...params, profile: "local" }))
+        expect(submitted).toEqual([])
+        expect(rows).toMatchObject([{ type: "ask", ask: "spawn_task", partial: false, interactionId: "approval:peer" }])
+        expect(JSON.parse(rows[0].text!)).toEqual(params)
+        if (approval === "manual") expect(rows[0].ts).toBe(50)
+        expect(messages.flushUiMessages).toHaveBeenCalledOnce()
     })
 
     it("reuses the durable completion row when completed-task recovery has no presentation row", async () => {

@@ -1465,8 +1465,9 @@ export const ChatRowContent = memo(
                         return (
                             <PreviewDisclosure
                                 bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain"
+                                expansion={pendingApproval ? undefined : { expanded: isExpanded, onToggle: handleToggle }}
                                 icon={<GitBranchPlusIcon className={toolIconClass} />}
-                                summary={spawnTask}
+                                summary={spawnTask?.replace(/\s+/g, " ").trim()}
                                 title={t("chatRows.header.spawnTask", { ask: pendingApproval })}>
                                 <NewTaskPreview
                                     context={spawnContext ? [spawnContext] : undefined}
