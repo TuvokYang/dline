@@ -373,8 +373,12 @@ export async function runInternalCompactionPass(input: RunInternalCompactionPass
 
     const pending = consumePort.getPendingToolAuthorization(DlineDefaultTool.SUMMARIZE_TASK)
     const manual = pending?.source === "manual_compact_command"
-    const params = manual ? explicitParameters(DlineDefaultTool.SUMMARIZE_TASK, observation.text) : accepted.call.params
-    if (!params || (manual && observation.calledToolNames.length > 0)) {
+    // A reply may write reasoning before its explicit call as one complete leading reasoning block.
+    // Strip only that block; the remaining reply must still match the declared template exactly.
+    const declared = manual
+        ? explicitParameters(DlineDefaultTool.SUMMARIZE_TASK, withoutLeadingThinking(observation.text))
+        : accepted.call.params
+    if (!declared || (manual && observation.calledToolNames.length > 0)) {
         reportAttempt({ outcome: "failed", failureKind: "missing_block" })
         throw new CompactionSummaryRejectedError("missing_block")
     }
@@ -384,9 +388,9 @@ export async function runInternalCompactionPass(input: RunInternalCompactionPass
         throw new CompactionAuthorizationError(consumed.code)
     }
     reportAttempt({ outcome: "accepted", trailingChars: accepted.trailingChars })
-    const taskProgress = params.task_progress?.trim()
+    const taskProgress = declared.task_progress?.trim()
     return {
-        summary: params.context?.trim() ?? accepted.summary,
+        summary: declared.context?.trim() ?? accepted.summary,
         ...(taskProgress ? { taskProgress } : {}),
         ...(usage ? { usage } : {}),
         timing,
@@ -547,7 +551,9 @@ function isOpenAiMaxOutputFailure(error: unknown): boolean {
 
 const SUMMARIZE_TASK_CLOSE_TAG = `</${DlineDefaultTool.SUMMARIZE_TASK}>`
 
-/** Parse every summarize_task explicit-instruction call in the reply with the standard tool parser. */
+/**
+ * Parse every summarize_task explicit-instruction call in the reply with the standard tool parser.
+ */
 function parseSummarizeTaskCalls(text: string): ToolUse[] {
     if (!text.trim()) return []
     let ts = 0
@@ -560,6 +566,24 @@ function parseSummarizeTaskCalls(text: string): ToolUse[] {
         }),
     })
     return blocks.filter((block): block is ToolUse => block.type === "tool_use" && block.name === DlineDefaultTool.SUMMARIZE_TASK)
+}
+
+const THINKING_OPEN_TAG = "<thinking>"
+const THINKING_CLOSE_TAG = "</thinking>"
+
+/**
+ * Strip one complete leading `<thinking>` block written as reasoning before the explicit call.
+ *
+ * Any other text, including another later block, stays and must still match the declared template
+ * exactly.
+ */
+function withoutLeadingThinking(text: string): string {
+    const trimmed = text.trimStart()
+    if (!trimmed.startsWith(THINKING_OPEN_TAG)) return trimmed
+    const close = trimmed.indexOf(THINKING_CLOSE_TAG, THINKING_OPEN_TAG.length)
+    if (close < 0) return trimmed
+    if (trimmed.slice(THINKING_OPEN_TAG.length, close).includes(THINKING_OPEN_TAG)) return trimmed
+    return trimmed.slice(close + THINKING_CLOSE_TAG.length).trimStart()
 }
 
 interface ClosedSummarizeTaskCall {

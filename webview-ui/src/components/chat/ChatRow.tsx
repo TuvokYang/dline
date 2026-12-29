@@ -1481,6 +1481,7 @@ export const ChatRowContent = memo(
                             <PreviewDisclosure
                                 bodyClassName="flex min-h-0 flex-col overflow-y-auto overscroll-x-contain py-1.5"
                                 icon={<FoldVerticalIcon className={toolIconClass} />}
+                                testId="condensation-review"
                                 title={t("chatRows.header.condense")}>
                                 <NewTaskPreview task={message.text || ""} />
                             </PreviewDisclosure>

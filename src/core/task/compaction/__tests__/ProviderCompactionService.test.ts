@@ -176,7 +176,21 @@ describe("ProviderCompactionService", () => {
             })
         }
         await expect(summarize(SUMMARY_TEXT.replace("THE SUMMARY", "A \x26amp; B"))).resolves.toMatchObject({ summary: "A & B" })
-        await expect(summarize(SUMMARY_TEXT.replace("THE SUMMARY", "<![CDATA[hidden]]>"))).rejects.toThrow()
+        await expect(summarize(`<thinking>Summarize the audit findings.</thinking>${SUMMARY_TEXT}`)).resolves.toMatchObject({
+            summary: "THE SUMMARY",
+        })
+        await expect(summarize(SUMMARY_TEXT.replace("THE SUMMARY", "<![CDATA[hidden]]>"))).rejects.toThrow(/missing_block/)
+        await expect(
+            summarize(
+                `<thinking>Summarize the audit findings.</thinking>${SUMMARY_TEXT.replace("THE SUMMARY", "<![CDATA[hidden]]>")}`,
+            ),
+        ).rejects.toThrow(/missing_block/)
+        await expect(summarize(`Example: ${SUMMARY_TEXT}`)).rejects.toThrow(/missing_block/)
+        await expect(summarize(`<thinking>reasoning</thinking>Example: ${SUMMARY_TEXT}`)).rejects.toThrow(/missing_block/)
+        await expect(summarize(`<thinking>outer<thinking>inner</thinking>${SUMMARY_TEXT}`)).rejects.toThrow(/missing_block/)
+        await expect(summarize(`<thinking>one</thinking><thinking>two</thinking>${SUMMARY_TEXT}`)).rejects.toThrow(
+            /missing_block/,
+        )
     })
 
     it("lets the summary use the model's output ceiling when the window holds it", async () => {
