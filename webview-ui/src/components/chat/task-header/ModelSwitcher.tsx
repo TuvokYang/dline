@@ -10,7 +10,6 @@ import { useExtensionState } from "@/context/ExtensionStateContext"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip"
 import { ComposerMenu } from "../input/ComposerMenu"
-import type { TransitionDraftComposer, TransitionDraftContent } from "../mode-switch/transitionDraft"
 import { ProfileSwitchDialog } from "../profile-switch/ProfileSwitchDialog"
 import { useProfileSwitch } from "../profile-switch/useProfileSwitch"
 import { ModelProfileTooltip, modelProfileFactsText } from "./ModelProfileTooltip"
@@ -19,10 +18,6 @@ import { useModelProfileFacts } from "./useModelProfileFacts"
 
 interface ModelSwitcherProps {
     onOpenSettings: () => void
-    /** The composer draft a Profile switch carries to a dialog awaiting a reply. */
-    draft?: TransitionDraftContent
-    /** The composer the draft came from, which lets go of a draft the switch delivered. */
-    draftComposer?: TransitionDraftComposer
 }
 
 /** Tab labels and their mode mapping */
@@ -97,17 +92,9 @@ function ProfileMenuRow({ profile, selected, onSelect }: ProfileMenuRowProps) {
  * check circle radio selection. Supports Act/Plan tabs when
  * planActSeparateModelsSetting is enabled.
  */
-const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, draftComposer }) => {
+const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings }) => {
     const { t } = useUiTranslation()
-    const {
-        apiConfiguration,
-        mode,
-        planActSeparateModelsSetting,
-        currentTaskItem,
-        taskTitleMessage,
-        taskViewState,
-        profileSwitch,
-    } = useExtensionState()
+    const { apiConfiguration, mode, planActSeparateModelsSetting, taskViewState, profileSwitch } = useExtensionState()
     const { profiles, loaded, error, addProfile, selectProfile, selectProfiles } = useApiProfiles()
     const [open, setOpen] = useState(false)
     const [activeTab, setActiveTab] = useState<ModeTab>(mode || "act")
@@ -116,7 +103,7 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = ({ onOpenSettings, draft, dr
     // history item or title message is temporarily absent from the state window.
     const taskId = taskViewState?.taskId
     const hasActiveTask = Boolean(taskId)
-    const profileSwitchFlow = useProfileSwitch({ profileSwitch, draft, composer: draftComposer })
+    const profileSwitchFlow = useProfileSwitch(profileSwitch)
 
     useEffect(() => {
         if (!open) setActiveTab(mode || "act")

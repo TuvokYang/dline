@@ -155,7 +155,7 @@ export interface ExtensionState {
     taskViewState?: TaskViewState
     /** Input the user queued while the task was busy; the backend owns it. */
     inputQueue?: QueuedInputEntry[]
-    /** A draft a Mode or Profile switch carried, kept until the dialog it answers takes it. */
+    /** A draft a Mode switch carried, kept until the dialog it answers takes it. */
     transitionDraft?: TransitionDraftProjection
     shellIntegrationTimeout: number
     terminalReuseEnabled?: boolean

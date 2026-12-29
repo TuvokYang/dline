@@ -7,13 +7,13 @@ interface TransitionDraftRestoreOptions {
     readonly taskId: string | undefined
     /** The draft the task keeps for a switch whose dialog has not taken it yet. */
     readonly transitionDraft: TransitionDraftProjection | undefined
-    /** Whether a Mode or Profile switch is still running; its draft is not the composer's to take back. */
+    /** Defer restoration until the active transitions settle. */
     readonly transitionRunning: boolean
     readonly composerBlank: boolean
     readonly restoreDraft: (draft: InteractionDraft) => void
 }
 
-/** Whether a Mode or Profile switch in `phase` is still carrying its draft. */
+/** Whether a Mode or Profile switch in `phase` is still running. */
 export function isTransitionRunning(phase: string | undefined): boolean {
     return phase !== undefined && phase !== "idle" && phase !== "failed"
 }

@@ -7,7 +7,7 @@ import type { TaskPayloadStore } from "../stores"
 import { decodeTaskPayload, encodeTaskPayload } from "../stores/payload/TaskPayloadCodec"
 import type { TransitionDraftEnvelope } from "../stores/payload/TaskPayloadEnvelopes"
 
-/** The composer draft a Mode or Profile switch carries, as the composer sent it. */
+/** The composer draft a Mode switch carries, as the composer sent it. */
 export interface TransitionDraftContent {
     readonly text: string
     readonly images: readonly string[]
@@ -24,7 +24,7 @@ export interface RecordedTransitionDraft extends TransitionDraftContent {
 export type TransitionDraftRecordResult = "recorded" | "read_only" | "refused" | "persist_failed"
 
 /**
- * Keeps the draft a Mode or Profile switch carries to an awaiting dialog.
+ * Keeps the draft a Mode switch carries to an awaiting dialog.
  *
  * The switch delivers the draft only after its target handler is in place,
  * which may take a compaction; until then the draft exists nowhere else the

@@ -36,7 +36,7 @@ function isAuthoredDraft(chatContent: ChatContent | undefined): chatContent is C
 }
 
 /**
- * The draft carrier a Controller gives its transition engines.
+ * The draft carrier a Controller gives its Mode transition engine.
  *
  * Both steps act on the task the transition was requested for, and only
  * while it is still the Controller's current task: after a task change the
@@ -159,12 +159,9 @@ async function awaitPlanReplyableDialog(
 /**
  * Answers the awaiting dialog with the draft the user switched with.
  *
- * The Webview hands every switch its composer draft and lets it go only when
- * the switch reports it delivered, so the switch is the one place that can
- * deliver it. It goes through the
- * ordinary reply path, which admits a command typed into it like any reply,
- * and it is sent only after the target handler is in place so the answer is
- * requested under the Mode and Profile the user chose.
+ * A Mode switch can answer a waiting dialog after the target handler is in
+ * place. The ordinary reply path admits typed commands like any other reply.
+ * Profile selection alone never authorizes sending a composer draft.
  *
  * `none` means there was nothing to deliver or no dialog awaiting a reply, in
  * which case the Webview still owns the draft. `rejected` means a dialog was
