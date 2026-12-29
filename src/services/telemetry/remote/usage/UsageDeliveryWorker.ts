@@ -5,6 +5,7 @@ import type { DeviceTokenBroker } from "../auth/DeviceTokenBroker"
 import { classifyUsageResponse, type DeliveryOutcome, type StopScope } from "../contracts/classification"
 import { type ReplayBudget, replayBudgetExhausted, usageReplayBudget } from "../contracts/pacing"
 import type { UsageBodyGrant, UsageClientWire } from "../contracts/usageBody"
+import { effectiveUsageLimits } from "../contracts/usageBodySchema"
 import type { DeliveryDisposition } from "../contracts/wire"
 import { DlineOtelTransportError, type UsageTransport } from "../transport/DlineOtelHttpClient"
 import {
@@ -56,9 +57,8 @@ export interface UsageDeliveryWorkerOptions {
     readonly newRequestId?: () => string
     /** Source of the 429 wait jitter. */
     readonly random?: () => number
-    /** Static test seam; production reads the active atomic grant before every cycle. */
-    readonly attemptGrant?: UsageBodyGrant
-    readonly readAttemptGrant?: () => Promise<UsageBodyGrant | undefined>
+    /** Read the capability published with the current token, including after renewal. */
+    readonly readAttemptGrant: () => Promise<UsageBodyGrant | undefined>
 }
 
 type PreparedAttempts = (
@@ -96,12 +96,10 @@ export class UsageDeliveryWorker {
 
     async runCycle(policyEpoch: number, signal?: AbortSignal): Promise<UsageCycleResult> {
         const { outbox } = this.options
-        let attemptGrant = (await this.options.readAttemptGrant?.()) ?? this.options.attemptGrant
-        let outboxActive = await this.outboxActive()
-
-        // A dynamic grant reader means the service contract owns admission. The grant is bootstrapped
-        // before the outbox exists, so no batch is ever built without the contract 5 grant it must satisfy.
-        if (!attemptGrant && !outboxActive && this.options.readAttemptGrant) {
+        // The queue outlives its credential. A restart, expiry or opt-in can leave even an
+        // inflight batch waiting for a fresh grant, independently of feature flag polling.
+        let attemptGrant = await this.options.readAttemptGrant()
+        if (!attemptGrant) {
             let acquired
             try {
                 acquired = await this.options.tokens.acquire("usage", { signal })
@@ -113,29 +111,18 @@ export class UsageDeliveryWorker {
             if (acquired.status === "deferred") {
                 return { kind: "waiting", reason: acquired.reason, retryAt: acquired.retryAt }
             }
-            if (acquired.status === "unavailable") return { kind: "waiting", reason: "token_unavailable" }
-            attemptGrant = await this.options.readAttemptGrant()
+            if (acquired.status === "ready") attemptGrant = await this.options.readAttemptGrant()
+            if (!attemptGrant) return { kind: "waiting", reason: "token_unavailable" }
         }
 
-        if (attemptGrant) {
-            await outbox.activateAttempts(policyEpoch)
-            outboxActive = await this.outboxActive()
-        }
-        if (outboxActive) return this.runAttemptFoldCycle(policyEpoch, attemptGrant, signal)
-        // Until a contract 5 grant is durably visible, attempt observations stay in their process shards
-        // and the next cycle retries.
-        return { kind: "idle" }
+        if ((await outbox.activateAttempts(policyEpoch)) === "unsupported") return { kind: "standby" }
+        return this.runAttemptFoldCycle(policyEpoch, attemptGrant, signal)
     }
 
-    /** Whether this machine's contract 5 outbox exists; observations are folded only into it. */
-    private async outboxActive(): Promise<boolean> {
-        return (await this.options.outbox.readAttempts()) !== undefined
-    }
-
-    /** Fold schema 4 shards under the same fenced machine lease; manifest delivery is the next stage. */
+    /** Fold only under the current grant; leave pending observations intact while waiting. */
     private async runAttemptFoldCycle(
         policyGeneration: number,
-        attemptGrant: UsageBodyGrant | undefined,
+        attemptGrant: UsageBodyGrant,
         signal?: AbortSignal,
     ): Promise<UsageCycleResult> {
         const { outbox, spool } = this.options
@@ -152,9 +139,10 @@ export class UsageDeliveryWorker {
                 currentPolicyGeneration: policyGeneration,
                 newBucketId: randomUUID,
                 sealedAt: committedAt,
-                eventWindowMs: attemptGrant?.contract.eventWindowMs,
-                ...(attemptGrant ? { durationBucketThresholdMs: attemptGrant.contract.durationBucketThresholdMs } : {}),
-                ...(attemptGrant ? { fits: usageBucketFitsGrant(attemptGrant, this.options.client) } : {}),
+                eventWindowMs: attemptGrant.contract.eventWindowMs,
+                maxFacts: effectiveUsageLimits(attemptGrant.contract).maxFacts,
+                durationBucketThresholdMs: attemptGrant.contract.durationBucketThresholdMs,
+                fits: usageBucketFitsGrant(attemptGrant, this.options.client),
                 onRejected: (rejection) => rejected.push(rejection),
             })
             const bounded = boundUsageAttemptBacklog(next, committedAt, { maxOpenBucketAgeMs: this.options.maxOpenBucketAgeMs })
@@ -172,7 +160,6 @@ export class UsageDeliveryWorker {
         if (folded.status === "fenced") return { kind: "fenced" }
         if (shards.length > 0) await spool.discardAttempts(shards.map((shard) => shard.name))
         if (!(await outbox.removeAttemptBodies(grant, folded.result))) return { kind: "fenced" }
-        if (!attemptGrant) return { kind: "idle" }
 
         const prepared = await this.prepareAttempts(grant, attemptGrant)
         if (prepared.status === "fenced") return { kind: "fenced" }

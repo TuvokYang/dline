@@ -51,13 +51,13 @@ export interface UsageBodyLimits {
     readonly maxWriteRows: number
 }
 
-/** Schema 5 ceilings; a grant can lower them but never raise them. */
+/** Local safety bounds on a single encoded request, never on the grant that authorized it. */
 export const USAGE_HARD_LIMITS: UsageBodyLimits = {
-    maxBodyBytes: 65_536,
-    maxBuckets: 8,
-    maxFacts: 32,
-    maxToolRows: 384,
-    maxWriteRows: 486,
+    maxBodyBytes: 2 * 1024 * 1024,
+    maxBuckets: 4_096,
+    maxFacts: 8_192,
+    maxToolRows: 32_768,
+    maxWriteRows: 65_536,
 }
 export const USAGE_MAX_NAMED_TOOLS_PER_FACT = 12
 

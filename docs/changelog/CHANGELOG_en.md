@@ -25,6 +25,7 @@
 - Only successful tool calls can update the checklist through `task_progress`; failed, denied, cancelled, or partially successful calls no longer check off items.
 - Changing the model response language now flags a stale prompt and sends the new preference once in environment details unless the prompt is refreshed first.
 - Switching Profiles now keeps the draft in the composer instead of sending it automatically.
+- Fixed higher device grant limits blocking usage reporting and remote diagnostics, and restored automatic grant renewal for existing usage queues.
 - `npm run vsix:dev` now prefixes all-numeric short Git SHAs with `d` so leading zeros no longer cause version validation failures.
 - Fixed Antigravity billing totals being mistaken for context usage, inflating the task header count and triggering premature compaction.
 - Antigravity Standard Provider now sets the CLI auto-compaction threshold to Dline's current context window to reduce duplicate compaction.

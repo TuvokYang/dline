@@ -3,6 +3,7 @@ import {
     USAGE_DURATION_BUCKET_THRESHOLD_MS,
     USAGE_EVENT_WINDOW_MS,
     USAGE_SCHEMA_VERSION,
+    type UsageBodyLimits,
 } from "./usageBodySchema"
 import type { RemoteProfile } from "./wire"
 
@@ -24,28 +25,11 @@ export function isDeviceId(value: unknown): value is string {
     return typeof value === "string" && DEVICE_ID_PATTERN.test(value)
 }
 
-/** Client-enforced schema 5 maxima. A service grant may tighten but never widen them. */
-export const USAGE_GRANT_HARD_LIMITS = {
-    maxBodyBytes: 65_536,
-    maxBuckets: 8,
-    maxFacts: 32,
-    maxToolRows: 384,
-    maxWriteRows: 486,
-    eventWindowMs: USAGE_EVENT_WINDOW_MS,
-    durationBucketThresholdMs: USAGE_DURATION_BUCKET_THRESHOLD_MS,
-    maxRequestReplayAgeMs: 7 * 24 * 60 * 60_000,
-} as const
-
-/** Complete schema capability required before the client may construct a schema 5 Usage request. */
-export interface UsageGrantContract {
+/** Persist the advertised capacity. Packing and replay apply their own local budgets. */
+export interface UsageGrantContract extends UsageBodyLimits {
     readonly schemaVersion: typeof USAGE_SCHEMA_VERSION
     /** At least {@link USAGE_CONTRACT_REVISION}. */
     readonly contractVersion: number
-    readonly maxBodyBytes: number
-    readonly maxBuckets: number
-    readonly maxFacts: number
-    readonly maxToolRows: number
-    readonly maxWriteRows: number
     /** Echo of the fixed schema 5 constant; any other value refuses the grant. */
     readonly eventWindowMs: number
     /** Echo of the fixed schema 5 constant; any other value refuses the grant. */
@@ -136,17 +120,17 @@ export function parseUsageGrantContract(value: unknown): UsageGrantContract | un
     } = value
     if (schemaVersion !== USAGE_SCHEMA_VERSION) return undefined
     if (!isSafePositiveInteger(contractVersion) || contractVersion < USAGE_CONTRACT_REVISION) return undefined
-    if (!isBoundedPositiveInteger(maxBodyBytes, USAGE_GRANT_HARD_LIMITS.maxBodyBytes)) return undefined
-    if (!isBoundedPositiveInteger(maxBuckets, USAGE_GRANT_HARD_LIMITS.maxBuckets)) return undefined
-    if (!isBoundedPositiveInteger(maxFacts, USAGE_GRANT_HARD_LIMITS.maxFacts)) return undefined
-    if (!isBoundedPositiveInteger(maxToolRows, USAGE_GRANT_HARD_LIMITS.maxToolRows)) return undefined
-    if (!isBoundedPositiveInteger(maxWriteRows, USAGE_GRANT_HARD_LIMITS.maxWriteRows)) return undefined
-    // Fixed schema 5 partition constants: the grant echoes them for verification and never changes them.
-    if (eventWindowMs !== USAGE_GRANT_HARD_LIMITS.eventWindowMs) return undefined
-    if (durationBucketThresholdMs !== USAGE_GRANT_HARD_LIMITS.durationBucketThresholdMs) return undefined
+    // A larger allowance never invalidates a device token, including the production OTLP token.
+    if (!isSafePositiveInteger(maxBodyBytes) || !isSafePositiveInteger(maxBuckets) || !isSafePositiveInteger(maxFacts)) {
+        return undefined
+    }
+    if (!isSafePositiveInteger(maxToolRows) || !isSafePositiveInteger(maxWriteRows)) return undefined
+    if (eventWindowMs !== USAGE_EVENT_WINDOW_MS || durationBucketThresholdMs !== USAGE_DURATION_BUCKET_THRESHOLD_MS) {
+        return undefined
+    }
     if (!isSafePositiveInteger(defaultIntervalMs)) return undefined
     if (!isSafeNonNegativeInteger(newBatchJitterMaxMs) || newBatchJitterMaxMs > defaultIntervalMs) return undefined
-    if (!isBoundedPositiveInteger(maxRequestReplayAgeMs, USAGE_GRANT_HARD_LIMITS.maxRequestReplayAgeMs)) return undefined
+    if (!isSafePositiveInteger(maxRequestReplayAgeMs)) return undefined
     return {
         schemaVersion,
         contractVersion,
@@ -201,10 +185,6 @@ function parseScopes(value: unknown): readonly string[] | undefined {
         scopes.push(scope)
     }
     return scopes
-}
-
-function isBoundedPositiveInteger(value: unknown, maximum: number): value is number {
-    return isSafePositiveInteger(value) && value <= maximum
 }
 
 function isSafePositiveInteger(value: unknown): value is number {
