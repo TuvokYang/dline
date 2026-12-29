@@ -1,6 +1,7 @@
 import { getProfileModelInfo, resolveTaskProfile } from "@core/api/model-info"
 import { readApiProfiles } from "@core/controller/file/getApiProfiles"
 import { resolveProfileReference } from "@core/profiles/profile-binding"
+import { validateApiProfileCredentials } from "@core/task/ApiProfileRecovery"
 import type { SpawnApproval } from "@core/task/executors/spawn/PeerTaskSpawnPort"
 import type { ActiveTaskSession } from "@core/task/session/ActiveTaskSession"
 import { decodeTaskPayload } from "@core/task/stores/payload/TaskPayloadCodec"
@@ -36,6 +37,7 @@ export async function prepareSpawnApproval(
     if (binding.status !== "resolved" || binding.migratedFromLegacyName) return undefined
     const { profile } = binding
     if (!profile.enabled || !profile.usedFor.includes(mode)) return undefined
+    if ((await validateApiProfileCredentials(profile)).status !== "valid") return undefined
     if (modelId !== undefined && !validTaskModel(modelId)) return undefined
     if (serviceTier !== undefined && (!profileServiceTierEnabled(profile) || !isOpenAiServiceTier(serviceTier))) return undefined
     if (effort !== undefined && budgetTokens !== undefined) return undefined

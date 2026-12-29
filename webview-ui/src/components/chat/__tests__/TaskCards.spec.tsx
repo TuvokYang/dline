@@ -283,6 +283,14 @@ describe("independent tasks in the parent transcript", () => {
         expect(screen.queryByRole("combobox")).toBeNull()
     })
 
+    it("does not present a malformed stored approval as an accepted configuration", () => {
+        const text = JSON.stringify({ task, context, mode: "plan", approved: "false" })
+        const restored = convertProtoToClineMessage(convertClineMessageToProto({ ...peer, text }))
+        render(<Transcript row={restored} />)
+        expect(screen.queryByText("Approved")).toBeNull()
+        expect(screen.getByRole("button", { name: new RegExp(task) })).toBeVisible()
+    })
+
     it.each(["none", "round", "message_segment", "user_turn"] as const)("keeps peers separate at %s level", (level) => {
         const before = [userFeedback(1, "Review"), finishedRequest(2), readFile(3, "input.ts"), peer]
         const after = [...before, finishedRequest(5), readFile(6, "output.ts"), completion(7, "Done")]

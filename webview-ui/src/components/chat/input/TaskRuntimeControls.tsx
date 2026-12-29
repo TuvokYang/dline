@@ -146,14 +146,18 @@ export function RuntimePicker({
     const supportsBudget = thinking?.mode === "budget" && budgetBounds !== undefined
     const supportsServiceTier = profileServiceTierEnabled(profile)
 
-    const profileThinkingValue =
-        supportsBudget && (profileReasoning?.thinkingBudget ?? 0) > 0
-            ? "budget"
-            : supportsEffort && profileReasoning?.effort && effortLevels.includes(profileReasoning.effort)
-              ? `effort:${profileReasoning.effort}`
-              : supportsEffort && thinking?.defaultEffort && effortLevels.includes(thinking.defaultEffort)
-                ? `effort:${thinking.defaultEffort}`
-                : ""
+    const profileDisabled = profileReasoning?.enableThinking === false && thinking?.canDisable !== false
+    const profileThinkingValue = profileDisabled
+        ? supportsEffort && effortLevels.includes("none")
+            ? "effort:none"
+            : ""
+        : supportsBudget && (profileReasoning?.thinkingBudget ?? 0) > 0
+          ? "budget"
+          : supportsEffort && profileReasoning?.effort && effortLevels.includes(profileReasoning.effort)
+            ? `effort:${profileReasoning.effort}`
+            : supportsEffort && thinking?.defaultEffort && effortLevels.includes(thinking.defaultEffort)
+              ? `effort:${thinking.defaultEffort}`
+              : ""
     const overrideValidation = reasoningOverride ? validateTaskReasoningOverride(reasoningOverride, thinking) : undefined
     const validOverride = overrideValidation?.valid ? overrideValidation.override : undefined
     // A stale override stays persisted for backend validation, but is not presented as a legal selection.

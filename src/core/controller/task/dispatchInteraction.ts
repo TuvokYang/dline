@@ -196,6 +196,10 @@ export async function dispatchInteraction(
         if (!approval) return response(false, "invalid_spawn_choice")
         spawnRef = await session.payloads.put(encodeTaskPayload(approval))
     }
+    // An ordinary dialog selection cannot stand in for the launch choice: the
+    // spawn handler would read that payload as the wrong envelope kind.
+    if (!request.spawnChoice && approvalEntry && interaction.presentationAsk === "spawn_task" && request.selection)
+        return response(false, "invalid_payload")
 
     const decodedDraft = decodeDraftDocument(request)
     if (decodedDraft.invalid) return response(false, "invalid_payload")
