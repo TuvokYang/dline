@@ -5,14 +5,16 @@
  * Usage:
  *   node scripts/version-change.mjs check [--root <dir>] [--json]
  *   node scripts/version-change.mjs status [--root <dir>] [--commit <ref>] [--json]
- *   node scripts/version-change.mjs dev-next [--root <dir>] [--dry-run] [--json]
+ *   node scripts/version-change.mjs dev-next --version <X.Y.Z> [--root <dir>] [--dry-run] [--json]
  *   node scripts/version-change.mjs release --version <X.Y.Z> [--root <dir>] [--dry-run] [--json]
+ *   node scripts/version-change.mjs patch --version <X.Y.(Z+1)> [--root <dir>] [--dry-run] [--json]
  *   node scripts/version-change.mjs dev-baseline [--root <dir>] [--commit <ref>] [--json]
  *   node scripts/version-change.mjs archive --version <X.Y.Z> [--root <dir>] [--dry-run]
  *
  * Write commands share one exclusive lock and stage every replacement before
  * publishing it. `Unreleased` is never archived or assigned a version except by
- * `release` on main, which freezes both current changelogs and What's New.
+ * `release` and `patch` on main, which freeze both current changelogs and What's New.
+ * `dev-next` is an explicit manual dev version bump; syncing main into dev never changes it.
  */
 
 import fs from "node:fs"
@@ -478,7 +480,9 @@ export function releaseVersion({ root, version, dryRun = false, fileSystem = fs 
     })
 }
 
-function buildDevNextPlan({ root, fileSystem = fs }) {
+function buildDevNextPlan({ root, version, fileSystem = fs }) {
+    const targetVersion = assertReleaseVersion(version)
+    assertChannelVersion("pre-release", targetVersion)
     const branch = readOptionalBranch(root, fileSystem)
     if (branch && branch !== "dev") {
         throw new Error(`dev-next must run on dev; current branch is '${branch}'.`)
@@ -489,29 +493,127 @@ function buildDevNextPlan({ root, fileSystem = fs }) {
     if (!isPreReleaseMinor(parsed.minor)) {
         throw new Error(`dev-next requires an odd-minor development version; package.json is ${pkg.version}.`)
     }
-    const nextVersion = `${parsed.major}.${parsed.minor + 2}.0`
+    const target = parseReleaseVersion(targetVersion)
+    if (target.major !== parsed.major || target.minor <= parsed.minor || target.patch !== 0) {
+        throw new Error(
+            `dev-next --version must be a higher odd minor with patch 0, such as ${parsed.major}.${parsed.minor + 2}.0; ` +
+                `current package.${pkg.version} is ${pkg.version} and target is ${targetVersion}.`,
+        )
+    }
     const current = readCurrent({ root, fileSystem })
     if (current.version !== UNRELEASED_SECTION) {
         throw new Error(`dev-next requires the current changelog to stay Unreleased; found '${current.version}'.`)
     }
-    const updated = withVersionFiles(packageText, lockText, nextVersion)
+    const updated = withVersionFiles(packageText, lockText, targetVersion)
     return {
         writes: [
             { path: "package.json", contents: updated.packageText, previous: packageText },
             { path: "package-lock.json", contents: updated.lockText, previous: lockText },
         ],
-        summary: { previousVersion: pkg.version, version: nextVersion },
+        summary: { previousVersion: pkg.version, version: targetVersion },
     }
 }
 
-/** Advance the odd-minor dev rolling package version by two minors. */
-export function advanceDevVersion({ root, dryRun = false, fileSystem = fs }) {
+/**
+ * Manually bump the developing version on dev.
+ *
+ * Syncing main into dev never changes this version automatically; the operator
+ * chooses the target when preparing the next dev and production release.
+ */
+export function advanceDevVersion({ root, version, dryRun = false, fileSystem = fs }) {
+    if (!version) throw new Error("dev-next requires --version <X.Y.Z>.")
     return runWriteTransaction({
         root,
         action: "dev-next",
         dryRun,
         fileSystem,
-        buildPlan: () => buildDevNextPlan({ root, fileSystem }),
+        buildPlan: () => buildDevNextPlan({ root, version, fileSystem }),
+    })
+}
+
+function hasSectionHeading(source, heading) {
+    return normalizeChangelogText(source)
+        .split("\n")
+        .some((line) => {
+            const match = /^##\s+(.+?)\s*$/.exec(line)
+            return match?.[1] === heading
+        })
+}
+
+function buildPatchPlan({ root, version, fileSystem = fs }) {
+    const patchVersion = assertReleaseVersion(version)
+    assertChannelVersion("production", patchVersion)
+    const branch = readOptionalBranch(root, fileSystem)
+    if (branch && branch !== "main" && branch !== "master") {
+        throw new Error(`patch must run on main; current branch is '${branch}'.`)
+    }
+    const { packageText, lockText, pkg, lock } = readPackageFiles(root, fileSystem)
+    assertPackageFilesAgree(pkg, lock)
+    const previousVersion = assertReleaseVersion(pkg.version)
+    assertChannelVersion("production", previousVersion)
+    const previous = parseReleaseVersion(previousVersion)
+    const next = parseReleaseVersion(patchVersion)
+    if (next.major !== previous.major || next.minor !== previous.minor || next.patch !== previous.patch + 1) {
+        throw new Error(`patch --version must be the next patch after ${previousVersion}; got ${patchVersion}.`)
+    }
+    const historyVersions = listHistoryVersions({ root, fileSystem })
+    if (!historyVersions.includes(previousVersion)) {
+        throw new Error(
+            `History must contain ${previousVersion} before preparing ${patchVersion}; ` +
+                `run 'node scripts/version-change.mjs archive --version ${previousVersion}'.`,
+        )
+    }
+    if (historyVersions.includes(patchVersion)) {
+        throw new Error(`Release ${patchVersion} is already archived in history; archived releases are never overwritten.`)
+    }
+
+    const writes = []
+    for (const language of ["english", "chinese"]) {
+        const relativePath = CURRENT_SOURCES[language]
+        const previousText = readText(root, relativePath, fileSystem)
+        writes.push({
+            path: relativePath,
+            contents: freezeChangelogUnreleased(previousText, patchVersion, relativePath),
+            previous: previousText,
+        })
+    }
+    const whatsNew = {}
+    for (const [language, relativePath] of Object.entries(WHATS_NEW_SOURCES)) {
+        const text = readText(root, relativePath, fileSystem)
+        parseWhatsNewSection(text, relativePath)
+        if (!hasSectionHeading(text, previousVersion)) {
+            throw new Error(
+                `${relativePath} must keep the previous '## ${previousVersion}' section below '## ${UNRELEASED_SECTION}'.`,
+            )
+        }
+        whatsNew[language] = { relativePath, text }
+    }
+    validateWhatsNewTexts(whatsNew.english.text, whatsNew.chinese.text, UNRELEASED_SECTION)
+    for (const language of ["english", "chinese"]) {
+        const { relativePath, text } = whatsNew[language]
+        writes.push({
+            path: relativePath,
+            contents: freezeWhatsNewUnreleased(text, patchVersion, relativePath),
+            previous: text,
+        })
+    }
+    const updated = withVersionFiles(packageText, lockText, patchVersion)
+    writes.push({ path: "package.json", contents: updated.packageText, previous: packageText })
+    writes.push({ path: "package-lock.json", contents: updated.lockText, previous: lockText })
+    return {
+        writes,
+        summary: { version: patchVersion, previousVersion },
+    }
+}
+
+/** Freeze prepared patch notes on main into the next maintenance patch version. */
+export function patchVersion({ root, version, dryRun = false, fileSystem = fs }) {
+    return runWriteTransaction({
+        root,
+        action: "patch",
+        dryRun,
+        fileSystem,
+        buildPlan: () => buildPatchPlan({ root, version, fileSystem }),
     })
 }
 
@@ -581,8 +683,9 @@ const USAGE = [
     "Usage: node scripts/version-change.mjs <command> [options]",
     "  check [--root <dir>] [--json]",
     "  status [--root <dir>] [--commit <ref>] [--json]",
-    "  dev-next [--root <dir>] [--dry-run] [--json]",
+    "  dev-next --version <X.Y.Z> [--root <dir>] [--dry-run] [--json]",
     "  release --version <X.Y.Z> [--root <dir>] [--dry-run] [--json]",
+    "  patch --version <X.Y.(Z+1)> [--root <dir>] [--dry-run] [--json]",
     "  dev-baseline [--root <dir>] [--commit <ref>] [--json]",
     "  archive --version <X.Y.Z> [--root <dir>] [--dry-run]",
 ].join("\n")
@@ -679,8 +782,21 @@ export function main(argv = process.argv.slice(2)) {
         }
         return
     }
+    if (parsed.command === "patch") {
+        if (!parsed.version) throw new Error("patch requires --version <X.Y.(Z+1)>.")
+        const result = patchVersion({ root: parsed.root, version: parsed.version, dryRun: parsed.dryRun })
+        if (parsed.json) printJson(result)
+        else {
+            console.log(
+                `version: ${result.action} patch ${result.version} (package ${result.previousVersion}); ` +
+                    `${result.written.length ? `wrote ${result.written.join(", ")}` : `planned ${result.planned.join(", ")}`}`,
+            )
+        }
+        return
+    }
     if (parsed.command === "dev-next") {
-        const result = advanceDevVersion({ root: parsed.root, dryRun: parsed.dryRun })
+        if (!parsed.version) throw new Error("dev-next requires --version <X.Y.Z>.")
+        const result = advanceDevVersion({ root: parsed.root, version: parsed.version, dryRun: parsed.dryRun })
         if (parsed.json) printJson(result)
         else {
             console.log(

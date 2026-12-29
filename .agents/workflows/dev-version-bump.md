@@ -25,7 +25,7 @@ git branch -vv
 ```
 
 - For a development pre-release or Insiders tag: work on `dev` or an independent branch such as `chore/pre-release-notes` (mandatory when submitted through a PR to `dev`); stop on `main`.
-- For a production release or production patch (even minor): stop here on `dev` and load `release` instead.
+- For a production release (even minor) or production patch: stop here on `dev` and load `release`/`hotfix-release` instead.
 
 Do not include unrelated or unknown working-tree changes.
 
@@ -48,11 +48,11 @@ Update all six development facts together; keep `## [Unreleased]` as the single 
 
 - `CHANGELOG.md` (Chinese current body) and `docs/changelog/CHANGELOG_en.md` (English current body): curate entries for the net delta since the latest verified production publication; keep the section `## [Unreleased]`; never add or rewrite `docs/changelog/history.*.md` on `dev`; never rename `Unreleased` to a version;
 - `docs/whats-new/WHATS_NEW.md` (Chinese) and `docs/whats-new/WHATS_NEW_en.md` (English default): keep the top `## Unreleased` highlights current (at most five entries, each within 128 characters including the bold lead-in, matching bilingual version/count/order);
-- `package.json` and `package-lock.json`: synchronize to the odd-minor development target without changing dependency ranges.
+- `package.json` and `package-lock.json`: synchronize to the odd-minor development target without changing dependency ranges. Syncing `main` into `dev` never changes these files automatically; the operator bumps them explicitly with `node scripts/version-change.mjs dev-next --version <X.Y.Z>` before publishing the next dev version and production version.
 
 Each changelog entry states one concise sentence describing the actual change. Both languages must describe the same changes in the same order; stop if editions differ in scope or either body is empty. Do not relabel an old body as the new version, repeat entries the preceding release already shipped, or show gated features until they ship as regular features.
 
-Do not bump an even-minor production version, freeze production changelogs, write history, or add a production What's New section on `dev`. Production `## [X.Y.Z]` and `## X.Y.Z` sections are finalized only on `main` through `release`.
+Do not bump an even-minor production version, freeze production changelogs, write history, or add a production What's New section on `dev`. Production `## [X.Y.Z]` and `## X.Y.Z` sections are finalized only on `main` through `release` (minor) or `patch` (maintenance patch).
 
 Routine dev integrations update cumulative `Unreleased`; they do not create a permanent Insiders version or change package/What's New on each commit.
 

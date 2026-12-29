@@ -63,7 +63,7 @@ Older versions live in `docs/changelog/history.zh-CN.md` and `docs/changelog/his
 Prepare the next version in this order:
 
 1. Verify the current section, target version and release baselines against implementation, tests and package/lock. A production release squashes verified `dev` onto `main` first and freezes the `Unreleased` section there; development pre-release and Insiders preparation keep `## [Unreleased]` (see `dev-version-bump`).
-2. Use the shared version tooling `scripts/version-change.mjs` (`archive` for the preceding exact version, `release` for package/lock, current changelogs and both What's New editions). Never run a manual history migration on `dev`.
+2. Use the shared version tooling `scripts/version-change.mjs` (`archive` for the preceding exact version, `release` for minor releases from `Unreleased`, `patch` for a maintenance patch on `main`, and `dev-next --version` for an explicit manual dev version bump). Never run a manual history migration on `dev`.
 3. On `main`, confirm both history files and the archived preceding version. Use real, curated target-version changes; do not keep the old section alongside it or relabel its body as the new version.
 4. Review all six release facts (package, lockfile, both current section names and both top What's New headings), then run:
 
@@ -74,7 +74,7 @@ Prepare the next version in this order:
 
 Both bodies must be non-empty and describe the same scope and order; a missing or mismatched current version blocks packaging, without falling back to history.
 
-Keep `Unreleased` as the cumulative final net changes since the latest verified production publication; pre-release and Insiders tags never freeze or rename it. Production notes must include the final net changes from the production baseline, including pre-release work, not just the last delta or a concatenation of history. Only after verifying an actual production publication should maintainers trim shipped entries from `dev`'s `Unreleased` and advance the rolling odd-minor version, retaining later dev changes. Neither archive nor preparation assigns a publication date.
+Keep `Unreleased` as the cumulative final net changes since the latest verified production publication; pre-release and Insiders tags never freeze or rename it. Production notes must include the final net changes from the production baseline, including pre-release work, not just the last delta or a concatenation of history. Only after verifying an actual production publication should maintainers trim shipped entries from `dev`'s `Unreleased`, retaining later dev changes. The `main`→`dev` sync never changes the dev version; maintainers bump it explicitly with `dev-next --version <X.Y.Z>` before publishing the next dev version and production version. Neither archive nor preparation assigns a publication date.
 
 What's New is curated per production version: on `dev` the top section stays `## Unreleased` (shown by dev and Insiders builds); a production release on `main` freezes it to a bare `## X.Y.Z` with at most five highlights, each within 128 characters including its bold lead-in, and the same bilingual version, scope, order and item count. Placeholder highlights and automatic concatenation of changelog entries are not substitutes.
 

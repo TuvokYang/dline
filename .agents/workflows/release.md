@@ -12,7 +12,7 @@ Follow `repository-and-release`, and follow the shared release-file formatting a
 ## Preconditions
 
 - The integrated `dev` commit is unambiguous and the working tree used for verification is clean.
-- `dev` remains on its development state (`## [Unreleased]` and an odd-minor rolling package/lock version, never an even production version); production version bumps are not pre-committed on `dev`.
+- `dev` remains on its development state (`## [Unreleased]` and an odd-minor rolling package/lock version, never an even production version); production version bumps are not pre-committed on `dev`. Syncing `main` into `dev` never changes `dev`'s version automatically; an explicit manual bump (`node scripts/version-change.mjs dev-next --version <X.Y.Z>`) is a separate operator step before preparing the next dev and production release.
 - The target production version `X.Y.Z` has an even minor, follows the non-decreasing version policy in `repository-and-release`, and has no existing local or remote `vX.Y.Z` tag.
 - No unresolved release blocker or unrelated work is being included.
 - Small release fixes discovered after the squash or after publication are applied directly on `main` and verified locally; they do not need a `dev` round trip for validation.
@@ -145,6 +145,16 @@ git push <remote> HEAD:refs/heads/main
 
 6. Apply release fixes directly on `main` when the release needs a small correction: a release-metadata correction, a test-authoring fix, or a targeted fix to the release candidate. Commit each as an ordinary follow-up commit without rewriting the pushed squash commit, and verify it locally with the checks its change requires (`npm run check-types`, `npm run lint`, focused Vitest, and `npm run changelog:check` plus `vite-whats-new.test.ts` when release metadata changes). Ordinary `main` pushes trigger no Actions, so these local checks are the verification; the tag's Main Tests validate the final head. Do not switch to `dev`, push `dev`, or wait for `dev` CI to validate a release fix. Keep the frozen version section in both changelogs and both What's New editions accurate for user-visible fixes. Preview and push those commits under the separate `main` push authorization.
 
+### Production patch releases
+
+A production patch `X.Y.(Z+1)` continues the current even-minor production line on `main`; do not squash the advanced `dev` branch onto `main` for a patch. Prepare the fix on `main` or a maintenance branch based on the previous production tag and merged into `main`; if the fix was developed on `dev`, cherry-pick only the accepted fix commits. Do not change `dev`'s version.
+
+1. Ensure the previous production version is archived in both histories; if not, run `node scripts/version-change.mjs archive --version X.Y.Z`.
+2. In the maintenance working tree, prepare both current changelogs as single non-empty `## [Unreleased]` sections holding only the patch notes, and add matching top `## Unreleased` sections with the patch highlights to both What's New editions while keeping the previous `## X.Y.Z` sections below.
+3. Run `node scripts/version-change.mjs patch --version X.Y.(Z+1)`; it freezes the prepared notes and What's New into the patch version, updates package/lock, and refuses a target other than the next patch or a missing archived predecessor. Verify with `npm run changelog:check`, `npm run test:run -- webview-ui/src/__tests__/vite-whats-new.test.ts`, and the checks required by the fix.
+4. Commit the maintenance fix and patch metadata on `main`, create `vX.Y.(Z+1)` at the final `main` head, and push it. Main Tests and Publish Production validate and publish it with the same gate as a minor release.
+5. Sync the settled `main` line into `dev` by plain merge; keep `dev`'s rolling package/lock and current changelogs, and do not advance `dev`'s version. Remove any dev `Unreleased` entries that actually shipped in the patch.
+
 Verify the final `main` head before tagging:
 
 ```text
@@ -185,7 +195,7 @@ git merge <main-sha>
   - take `main`'s archived histories (`git checkout MERGE_HEAD -- docs/changelog/history.zh-CN.md docs/changelog/history.en.md`, preserving any valid historical entries on both sides);
   - merge `docs/whats-new/WHATS_NEW.md` and `docs/whats-new/WHATS_NEW_en.md` so `dev`'s top `## Unreleased` section stays above `main`'s newly frozen `## X.Y.Z` and earlier sections.
 - Complete the merge with the message `sync: bring main <short-main-sha> into dev` (no version or tag).
-- After verified production publication, trim shipped entries from `dev`'s `## [Unreleased]` against what shipped and advance `dev`'s rolling package/lock to the next odd minor (never retaining the even production version).
+- After verified production publication, trim shipped entries from `dev`'s `## [Unreleased]` against what shipped. Never change `dev`'s package/lock version during the sync; when the operator is ready to publish a new dev version and the next production version, bump `dev`'s rolling package/lock explicitly with `node scripts/version-change.mjs dev-next --version <X.Y.Z>` before those releases.
 - If remote `dev` moved after the verified SHA, redo the merge on the current `dev` head; the sync push is a normal fast-forward, never forced.
 
 ```text

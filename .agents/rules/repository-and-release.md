@@ -57,7 +57,10 @@ candidate SHAs are unambiguous; one branch's tests are not the integrated gate.
 
 `release` owns steps/authorizations. Squash verified `dev` onto `main` as
 `release: dev <short-dev-sha>` (no `dev` history); the line is squash + optional release fixes
-+ production tag.
++ production tag. Production patches `X.Y.(Z+1)` continue the current even-minor line on
+`main` (or a maintenance branch based on the production tag and merged into `main`) without
+squashing the advanced `dev`; prepare them with `scripts/version-change.mjs patch` and keep
+`dev`'s version unchanged.
 
 On `main`: (1) `git merge --squash <verified-dev-sha>`; (2) finalize the eight metadata files
 (package/lock, changelogs, history, What's New) as even-minor `X.Y.Z` net delta from the
@@ -72,8 +75,10 @@ metadata files by role — keep `HEAD` (`dev`) for `package.json`, `package-lock
 `CHANGELOG.md` and `docs/changelog/CHANGELOG_en.md`, take `MERGE_HEAD` (`main`) for
 `docs/changelog/history.zh-CN.md` and `docs/changelog/history.en.md`, and merge
 `docs/whats-new/WHATS_NEW.md` / `WHATS_NEW_en.md` so `dev`'s top `## Unreleased` stays above
-`main`'s released `## X.Y.Z` sections. After verified publication, trim shipped entries and
-advance `dev`'s rolling version.
+`main`'s released `## X.Y.Z` sections. After verified publication, trim shipped entries.
+Syncing `main` into `dev` never changes `dev`'s package/lock version automatically; an
+explicit manual `dev-next --version` bump is a separate operator step before publishing the
+next dev version and production version.
 
 Never: merge to `main` directly; ff/`--no-ff` merge `dev` to `main`; squash or `-s ours` sync
 `main` to `dev`; freeze production metadata on `dev`; promote before the previous line is
@@ -96,10 +101,11 @@ next patch; evidence binds remote SHAs, metadata equality and artifact.
 
 ## 6. Hotfixes, Insiders and failure triage
 
-Hotfixes keep the same branch/acceptance contracts; integration fixes enter `dev` and
-promotion satisfies §3–§4. `hotfix-release` owns incident checks; never pre-bump `dev`. No
-production side branch outside `main`; unshippable features need an approved both-lines
-strategy.
+Hotfixes keep the same branch/acceptance contracts; production patches continue the current
+even-minor line on `main`/a maintenance branch and never squash the advanced `dev`.
+`hotfix-release` owns incident checks; never pre-bump `dev` or change `dev`'s version during
+a patch or sync. If dev contains unreleased work, only the targeted fix commits enter the
+maintenance line; otherwise stop for an approved strategy.
 
 An Insiders build belongs to one `dev` head and its `insiders-v<version>` tag, equal to the
 computed count version at current `dev` head. After publication never re-push, re-run, re-tag
@@ -128,7 +134,9 @@ Release files (writing/format rules in `dev-version-bump`/`writing-documentation
 - Current `CHANGELOG.md`/`CHANGELOG_en.md` hold one section: `## [Unreleased]` on `dev`
   (pre-release/Insiders tags never rename it) and frozen `## [X.Y.Z]` on `main` after the
   release commit; `history.*.md` hold archived versions, never rewritten; `Unreleased` is
-  never archived.
+  never archived. A production patch finalizes prepared patch notes on `main` to
+  `## [X.Y.(Z+1)]` through `node scripts/version-change.mjs patch --version X.Y.(Z+1)` after
+  archiving the preceding version; committed `main` never carries `Unreleased`.
 - `Unreleased` is cumulative since the latest verified production publication; after verified
   publication, trim shipped entries from `dev`, keeping later dev changes. Never show gated
   features as shipped.
@@ -136,13 +144,16 @@ Release files (writing/format rules in `dev-version-bump`/`writing-documentation
   the preceding verified release. What's New: ≤5 entries within 128 characters including a
   bold lead-in, matching bilingual version/count/order, never the prior release's highlights;
   `dev` top stays `Unreleased`, production freezes it to `## X.Y.Z`.
-- Production metadata is finalized only on `main` after `merge --squash` against the preceding
-  tag; `dev` keeps `Unreleased` and an odd-minor rolling package/lock, never an even production
-  version. Policy (`scripts/release-version-policy.mjs`): production even minors; pre-release
-  odd never reuse production numbers; Insiders is odd major/minor (next odd when even) with the
-  count patch; minor never decreases; advance `dev`'s rolling version at promotion.
+- Production metadata is finalized only on `main` after `merge --squash` (minor releases) or
+  patch maintenance; `dev` keeps `Unreleased` and an odd-minor rolling package/lock, never an
+  even production version. Policy (`scripts/release-version-policy.mjs`): production even
+  minors; pre-release odd never reuse production numbers; Insiders is odd major/minor (next odd
+  when even) with the count patch; minor never decreases; `dev`'s rolling version is bumped
+  only manually with `node scripts/version-change.mjs dev-next --version <X.Y.Z>`, never by a
+  `main`→`dev` sync.
 - Version metadata and changelog writes use the shared CLI (`scripts/version-change.mjs`
-  `check`/`status`/`release`/`dev-next`/`archive`); never migrate history manually.
+  `check`/`status`/`release`/`patch`/`dev-next --version`/`archive`); never migrate history
+  manually.
   `package.json` and the single current section in both languages; `changelog:check` reads only;
   validate What's New separately. Untagged insiders skips the versioned gate; `--channel
   insiders` ignores tags at `HEAD`. Untagged `main`, wrong-branch or malformed tags
