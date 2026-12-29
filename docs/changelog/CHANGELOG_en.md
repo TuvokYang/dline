@@ -17,7 +17,12 @@
 - Upgraded the xAI provider with Grok 4.7/4.6/4.5/4.3/4.20 models, `/v1/models` remote discovery, Responses API and hosted web search support, and context window, capability, banded pricing, and thinking effort controls.
 
 ### Fixed
+- `execute_command` now supports `task_progress` and updates the checklist only after a confirmed successful exit with code 0.
+- Only successful tool calls can update the checklist through `task_progress`; failed, denied, cancelled, or partially successful calls no longer check off items.
+- Switching Profiles now keeps the draft in the composer instead of sending it automatically.
 - `npm run vsix:dev` now prefixes all-numeric short Git SHAs with `d` so leading zeros no longer cause version validation failures.
+- Fixed Antigravity billing totals being mistaken for context usage, inflating the task header count and triggering premature compaction.
+- Antigravity Standard Provider now sets the CLI auto-compaction threshold to Dline's current context window to reduce duplicate compaction.
 - LM Studio now prefers the loaded context length and no longer uses it as the output limit.
 - Ollama sends separate context and output limits and uses a 32,768-token window when neither the model nor the Profile specifies one.
 - Settings, new task drafts, and existing tasks now show models in the same order for a given Profile, without remote requests when opening or searching the list.
