@@ -6,7 +6,7 @@ import type { ITerminalManager } from "@integrations/terminal/types"
 import type { BackgroundSubagentProvider } from "../background/BackgroundContextInjector"
 import type { TaskEnvironmentHost } from "../composition/TaskSessionPorts"
 import { captureContext, type RoundContext } from "../environment/RoundContext"
-import { TaskEnvironmentProjection } from "../environment/TaskEnvironmentProjection"
+import { TaskEnvironmentProjection, type TaskEnvironmentProjectionOptions } from "../environment/TaskEnvironmentProjection"
 import type { ComposeEnvironmentPort, RoundEnvironment } from "../executors/compose/ProductionComposeAdapter"
 import type { FocusChainInstructionPort } from "../focus-chain"
 import type { TaskState } from "../kernel"
@@ -35,6 +35,7 @@ export interface TaskEnvironmentOwnerOptions {
     readonly subagents: BackgroundSubagentProvider
     readonly readState: () => Readonly<TaskState>
     readonly focusChain?: FocusChainInstructionPort
+    readonly getPromptSettings: TaskEnvironmentProjectionOptions["getPromptSettings"]
     readonly beforeRequest?: () => Promise<void>
 }
 
@@ -50,6 +51,7 @@ export class TaskEnvironmentOwner implements ComposeEnvironmentPort {
         this.projection = new TaskEnvironmentProjection({
             identity: { taskId: options.taskId, cwd: options.cwd },
             host: options.host,
+            getPromptSettings: options.getPromptSettings,
             workspace: {
                 stateManager: options.stateManager,
                 manager: options.workspaceManager,

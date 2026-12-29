@@ -6,6 +6,7 @@ import type { IgnoreController } from "@core/ignore/IgnoreController"
 import { getPrompt } from "@core/prompts/i18n"
 import { PromptProfile } from "@core/prompts/profiles/types"
 import { formatResponse } from "@core/prompts/responses"
+import type { PromptSettingsSnapshot } from "@core/prompts/system-prompt-cache/SystemPromptCacheService"
 import {
     type BackgroundSubagentProvider,
     buildTaskBackgroundEnvironmentSection,
@@ -76,6 +77,7 @@ interface EnvironmentTracking {
 export interface TaskEnvironmentProjectionOptions {
     readonly identity: EnvironmentIdentity
     readonly host: TaskEnvironmentHost
+    readonly getPromptSettings: () => PromptSettingsSnapshot | undefined
     readonly workspace: EnvironmentWorkspace
     readonly runtime: EnvironmentRuntime
     readonly conversation: EnvironmentConversation
@@ -166,6 +168,7 @@ export class TaskEnvironmentProjection {
         }
         frame.field("Context Window Usage", this.contextUsageSection(api))
         frame.field("Current Mode", this.modeSection(mode))
+        frame.settings(this.options.getPromptSettings())
         const reminder = this.focusChainSection(frame, api, mode, profile)
         const snapshot = frame.finish(() => {
             conversation.taskState.didEditFile = false

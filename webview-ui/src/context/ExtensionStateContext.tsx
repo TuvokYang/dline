@@ -13,6 +13,7 @@ import { isFeatureSettingActive } from "@shared/DlineFeatureSettings"
 import { type ActiveInteractionView, DEFAULT_PLATFORM, type ExtensionState, type UiMessage } from "@shared/ExtensionMessage"
 import { DEFAULT_ENVIRONMENT_RESET_INTERVAL } from "@shared/environment-reset"
 import { DEFAULT_FOCUS_CHAIN_SETTINGS } from "@shared/FocusChainSettings"
+import { AUTO_LANGUAGE_PREFERENCE } from "@shared/Languages"
 import { DEFAULT_MCP_DISPLAY_MODE } from "@shared/McpDisplayMode"
 import type { UserInfo } from "@shared/proto/dline/account"
 import { EmptyRequest, StringRequest } from "@shared/proto/dline/common"
@@ -327,7 +328,7 @@ export const ExtensionStateContextProvider: React.FC<{
         autoApprovalSettings: DEFAULT_AUTO_APPROVAL_SETTINGS,
         browserSettings: DEFAULT_BROWSER_SETTINGS,
         focusChainSettings: DEFAULT_FOCUS_CHAIN_SETTINGS,
-        preferredLanguage: "English",
+        preferredLanguage: AUTO_LANGUAGE_PREFERENCE,
         streamIdleTimeoutSeconds: 120,
         autoRetryUsageLimit: true,
         uiLanguage: DEFAULT_UI_LANGUAGE_PREFERENCE,

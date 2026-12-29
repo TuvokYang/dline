@@ -17,6 +17,7 @@ import { DEFAULT_MAX_PARALLEL_SUBAGENTS, DEFAULT_MAX_PARALLEL_TOOL_CALLS } from 
 import { DEFAULT_ENVIRONMENT_RESET_INTERVAL, normalizeEnvironmentResetInterval } from "@shared/environment-reset"
 import { DEFAULT_FOCUS_CHAIN_SETTINGS, FocusChainSettings } from "@shared/FocusChainSettings"
 import { HistoryItem } from "@shared/HistoryItem"
+import { AUTO_LANGUAGE_PREFERENCE } from "@shared/Languages"
 import { DEFAULT_MCP_DISPLAY_MODE, McpDisplayMode } from "@shared/McpDisplayMode"
 import { WorkspaceRoot } from "@shared/multi-root/types"
 import { GlobalInstructionsFile } from "@shared/remote-config/schema"
@@ -268,7 +269,7 @@ const USER_SETTINGS_FIELDS = {
     externalFileCheckpointsEnabled: { default: false as boolean },
     // The user's opt-in to the account feature; effective only while its rollout flag is on.
     accountEnabled: { default: false as boolean },
-    preferredLanguage: { default: "English" as string },
+    preferredLanguage: { default: AUTO_LANGUAGE_PREFERENCE as string },
     uiLanguage: {
         default: DEFAULT_UI_LANGUAGE_PREFERENCE as UiLanguagePreference,
         transform: normalizeUiLanguagePreference,

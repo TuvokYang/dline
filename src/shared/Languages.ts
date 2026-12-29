@@ -63,6 +63,12 @@ export const languageOptions: { key: LanguageKey; display: LanguageDisplay }[] =
     { key: "tr", display: "Turkish - Türkçe" },
 ]
 
+/** Use the same model preference for the prompt, environment updates and settings label. */
+export function resolveResponseLanguage(preference: string | undefined): LanguageKey | typeof AUTO_LANGUAGE_PREFERENCE {
+    if (!preference || preference === AUTO_LANGUAGE_PREFERENCE) return AUTO_LANGUAGE_PREFERENCE
+    return getLanguageKey(preference)
+}
+
 export function getLanguageKey(display: string | undefined): LanguageKey {
     if (!display) {
         return DEFAULT_LANGUAGE_SETTINGS

@@ -1,4 +1,5 @@
 import { DISABLED_WEB_SEARCH_ROUTING_PLAN } from "@core/prompts/__tests__/web-search-routing-fixtures"
+import { buildPreferredLanguageInstructions } from "@core/prompts/generators/preferred-language"
 import { PromptProfile } from "@core/prompts/profiles/types"
 import type { SystemPromptContext } from "@core/prompts/system-prompt"
 import { createSystemPromptConfig } from "@core/prompts/system-prompt/pipeline"
@@ -74,6 +75,65 @@ describe("PromptFreshnessProjection", () => {
         expect((await opened.reevaluateFreshness({ promptContext: changed })).status).toBe("stale")
         expect(await opened.getOrCreate({ promptContext: changed })).toBe(updated)
         expect(await opened.refresh({ promptContext: changed, reason: "manual" })).not.toBe(updated)
+    })
+
+    it.each([
+        PromptProfile.Standard,
+        PromptProfile.Lite,
+    ])("separates %s language edits from refresh and reopen", async (profile) => {
+        let stored: TaskContextCache = { schemaVersion: 1, taskId: "language", createdAt: 1, updatedAt: 1 }
+        const open = () =>
+            new SystemPromptCacheService({
+                taskId: stored.taskId,
+                deps: {
+                    getContext: async () => stored,
+                    saveContext: async (_, next) => {
+                        stored = next
+                    },
+                    collectCapabilities: async () => CAPABILITIES,
+                },
+            })
+        const input = (preference?: string) => ({
+            promptContext: {
+                ...BASE_CONTEXT,
+                promptProfile: profile,
+                webSearchRoutingPlan: DISABLED_WEB_SEARCH_ROUTING_PLAN,
+                preferredLanguageInstructions: buildPreferredLanguageInstructions(preference),
+            },
+        })
+        const cache = open()
+        const original = await cache.getOrCreate(input())
+        const chinese = input("Simplified Chinese - 简体中文")
+        const changed = await cache.reevaluateFreshness(chinese)
+        expect(changed.status).toBe("stale")
+        expect(changed.changes.map(({ kind }) => kind)).toEqual(["preferred_language"])
+        expect(await cache.getOrCreate(chinese)).toBe(original)
+        expect(cache.settings?.current.preferredLanguage).toContain("zh-CN")
+        expect(cache.settings?.baseline.preferredLanguage).not.toContain("zh-CN")
+        expect((await cache.reevaluateFreshness(input("auto"))).status).toBe("fresh")
+
+        const reopened = open()
+        expect(await reopened.getOrCreate(chinese)).toBe(original)
+        expect(reopened.getPromptFreshness().status).toBe("stale")
+        expect(reopened.settings?.current).toEqual(reopened.settings?.baseline)
+        const refreshed = await reopened.refresh({ ...chinese, reason: "manual" })
+        expect(refreshed.text).not.toBe(original.text)
+        expect(refreshed.text).toContain("zh-CN")
+        expect(reopened.getPromptFreshness()).toMatchObject({ status: "fresh", changes: [] })
+        expect((await reopened.reevaluateFreshness(input("auto"))).status).toBe("stale")
+        expect(reopened.settings?.baseline.preferredLanguage).toContain("zh-CN")
+        expect(reopened.settings?.current.preferredLanguage).not.toContain("zh-CN")
+
+        const legacy = {
+            ...original,
+            freshnessBaseline: undefined,
+            promptBuilder: { ...original.promptBuilder, contractVersion: 8 },
+        }
+        stored = { ...stored, systemPrompt: { frozen: legacy } }
+        const upgraded = await open().getOrCreate(chinese)
+        expect(upgraded.refreshReason).toBe("capability_change")
+        expect(upgraded.text).toBe(refreshed.text)
+        expect(await open().getOrCreate(input("auto"))).toBe(upgraded)
     })
 
     it("reports fresh when the current projection matches the frozen baseline", () => {
@@ -272,6 +332,8 @@ describe("PromptFreshnessProjection", () => {
     })
 
     it("classifies only committed Settings keys represented by the freshness projection", () => {
+        expect(settingsAffectPromptFreshness(["preferredLanguage"])).toBe(true)
+        expect(settingsAffectPromptFreshness(["uiLanguage"])).toBe(false)
         expect(settingsAffectPromptFreshness(["subagentsEnabled"])).toBe(true)
         expect(settingsAffectPromptFreshness(["imageGenerationEnabled"])).toBe(true)
         expect(settingsAffectPromptFreshness(["browserSettings", "chatInputSendShortcut"])).toBe(true)

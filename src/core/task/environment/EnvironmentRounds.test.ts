@@ -1,4 +1,5 @@
 import path from "node:path"
+import { buildPreferredLanguageInstructions } from "@core/prompts/generators/preferred-language"
 import { PromptProfile } from "@core/prompts/profiles/types"
 import { DEFAULT_ENVIRONMENT_RESET_INTERVAL } from "@shared/environment-reset"
 import { DEFAULT_FOCUS_CHAIN_SETTINGS, type FocusChainSettings } from "@shared/FocusChainSettings"
@@ -27,11 +28,13 @@ function fixture(interval: number, focus?: FocusChainSettings, restored = false)
     const tabs = [path.join(cwd, "a.ts"), path.join(cwd, "b.ts")]
     const task = new DefaultToolHandlerState()
     task.currentFocusChainChecklist = "# Plan\n- [ ] one\n- [ ] two"
-    const settings: Record<string, unknown> = {
+    const settings = {
+        preferredLanguage: "auto",
+        uiLanguage: "auto",
         environmentResetInterval: interval,
         focusChainSettings: focus ?? { enabled: true },
     }
-    const stateManager = { getGlobalSettingsKey: (key: string) => settings[key], getGlobalStateKey: () => true }
+    const stateManager = { getGlobalSettingsKey: (key: keyof typeof settings) => settings[key], getGlobalStateKey: () => true }
     const manager =
         focus &&
         new FocusChainManager({
@@ -58,7 +61,10 @@ function fixture(interval: number, focus?: FocusChainSettings, restored = false)
         },
         project: (options) => manager?.projectInstructions(options) ?? "",
     }
+    const promptSettings = () => ({ preferredLanguage: buildPreferredLanguageInstructions(settings.preferredLanguage) })
+    let baseline = promptSettings()
     const owner = new TaskEnvironmentOwner({
+        getPromptSettings: () => ({ baseline, current: promptSettings() }),
         taskId: "task-1",
         cwd,
         directory,
@@ -94,7 +100,25 @@ function fixture(interval: number, focus?: FocusChainSettings, restored = false)
     } as unknown as TaskEnvironmentOwnerOptions)
     const signal = new AbortController().signal
     const render = (turnId: string) => owner.render({ signal, turnId })
-    return { owner, directory, cwd, linked, other, trees, tabs, commands, task, peer, edits, received, signal, render }
+    return {
+        owner,
+        directory,
+        cwd,
+        linked,
+        other,
+        trees,
+        tabs,
+        commands,
+        task,
+        edits,
+        received,
+        signal,
+        render,
+        settings,
+        refresh: () => {
+            baseline = promptSettings()
+        },
+    }
 }
 
 describe("task environment across confirmed requests", () => {
@@ -133,6 +157,60 @@ describe("task environment across confirmed requests", () => {
         expect(next.text).toContain("edit.ts")
         expect(next.text).toContain(`Removed: ${h.linked}`)
         expect(next.text).not.toContain("command-1")
+    })
+
+    it("delivers language edits once, not on startup, unchanged rounds or full snapshots", async () => {
+        const h = fixture(3)
+        const first = await h.render("start")
+        expect(first.text).not.toMatch(/# Preferred Language/)
+        first.acknowledge?.()
+        h.settings.uiLanguage = "zh-CN"
+        expect((await h.render("ui-only")).text).toBe("")
+
+        h.settings.preferredLanguage = "Simplified Chinese - 简体中文"
+        const preview = await h.owner.preview({ signal: h.signal })
+        expect(preview?.text).toMatch(/<environment_details>.*zh-CN.*<\/environment_details>/s)
+        h.settings.preferredLanguage = "auto"
+        expect((await h.render("reverted")).text).toBe("")
+        h.settings.preferredLanguage = "Simplified Chinese - 简体中文"
+        const changed = await h.render("changed")
+        expect(changed.text).toBe(preview?.text)
+        changed.acknowledge?.()
+        const unchanged = await h.render("unchanged")
+        expect(unchanged.text).toBe("")
+        unchanged.acknowledge?.()
+        const full = await h.render("periodic")
+        expect(full.text).toContain("command-1")
+        expect(full.text).not.toMatch(/Preferred Language|zh-CN/)
+        full.acknowledge?.()
+
+        h.settings.preferredLanguage = "auto"
+        const automatic = await h.render("back-to-auto")
+        expect(automatic.text).toMatch(/# Preferred Language\s+Auto:/)
+        automatic.acknowledge?.()
+        expect((await h.render("same")).text).toBe("")
+    })
+
+    it("drops unsent edits on prompt refresh and compares new edits with the replacement prompt", async () => {
+        const h = fixture(0)
+        ;(await h.render("start")).acknowledge?.()
+        h.settings.preferredLanguage = "Simplified Chinese - 简体中文"
+        const obsolete = await h.render("old")
+        expect(obsolete.text).toContain("zh-CN")
+        h.refresh()
+        const refreshed = await h.render("refreshed")
+        expect(refreshed.text).toBe("")
+        refreshed.acknowledge?.()
+        obsolete.acknowledge?.()
+        h.settings.preferredLanguage = "English"
+        const edited = await h.render("edited")
+        expect(edited.text).toMatch(/\ben\b/)
+        edited.acknowledge?.()
+        h.settings.preferredLanguage = "auto"
+        h.refresh()
+        expect((await h.render("second-refresh")).text).toBe("")
+        h.owner.reset()
+        expect((await h.render("after-compaction")).text).not.toMatch(/Preferred Language/)
     })
 
     it("does not consume the directory or counter on preview, retry or late receipt", async () => {

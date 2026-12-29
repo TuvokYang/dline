@@ -4,6 +4,7 @@ export type PromptFreshnessChangeKind =
     | "provider"
     | "model"
     | "prompt_profile"
+    | "preferred_language"
     | "native_tools"
     | "browser"
     | "web_tools"
@@ -17,10 +18,11 @@ export type PromptFreshnessChangeKind =
 
 /** Stable, content-safe projection persisted beside one frozen prompt. */
 export interface PromptFreshnessBaseline {
-    readonly schemaVersion: 4
+    readonly schemaVersion: 5
     readonly providerId: string
     readonly modelId: string
     readonly promptProfile: "standard" | "lite"
+    readonly preferredLanguageHash: string
     readonly transport: "native" | "xml"
     readonly parallelToolsEnabled: boolean
     readonly imageGenerationAvailable: boolean

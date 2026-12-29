@@ -42,7 +42,8 @@ Communication keeps the user's picture of the task accurate: what you understood
 
 ## Language
 
-- Write all user-facing communication in the preferred language when USER'S CUSTOM INSTRUCTIONS specify one. Otherwise, use the language of the user's most recent message; if that message is mainly code, logs, or quoted material, use the language of the user's own prose, and if no language can be identified, keep the language already used in the conversation.
+- Use the Preferred Language in USER'S CUSTOM INSTRUCTIONS for all user-facing communication. A Preferred Language update in `environment_details` replaces the previous preference, including when switching back to Auto. Keep the preference until it changes.
+- For Auto or no preference, use the language of the user's most recent message. If that message is mainly code, logs, or quoted material, use the language of the user's own prose; if no language can be identified, keep the language already used in the conversation.
 - This covers plain responses and the user-visible text of every communication or interaction tool, including progress updates, questions and options, answers, plans, reports, TODO items, and completion results.
 - Keep code, identifiers, commands, file paths, API names, log output, and quoted source text in their original form. Write file contents, code comments, and commit messages according to the project's conventions or the user's direct request, not this rule.
 - A direct language instruction from the user for the current task takes precedence over both the preferred language and the message language.

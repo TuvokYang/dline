@@ -87,6 +87,10 @@ export class TaskPromptLifecycle {
         return this.disposed ? undefined : this.cache.current
     }
 
+    get settings() {
+        return this.pendingRefreshReason ? undefined : this.cache.settings
+    }
+
     getFreshness(): PromptFreshnessSnapshot {
         return this.cache.getPromptFreshness()
     }

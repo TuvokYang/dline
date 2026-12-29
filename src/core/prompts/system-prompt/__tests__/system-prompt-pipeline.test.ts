@@ -112,16 +112,21 @@ describe("canonical system prompt pipeline", () => {
         PromptProfile.Standard,
         PromptProfile.Lite,
     ])("carries fixed and automatic model language into %s without using the interface locale", (promptProfile) => {
-        for (const preference of ["English", "Simplified Chinese - 简体中文", "auto"]) {
+        const instructionsFor = (preference?: string) => {
             const context = {
                 ...BASE_CONTEXT,
                 promptProfile,
                 preferredLanguageInstructions: buildPreferredLanguageInstructions(preference),
             }
             const env = prepareSystemRuntimeEnv(context, createSystemPromptConfig(context))
-            const instructions = String(env.CUSTOM_INSTRUCTIONS)
-            expect(instructions).toContain("Global project rules.")
+            return String(env.CUSTOM_INSTRUCTIONS)
         }
+        const automatic = instructionsFor("auto")
+        expect(instructionsFor()).toBe(automatic)
+        expect(automatic).toContain("Global project rules.")
+        expect(automatic).not.toBe(instructionsFor("English"))
+        expect(instructionsFor("English")).toMatch(/\ben\b/)
+        expect(instructionsFor("Simplified Chinese - 简体中文")).toContain("zh-CN")
     })
 
     it("reports PowerShell as the Windows default terminal shell", () => {

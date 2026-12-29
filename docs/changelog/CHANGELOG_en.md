@@ -9,6 +9,7 @@
 
 ### Changed
 - Raised the default and maximum number of concurrent tool calls from 32 to 128, preserving lower configured values and counting terminal commands separately.
+- Model response language now defaults to Auto and preserves saved choices.
 - The checkpoint menu now shows Restore Task Only first, with Restore Files Only and Restore Files & Task under More options.
 - TODO guidance now appears in a separate text block outside environment details, without internal labels.
 - Long-running item reminders now add a random 0–20% to the configured active time, for a default interval of 30–36 minutes.
@@ -22,6 +23,7 @@
 - Fixed status and cancellation interference between concurrent commands and prevented cancelled subagents from starting after waiting in the queue.
 - `execute_command` now supports `task_progress` and updates the checklist only after a confirmed successful exit with code 0.
 - Only successful tool calls can update the checklist through `task_progress`; failed, denied, cancelled, or partially successful calls no longer check off items.
+- Changing the model response language now flags a stale prompt and sends the new preference once in environment details unless the prompt is refreshed first.
 - Switching Profiles now keeps the draft in the composer instead of sending it automatically.
 - `npm run vsix:dev` now prefixes all-numeric short Git SHAs with `d` so leading zeros no longer cause version validation failures.
 - Fixed Antigravity billing totals being mistaken for context usage, inflating the task header count and triggering premature compaction.

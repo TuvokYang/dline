@@ -34,7 +34,7 @@ Provider prompt caches only pay off when the request prefix stays byte-identical
 
 ## 3. Staleness detection
 
-`PromptFreshnessBaseline` (`src/shared/PromptFreshness.ts`) is built by `buildPromptFreshnessBaseline` in `PromptFreshnessProjection.ts`. It records the provider, model, Profile, transport, image, browser and web routes, Focus Chain, a rules hash, and SHA-256 hashes for MCP tools, skills, workflows, and subagents. `comparePromptFreshness` returns `fresh`, `stale`, or `unknown` together with privacy-safe change summaries.
+`buildPromptFreshnessBaseline` in `PromptFreshnessProjection.ts` records the provider, model, Profile, transport, image, browser and web routes, Focus Chain, and separate hashes for response language instructions, rules, MCP tools, skills, workflows, and subagents. `comparePromptFreshness` returns `fresh`, `stale`, or `unknown` together with privacy-safe change summaries.
 
 `PromptFreshnessInvalidationCoordinator` debounces invalidations for 200 ms, runs single-flight with one queued rerun, and exposes `flush` for committed changes. Its sources are:
 
@@ -45,7 +45,9 @@ Provider prompt caches only pay off when the request prefix stays byte-identical
 | `task_capability_toggle`, `capability_mutation` | Capability toggles and discovery changes |
 | `remote_config`, `profile_catalog`, `mcp_registry` | Remote configuration, Profile catalog, MCP server registry |
 
-`Task.reevaluatePromptFreshness` only compares; it never rebuilds or persists. `Controller.buildState` projects the result to `RefreshPromptButton`, which shows a warning icon and up to four change summaries.
+`TaskPromptLifecycle.reevaluate` checks the frozen prompt without rebuilding it. `RefreshPromptButton` shows a warning icon and up to four change summaries.
+
+For **Model response language**, the warning compares the setting with the frozen prompt. `EnvironmentManager` instead tracks the last preference delivered during this session. For example, after switching from Auto to English and sending a message, switching back to Auto clears the language warning but still sends the Auto instruction once in `environment_details`. Full snapshots do not repeat the event. Refreshing the prompt absorbs any pending change.
 
 <Aside type="caution">
 Product rule: a stale prompt stays in use until the user confirms **Refresh Prompt Cache**. Do not add automatic rebuilds for freshness drift; they would break the cache without the user's consent.
