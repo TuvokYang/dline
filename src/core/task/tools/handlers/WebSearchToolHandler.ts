@@ -9,8 +9,8 @@ import type { LocalSearchRegistry, LocalSearchResultItem } from "@/services/web-
 import { parsePartialArrayString } from "@/shared/array"
 import { ToolUse } from "../../../assistant-message"
 import { formatResponse } from "../../../prompts/responses"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
 
@@ -85,7 +85,7 @@ export class WebSearchToolHandler implements IFullyManagedTool {
         await uiHelpers.say("tool", partialMessage, undefined, undefined, true, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         let terminalMessage: UiSayTool | undefined
         let failureWritten = false
         const writeFailure = async (message: string): Promise<void> => {
@@ -222,7 +222,7 @@ export class WebSearchToolHandler implements IFullyManagedTool {
                 },
             }
             await config.callbacks.say("tool", JSON.stringify(completedMessage), undefined, undefined, false, block.ts)
-            return formatResponse.toolResult(formatSearchResults(descriptor.label, items))
+            return toolSuccess(formatResponse.toolResult(formatSearchResults(descriptor.label, items)))
         } catch (error) {
             if (isInteractionCancellationError(error)) throw error
             const message = error instanceof Error ? error.message : String(error)

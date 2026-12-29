@@ -14,8 +14,8 @@ import { boundToolText } from "@/shared/content-limits"
 import { DlineDefaultTool } from "@/shared/tools"
 import type { ToolApprovalPresentation } from "../../executors/tool/ToolPreflight"
 import { isSubagentMcpTargetAvailable } from "../load-capabilities/LoadCapabilityService"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
 import { resolveSelfBoundResultBytes } from "../utils/tool-result-budget"
@@ -59,7 +59,7 @@ export class AccessMcpResourceHandler implements IFullyManagedTool {
         await uiHelpers.say("use_mcp_server", partialMessage, undefined, undefined, true, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const server_name: string | undefined = block.params.server_name
         const uri: string | undefined = block.params.uri
 
@@ -199,6 +199,6 @@ export class AccessMcpResourceHandler implements IFullyManagedTool {
         )
 
         // Return formatted result
-        return formatResponse.toolResult(truncatedResult)
+        return toolSuccess(formatResponse.toolResult(truncatedResult))
     }
 }

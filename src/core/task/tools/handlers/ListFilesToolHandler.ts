@@ -3,12 +3,12 @@ import { resolveProvider } from "@core/api/provider-resolution"
 import type { ToolUse } from "@core/assistant-message"
 import { formatResponse } from "@core/prompts/responses"
 import { resolveWorkspacePath } from "@core/workspace"
-import { listFiles } from "@services/glob/list-files"
+import { type DirectoryListing, listFiles } from "@services/glob/list-files"
 import { arePathsEqual, getReadablePath, isLocatedInWorkspace } from "@utils/path"
 import { telemetryService } from "@/services/telemetry"
 import { DlineDefaultTool } from "@/shared/tools"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { ToolValidator } from "../ToolValidator"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
@@ -46,7 +46,7 @@ export class ListFilesToolHandler implements IFullyManagedTool {
         await uiHelpers.say("tool", partialMessage, undefined, undefined, true, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const relDirPath: string | undefined = block.params.path
         const recursiveRaw: string | undefined = block.params.recursive
         const recursive = recursiveRaw?.toLowerCase() === "true"
@@ -118,10 +118,9 @@ export class ListFilesToolHandler implements IFullyManagedTool {
             throw error
         }
 
-        let fileInfos: import("@services/glob/list-files").FileInfo[]
-        let didHitLimit: boolean
+        let listing: DirectoryListing
         try {
-            ;[fileInfos, didHitLimit] = await listFiles(absolutePath, recursive, 200, {
+            listing = await listFiles(absolutePath, recursive, 200, {
                 ignoreController: config.services.ignoreController,
             })
         } catch (error) {
@@ -129,7 +128,12 @@ export class ListFilesToolHandler implements IFullyManagedTool {
             return formatResponse.toolError(`Error listing files: ${errorMessage}`)
         }
 
-        const result = formatResponse.formatFilesList(absolutePath, fileInfos, didHitLimit, config.services.ignoreController)
+        const result = formatResponse.formatFilesList(
+            absolutePath,
+            listing.files,
+            listing.hitLimit,
+            config.services.ignoreController,
+        )
         config.taskState.consecutiveMistakeCount = 0
 
         if (!config.isSubagentExecution) {
@@ -147,6 +151,6 @@ export class ListFilesToolHandler implements IFullyManagedTool {
             block.isNativeToolCall,
         )
 
-        return result
+        return listing.status === "completed" ? toolSuccess(result) : result
     }
 }

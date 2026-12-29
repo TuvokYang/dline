@@ -1,10 +1,15 @@
+import type { ToolUse } from "@core/assistant-message"
 import type { UiMessage } from "@shared/ExtensionMessage"
+import { DlineDefaultTool } from "@shared/tools"
 import { describe, expect, it, vi } from "vitest"
 import { isInteractionCancellationError } from "../../interaction/InteractionCancellationError"
 import { createInitialTaskState, type DialogInteraction, type TaskState } from "../../kernel"
 import type { MessageStateHandler } from "../../message-state"
 import type { RuntimeDiagnostic } from "../../runtime"
 import type { TaskPayloadStore } from "../../stores"
+import { DefaultToolHandlerState } from "../../tools/state/ToolHandlerState"
+import { ToolCallProgress } from "../../tools/ToolCallSideEffects"
+import type { TaskConfig } from "../../tools/types/TaskConfig"
 import type { ActiveTaskSession } from "../ActiveTaskSession"
 import { TaskInteractionOwner } from "../TaskInteractionOwner"
 import type { UnownedDialogContinuationPort, UnownedDialogOutcome } from "../UnownedDialogContinuation"
@@ -56,10 +61,12 @@ function createOwner(options?: {
     readonly messages?: MessageStateHandler
     readonly nextPresentationId?: () => number
     readonly publishRow?: (row: UiMessage) => unknown
-    readonly submit?: (event: { type: string }) => Promise<{
-        readonly kind: "accepted"
-        readonly receipt?: { readonly revision: number; readonly durable: Promise<void> }
-    }>
+    readonly submit?: (event: {
+        type: string
+    }) => Promise<
+        | { readonly kind: "accepted"; readonly receipt?: { readonly revision: number; readonly durable: Promise<void> } }
+        | { readonly kind: "rejected"; readonly reason: string; readonly message: string }
+    >
 }): {
     owner: TaskInteractionOwner
     messages: MessageStateHandler
@@ -108,6 +115,59 @@ function continuationPort(outcome: UnownedDialogOutcome): UnownedDialogContinuat
 }
 
 describe("TaskInteractionOwner", () => {
+    it.each(["accepted", "rejected", "failed", "suspended"])("settles follow-up progress: %s", async (outcome) => {
+        let release!: () => void
+        const barrier = new Promise<void>((resolve) => (release = resolve))
+        const { owner, whenSubmitted, messages } = createOwner({
+            submit: async () => {
+                if (outcome === "rejected") return { kind: "rejected", reason: "phase_invalid", message: "Dialog busy" }
+                const durable = barrier.then(() => {
+                    if (outcome === "failed") throw new Error("Vault unavailable")
+                })
+                return { kind: "accepted", receipt: { revision: 1, durable } }
+            },
+        })
+        const updates: string[] = []
+        const config = {
+            taskState: new DefaultToolHandlerState(),
+            callbacks: {
+                updateFCListFromToolResponse: async (update: string) => {
+                    updates.push(update)
+                    return { kind: "applied" }
+                },
+            },
+        } as unknown as TaskConfig
+        const call = { name: DlineDefaultTool.ASK, partial: false, params: { task_progress: "- [x] Inspect" } } as ToolUse
+        const progress = new ToolCallProgress(config, call, DlineDefaultTool.ASK)
+        const submitted = whenSubmitted()
+        const waiting = progress.interactions(owner).open({
+            kind: "followup",
+            interactionId: "ask",
+            turnId: "turn",
+            presentation: "Choose",
+        })
+        await submitted
+        expect(messages.addToClineMessages).toHaveBeenCalled()
+        expect(updates).toEqual([])
+        if (outcome === "suspended") owner.suspend("stopped")
+        release()
+        if (outcome === "accepted") {
+            await vi.waitFor(() => expect(updates).toEqual(["- [x] Inspect"]))
+            expect(await owner.resolve("ask", { actionId: "reply" })).toBe(true)
+            await waiting
+            await progress.finish("answered")
+            expect(updates).toEqual(["- [x] Inspect"])
+        } else {
+            const failure = await waiting.catch((error: unknown) => error)
+            if (outcome === "suspended") expect(isInteractionCancellationError(failure)).toBe(true)
+            else {
+                const message = outcome === "failed" ? "Vault unavailable" : "phase_invalid: Dialog busy"
+                expect(failure).toMatchObject({ message })
+            }
+            expect(updates).toEqual([])
+        }
+    })
+
     it("keeps a live receiver parked after a retirement commit fails and delivers only after a durable retry", async () => {
         let failRetirement = true
         const { owner, whenSubmitted } = createOwner({

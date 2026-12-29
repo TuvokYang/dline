@@ -7,27 +7,35 @@ import * as path from "path"
 import { Logger } from "@/shared/services/Logger"
 import { LanguageParser, loadRequiredLanguageParsers } from "./languageParser"
 
+export interface DefinitionScan {
+    status: "completed" | "incomplete" | "failed"
+    text: string
+}
+
 // TODO: implement caching behavior to avoid having to keep analyzing project for new tasks.
 export async function parseSourceCodeForDefinitionsTopLevel(
     dirPath: string,
     ignoreController?: IgnoreController,
-): Promise<string> {
+): Promise<DefinitionScan> {
     // ensure input is a directory before listing files
     const resolvedPath = path.resolve(dirPath)
     if (!(await isDirectory(resolvedPath))) {
         if (await fileExistsAtPath(resolvedPath)) {
-            return `The provided path is a file, not a directory. To view this file use read_file instead, or pass the parent directory to list_code_definition_names.`
+            return {
+                status: "failed",
+                text: "The provided path is a file, not a directory. To view this file use read_file instead, or pass the parent directory to list_code_definition_names.",
+            }
         }
-        return "This directory does not exist or you do not have permission to access it."
+        return { status: "failed", text: "This directory does not exist or you do not have permission to access it." }
     }
 
-    // Get all files at top level (workspace rules already applied)
-    const [allFiles, _] = await listFiles(dirPath, false, 200, { ignoreController })
+    const { files: allFiles, status } = await listFiles(dirPath, false, 200, { ignoreController })
+    let completed = status === "completed"
 
     let result = ""
 
     // Separate files to parse and remaining files
-    const { filesToParse, remainingFiles } = separateFiles(allFiles)
+    const { filesToParse } = separateFiles(allFiles)
 
     const languageParsers = await loadRequiredLanguageParsers(filesToParse)
 
@@ -36,27 +44,27 @@ export async function parseSourceCodeForDefinitionsTopLevel(
     const excludedByIgnoreRules = filesToParse.length - allowedFilesToParse.length
 
     for (const filePath of allowedFilesToParse) {
-        const definitions = await parseFile(filePath, languageParsers, ignoreController)
-        if (definitions) {
-            result += `${path.relative(dirPath, filePath).toPosix()}\n${definitions}\n`
+        const file = await parseFile(filePath, languageParsers, ignoreController)
+        if (file.status !== "completed") completed = false
+        if (file.text) {
+            result += `${path.relative(dirPath, filePath).toPosix()}\n${file.text}\n`
         }
     }
 
-    if (result) {
-        return result
+    return {
+        status: completed ? "completed" : "incomplete",
+        text: result || emptyScanMessage(allFiles.length, filesToParse.length, excludedByIgnoreRules),
     }
+}
 
-    // Build a descriptive error message when no definitions are found
-    const totalFileCount = allFiles.length
-    const parseableFileCount = filesToParse.length
-
+function emptyScanMessage(totalFileCount: number, parseableFileCount: number, excludedByIgnoreRules: number): string {
     if (totalFileCount === 0) {
         return "No source code definitions found. The directory is empty."
     }
     if (parseableFileCount === 0) {
         return `No source code definitions found. No files with supported extensions found in this directory (supported: .js, .ts, .py, .rs, .go, .c/.h, .cpp/.hpp, .cs, .rb, .java, .php, .swift, .kt). Among ${totalFileCount} total files.`
     }
-    if (excludedByIgnoreRules > 0 && allowedFilesToParse.length === 0) {
+    if (excludedByIgnoreRules === parseableFileCount) {
         return `No source code definitions found. All ${parseableFileCount} parseable files were excluded by the workspace ignore rules.`
     }
     if (excludedByIgnoreRules > 0) {
@@ -98,24 +106,25 @@ async function parseFile(
     filePath: string,
     languageParsers: LanguageParser,
     ignoreController?: IgnoreController,
-): Promise<string | null> {
+): Promise<DefinitionScan> {
     if (ignoreController && !ignoreController.validateAccess(filePath, "read")) {
-        return null
+        return { status: "failed", text: "" }
     }
     const fileContent = await fs.readFile(filePath, "utf8")
     const ext = path.extname(filePath).toLowerCase().slice(1)
 
     const { parser, query } = languageParsers[ext] || {}
     if (!parser || !query) {
-        return `Unsupported file type: ${filePath}`
+        return { status: "failed", text: `Unsupported file type: ${filePath}` }
     }
 
     let formattedOutput = ""
+    let status: DefinitionScan["status"] = "completed"
 
     try {
         const tree = parser.parse(fileContent)
         if (!tree?.rootNode) {
-            return null
+            return { status: "failed", text: "" }
         }
 
         const captures = query.captures(tree.rootNode)
@@ -158,10 +167,8 @@ async function parseFile(
         })
     } catch (error) {
         Logger.log(`Error parsing file: ${error}\n`)
+        status = "incomplete"
     }
 
-    if (formattedOutput.length > 0) {
-        return `|----\n${formattedOutput}|----\n`
-    }
-    return null
+    return { status, text: formattedOutput ? `|----\n${formattedOutput}|----\n` : "" }
 }

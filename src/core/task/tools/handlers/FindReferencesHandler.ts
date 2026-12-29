@@ -4,8 +4,8 @@ import { resolveWorkspacePath } from "@core/workspace"
 import { getReadablePath } from "@utils/path"
 import { HostProvider } from "@/hosts/host-provider"
 import { DlineDefaultTool } from "@/shared/tools"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
 import { describeLanguageFailure } from "./language-tool-failure"
@@ -45,13 +45,13 @@ export class FindReferencesHandler implements IFullyManagedTool {
         )
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const p = block.params as Record<string, unknown> | undefined
         const rawPath = String(p?.file_path || "")
         const line = Number(p?.line || 0)
         const character = Number(p?.character || 0)
         const displayPath = getReadablePath(config.cwd, rawPath)
-        const errMsg = async (msg: string) => {
+        const showMessage = async (msg: string) => {
             await config.callbacks
                 .say(
                     "tool",
@@ -69,7 +69,7 @@ export class FindReferencesHandler implements IFullyManagedTool {
                 .catch(() => {})
             return msg
         }
-        if (!rawPath || !line || !character) return await errMsg("Error: missing required parameters.")
+        if (!rawPath || !line || !character) return await showMessage("Error: missing required parameters.")
 
         // The LSP requires an absolute path; the model may pass a workspace-relative one.
         const pathResult = resolveWorkspacePath(config, rawPath, "FindReferencesHandler.execute")
@@ -78,8 +78,8 @@ export class FindReferencesHandler implements IFullyManagedTool {
         try {
             const r = await HostProvider.language.findReferences({ filePath, line, character })
             const failure = describeLanguageFailure("findReferences", r, displayPath)
-            if (failure) return await errMsg(failure)
-            if (!r.references?.length) return await errMsg(getPrompt("findReferences", "noReferences"))
+            if (failure) return await showMessage(failure)
+            if (!r.references?.length) return toolSuccess(await showMessage(getPrompt("findReferences", "noReferences")))
 
             // Build structured references array
             const refs: RefEntry[] = r.references.map((ref: any) => ({
@@ -124,9 +124,9 @@ export class FindReferencesHandler implements IFullyManagedTool {
                     block.ts,
                 )
                 .catch(() => {})
-            return content
+            return toolSuccess(content)
         } catch (e) {
-            return await errMsg(renderPrompt("findReferences", "errorPrefix", { ERROR: String(e) }))
+            return await showMessage(renderPrompt("findReferences", "errorPrefix", { ERROR: String(e) }))
         }
     }
 }

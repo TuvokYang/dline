@@ -3,7 +3,7 @@ import { getPrompt, renderPrompt } from "@core/prompts/i18n"
 import { formatResponse } from "@core/prompts/responses"
 import { DlineDefaultTool } from "@shared/tools"
 import { Logger } from "@/shared/services/Logger"
-import type { ToolHandlerResult } from "../../../tools/ToolExecutionResult"
+import { type ToolHandlerResult, toolSuccess } from "../../../tools/ToolExecutionResult"
 import { interactionId, interactionTurnId, type TaskConfig } from "../../../tools/types/TaskConfig"
 import { parseFollowup } from "../../../tools/utils/FollowupQuestion"
 
@@ -29,7 +29,7 @@ export async function resolveToolInteractionPolicy(config: TaskConfig, block: To
         })
         const truncatedQuestion = `${question.substring(0, 100)}${question.length > 100 ? "..." : ""}`
         await config.callbacks.say("info", renderPrompt("toolHandlers", "yoloAutoRespond", { QUESTION: truncatedQuestion }))
-        return formatResponse.toolResult(renderPrompt("toolHandlers", "yoloToolResult", { QUESTION: question }))
+        return toolSuccess(formatResponse.toolResult(renderPrompt("toolHandlers", "yoloToolResult", { QUESTION: question })))
     }
 
     if (block.name !== DlineDefaultTool.MAKE_PLAN || config.mode !== "plan") return undefined
@@ -50,5 +50,5 @@ export async function resolveToolInteractionPolicy(config: TaskConfig, block: To
         return undefined
     }
 
-    return formatResponse.toolResult(getPrompt("toolHandlers", "planYoloSwitchToAct"))
+    return toolSuccess(formatResponse.toolResult(getPrompt("toolHandlers", "planYoloSwitchToAct")))
 }

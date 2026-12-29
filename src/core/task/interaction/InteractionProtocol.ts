@@ -12,6 +12,8 @@ export interface OpenInteractionRequest {
     existingTs?: number
     /** Runtime-only hook after durable final presentation, before admitting feedback. Never replayed on restore. */
     afterPresented?: () => Promise<void>
+    /** Only a successful manual dialog admission invokes this hook. Restored replies never replay it. */
+    afterAdmitted?: () => Promise<void>
     /**
      * `interrupt` takes the slot over from a dialog already waiting for the
      * user, which comes back unchanged once this one is answered. Without it a

@@ -316,6 +316,10 @@
           "mute_stdout": {
             "type": "boolean",
             "description": "Optional boolean. Set true only when successful stdout is not needed for later reasoning or action. After a successful exit, stdout is omitted from the tool result and only the success status is returned. On failure, captured diagnostics are still returned. If unsure, omit this parameter or set false."
+          },
+          "task_progress": {
+            "type": "string",
+            "description": "When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here."
           }
         },
         "required": [

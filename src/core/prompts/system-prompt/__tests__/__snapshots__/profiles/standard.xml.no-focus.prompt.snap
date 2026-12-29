@@ -736,8 +736,9 @@ Usage:
 ## Example 1: Requesting to execute a command
 
 <execute_command>
-<command>npm run dev</command>
+<command>npm run check-types</command>
 <requires_approval>false</requires_approval>
+<synchronous>true</synchronous>
 </execute_command>
 
 ## Example 2: Requesting to create a new file

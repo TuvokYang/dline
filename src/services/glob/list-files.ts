@@ -170,23 +170,24 @@ async function enrichWithLineCounts(infos: FileInfo[]): Promise<FileInfo[]> {
     return results.filter((r) => r.status === "fulfilled").map((r) => (r as PromiseFulfilledResult<FileInfo>).value)
 }
 
+export interface DirectoryListing {
+    files: FileInfo[]
+    hitLimit: boolean
+    status: "completed" | "unavailable" | "timed_out"
+}
+
 export async function listFiles(
     dirPath: string,
     recursive: boolean,
     limit: number,
     options: ListFilesOptions = {},
-): Promise<[FileInfo[], boolean]> {
+): Promise<DirectoryListing> {
     const absolutePathResult = workspaceResolver.resolveWorkspacePath(dirPath, "", "Services.glob.listFiles")
     const absolutePath = typeof absolutePathResult === "string" ? absolutePathResult : absolutePathResult.absolutePath
 
-    // Do not allow listing files in root or home directory
-    if (isRestrictedPath(absolutePath)) {
-        return [[], false]
-    }
-
-    // globby requires cwd to point to a directory
-    if (!(await isDirectory(absolutePath))) {
-        return [[], false]
+    // A refused or missing directory is not a successful empty listing.
+    if (isRestrictedPath(absolutePath) || !(await isDirectory(absolutePath))) {
+        return { files: [], hitLimit: false, status: "unavailable" }
     }
 
     const globbyOptions: Options = {
@@ -197,12 +198,12 @@ export async function listFiles(
         gitignore: false, // Workspace rules come from IgnoreController, not globby's upfront scan
         ignore: recursive ? await buildIgnorePatterns(absolutePath, options.ignoreController) : undefined,
         onlyFiles: false, // include directories in results
-        suppressErrors: true,
+        suppressErrors: false, // An unreadable directory must not look like a successful empty listing.
     }
 
-    const filePaths = recursive
+    const { filePaths, timedOut } = recursive
         ? await globbyLevelByLevel(limit, globbyOptions, options.timeoutMs)
-        : (await globby("*", globbyOptions)).slice(0, limit)
+        : { filePaths: (await globby("*", globbyOptions)).slice(0, limit), timedOut: false }
 
     // Enrich all file paths with stat metadata
     let fileInfos = await enrichWithStat(filePaths)
@@ -212,7 +213,7 @@ export async function listFiles(
         fileInfos = await enrichWithLineCounts(fileInfos)
     }
 
-    return [fileInfos, filePaths.length >= limit]
+    return { files: fileInfos, hitLimit: filePaths.length >= limit, status: timedOut ? "timed_out" : "completed" }
 }
 
 /**
@@ -268,6 +269,7 @@ async function globbyLevelByLevel(limit: number, options?: Options, timeoutMs = 
     const results: Set<string> = new Set()
     const queue: string[] = ["*"]
     const deadline = Date.now() + timeoutMs
+    let expired = false
     // Rules accumulated so far: the caller's workspace rules, plus the nested
     // `.gitignore` of every directory we actually enter.
     const currentIgnore: string[] = [...((options?.ignore as string[]) ?? [])]
@@ -277,7 +279,7 @@ async function globbyLevelByLevel(limit: number, options?: Options, timeoutMs = 
         if (pattern === undefined) break
         const remaining = deadline - Date.now()
         if (remaining <= 0) {
-            Logger.warn("Globbing timed out, returning partial results")
+            expired = true
             break
         }
         const { files: filesAtLevel, timedOut } = await collectGlobWithin(
@@ -318,11 +320,12 @@ async function globbyLevelByLevel(limit: number, options?: Options, timeoutMs = 
             }
         }
         if (timedOut) {
-            Logger.warn("Globbing timed out, returning partial results")
+            expired = true
             break
         }
     }
-    return Array.from(results).slice(0, limit)
+    if (expired) Logger.warn("Globbing timed out, returning partial results")
+    return { filePaths: Array.from(results).slice(0, limit), timedOut: expired }
 }
 
 /** Collect one breadth-first level and destroy its active walk when the budget expires. */

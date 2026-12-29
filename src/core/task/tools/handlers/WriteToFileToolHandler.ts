@@ -23,9 +23,8 @@ import { applyPatch } from "diff"
 import { telemetryService } from "@/services/telemetry"
 import { Logger } from "@/shared/services/Logger"
 import { DlineDefaultTool } from "@/shared/tools"
-import type { ToolDenial } from "../ToolExecutionResult"
+import { type ToolDenial, type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { ToolValidator } from "../ToolValidator"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
@@ -135,7 +134,7 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
         await uiHelpers.say("tool", JSON.stringify(message), undefined, undefined, true, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         config = withConfiguredEditProvider(config)
         const pathResolution = resolveToolPathParam(block.params)
         const rawRelPath = pathResolution.param?.value
@@ -341,7 +340,7 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
                     modelId,
                 })
 
-                return formatResponse.fileEditWithUserChanges(
+                const response = formatResponse.fileEditWithUserChanges(
                     getReadablePath(config.cwd, relPath),
                     userEdits,
                     autoFormattingEdits,
@@ -350,6 +349,7 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
                     formatterChanged,
                     newProblemsMessage,
                 )
+                return toolSuccess(response)
             }
             let replaceDeletedLines: number | undefined
             let replaceAddedLines: number | undefined
@@ -369,7 +369,7 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
                 replaceDeletedLines = diffCounts.deletedLines
                 replaceAddedLines = diffCounts.addedLines
             }
-            return (
+            return toolSuccess(
                 formatResponse.fileEditWithoutUserChanges(
                     getReadablePath(config.cwd, relPath),
                     autoFormattingEdits,
@@ -379,7 +379,7 @@ export class WriteToFileToolHandler implements IFullyManagedTool {
                     newProblemsMessage,
                     replaceDeletedLines,
                     replaceAddedLines,
-                ) + blockDetail
+                ) + blockDetail,
             )
         } catch (error) {
             // Reset diff view on error

@@ -5,8 +5,8 @@ import { resolveWorkspacePath } from "@core/workspace"
 import { getReadablePath } from "@utils/path"
 import { HostProvider } from "@/hosts/host-provider"
 import { DlineDefaultTool } from "@/shared/tools"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
 import { describeLanguageFailure } from "./language-tool-failure"
@@ -39,7 +39,7 @@ export class RenameSymbolHandler implements IFullyManagedTool {
         )
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const p = block.params as Record<string, unknown> | undefined
         const rawPath = String(p?.file_path || "")
         const line = Number(p?.line || 0)
@@ -133,7 +133,7 @@ export class RenameSymbolHandler implements IFullyManagedTool {
                     block.ts,
                 )
                 .catch(() => {})
-            return content
+            return toolSuccess(content)
         } catch (e) {
             return await errMsg(renderPrompt("rename", "errorPrefix", { ERROR: String(e) }))
         }

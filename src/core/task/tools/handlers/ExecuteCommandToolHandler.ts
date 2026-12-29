@@ -4,11 +4,13 @@ import { getPrompt } from "@core/prompts/i18n"
 import { formatResponse } from "@core/prompts/responses"
 import { commandApprovalBody } from "@core/task/ask-row"
 import type { CommandExecutionOutcome } from "@integrations/terminal"
+import { isCommandCompletionSuccessful } from "@integrations/terminal/command-completion"
 import { DEFAULT_TERMINAL_COMMAND_TIMEOUT_SECONDS, MIN_TERMINAL_COMMAND_TIMEOUT_SECONDS } from "@shared/terminal-settings"
 import { arePathsEqual } from "@utils/path"
 import { telemetryService } from "@/services/telemetry"
 import { DlineDefaultTool } from "@/shared/tools"
 import { isApprovalRowOf } from "../approval-interaction"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
 import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
@@ -20,18 +22,12 @@ import { resolveCommandTarget } from "./command-workdirectory"
 
 export { resolveCommandTimeoutSeconds } from "./command-execution-options"
 
-export function commandResultForModel(outcome: CommandExecutionOutcome, muteStdout: boolean): ToolResponse {
-    if (
-        muteStdout &&
-        outcome.completed &&
-        !outcome.userRejected &&
-        outcome.exitCode === 0 &&
-        !outcome.signal &&
-        !outcome.timedOut
-    ) {
-        return "Command executed successfully (exit code 0)."
+function commandResult(outcome: CommandExecutionOutcome, muteStdout: boolean): ToolHandlerResult {
+    // A background handoff or an unverified exit is not a successful completion.
+    if (!outcome.completed || outcome.userRejected || outcome.timedOut || !isCommandCompletionSuccessful(outcome)) {
+        return outcome.result
     }
-    return outcome.result
+    return toolSuccess(muteStdout ? "Command executed successfully (exit code 0)." : outcome.result)
 }
 
 export class ExecuteCommandToolHandler implements IFullyManagedTool {
@@ -84,7 +80,7 @@ export class ExecuteCommandToolHandler implements IFullyManagedTool {
         await uiHelpers.say("command", commandLine, undefined, undefined, true, block.ts, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         if (block.name === DlineDefaultTool.KILL_COMMAND) {
             return this.executeKillCommand(config, block)
         }
@@ -288,7 +284,7 @@ export class ExecuteCommandToolHandler implements IFullyManagedTool {
         if (outcome.backgroundCommandId && typeof outcome.result === "string") {
             return `${outcome.result}\nfunction_id: ${block.function_id}`
         }
-        return commandResultForModel(outcome, executionOptions.muteStdout)
+        return commandResult(outcome, executionOptions.muteStdout)
     }
 
     private async executeKillCommand(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {

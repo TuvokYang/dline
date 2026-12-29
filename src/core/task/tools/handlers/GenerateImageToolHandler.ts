@@ -18,6 +18,7 @@ import { IMAGE_GENERATION_PRESENTATION_SCHEMA_VERSION, type ImageGenerationPrese
 import { DlineDefaultTool } from "@shared/tools"
 import type { ToolApprovalPresentation } from "../../executors/tool/ToolPreflight"
 import { tagAttributes } from "../../utils/tag-attributes"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IApprovalPresentingToolHandler, IDenialPresentingToolHandler, IFullyManagedTool } from "../ToolExecutorCoordinator"
 import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
@@ -170,7 +171,7 @@ export class GenerateImageToolHandler implements IFullyManagedTool, IApprovalPre
         await uiHelpers.say("tool", message, undefined, undefined, true, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         let activePresentation: ImageGenerationPresentationV1 | undefined
         const previewsBySequence = new Map<number, NonNullable<ImageGenerationPresentationV1["previews"]>[number]>()
         try {
@@ -319,9 +320,12 @@ export class GenerateImageToolHandler implements IFullyManagedTool, IApprovalPre
                 }),
             )
             const supportsImages = config.api.getModel().info?.capabilities?.supportsImages ?? false
-            if (!supportsImages || typeof metadata !== "string") return metadata
-            const images = await generatedImageBlocks(config.taskId, result.artifacts)
-            return images.length > 0 ? [{ type: "text", text: metadata }, ...images] : metadata
+            let response: ToolResponse = metadata
+            if (supportsImages && typeof metadata === "string") {
+                const images = await generatedImageBlocks(config.taskId, result.artifacts)
+                if (images.length > 0) response = [{ type: "text", text: metadata }, ...images]
+            }
+            return result.artifacts.length === count ? toolSuccess(response) : response
         } catch (error) {
             const safeError =
                 error instanceof ImageGenerationError

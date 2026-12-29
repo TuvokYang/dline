@@ -12,8 +12,8 @@ import { MAX_TOOL_RESULT_TEXT_BYTES, TRUNCATION_MARKER_PREFIX } from "@/shared/c
 import { UiSayTool } from "@/shared/ExtensionMessage"
 import { DlineDefaultTool } from "@/shared/tools"
 import { tagAttributes } from "../../utils/tag-attributes"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { ToolValidator } from "../ToolValidator"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
@@ -48,6 +48,7 @@ function resolveReadLinesBudget(config: Pick<TaskConfig, "contextBudget">): numb
 /** What one read produced for the model and for the chat row. */
 interface ReadFileOutcome {
     readonly text: string
+    readonly reachedRange: boolean
     readonly imageBlock?: FileContentResult["imageBlock"]
     readonly displayedRange?: { readonly start: number; readonly end: number }
 }
@@ -233,6 +234,7 @@ async function readPlainTextLines(
     }
     return {
         text: formatTextLineRange(range),
+        reachedRange: range.lines.length > 0 || range.totalLines === 0,
         ...(range.lines.length > 0 ? { displayedRange: { start: range.startLine, end: range.endLine } } : {}),
     }
 }
@@ -247,11 +249,12 @@ async function readFileForTool(
 ): Promise<ReadFileOutcome> {
     if (isPlainTextFile(absolutePath)) return readPlainTextLines(absolutePath, block, linesBudgetBytes, signal)
     const fileContent = await extractFileContent(absolutePath, supportsImages)
-    if (fileContent.imageBlock) return { text: fileContent.text, imageBlock: fileContent.imageBlock }
+    if (fileContent.imageBlock) return { text: fileContent.text, imageBlock: fileContent.imageBlock, reachedRange: true }
     const { startLine, endLine } = parseRequestedLineRange(block)
     const displayedRange = getReadToolDisplayedLineRange(block, fileContent)
     return {
         text: formatFileContentWithLineNumbers(fileContent.text, startLine, endLine),
+        reachedRange: !displayedRange || displayedRange.start <= displayedRange.end,
         ...(displayedRange ? { displayedRange } : {}),
     }
 }
@@ -264,11 +267,18 @@ async function readFileForTool(
  * the pixels came from. The result is the image's only carrier: nothing sends
  * a side buffer to the model after the tool call.
  */
-function buildReadResponse(outcome: ReadFileOutcome, displayPath: string, prefix?: string): ToolResponse {
+function buildReadResponse(outcome: ReadFileOutcome, displayPath: string, prefix?: string): ToolHandlerResult {
     const lead = prefix ? `${prefix}\n` : ""
-    if (!outcome.imageBlock) return `${lead}${outcome.text}`
+    if (!outcome.imageBlock) {
+        const response = `${lead}${outcome.text}`
+        return outcome.reachedRange ? toolSuccess(response) : response
+    }
     const attributes = tagAttributes({ name: path.basename(displayPath), path: displayPath })
-    return [{ type: "text", text: `${lead}<image ${attributes}>\n` }, outcome.imageBlock, { type: "text", text: "\n</image>" }]
+    return toolSuccess([
+        { type: "text", text: `${lead}<image ${attributes}>\n` },
+        outcome.imageBlock,
+        { type: "text", text: "\n</image>" },
+    ])
 }
 
 async function isProjectScopedRead(config: TaskConfig, requestedPath: string, absolutePath?: string): Promise<boolean> {
@@ -335,7 +345,7 @@ export class ReadFileToolHandler implements IFullyManagedTool {
         await uiHelpers.say("tool", partialMessage, undefined, undefined, true, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const relPath: string | undefined = block.params.path
 
         // Extract provider information for telemetry

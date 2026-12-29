@@ -28,7 +28,7 @@ export interface ToolDenial {
 }
 
 /** Extended handler result that preserves existing ToolResponse source compatibility. */
-export interface ToolExecutionResult {
+export type ToolExecutionResult = {
     readonly response: ToolResponse
     /**
      * PDFs the user attached to this call's answer.
@@ -37,9 +37,15 @@ export interface ToolExecutionResult {
      * and the provider request places them after the result they belong to.
      */
     readonly documents?: readonly ClineUserAttachedDocumentBlock[]
-    /** Stable, content-free failure classification for lifecycle and OTel projection. */
-    readonly failure?: ToolFailureObservation
     readonly postCommit?: ToolPostCommitDirective
+} & (
+    | { readonly succeeded: true; readonly failure?: never }
+    | { readonly succeeded?: never; readonly failure?: ToolFailureObservation }
+)
+
+/** Only the producer knows that the requested operation succeeded. A bare response may also describe a refusal. */
+export function toolSuccess(response: ToolResponse, documents?: readonly ClineUserAttachedDocumentBlock[]): ToolExecutionResult {
+    return { response, succeeded: true, ...(documents?.length ? { documents } : {}) }
 }
 
 export type ToolHandlerResult = ToolResponse | ToolExecutionResult

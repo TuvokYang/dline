@@ -10,10 +10,13 @@ import { TaskActivityPersistence } from "@core/task/activity/TaskActivityPersist
 import { ActiveTaskSession, type ActiveTaskSessionOptions } from "@core/task/session/ActiveTaskSession"
 import { FocusChainHandler } from "@core/task/tools/handlers/FocusChainHandler"
 import { DefaultToolHandlerState } from "@core/task/tools/state/ToolHandlerState"
+import { ToolCallProgress } from "@core/task/tools/ToolCallSideEffects"
+import { toolSuccess } from "@core/task/tools/ToolExecutionResult"
 import type { TaskConfig } from "@core/task/tools/types/TaskConfig"
 import { DEFAULT_FOCUS_CHAIN_SETTINGS } from "@shared/FocusChainSettings"
 import { readChecklistTiming } from "@shared/focus-chain-utils"
 import { GetTodoPageRequest, GetTodoPageResponse } from "@shared/proto/dline/task"
+import { DlineDefaultTool } from "@shared/tools"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { FocusChainManager } from ".."
 import { getFocusChainFilePath, readChecklistDocument, readFocusChainHistoryFile } from "../file-utils"
@@ -168,6 +171,74 @@ const source: TodoSource = {
     generation: 1,
     tool: "read_file",
 }
+
+it("does not check off work on failures, denials or unconfirmed results", async () => {
+    const { manager, taskState } = open()
+    const initial = "# Work\n- [ ] Build\n- [ ] Test"
+    const config = {
+        taskState,
+        callbacks: { updateFCListFromToolResponse: manager.updateFCListFromToolResponse.bind(manager) },
+    } as unknown as TaskConfig
+    const block: ToolUse = {
+        type: "tool_use",
+        name: DlineDefaultTool.MCP_USE,
+        params: { task_progress: "- [x] Build\n- [ ] Test" },
+        partial: false,
+        ts: 1,
+        function_id: "call",
+        dline_tid: "tool",
+    }
+    try {
+        await manager.updateFCListFromToolResponse(initial)
+        for (const result of [
+            { response: "ok", failure: { stage: "remote" as const, code: "remote_tool_error" } },
+            "The user denied this operation.",
+            "ok",
+        ]) {
+            expect(await new ToolCallProgress(config, block, block.name).finish(result)).toBe(result)
+            expect(taskState.currentFocusChainChecklist).toBe(initial)
+        }
+        const late = new ToolCallProgress(config, block, block.name)
+        taskState.cancelOperations("cancelled")
+        taskState.resetOperationCancellation()
+        await late.finish(toolSuccess("ok"))
+        expect(taskState.currentFocusChainChecklist).toBe(initial)
+        await new ToolCallProgress(config, block, block.name).finish(toolSuccess("Error: this is file content"))
+        expect(taskState.currentFocusChainChecklist).toBe("# Work\n- [x] Build\n- [ ] Test")
+    } finally {
+        await manager.dispose()
+    }
+})
+
+it("accepts progress on execute_command but not on kill_command", async () => {
+    const { manager, taskState } = open()
+    const config = {
+        taskState,
+        callbacks: { updateFCListFromToolResponse: manager.updateFCListFromToolResponse.bind(manager) },
+    } as unknown as TaskConfig
+    const finish = (name: DlineDefaultTool, params: ToolUse["params"]) => {
+        const block: ToolUse = {
+            type: "tool_use",
+            name,
+            params: { ...params, task_progress: "- [x] Build" },
+            partial: false,
+            ts: 1,
+            function_id: `call-${name}`,
+            dline_tid: `tid-${name}`,
+        }
+        return new ToolCallProgress(config, block, name).finish(toolSuccess("ok"))
+    }
+    try {
+        const initial = "# Work\n- [ ] Build\n- [ ] Test"
+        await manager.updateFCListFromToolResponse(initial)
+        await finish(DlineDefaultTool.KILL_COMMAND, { function_id: "running-command" })
+        expect(taskState.currentFocusChainChecklist).toBe(initial)
+        await finish(DlineDefaultTool.BASH, { command: "echo ok", requires_approval: "false" })
+        expect(taskState.currentFocusChainChecklist).toBe("# Work\n- [x] Build\n- [ ] Test")
+    } finally {
+        await manager.dispose()
+    }
+})
 
 it("restores item times and ordered tool evidence independently from the Markdown clock", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1000)

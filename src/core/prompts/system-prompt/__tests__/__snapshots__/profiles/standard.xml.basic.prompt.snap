@@ -365,6 +365,7 @@ Parameters:
 - synchronous: (optional) Optional boolean. Set true to keep the command in the foreground beyond the default 10-second background handoff, waiting until the process exits or its timeout terminates it. Defaults to false. Ignored when background is true.
 - timeout: (optional) Optional integer timeout in seconds. Use a positive integer as the command's absolute maximum runtime from actual process start; reaching it terminates the process. Use zero or a negative integer to allow it to run indefinitely without a deadline; it remains cancellable. If omitted, the default is 1800 seconds. A command that reaches the default 10-second background handoff continues as the same process without resetting this timeout.
 - mute_stdout: (optional) Optional boolean. Set true only when successful stdout is not needed for later reasoning or action. After a successful exit, stdout is omitted from the tool result and only the success status is returned. On failure, captured diagnostics are still returned. If unsure, omit this parameter or set false.
+- task_progress: (optional) When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here.
 Usage:
 <execute_command>
 <command></command>
@@ -374,6 +375,7 @@ Usage:
 <synchronous></synchronous>
 <timeout></timeout>
 <mute_stdout></mute_stdout>
+<task_progress></task_progress>
 </execute_command>
 
 ## kill_command
@@ -801,10 +803,11 @@ Usage:
 ## Example 1: Requesting to execute a command
 
 <execute_command>
-<command>npm run dev</command>
+<command>npm run check-types</command>
 <requires_approval>false</requires_approval>
+<synchronous>true</synchronous>
 <task_progress>
-- [ ] Verify a failed save preserves the draft for retry
+- [ ] Verify the project passes type checking
 </task_progress>
 </execute_command>
 
@@ -978,6 +981,8 @@ Use a complete `task_progress` only for the first list or a genuinely new phase 
 ```
 
 ## Update Progress
+
+A tool's `task_progress` applies only if the call succeeds. For `execute_command`, only a confirmed zero exit counts; handing off a running command to the background does not update the list. After a failure, refusal, cancellation or partial result, check the stored list and resend only verified updates that are still missing.
 
 When the current item changes or an outcome is complete, you MUST update `task_progress` on the next tool that supports it. Mark an item complete only after confirming its outcome, never on starting work or while its required check is pending. Send exact newly completed lines in order, optionally followed by one exact current unchecked line. Do not skip unfinished items.
 

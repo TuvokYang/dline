@@ -57,26 +57,29 @@ async function fetchRows() {
     const url = "https://example.invalid/page"
     const call = { name: DlineDefaultTool.WEB_FETCH, params: { url }, ts: 42 } as ToolUse
     browser.close.mockClear()
-    await new WebFetchToolHandler().execute(task, call)
+    const result = normalizeToolExecutionResult(await new WebFetchToolHandler().execute(task, call))
     expect(browser.close).toHaveBeenCalledOnce()
     expect(rows[0].webFetch).toMatchObject({ status: "running", url })
     expect(rows[0].webFetch).not.toHaveProperty("statusCode")
-    return rows.at(-1)?.webFetch
+    return { ...rows.at(-1)?.webFetch, succeeded: result.succeeded }
 }
 
 describe("local Web Fetch presentation", () => {
     it("preserves the navigation response independently of successful page extraction", async () => {
         browser.goto.mockResolvedValueOnce({ status: () => 404 })
-        expect(await fetchRows()).toMatchObject({ status: "completed", statusCode: 404, content: "Document body" })
+        const page = await fetchRows()
+        expect(page).toMatchObject({ status: "completed", statusCode: 404, content: "Document body" })
+        expect(page.succeeded).toBeUndefined()
     })
 
     it("does not invent a response code for a same-document navigation or a timeout", async () => {
         browser.goto.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("Timeout"))
         const samePage = await fetchRows()
-        expect(samePage).toMatchObject({ status: "completed", content: "Document body" })
+        expect(samePage).toMatchObject({ status: "completed", content: "Document body", succeeded: true })
         expect(samePage).not.toHaveProperty("statusCode")
         const failed = await fetchRows()
         expect(failed).toMatchObject({ status: "failed", error: "Timeout" })
+        expect(failed.succeeded).toBeUndefined()
         expect(failed).not.toHaveProperty("statusCode")
     })
 })
@@ -157,6 +160,7 @@ describe("PDF delivery through local Web Fetch", () => {
             () => runFetch(),
         )
         expect(fetched.row).toMatchObject({ status: "completed", statusCode: 200 })
+        expect(fetched.succeeded).toBe(true)
         const [name] = await readdir(directory)
         expect(name).toMatch(/^[\da-f-]{36}\.pdf$/)
         expect(await readFile(path.join(directory, name))).toEqual(bytes)
@@ -216,6 +220,7 @@ describe("PDF delivery through local Web Fetch", () => {
             () => runFetch(pdfUrl, budget),
         )
         expect(result.row?.status).toBe("failed")
+        expect(result.succeeded).toBeUndefined()
         expect(result.documents).toBeUndefined()
         await expect(readdir(directory)).rejects.toMatchObject({ code: "ENOENT" })
     })

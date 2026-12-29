@@ -158,6 +158,8 @@ Use a complete `task_progress` only for the first list or a genuinely new phase 
 
 ## Update Progress
 
+A tool's `task_progress` applies only if the call succeeds. For `execute_command`, only a confirmed zero exit counts; handing off a running command to the background does not update the list. After a failure, refusal, cancellation or partial result, check the stored list and resend only verified updates that are still missing.
+
 When the current item changes or an outcome is complete, you MUST update `task_progress` on the next tool that supports it. Mark an item complete only after confirming its outcome, never on starting work or while its required check is pending. Send exact newly completed lines in order, optionally followed by one exact current unchecked line. Do not skip unfinished items.
 
 For example, after confirming refresh preserves edits and starting the reopen check:
