@@ -436,6 +436,16 @@ function statsFromActivity(config: TaskConfig, activityId: string): SubagentRunS
     }
 }
 
+/** A queued job does not have an active runner to abort yet. Retries get a fresh wait. */
+function bindCancellation(bound: BoundSubagentRunner, parent?: AbortSignal): () => Promise<void> {
+    const wait = new AbortController()
+    bound.admissionSignal = parent ? AbortSignal.any([parent, wait.signal]) : wait.signal
+    return () => {
+        wait.abort()
+        return bound.runner.abort()
+    }
+}
+
 /** A live retry reuses its runner, but not permission to use a now unavailable Profile. */
 function bindSubagentRetry(
     config: TaskConfig,
@@ -455,7 +465,7 @@ function bindSubagentRetry(
             return false
         }
         beforeRetry?.()
-        store.setCancel(jobId, () => bound.runner.abort())
+        store.setCancel(jobId, bindCancellation(bound))
         store.setFinish(jobId, () => bound.runner.requestFinish("user"))
         return getSubagentJobManager(config).retryJob(jobId)
     })
@@ -582,7 +592,7 @@ function createSubagentActivity(
             timeoutSeconds: entry.timeoutSeconds || 0,
             retryable: false,
         },
-        cancel: () => bound.runner.abort(),
+        cancel: bindCancellation(bound, executionMode === "foreground" ? config.taskState.operationSignal : undefined),
         continueInBackground,
         backgroundGroupIds,
         finish: () => bound.runner.requestFinish("user"),
@@ -734,7 +744,16 @@ async function runBudgetedSubagent(
     const prior = budget.state()
     const wasQueued = prior.queued > 0 || prior.running >= prior.limit
     const admissionRequestedAt = Date.now()
-    const admission = await budget.acquire()
+    const signal = bound.admissionSignal
+    const admission = await budget.acquire(signal).catch((error: unknown) => {
+        if (!signal?.aborted) throw error
+        return undefined
+    })
+    // Cancellation can also race a permit already granted but not yet resumed.
+    if (!admission || signal?.aborted) {
+        if (admission?.admitted) admission.slot.release()
+        return { status: "cancelled", retryable: true, stats: emptyStats() }
+    }
     if (!admission.admitted) {
         return { status: "failed", error: admission.message, stats: emptyStats() }
     }
@@ -1061,7 +1080,6 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
         }
 
         config.taskState.consecutiveMistakeCount = 0
-        config.taskState.isExecutingSubagent = true
         let resolveHandoff: (() => void) | undefined
         const handoffPromise = new Promise<void>((resolve) => {
             resolveHandoff = resolve
@@ -1174,19 +1192,14 @@ export class UseSubagentToolHandler implements IFullyManagedTool, IPreparableToo
             false,
             block.ts,
         )
-        let result: SubagentExecResult
-        try {
-            const outcome = await Promise.race([
-                runResultPromise.then((completedResult) => ({ kind: "completed" as const, result: completedResult })),
-                handoffPromise.then(() => ({ kind: "background" as const })),
-            ])
-            if (outcome.kind === "background") {
-                return formatResponse.toolResult(backgroundSubagentResult("continued", "job", foregroundJob.jobId))
-            }
-            result = outcome.result
-        } finally {
-            config.taskState.isExecutingSubagent = false
+        const outcome = await Promise.race([
+            runResultPromise.then((result) => ({ kind: "completed" as const, result })),
+            handoffPromise.then(() => ({ kind: "background" as const })),
+        ])
+        if (outcome.kind === "background") {
+            return formatResponse.toolResult(backgroundSubagentResult("continued", "job", foregroundJob.jobId))
         }
+        const { result } = outcome
         entry.status = result.status
         entry.result = result.result
         entry.error = result.error
@@ -1450,7 +1463,6 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                 rejected.length === 0 ? startedNotice : `${startedNotice}\n\n${formatRejectedItems(rejected, false)}`,
             )
         }
-        config.taskState.isExecutingSubagent = true
         let isContinuedInBackground = false
         let resolveHandoff: (() => void) | undefined
         const handoffPromise = new Promise<void>((resolve) => {
@@ -1557,19 +1569,11 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                 }),
             ),
         )
-        let results: SubagentExecResult[] = []
-        let handedOff = false
+        const outcome = await Promise.race([
+            runResultsPromise.then((results) => ({ kind: "completed" as const, results })),
+            handoffPromise.then(() => ({ kind: "background" as const })),
+        ])
         const deliveredResultIndexes = new Set<number>()
-        try {
-            const outcome = await Promise.race([
-                runResultsPromise.then((completedResults) => ({ kind: "completed" as const, results: completedResults })),
-                handoffPromise.then(() => ({ kind: "background" as const })),
-            ])
-            if (outcome.kind === "background") handedOff = true
-            else results = outcome.results
-        } finally {
-            config.taskState.isExecutingSubagent = false
-        }
         const finalizeBatchResults = async (
             completedResults: SubagentExecResult[],
             background: boolean,
@@ -1665,7 +1669,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
                 await publishHandedOffBatchResults(config, batchId, entries, completedResults, alreadyDeliveredIndexes)
             }
         }
-        if (handedOff) {
+        if (outcome.kind === "background") {
             const settledEntries: SubagentStatusItem[] = []
             const settledResults: SubagentExecResult[] = []
             planned.forEach((item, index) => {
@@ -1702,6 +1706,7 @@ export class UseSubagentsToolHandler implements IFullyManagedTool, IPreparableTo
             if (rejected.length > 0) sections.push(formatRejectedItems(rejected, false))
             return formatResponse.toolResult(sections.join("\n\n"))
         }
+        const { results } = outcome
         await finalizeBatchResults(results, false)
         const modelSummaryEntries = entries.map((entry, index) => {
             const result = results[index]

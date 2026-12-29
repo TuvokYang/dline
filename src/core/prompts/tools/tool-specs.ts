@@ -261,6 +261,7 @@ export const STANDARD_TOOL_SPECS: readonly Omit<ProfileToolSpec, "profile">[] = 
         param("synchronous", false, getPrompt("executeCommand", "standardSynchronousInstruction"), "boolean"),
         param("timeout", false, getPrompt("executeCommand", "standardTimeoutInstruction"), "integer"),
         param("mute_stdout", false, getPrompt("executeCommand", "standardMuteStdoutInstruction"), "boolean"),
+        taskProgress,
     ]),
     spec(DlineDefaultTool.KILL_COMMAND, getPrompt("killCommand", "standardDescription"), [
         param("function_id", true, getPrompt("killCommand", "standardFunctionIdInstruction")),

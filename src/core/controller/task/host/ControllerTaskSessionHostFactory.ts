@@ -142,6 +142,8 @@ export class ControllerTaskSessionHostFactory implements TaskSessionHostFactory 
                     // the Activities view and a reopened task show.
                     title: input.command.split(/\r?\n/, 1)[0].slice(0, 240) || "Command",
                     detail: input.command,
+                    workingDirectory: input.workingDirectory,
+                    usesVscodeTerminal: input.usesVscodeTerminal,
                     timeoutSeconds: input.timeoutSeconds,
                     cancel: input.cancel,
                 })

@@ -161,7 +161,6 @@ export function createTaskConfig(supportsTools: boolean, options: TaskConfigOpti
             executeCommandTool: vi
                 .fn()
                 .mockResolvedValue({ userRejected: false, result: "ok", completed: true, exitCode: 0, signal: null }),
-            cancelRunningCommandTool: vi.fn().mockResolvedValue(false),
             doesLatestTaskCompletionHaveNewChanges: vi.fn().mockResolvedValue(false),
             updateFCListFromToolResponse: vi.fn().mockResolvedValue(undefined),
             shouldAutoApproveTool: vi.fn().mockReturnValue([true, true]),

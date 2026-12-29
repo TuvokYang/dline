@@ -540,7 +540,8 @@ describe.each([InstanceBackend.Sqlite, InstanceBackend.Jsonl])("UiMessageRowStor
         expect(fresh.logId).not.toBe(logId)
     })
 
-    it("flags a ts that does not increase, reports only the instance and ts, and still writes the rows", async () => {
+    it("flags a ts that does not increase, reports only the ts at debug level, and still writes the rows", async () => {
+        const debug = vi.spyOn(Logger, "debug").mockImplementation(() => undefined)
         const warn = vi.spyOn(Logger, "warn").mockImplementation(() => undefined)
         const { store, entries } = await open("task-ts-order")
         await store.insert(rows(2)) // 1000, 1010
@@ -548,14 +549,14 @@ describe.each([InstanceBackend.Sqlite, InstanceBackend.Jsonl])("UiMessageRowStor
 
         expect((await entries()).at(-1)?.tsViolation).toBe(1_010)
         expect((await store.query()).records).toHaveLength(3)
-        const reports = warn.mock.calls
-            .map(([line]) => /^\[messages\.db\] UiMessageTsOrderViolation: instance=(\S+) ts=(\S+)$/.exec(String(line)))
-            .filter((match) => match !== null)
-        expect(reports.map((match) => [match[1], match[2]])).toEqual([["task-ts-order", "1010"]])
+        const reports = debug.mock.calls.filter(([line]) => String(line).includes("UiMessageTsOrderViolation"))
+        expect(reports).toEqual([["[messages.db] UiMessageTsOrderViolation: ts=1010"]])
+        expect(warn.mock.calls.filter(([line]) => String(line).includes("UiMessageTsOrderViolation"))).toEqual([])
         expect(await store.commitLog.head()).toMatchObject({ violationTs: 1_010 })
     })
 
     it("raises nothing when a partial row becomes final or a say becomes an ask at the same ordinal", async () => {
+        const debug = vi.spyOn(Logger, "debug").mockImplementation(() => undefined)
         const warn = vi.spyOn(Logger, "warn").mockImplementation(() => undefined)
         const { store, entries } = await open("task-ts-same-ordinal")
         await store.insert([...rows(2), record(2, say(1_020, "partial", { partial: true }))])
@@ -574,6 +575,7 @@ describe.each([InstanceBackend.Sqlite, InstanceBackend.Jsonl])("UiMessageRowStor
         })
 
         expect((await entries()).map((entry) => entry.tsViolation)).toEqual([null, null, null])
+        expect(debug.mock.calls.filter(([line]) => String(line).includes("UiMessageTsOrderViolation"))).toEqual([])
         expect(warn.mock.calls.filter(([line]) => String(line).includes("UiMessageTsOrderViolation"))).toEqual([])
         expect(await store.commitLog.head()).toMatchObject({ violationTs: null })
     })

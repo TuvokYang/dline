@@ -85,7 +85,7 @@ export class FileContextTracker {
     async setupFileWatcher(filePath: string) {
         const cwd = await this.resolveWorkspaceRoot()
         if (!cwd) {
-            Logger.info("No workspace folder available - cannot determine current working directory")
+            Logger.debug("No workspace folder available - cannot determine current working directory")
             return
         }
 
@@ -126,7 +126,7 @@ export class FileContextTracker {
         try {
             const cwd = await this.resolveWorkspaceRoot()
             if (!cwd) {
-                Logger.info("No workspace folder available - cannot determine current working directory")
+                Logger.debug("No workspace folder available - cannot determine current working directory")
                 return
             }
 
@@ -455,7 +455,7 @@ export class FileContextTracker {
             }
 
             const duration = Date.now() - startTime
-            Logger.log(
+            Logger.debug(
                 `FileContextTracker: Processed ${existingTaskIds.size} tasks, found ${pendingWarningKeys.length} pending warnings, ${orphanedPendingContextTasks.length} orphaned, deleted ${orphanedPendingContextTasks.length}, took ${duration}ms`,
             )
         } catch (error) {

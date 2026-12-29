@@ -26,7 +26,8 @@ import { buildPromptFreshnessBaseline, comparePromptFreshness } from "./PromptFr
 // 7: main-task prompts add explicit communication and full-objective completion
 // contracts, so frozen tasks should rebuild the system prompt and tool guidance.
 // 8: XML main tasks now honor the local parallel tool setting, including Lite guidance.
-export const SYSTEM_PROMPT_CONTRACT_VERSION = 8
+// 9: language updates in environment_details supersede the frozen response preference.
+export const SYSTEM_PROMPT_CONTRACT_VERSION = 9
 
 export interface BuiltSystemPrompt {
     readonly systemPrompt: string
@@ -44,6 +45,16 @@ export interface SystemPromptCacheDeps {
         tools: readonly ClineTool[] | undefined,
     ) => FrozenPromptBuilderInfo
     readonly now?: () => number
+}
+
+/** Only settings with live, model-visible updates. The baseline identity changes on successful refresh. */
+export interface PromptSettingsSnapshot {
+    readonly baseline: Readonly<Record<string, string>>
+    readonly current: Readonly<Record<string, string>>
+}
+
+function liveSettings(context: SystemPromptContext): PromptSettingsSnapshot["current"] {
+    return context.preferredLanguageInstructions ? { preferredLanguage: context.preferredLanguageInstructions } : {}
 }
 
 export interface GetOrCreatePromptInput {
@@ -76,6 +87,11 @@ export class SystemPromptCacheService {
     private pendingGetOrCreate?: Promise<FrozenSystemPromptCache>
     private cachedFreshnessInitialized = false
     private validated?: FrozenSystemPromptCache
+    private settingsSnapshot?: PromptSettingsSnapshot
+
+    get settings(): PromptSettingsSnapshot | undefined {
+        return this.settingsSnapshot
+    }
 
     /** Valid only for this opening. Refresh publishes a replacement after its durable write. */
     get current(): FrozenSystemPromptCache | undefined {
@@ -219,8 +235,7 @@ export class SystemPromptCacheService {
                 frozen,
             },
         })
-        this.validated = frozen
-        this.lastTools = built.tools
+        this.adopt(frozen, promptContext)
         this.latestPromptFreshness = comparePromptFreshness(freshnessBaseline, freshnessBaseline, {
             checkedAt: now,
             frozenAt: frozen.refreshedAt,
@@ -254,11 +269,18 @@ export class SystemPromptCacheService {
             // A restored task checks its persisted baseline once. Later rounds are
             // O(1): workspace catalog revisions drive explicit freshness events.
             if (!this.cachedFreshnessInitialized) await this.updateFreshnessSnapshot(cached, input.promptContext)
-            this.validated = cached
-            this.lastTools = cached.tools ?? undefined
+            if (!this.validated) this.adopt(cached, input.promptContext)
             return cached
         }
         return this.refreshLocked({ promptContext: input.promptContext, reason: "task_start" })
+    }
+
+    private adopt(frozen: FrozenSystemPromptCache, context: SystemPromptContext) {
+        this.validated = frozen
+        this.lastTools = frozen.tools ?? undefined
+        // Opening an existing conversation is not a settings edit. Its freshness warning still uses the persisted baseline.
+        const baseline = liveSettings(context)
+        this.settingsSnapshot = { baseline, current: baseline }
     }
 
     private buildPromptRuntime(context: SystemPromptContext): NonNullable<FrozenSystemPromptCache["runtime"]> {
@@ -293,6 +315,9 @@ export class SystemPromptCacheService {
             ...promptContext.capabilityToggleState,
         })
         const currentBaseline = buildPromptFreshnessBaseline(promptContext, capabilities)
+        if (this.settingsSnapshot) {
+            this.settingsSnapshot = { baseline: this.settingsSnapshot.baseline, current: liveSettings(promptContext) }
+        }
         this.latestPromptFreshness = comparePromptFreshness(cached.freshnessBaseline, currentBaseline, {
             checkedAt: this.now(),
             frozenAt: cached.refreshedAt,

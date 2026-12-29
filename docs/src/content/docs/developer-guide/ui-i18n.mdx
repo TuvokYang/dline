@@ -19,7 +19,9 @@ The choice saves automatically and applies to open Dline panels, including while
 
 `auto` remains the stored preference even when the current interface renders in English. Missing or invalid older preferences also read as `auto`. A failed update shows a retryable message; retry from the control rather than assuming that closing settings saved a failed update.
 
-The separate **Model response language** setting controls model replies. Its option names follow the interface language while saved fixed-language values remain unchanged. **Auto** follows the language of the user's own messages, not VS Code or the interface; code, logs and quotations do not determine that language. A direct language instruction for the current task takes precedence. The existing default remains English.
+**Settings → General → Model response language** defaults to **Auto** unless you have saved a language. Auto follows your own words, not the interface language, code, logs, or quotations. An explicit language instruction for the current task takes precedence.
+
+If you change this setting during a task, **Refresh Prompt Cache** shows a warning when the preference differs from the cached prompt. You can continue without refreshing: the next request carries the new preference once. If you refresh first, the system prompt already includes your choice.
 
 Interface language does not change the model preference, model requests, user/model text, code, paths, raw tool output, currency or time policy. Switching does not reload the Webview or reset drafts and navigation. **Done** only closes settings.
 

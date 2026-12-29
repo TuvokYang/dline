@@ -271,6 +271,8 @@ function toolName(message: UiMessage): string | undefined {
 
 function isSplitterMessage(message: UiMessage, options: FoldOptions, context: FoldContext): boolean {
     if (message.ts === options.activeAskTs) return true
+    // Peer tasks have their own disclosure and must remain reachable between activity blocks.
+    if (message.ask === "spawn_task") return true
     if (message.say === "checkpoint_created" && message.isCheckpointCheckedOut) return true
     if (context.checkedOutOwners.has(message.ts)) return true
     const state = rowState(message, context)

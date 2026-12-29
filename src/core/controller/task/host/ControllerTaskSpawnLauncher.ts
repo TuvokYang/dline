@@ -1,17 +1,35 @@
 import { OrchestratorController } from "@core/orchestrator/OrchestratorController"
+import type { StateManager } from "@core/storage/StateManager"
 import type { PeerTaskSpawnPort } from "@core/task/executors/spawn/PeerTaskSpawnPort"
 import type { ClineExtensionContext } from "@shared/cline/context"
+import { spawnRuntimeSettings } from "../../state/taskRuntimeOverrides"
 
 export interface ControllerTaskSpawnLauncherOptions {
     readonly context: ClineExtensionContext
     readonly parentTaskId: string
 }
 
+type SpawnInput = Parameters<PeerTaskSpawnPort["spawn"]>[0]
+
+/** A manual switch affects one split binding, or both bindings in unified mode. */
+function childBindings(state: StateManager, parentId: string, input: SpawnInput) {
+    const split = input.overrides && state.getWorkspaceSettingsKey("planActSeparateModelsSetting")
+    const parent = split ? state.resolveApiConfiguration(parentId).configuration : undefined
+    const plan = input.mode === "act" ? parent : undefined
+    const act = input.mode === "plan" ? parent : undefined
+    return {
+        planModeProfile: plan ? plan.planModeProfile : input.profile,
+        planModeProfileId: plan ? plan.planModeProfileId : input.profileId,
+        actModeProfile: act ? act.actModeProfile : input.profile,
+        actModeProfileId: act ? act.actModeProfileId : input.profileId,
+    }
+}
+
 /** Starts an admitted peer task owned by the host orchestrator. */
 export class ControllerTaskSpawnLauncher implements PeerTaskSpawnPort {
     constructor(private readonly options: ControllerTaskSpawnLauncherOptions) {}
 
-    async spawn(input: Parameters<PeerTaskSpawnPort["spawn"]>[0]): Promise<{ readonly childTaskId: string }> {
+    async spawn(input: SpawnInput): Promise<{ readonly childTaskId: string }> {
         if (input.signal.aborted) throw input.signal.reason
         const { VscodeWebviewPanelProvider } = await import("@/hosts/vscode/VscodeWebviewPanelProvider")
         if (input.signal.aborted) throw input.signal.reason
@@ -26,13 +44,20 @@ export class ControllerTaskSpawnLauncher implements PeerTaskSpawnPort {
                 undefined,
                 undefined,
                 undefined,
-                { planModeProfile: input.profile, actModeProfile: input.profile, mode: input.mode },
+                {
+                    mode: input.mode,
+                    ...childBindings(panel.controller.stateManager, this.options.parentTaskId, input),
+                    ...spawnRuntimeSettings(input.mode, input.overrides),
+                },
                 {
                     ...(input.context ? { context: [input.context] } : {}),
                     taskKind: "spawned",
                     startInBackground: true,
-                    beforeStart: (initializedChildTaskId) =>
-                        OrchestratorController.getInstance().recordSpawn(this.options.parentTaskId, initializedChildTaskId),
+                    beforeStart: async (initializedChildTaskId) => {
+                        await panel.controller.stateManager.flushTaskSettings(initializedChildTaskId)
+                        if (input.signal.aborted) throw input.signal.reason
+                        OrchestratorController.getInstance().recordSpawn(this.options.parentTaskId, initializedChildTaskId)
+                    },
                 },
             )
             // initTask returning is the admission boundary: the peer task is already

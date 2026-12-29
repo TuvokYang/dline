@@ -9,7 +9,7 @@ import { BrowserWebFetchProvider, type LocalWebFetchProvider } from "@/services/
 import { PdfFetchError } from "@/services/web-fetch/PdfResponse"
 import { ToolUse } from "../../../assistant-message"
 import { formatResponse } from "../../../prompts/responses"
-import { type ToolHandlerResult, withToolDocuments } from "../ToolExecutionResult"
+import { type ToolHandlerResult, toolSuccess, withToolDocuments } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
@@ -188,7 +188,9 @@ export class WebFetchToolHandler implements IFullyManagedTool {
             }
             await config.callbacks.say("tool", JSON.stringify(completedMessage), undefined, undefined, false, block.ts)
             const response = formatResponse.toolResult(JSON.stringify({ url: result.url, source: result.source, content }))
-            return withToolDocuments(response, documents)
+            // A browser can extract a readable error page even though the server rejected the request.
+            if (result.statusCode !== undefined && result.statusCode >= 400) return withToolDocuments(response, documents)
+            return toolSuccess(response, documents)
         } catch (error) {
             if (operationSignal.aborted) {
                 return NO_TOOL_RESULT

@@ -38,6 +38,8 @@ export const commonEn = {
     "chatRows.common.status.interrupted": "Interrupted",
     "chatRows.common.status.skipped": "Skipped",
     "chatRows.common.status.timeout": "Timed out",
+    "chatRows.common.status.not_started": "Not started",
+    "chatRows.common.status.unverified": "Unverified",
     "chatRows.common.status.awaiting_approval": "Awaiting approval",
     "chatRows.common.status.unknown": "Unknown",
     "chatRows.completion.elapsedTitle": "Elapsed time",

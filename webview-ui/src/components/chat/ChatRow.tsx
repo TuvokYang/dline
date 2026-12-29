@@ -4,7 +4,6 @@ import {
     COMPLETION_RESULT_CHANGES_FLAG,
     UiApiReqInfo,
     UiAskQuestion,
-    UiAskSpawnTask,
     UiMakePlanResponse,
     UiMessage,
     UiSayTool,
@@ -20,7 +19,6 @@ import {
     CircleXIcon,
     FileCode2Icon,
     FoldVerticalIcon,
-    GitBranchPlusIcon,
     ImageUpIcon,
     LightbulbIcon,
     ListPlusIcon,
@@ -84,6 +82,7 @@ import QuoteButton from "./QuoteButton"
 import { ReportBugRow } from "./ReportBugRow"
 import { RequestStartRow } from "./RequestStartRow"
 import SearchResultsDisplay from "./SearchResultsDisplay"
+import { SpawnTaskRow } from "./SpawnTaskRow"
 import SubagentStatusRow from "./SubagentStatusRow"
 import { SummaryScrollContainer } from "./SummaryScrollContainer"
 import { ThinkingRow } from "./ThinkingRow"
@@ -1450,32 +1449,14 @@ export const ChatRowContent = memo(
                             </PreviewDisclosure>
                         )
                     }
-                    case "spawn_task": {
-                        let spawnTask: string | undefined
-                        let spawnMode: UiAskSpawnTask["mode"] | undefined
-                        let spawnContext: string | undefined
-                        try {
-                            const parsed = JSON.parse(message.text || "{}") as UiAskSpawnTask
-                            spawnTask = parsed.task
-                            spawnMode = parsed.mode === "plan" || parsed.mode === "act" ? parsed.mode : undefined
-                            spawnContext = parsed.context
-                        } catch {
-                            spawnTask = message.text
-                        }
+                    case "spawn_task":
                         return (
-                            <PreviewDisclosure
-                                bodyClassName="min-h-0 overflow-y-auto overscroll-x-contain"
-                                icon={<GitBranchPlusIcon className={toolIconClass} />}
-                                summary={spawnTask}
-                                title={t("chatRows.header.spawnTask", { ask: pendingApproval })}>
-                                <NewTaskPreview
-                                    context={spawnContext ? [spawnContext] : undefined}
-                                    mode={spawnMode}
-                                    task={spawnTask || message.text || ""}
-                                />
-                            </PreviewDisclosure>
+                            <SpawnTaskRow
+                                expansion={pendingApproval ? undefined : { expanded: isExpanded, onToggle: handleToggle }}
+                                pending={pendingApproval}
+                                text={message.text}
+                            />
                         )
-                    }
                     case "condense":
                         return (
                             <PreviewDisclosure

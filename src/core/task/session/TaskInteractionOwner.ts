@@ -45,6 +45,7 @@ interface InteractionRequest {
     readonly completionId?: string
     readonly placement?: OpenInteractionRequest["placement"]
     readonly afterPresented?: () => Promise<void>
+    readonly afterAdmitted?: () => Promise<void>
 }
 
 function actionRules(kind: OpenInteractionRequest["kind"]): readonly DialogActionRule[] {
@@ -871,6 +872,10 @@ export class TaskInteractionOwner implements TaskInteractionPorts, CanonicalQueu
             throw new Error(`${result.reason}: ${rejectionMessage}`)
         }
         await result.receipt?.durable
+        if (request.afterAdmitted) {
+            this.assertAdmissionCurrent(session, event.generation)
+            await request.afterAdmitted()
+        }
     }
 
     private async request(request: InteractionRequest): Promise<InteractionOutcome> {

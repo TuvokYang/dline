@@ -147,7 +147,11 @@ describe("provider tool projector", () => {
         ["anthropic", "anthropic", "boolean", "integer"],
         ["gemini", "gemini", "BOOLEAN", "NUMBER"],
     ] as const)("projects the complete optional execute_command lifecycle for %s", (providerId, shape, boolType, intType) => {
-        const context = { ...BASE_CONTEXT, providerInfo: { ...BASE_CONTEXT.providerInfo, providerId } }
+        const context = {
+            ...BASE_CONTEXT,
+            providerInfo: { ...BASE_CONTEXT.providerInfo, providerId },
+            focusChainSettings: { enabled: true, remindClineInterval: 6 },
+        }
         const tool = findTool(new ToolPromptGenerator().generate(PromptProfile.Standard, context), DlineDefaultTool.BASH)
         const projected = tool as unknown as {
             function?: { parameters?: unknown }
@@ -169,6 +173,7 @@ describe("provider tool projector", () => {
                 synchronous: { type: boolType },
                 timeout: { type: intType },
                 mute_stdout: { type: boolType },
+                task_progress: { type: shape === "gemini" ? "STRING" : "string" },
             },
         })
     })

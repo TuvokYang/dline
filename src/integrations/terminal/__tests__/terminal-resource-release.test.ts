@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert"
 import { EventEmitter } from "node:events"
-import { afterEach, describe, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { CommandExecutor } from "../CommandExecutor"
 import { StandaloneTerminalManager } from "../standalone/StandaloneTerminalManager"
 import { StandaloneTerminalProcess } from "../standalone/StandaloneTerminalProcess"
@@ -341,7 +341,11 @@ describe("CommandExecutor disposal ownership", () => {
         defaultTerminalProfile: "default",
     }
 
-    function createExecutor(terminalManager: ITerminalManager, mode: "vscodeTerminal" | "backgroundExec") {
+    function createExecutor(
+        terminalManager: ITerminalManager,
+        mode: "vscodeTerminal" | "backgroundExec",
+        callbacks = {} as CommandExecutorCallbacks,
+    ) {
         return new CommandExecutor(
             {
                 cwd: process.cwd(),
@@ -350,8 +354,10 @@ describe("CommandExecutor disposal ownership", () => {
                 terminalExecutionMode: mode,
                 terminalManager,
                 terminalConfiguration,
+                workspaceRoots: [],
+                terminalCommandHandoffSeconds: 0,
             },
-            {} as unknown as CommandExecutorCallbacks,
+            callbacks,
         )
     }
 
@@ -366,6 +372,76 @@ describe("CommandExecutor disposal ownership", () => {
         } as unknown as ITerminalManager
         return { manager, disposeAll }
     }
+
+    it("keeps sibling command rows, handoffs and cancellation live after the newest command exits", async () => {
+        const { manager } = createHostManager()
+        const messages = [0, 1, 2, 3].map((ts) => ({ ts, say: "command", commandStatus: "pending", activityId: "" }))
+        const running: boolean[] = []
+        const finish = new Map<string, () => void>()
+        manager.getOrCreateTerminal = async () => ({
+            id: 1,
+            terminal: { show() {} } as ITerminal,
+            busy: true,
+            lastCommand: "",
+            lastActive: Date.now(),
+        })
+        manager.runCommand = (_terminal, command) => {
+            const events = new EventEmitter()
+            let resolve!: () => void
+            const done = new Promise<void>((settle) => (resolve = settle))
+            const exit = () => {
+                events.emit("completed", { exitCode: 0, signal: null })
+                resolve()
+            }
+            finish.set(command, exit)
+            return Object.assign(events, {
+                then: done.then.bind(done),
+                catch: done.catch.bind(done),
+                terminate: exit,
+            }) as unknown as TerminalProcessResultPromise
+        }
+        const executor = createExecutor(manager, "vscodeTerminal", {
+            getClineMessages: () => messages,
+            updateClineMessage: async (index, patch) => {
+                Object.assign(messages[index], patch)
+            },
+            updateBackgroundCommandState: (active) => running.push(active),
+            say: vi.fn(),
+            ask: vi.fn(),
+            addToUserMessageContent: vi.fn(),
+        })
+        const commands = messages
+            .slice(1)
+            .map(({ ts }) => executor.execute(`work-${ts}`, 0, { commandTs: ts, functionId: `call-${ts}`, synchronous: true }))
+        const child = new AbortController()
+        const childCommand = executor.execute("child", 0, {
+            signal: child.signal,
+            suppressUserInteraction: true,
+            synchronous: true,
+        })
+        try {
+            await vi.waitFor(() => expect(finish.size).toBe(4))
+            child.abort()
+            expect((await childCommand).userRejected).toBe(true)
+            await vi.waitFor(() => expect(executor.getReadyBackgroundHandoffActivityId()).toBe(messages[3].activityId))
+            expect(messages.map((row) => row.commandStatus)).toEqual(["pending", "running", "running", "running"])
+            finish.get("work-3")!()
+            expect((await commands[2]).exitCode).toBe(0)
+            expect(running.at(-1)).toBe(true)
+            expect(executor.hasTaskOwnedCommand()).toBe(true)
+            expect(executor.getReadyBackgroundHandoffActivityId()).toBe(messages[2].activityId)
+            expect(await executor.cancelTaskOwnedCommands()).toBe(true)
+            expect((await Promise.all(commands)).map((outcome) => outcome.userRejected)).toEqual([true, true, false])
+            expect(messages.map((row) => row.commandStatus)).toEqual(["pending", "cancelled", "cancelled", "completed"])
+            expect(executor.hasTaskOwnedCommand()).toBe(false)
+            expect(executor.getReadyBackgroundHandoffActivityId()).toBeUndefined()
+            expect(running.at(-1)).toBe(false)
+        } finally {
+            for (const exit of finish.values()) exit()
+            await Promise.allSettled([...commands, childCommand])
+            await executor.dispose()
+        }
+    })
 
     it("releases the standalone manager it created and stays idempotent", async () => {
         const { manager } = createHostManager()

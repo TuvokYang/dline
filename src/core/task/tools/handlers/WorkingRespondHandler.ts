@@ -1,8 +1,8 @@
 import type { ToolUse } from "@core/assistant-message"
 import { formatResponse } from "@core/prompts/responses"
 import { DlineDefaultTool } from "@shared/tools"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IPartialBlockHandler, IToolHandler } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
 
@@ -35,7 +35,7 @@ export class WorkingRespondHandler implements IToolHandler, IPartialBlockHandler
         await uiHelpers.say("tool", toolMsg, undefined, undefined, true, block.ts).catch(() => {})
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const response: string | undefined = block.params.response
 
         // Two replies with nothing between them are narration, not alignment. User input or a
@@ -62,11 +62,12 @@ export class WorkingRespondHandler implements IToolHandler, IPartialBlockHandler
 
         // task_progress and lastToolName are handled centrally by the tool execution service.
         // The result tells the model to continue with a different tool, which keeps the turn open.
-        return formatResponse.toolResult(
+        const result = formatResponse.toolResult(
             `[Message displayed. Now proceed with your next tool call - ` +
                 `it must be a different tool (read_file, replace_in_file, execute_command, etc.), ` +
                 `not working_respond again.]`,
         )
+        return toolSuccess(result)
     }
 }
 

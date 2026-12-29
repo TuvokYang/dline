@@ -15,8 +15,8 @@ import { UiSayTool } from "@/shared/ExtensionMessage"
 import { withDiagnosticSite } from "@/shared/errors/diagnostic-site"
 import { Logger } from "@/shared/services/Logger"
 import { DlineDefaultTool } from "@/shared/tools"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { ToolValidator } from "../ToolValidator"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
@@ -189,7 +189,7 @@ export class SearchFilesToolHandler implements IFullyManagedTool {
                 ),
                 resultCount: 0,
                 stats: { truncated: false } satisfies SearchStats,
-                success: true,
+                status: "restricted" as const,
             }
         }
 
@@ -215,7 +215,7 @@ export class SearchFilesToolHandler implements IFullyManagedTool {
                 workspaceResults,
                 resultCount: stats.matches ?? 0,
                 stats,
-                success: true,
+                status: "completed" as const,
             }
         } catch (error) {
             // Invalid patterns, inaccessible paths and bounded timeouts are normal
@@ -228,7 +228,7 @@ export class SearchFilesToolHandler implements IFullyManagedTool {
                 workspaceResults: "",
                 resultCount: 0,
                 stats: { truncated: false } satisfies SearchStats,
-                success: false,
+                status: "failed" as const,
                 failureMessage: error instanceof RipgrepSearchTimeoutError ? error.message : undefined,
             }
         }
@@ -244,7 +244,7 @@ export class SearchFilesToolHandler implements IFullyManagedTool {
             workspaceResults: string
             resultCount: number
             stats: SearchStats
-            success: boolean
+            status: "completed" | "restricted" | "failed"
             failureMessage?: string
         }>,
         searchPaths: Array<{ absolutePath: string; workspaceName?: string }>,
@@ -253,8 +253,8 @@ export class SearchFilesToolHandler implements IFullyManagedTool {
         let totalResultCount = 0
         let anySuccess = false
 
-        for (const { workspaceName, workspaceResults, resultCount, success } of searchResults) {
-            if (!success || !workspaceResults) {
+        for (const { workspaceName, workspaceResults, resultCount, status } of searchResults) {
+            if (status === "failed" || !workspaceResults) {
                 continue
             }
 
@@ -329,7 +329,7 @@ export class SearchFilesToolHandler implements IFullyManagedTool {
         await uiHelpers.say("tool", partialMessage, undefined, undefined, true, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const relDirPath: string | undefined = block.params.path
         const regex: string | undefined = block.params.regex
         const filePattern: string | undefined = block.params.file_pattern
@@ -427,13 +427,9 @@ export class SearchFilesToolHandler implements IFullyManagedTool {
 
         // Format and combine results
         const results = this.formatSearchResults(config, searchResults, searchPaths)
-        const stats = aggregateSearchStats(searchResults.filter((result) => result.success).map((result) => result.stats))
-
-        // Only reset after a successful operation so repeated failures
-        // accumulate toward the yolo-mode mistake limit.
-        // If ALL searches failed, increment the mistake counter.
-        const anySucceeded = searchResults.some((result) => result.success)
-        if (anySucceeded) {
+        const reported = searchResults.filter((result) => result.status !== "failed")
+        const stats = aggregateSearchStats(reported.map((result) => result.stats))
+        if (reported.length > 0) {
             config.taskState.consecutiveMistakeCount = 0
         }
         // If all searches failed, this is a tool result error (not a tool crash).
@@ -483,7 +479,7 @@ export class SearchFilesToolHandler implements IFullyManagedTool {
             block.isNativeToolCall,
         )
         // The chat row keeps every match; the model gets whole leading lines and a way to see the rest.
-        return boundToolText(
+        const response = boundToolText(
             { body: results },
             {
                 strategy: "lines",
@@ -491,5 +487,7 @@ export class SearchFilesToolHandler implements IFullyManagedTool {
                 hint: "narrow the regex, path, or file_pattern to see the rest",
             },
         )
+        const completed = searchResults.length > 0 && searchResults.every((result) => result.status === "completed")
+        return completed ? toolSuccess(response) : response
     }
 }

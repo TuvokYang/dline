@@ -127,6 +127,74 @@ test("repeated main-to-dev syncs in the same production minor keep the earliest 
     assert.equal(resolved.mainLine, "0.16")
 })
 
+test("Insiders baseline stays on the production line paired with the dev minor until dev-next bumps it", () => {
+    const previousBaseline = "1".repeat(40)
+    const previousSync = "2".repeat(40)
+    const mainPrevious = "3".repeat(40)
+    const oldLineBaseline = "4".repeat(40)
+    const oldLineFirstSync = "5".repeat(40)
+    const oldLineLaterSync = "6".repeat(40)
+    const mainOldLine = "7".repeat(40)
+    const mainOldLineLater = "8".repeat(40)
+    const newLineBaseline = "9".repeat(40)
+    const newLineFirstSync = "a".repeat(40)
+    const newLineLaterSync = "b".repeat(40)
+    const mainNewLine = "c".repeat(40)
+    const mainNewLineLater = "d".repeat(40)
+    const merges = [
+        {
+            sha: newLineLaterSync,
+            parents: ["e".repeat(40), mainNewLineLater],
+            subject: `sync: bring main ${mainNewLineLater.slice(0, 9)} into dev`,
+        },
+        {
+            sha: newLineFirstSync,
+            parents: [newLineBaseline, mainNewLine],
+            subject: `sync: bring main ${mainNewLine.slice(0, 9)} into dev`,
+        },
+        {
+            sha: oldLineLaterSync,
+            parents: ["f".repeat(40), mainOldLineLater],
+            subject: `sync: bring main ${mainOldLineLater.slice(0, 9)} into dev`,
+        },
+        {
+            sha: oldLineFirstSync,
+            parents: [oldLineBaseline, mainOldLine],
+            subject: `sync: bring main ${mainOldLine.slice(0, 9)} into dev`,
+        },
+        {
+            sha: previousSync,
+            parents: [previousBaseline, mainPrevious],
+            subject: `sync: bring main ${mainPrevious.slice(0, 9)} into dev`,
+        },
+    ]
+    const packageVersions = {
+        [mainPrevious]: "0.14.5",
+        [mainOldLine]: "0.16.0",
+        [mainOldLineLater]: "0.16.1",
+        [mainNewLine]: "0.18.0",
+        [mainNewLineLater]: "0.18.1",
+    }
+
+    const dev17 = computeInsidersState({
+        packageVersion: "0.17.0",
+        git: fakeGit({ merges, packageVersions, count: 91 }),
+    })
+    assert.equal(dev17.baseline, oldLineBaseline)
+    assert.equal(dev17.syncCommit, oldLineFirstSync)
+    assert.equal(dev17.mainLine, "0.16")
+    assert.equal(dev17.version, "0.17.91")
+
+    const dev19 = computeInsidersState({
+        packageVersion: "0.19.0",
+        git: fakeGit({ merges, packageVersions, count: 20 }),
+    })
+    assert.equal(dev19.baseline, newLineBaseline)
+    assert.equal(dev19.syncCommit, newLineFirstSync)
+    assert.equal(dev19.mainLine, "0.18")
+    assert.equal(dev19.version, "0.19.20")
+})
+
 test("history, baseline and sync-record failures are refused instead of guessing", () => {
     assert.throws(() => computeInsidersState({ packageVersion: "0.17.0", git: fakeGit({ shallow: true }) }), /Shallow clone/)
     assert.throws(() => computeInsidersState({ packageVersion: "0.17.0", git: fakeGit({ merges: [] }) }), /No main/)
@@ -390,15 +458,27 @@ test("release refuses stale temps and lock contention without touching files", (
     }
 })
 
-test("dev-next advances only odd dev metadata and archive never accepts Unreleased", () => {
+test("dev-next requires an explicit manual odd-minor version bump and archive never accepts Unreleased", () => {
     const root = fixture()
     try {
-        const dry = runCli(root, "dev-next", "--dry-run", "--json")
+        const missing = runCli(root, "dev-next")
+        assert.notEqual(missing.status, 0)
+        assert.match(missing.stderr, /requires --version/)
+        const even = runCli(root, "dev-next", "--version", "0.18.0")
+        assert.notEqual(even.status, 0)
+        assert.match(even.stderr, /even minor/)
+        const lower = runCli(root, "dev-next", "--version", "0.15.0")
+        assert.notEqual(lower.status, 0)
+        const same = runCli(root, "dev-next", "--version", "0.17.0")
+        assert.notEqual(same.status, 0)
+        assert.equal(JSON.parse(read(root, "package.json")).version, "0.17.0")
+
+        const dry = runCli(root, "dev-next", "--version", "0.19.0", "--dry-run", "--json")
         assert.equal(dry.status, 0, dry.stderr)
         assert.equal(JSON.parse(dry.stdout).action, "dry-run")
         assert.equal(JSON.parse(read(root, "package.json")).version, "0.17.0")
 
-        const next = runCli(root, "dev-next")
+        const next = runCli(root, "dev-next", "--version", "0.19.0")
         assert.equal(next.status, 0, next.stderr)
         assert.equal(JSON.parse(read(root, "package.json")).version, "0.19.0")
         assert.equal(JSON.parse(read(root, "package-lock.json")).version, "0.19.0")
@@ -407,6 +487,45 @@ test("dev-next advances only odd dev metadata and archive never accepts Unreleas
 
         const archiveUnreleased = runCli(root, "archive", "--version", "Unreleased")
         assert.notEqual(archiveUnreleased.status, 0)
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test("patch finalizes a prepared maintenance patch on main without touching history", () => {
+    const root = fixture("0.18.0", "0.18.0")
+    try {
+        const archived = runCli(root, "archive", "--version", "0.18.0")
+        assert.equal(archived.status, 0, archived.stderr)
+        fs.writeFileSync(path.join(root, "CHANGELOG.md"), "# Changelog\n\n## [Unreleased]\n\n### Fixed\n- 中文补丁修复。\n")
+        fs.writeFileSync(
+            path.join(root, "docs/changelog/CHANGELOG_en.md"),
+            "# Changelog\n\n## [Unreleased]\n\n### Fixed\n- English patch fix.\n",
+        )
+        fs.writeFileSync(
+            path.join(root, "docs/whats-new/WHATS_NEW.md"),
+            "# 新功能\n\n## Unreleased\n\n- **补丁修复**：中文补丁说明。\n\n## 0.18.0\n\n- **新功能**：中文说明。\n",
+        )
+        fs.writeFileSync(
+            path.join(root, "docs/whats-new/WHATS_NEW_en.md"),
+            "# What's New\n\n## Unreleased\n\n- **Patch fix**: English patch note.\n\n## 0.18.0\n\n- **New feature**: English note.\n",
+        )
+
+        const historyBefore = read(root, "docs/changelog/history.en.md")
+        const result = runCli(root, "patch", "--version", "0.18.1")
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(JSON.parse(read(root, "package.json")).version, "0.18.1")
+        assert.equal(JSON.parse(read(root, "package-lock.json")).version, "0.18.1")
+        assert.match(read(root, "CHANGELOG.md"), /^## \[0\.18\.1\]$/m)
+        assert.match(read(root, "docs/changelog/CHANGELOG_en.md"), /^## \[0\.18\.1\]$/m)
+        assert.match(read(root, "docs/whats-new/WHATS_NEW.md"), /^## 0\.18\.1$/m)
+        assert.match(read(root, "docs/whats-new/WHATS_NEW.md"), /^## 0\.18\.0$/m)
+        assert.equal(read(root, "docs/changelog/history.en.md"), historyBefore)
+        assert.equal(runCli(root, "check").status, 0)
+
+        const wrong = runCli(root, "patch", "--version", "0.18.3")
+        assert.notEqual(wrong.status, 0)
+        assert.match(wrong.stderr, /next patch/)
     } finally {
         fs.rmSync(root, { recursive: true, force: true })
     }

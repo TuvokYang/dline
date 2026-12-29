@@ -3,6 +3,7 @@
 const prompts: Record<string, string> = {
     focusChainExample: `<task_progress>
 # Save workspace settings
+## Editing
 - [ ] Keep unsaved edits visible during refresh
 - [ ] Restore saved values after reopening the workspace
 - [ ] Verify a failed save preserves the draft for retry

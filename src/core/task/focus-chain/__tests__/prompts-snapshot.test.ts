@@ -137,6 +137,10 @@ describe("Focus Chain Prompt Snapshots", () => {
         await assertSnapshot("titleRequired", FocusChainPrompts.titleRequired)
     })
 
+    it("sectionRequired", async () => {
+        await assertSnapshot("sectionRequired", FocusChainPrompts.sectionRequired)
+    })
+
     it("uncheckedItemRequired", async () => {
         await assertSnapshot("uncheckedItemRequired", FocusChainPrompts.uncheckedItemRequired)
     })

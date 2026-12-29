@@ -677,13 +677,7 @@ const ChatTextArea = forwardRef<SemanticComposerEditorHandle, ChatTextAreaProps>
                     </ButtonGroup>
                     <ComposerBoundary editorRef={editorRef}>
                         <ChatInputRuntimeControls
-                            profileControl={
-                                <ModelSwitcher
-                                    draft={modeSwitchDraft}
-                                    draftComposer={transitionComposer}
-                                    onOpenSettings={() => navigateToSettings("api-config")}
-                                />
-                            }
+                            profileControl={<ModelSwitcher onOpenSettings={() => navigateToSettings("api-config")} />}
                         />
                     </ComposerBoundary>
                     <UsageBar />

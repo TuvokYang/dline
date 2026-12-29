@@ -364,7 +364,8 @@ export function convertClineMessageToProto(message: AppClineMessage): ProtoCline
         commandWorkingDirectory: message.commandWorkingDirectory,
         commandOutput: message.commandOutput,
         commandAsksApproval: message.commandAsksApproval,
-        exitCode: message.exitCode ?? 0,
+        exitCode: message.exitCode,
+        commandOutputIncomplete: message.commandOutputIncomplete,
         logPath: message.logPath ?? "",
         commandTs: message.commandTs ?? 0,
         activityId: message.activityId ?? "",
@@ -486,8 +487,8 @@ export function convertProtoToClineMessage(protoMessage: ProtoClineMessage): App
     // Convert command state fields (commandStatus/exitCode/logPath)
     if (protoMessage.commandStatus !== "") {
         message.commandStatus = protoMessage.commandStatus as CommandStatus
-        // exitCode is meaningful when commandStatus is set (includes 0 for success)
-        message.exitCode = protoMessage.exitCode
+        if (protoMessage.exitCode !== undefined) message.exitCode = protoMessage.exitCode
+        if (protoMessage.commandOutputIncomplete) message.commandOutputIncomplete = true
     }
     if (protoMessage.logPath !== "") {
         message.logPath = protoMessage.logPath

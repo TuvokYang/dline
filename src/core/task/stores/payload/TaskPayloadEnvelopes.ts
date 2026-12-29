@@ -96,7 +96,7 @@ export interface DialogDraftEnvelope {
 }
 
 /**
- * The composer draft a Mode or Profile switch carries to an awaiting dialog.
+ * The composer draft a Mode switch carries to an awaiting dialog.
  *
  * Stored as the composer sent it, so a reload during the switch gives the user
  * back the same draft: the document keeps confirmed commands, mentions and

@@ -3,7 +3,6 @@ import { historySetup } from "@/integrations/terminal/shell-history"
 import { terminalName } from "@/integrations/terminal/terminal-name"
 import type { TerminalAcquisitionSource, TerminalLaunchConfiguration } from "@/integrations/terminal/types"
 import { ExtensionRegistryInfo } from "@/registry"
-import { bashSession } from "./BashSession"
 import { powerShellStatus } from "./PowerShellStatus"
 
 export interface TerminalInfo {
@@ -17,6 +16,12 @@ export interface TerminalInfo {
     lastActive: number
     pendingCwdChange?: string
     pendingHistorySetup?: string
+    pendingInitialization?: TerminalLaunchConfiguration
+    /** Retained for inspection, but never leased or reused by automation again. */
+    automationRetired?: boolean
+    /** Exclusive owner of a currently pending/running command, including preparation. */
+    executionOwner?: symbol
+    /** Once the shell has run a command its scrollback belongs to the user, not the pool. */
     commandOwner?: symbol
     cwdResolved?: {
         resolve: () => void
@@ -30,10 +35,15 @@ export interface TerminalInfo {
     acquisitionSource?: TerminalAcquisitionSource
 }
 
-// Although vscode.window.terminals provides a list of all open terminals, there's no way to know whether they're busy or not (exitStatus does not provide useful information for most commands). In order to prevent creating too many terminals, we need to keep track of terminals through the life of the extension, as well as session specific terminals for the life of a task (to get latest unretrieved output).
-// Since we have promises keeping track of terminal processes, we get the added benefit of keep track of busy terminals even after a task is closed.
+/** A lease or shell startup alone does not make an unused terminal user-owned. */
+export function hasTerminalHistory(info: TerminalInfo): boolean {
+    return info.commandOwner !== undefined || info.terminal.state?.isInteractedWith === true
+}
+
+/** Live native tabs remain addressable by the original activity after leaving the automation pool. */
 export class TerminalRegistry {
     private static terminals: TerminalInfo[] = []
+    private static closeSubscription?: vscode.Disposable
     private static nextTerminalId = 1
 
     static createTerminal(
@@ -42,9 +52,20 @@ export class TerminalRegistry {
         launchConfiguration?: TerminalLaunchConfiguration,
         taskId?: string,
     ): TerminalInfo {
+        const initialization = launchConfiguration?.createInitialization?.()
+        if (initialization) {
+            launchConfiguration = {
+                ...launchConfiguration,
+                createInitialization: undefined,
+                initializationCommand: initialization.command ?? launchConfiguration?.initializationCommand,
+                initializationDiagnosticsPath:
+                    initialization.diagnosticsPath ?? launchConfiguration?.initializationDiagnosticsPath,
+            }
+        }
         const shell = shellPath ?? vscode.env.shell ?? ""
         const history = historySetup(shell, launchConfiguration?.environment?.WSLENV)
-        const status = launchConfiguration?.profileId ? (powerShellStatus(shell) ?? bashSession(shell)) : undefined
+        const status = powerShellStatus(shell)
+        // Leave the tab in the terminal list. Only an explicit reveal calls show().
         const terminalOptions: vscode.TerminalOptions = {
             cwd,
             name: terminalName(taskId),
@@ -72,10 +93,15 @@ export class TerminalRegistry {
             lastCommand: "",
             id: TerminalRegistry.nextTerminalId,
             shellPath,
-            pendingHistorySetup: status ? `${history.interactiveCommand}; ${status.setup}` : history.interactiveCommand,
+            pendingHistorySetup: [history.interactiveCommand, status?.setup].filter(Boolean).join("; ") || undefined,
+            pendingInitialization: launchConfiguration?.initializationCommand ? launchConfiguration : undefined,
             configurationId: launchConfiguration?.configurationId,
             lastActive: Date.now(),
         }
+        TerminalRegistry.closeSubscription ??= vscode.window.onDidCloseTerminal((closed) => {
+            const entry = TerminalRegistry.terminals.find((info) => info.terminal === closed)
+            if (entry) TerminalRegistry.removeTerminal(entry.id)
+        })
         TerminalRegistry.terminals.push(newInfo)
         return newInfo
     }
@@ -98,6 +124,10 @@ export class TerminalRegistry {
 
     static removeTerminal(id: number) {
         TerminalRegistry.terminals = TerminalRegistry.terminals.filter((t) => t.id !== id)
+        if (TerminalRegistry.terminals.length === 0) {
+            TerminalRegistry.closeSubscription?.dispose()
+            TerminalRegistry.closeSubscription = undefined
+        }
     }
 
     static getAllTerminals(): TerminalInfo[] {

@@ -86,6 +86,15 @@ describe("StateManager — Per-Task Settings Isolation", () => {
         })
     })
 
+    it("defaults response language to Auto and preserves an explicit English choice on reopen", async () => {
+        expect(sm.getGlobalSettingsKey("preferredLanguage")).toBe("auto")
+        sm.setGlobalState("preferredLanguage", "English")
+        await sm.flushPendingState()
+        await StateManager.resetForTest()
+        const reopened = await StateManager.initialize(createStorageContext({ clineDir: tempDir }))
+        expect(reopened.getGlobalSettingsKey("preferredLanguage")).toBe("English")
+    })
+
     it("defaults quota resume on and preserves an explicit false across commit and reopen", async () => {
         expect(sm.getGlobalSettingsKey("autoRetryUsageLimit")).toBe(true)
         const request = UpdateSettingsRequest.create({ autoRetryUsageLimit: false })

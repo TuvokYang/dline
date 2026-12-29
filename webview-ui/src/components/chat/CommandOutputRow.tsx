@@ -1,6 +1,6 @@
 import { findCommandLogNotice } from "@shared/command-log-notice"
 import { readCommandRow } from "@shared/commandRow"
-import type { CommandStatus, UiMessage } from "@shared/ExtensionMessage"
+import type { UiMessage } from "@shared/ExtensionMessage"
 import AnsiUp from "ansi-to-html"
 import DOMPurify from "dompurify"
 import { FileTextIcon, FolderRootIcon, TriangleAlertIcon } from "lucide-react"
@@ -12,8 +12,11 @@ import CodeBlock from "../common/CodeBlock"
 import { OpenFilePathLink } from "../common/OpenFilePathLink"
 import { CommandTiming, foldedCommandHeader, timedHeader } from "./activity/RunTiming"
 import { useTaskActivities } from "./activity/useTaskActivities"
+import { CommandExecutionFeedback } from "./CommandExecutionFeedback"
+import { CommandTerminalButton, CommandTerminalUnavailable, useCommandTerminal } from "./CommandTerminalAction"
 import { CommandToggle } from "./CommandToggle"
 import { sanitizeCommandOutput, stripCommandPromptArtifacts } from "./command-output"
+import { commandOutcome } from "./command-status"
 import ExpandHandle from "./ExpandHandle"
 import { ToolBody } from "./ToolBody"
 import { StatusRail, ToolAction, ToolCopy, toolDetail, toolHeader, toolRow } from "./ToolPresentation"
@@ -145,13 +148,13 @@ export const CommandOutputContent = memo(
                     ref={pages.ref}
                     role="region"
                     tabIndex={pages.overflow ? 0 : undefined}>
-                    {text ? (
+                    {text.trim() ? (
                         hasAnsiSequences(text) ? (
                             renderAnsiOutput(text)
                         ) : (
                             <CodeBlock forceWrap source={`${"```"}shell\n${text}\n${"```"}`} />
                         )
-                    ) : !logFilePath && !isCommandActive ? (
+                    ) : !isCommandActive ? (
                         <div className="px-2 text-xs text-description">{t("chatRows.command.noOutput")}</div>
                     ) : null}
                 </div>
@@ -189,13 +192,19 @@ interface CommandProps {
     onToggleCollapsed: () => void
 }
 
-const commandStatuses = ["pending", "running", "completed", "failed", "cancelled", "skipped", "interrupted", "success"] as const
-
-/** A missing status is unsettled. Only a completed command has an exit-code verdict. */
-function commandOutcome({ commandStatus, exitCode }: UiMessage): CommandStatus | "success" {
-    if (commandStatus !== "completed" || exitCode == null) return commandStatus ?? "pending"
-    return exitCode === 0 ? "success" : "failed"
-}
+const commandStatuses = [
+    "pending",
+    "running",
+    "completed",
+    "failed",
+    "cancelled",
+    "skipped",
+    "interrupted",
+    "success",
+    "not_started",
+    "unverified",
+    "timeout",
+] as const
 
 export const CommandOutputRow = memo(function CommandOutputRow({
     message,
@@ -209,7 +218,8 @@ export const CommandOutputRow = memo(function CommandOutputRow({
     const { taskViewState } = useExtensionState()
     const { getById } = useTaskActivities(message.activityId ? taskViewState?.taskId : undefined, taskViewState?.taskInstanceId)
     const activity = message.activityId ? getById(message.activityId) : undefined
-    const status = commandOutcome(message)
+    const terminal = useCommandTerminal(activity)
+    const status = commandOutcome(message.commandStatus ?? "pending", message.exitCode)
     const statusText = t(`chatRows.command.status.${status}`)
     const active = status === "running" || status === "pending"
     const { command, workingDirectory, output, requestsApproval } = readCommandRow(message)
@@ -227,10 +237,12 @@ export const CommandOutputRow = memo(function CommandOutputRow({
                     <CommandToggle
                         background={message.commandExecutionMode === "background"}
                         command={command}
+                        exitCode={message.exitCode}
                         expanded={!isCollapsed}
                         label={statusText}
                         labels={commandStatuses.map((value) => t(`chatRows.command.status.${value}`))}
                         onToggle={onToggleCollapsed}
+                        outputIncomplete={message.commandOutputIncomplete ?? activity?.outputIncomplete}
                         status={status}
                     />
                     {activity && <CommandTiming activity={activity} />}
@@ -240,10 +252,13 @@ export const CommandOutputRow = memo(function CommandOutputRow({
                                 {t("chatRows.common.cancel")}
                             </ToolAction>
                         )}
+                        <CommandTerminalButton compact={isCollapsed} control={terminal} />
                         <ToolCopy ariaLabel={t("chatRows.common.copyCommand")} textToCopy={command} />
                     </div>
                 </div>
             )}
+            <CommandTerminalUnavailable visible={terminal.unavailable} />
+            <CommandExecutionFeedback status={status} />
             {!isCollapsed && (
                 <ToolBody className={toolDetail} command>
                     <CollapsibleCommandText command={command} />

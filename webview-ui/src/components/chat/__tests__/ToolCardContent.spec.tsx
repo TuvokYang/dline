@@ -110,7 +110,7 @@ describe("tool card content across disclosure and history", () => {
         rerender(card(`building\r\n${notice}\r\nfinished`))
         expect(output).toHaveTextContent(/^building finished$/)
         rerender(card(notice))
-        expect(output).toBeEmptyDOMElement()
+        expect(output).toHaveTextContent("No output")
         expect(screen.getByRole("button", { name: /command_17\.log/ })).toBeVisible()
     })
 

@@ -2,7 +2,7 @@ import type { ToolUse } from "@core/assistant-message"
 import { parsePreviewRead, previewLines } from "@core/preview/PreviewCall"
 import { formatResponse } from "@core/prompts/responses"
 import { DlineDefaultTool } from "@shared/tools"
-import type { ToolHandlerResult } from "../ToolExecutionResult"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IToolHandler } from "../ToolExecutorCoordinator"
 import type { TaskConfig } from "../types/TaskConfig"
 import { failPreview, previewErrorCode } from "./preview-failure"
@@ -27,12 +27,16 @@ export async function readPreview(config: TaskConfig, block: ToolUse): Promise<T
         if (!request.file) {
             const { files, ...metadata } = await config.previews.read(request.ref)
             signal.throwIfAborted()
-            return formatResponse.previewResult({ ...metadata, files: files.map(({ path, bytes }) => ({ path, bytes })) })
+            const response = formatResponse.previewResult({
+                ...metadata,
+                files: files.map(({ path, bytes }) => ({ path, bytes })),
+            })
+            return toolSuccess(response)
         }
         const { path, start, end } = request.file
         const file = await config.previews.readFile(request.ref, path)
         signal.throwIfAborted()
-        return formatResponse.previewResult({ ...request.ref, path, ...previewLines(file.content, start, end) })
+        return toolSuccess(formatResponse.previewResult({ ...request.ref, path, ...previewLines(file.content, start, end) }))
     } catch (error) {
         return failPreview(previewErrorCode(error, signal))
     }

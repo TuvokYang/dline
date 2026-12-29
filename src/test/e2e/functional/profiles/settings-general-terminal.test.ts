@@ -5,11 +5,12 @@ import { expectComposerText } from "@e2e/utils/composer"
 import { type FolderHost, folderE2e } from "@e2e/utils/folder-host"
 import { type FunctionalStep, functionalJourney } from "@e2e/utils/functional-steps"
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
+import { quitElectronHost } from "@e2e/utils/host-lifecycle"
 import { captureRegion } from "@e2e/utils/region-screenshot"
 import { snapshotTaskIds, waitForNewTaskId, waitForTaskRelease } from "@e2e/utils/task-instance-store"
 import { startSettingControlStabilityObserver, stopSettingControlStabilityObserver } from "@e2e/utils/ui-stability"
 import { expect, type Frame, type Locator, type Page } from "@playwright/test"
-import { DEFAULT_TERMINAL_COMMAND_HANDOFF_SECONDS } from "@shared/terminal-settings"
+import { DEFAULT_TERMINAL_COMMAND_HANDOFF_SECONDS, DEFAULT_TERMINAL_EXECUTION_MODE } from "@shared/terminal-settings"
 import { checkAcceptedFeedback } from "./shortcut-feedback"
 
 interface StoredSettings {
@@ -184,7 +185,7 @@ function executionModeSetting(sidebar: Frame): DropdownSetting {
     return {
         dropdown: sidebar.locator("#terminal-execution-mode"),
         labels: { vscodeTerminal: "VS Code Terminal", backgroundExec: "Background Exec" },
-        firstLaunchValue: "vscodeTerminal",
+        firstLaunchValue: DEFAULT_TERMINAL_EXECUTION_MODE,
     }
 }
 
@@ -357,25 +358,28 @@ async function expectShortcutTurn(
 }
 
 async function checkTerminalPersistence({ folderHost, server }: { folderHost: FolderHost; server: ClineApiServerMock }) {
-    folderE2e.setTimeout(240_000)
+    folderE2e.setTimeout(360_000)
     const { dlineDir, dlineDocsDir, page, sidebar } = folderHost
     await openSettings(page, sidebar)
     await selectSendShortcut(sidebar, "ctrlEnter")
     await sidebar.getByTestId("tab-terminal").click()
+    // Shell integration settings apply only to the explicitly selected VS Code executor.
+    await applyTerminalSettings(sidebar, dlineDir, { executionMode: "vscodeTerminal" })
+    await expect(shellTimeoutField(sidebar).locator("input")).toBeEnabled()
     await expect(
-        sidebar.getByText("Set how long Dline waits for shell integration to activate before executing commands.", {
-            exact: false,
-        }),
+        sidebar.getByText(
+            "Applies only to VS Code Terminal. Set how long Dline waits for shell integration to activate before executing commands.",
+            { exact: true },
+        ),
     ).toBeVisible()
+    const reuseControl = sidebar.getByRole("checkbox", { name: "Enable aggressive terminal reuse", exact: true })
+    await expect(reuseControl).toHaveAccessibleDescription(/within a task.*standby processes.*Background Exec.*until you close/)
+    await expect(sidebar.getByText(/Used VS Code terminals stay open/)).toBeVisible()
     await expect(
-        sidebar.getByText("When enabled, VS Code Terminal creates one terminal on demand and reuses it within the same task.", {
-            exact: true,
-        }),
-    ).toBeVisible()
-    await expect(
-        sidebar.getByText("Choose whether Dline runs commands in the VS Code terminal or a background process.", {
-            exact: true,
-        }),
+        sidebar.getByText(
+            "Background Exec (default) runs commands without VS Code shell integration. Choose VS Code Terminal to use the integrated terminal. This selects the executor, not foreground/background command behavior.",
+            { exact: true },
+        ),
     ).toBeVisible()
     await expect(sidebar.getByText(/Cline/)).toHaveCount(0)
     await folderE2e.step("commit shell integration timeout without reverting typed digits", async () => {
@@ -432,19 +436,38 @@ async function checkTerminalPersistence({ folderHost, server }: { folderHost: Fo
             terminalOutputLineLimit: 900,
         })
 
-    await folderE2e.step("restart VS Code and read the persisted terminal settings", async () => {
-        const previousPid = folderHost.app.process().pid
-        await folderHost.restart()
-        expect(folderHost.app.process().pid).not.toBe(previousPid)
-        const reopened = folderHost.sidebar
-        await openSettings(folderHost.page, reopened)
-        await reopened.getByTestId("tab-general").click()
-        await expect.poll(() => dropdownValue(reopened.locator("#chat-input-send-shortcut"))).toBe("ctrlEnter")
-        await reopened.getByTestId("tab-terminal").click()
-        await expect(shellTimeoutField(reopened).locator("input")).toHaveValue("15")
-        await expect(reopened.locator("#terminal-command-timeout input")).toHaveValue("42")
-        await expect(reopened.locator("#terminal-output-limit")).toHaveValue("900")
-        await expect.poll(() => dropdownValue(executionModeSetting(reopened).dropdown)).toBe("backgroundExec")
+    await folderE2e.step("restart after each mode switch and retain terminal settings", async () => {
+        for (const mode of ["backgroundExec", "vscodeTerminal", "backgroundExec"] as const) {
+            // The first pass verifies the background choice written above. Later passes
+            // switch through the real control, then read the saved choice in a new host.
+            await applyTerminalSettings(folderHost.sidebar, dlineDir, { executionMode: mode })
+            const previousPid = folderHost.app.process().pid
+            await folderHost.restart()
+            expect(folderHost.app.process().pid).not.toBe(previousPid)
+            const reopened = folderHost.sidebar
+            await openSettings(folderHost.page, reopened)
+            await reopened.getByTestId("tab-general").click()
+            await expect.poll(() => dropdownValue(reopened.locator("#chat-input-send-shortcut"))).toBe("ctrlEnter")
+            await reopened.getByTestId("tab-terminal").click()
+            const integrationTimeout = shellTimeoutField(reopened).locator("input")
+            await expect(integrationTimeout).toHaveValue("15")
+            if (mode === "vscodeTerminal") {
+                await expect(integrationTimeout).toBeEnabled()
+            } else {
+                await expect(integrationTimeout).toBeDisabled()
+                await expect(reopened.getByText(/Background Exec does not wait for VS Code shell integration/)).toBeVisible()
+            }
+            await expect(reopened.locator("#terminal-command-timeout input")).toHaveValue("42")
+            await expect(reopened.locator("#terminal-output-limit")).toHaveValue("900")
+            await expect.poll(() => dropdownValue(executionModeSetting(reopened).dropdown)).toBe(mode)
+            expect((await readGlobalState(dlineDir)).vscodeTerminalExecutionMode).toBe(mode)
+            expect(await readSettings(dlineDir)).toMatchObject({
+                chatInputSendShortcut: "ctrlEnter",
+                shellIntegrationTimeout: 15_000,
+                terminalCommandTimeoutSeconds: 2_520,
+                terminalOutputLineLimit: 900,
+            })
+        }
     })
 
     const { page: reopenedPage, sidebar: reopened } = folderHost
@@ -506,6 +529,88 @@ async function checkTerminalPersistence({ folderHost, server }: { folderHost: Fo
     })
 }
 
+e2e(
+    "Terminal - an unconfigured first launch defaults to Background Exec without changing synchronous semantics",
+    async ({ openVSCode, workspaceDir, helper, dlineDir, userDataDir, server }) => {
+        e2e.setTimeout(180_000)
+        // Use a per-test host, not the folder host: earlier settings scenarios must not
+        // seed an execution mode and accidentally turn this into a saved-choice test.
+        expect((await readGlobalState(dlineDir)).vscodeTerminalExecutionMode).toBeUndefined()
+        const app = await openVSCode(workspaceDir, {}, { locale: "en" })
+        try {
+            const page = await app.firstWindow()
+            await E2ETestHelper.openClineSidebar(page)
+            const sidebar = await helper.getSidebar(page)
+            await E2ETestHelper.dismissWhatsNewModal(sidebar)
+            await helper.signin(sidebar)
+            await openSettings(page, sidebar)
+            await sidebar.getByTestId("tab-terminal").click()
+            await expect.poll(() => dropdownValue(executionModeSetting(sidebar).dropdown)).toBe("backgroundExec")
+            await expect(executionModeSetting(sidebar).dropdown.locator("vscode-option").first()).toHaveAttribute(
+                "value",
+                "backgroundExec",
+            )
+            await expect(shellTimeoutField(sidebar).locator("input")).toBeDisabled()
+            await expect(sidebar.getByText(/Background Exec does not wait for VS Code shell integration/)).toBeVisible()
+            await returnToChat(sidebar)
+            await setAutoApproveAction(sidebar, "Execute safe commands", false)
+
+            server.resetOpenAiMock()
+            server.enqueueOpenAiResponses(
+                {
+                    type: "tool",
+                    id: "call_first_launch_default_executor",
+                    name: "execute_command",
+                    arguments: {
+                        command: `node -e "console.log('E2E_DEFAULT_BACKGROUND_EXEC_OUTPUT')"`,
+                        workdirectory: ".",
+                        requires_approval: true,
+                        synchronous: true,
+                        timeout: 60,
+                    },
+                },
+                {
+                    type: "tool",
+                    id: "call_first_launch_default_executor_completion",
+                    name: "attempt_completion",
+                    arguments: { result: "E2E_DEFAULT_BACKGROUND_EXEC_COMPLETE" },
+                    expectedToolResultCount: 1,
+                    expectedToolResults: [
+                        {
+                            callId: "call_first_launch_default_executor",
+                            contentIncludes: [
+                                "Command executed successfully (exit code 0).",
+                                "E2E_DEFAULT_BACKGROUND_EXEC_OUTPUT",
+                            ],
+                        },
+                    ],
+                },
+            )
+            await sidebar.getByTestId("chat-input").fill("Run a synchronous command with the unconfigured default executor.")
+            await sidebar.getByTestId("send-button").click()
+            await expect(sidebar.getByText("Approve", { exact: true })).toBeVisible()
+            await sidebar.getByText("Approve", { exact: true }).click()
+            await expect(sidebar.getByTestId("command-execution-mode").last()).toHaveText("Foreground")
+            await expect(sidebar.getByText("E2E_DEFAULT_BACKGROUND_EXEC_COMPLETE", { exact: false }).last()).toBeVisible()
+            await expect.poll(() => server.openAiRequestCount).toBe(2)
+            const continuation = server.getMockConsumptions("openai-compatible-chat")[1]
+            expect(continuation.contractError).toBeUndefined()
+            expect(continuation.requestToolResults).toContainEqual(
+                expect.objectContaining({
+                    callId: "call_first_launch_default_executor",
+                    content: expect.stringContaining("Command executed successfully (exit code 0)."),
+                }),
+            )
+            const output = await E2ETestHelper.readDlineOutput(userDataDir)
+            expect(output).toMatch(/\[TerminalPerf\] phase=execute_start[^\r\n]*terminalMode=standalone/)
+            expect(output).not.toMatch(/\[TerminalPerf\] phase=execute_start[^\r\n]*terminalMode=vscode/)
+            await E2ETestHelper.expectNoUnexpectedDlineErrors(userDataDir)
+        } finally {
+            await quitElectronHost(app)
+        }
+    },
+)
+
 folderE2e(
     "Terminal - output limits, timeout logs and handoffs share one session",
     async function checkTerminalSession({ folderHost, server }, testInfo) {
@@ -522,9 +627,10 @@ folderE2e(
                     server.resetOpenAiMock()
                     await openSettings(page, sidebar)
                     await sidebar.getByTestId("tab-terminal").click()
-                    // This scenario is the only one that keeps the first-launch VS Code Terminal
-                    // execution mode without an allowed log pattern, so it runs first.
+                    // This regression must continue to use a real VS Code terminal even though
+                    // unconfigured installations now default to Background Exec.
                     await applyTerminalSettings(sidebar, dlineDir, {
+                        executionMode: "vscodeTerminal",
                         profile: "powershell-legacy",
                         outputLineLimit: "100",
                     })
@@ -990,7 +1096,8 @@ const gate = setInterval(() => {
 
                     await sidebar.getByRole("tab", { name: /^Activities(?: \d+)?$/ }).click()
                     await sidebar.getByRole("button", { name: "All", exact: true }).first().click()
-                    await expect(activity.getByTestId("activity-metadata").getByText("Completed", { exact: true })).toBeVisible()
+                    await expect(activity.getByTestId("activity-metadata").getByText("Success", { exact: true })).toBeVisible()
+                    await expect(activity.getByTestId("command-exit-code")).toHaveText("Exit code: 0")
                     await expect.poll(async () => readFile(logPath, "utf8").catch(() => "")).toContain(finishedMarker)
                     await sidebar.getByRole("tab", { name: "Work", exact: true }).click()
                     await expect(input).toBeEnabled()
@@ -1102,7 +1209,8 @@ const gate = setInterval(() => {
 
                     await sidebar.getByRole("tab", { name: /^Activities(?: \d+)?$/ }).click()
                     await sidebar.getByRole("button", { name: "All", exact: true }).first().click()
-                    await expect(activity.getByTestId("activity-metadata").getByText("Completed", { exact: true })).toBeVisible()
+                    await expect(activity.getByTestId("activity-metadata").getByText("Success", { exact: true })).toBeVisible()
+                    await expect(activity.getByTestId("command-exit-code")).toHaveText("Exit code: 0")
                     await expect(activity).not.toContainText("Cancelled by user")
                     // The task stays cancelled, so its toolbar offers Resume instead of Close Task;
                     // the closing helper tolerates that and still asserts the empty composer.

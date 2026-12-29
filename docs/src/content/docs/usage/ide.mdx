@@ -78,6 +78,8 @@ The collapsed checklist shows the current item and its accumulated work time. Ex
 
 Select the time beside an item to inspect its timestamps, including completion and last read. For example, three minutes of work before a pause and two minutes after it count as five minutes, even if the task was closed overnight. See [Task management](/core-workflows/task-management/#focus-chain) for earlier lists and editing.
 
+A tool can update the checklist through `task_progress` only when it succeeds. For `execute_command`, Dline must confirm that the command finished with exit code 0. A command that is still running in the background does not update the checklist. Once you have verified the result, you can report progress on a subsequent supported call.
+
 Adjust these defaults in **Settings → Context Manager → Focus Chain**:
 
 - **Progress reminders**: The regular interval is 6 rounds. A reminder is also due after 3 rounds or 5 active minutes without a newly checked item. Whichever comes first, the next model request asks the model to review the list and include any changes in its next tool call that supports `task_progress`. For example, after 3 rounds without a new completion, the reminder arrives in round 4.

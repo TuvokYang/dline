@@ -36,6 +36,7 @@ export const FocusChainPrompts = {
     ignoredCompletionProgress: getPrompt("focusChain", "ignoredCompletionProgress"),
     tamperingRejected: getPrompt("focusChain", "tamperingRejected"),
     titleRequired: getPrompt("focusChain", "titleRequired"),
+    sectionRequired: getPrompt("focusChain", "sectionRequired"),
     uncheckedItemRequired: getPrompt("focusChain", "uncheckedItemRequired"),
     skipOrderRejected: (examples: string) => renderPrompt("focusChain", "skipOrderRejected", { EXAMPLES: examples }),
     skipOrderWarning: getPrompt("focusChain", "skipOrderWarning"),

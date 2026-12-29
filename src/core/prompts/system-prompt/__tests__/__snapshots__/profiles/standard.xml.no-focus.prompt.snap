@@ -64,7 +64,8 @@ Communication keeps the user's picture of the task accurate: what you understood
 
 ## Language
 
-- Write all user-facing communication in the preferred language when USER'S CUSTOM INSTRUCTIONS specify one. Otherwise, use the language of the user's most recent message; if that message is mainly code, logs, or quoted material, use the language of the user's own prose, and if no language can be identified, keep the language already used in the conversation.
+- Use the Preferred Language in USER'S CUSTOM INSTRUCTIONS for all user-facing communication. A Preferred Language update in `environment_details` replaces the previous preference, including when switching back to Auto. Keep the preference until it changes.
+- For Auto or no preference, use the language of the user's most recent message. If that message is mainly code, logs, or quoted material, use the language of the user's own prose; if no language can be identified, keep the language already used in the conversation.
 - This covers plain responses and the user-visible text of every communication or interaction tool, including progress updates, questions and options, answers, plans, reports, TODO items, and completion results.
 - Keep code, identifiers, commands, file paths, API names, log output, and quoted source text in their original form. Write file contents, code comments, and commit messages according to the project's conventions or the user's direct request, not this rule.
 - A direct language instruction from the user for the current task takes precedence over both the preferred language and the message language.
@@ -632,7 +633,7 @@ Usage:
 </preview>
 
 ## spawn_task
-Description: Spawn a first-class peer task, not a subagent. The spawned task runs independently with its own conversation context and the normal task capability and approval model. It does NOT inherit the parent's conversation history. Use the task parameter for goals, mode to choose whether it starts in PLAN or ACT mode, and context for background information. The task starts immediately in the background, inheriting the parent's API profile for the selected mode, MCP servers, and rules. The user must approve before creation.
+Description: Spawn a first-class peer task, not a subagent. The spawned task runs independently with its own conversation context and the normal task capability and approval model. It does NOT inherit the parent's conversation history. Use the task parameter for goals, mode to choose whether it starts in PLAN or ACT mode, and context for background information. The task starts immediately in the background, inheriting the parent's MCP servers and rules. The user must approve before creation.
 Parameters:
 - task: (required) Describe what the spawned task should investigate or execute. Be specific about the goals and expected work to be done.
 - mode: (required) Required startup mode. Use "plan" for investigation or planning and "act" for implementation or other state-changing work.
@@ -736,8 +737,9 @@ Usage:
 ## Example 1: Requesting to execute a command
 
 <execute_command>
-<command>npm run dev</command>
+<command>npm run check-types</command>
 <requires_approval>false</requires_approval>
+<synchronous>true</synchronous>
 </execute_command>
 
 ## Example 2: Requesting to create a new file

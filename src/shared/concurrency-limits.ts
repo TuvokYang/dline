@@ -8,9 +8,9 @@
  * only at the point of editing.
  */
 
-/** Default and maximum number of tool calls executed at once. */
-export const DEFAULT_MAX_PARALLEL_TOOL_CALLS = 32
-export const MAX_PARALLEL_TOOL_CALLS = 32
+/** Non-terminal calls in one parallel turn. Terminal capacity is accounted separately. */
+export const MAX_PARALLEL_TOOL_CALLS = 128
+export const DEFAULT_MAX_PARALLEL_TOOL_CALLS = MAX_PARALLEL_TOOL_CALLS
 
 /** Default and maximum number of subagents executed at once. */
 export const DEFAULT_MAX_PARALLEL_SUBAGENTS = 64

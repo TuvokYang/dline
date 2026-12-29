@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { parseDurableToolResult, replayDurableToolResult } from "../../DurableToolResult"
+import { toolPool } from "../../kernel"
 import type { TaskPayloadStore } from "../../stores"
 import { InMemoryConversationJournal } from "../../stores"
 import { decodeTaskPayload, encodeTaskPayload } from "../../stores/payload/TaskPayloadCodec"
@@ -35,6 +36,83 @@ class MemoryPayloads implements TaskPayloadStore {
 }
 
 describe("createProductionToolAdapter", () => {
+    it("admits 128 independent calls by default and queues the next until a permit is released", async () => {
+        const scheduler = new TurnToolScheduler({ readConfiguredLimit: () => undefined })
+        let release!: () => void
+        const held = new Promise<void>((resolve) => (release = resolve))
+        const started: number[] = []
+        const jobs = Array.from({ length: 129 }, (_, index) =>
+            scheduler.schedule({
+                turnId: "turn",
+                mode: "parallel",
+                block: {
+                    blockId: `block-${index}`,
+                    attempt: "1",
+                    index,
+                    lanes: [],
+                    turnEnding: false,
+                    invocationRef: `${index}`,
+                },
+                run: async () => {
+                    started.push(index)
+                    await held
+                },
+            }),
+        )
+        try {
+            await vi.waitFor(() => expect(started).toHaveLength(128))
+            expect(started).not.toContain(128)
+        } finally {
+            release()
+            await Promise.all(jobs)
+        }
+        expect(started.at(-1)).toBe(128)
+    })
+
+    it.each(["parallel", "serial"] as const)("separates command capacity only in parallel turns (mode: %s)", async (mode) => {
+        const scheduler = new TurnToolScheduler({ readConfiguredLimit: () => 1 })
+        const started: number[] = []
+        let release!: () => void
+        const held = new Promise<void>((resolve) => (release = resolve))
+        const tools = [
+            "read_file",
+            "search_files",
+            ...Array<string>(33).fill("execute_command"),
+            "kill_command",
+            "attempt_completion",
+        ]
+        const jobs = tools.map((name, index) =>
+            scheduler.schedule({
+                turnId: "mixed",
+                mode,
+                block: {
+                    blockId: `block-${index}`,
+                    attempt: "1",
+                    index,
+                    pool: toolPool(name),
+                    lanes: [],
+                    turnEnding: name === "attempt_completion",
+                    invocationRef: `${index}`,
+                },
+                run: async () => {
+                    started.push(index)
+                    await held
+                    if (index === 2) throw new Error("Command failed")
+                },
+            }),
+        )
+        try {
+            const expected = mode === "serial" ? [0] : [0, ...Array.from({ length: 32 }, (_, i) => i + 2), 35]
+            await vi.waitFor(() => expect(started).toEqual(expected))
+        } finally {
+            release()
+            await Promise.all(jobs)
+        }
+        expect((await jobs[2]).error).toBeInstanceOf(Error)
+        expect(started).toHaveLength(tools.length)
+        expect(started.at(-1)).toBe(tools.length - 1)
+    })
+
     it("runs independent tools together without crossing a shared lane or the ending barrier", async () => {
         const scheduler = new TurnToolScheduler({ readConfiguredLimit: () => 3 })
         const started: number[] = []

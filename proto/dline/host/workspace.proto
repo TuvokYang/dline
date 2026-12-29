@@ -127,8 +127,14 @@ message OpenInFileExplorerPanelRequest {
 message OpenInFileExplorerPanelResponse {}
 message OpenClineSidebarPanelRequest {}
 message OpenClineSidebarPanelResponse {}
-message OpenTerminalRequest {}
-message OpenTerminalResponse {}
+message OpenTerminalRequest {
+  // An explicit task target must never fall back to focusing another terminal.
+  optional string task_id = 1;
+  optional uint32 terminal_id = 2;
+}
+message OpenTerminalResponse {
+  optional bool shown = 1;
+}
 
 // Execute a command in the terminal
 message ExecuteCommandInTerminalRequest {

@@ -1,4 +1,4 @@
-import { ChevronRightIcon, TerminalIcon } from "lucide-react"
+import { ChevronRightIcon, TerminalIcon, TriangleAlertIcon } from "lucide-react"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
 import { ExecutionMode, StatusLabel, statusTone, ToolStatusIcon, toolIcon, toolToggle } from "./ToolPresentation"
@@ -12,6 +12,8 @@ interface CommandToggleProps {
     background: boolean
     activity?: boolean
     environment?: string
+    outputIncomplete?: boolean
+    exitCode?: number
     onToggle: () => void
 }
 
@@ -24,10 +26,12 @@ export function CommandToggle({
     background,
     activity,
     environment,
+    outputIncomplete,
+    exitCode,
     onToggle,
 }: CommandToggleProps) {
     const { t } = useUiTranslation()
-    const wrapMetadata = expanded || Boolean(environment)
+    const wrapMetadata = expanded || Boolean(environment) || outputIncomplete || exitCode !== undefined
     return (
         <button
             aria-expanded={expanded}
@@ -63,6 +67,19 @@ export function CommandToggle({
                     )}
                     <ExecutionMode background={background} compact={!expanded} source={activity ? "activity" : "command"} />
                 </span>
+                {exitCode !== undefined && (
+                    <span className="text-xs text-description" data-testid="command-exit-code">
+                        {t("chatRows.command.exitCode", { code: exitCode })}
+                    </span>
+                )}
+                {outputIncomplete && (
+                    <span
+                        className="inline-flex items-center gap-1 text-xs text-description"
+                        data-testid="command-output-incomplete">
+                        <TriangleAlertIcon aria-hidden="true" className="size-3 shrink-0" />
+                        {t("chatRows.command.outputIncomplete")}
+                    </span>
+                )}
                 <ChevronRightIcon
                     aria-hidden="true"
                     className={cn("size-3.5 shrink-0 text-description motion-safe:transition-transform", expanded && "rotate-90")}

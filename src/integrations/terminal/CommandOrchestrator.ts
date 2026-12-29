@@ -16,10 +16,11 @@
 import { formatResponse } from "@core/prompts/responses"
 import { processFilesIntoText } from "@integrations/misc/extract-text"
 import { TerminalHangStage, telemetryService } from "@services/telemetry"
+import { findLastIndex } from "@shared/array"
 import * as fs from "fs"
 import { formatCommandLogNotice, formatLargeOutputLogNotice } from "@/shared/command-log-notice"
 import { Logger } from "@/shared/services/Logger"
-import { isCommandCompletionSuccessful } from "./command-completion"
+import { commandOutcome } from "./command-completion"
 import { resolveCommandLogPath } from "./command-log-path"
 import { type CommandResultParts, formatCommandResult } from "./command-result"
 import {
@@ -40,6 +41,23 @@ import type {
     TerminalOutputStream,
     TerminalProcessResultPromise,
 } from "./types"
+
+function completionText(details?: TerminalCompletionDetails): string {
+    switch (commandOutcome(details)) {
+        case "completed":
+            return formatResponse.commandSucceeded()
+        case "not_started":
+            return formatResponse.commandNotStarted()
+        case "interrupted":
+            return formatResponse.commandInterrupted()
+        case "unverified":
+            return formatResponse.commandUnverified()
+        case "failed":
+            return details?.signal
+                ? formatResponse.commandSignalled(details.signal)
+                : formatResponse.commandFailed(details!.exitCode!)
+    }
+}
 
 /**
  * Orchestrate command execution with shared logic for buffering, user interaction, and result formatting.
@@ -67,7 +85,6 @@ export async function orchestrateCommandExecution(
         onTimeout,
         onOutputFrame,
         onOutputLine,
-        shouldSuggestBackground,
         onLogFileCreated,
         onProceedWhileRunning,
         startInBackground = false,
@@ -116,32 +133,26 @@ export async function orchestrateCommandExecution(
         return callbacks.ask(type, text, partial, options)
     }
 
-    // Track command execution state
-    callbacks.updateBackgroundCommandState(true)
-
-    // Use commandTs from options if provided (handler passes block.ts).
-    // Fall back to searching for pending command for backward compatibility.
-    let cmdTs: number | undefined = options.commandTs
-    const initialMessages = callbacks.getClineMessages() as Array<{ ask?: string; say?: string; ts: number }>
-    if (!cmdTs) {
-        for (let i = initialMessages.length - 1; i >= 0; i--) {
-            if (
-                (initialMessages[i] as any).commandStatus === "pending" &&
-                (initialMessages[i].ask === "command" || initialMessages[i].say === "command")
-            ) {
-                cmdTs = initialMessages[i].ts
-                break
-            }
-        }
-    }
+    // Silent subagents never own a parent chat row, even while other commands are pending.
+    const initialMessages = callbacks.getClineMessages() as Array<{
+        ask?: string
+        say?: string
+        ts: number
+        commandStatus?: string
+    }>
+    const initialCmdIndex = suppressUserInteraction
+        ? -1
+        : findLastIndex(
+              initialMessages,
+              (message) =>
+                  (options.commandTs === undefined || message.ts === options.commandTs) &&
+                  (message.ask === "command" || message.say === "command") &&
+                  message.commandStatus === "pending",
+          )
+    const cmdTs = suppressUserInteraction ? undefined : (options.commandTs ?? initialMessages[initialCmdIndex]?.ts)
     const didCancelViaUi = false
-    const initialCmdIndex = initialMessages.findIndex(
-        (m) => (m.ask === "command" || m.say === "command") && (m as any).commandStatus === "pending",
-    )
-
+    let deadlineExpired = false
     const clearCommandState = async (details?: TerminalCompletionDetails, didError = false) => {
-        callbacks.updateBackgroundCommandState(false)
-
         // Do not overwrite any canonical cancellation terminal state.
         if (didCancelViaUi || options.isCancellationRequested?.()) {
             return
@@ -153,48 +164,22 @@ export async function orchestrateCommandExecution(
             const idx = msgs.findIndex((m) => m.ts === cmdTs)
             if (idx !== -1) {
                 // Preserve skipped status set by the cancel branch
-                if ((msgs[idx] as any).commandStatus === "skipped") {
+                if (msgs[idx].commandStatus === "skipped") {
                     return
                 }
                 try {
-                    const exitCode = details?.exitCode
-                    const failed = didError || !isCommandCompletionSuccessful(details)
+                    const status =
+                        deadlineExpired || options.isTimedOut?.() ? "timeout" : didError ? "failed" : commandOutcome(details)
                     await callbacks.updateClineMessage(idx, {
-                        commandStatus: failed ? "failed" : "completed",
-                        exitCode: exitCode ?? (didError ? -1 : undefined),
+                        commandStatus: status,
+                        exitCode: details?.exitCode ?? undefined,
+                        commandOutputIncomplete: details?.outputIncomplete,
                     })
                 } catch (e) {
                     Logger.error(`[clearCommandState] updateClineMessage failed: ${e}`)
                 }
             }
         }
-    }
-
-    let shellWarning: "shell_integration_warning" | "shell_integration_warning_with_suggestion" | undefined
-    process.once("no_shell_integration", (recovery) => {
-        if (recovery === "complete" || suppressUserInteraction || options.isCancellationRequested?.()) return
-        if (process.getCompletionDetails?.().signal) return
-        shellWarning = shouldSuggestBackground?.() ? "shell_integration_warning_with_suggestion" : "shell_integration_warning"
-    })
-
-    let pendingCompletion: { details?: TerminalCompletionDetails } | undefined
-    let processCompletion: ((details?: TerminalCompletionDetails) => void) | undefined
-    process.once("completed", (details) => {
-        void clearCommandState(details)
-        if (processCompletion) processCompletion(details)
-        else pendingCompletion = { details }
-    })
-    process.once("error", () => {
-        void clearCommandState(undefined, true)
-    })
-    process.catch(() => {
-        void clearCommandState(undefined, true)
-    })
-
-    // Completion listeners must exist before the first asynchronous presentation
-    // update. EventEmitter does not replay a fast process completion.
-    if (initialCmdIndex !== -1) {
-        await callbacks.updateClineMessage(initialCmdIndex, { commandStatus: "running" })
     }
 
     let userFeedback: { text?: string; images?: string[]; files?: string[] } | undefined
@@ -318,6 +303,11 @@ export async function orchestrateCommandExecution(
         try {
             if (drainQueuedOutput) await outputScheduler.close()
             await finishFileBased()
+            // Do not attach a background tracker after the one-shot completion event has already fired.
+            if (completed) {
+                process.resumeOutput?.()
+                return undefined
+            }
             const timing = commandTiming ?? { startedAt: Date.now(), deadlineAt: configuredDeadlineAt }
             trackingResult = await onProceedWhileRunning(isWritingToFile ? [] : output, {
                 ...timing,
@@ -420,7 +410,8 @@ export async function orchestrateCommandExecution(
         }, COMPLETION_TIMEOUT_MS)
     }
 
-    processCompletion = (details?: TerminalCompletionDetails) => {
+    process.once("completed", (details) => {
+        const finalRow = clearCommandState(details)
         completed = true
         completionDetails = details
         // Clear the completion timer
@@ -429,11 +420,10 @@ export async function orchestrateCommandExecution(
             completionTimer = null
         }
         completionWork = (async () => {
-            await outputScheduler.close()
+            await Promise.all([finalRow, outputScheduler.close()])
             if (partialSayOutputTs !== undefined) {
                 await say("command_output", partialSayText, undefined, undefined, false, partialSayOutputTs)
             }
-            if (shellWarning) await say(shellWarning)
         })()
         void completionWork.catch((error) => {
             if (error instanceof Error && error.message === "Dline instance aborted") {
@@ -442,15 +432,22 @@ export async function orchestrateCommandExecution(
             }
             Logger.error(`[CommandOrchestrator] Failed to finalize terminal output: ${error}`)
         })
-    }
-    if (pendingCompletion) {
-        const { details } = pendingCompletion
-        pendingCompletion = undefined
-        processCompletion(details)
-    }
-    process.once("error", () => undefined)
+    })
+    const settled = process.catch(async (error) => {
+        await clearCommandState(undefined, true)
+        throw error
+    })
+    // Immediate rejection must be observed even while the initial row is being published.
+    void settled.catch(() => {})
 
-    const startedAt = configuredStartedAt ?? (process.started ? await process.started : Date.now())
+    // Bind both output and completion before the first asynchronous presentation update.
+    if (initialCmdIndex !== -1) {
+        await callbacks.updateClineMessage(initialCmdIndex, { commandStatus: "running" })
+    }
+
+    const startedAt =
+        configuredStartedAt ??
+        (process.started ? await Promise.race([process.started, settled.then(() => Date.now())]) : Date.now())
     const hasFiniteTimeout = timeoutSeconds !== undefined && timeoutSeconds > 0
     const deadlineAt = configuredDeadlineAt ?? (hasFiniteTimeout ? startedAt + timeoutSeconds * 1000 : undefined)
     commandTiming = { startedAt, deadlineAt }
@@ -475,13 +472,13 @@ export async function orchestrateCommandExecution(
         const canManualHandoff = Boolean(synchronous && onProceedWhileRunning && onHandoffAvailable && handoffRequest)
         if (!hasFiniteTimeout && !canAutoHandoff && !canManualHandoff) {
             // Backward-compatible fallback for direct orchestrator callers.
-            await process
+            await settled
         } else {
             type ExecutionBoundary = "completed" | "handoff" | "timeout"
             let handoffTimer: NodeJS.Timeout | undefined
             let handoffAvailableTimer: NodeJS.Timeout | undefined
             let deadlineTimer: NodeJS.Timeout | undefined
-            const boundaries: Promise<ExecutionBoundary>[] = [process.then(() => "completed" as const)]
+            const boundaries: Promise<ExecutionBoundary>[] = [settled.then(() => "completed" as const)]
 
             if (canAutoHandoff) {
                 boundaries.push(
@@ -513,6 +510,7 @@ export async function orchestrateCommandExecution(
                 }
 
                 if (boundary === "timeout") {
+                    deadlineExpired = true
                     process.pauseOutput?.()
                     if (completionTimer) {
                         clearTimeout(completionTimer)
@@ -621,16 +619,10 @@ export async function orchestrateCommandExecution(
     }
 
     if (completed) {
-        const exitCode = completionDetails?.exitCode
-        const signal = completionDetails?.signal
-        const hasExitCode = typeof exitCode === "number"
-        const statusMessage = isCommandCompletionSuccessful(completionDetails)
-            ? "Command executed successfully (exit code 0)."
-            : signal
-              ? `Command terminated by signal ${signal}.`
-              : hasExitCode
-                ? `Command failed with exit code ${exitCode}.`
-                : "Command completion could not be verified because no exit code was reported."
+        const statusMessage = [
+            completionText(completionDetails),
+            ...(completionDetails?.outputIncomplete ? [formatResponse.commandOutputIncomplete()] : []),
+        ].join(" ")
 
         return {
             userRejected: false,
@@ -638,8 +630,7 @@ export async function orchestrateCommandExecution(
             completed: true,
             ...resultLines,
             logFilePath: largeOutputLogPath || undefined,
-            exitCode,
-            signal,
+            ...completionDetails,
         }
     }
     return {

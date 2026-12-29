@@ -2,7 +2,7 @@
     "name": "dline",
     "displayName": "Dline",
     "description": "Comprehensive multi-task automated coding agent with per-task model Profiles, persistent state, scoped capabilities, and global approval settings with per-action granularity.",
-    "version": "0.18.0",
+    "version": "0.18.1",
     "icon": "assets/icons/icon.png",
     "engines": {
         "vscode": "^1.134.0"
@@ -530,7 +530,7 @@
         "@types/should": "^11.2.0",
         "@types/sinon": "^21.0.0",
         "@types/turndown": "^5.0.5",
-        "@types/vscode": "^1.84.0",
+        "@types/vscode": "^1.134.0",
         "@vitest/coverage-v8": "^4.1.10",
         "@vitest/ui": "^4.1.10",
         "@vscode/test-cli": "^0.0.12",

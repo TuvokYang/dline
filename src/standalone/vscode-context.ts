@@ -42,6 +42,11 @@ export function initializeContext(dlineDir?: string) {
     const extensionContext: ExtensionContext = {
         extension: extension,
         extensionMode: EXTENSION_MODE,
+        // The external host has no VS Code language-model consent service.
+        languageModelAccessInformation: {
+            onDidChange: () => ({ dispose() {} }),
+            canSendRequest: () => undefined,
+        },
 
         // Set up KV stores.
         globalState: new MementoStore(path.join(DATA_DIR, "globalState.json")),

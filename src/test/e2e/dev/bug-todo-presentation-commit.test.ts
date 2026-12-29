@@ -36,6 +36,16 @@ async function send(sidebar: Frame, text: string): Promise<void> {
     await input.press("Enter")
 }
 
+async function expectChecklist(sidebar: Frame, title: string, count: string): Promise<void> {
+    const header = sidebar.getByRole("button", { name: "Expand focus chain", exact: true })
+    await expect(header.getByText(count, { exact: true })).toBeVisible()
+    await header.click()
+    const checklist = sidebar.getByRole("dialog", { name: title, exact: true })
+    await expect(checklist).toBeVisible()
+    await checklist.press("Escape")
+    await expect(checklist).not.toBeVisible()
+}
+
 async function onlyTask(docs: string): Promise<string> {
     return E2ETestHelper.waitForValue(async () => {
         const entries = await readdir(path.join(docs, "tasks"), { withFileTypes: true }).catch(() => [])
@@ -93,7 +103,10 @@ e2e(
                 type: "tool",
                 id: "plan-full",
                 name: "make_plan",
-                arguments: { response: "BUG266_PLAN_FIRST", task_progress: "# Presentation plan\n- [ ] Inspect\n- [ ] Verify" },
+                arguments: {
+                    response: "BUG266_PLAN_FIRST",
+                    task_progress: "# Presentation plan\n## Steps\n- [ ] Inspect\n- [ ] Verify",
+                },
             },
             {
                 type: "tool",
@@ -107,7 +120,7 @@ e2e(
                 name: "make_plan",
                 arguments: {
                     response: "BUG266_PLAN_REPLACEMENT_REFUSED",
-                    task_progress: "# Unauthorized replacement\n- [ ] Different work",
+                    task_progress: "# Unauthorized replacement\n## Steps\n- [ ] Different work",
                 },
             },
         )
@@ -124,7 +137,7 @@ e2e(
                     { text: "Inspect", done: false },
                     { text: "Verify", done: false },
                 ])
-            await expect(sidebar.getByTitle("Presentation plan").getByText("0/2", { exact: true })).toBeVisible()
+            await expectChecklist(sidebar, "Presentation plan", "0/2")
             expect(server.getMockConsumptions("openai-compatible-chat")).toHaveLength(1)
             await send(sidebar, "Continue planning and report the completed inspection")
             await expect(sidebar.getByText("BUG266_PLAN_SECOND", { exact: true }).last()).toBeVisible({ timeout: 60_000 })
@@ -134,7 +147,7 @@ e2e(
                     { text: "Inspect", done: true },
                     { text: "Verify", done: false },
                 ])
-            await expect(sidebar.getByTitle("Presentation plan").getByText("1/2", { exact: true })).toBeVisible()
+            await expectChecklist(sidebar, "Presentation plan", "1/2")
             expect(server.getMockConsumptions("openai-compatible-chat")).toHaveLength(2)
             await send(sidebar, "Present another plan without requesting replacement approval")
             await expect(sidebar.getByText("BUG266_PLAN_REPLACEMENT_REFUSED", { exact: true }).last()).toBeVisible({
@@ -144,7 +157,7 @@ e2e(
                 { text: "Inspect", done: true },
                 { text: "Verify", done: false },
             ])
-            await expect(sidebar.getByTitle("Presentation plan").getByText("1/2", { exact: true })).toBeVisible()
+            await expectChecklist(sidebar, "Presentation plan", "1/2")
             expect(server.getMockConsumptions("openai-compatible-chat")).toHaveLength(3)
         } finally {
             await app.close()
@@ -164,7 +177,7 @@ e2e(
                 type: "tool",
                 id: "initial",
                 name: "read_file",
-                arguments: { path: "README.md", task_progress: "# Review\n- [ ] Inspect\n- [ ] Verify" },
+                arguments: { path: "README.md", task_progress: "# Review\n## Steps\n- [ ] Inspect\n- [ ] Verify" },
             },
             {
                 type: "tool",
@@ -213,7 +226,8 @@ e2e(
             const calls = server.getMockConsumptions("openai-compatible-chat")
             expect(calls).toHaveLength(4)
             const environment = latestEnvironment(calls[3].requestBody)
-            expect(environment).toMatch(/# Revised\s+- \[x\] Inspect\s+CURRENT:\s+- \[ \] Verify/)
+            // Removing the section moves Verify to a new line, so the incremental environment reports it too.
+            expect(environment).toMatch(/# Revised\s+- \[x\] Inspect\s+- \[ \] Verify\s+CURRENT:\s+- \[ \] Verify/)
             expect(environment).not.toContain("Optional")
             await expect(sidebar.getByText("Approved", { exact: true })).toBeVisible()
             await expect(sidebar.getByText("Auto Approved", { exact: true })).toHaveCount(0)
@@ -240,7 +254,7 @@ e2e(
                 type: "tool",
                 id: "seed-indent",
                 name: "read_file",
-                arguments: { path: "README.md", task_progress: "# Previous phase\n  - [ ] Inspect" },
+                arguments: { path: "README.md", task_progress: "# Previous phase\n## Steps\n  - [ ] Inspect" },
             },
             {
                 type: "tool",
@@ -252,7 +266,7 @@ e2e(
                 type: "tool",
                 id: "next-phase",
                 name: "make_plan",
-                arguments: { response: "BUG266_NEXT_PHASE", task_progress: "# Next phase\n- [ ] Implement" },
+                arguments: { response: "BUG266_NEXT_PHASE", task_progress: "# Next phase\n## Steps\n- [ ] Implement" },
             },
             { type: "tool", id: "phase-ready", name: "qna_respond", arguments: { response: "BUG266_PHASE_READY" } },
         )
@@ -271,6 +285,7 @@ e2e(
                 const archived = sidebar.getByTestId("todo-archive")
                 await expect(archived).toHaveCount(1)
                 await expect(archived).toContainText("Previous phase")
+                await expect(archived.getByText("Steps", { exact: true })).toBeVisible()
                 await expect(archived.locator('[data-checked="true"]')).toHaveCount(1)
                 await archived.getByRole("button", { name: "Timing details: Inspect" }).click()
                 const details = sidebar.getByRole("dialog", { name: "Timing details: Inspect" })
@@ -301,6 +316,60 @@ e2e(
 )
 
 e2e(
+    "TODO - execute_command checks off only the command that exited successfully",
+    async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, workspaceDir }) => {
+        e2e.setTimeout(180_000)
+        await configure(dlineDir, { autoApprovalSettings: DEFAULT_AUTO_APPROVAL_SETTINGS })
+        server.resetOpenAiMock()
+        const options = { requires_approval: false, synchronous: true, mute_stdout: true }
+        server.enqueueOpenAiResponses(
+            {
+                type: "tool",
+                id: "seed-commands",
+                name: "read_file",
+                arguments: { path: "README.md", task_progress: "# Checks\n## Steps\n- [ ] Build\n- [ ] Test" },
+            },
+            {
+                type: "tool",
+                id: "build",
+                name: "execute_command",
+                arguments: { ...options, command: 'node -e "process.exit(0)"', task_progress: "- [x] Build\n- [ ] Test" },
+            },
+            {
+                type: "tool",
+                id: "test",
+                name: "execute_command",
+                arguments: { ...options, command: 'node -e "process.exit(7)"', task_progress: "- [x] Test" },
+                expectedToolResults: [{ callId: "build", contentIncludes: "exit code 0" }],
+            },
+            {
+                type: "tool",
+                id: "commands-done",
+                name: "qna_respond",
+                arguments: { response: "COMMAND_CHECKS_SETTLED" },
+                expectedToolResults: [{ callId: "test", contentIncludes: "exit code 7" }],
+            },
+        )
+        const app = await openVSCode(workspaceDir)
+        try {
+            const sidebar = await open(app, helper)
+            await send(sidebar, "Track the build and test commands separately")
+            await expect(sidebar.getByText("COMMAND_CHECKS_SETTLED", { exact: true }).last()).toBeVisible({ timeout: 60_000 })
+            const calls = server.getMockConsumptions("openai-compatible-chat")
+            expect(calls).toHaveLength(4)
+            expect(calls.every((call) => call.contractError === undefined)).toBe(true)
+            expect(await items(dlineDocsDir, await onlyTask(dlineDocsDir))).toEqual([
+                { text: "Build", done: true },
+                { text: "Test", done: false },
+            ])
+            await expectChecklist(sidebar, "Checks", "1/2")
+        } finally {
+            await app.close()
+        }
+    },
+)
+
+e2e(
     "TODO - attempt ignores progress and cannot finish its own unchecked list",
     async ({ dlineDir, dlineDocsDir, helper, openVSCode, server, workspaceDir }) => {
         e2e.setTimeout(180_000)
@@ -311,13 +380,20 @@ e2e(
                 type: "tool",
                 id: "seed-pending",
                 name: "read_file",
-                arguments: { path: "README.md", task_progress: "# Completion gate\n- [ ] Verify" },
+                arguments: { path: "README.md", task_progress: "# Completion gate\n## Steps\n- [ ] Verify" },
+            },
+            {
+                type: "tool",
+                id: "failed-verification",
+                name: "read_file",
+                arguments: { path: "missing-verification.txt", task_progress: "- [x] Verify" },
             },
             {
                 type: "tool",
                 id: "illegal-completion",
                 name: "attempt_completion",
                 arguments: { result: "BUG266_MUST_NOT_COMPLETE", task_progress: "- [x] Verify" },
+                expectedToolResults: [{ callId: "failed-verification", contentIncludes: ["missing-verification.txt"] }],
             },
             { type: "tool", id: "inspect-blocked", name: "qna_respond", arguments: { response: "BUG266_COMPLETION_REFUSED" } },
         )
@@ -328,11 +404,14 @@ e2e(
             await expect(sidebar.getByText("BUG266_COMPLETION_REFUSED", { exact: true }).last()).toBeVisible({ timeout: 60_000 })
             const task = await onlyTask(dlineDocsDir)
             expect(await items(dlineDocsDir, task)).toEqual([{ text: "Verify", done: false }])
-            await expect(sidebar.getByTitle("Completion gate").getByText("0/1", { exact: true })).toBeVisible()
-            await expect(sidebar.getByText(/task_progress.*ignored/i).last()).toBeVisible()
+            await expectChecklist(sidebar, "Completion gate", "0/1")
+            await expect(sidebar.getByText(/completion tool ignored an unsupported TODO update/i)).toBeVisible()
             const calls = server.getMockConsumptions("openai-compatible-chat")
-            expect(calls).toHaveLength(3)
+            expect(calls).toHaveLength(4)
             expect(calls.every((call) => call.contractError === undefined)).toBe(true)
+            // An unchanged checklist can be omitted entirely from the next incremental environment.
+            expect(latestEnvironment(calls[1].requestBody)).toContain("- [ ] Verify")
+            expect(latestEnvironment(calls[2].requestBody)).not.toContain("- [x] Verify")
         } finally {
             await app.close()
         }
@@ -350,7 +429,7 @@ e2e(
                 type: "tool",
                 id: "cadence-seed",
                 name: "read_file",
-                arguments: { path: "README.md", task_progress: "# Cadence\n- [ ] Inspect" },
+                arguments: { path: "README.md", task_progress: "# Cadence\n## Steps\n- [ ] Inspect" },
             },
             {
                 type: "tool",
@@ -370,7 +449,7 @@ e2e(
                     ...(index === 2
                         ? { task_progress: "- [x] Inspect" }
                         : index === 4
-                          ? { task_progress: "# Cadence\n- [x] Inspect" }
+                          ? { task_progress: "# Cadence\n## Steps\n- [x] Inspect" }
                           : {}),
                 },
             })),
@@ -407,7 +486,7 @@ e2e(
                 type: "tool",
                 id: "automatic-plan",
                 name: "make_plan",
-                arguments: { response: "BUG266_AUTOMATIC_PLAN", task_progress: "# Automatic plan\n- [ ] Implement" },
+                arguments: { response: "BUG266_AUTOMATIC_PLAN", task_progress: "# Automatic plan\n## Steps\n- [ ] Implement" },
             },
             { type: "tool", id: "automatic-end", name: "qna_respond", arguments: { response: "BUG266_AUTOMATIC_READY" } },
         )
@@ -418,7 +497,7 @@ e2e(
             await expect(sidebar.getByText("BUG266_AUTOMATIC_READY", { exact: true }).last()).toBeVisible({ timeout: 60_000 })
             const task = await onlyTask(dlineDocsDir)
             expect(await items(dlineDocsDir, task)).toEqual([{ text: "Implement", done: false }])
-            await expect(sidebar.getByTitle("Automatic plan").getByText("0/1", { exact: true })).toBeVisible()
+            await expectChecklist(sidebar, "Automatic plan", "0/1")
             expect(server.getMockConsumptions("openai-compatible-chat")).toHaveLength(2)
         } finally {
             await app.close()
@@ -438,7 +517,7 @@ for (const restore of [false, true]) {
                     type: "tool",
                     id: "warning-seed",
                     name: "read_file",
-                    arguments: { path: "README.md", task_progress: "# Finished work\n- [ ] Verify" },
+                    arguments: { path: "README.md", task_progress: "# Finished work\n## Steps\n- [ ] Verify" },
                 },
                 {
                     type: "tool",
@@ -450,7 +529,10 @@ for (const restore of [false, true]) {
                     type: "tool",
                     id: "warning-completion",
                     name: "attempt_completion",
-                    arguments: { result: "BUG266_VALID_COMPLETION", task_progress: "# Must be ignored\n- [ ] Unrequested" },
+                    arguments: {
+                        result: "BUG266_VALID_COMPLETION",
+                        task_progress: "# Must be ignored\n## Steps\n- [ ] Unrequested",
+                    },
                 },
                 {
                     type: "tool",
@@ -467,7 +549,7 @@ for (const restore of [false, true]) {
                 await expect(sidebar.getByText("BUG266_VALID_COMPLETION", { exact: true }).last()).toBeVisible({
                     timeout: 60_000,
                 })
-                await expect(sidebar.getByText(/task_progress.*ignored/i).last()).toBeVisible()
+                await expect(sidebar.getByText(/completion tool ignored an unsupported TODO update/i)).toBeVisible()
                 const task = await onlyTask(dlineDocsDir)
                 expect(await items(dlineDocsDir, task)).toEqual([{ text: "Verify", done: true }])
                 expect(server.getMockConsumptions("openai-compatible-chat")).toHaveLength(3)
@@ -510,7 +592,7 @@ e2e(
                 arguments: {
                     question: "BUG266_QUESTION",
                     options: '["Review the results", "Run another check"]',
-                    task_progress: "# Interactive work\n- [ ] Inspect\n- [ ] Verify",
+                    task_progress: "# Interactive work\n## Steps\n- [ ] Inspect\n- [ ] Verify",
                 },
             },
             {
@@ -538,7 +620,7 @@ e2e(
                     { text: "Inspect", done: false },
                     { text: "Verify", done: false },
                 ])
-            await expect(sidebar.getByTitle("Interactive work").getByText("0/2", { exact: true })).toBeVisible()
+            await expectChecklist(sidebar, "Interactive work", "0/2")
             await send(sidebar, "Inspect and report")
             await expect(sidebar.getByText("BUG266_REPORT", { exact: true }).last()).toBeVisible({ timeout: 60_000 })
             await expect
@@ -547,7 +629,7 @@ e2e(
                     { text: "Inspect", done: true },
                     { text: "Verify", done: false },
                 ])
-            await expect(sidebar.getByTitle("Interactive work").getByText("1/2", { exact: true })).toBeVisible()
+            await expectChecklist(sidebar, "Interactive work", "1/2")
             await sidebar.getByRole("button", { name: "Close Task", exact: true }).click()
             await waitForTaskRelease(dlineDocsDir, task)
             // An actual external edit while closed must win over the old report's parameters.
@@ -563,7 +645,7 @@ e2e(
             await send(sidebar, "Continue from the restored report")
             await expect(sidebar.getByText("BUG266_RESTORED_FEEDBACK", { exact: true }).last()).toBeVisible({ timeout: 60_000 })
             expect(await items(dlineDocsDir, task)).toEqual([{ text: "Keep user work", done: false }])
-            await expect(sidebar.getByTitle("User revision").getByText("0/1", { exact: true })).toBeVisible()
+            await expectChecklist(sidebar, "User revision", "0/1")
             expect(server.getMockConsumptions("openai-compatible-chat")).toHaveLength(3)
         } finally {
             await app.close()
@@ -592,7 +674,7 @@ for (const cancel of [false, true]) {
                             arguments: {
                                 path: "ordered-write.txt",
                                 content: "approved write\n",
-                                task_progress: "# Parallel work\n- [ ] Inspect\n- [ ] Verify",
+                                task_progress: "# Parallel work\n## Steps\n- [ ] Inspect\n- [ ] Verify",
                             },
                         },
                         {
@@ -642,7 +724,7 @@ for (const cancel of [false, true]) {
                           ],
                 )
                 if (!cancel) {
-                    await expect(sidebar.getByTitle("Parallel work").getByText("1/2", { exact: true })).toBeVisible()
+                    await expectChecklist(sidebar, "Parallel work", "1/2")
                     expect(await readFile(path.join(workspaceDir, "ordered-write.txt"), "utf8")).toBe("approved write\n")
                 } else {
                     await expect(readFile(path.join(workspaceDir, "ordered-write.txt"), "utf8")).rejects.toMatchObject({
@@ -668,7 +750,7 @@ e2e(
                 type: "tool",
                 id: "storage-seed",
                 name: "make_plan",
-                arguments: { response: "BUG266_STORAGE_READY", task_progress: "# Durable work\n- [ ] Inspect" },
+                arguments: { response: "BUG266_STORAGE_READY", task_progress: "# Durable work\n## Steps\n- [ ] Inspect" },
             },
             {
                 type: "tool",
@@ -700,7 +782,7 @@ e2e(
                 await expect(sidebar.getByText("BUG266_STORAGE_FAILURE_REPORTED", { exact: true }).last()).toBeVisible({
                     timeout: 60_000,
                 })
-                await expect(sidebar.getByTitle("Durable work").getByText("0/1", { exact: true })).toBeVisible()
+                await expectChecklist(sidebar, "Durable work", "0/1")
                 expect(await readFile(`${file}.fixture-backup`, "utf8")).toBe(saved)
                 const calls = server.getMockConsumptions("openai-compatible-chat")
                 expect(calls).toHaveLength(3)
@@ -726,13 +808,16 @@ e2e(
                 type: "tool",
                 id: "load-seed",
                 name: "make_plan",
-                arguments: { response: "BUG266_LOAD_SEEDED", task_progress: "# Stored work\n- [ ] Inspect\n- [ ] Verify" },
+                arguments: {
+                    response: "BUG266_LOAD_SEEDED",
+                    task_progress: "# Stored work\n## Steps\n- [ ] Inspect\n- [ ] Verify",
+                },
             },
             {
                 type: "tool",
                 id: "load-failed-read",
                 name: "read_file",
-                arguments: { path: "README.md", task_progress: "# Unsafe replacement\n- [ ] Overwrite" },
+                arguments: { path: "README.md", task_progress: "# Unsafe replacement\n## Steps\n- [ ] Overwrite" },
             },
             {
                 type: "tool",
@@ -772,7 +857,10 @@ e2e(
                 await expect(recent).toBeVisible({ timeout: 30_000 })
                 await recent.click()
                 await expect(sidebar.getByRole("button", { name: "Close Task", exact: true })).toBeVisible({ timeout: 30_000 })
-                await send(sidebar, "Read evidence while the TODO storage is unavailable")
+                // The task header can appear before the restored plan accepts feedback.
+                await expect(sidebar.getByText("BUG266_LOAD_SEEDED", { exact: true }).last()).toBeVisible()
+                await sidebar.getByTestId("chat-input").fill("Read evidence while the TODO storage is unavailable")
+                await sidebar.getByTestId("send-button").click()
                 await expect(sidebar.getByText("BUG266_LOAD_FAILURE_REPORTED", { exact: true }).last()).toBeVisible({
                     timeout: 60_000,
                 })
@@ -793,12 +881,10 @@ e2e(
                     { text: "Inspect", done: true },
                     { text: "Verify", done: false },
                 ])
-            await expect(sidebar.getByTitle("Stored work").getByText("1/2", { exact: true })).toBeVisible()
+            await expectChecklist(sidebar, "Stored work", "1/2")
             // Recovery must retain the watcher, not just make the next model update work.
             await writeFile(file, "# Recovered user edit\n- [ ] Keep user work\n", "utf8")
-            await expect(sidebar.getByTitle("Recovered user edit").getByText("0/1", { exact: true })).toBeVisible({
-                timeout: 10_000,
-            })
+            await expectChecklist(sidebar, "Recovered user edit", "0/1")
             expect(server.getMockConsumptions("openai-compatible-chat")).toHaveLength(4)
         } finally {
             await app.close()

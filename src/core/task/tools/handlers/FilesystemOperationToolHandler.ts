@@ -14,7 +14,7 @@ import { FilesystemOperationPlanner } from "../filesystem/FilesystemOperationPla
 import { FilesystemOperationService } from "../filesystem/FilesystemOperationService"
 import { samePath, statEntry } from "../filesystem/FilesystemTree"
 import type { FilesystemChange, FilesystemOperationPlan, FilesystemOperationResult } from "../filesystem/types"
-import type { ToolHandlerResult } from "../ToolExecutionResult"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IToolHandler } from "../ToolExecutorCoordinator"
 import type { TaskConfig } from "../types/TaskConfig"
 import { ToolHookUtils } from "../utils/ToolHookUtils"
@@ -181,7 +181,7 @@ export class FilesystemOperationToolHandler implements IToolHandler {
             await present(outcome)
         }
         const response = formatResponse.filesystemResult(result)
-        if (result.status === "completed") return response
+        if (result.status === "completed") return toolSuccess(response)
         const stage =
             result.status === "error" && ["scope_widened", "agentignore_denied"].includes(result.code)
                 ? "authorization"

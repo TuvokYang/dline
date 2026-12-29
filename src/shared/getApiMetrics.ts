@@ -1,4 +1,4 @@
-import { UiMessage } from "./ExtensionMessage"
+import type { UiApiReqInfo, UiMessage } from "./ExtensionMessage"
 
 /**
  * One run of consecutive amounts that share a billing currency.
@@ -118,22 +118,26 @@ export function getApiMetrics(messages: UiMessage[]): ApiMetrics {
     return result
 }
 
-/**
- * Gets the total token count from the last API request.
- *
- * This is used for context window progress display - it shows how much of the
- * context window is used in the current/most recent request, not cumulative totals.
- *
- * @param messages - An array of UiMessage objects to process.
- * @returns The total tokens (tokensIn + tokensOut + cacheWrites + cacheReads) from the last api_req_started message, or 0 if none found.
- */
+/** Read measured occupancy. Only legacy rows without a source may fall back to billing. */
+export function getContextTokens(info: UiApiReqInfo): number {
+    if (info.cancelReason) {
+        const input = info.contextInputTokens
+        return typeof input === "number" && Number.isFinite(input) && input > 0 ? Math.floor(input) : 0
+    }
+    if (info.contextTokensSource === "estimate") return 0
+    if (typeof info.contextTokens === "number" && Number.isFinite(info.contextTokens) && info.contextTokens >= 0) {
+        return info.contextTokens
+    }
+    return (info.tokensIn || 0) + (info.tokensOut || 0) + (info.cacheWrites || 0) + (info.cacheReads || 0)
+}
+
+/** Read the newest measured request for surfaces without a live window indicator. */
 export function getLastApiReqTotalTokens(messages: UiMessage[]): number {
     for (let i = messages.length - 1; i >= 0; i--) {
         const msg = messages[i]
         if (msg.type === "say" && msg.say === "api_req_started" && msg.text) {
             try {
-                const { tokensIn, tokensOut, cacheWrites, cacheReads } = JSON.parse(msg.text)
-                const total = (tokensIn || 0) + (tokensOut || 0) + (cacheWrites || 0) + (cacheReads || 0)
+                const total = getContextTokens(JSON.parse(msg.text))
                 if (total > 0) {
                     return total
                 }

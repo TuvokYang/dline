@@ -5,7 +5,6 @@ import path from "node:path"
 import { load as parseYaml } from "js-yaml"
 import { Logger } from "@/shared/services/Logger"
 import { resolveTerminalProfileId } from "@/utils/shell"
-import { INTERNAL_COMMAND_EXIT_MARKER_PREFIX } from "./command-completion-marker"
 
 const CONFIG_RELATIVE_PATH = path.join(".agents", "bashrc.yml")
 const PLATFORM_NAMES = ["win32", "linux", "darwin"] as const
@@ -49,8 +48,6 @@ export interface ShellEnvironmentCommandOptions {
     readonly diagnosticsPath: string
     /** Exit the spawned shell with the user command status instead of preserving an interactive shell. */
     readonly terminateShell?: boolean
-    /** Emit an internal marker so a persistent terminal can report the preserved user-command status. */
-    readonly completionMarkerToken?: string
     readonly platform?: NodeJS.Platform
 }
 
@@ -383,10 +380,7 @@ function buildPowerShellCommand(options: ShellEnvironmentCommandOptions): string
         ? `try { Invoke-Expression ${quotePowerShell(options.postCommand)} *> $null; if (-not $?) { throw 'command failed' } } catch { ${appendPowerShellDiagnostic(options.diagnosticsPath, "postCommand failed")} }`
         : undefined
     const restoreExitCode = options.terminateShell ? "exit $__dline_exit_code" : '& $env:ComSpec /d /c "exit $__dline_exit_code"'
-    const completionMarker = options.completionMarkerToken
-        ? `Write-Output "${INTERNAL_COMMAND_EXIT_MARKER_PREFIX}${options.completionMarkerToken}:$__dline_exit_code"`
-        : undefined
-    return `${[...startup, ...pre].join("; ")}${startup.length + pre.length > 0 ? "; " : ""}$global:LASTEXITCODE = 0; & { ${options.command} }; $__dline_succeeded = $?; $__dline_exit_code = $LASTEXITCODE; if ($__dline_succeeded -and $__dline_exit_code -eq 0) { $__dline_exit_code = 0 } elseif ($__dline_exit_code -eq 0) { $__dline_exit_code = 1 }; ${post ? `${post}; ` : ""}${completionMarker ? `${completionMarker}; ` : ""}${restoreExitCode}`
+    return `${[...startup, ...pre].join("; ")}${startup.length + pre.length > 0 ? "; " : ""}$global:LASTEXITCODE = 0; & { ${options.command} }; $__dline_succeeded = $?; $__dline_exit_code = $LASTEXITCODE; if ($__dline_succeeded -and $__dline_exit_code -eq 0) { $__dline_exit_code = 0 } elseif ($__dline_exit_code -eq 0) { $__dline_exit_code = 1 }; ${post ? `${post}; ` : ""}${restoreExitCode}`
 }
 
 function buildPosixCommand(options: ShellEnvironmentCommandOptions): string {
@@ -401,13 +395,7 @@ function buildPosixCommand(options: ShellEnvironmentCommandOptions): string {
         ? `{ ${options.postCommand}; } >/dev/null 2>&1 || ${appendPosixDiagnostic(options.diagnosticsPath, "postCommand failed")}`
         : undefined
     const prefix = [...startup, ...pre]
-    const completionMarker = options.completionMarkerToken
-        ? `printf '${INTERNAL_COMMAND_EXIT_MARKER_PREFIX}${options.completionMarkerToken}:%s\\n' "$__dline_exit"`
-        : undefined
-    if (prefix.length === 0 && !post && completionMarker && !options.terminateShell) {
-        return `${options.command}; __dline_exit=$?; ${completionMarker}; (exit "$__dline_exit")`
-    }
-    return `( ${prefix.join("; ")}${prefix.length > 0 ? "; " : ""}${options.command}; __dline_exit=$?; ${post ? `${post}; ` : ""}${completionMarker ? `${completionMarker}; ` : ""}exit $__dline_exit )`
+    return `( ${prefix.join("; ")}${prefix.length > 0 ? "; " : ""}${options.command}; __dline_exit=$?; ${post ? `${post}; ` : ""}exit $__dline_exit )`
 }
 
 function buildCmdCommand(options: ShellEnvironmentCommandOptions): string {
@@ -429,9 +417,6 @@ function buildCmdCommand(options: ShellEnvironmentCommandOptions): string {
         'set "__dline_exit=!errorlevel!"',
     ]
     if (post) commands.push(post)
-    if (options.completionMarkerToken) {
-        commands.push(`echo ${INTERNAL_COMMAND_EXIT_MARKER_PREFIX}${options.completionMarkerToken}:!__dline_exit!`)
-    }
     commands.push("exit /b !__dline_exit!")
     return commands.join(" & ")
 }
@@ -439,9 +424,14 @@ function buildCmdCommand(options: ShellEnvironmentCommandOptions): string {
 export function buildShellEnvironmentCommand(options: ShellEnvironmentCommandOptions): string {
     const hasConfiguration =
         (options.startupScripts?.length ?? 0) > 0 || (options.preCommands?.length ?? 0) > 0 || options.postCommand !== undefined
-    if (!hasConfiguration && !options.completionMarkerToken) return options.command
     const platform = options.platform ?? process.platform
     const kind = shellKind(options.profile, platform)
+    if (!hasConfiguration) {
+        if (kind !== "powershell" || !options.terminateShell) return options.command
+        // Capture status inside the script: dot-sourcing it in a warm shell can turn failure into success.
+        // A successful final cmdlet wins over an earlier native exit code. Start a new line after any comment.
+        return `${options.command}\nif ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1`
+    }
     if (kind === "powershell") return buildPowerShellCommand(options)
     if (kind === "cmd") return buildCmdCommand(options)
     return buildPosixCommand(options)

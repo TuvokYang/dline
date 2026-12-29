@@ -240,7 +240,7 @@ export class DlineOtelHttpClient
             const response = await fetch(new URL(pathname, this.endpoint), {
                 method: "POST",
                 headers: { "User-Agent": userAgent, ...headers },
-                // fetch accepts only ArrayBuffer-backed views; the copy is at most one 64 KiB body.
+                // fetch accepts only ArrayBuffer-backed views; copy the already bounded request body.
                 body: typeof body === "string" ? body : Uint8Array.from(body),
                 redirect: "error",
                 signal: deadline.signal,

@@ -126,6 +126,43 @@ describe("Standard/Lite transport and capability behavior matrix", () => {
         expect(Array.from(section.matchAll(/^- (\w+): \(required\)/gm), (match) => match[1])).toEqual(required)
     })
 
+    it.each([
+        [PromptProfile.Standard, true, true],
+        [PromptProfile.Standard, false, false],
+        [PromptProfile.Lite, true, false],
+    ] as const)("gates execute_command progress for %s with tracking=%s", async (profile, enabled, exposesProgress) => {
+        const settings = { focusChainSettings: { enabled, remindClineInterval: 6 } }
+        const native = await generate(profile, "native", settings)
+        const command = native.tools?.find((tool) => "function" in tool && tool.function.name === DlineDefaultTool.BASH)
+        if (!command || !("function" in command)) throw new Error("Missing execute_command function")
+        const schema = command.function.parameters
+        expect(schema?.required).toEqual(["command", "requires_approval"])
+        expect(Object.hasOwn(schema?.properties ?? {}, "task_progress")).toBe(exposesProgress)
+
+        const { systemPrompt } = await generate(profile, "xml", settings)
+        const section = systemPrompt.split("## execute_command\n")[1]?.split("\nUsage:")[0]
+        expect(section).toMatch(/^- requires_approval: \(required\)/m)
+        expect(/^- task_progress: \(optional\)/m.test(section)).toBe(exposesProgress)
+        const calls = Array.from(systemPrompt.matchAll(/<execute_command>[\s\S]*?<\/execute_command>/g), ([xml]) => {
+            const [call] = parseAssistantMessage(xml, {
+                getOrCreateTsForBlock: () => 1,
+                getOrCreateToolIdentityForBlock: () => ({ function_id: "command", dline_tid: "command" }),
+            })
+            if (call.type !== "tool_use" || call.partial) throw new Error("Invalid execute_command example")
+            return call.params
+        })
+        // Lite only provides the empty parameter template, not the worked Standard example.
+        expect(calls.length).toBeGreaterThan(0)
+        const example = calls.find((params) => params.command && params.requires_approval)
+        expect(Boolean(example)).toBe(profile === PromptProfile.Standard)
+        expect(Boolean(example?.task_progress)).toBe(exposesProgress)
+        if (exposesProgress) {
+            expect(example?.synchronous).toBe("true")
+            const empty = { checklist: null, currentItem: null, warnedSkip: false }
+            expect(evaluateChecklistUpdate(empty, example?.task_progress ?? "").kind).toBe("accepted")
+        }
+    })
+
     it("applies the progress examples in sequence and keeps replacement behind approval", async () => {
         const { systemPrompt } = await generate(PromptProfile.Standard, "native")
         const examples = Array.from(systemPrompt.matchAll(/```markdown\n((?:[#-][^\n]*\n)+)```/g), (match) => match[1].trim())

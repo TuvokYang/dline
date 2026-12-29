@@ -14,7 +14,7 @@ import { Logger } from "@/shared/services/Logger"
 import { DlineDefaultTool } from "@/shared/tools"
 import type { ToolApprovalPresentation } from "../../executors/tool/ToolPreflight"
 import { isSubagentMcpTargetAvailable } from "../load-capabilities/LoadCapabilityService"
-import type { ToolHandlerResult } from "../ToolExecutionResult"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
 import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
@@ -263,7 +263,7 @@ export class UseMcpToolHandler implements IFullyManagedTool {
 
             // Return formatted result (only pass images if model supports them)
             const response = formatResponse.toolResult(toolResultText, supportsImages ? toolResultImages : undefined)
-            return toolResult?.isError ? failed(response, "remote", "remote_tool_error") : response
+            return toolResult.isError ? failed(response, "remote", "remote_tool_error") : toolSuccess(response)
         } catch (error) {
             const failureKind = classifyMcpConnectionError(error).kind
             const connectionIssue: McpServerAvailability | undefined =

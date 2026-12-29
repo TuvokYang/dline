@@ -116,6 +116,7 @@ export const headerZhCN = {
     "chatInput.prompt.change.provider": "提供商已更改",
     "chatInput.prompt.change.model": "模型已更改",
     "chatInput.prompt.change.prompt_profile": "提示词配置已更改",
+    "chatInput.prompt.change.preferred_language": "模型沟通语言已更改",
     "chatInput.prompt.change.native_tools": "工具调用设置已更改",
     "chatInput.prompt.change.browser": "浏览器设置已更改",
     "chatInput.prompt.change.web_tools": "网络工具已更改",

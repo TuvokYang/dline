@@ -257,7 +257,8 @@ describe("StandaloneTerminalManager background command lifecycle", () => {
 
             assert.equal(await manager.readBackgroundCommandOutput(command.id), "[E] tail\n")
             assert.equal(command.status, "error")
-            assert.equal(command.exitCode, 9)
+            // The error text mentions a number but no process exit was reported.
+            assert.equal(command.exitCode, undefined)
         } finally {
             await manager.disposeBackgroundCommands()
             await fs.rm(expectedLogPath, { force: true })
@@ -283,7 +284,7 @@ describe("StandaloneTerminalManager background command lifecycle", () => {
         }
     })
 
-    it("classifies a background completion without an exit code as an error", async () => {
+    it("keeps an unverified background completion distinct from a nonzero exit", async () => {
         const manager = new StandaloneTerminalManager()
         const process = new EventEmitter() as TerminalProcessResultPromise
 
@@ -291,7 +292,14 @@ describe("StandaloneTerminalManager background command lifecycle", () => {
             const command = manager.trackBackgroundCommand(process, "npm test", "command_100_2")
             process.emit("completed", { exitCode: undefined, signal: null })
 
-            assert.equal(command.status, "error")
+            assert.equal(command.status, "unverified")
+            assert.equal(command.exitCode, undefined)
+            const failed = new EventEmitter() as TerminalProcessResultPromise
+            const other = manager.trackBackgroundCommand(failed, "npm test", "command_100_nonzero")
+            failed.emit("completed", { exitCode: 7, signal: null, outputIncomplete: true })
+            assert.equal(other.status, "error")
+            assert.equal(other.exitCode, 7)
+            assert.equal(other.outputIncomplete, true)
         } finally {
             await manager.disposeBackgroundCommands()
         }

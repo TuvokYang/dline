@@ -57,7 +57,6 @@ export class ProfileTransitionPolicy
             targetProfileId: input.targetProfileId,
             targetProfile: input.targetProfile,
             targetModes,
-            chatContent: input.chatContent,
         }
         if (!targetModes.includes(activeMode)) return { kind: "direct", operation }
 

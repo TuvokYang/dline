@@ -26,7 +26,7 @@ export function hasTransitionDraftContent(draft: TransitionDraftParts | undefine
 }
 
 /**
- * A draft a Mode or Profile switch carried to a dialog that still awaits a reply.
+ * A draft a Mode switch carried to a dialog that still awaits a reply.
  *
  * The task keeps it until that dialog takes it, so a composer that was lost
  * with the window while the switch ran can be given the draft back.

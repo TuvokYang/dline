@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { buildShellEnvironmentCommand } from "../shell-environment"
 import { BackgroundShellPool } from "../standalone/BackgroundShellPool"
 import type { startStandby } from "../standalone/ShellStandby"
 import { StandaloneTerminalManager } from "../standalone/StandaloneTerminalManager"
@@ -125,6 +126,53 @@ describe("backgroundExec process ownership", () => {
         await second.disposeAsync()
         expect(final.some(alive)).toBe(false)
         expect(initial.some(alive)).toBe(false)
+    }, 30_000)
+
+    it.runIf(windows)(
+        "preserves the final command status in warm and cold PowerShell processes",
+        async () => {
+            const manager = connect()
+            const warm = await ready(pool)
+            const execute = async (command: string) => {
+                const script = buildShellEnvironmentCommand({ command, profile, diagnosticsPath: "", terminateShell: true })
+                return run(manager, await manager.getOrCreateTerminal(root), script)
+            }
+            const failure = 'node -e "process.exit(7)"'
+            const failed = await execute(`${failure} # trailing comment`)
+            expect(warm).toContain(failed.pid)
+            expect(failed.code).toBe(7)
+            const recovered = await execute(`${failure}; Write-Output recovered`)
+            expect(recovered.code).toBe(0)
+            expect(recovered.stdout).toEqual(["recovered"])
+            expect((await execute("Write-Error failed")).code).toBe(1)
+
+            manager.configure({ ...manager.getConfiguration(), terminalReuseEnabled: false })
+            expect((await execute(failure)).code).toBe(7)
+        },
+        30_000,
+    )
+
+    it("keeps two same-task shells live in the same directory and terminates only the selected process", async () => {
+        const manager = connect()
+        await ready(pool)
+        const owner = { taskId: "same", signal: new AbortController().signal }
+        const terminals = await Promise.all([1, 2].map(() => manager.getOrCreateTerminal(root, undefined, owner)))
+        const commands = terminals.map((info) =>
+            manager.runCommand(info, windows ? "Start-Sleep -Seconds 30" : "while :; do :; done"),
+        )
+        try {
+            const pids = await Promise.all(terminals.map((info) => info.terminal.processId))
+            expect(new Set(pids).size).toBe(2)
+            expect(pids.every((pid) => pid !== undefined && alive(pid))).toBe(true)
+            await commands[0].terminate?.()
+            await commands[0]
+            expect(alive(pids[0]!)).toBe(false)
+            expect(alive(pids[1]!)).toBe(true)
+            expect(manager.getTerminals(true).map(({ id }) => id)).toEqual([terminals[1].id])
+        } finally {
+            await Promise.all(commands.map((command) => command.terminate?.()))
+            await Promise.allSettled(commands)
+        }
     }, 30_000)
 
     it("cancels before dispatch and during silent work, then drains on opt-out", async () => {

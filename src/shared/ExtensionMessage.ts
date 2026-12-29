@@ -36,6 +36,7 @@ import type {
 } from "./proto/dline/file"
 import { OnboardingModelGroup } from "./proto/dline/state"
 import type { TaskLockStatus } from "./proto/dline/task"
+import type { SpawnSelection } from "./spawn-task"
 import { Mode } from "./storage/types"
 import type { TaskCapabilityToggles } from "./TaskCapabilityToggles"
 import { TelemetrySetting } from "./TelemetrySetting"
@@ -78,7 +79,17 @@ export const COMMAND_CANCEL_TOKEN = "__cline_command_cancel__"
 export const CHECKPOINT_SLOW_START = "checkpoint.initializing_slowly"
 
 /** Canonical lifecycle status for a command timeline message. */
-export type CommandStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "skipped" | "interrupted"
+export type CommandStatus =
+    | "pending"
+    | "running"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "skipped"
+    | "interrupted"
+    | "timeout"
+    | "not_started"
+    | "unverified"
 
 /** A notification addresses a task and its stable message timestamp, never a page offset. */
 export interface TaskFocusTarget {
@@ -155,7 +166,7 @@ export interface ExtensionState {
     taskViewState?: TaskViewState
     /** Input the user queued while the task was busy; the backend owns it. */
     inputQueue?: QueuedInputEntry[]
-    /** A draft a Mode or Profile switch carried, kept until the dialog it answers takes it. */
+    /** A draft a Mode switch carried, kept until the dialog it answers takes it. */
     transitionDraft?: TransitionDraftProjection
     shellIntegrationTimeout: number
     terminalReuseEnabled?: boolean
@@ -419,6 +430,7 @@ export interface UiMessage {
     files?: string[]
     partial?: boolean
     commandStatus?: CommandStatus
+    commandOutputIncomplete?: boolean
     /**
      * The command line a `command` row runs, kept apart from its directory and output.
      *
@@ -1098,7 +1110,8 @@ export interface UiAskNewTask {
 export interface UiAskSpawnTask {
     task: string
     mode: Mode
-    context: string
+    context?: string
+    approved?: SpawnSelection
 }
 
 export interface UiApiReqInfo {

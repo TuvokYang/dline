@@ -56,7 +56,7 @@ function task(activityStore = new TaskActivityStore("parent")): TaskConfig {
         taskId: "parent",
         ulid: "parent-ulid",
         api: { getModel: () => ({ id: "parent-model" }) },
-        taskState: { consecutiveMistakeCount: 0, isExecutingSubagent: false },
+        taskState: { consecutiveMistakeCount: 0 },
         subagentsEnabled: true,
         activityStore,
         callbacks: { say: vi.fn() },
@@ -117,9 +117,58 @@ describe("Subagent delegation across admission and retry", () => {
         expect((await handler.prepare(config, single)).outcome).toBe("prepared")
         vi.mocked(profiles.readApiProfiles).mockReturnValue([profile("replacement", "original")])
         expect(await handler.execute(config, single)).toMatch(/original/)
-        expect(config.taskState.isExecutingSubagent).toBe(false)
+        expect(SubagentRunner.prototype.run).not.toHaveBeenCalled()
         expect(config.activityStore?.list()).toEqual([])
         expect(api.buildApiHandlerFromProfile).not.toHaveBeenCalled()
+    })
+
+    it("shares capacity across delegations and cancels a queued child without starting it until retry", async () => {
+        const config = task()
+        const store = config.activityStore!
+        const budget = new SubagentFanoutBudget({ limit: 2 })
+        config.subagentFanoutBudget = budget
+        const handler = new UseSubagentToolHandler()
+        let release!: () => void
+        const held = new Promise<void>((resolve) => (release = resolve))
+        const started: string[] = []
+        vi.mocked(SubagentRunner.prototype.run).mockImplementation(async (prompt) => {
+            started.push(prompt)
+            await held
+            return { status: "completed", result: prompt, stats }
+        })
+        const launch = (task: string, ts: number) =>
+            handler.execute(config, {
+                ...single,
+                ts,
+                params: { ...item, task },
+                dline_tid: `tid-${ts}`,
+                function_id: `call-${ts}`,
+            })
+        const first = launch("alpha", 1)
+        const second = launch("bravo", 2)
+        let third: Promise<unknown> | undefined
+        try {
+            await vi.waitFor(() => expect(started).toHaveLength(2))
+            third = launch("charlie", 3)
+            await vi.waitFor(() => expect(budget.state()).toMatchObject({ running: 2, queued: 1 }))
+            const queued = store.list().find((entry) => entry.retryRecipe?.task === "charlie")!
+            expect(await store.cancel([queued.activityId])).toEqual([queued.activityId])
+            await vi.waitFor(() => expect(budget.state()).toMatchObject({ running: 2, queued: 0 }))
+            await third
+            await vi.waitFor(() => expect(store.hasLiveRetryControl(queued.activityId)).toBe(true))
+            expect(started).toHaveLength(2)
+            expect(await store.retry([queued.activityId])).toEqual([queued.activityId])
+            expect(budget.state().queued).toBe(1)
+        } finally {
+            release()
+            await Promise.all([first, second, third])
+        }
+        await vi.waitFor(() => expect(store.list().map((entry) => entry.status)).toEqual(["completed", "completed", "completed"]))
+        expect(started).toHaveLength(3)
+        expect(started[2]).toContain("charlie")
+        expect(await first).toContain("alpha")
+        expect(await second).toContain("bravo")
+        expect(budget.state()).toMatchObject({ running: 0, queued: 0 })
     })
 
     it("does not send a queued request after the bound Profile is disabled", async () => {

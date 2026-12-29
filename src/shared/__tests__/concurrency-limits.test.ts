@@ -6,16 +6,19 @@ import {
     resolveMaxParallelSubagents,
     resolveMaxParallelToolCalls,
 } from "@shared/concurrency-limits"
+import { getDefaultValue } from "@shared/storage/state-keys"
 import { describe, expect, it } from "vitest"
 
 describe("tool call concurrency limit", () => {
-    it("defaults to 32 when nothing was configured", () => {
-        expect(resolveMaxParallelToolCalls(undefined)).toBe(32)
-        expect(DEFAULT_MAX_PARALLEL_TOOL_CALLS).toBe(32)
+    it("defaults to 128 both before and after settings load", () => {
+        expect(resolveMaxParallelToolCalls(undefined)).toBe(128)
+        expect(getDefaultValue("maxParallelToolCalls")).toBe(128)
     })
 
     it("refuses to exceed the maximum the user is offered", () => {
-        expect(resolveMaxParallelToolCalls(100, true)).toBe(MAX_PARALLEL_TOOL_CALLS)
+        expect(resolveMaxParallelToolCalls(100, true)).toBe(100)
+        expect(resolveMaxParallelToolCalls(129, true)).toBe(128)
+        expect(MAX_PARALLEL_TOOL_CALLS).toBe(128)
     })
 
     it("never resolves to zero, which would stall every turn", () => {
@@ -51,7 +54,7 @@ describe("subagent concurrency limit", () => {
 
     it("clamps to its own maximum rather than the tool-call one", () => {
         expect(resolveMaxParallelSubagents(1000)).toBe(MAX_PARALLEL_SUBAGENTS)
-        expect(MAX_PARALLEL_SUBAGENTS).toBeGreaterThan(MAX_PARALLEL_TOOL_CALLS)
+        expect(resolveMaxParallelSubagents(128)).toBe(64)
     })
 
     it("never resolves to zero", () => {

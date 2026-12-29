@@ -1,5 +1,12 @@
 import { telemetryService } from "@/services/telemetry"
-import { type AdmissionBlock, type AdmissionRefusal, decideAdmission, poolHasDrained } from "../../kernel"
+import {
+    type AdmissionBlock,
+    type AdmissionRefusal,
+    decideAdmission,
+    poolHasDrained,
+    TERMINAL_CALL_LIMIT,
+    type ToolPool,
+} from "../../kernel"
 import { BoundedGate, type GatePermit } from "../../runtime/concurrency/BoundedGate"
 
 /**
@@ -112,8 +119,7 @@ let nextPoolInstanceId = 0
 
 export class TurnExecutionPool<T> {
     private readonly telemetryInstance = `turn-pool-${++nextPoolInstanceId}`
-    private readonly gate: BoundedGate
-    private readonly limit: () => number
+    private readonly gates: Record<ToolPool, BoundedGate>
     private readonly onStateChange?: TurnExecutionPoolOptions["onStateChange"]
     private readonly entries = new Map<string, PooledEntry<T>>()
     private readonly pending: PooledBlock<T>[] = []
@@ -133,8 +139,11 @@ export class TurnExecutionPool<T> {
             const configured = typeof options.limit === "function" ? options.limit() : options.limit
             return Number.isFinite(configured) ? Math.max(1, Math.floor(configured)) : 1
         }
-        this.limit = usableLimit
-        this.gate = new BoundedGate({ limit: usableLimit, name: options.name ?? "turn-execution-pool" })
+        this.gates = {
+            tool: new BoundedGate({ limit: usableLimit, name: options.name ?? "turn-execution-pool" }),
+            terminal: new BoundedGate({ limit: TERMINAL_CALL_LIMIT, name: "turn-terminal" }),
+            terminal_control: new BoundedGate({ limit: TERMINAL_CALL_LIMIT, name: "turn-terminal-control" }),
+        }
         this.onStateChange = options.onStateChange
     }
 
@@ -289,7 +298,9 @@ export class TurnExecutionPool<T> {
         // The turn is over, so this pool must stop contributing to the
         // process-level occupancy. Leaving its last sample behind would keep
         // finished work counted as outstanding for the life of the process.
-        telemetryService.forgetPoolInstance("tool", this.telemetryInstance)
+        for (const pool of Object.keys(this.gates) as ToolPool[]) {
+            telemetryService.forgetPoolInstance(pool, this.telemetryInstance)
+        }
     }
 
     /** Cancel every block after the block that halted the turn. */
@@ -318,7 +329,7 @@ export class TurnExecutionPool<T> {
 
     /** Re-run admission after the configured limit changed. */
     notifyLimitChanged(): void {
-        this.gate.notifyLimitChanged()
+        this.gates.tool.notifyLimitChanged()
         this.schedule()
     }
 
@@ -333,10 +344,11 @@ export class TurnExecutionPool<T> {
     }
 
     private schedule(): void {
+        if (this.disposed) return
         const decision = decideAdmission({
             pending: this.pending,
             running: [...this.running.values()],
-            limit: this.limit(),
+            limit: this.gates.tool.limit,
             hasUnfinishedEarlierWork: this.hasUnfinishedEarlierWork,
         })
 
@@ -388,7 +400,7 @@ export class TurnExecutionPool<T> {
         // assumed, because the gate is the single owner of the running count.
         let permit: GatePermit
         try {
-            permit = await this.gate.acquire(entry.controller.signal)
+            permit = await this.gates[block.pool ?? "tool"].acquire(entry.controller.signal)
         } catch {
             // The only rejection is an abort, which cancel() has already
             // reported; settling here is the idempotent second attempt that
@@ -399,22 +411,15 @@ export class TurnExecutionPool<T> {
         }
 
         try {
-            // Sampled once the permit is in hand: a saturated pool is only
-            // distinguishable from an idle one when wait and occupancy are reported together.
-            telemetryService.capturePoolAdmission({
-                pool: "tool",
-                instance: this.telemetryInstance,
-                queueWaitMs: Date.now() - entry.submittedAt,
-                running: this.runningCount,
-                queued: this.queuedCount,
-                limit: this.limit(),
-            })
-
             if (this.isCancelled(block.dlineTid)) {
                 entry.settle({ dlineTid: block.dlineTid, index: block.index, cancelled: true })
                 return
             }
 
+            telemetryService.capturePoolAdmission({
+                ...this.occupancy(block.pool),
+                queueWaitMs: Date.now() - entry.submittedAt,
+            })
             if (block.isTurnEnding) {
                 this.turnEndingIndex = Math.min(this.turnEndingIndex ?? block.index, block.index)
                 this.skipBlocksAfter(this.turnEndingIndex)
@@ -447,16 +452,13 @@ export class TurnExecutionPool<T> {
         this.running.delete(dlineTid)
         permit?.release()
         this.schedule()
-        // Reported after scheduling so the sample describes the pool a waiting
-        // block now sees, rather than the moment before replacements were let
-        // in; a series built only from admissions would never fall back to zero.
-        telemetryService.recordPoolOccupancy({
-            pool: "tool",
-            instance: this.telemetryInstance,
-            running: this.runningCount,
-            queued: this.queuedCount,
-            limit: this.limit(),
-        })
+        if (!this.disposed) telemetryService.recordPoolOccupancy(this.occupancy(this.entries.get(dlineTid)?.block.pool))
+    }
+
+    private occupancy(pool: ToolPool = "tool") {
+        const { running, limit } = this.gates[pool].state
+        const queued = this.pending.filter((block) => (block.pool ?? "tool") === pool).length
+        return { pool, instance: this.telemetryInstance, running, queued, limit }
     }
 
     private transition(entry: PooledEntry<T>, state: PooledBlockState): void {

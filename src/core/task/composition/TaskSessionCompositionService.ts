@@ -855,6 +855,7 @@ export class TaskSessionCompositionService {
                   subagents: toolExecution,
                   readState,
                   focusChain: tool.focusChain,
+                  getPromptSettings: () => prompt.settings,
                   beforeRequest: () => toolExecution.progress.flush(),
               })
             : undefined

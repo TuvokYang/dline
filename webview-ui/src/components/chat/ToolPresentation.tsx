@@ -4,6 +4,7 @@ import {
     CheckCheckIcon,
     CheckIcon,
     CircleCheckIcon,
+    CircleHelpIcon,
     CirclePauseIcon,
     CircleSlashIcon,
     CircleXIcon,
@@ -57,6 +58,8 @@ const icons: Readonly<Record<string, { icon: typeof ClockIcon | typeof SkippedIc
     failed: { icon: CircleXIcon, tone: "text-[color:var(--tool-error)]" },
     timeout: { icon: AlarmClockIcon, tone: "text-[color:var(--tool-error)]" },
     cancelled: stopped,
+    not_started: stopped,
+    unverified: { icon: CircleHelpIcon, tone: "text-description" },
     interrupted: { icon: CirclePauseIcon, tone: "text-[color:var(--tool-interrupted)]" },
     skipped: { icon: SkippedIcon, tone: "text-foreground/75" },
 }

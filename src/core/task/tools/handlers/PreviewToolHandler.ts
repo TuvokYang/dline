@@ -6,7 +6,7 @@ import { formatResponse } from "@core/prompts/responses"
 import type { UiSayTool } from "@shared/ExtensionMessage"
 import { inlinePreview, type PreviewMessage, standaloneFormat } from "@shared/preview"
 import { DlineDefaultTool } from "@shared/tools"
-import type { ToolHandlerResult } from "../ToolExecutionResult"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IToolHandler } from "../ToolExecutorCoordinator"
 import type { TaskConfig } from "../types/TaskConfig"
 import { readPreview } from "./PreviewRead"
@@ -62,16 +62,17 @@ export class PreviewToolHandler implements IToolHandler {
                 sourcePath: videoPath,
                 inline: { kind: "linked_video", path: videoPath },
             })
-            return formatResponse.previewResult({ status: "linked", ...preview })
+            return toolSuccess(formatResponse.previewResult({ status: "linked", ...preview }))
         }
         const entry = mediaFormat ? commit.files[0] : commit.files.find((file) => file.path === "index.html")
         const sourcePath = request.file ?? (block.params.change !== undefined ? entry?.path : undefined)
         await showPreview(config, block, { ...preview, sourcePath, inline: inlinePreview(preview, commit.files) })
-        return formatResponse.previewResult({
+        const response = formatResponse.previewResult({
             status: "saved",
             ...preview,
             parentId,
             ...(request.run && { run: "not_started" }),
         })
+        return toolSuccess(response)
     }
 }

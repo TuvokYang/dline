@@ -1,4 +1,5 @@
 import type { TaskViewAction, TaskViewState, UiMessage } from "@shared/ExtensionMessage"
+import { readSpawnTask } from "@shared/spawn-task"
 import type { ReactNode } from "react"
 import { isCardHostedApproval } from "./approval-card"
 import { FooterActions } from "./FooterActions"
@@ -10,6 +11,7 @@ import {
     type PresentationKind,
     renderPresentation,
 } from "./renderer-registry"
+import { SpawnApproval } from "./SpawnApproval"
 import { dispatchTaskAction } from "./task-actions"
 import {
     type AcceptedInteractionSettlement,
@@ -78,7 +80,7 @@ export function InteractionHost({
     selection: sharedSelection,
 }: InteractionHostProps) {
     const interaction = view.activeInteraction
-    const anchor = findActiveInteractionAnchor(messages, view)
+    const anchor = findActiveInteractionAnchor(messages, view) ?? verifiedSpawnRow(view)
     const presentationKind = interaction?.presentationKind
     const ownSelection = useInteractionSelection(view, anchor)
     const { values: selection, onChange: setSelection } = sharedSelection ?? ownSelection
@@ -100,7 +102,7 @@ export function InteractionHost({
         footer: { actions: view.footer.actions.filter((action) => action.dispatchTarget === "task") },
     }
 
-    return (
+    const content = (
         <section>
             {showTimeline &&
                 messages.map((message, index) => {
@@ -165,4 +167,27 @@ export function InteractionHost({
             )}
         </section>
     )
+    if (!renderApprovalCard || interaction?.taskAsk !== "spawn_task") return content
+    const { mode } = readSpawnTask(anchor?.text ?? interaction.presentationText)
+    if (!mode) return content
+    const key = JSON.stringify([view.taskId, view.taskInstanceId, interaction.turnId, interaction.interactionId])
+    return (
+        <SpawnApproval key={key} mode={mode}>
+            {content}
+        </SpawnApproval>
+    )
+}
+
+/** Keep the same controls when the message window scrolls past the verified ask. */
+function verifiedSpawnRow(view: TaskViewState): UiMessage | undefined {
+    const active = view.activeInteraction
+    if (active?.taskAsk !== "spawn_task" || !active.anchorVerified || !active.presentationText) return undefined
+    return {
+        ts: active.askMessageTs,
+        interactionId: active.interactionId,
+        type: "ask",
+        ask: active.taskAsk,
+        text: active.presentationText,
+        partial: false,
+    }
 }

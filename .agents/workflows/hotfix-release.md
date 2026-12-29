@@ -12,14 +12,15 @@ Follow `repository-and-release`. This workflow owns the production-symptom and r
 ## Default path
 
 ```text
-fix directly on dev, or use an independent bugfix branch
-  -> focused verification
-  -> if using a PR: independent source branch -> dev
-  -> complete integrated dev gate
-  -> squash dev onto main, then update patch version/changelog/What's New on main and commit
+prepare the fix on a maintenance branch from the previous production tag/main,
+or develop it on dev and cherry-pick only the accepted fix commits onto the maintenance line
+  -> targeted verification (and the integrated dev gate when the fix came through dev)
+  -> archive the previous production version if it is not yet in history
+  -> prepare patch notes and What's New on the maintenance line and run
+     node scripts/version-change.mjs patch --version X.Y.(Z+1)
   -> apply any small release fixes directly on main, verified locally
-  -> vX.Y.Z on the final verified main head
-  -> sync the settled release line into dev before the next promotion
+  -> vX.Y.(Z+1) on the final verified main head
+  -> sync the settled release line into dev by plain merge without changing dev's version
 ```
 
 A hotfix does not authorize new features, a feature/bugfix PR to `main`, or a production tag from an old detached tag. A small release fix — a release-metadata correction, a test-authoring defect (a wrong expectation, fixture, mock, selector, timing assumption or harness detail with no product change), or a targeted fix that does not need the integrated `dev` gate — is committed directly on `main` under `repository-and-release` §4 once verified locally; it does not enter `dev` or Insiders and does not use this workflow. Only a product defect that needs `dev` integration follows the path below.
@@ -30,7 +31,7 @@ Dynamically discover `<repository>`, the remote containing the production refs, 
 
 Do not select `dev-vX.Y.Z` as the production baseline. It identifies a tested pre-release from `dev`; verify that the chosen production tag belongs to `main` history.
 
-Record the production symptom, affected versions, exact fixes required, non-goals, and recovery requirements. Compare dev with that production baseline before starting the default path: if dev contains changes that cannot ship, or the requested production patch would lower its current minor line, stop at section 5 before preparing version files or proposing promotion.
+Record the production symptom, affected versions, exact fixes required, non-goals, and recovery requirements. Production patches continue the current even-minor production line on `main` or a maintenance branch based on the previous production tag; they never squash the advanced `dev` branch onto `main`. If the fix needs dev integration, cherry-pick only the accepted fix commits to the maintenance line. Do not change `dev`'s rolling version as part of a patch.
 
 ## 2. Implement on dev or an isolated branch
 
@@ -40,35 +41,23 @@ Validate the original production symptom and add regression coverage when the be
 
 Commit, push, and PR creation are separate operations. The ordinary hotfix PR base is `dev`, not `main`.
 
-## 3. Complete the dev gate, promote, and finalize patch release files on main
+## 3. Finalize the patch release on main
 
-Do not bump the production patch version or freeze production changelog/What's New on `dev`; keep `dev` on `## [Unreleased]` and its odd-minor rolling version.
+Do not bump the production patch version or freeze production changelog/What's New on `dev`; keep `dev` on `## [Unreleased]` and its odd-minor rolling version. Never bump `dev`'s version automatically as part of the patch or the main-to-dev sync; an explicit manual `dev-next --version` bump is a separate operator step for a future dev and production release.
 
-Ensure the fix is integrated into `dev` (directly or through an independent PR) and passes the complete integrated `dev` gate on the exact candidate commit.
-
-Only after the `dev` gate passes, load `release` to:
-
-1. squash the verified `dev` commit onto `main`;
-2. freeze the current `## [Unreleased]` sections and finalize the patch version (`X.Y.(Z+1)` — the next patch of the current even production minor), bilingual `CHANGELOG` (`## [X.Y.(Z+1)]`), and bilingual `WHATS_NEW` (`## X.Y.(Z+1)`) **on `main`** strictly relative to the preceding production release `vX.Y.Z`;
-3. verify non-release-metadata tree equality against `<verified-dev-sha>`, `changelog:check`, `vite-whats-new.test.ts`, and `check-types`, then commit `release: dev <short-dev-sha>` and push `main`; apply any small release fixes directly on `main` and verify them locally as `release` describes;
-4. create/push the production `vX.Y.(Z+1)` tag at the final verified `main` head, then merge-sync the settled release line into `dev` with a plain merge (never squash or `-s ours`; see `release` §7): keep `main`'s release fixes and resolve the eight metadata files by role (`dev` `HEAD` for package/lock and current `Unreleased` changelogs, `main` `MERGE_HEAD` for both histories, and merged bilingual What's New keeping `## Unreleased` above `main`'s released `## X.Y.(Z+1)` sections).
+1. Prepare the maintenance branch from the previous production tag/current `main` head (or use `main` directly for small verified fixes). Bring only the targeted fix commits; if they were developed on `dev`, cherry-pick those commits, not all of `dev`.
+2. Verify the patch with focused tests and the checks required by the fix. If the fix came through `dev`, keep the integrated dev gate evidence for those commits.
+3. Archive the preceding production version if it is not yet archived: `node scripts/version-change.mjs archive --version X.Y.Z`.
+4. On the maintenance line, prepare both current changelogs as single non-empty `## [Unreleased]` sections with the patch notes, and add matching top `## Unreleased` sections with the patch highlights to both What's New editions while keeping the previous `## X.Y.Z` sections below.
+5. Run `node scripts/version-change.mjs patch --version X.Y.(Z+1)`; it freezes the prepared notes and What's New, updates package/lock, and rejects any target other than the next patch of the current even production minor. Verify with `npm run changelog:check`, `npm run test:run -- webview-ui/src/__tests__/vite-whats-new.test.ts`, and the checks required by the fix.
+6. Commit the fix and patch metadata, merge the maintenance branch into `main` when used, then create/push the production `vX.Y.(Z+1)` tag at the final verified `main` head. Apply any small release fixes directly on `main` and verify them locally as `release` describes.
+7. Merge-sync the settled release line into `dev` with a plain merge (never squash or `-s ours`; see `release` §7): keep `main`'s fixes and resolve the eight metadata files by role (`dev` `HEAD` for package/lock and current `Unreleased` changelogs, `main` `MERGE_HEAD` for both histories, and merged bilingual What's New keeping `## Unreleased` above `main`'s released `## X.Y.(Z+1)` sections). Do not change `dev`'s version in this merge; trim only `Unreleased` entries that shipped in the patch.
 
 Follow the automatic validation, functional-test, GitHub Release and enabled-registry stages in `release`. Do not rebuild or manually replace the release VSIX, or invoke the separate manual override as a normal hotfix step.
 
 ## 4. When dev contains changes that cannot ship
 
-Stop. The default hotfix path cannot selectively publish an older product state while keeping the production tag on verified `main` history.
-
-Before continuing, obtain explicit approval for a release-candidate and release-sync strategy that defines:
-
-- the exact branch and base commit;
-- how the fix enters both `dev` and `main`;
-- how the release line is synced into `dev` before the next promotion;
-- how unreleased features are excluded;
-- how the final tag remains in `main` history;
-- validation, conflict handling, sync, and recovery order.
-
-Do not invent a detached-tag cherry-pick path and do not weaken the production workflow's `main` ancestry check.
+That is normal after a release: prepare the patch from the production tag/main maintenance line and keep unreleased `dev` changes out. If the fix itself cannot be separated into targeted commits for the maintenance line, or a required migration depends on unreleased `dev` work, stop and obtain explicit approval for a strategy that defines the branch, how the fix enters both `dev` and `main`, how the tag stays in `main` history, and validation/recovery. Never squash the advanced `dev` branch into a patch release or weaken the production workflow's `main` ancestry check.
 
 ## 5. Final report
 

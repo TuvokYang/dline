@@ -28,6 +28,8 @@ export const GATE_MARGIN_MS = 2_000
 /** A batch whose outcome stays unknown this often, or this long, is dropped instead of replayed forever. */
 export const MAX_REPLAY_ATTEMPTS = 12
 export const MAX_REPLAY_AGE_MS = 24 * 60 * 60_000
+/** A wider journal window does not require retaining local Usage bodies longer. */
+export const MAX_USAGE_REPLAY_AGE_MS = 7 * 24 * 60 * 60_000
 
 const WAIT_FALLBACK_BASE_MS = 60_000
 const WAIT_FALLBACK_CAP_MS = 30 * 60_000
@@ -125,13 +127,9 @@ export interface ReplayBudget {
 /** The logs channel's budget: twelve attempts or a day since the batch was built. */
 export const DEFAULT_REPLAY_BUDGET: ReplayBudget = { maxAttempts: MAX_REPLAY_ATTEMPTS, maxAgeMs: MAX_REPLAY_AGE_MS }
 
-/**
- * The Usage budget: the grant's `max_request_replay_age_ms` alone bounds it
- * (usage-contract §14), because the service keeps the request journal that
- * long and an attempt cap would dead-letter a request it could still accept.
- */
+/** Usage retries are bounded by age, not attempt count, and never outlive the service journal. */
 export function usageReplayBudget(maxRequestReplayAgeMs: number): ReplayBudget {
-    return { maxAttempts: Number.POSITIVE_INFINITY, maxAgeMs: maxRequestReplayAgeMs }
+    return { maxAttempts: Number.POSITIVE_INFINITY, maxAgeMs: Math.min(maxRequestReplayAgeMs, MAX_USAGE_REPLAY_AGE_MS) }
 }
 
 /** Whether a batch has used up its replays. */

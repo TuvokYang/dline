@@ -63,7 +63,7 @@ PR 描述应当说明改了什么、如何测试、是否有破坏性变更；�
 准备下一个版本时按以下顺序维护：
 
 1. 根据实现、测试和 package/lock，核实当前区块、目标版本与发布基线。生产发布先在 `main` 上 squash 已验证的 `dev`，再在那里冻结 `Unreleased` 区块；开发期预发布与 Insiders 准备保持 `## [Unreleased]`（见 `dev-version-bump`）。
-2. 使用共享版本工具 `scripts/version-change.mjs`（`archive` 归档上一准确版本，`release` 同步 package/lock、当前更新日志和双语 What's New）。不要在 `dev` 上手动迁移 history。
+2. 使用共享版本工具 `scripts/version-change.mjs`（`archive` 归档上一准确版本，`release` 从 `Unreleased` 定稿 minor 发布，`patch` 在 `main` 上定稿维护补丁，`dev-next --version` 显式手动升级 dev 版本）。不要在 `dev` 上手动迁移 history。
 3. 在 `main` 上确认两个历史文件与已归档的上一版本。使用真实整理过的目标版本变化，不把旧区块并列保留，也不把旧正文改名冒充新版。
 4. 核对六项发布事实：package、lockfile、两份当前区块名称和两份 What's New 顶节标题；然后运行：
 
@@ -74,7 +74,7 @@ PR 描述应当说明改了什么、如何测试、是否有破坏性变更；�
 
 两份正文必须非空、scope 与顺序等价；当前版本缺失或不一致时阻止打包，不能回退到 history。
 
-`Unreleased` 累计记录相对于最近一次经核验的真实 production 发布的最终净变化；预发布和 Insiders 标签不会冻结或改名它。正式版说明必须覆盖 production 基线以来的最终净变化，包含预发布工作，不能只取最后一份 delta，也不能机械拼接 history。只有核验真实 production 发布后，维护者才从 `dev` 的 `Unreleased` 中移除已发布条目并推进滚动奇数 minor 版本，同时保留后续 dev 变化。归档或准备都不填写发布日期。
+`Unreleased` 累计记录相对于最近一次经核验的真实 production 发布的最终净变化；预发布和 Insiders 标签不会冻结或改名它。正式版说明必须覆盖 production 基线以来的最终净变化，包含预发布工作，不能只取最后一份 delta，也不能机械拼接 history。只有核验真实 production 发布后，维护者才从 `dev` 的 `Unreleased` 中移除已发布条目，同时保留后续 dev 变化。`main`→`dev` 同步不会修改 dev 版本；维护者在发布新的 dev 版本和正式版本前，使用 `dev-next --version <X.Y.Z>` 显式手动升级 dev 版本。归档或准备都不填写发布日期。
 
 What's New 按生产版本精选：`dev` 的顶节保持 `## Unreleased`（dev 与 Insiders 构建显示它）；`main` 上的正式发布把它冻结为裸 `## X.Y.Z`，最多五项，每项含加粗引导语不超过 128 字符，双语版本、scope、顺序与条目数一致。占位亮点和自动拼接更新日志都不能替代这一步。
 

@@ -9,7 +9,6 @@ import { resolveTargetContextScope } from "@core/context/context-management/targ
 import { ContextTransitionEngine } from "@core/controller/context-transition/ContextTransitionEngine"
 import { ContextTransitionLease } from "@core/controller/context-transition/ContextTransitionLease"
 import { ModeTransitionPolicy } from "@core/controller/context-transition/policies/ModeTransitionPolicy"
-import { ProfileTransitionPolicy } from "@core/controller/context-transition/policies/ProfileTransitionPolicy"
 import { findEnabledProfiles, readApiProfiles } from "@core/controller/file/getApiProfiles"
 import { getHookModelContext } from "@core/hooks/hook-model-context"
 import { getHooksEnabledSafe } from "@core/hooks/hooks-utils"
@@ -67,6 +66,7 @@ import {
     type TaskCapabilityToggles,
 } from "@shared/TaskCapabilityToggles"
 import { isReportingAllowed, type TelemetrySetting } from "@shared/TelemetrySetting"
+import { DEFAULT_TERMINAL_EXECUTION_MODE } from "@shared/terminal-settings"
 import type { UserInfo } from "@shared/UserInfo"
 import { fileExistsAtPath } from "@utils/fs"
 import axios from "axios"
@@ -392,16 +392,6 @@ export class Controller {
     private readonly taskHistoryProjectionMutex = new Mutex()
 
     private readonly contextTransitionEngine: ContextTransitionEngine
-    /**
-     * Own the Profile transaction separately from the Mode transaction.
-     *
-     * Both engines hold a single-slot `ContextTransitionLease`. Sharing one engine
-     * meant a Mode compaction, or a Profile notice left unanswered by a reloaded
-     * webview, pinned that slot and made every later Profile switch report
-     * `in_progress` forever. A Profile switch never compacts, so it needs no
-     * mutual exclusion with Mode and must never be blocked by one.
-     */
-    private readonly profileTransitionEngine: ContextTransitionEngine
     private readonly modeSwitchCoordinator: ModeSwitchCoordinator
     private readonly profileSwitchCoordinator: ProfileSwitchCoordinator
     private taskFocus?: TaskFocusRequest
@@ -941,7 +931,6 @@ export class Controller {
         this.ocaAuthService = OcaAuthService.initialize(this)
         this.accountService = ClineAccountService.getInstance()
         this.contextTransitionEngine = this.createContextTransitionEngine()
-        this.profileTransitionEngine = this.createContextTransitionEngine()
         this.modeSwitchCoordinator = this.createModeSwitchCoordinator()
         this.profileSwitchCoordinator = this.createProfileSwitchCoordinator()
 
@@ -1561,7 +1550,7 @@ export class Controller {
             const { uiMessage, apiConversation, persistence } = await openTaskStores(taskId)
             logInitStage("message_stores_open", taskId)
 
-            const terminalExecutionMode = vscodeTerminalExecutionMode ?? "vscodeTerminal"
+            const terminalExecutionMode = vscodeTerminalExecutionMode ?? DEFAULT_TERMINAL_EXECUTION_MODE
             let notices: DialogNotices | undefined
             const taskView = new KernelTaskViewPort({
                 // CommitPipeline invokes this only after the canonical state is durable.
@@ -2248,7 +2237,7 @@ export class Controller {
         await this.postStateToWebview()
     }
 
-    /** Create one independently leased transition state owner for this Controller. */
+    /** Only Mode switches carry drafts and may need context compaction. */
     private createContextTransitionEngine(): ContextTransitionEngine {
         return new ContextTransitionEngine({
             lease: new ContextTransitionLease(),
@@ -2330,7 +2319,11 @@ export class Controller {
 
     /** Build the Profile policy that rebinds handlers behind at most one advisory notice. */
     private createProfileSwitchCoordinator(): ProfileSwitchCoordinator {
-        const policy = new ProfileTransitionPolicy({
+        return new ProfileSwitchCoordinator({
+            // Keep Profile selection independent of an in-flight Mode compaction.
+            lease: new ContextTransitionLease(),
+            postState: () => this.postStateToWebview({ immediate: true }),
+            createId: () => randomUUID(),
             bindings: {
                 getCurrentMode: () => this.task?.owners.settings.mode ?? "plan",
                 getBinding: (mode) => this.resolveTaskProfileName(mode),
@@ -2378,7 +2371,6 @@ export class Controller {
             },
             getTaskId: () => this.task?.taskId,
         })
-        return new ProfileSwitchCoordinator({ engine: this.profileTransitionEngine, policy })
     }
 
     /**
@@ -2634,11 +2626,7 @@ export class Controller {
     }
 
     /** Request a confirmation-gated Profile transition for the active task. */
-    async requestProfileSwitch(
-        targetProfileReference: string,
-        targetModes: Mode[],
-        chatContent?: ChatContent,
-    ): Promise<ProfileSwitchRequestResult> {
+    async requestProfileSwitch(targetProfileReference: string, targetModes: Mode[]): Promise<ProfileSwitchRequestResult> {
         const resolution = resolveProfileReference(readApiProfiles(), targetProfileReference)
         if (resolution.status !== "resolved") {
             return { status: "rejected", error: resolution.error }
@@ -2685,7 +2673,6 @@ export class Controller {
             targetProfileId: resolution.profileId,
             targetProfile: resolution.profileName,
             targetModes: uniqueModes,
-            chatContent,
         })
     }
 
@@ -4271,7 +4258,7 @@ export class Controller {
         }
         await Promise.all([
             this.contextTransitionEngine.reset("Task cleared during context transition."),
-            this.profileTransitionEngine.reset("Task cleared during context transition."),
+            this.profileSwitchCoordinator.reset("Task cleared during context transition."),
         ])
         logCloseStage("context_transition_reset")
         if (task && this.stateManager.getWorkspaceSettingsKey("mode") !== task.owners.settings.mode) {

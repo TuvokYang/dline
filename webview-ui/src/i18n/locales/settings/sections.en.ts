@@ -48,7 +48,8 @@ export const en = {
         "No model profile supports voice input. Enable speech on a compatible profile such as DeepSeek, or configure a speech-capable model first.",
     "settings.ui.speech.configure": "Open Model Configuration",
     "settings.ui.features.parallelSubagents": ({ max }: { max: number }) => `Max Parallel Subagents (1-${max})`,
-    "settings.ui.features.parallelTools": ({ max }: { max: number }) => `Max Parallel Tool Calls (1-${max})`,
+    "settings.ui.features.parallelTools": ({ max }: { max: number }) =>
+        `Max Parallel Tool Calls (1-${max}, excluding terminal commands)`,
     "settings.ui.features.mcpDisplay": "MCP Display Mode",
     "settings.ui.features.plain": "Plain Text",
     "settings.ui.features.rich": "Rich Display",
@@ -113,14 +114,17 @@ export const en = {
     "settings.ui.terminal.positiveInvalid": "Please enter a positive number",
     "settings.ui.terminal.enterTimeout": "Enter timeout in seconds",
     "settings.ui.terminal.integrationHelp":
-        "Set how long Dline waits for shell integration to activate before executing commands.",
+        "Applies only to VS Code Terminal. Set how long Dline waits for shell integration to activate before executing commands.",
+    "settings.ui.terminal.integrationBackgroundHelp":
+        "Background Exec does not wait for VS Code shell integration. This timeout applies only to VS Code Terminal; your saved value is kept when switching modes.",
     "settings.ui.terminal.reuse": "Enable aggressive terminal reuse",
     "settings.ui.terminal.reuseHelp":
-        "When enabled, VS Code Terminal creates one terminal on demand and reuses it within the same task.",
+        "Reuse a VS Code terminal within a task and keep standby processes for Background Exec. Turning reuse off affects future commands only. Used VS Code terminals stay open until you close them.",
     "settings.ui.terminal.executionMode": "Terminal Execution Mode",
     "settings.ui.terminal.vscode": "VS Code Terminal",
     "settings.ui.terminal.background": "Background Exec",
-    "settings.ui.terminal.executionHelp": "Choose whether Dline runs commands in the VS Code terminal or a background process.",
+    "settings.ui.terminal.executionHelp":
+        "Background Exec (default) runs commands without VS Code shell integration. Choose VS Code Terminal to use the integrated terminal. This selects the executor, not foreground/background command behavior.",
     "settings.ui.terminal.issues": "Having terminal issues?",
     "settings.ui.terminal.quickFixes": "Terminal Quick Fixes",
     "settings.ui.terminal.guide": "Complete Troubleshooting Guide",

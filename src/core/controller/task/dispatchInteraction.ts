@@ -15,6 +15,7 @@ import { decodeAdmissibleSemanticInputDocument } from "@shared/proto-conversions
 import { Logger } from "@shared/services/Logger"
 import type { Controller } from ".."
 import { describeDispatch } from "./describeInteractionDispatch"
+import { prepareSpawnApproval } from "./spawn-approval"
 
 /** Stable protocol outcomes for expected interaction response races. */
 type DispatchInteractionResult =
@@ -22,6 +23,7 @@ type DispatchInteractionResult =
     | "stale_interaction"
     | "invalid_action"
     | "invalid_payload"
+    | "invalid_spawn_choice"
     | "duplicate_response"
     | "missing_task"
     | "invalid_runtime_event"
@@ -184,6 +186,16 @@ export async function dispatchInteraction(
         return response(false, "stale_interaction")
     if (!interaction.actionRules.some((rule) => rule.actionId === request.actionId)) return response(false, "invalid_action")
     if (interaction.receiverGeneration === undefined) return response(false, "invalid_runtime_event")
+
+    // Do not mix a private launch choice with a note or an ordinary dialog selection.
+    let spawnRef: string | undefined
+    if (request.spawnChoice) {
+        if (!approvalEntry || interaction.presentationAsk !== "spawn_task" || request.actionId !== "approve" || request.selection)
+            return response(false, "invalid_payload")
+        const approval = await prepareSpawnApproval(session, approvalEntry[0], request.spawnChoice)
+        if (!approval) return response(false, "invalid_spawn_choice")
+        spawnRef = await session.payloads.put(encodeTaskPayload(approval))
+    }
 
     const decodedDraft = decodeDraftDocument(request)
     if (decodedDraft.invalid) return response(false, "invalid_payload")
@@ -381,7 +393,7 @@ export async function dispatchInteraction(
               ...(roundMaterialOwned ? { roundFeedbackRef: draftRef } : {}),
               ...control,
               draftRef,
-              selectionRef,
+              selectionRef: spawnRef ?? selectionRef,
           })
         : await session.task.respond({
               type: "dialog.respond",

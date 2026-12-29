@@ -29,21 +29,24 @@ const progressTools = new Set(
 export class ToolCallProgress {
     private committed?: Promise<void>
     private diagnostic?: string
+    private readonly signal: AbortSignal
 
     constructor(
         private readonly config: TaskConfig,
         private readonly block: ToolUse,
         private readonly tool: DlineDefaultTool,
-    ) {}
+    ) {
+        this.signal = config.taskState.operationSignal
+    }
 
-    commit = (presented = false): Promise<void> => {
-        this.committed ??= this.config.commitToolProgress
-            ? this.config.commitToolProgress(() => this.apply(), presented)
-            : this.apply()
+    /** Even an unsuccessful call must release its position in the ordered progress queue. */
+    private settle(succeeded: boolean, waitForPredecessors = false): Promise<void> {
+        const apply = () => this.apply(succeeded)
+        this.committed ??= this.config.commitToolProgress ? this.config.commitToolProgress(apply, waitForPredecessors) : apply()
         return this.committed
     }
 
-    private async apply(): Promise<void> {
+    private async apply(succeeded: boolean): Promise<void> {
         if (this.tool === DlineDefaultTool.ATTEMPT) {
             if (Object.hasOwn(this.block.params, "task_progress")) {
                 this.diagnostic = FocusChainPrompts.ignoredCompletionProgress
@@ -51,7 +54,7 @@ export class ToolCallProgress {
             }
             return
         }
-        if (!progressTools.has(this.tool)) return
+        if (!succeeded || this.signal.aborted || this.block.partial || !progressTools.has(this.tool)) return
         const progress = this.block.params.task_progress
         if (!progress?.trim()) return
         try {
@@ -64,47 +67,40 @@ export class ToolCallProgress {
         }
     }
 
-    /** Decorate presentation, not outcomes: the hook runs before the dialog can accept feedback. */
+    /** A manual question, plan or report succeeds when its dialog is durably admitted, not when its row appears. */
     interactions(port: TaskInteractionPorts): TaskInteractionPorts {
-        const present = port.present?.bind(port)
         return {
-            open: (request) =>
-                port.open({
+            open: (request) => {
+                if (request.kind !== "followup" && request.kind !== "make_plan" && request.kind !== "generate_report") {
+                    return port.open(request)
+                }
+                return port.open({
                     ...request,
-                    afterPresented: async () => {
-                        await request.afterPresented?.()
-                        await this.commit(true)
+                    afterAdmitted: async () => {
+                        await request.afterAdmitted?.()
+                        await this.settle(true, true)
                     },
-                }),
+                })
+            },
             complete: (request) =>
                 port.complete({
                     ...request,
                     afterPresented: async () => {
                         await request.afterPresented?.()
-                        await this.commit(true)
+                        // Completion can warn about an unsupported argument, never apply it.
+                        await this.settle(false, true)
                     },
                 }),
-            ...(present
-                ? {
-                      present: (request: Parameters<NonNullable<TaskInteractionPorts["present"]>>[0]) =>
-                          present({
-                              ...request,
-                              afterPresented: async () => {
-                                  await request.afterPresented?.()
-                                  await this.commit(true)
-                              },
-                          }),
-                  }
-                : {}),
+            ...(port.present ? { present: port.present.bind(port) } : {}),
             ...(port.stageCompletion ? { stageCompletion: port.stageCompletion.bind(port) } : {}),
             say: port.say.bind(port),
         }
     }
 
     async finish(result: ToolHandlerResult): Promise<ToolHandlerResult> {
-        await this.commit()
-        if (!this.diagnostic) return result
         const normalized = normalizeToolExecutionResult(result)
+        await this.settle(normalized.succeeded === true)
+        if (!this.diagnostic) return result
         const content =
             typeof normalized.response === "string" ? [{ type: "text" as const, text: normalized.response }] : normalized.response
         const response = [...content, { type: "text" as const, text: this.diagnostic }]

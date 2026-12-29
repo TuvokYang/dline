@@ -1,5 +1,7 @@
 import type { ApiHandler } from "@core/api"
 import { ContextTransitionLease } from "@core/controller/context-transition/ContextTransitionLease"
+import { requestProfileSwitch } from "@core/controller/state/requestProfileSwitch"
+import { PlanActMode, ProfileSwitchRequest, ProfileSwitchStatus } from "@shared/proto/dline/state"
 import type { Mode } from "@shared/storage/types"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ProfileSwitchCoordinator } from "../ProfileSwitchCoordinator"
@@ -84,6 +86,24 @@ describe("ProfileSwitchCoordinator", () => {
 
     beforeEach(() => {
         harness = createHarness({ occupiedTokens: TARGET_CONTEXT_WINDOW - 1 })
+    })
+
+    it.each([
+        { message: "unsent reply", files: ["notes.txt"] },
+        { message: "invalid mirror", semanticInput: {} },
+    ])("ignores legacy composer input in a Profile RPC: $message", async (chatContent) => {
+        const switchBinding = vi.fn(async (id: string, modes: Mode[]) =>
+            harness.coordinator.request({ ...SWITCH_REQUEST, targetProfileId: id, targetModes: modes }),
+        )
+        const response = await requestProfileSwitch(
+            { requestProfileSwitch: switchBinding },
+            ProfileSwitchRequest.create({ targetProfile: "target-id", targetModes: [PlanActMode.ACT], chatContent }),
+        )
+        expect(switchBinding).toHaveBeenCalledExactlyOnceWith("target-id", ["act"])
+        expect(response.status).toBe(ProfileSwitchStatus.PROFILE_SWITCH_STATUS_SWITCHED)
+        expect(response.draftDelivered).toBeUndefined()
+        expect(response.diagnostic).toBeUndefined()
+        expect(harness.commitProfile.mock.calls[0][0]).toMatchObject({ targetProfileId: "target-id", targetModes: ["act"] })
     })
 
     it("switches directly when the occupied context fits the target window", async () => {

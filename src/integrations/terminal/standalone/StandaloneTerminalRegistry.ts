@@ -43,7 +43,7 @@ export class StandaloneTerminalRegistry {
         }
 
         this.terminals.set(id, terminalInfo)
-        Logger.log(`[StandaloneTerminalRegistry] Created terminal ${id}`)
+        Logger.debug(`[StandaloneTerminalRegistry] Created terminal ${id}`)
         return terminalInfo
     }
 
@@ -73,7 +73,7 @@ export class StandaloneTerminalRegistry {
         if (terminalInfo) {
             terminalInfo.terminal.dispose()
             this.terminals.delete(id)
-            Logger.log(`[StandaloneTerminalRegistry] Removed terminal ${id}`)
+            Logger.debug(`[StandaloneTerminalRegistry] Removed terminal ${id}`)
         }
     }
 
@@ -98,7 +98,7 @@ export class StandaloneTerminalRegistry {
         }
         this.terminals.clear()
         this.nextId = 1
-        Logger.log(`[StandaloneTerminalRegistry] Cleared all terminals`)
+        Logger.debug("[StandaloneTerminalRegistry] Cleared all terminals")
     }
 
     /**

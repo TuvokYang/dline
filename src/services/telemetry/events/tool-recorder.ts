@@ -14,10 +14,9 @@ export type TerminalType = "vscode" | "standalone"
  *
  * A closed union rather than a free string: this value becomes a metric label,
  * so an open vocabulary would let a new call site add time series without
- * review. The two pools are deliberately separate at runtime, and this label is
- * what keeps them comparable in one query.
+ * review. Each independently bounded resource reports its own occupancy.
  */
-export type ExecutionPool = "tool" | "subagent"
+export type ExecutionPool = "tool" | "terminal" | "terminal_control" | "subagent"
 
 /**
  * The last reported occupancy of one pool instance.

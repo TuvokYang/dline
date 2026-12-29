@@ -9,6 +9,7 @@ interface NewTaskPreviewProps {
     task: string
     context?: string[]
     mode?: Mode
+    configuration?: React.ReactNode
 }
 
 /**
@@ -20,7 +21,7 @@ interface NewTaskPreviewProps {
  *
  * Each context entry is rendered in its own MarkdownBlock for independent readability.
  */
-const NewTaskPreview: React.FC<NewTaskPreviewProps> = ({ task, context, mode }) => {
+const NewTaskPreview: React.FC<NewTaskPreviewProps> = ({ task, context, mode, configuration }) => {
     const { t } = useUiTranslation()
     const hasContext = context && context.length > 0
     // Build a single-line preview from the first context entry
@@ -29,9 +30,12 @@ const NewTaskPreview: React.FC<NewTaskPreviewProps> = ({ task, context, mode }) 
     return (
         <div className="min-w-0 p-2 text-foreground wrap-anywhere">
             {mode && (
-                <div className="mb-2 flex items-center gap-1.5 text-xs" data-testid="new-task-mode">
-                    <span className="font-bold">{t("chatRows.newTask.mode")}</span>
-                    <span>{mode.toUpperCase()}</span>
+                <div className="mb-2 flex min-w-0 flex-col gap-1 text-xs">
+                    <div className="flex items-center gap-1.5" data-testid="new-task-mode">
+                        <span className="font-bold">{t("chatRows.newTask.mode")}</span>
+                        <span>{mode.toUpperCase()}</span>
+                    </div>
+                    {configuration}
                 </div>
             )}
             <span style={{ fontWeight: "bold" }}>{t("chatRows.newTask.task")}</span>

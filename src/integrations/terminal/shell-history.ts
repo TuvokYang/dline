@@ -4,23 +4,19 @@ import { win32 } from "node:path"
 // script, a working directory or the user's command in this first submission.
 const POWERSHELL_HISTORY = [
     "& {",
-    "$option = Get-Command Set-PSReadLineOption -ListImported -ErrorAction Ignore;",
+    "$option = Get-Command Set-PSReadLineOption -ErrorAction Ignore;",
     "if ($option) {",
-    "if ($option.Parameters['HistorySaveStyle']) { & $option -HistorySaveStyle SaveNothing -ErrorAction Continue };",
-    "if ($option.Parameters['AddToHistoryHandler']) { & $option -AddToHistoryHandler { param($line) $false } -ErrorAction Continue }",
+    "if ($option.Parameters['HistorySaveStyle']) { & $option -HistorySaveStyle SaveNothing -ErrorAction Stop }",
     "} }",
 ].join(" ")
 
-// VS Code's Bash hook pairs executions by the full history line. Disabling history leaves it
-// reporting the setup command, while BASH_COMMAND reports only part of a compound command.
-// Clear the in-memory line before the prompt hook re-arms DEBUG. A command after that hook
-// would trigger pre-execution for the previous line. Preserve the status the hook must report.
+// VS Code pairs Bash executions using the full in-memory history line. Keep session
+// history enabled while preventing both profile hooks and shell exit from saving it.
 const BASH_HISTORY = [
-    "if export HISTFILE=/dev/null && [[ ${__vsc_history_verify-} == [01] ]]; then",
-    "unset HISTCONTROL HISTIGNORE HISTTIMEFORMAT; HISTSIZE=1; __vsc_history_verify=1;",
-    '__dline_clear() { local last=$?; builtin history -c; return "$last"; };',
-    'PROMPT_COMMAND="__dline_clear; ${PROMPT_COMMAND-}"; set -o history;',
-    "else set +o history; fi",
+    "if export HISTFILE=/dev/null && [[ $HISTFILE == /dev/null ]]; then",
+    "unset HISTCONTROL HISTIGNORE HISTTIMEFORMAT;",
+    "if ! [[ ${HISTSIZE-} =~ ^[0-9]+$ ]] || (( HISTSIZE < 1000 )); then HISTSIZE=1000; fi;",
+    "set -o history; else false; fi",
 ].join(" ")
 
 interface HistorySetup {
@@ -43,7 +39,8 @@ export function historySetup(shellPath: string, wslEnv: string | null | undefine
         case "zsh":
             return {
                 environment: { HISTFILE: "/dev/null" },
-                interactiveCommand: "unset HISTFILE && SAVEHIST=0; unsetopt SHARE_HISTORY INC_APPEND_HISTORY APPEND_HISTORY",
+                interactiveCommand:
+                    "unset HISTFILE; SAVEHIST=0; (( HISTSIZE < 1000 )) && HISTSIZE=1000; unsetopt SHARE_HISTORY INC_APPEND_HISTORY APPEND_HISTORY",
             }
         case "dash":
         case "sh":

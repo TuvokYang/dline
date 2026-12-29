@@ -65,6 +65,8 @@ function buildPoolKey(binaryPath: string, config: AntigravityAcpLaunchConfig): s
         enableSandbox: Boolean(config.enableSandbox),
         disableTelemetry: config.disableTelemetry !== false,
         includeDefaultCustomizations: config.includeDefaultCustomizations !== false,
+        // AGY reads this at process startup, not when a session is opened.
+        autoCompactTokens: config.autoCompactTokens,
     })
 }
 

@@ -97,6 +97,12 @@ To list the files in a published version, pass both `preview_id` and `version_id
 | `use_subagent` / `use_subagents` | Run one subagent or a batch of subagents | Standard only; subagents are enabled and the current run is not itself a subagent |
 | `spawn_task` | Start an independent new task; requires user approval before creation | Standard only; not inside a subagent or a spawned task |
 
+### Choose a Profile for an independent task
+
+When reviewing `spawn_task` in chat, select the Profile name below **Mode**. The card defaults to the parent task's Profile for the requested startup mode and lists enabled Profiles for that mode. You can then change the model and adjust the available thinking level, thinking budget, or service tier. Switching Profiles clears temporary choices on the card.
+
+Select **Approve** to apply these choices from the new task's first request. The parent task and saved Profile stay unchanged. Expand the card in history to see the approved configuration. Dline keeps the choices out of approval notes and tool results sent to the model. If the selection is no longer valid, choose again before approving. **Reject** creates no task.
+
 ## Strict Plan Mode
 
 When **Strict Plan Mode** is on in **Settings → Features**, Plan mode rejects `write_to_file`, `replace_in_file`, and `apply_patch`, as well as the rule-creation tool used by `/newrule`.

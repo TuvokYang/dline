@@ -325,6 +325,9 @@ export class AntigravityAcpClient {
             env: {
                 ...process.env,
                 ...(launchConfig.env ?? {}),
+                ...(launchConfig.autoCompactTokens === undefined
+                    ? {}
+                    : { AGY_CLI_AUTO_COMPACT_OVERRIDE: String(launchConfig.autoCompactTokens) }),
             },
             stdio: ["pipe", "pipe", "pipe"],
         })

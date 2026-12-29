@@ -59,6 +59,8 @@ export function interactionErrorText(error: InteractionActionError, t: UiTransla
             return t("chatInput.interaction.readOnly")
         case "invalid_payload":
             return t("chatInput.interaction.invalidPayload")
+        case "invalid_spawn_choice":
+            return t("chatRows.spawn.invalid")
         default:
             return t("chatInput.interaction.rejected", { result: error.result || t("chatInput.interaction.unknownError") })
     }

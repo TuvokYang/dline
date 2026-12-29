@@ -1,7 +1,7 @@
 import type { ToolUse } from "@core/assistant-message"
 import { formatResponse } from "@core/prompts/responses"
 import { DlineDefaultTool } from "@shared/tools"
-import type { ToolHandlerResult } from "../ToolExecutionResult"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IPartialBlockHandler, IToolHandler } from "../ToolExecutorCoordinator"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
@@ -63,11 +63,12 @@ export class PhaseReportHandler implements IToolHandler, IPartialBlockHandler {
         // reconciliation sorted it back by ts and the rows jumped.
         await config.callbacks.say("tool", toolMsg, undefined, undefined, false, block.ts)
 
-        return formatResponse.toolResult(
+        const result = formatResponse.toolResult(
             `[Message displayed. Now proceed with your next tool call - ` +
                 `it must be a different tool (read_file, replace_in_file, execute_command, etc.), ` +
                 `not phase_report again.]`,
         )
+        return toolSuccess(result)
     }
 }
 

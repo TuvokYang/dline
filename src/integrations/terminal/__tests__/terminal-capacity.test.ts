@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { VscodeTerminalManager } from "@/hosts/vscode/terminal/VscodeTerminalManager"
 import {
@@ -14,6 +15,25 @@ vi.mock("node:os", async (original) => ({
     availableParallelism: () => cpu.cores,
 }))
 
+const events = new EventEmitter()
+vi.mock("vscode", async () => {
+    const api = await import("@/test/vscode-mock")
+    const subscribe = (event: string) => (listener: (entry: unknown) => void) => {
+        events.on(event, listener)
+        return { dispose: () => events.off(event, listener) }
+    }
+    return {
+        ...api,
+        window: {
+            ...api.window,
+            onDidCloseTerminal: subscribe("close"),
+            onDidChangeTerminalShellIntegration: subscribe("integration"),
+            onDidStartTerminalShellExecution: subscribe("start"),
+            onDidEndTerminalShellExecution: subscribe("end"),
+        },
+    }
+})
+
 const pools: VscodeTerminalPool[] = []
 beforeEach(() => {
     cpu.cores = 4
@@ -21,6 +41,7 @@ beforeEach(() => {
 })
 afterEach(() => {
     for (const pool of pools.splice(0)) pool.dispose()
+    events.removeAllListeners()
     vi.useRealTimers()
 })
 
@@ -40,15 +61,25 @@ function host(options: VscodeTerminalPoolOptions = {}) {
         createTerminal(_cwd, _shellPath, _configuration, taskId) {
             const terminal = {
                 name: taskId ? `Dline ${taskId}` : "Dline",
+                processId: Promise.resolve(1),
+                sendText: vi.fn(),
+                show: vi.fn(),
+                hide: vi.fn(),
                 shellIntegration: {
-                    executeCommand: () => ({
-                        async *read() {
-                            yield "result\r\n__DLINE_INTERNAL_COMMAND_EXIT__test:0\r\n"
-                        },
-                    }),
+                    executeCommand(command: string) {
+                        const execution = {
+                            commandLine: { value: command },
+                            async *read() {
+                                yield "result\r\n"
+                                events.emit("end", { terminal, execution, exitCode: 0 })
+                            },
+                        }
+                        queueMicrotask(() => events.emit("start", { terminal, execution }))
+                        return execution
+                    },
                 },
             } as unknown as TerminalInfo["terminal"]
-            const info = { terminal, id: ++serial, busy: false, lastCommand: "", lastActive: Date.now() }
+            const info = { taskId, terminal, id: ++serial, busy: false, lastCommand: "", lastActive: Date.now() }
             live.set(info.id, info)
             peak = Math.max(peak, live.size)
             return info
@@ -84,6 +115,7 @@ function host(options: VscodeTerminalPoolOptions = {}) {
             const info = live.get(id)!
             live.delete(id)
             closed(info.terminal)
+            events.emit("close", info.terminal)
         },
     }
 }
@@ -127,18 +159,22 @@ describe("VS Code terminal capacity across task managers", () => {
         await vi.advanceTimersByTimeAsync(10)
         expect(h.created()).toBe(1)
         expect(first.terminal.name).toBe("Dline first")
-        await a.manager.runCommand(first, "fixture", { completionMarkerToken: "test" })
+        await a.manager.runCommand(first, "fixture")
         const second = await next
         expect(second.id).not.toBe(first.id)
         expect(second.terminal).not.toBe(first.terminal)
-        expect(h.live.has(first.id)).toBe(false)
+        expect(h.live.has(first.id)).toBe(true)
+        expect(h.pool.ownsTerminal(first as unknown as TerminalInfo)).toBe(false)
+        expect(h.pool.ownsTerminal(second as unknown as TerminalInfo)).toBe(true)
         expect(first.terminal.name).toBe("Dline first")
         expect(second.terminal.name).toBe("Dline second")
         expect(second.lastCommand).toBe("")
         await b.manager.releaseUnused(second)
         const otherRoot = await a.take("b")
         expect([first.id, second.id]).not.toContain(otherRoot.id)
-        expect(h.peak()).toBe(1)
+        expect(h.live.has(first.id)).toBe(true)
+        expect(h.live.has(second.id)).toBe(false)
+        expect(h.peak()).toBe(2)
         await a.manager.releaseUnused(otherRoot)
     })
 
@@ -149,17 +185,20 @@ describe("VS Code terminal capacity across task managers", () => {
         const pending = take()
         await vi.advanceTimersByTimeAsync(151)
         const first = await pending
-        await manager.runCommand(first, "fixture", { completionMarkerToken: "test" })
+        await manager.runCommand(first, "fixture")
         const next = await manager.getOrCreateTerminal("a/sub", root("a"), { taskId: "a", signal: new AbortController().signal })
         expect(next.id).toBe(first.id)
-        expect(h.changeDirectory).toHaveBeenCalledWith(h.live.get(first.id), "a/sub")
+        expect(h.changeDirectory).toHaveBeenCalledWith(h.live.get(first.id), "a/sub", expect.objectContaining({ aborted: false }))
         expect(h.initialize).toHaveBeenCalledTimes(1)
         await manager.releaseUnused(next)
         manager.configure({ ...manager.getConfiguration(), terminalReuseEnabled: false })
         const once = await take()
         expect(once.id).not.toBe(first.id)
-        await manager.releaseUnused(once)
-        expect(h.live.size).toBe(0)
+        await manager.runCommand(once, "fixture")
+        expect([...h.live.keys()]).toEqual([first.id, once.id])
+        expect(h.pool.ownsTerminal(once as unknown as TerminalInfo)).toBe(false)
+        h.close(once.id)
+        h.close(first.id)
         manager.configure({ ...manager.getConfiguration(), terminalReuseEnabled: true })
         const reopened = await take()
         await manager.releaseUnused(reopened)
@@ -167,28 +206,61 @@ describe("VS Code terminal capacity across task managers", () => {
         await vi.advanceTimersByTimeAsync(500)
         expect(h.created()).toBe(3)
         expect(h.live.size).toBe(0)
-        expect(h.peak()).toBe(1)
+        expect(h.peak()).toBe(2)
     })
 
-    it("does not retry a failed activation in a loop or retain an abandoned shell", async () => {
+    it("keeps used tabs through idle expiry, reset and disposal; only user close removes them", async () => {
         const h = host({ maxGlobalTerminals: 1 })
-        const { manager, take } = h.task("a")
-        h.prepare.mockRejectedValueOnce(new Error("activation failed"))
-        const cold = await take()
-        expect(cold.acquisitionSource).toBe("cold_start")
-        expect(cold.terminal.name).toBe("Dline a")
-        expect(h.created()).toBe(2)
-        await manager.releaseUnused(cold)
+        const { manager, take } = h.task("persistent")
+        const first = await take()
+        await manager.runCommand(first, "fixture")
+        expect(h.pool.pruneIdlePartitions(Date.now() + 86_400_000)).toBe(0)
+        const same = await take()
+        expect(same.id).toBe(first.id)
+        await manager.releaseUnused(same)
+        expect(manager.reinitializeTerminals().closedCount).toBe(0)
+        const cold = await take("")
+        await manager.runCommand(cold, "fixture")
+        expect(h.pool.ownsTerminal(cold as unknown as TerminalInfo)).toBe(false)
+        const active = await take()
+        await manager.runCommand(active, "fixture")
+        h.close(active.id)
+        const replacement = await take()
+        expect(replacement.id).not.toBe(active.id)
+        await manager.runCommand(replacement, "fixture")
+        manager.disposeAll()
+        h.pool.dispose()
+        expect([...h.live.keys()]).toEqual([first.id, cold.id, replacement.id])
+    })
+
+    it("does not replay project initialization after its completion cannot be verified", async () => {
+        const h = host({ maxGlobalTerminals: 1 })
+        const { take } = h.task("a")
+        h.initialize.mockRejectedValueOnce(new Error("startup interrupted"))
+        await expect(take()).rejects.toMatchObject({ reason: "initialization_failed" })
+        expect(h.created()).toBe(1)
+        expect(h.initialize).toHaveBeenCalledOnce()
+        const failed = [...h.live.values()][0]
+        expect(failed).toMatchObject({ automationRetired: true, busy: false })
+        expect(h.pool.ownsTerminal(failed)).toBe(false)
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(h.created()).toBe(1)
+        expect(h.initialize).toHaveBeenCalledOnce()
+    })
+
+    it("abandons cancelled preparation without dispatching initialization or a cold fallback later", async () => {
+        const h = host({ maxGlobalTerminals: 1 })
+        const { take } = h.task("a")
         h.prepare.mockImplementationOnce(() => new Promise<void>(() => {}))
         const abort = new AbortController()
         const waiting = take("a", abort.signal)
         abort.abort()
         await expect(waiting).rejects.toMatchObject({ name: "AbortError" })
         expect(h.live.size).toBe(0)
-        h.initialize.mockRejectedValueOnce(new Error("startup interrupted"))
-        await expect(take()).rejects.toMatchObject({ reason: "initialization_failed" })
-        expect(h.created()).toBe(4)
-        expect((await take()).acquisitionSource).toBe("warm_pool")
+        expect(h.initialize).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(h.created()).toBe(1)
+        expect(h.live.size).toBe(0)
         expect(h.peak()).toBe(1)
     })
 
@@ -212,7 +284,7 @@ describe("VS Code terminal capacity across task managers", () => {
         const warming = manager.ensureWarm("a", root("a"), "one")
         const first = await take()
         expect(first.id).toBe(2)
-        await manager.runCommand(first, "fixture", { completionMarkerToken: "test" })
+        await manager.runCommand(first, "fixture")
         ready()
         await warming
         const second = await take()
@@ -228,8 +300,8 @@ describe("VS Code terminal capacity across task managers", () => {
         const left = await a.take()
         const right = await b.take()
         expect(left.id).not.toBe(right.id)
-        await a.manager.runCommand(left, "fixture", { completionMarkerToken: "test" })
-        await b.manager.runCommand(right, "fixture", { completionMarkerToken: "test" })
+        await a.manager.runCommand(left, "fixture")
+        await b.manager.runCommand(right, "fixture")
         const again = await b.take()
         expect(again.id).toBe(right.id)
         const other = await a.take()
@@ -297,15 +369,50 @@ describe("VS Code terminal capacity across task managers", () => {
         const { manager, take } = h.task("a")
         const first = await take()
         const pending = take()
-        await manager.runCommand(first, "fixture", { completionMarkerToken: "test" })
+        await manager.runCommand(first, "fixture")
         const reused = await pending
         expect(reused.id).toBe(first.id)
         reused.terminal.shellIntegration!.executeCommand = () => {
             throw new Error("launch failed")
         }
-        await expect(manager.runCommand(reused, "fixture")).rejects.toThrow()
+        const failed = manager.runCommand(reused, "fixture")
+        await failed
+        expect(failed.getCompletionDetails?.()).toMatchObject({ disposition: "unverified", outputIncomplete: true })
         const replacement = await take()
         expect(replacement.id).not.toBe(first.id)
-        expect(h.peak()).toBe(1)
+        expect(h.pool.ownsTerminal(first as unknown as TerminalInfo)).toBe(false)
+        expect(h.pool.ownsTerminal(replacement as unknown as TerminalInfo)).toBe(true)
+        expect(h.live.has(first.id)).toBe(true)
+        await manager.releaseUnused(replacement)
+    })
+
+    it.each(["unverified", "not_started", "interrupted"] as const)("retires %s shells", async (disposition) => {
+        const h = host({ maxConcurrentLeases: 1, maxGlobalTerminals: 1, acquireWaitTimeoutMs: 10_000 })
+        const { manager, take } = h.task("a")
+        const first = await take()
+        if (disposition === "not_started") {
+            first.terminal.shellIntegration = undefined
+        } else {
+            first.terminal.shellIntegration!.executeCommand = () => ({
+                async *read() {
+                    yield "partial\r\n"
+                    if (disposition === "interrupted") await new Promise<void>(() => {})
+                },
+            })
+        }
+        const command = manager.runCommand(first, "fixture")
+        const pending = take()
+        if (disposition === "interrupted") h.close(first.id)
+        await vi.advanceTimersByTimeAsync(manager.getConfiguration().shellIntegrationTimeout + 1_000)
+        await command
+        expect(command.getCompletionDetails?.()).toMatchObject({ disposition })
+        expect(command.getCompletionDetails?.().exitCode).toBeUndefined()
+        const next = await pending
+        expect(next.id).not.toBe(first.id)
+        expect(h.pool.ownsTerminal(first as unknown as TerminalInfo)).toBe(false)
+        expect(h.pool.ownsTerminal(next as unknown as TerminalInfo)).toBe(true)
+        // A shell with uncertain work is left alone; a fresh shell with no submission is reclaimed.
+        expect(h.live.has(first.id)).toBe(disposition === "unverified")
+        await manager.releaseUnused(next)
     })
 })

@@ -44,7 +44,19 @@ export const formatResponse = {
     condense: () => generateResponse("condense"),
 
     toolDenied: () => generateToolResponse("toolHandlers", "toolDenied"),
+    commandNotStarted: () => generateToolResponse("toolHandlers", "commandNotStarted"),
+    commandUnverified: () => generateToolResponse("toolHandlers", "commandUnverified"),
+    commandInterrupted: () => generateToolResponse("toolHandlers", "commandInterrupted"),
+    commandOutputIncomplete: () => generateToolResponse("toolHandlers", "commandOutputIncomplete"),
+    commandSucceeded: () => generateToolResponse("toolHandlers", "commandSucceeded"),
+    commandFailed: (exitCode: number) => generateToolResponse("toolHandlers", "commandFailed", { EXIT_CODE: String(exitCode) }),
+    commandSignalled: (signal: string) => generateToolResponse("toolHandlers", "commandSignalled", { SIGNAL: signal }),
     invalidFollowup: () => generateToolResponse("toolHandlers", "invalidFollowup"),
+    spawnTaskFailed: () => generateToolResponse("toolHandlers", "spawnTaskFailed"),
+    spawnTaskInvalidMode: () => generateToolResponse("toolHandlers", "spawnTaskInvalidMode"),
+    spawnTaskAborted: () => generateToolResponse("toolHandlers", "spawnTaskAborted"),
+    spawnTaskStarted: (mode: string, task: string, childId: string) =>
+        generateToolResponse("toolHandlers", "spawnTaskStarted", { MODE: mode.toUpperCase(), TASK: task, CHILD_ID: childId }),
     subagentImageProfileRequired: () => generateToolResponse("toolHandlers", "subagentImageProfileRequired"),
     subagentProfileUnavailable: (profile: string) =>
         generateToolResponse("toolHandlers", "subagentProfileUnavailable", { PROFILE: profile }),

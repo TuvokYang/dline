@@ -32,7 +32,7 @@ import type { ContextBudgetLease } from "../../../context/context-management/con
 import type { StateManager } from "../../../storage/StateManager"
 import type { TaskActivityStore } from "../../activity/TaskActivityStore"
 import type { BackgroundResultDeliveryPort } from "../../background/BackgroundResultDeliveryPort"
-import type { PeerTaskSpawnPort } from "../../executors/spawn/PeerTaskSpawnPort"
+import type { PeerTaskSpawnPort, SpawnApproval } from "../../executors/spawn/PeerTaskSpawnPort"
 import type { ToolAdmissionOutcome } from "../../executors/tool/ToolApprovalFeedbackLedger"
 import type { ToolBlockStatePort } from "../../executors/tool/ToolBlockStatePort"
 import type {
@@ -152,6 +152,8 @@ export interface TaskConfig {
 
     /** Host-owned peer-task launcher; absent on headless runtimes. */
     peerTaskSpawner?: PeerTaskSpawnPort
+    /** Bound to the winning approval of this call, never read from model arguments. */
+    readSpawnApproval?: () => Promise<SpawnApproval>
 
     /** Producer-owned durable ingress for background command and subagent results. */
     backgroundResults?: BackgroundResultDeliveryPort
@@ -277,7 +279,6 @@ export interface TaskCallbacks {
         options?: CommandExecutionOptions,
     ) => Promise<CommandExecutionOutcome>
     killCommandTool?: (functionId: string) => Promise<CommandCancellationResult>
-    cancelRunningCommandTool?: () => Promise<boolean>
 
     /** `completionMessageTs` names the completion row, which its dialog may already have rewritten. */
     doesLatestTaskCompletionHaveNewChanges: (completionMessageTs?: number) => Promise<boolean>

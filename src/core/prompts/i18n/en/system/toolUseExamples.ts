@@ -4,14 +4,20 @@ import { NEW_TASK_EXAMPLE } from "../commands/commands"
 
 const prompts: Record<string, string> = {
     focusChainBash: `<task_progress>
-- [ ] Verify a failed save preserves the draft for retry
+# Validate the build
+## Checks
+- [ ] Verify the project passes type checking
 </task_progress>\n`,
 
     focusChainNewFile: `<task_progress>
+# Configure the frontend
+## Theme
 - [ ] Provide default colors for workspaces without a theme
 </task_progress>\n`,
 
     focusChainEdit: `<task_progress>
+# Save workspace settings
+## Editing
 - [ ] Keep unsaved edits visible during refresh
 </task_progress>\n`,
 
@@ -20,8 +26,9 @@ const prompts: Record<string, string> = {
 ## Example 1: Requesting to execute a command
 
 <execute_command>
-<command>npm run dev</command>
+<command>npm run check-types</command>
 <requires_approval>false</requires_approval>
+<synchronous>true</synchronous>
 @FOCUS_CHAIN_EXAMPLE_BASH@</execute_command>
 
 ## Example 2: Requesting to create a new file

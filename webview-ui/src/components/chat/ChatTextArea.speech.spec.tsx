@@ -1,4 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { ApiProfile } from "@shared/proto/dline/profile"
+import { PlanActMode, ProfileSwitchStatus } from "@shared/proto/dline/state"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { useEffect } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { UiLanguageProvider } from "@/i18n/UiLanguageProvider"
@@ -8,6 +10,8 @@ import { useComposerDraft } from "./input/semantic-composer/useComposerDraft"
 const mocks = vi.hoisted(() => ({
     state: {} as Record<string, unknown>,
     requestSwitch: vi.fn(async () => {}),
+    requestProfileSwitch: vi.fn(),
+    confirmProfileSwitch: vi.fn(),
     listSpeechProfiles: vi.fn(),
     subscribeToSpeechInput: vi.fn(),
     startSpeechInput: vi.fn(),
@@ -31,6 +35,11 @@ vi.mock("@/utils/hooks", () => ({
 }))
 
 vi.mock("@/services/grpc-client", () => ({
+    StateServiceClient: {
+        requestProfileSwitch: mocks.requestProfileSwitch,
+        confirmProfileSwitch: mocks.confirmProfileSwitch,
+        cancelProfileSwitch: vi.fn(async () => undefined),
+    },
     SpeechServiceClient: {
         listSpeechProfiles: (...args: unknown[]) => mocks.listSpeechProfiles(...args),
         subscribeToSpeechInput: (...args: unknown[]) => mocks.subscribeToSpeechInput(...args),
@@ -121,10 +130,18 @@ vi.mock("@/components/chat/mode-switch/useModeSwitch", () => ({
     }),
 }))
 
-vi.mock("@/components/chat/task-header/ModelSwitcher", () => ({ default: () => null }))
+vi.mock("@/components/settings/providers/useApiProfiles", () => ({
+    useApiProfiles: () => ({
+        loaded: true,
+        profiles: ["Source", "Target"].map((name) =>
+            ApiProfile.create({ id: name.toLowerCase(), name, enabled: true, usedFor: ["plan", "act"] }),
+        ),
+    }),
+}))
+vi.mock("@components/settings/providers/useProviderModelOptions", () => ({ useSelectedModel: () => undefined }))
 vi.mock("@/components/chat/ServersToggleModal", () => ({ default: () => null }))
 vi.mock("@/components/agent-capabilities/ClineRulesToggleModal", () => ({ default: () => null }))
-vi.mock("@/components/chat/input/ChatInputRuntimeControls", () => ({ ChatInputRuntimeControls: () => null }))
+vi.mock("@/components/chat/input/TaskRuntimeControls", () => ({ TaskRuntimeControls: () => null }))
 vi.mock("@/components/chat/UsageBar", () => ({ UsageBar: () => null }))
 vi.mock("@/components/chat/mode-switch/ModeSwitchDialog", () => ({ ModeSwitchDialog: () => null }))
 vi.mock("@/components/chat/ContextMenu", () => ({ default: () => null }))
@@ -166,10 +183,12 @@ function baseState() {
 function Harness({
     initialDraft = "",
     onSend,
+    onSendBlocked,
     onCancelTask,
 }: {
     initialDraft?: string
     onSend: (draft: unknown) => void
+    onSendBlocked?: (draft: unknown) => void
     onCancelTask?: () => Promise<void>
 }) {
     const composer = useComposerDraft()
@@ -185,6 +204,7 @@ function Harness({
                 imagesAllowed={false}
                 onCancelTask={onCancelTask}
                 onSend={onSend}
+                onSendBlocked={onSendBlocked}
                 placeholderText="Type a message"
                 semanticCatalog={{} as never}
                 sendingDisabled={false}
@@ -208,6 +228,50 @@ beforeEach(() => {
     mocks.startSpeechInput.mockReset().mockResolvedValue({ state: 1, frames: [], snapshot: true, autoStopped: false })
     mocks.stopSpeechInput.mockReset().mockResolvedValue({ text: "Voice transcript" })
     mocks.cancelSpeechInput.mockReset().mockResolvedValue({})
+})
+
+describe("composer draft during Profile selection", () => {
+    it.each([false, true])("keeps the draft until an explicit send (confirmation=%s)", async (confirm) => {
+        const onSend = vi.fn()
+        const onQueue = vi.fn()
+        const draft = "Not ready to send"
+        mocks.state.taskViewState = { taskId: "active" }
+        mocks.state.apiConfiguration = { actModeProfileId: "source" }
+        mocks.state.speechInputEnabled = false
+        mocks.requestProfileSwitch.mockReset().mockResolvedValue({
+            status: confirm
+                ? ProfileSwitchStatus.PROFILE_SWITCH_STATUS_CONFIRMATION_REQUIRED
+                : ProfileSwitchStatus.PROFILE_SWITCH_STATUS_SWITCHED,
+            operationId: "switch",
+        })
+        mocks.confirmProfileSwitch.mockReset().mockResolvedValue({ status: ProfileSwitchStatus.PROFILE_SWITCH_STATUS_SWITCHED })
+        const composer = () => <Harness initialDraft={draft} onSend={onSend} onSendBlocked={onQueue} />
+        const view = render(composer())
+        expect(screen.getByTestId("draft-text").textContent).toBe(draft)
+        fireEvent.click(screen.getByRole("button", { name: "Select model" }))
+        const target = await screen.findByRole("option", { name: /Target/ })
+        if (confirm) fireEvent.keyDown(target, { key: "Enter" })
+        else fireEvent.click(target)
+        await waitFor(() => expect(mocks.requestProfileSwitch).toHaveBeenCalledOnce())
+        const [request] = mocks.requestProfileSwitch.mock.calls[0]
+        expect(request).toMatchObject({ targetProfile: "target", targetModes: [PlanActMode.PLAN, PlanActMode.ACT] })
+        expect(request.chatContent).toBeUndefined()
+        if (confirm) {
+            mocks.state.profileSwitch = { phase: "awaiting_confirmation", operationId: "switch", targetProfile: "Target" }
+            view.rerender(composer())
+            fireEvent.click(within(await screen.findByRole("dialog")).getByText("Switch"))
+            expect(mocks.confirmProfileSwitch).toHaveBeenCalledWith(expect.objectContaining({ operationId: "switch" }))
+        }
+        mocks.state.profileSwitch = { phase: "idle" }
+        mocks.state.apiConfiguration = { actModeProfileId: "target" }
+        view.rerender(composer())
+        expect(screen.getByRole("button", { name: "Select model" })).toHaveTextContent("Target")
+        expect(screen.getByTestId("draft-text").textContent).toBe(draft)
+        expect(onSend).not.toHaveBeenCalled()
+        expect(onQueue).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByTestId("send-button"))
+        expect(onSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: draft }))
+    })
 })
 
 describe("ChatTextArea voice input", () => {

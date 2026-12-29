@@ -3,7 +3,7 @@ import type { ChatContent } from "@shared/proto/dline/state"
 import { toProtoSemanticInputDocument } from "@shared/proto-conversions/input-semantics/document"
 import { hasTransitionDraftContent } from "@shared/TransitionDraft"
 
-/** The composer draft a Mode or Profile switch carries to the task. */
+/** The composer draft a Mode switch carries to the task. */
 export interface TransitionDraftContent {
     readonly text: string
     readonly images: readonly string[]

@@ -6,22 +6,12 @@ import { ProfileTransitionPolicy } from "@core/controller/context-transition/pol
 import type { ProfileSwitchRequestResult, ProfileSwitchSnapshot } from "@shared/profile-switch"
 import type { ProfileSwitchDependencies, ProfileSwitchRequest } from "./types"
 
-export interface ProfileSwitchAdapterDeps {
-    engine: ContextTransitionEngine
-    policy: ProfileTransitionPolicy
-}
-
-/** Preserve the Profile RPC surface while delegating all transaction state to the shared engine. */
+/** Profile transitions own a separate lease and have no composer draft carrier. */
 export class ProfileSwitchCoordinator {
     private readonly engine: ContextTransitionEngine
     private readonly policy: ProfileTransitionPolicy
 
-    constructor(deps: ProfileSwitchDependencies | ProfileSwitchAdapterDeps) {
-        if ("engine" in deps) {
-            this.engine = deps.engine
-            this.policy = deps.policy
-            return
-        }
+    constructor(deps: ProfileSwitchDependencies) {
         this.engine = new ContextTransitionEngine({
             lease: deps.lease,
             compaction: inertCompaction(),

@@ -117,6 +117,7 @@ export const headerEn = {
     "chatInput.prompt.change.provider": "Provider changed",
     "chatInput.prompt.change.model": "Model changed",
     "chatInput.prompt.change.prompt_profile": "Prompt profile changed",
+    "chatInput.prompt.change.preferred_language": "Model response language changed",
     "chatInput.prompt.change.native_tools": "Tool calling settings changed",
     "chatInput.prompt.change.browser": "Browser settings changed",
     "chatInput.prompt.change.web_tools": "Web tools changed",

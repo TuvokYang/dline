@@ -24,6 +24,7 @@ import type {
     ProviderRequestRecord,
     ProviderRequestReportPort,
     ProviderRetryNotice,
+    ProviderUsageReport,
 } from "./service/ProviderRequestReport"
 import { mergeProviderUsage, sumAttemptUsage } from "./service/ProviderRequestReport"
 
@@ -44,7 +45,7 @@ export type ProviderExecutionChunk =
           readonly replyRows?: ProviderReplyPresentationRows
           readonly projection?: Readonly<Record<string, unknown>>
       }
-    | { readonly kind: "usage"; readonly usage: Readonly<Record<string, number>>; readonly currency?: string }
+    | ProviderUsageReport
     /** How much the streaming response occupies so far; presentation only, never journaled. */
     | ({ readonly kind: "receiving" } & ProviderReceivingEstimate)
     /** The request failed before its first chunk and will be sent again; nothing reached the journal. */
@@ -194,6 +195,7 @@ interface UsageAccumulator {
     abandoned?: Readonly<Record<string, number>>
     currency?: string
     abandonedCurrency?: string
+    windowTokens?: number | null
     /** Timing of the attempt whose stream completed. */
     attemptTiming?: ProviderAttemptTiming
 }
@@ -205,6 +207,7 @@ function sealAbandonedAttempt(usage: UsageAccumulator): void {
     usage.abandoned = sumAttemptUsage(usage.abandoned, usage.value)
     usage.value = undefined
     usage.currency = undefined
+    usage.windowTokens = undefined
 }
 
 /** Everything the logical request consumed across its attempts. */
@@ -420,6 +423,7 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
             await record.settle({
                 usage: consumed,
                 contextUsage: usage.value,
+                windowTokens: usage.windowTokens,
                 ...(currency ? { currency } : {}),
                 outcome,
                 ...(usage.attemptTiming ? { attemptTiming: usage.attemptTiming } : {}),
@@ -455,7 +459,8 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
         }
     }
 
-    private absorbUsage(accumulated: UsageAccumulator, usage: Readonly<Record<string, number>>, currency?: string): void {
+    private absorbUsage(accumulated: UsageAccumulator, { usage, currency, windowTokens }: ProviderUsageReport): void {
+        if (windowTokens !== undefined) accumulated.windowTokens = windowTokens
         accumulated.value = mergeProviderUsage(accumulated.value, usage)
         if (usage.totalCost !== undefined) accumulated.currency = currency
         try {
@@ -512,7 +517,7 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
                 }
                 if (finalChunk) {
                     if (chunk.kind === "usage") {
-                        this.absorbUsage(usage, chunk.usage, chunk.currency)
+                        this.absorbUsage(usage, chunk)
                         continue
                     }
                     throw new Error("ChunkAfterFinal")
@@ -548,7 +553,7 @@ export class ProviderCommandExecutor implements CommandExecutor, HaltParticipant
                     continue
                 }
                 if (chunk.kind === "usage") {
-                    this.absorbUsage(usage, chunk.usage, chunk.currency)
+                    this.absorbUsage(usage, chunk)
                     continue
                 }
                 if (transientId && chunk.transientId !== transientId) throw new Error("FinalTransientIdentityMismatch")

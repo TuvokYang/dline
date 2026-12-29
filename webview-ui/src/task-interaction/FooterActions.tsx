@@ -9,6 +9,7 @@ import {
     interactionActionLabel,
     interactionErrorText,
 } from "./presentation"
+import { useSpawnApproval } from "./SpawnApproval"
 import { composerCarriesAction } from "./task-actions"
 import {
     type AcceptedInteractionSettlement,
@@ -45,6 +46,7 @@ export function FooterActions({
     onSuccessorAccepted,
 }: FooterActionsProps) {
     const { t } = useUiTranslation()
+    const spawn = useSpawnApproval()
     // A dispatch is pending for the task and interaction that issued it, but not
     // for a single `stateRevision`. Cancelling makes the backend publish further
     // projections of the same task while the RPC is still in flight; keying the
@@ -87,7 +89,9 @@ export function FooterActions({
                     const carriesDraft = action.payloadPolicy === "draft" || action.payloadPolicy === "draft_and_selection"
                     const dispatcherAvailable = targetsTask ? Boolean(dispatchTaskAction) : Boolean(view.activeInteraction)
                     const startsSuccessor = view.activeInteraction?.kind === "new_task" && action.type === "approve"
-                    const buttonDisabled = !action.enabled || pending || !dispatcherAvailable
+                    const approvesSpawn = action.type === "approve" && view.activeInteraction?.taskAsk === "spawn_task"
+                    const invalidSpawn = approvesSpawn && spawn && (!spawn.choice || spawn.invalidBudget)
+                    const buttonDisabled = !action.enabled || pending || !dispatcherAvailable || Boolean(invalidSpawn)
                     return (
                         <VSCodeButton
                             appearance={action.appearance === "primary" ? "primary" : "secondary"}
@@ -97,7 +101,7 @@ export function FooterActions({
                             disabled={buttonDisabled}
                             key={action.type}
                             onClick={() => {
-                                if (pending) {
+                                if (buttonDisabled) {
                                     return
                                 }
                                 if (targetsTask) {
@@ -122,6 +126,7 @@ export function FooterActions({
                                 if (!request) {
                                     return
                                 }
+                                if (approvesSpawn && spawn?.choice) request.spawnChoice = spawn.choice
                                 const interactionScope = dispatchScope
                                 setError(undefined)
                                 beginPending()

@@ -1,4 +1,4 @@
-import { AUTO_LANGUAGE_PREFERENCE, getLanguageKey, languageOptions } from "@shared/Languages"
+import { AUTO_LANGUAGE_PREFERENCE, languageOptions, resolveResponseLanguage } from "@shared/Languages"
 import { VSCodeDropdown, VSCodeOption } from "@vscode/webview-ui-toolkit/react"
 import React from "react"
 import { useExtensionState } from "@/context/ExtensionStateContext"
@@ -9,11 +9,12 @@ import { updateSetting } from "./utils/settingsHandlers"
 const PreferredLanguageSetting: React.FC = () => {
     const { preferredLanguage } = useExtensionState()
     const { t } = useUiTranslation()
-    const value = preferredLanguage || "English"
+    const value = preferredLanguage || AUTO_LANGUAGE_PREFERENCE
+    const language = resolveResponseLanguage(value)
     const selectedLabel =
-        value === AUTO_LANGUAGE_PREFERENCE
+        language === AUTO_LANGUAGE_PREFERENCE
             ? t("settings.general.preferredLanguage.auto")
-            : t(`settings.general.preferredLanguage.option.${getLanguageKey(value)}`)
+            : t(`settings.general.preferredLanguage.option.${language}`)
 
     const handleLanguageChange = (newLanguage: string) => {
         updateSetting("preferredLanguage", newLanguage)

@@ -13,7 +13,7 @@ function acceptsReply(interaction: DialogInteraction): boolean {
  * The dialog a transition draft can answer right now, if any.
  *
  * Only the primary dialog, while it awaits a reply from a live receiver, can
- * take the draft a Mode or Profile switch carries. Recording and delivering a
+ * take the draft a Mode switch carries. Recording and delivering a
  * draft both ask this one question, so a draft is never kept for a dialog it
  * could not be delivered to.
  */

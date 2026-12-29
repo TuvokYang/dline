@@ -4,8 +4,8 @@ import { getPrompt, renderPrompt } from "@core/prompts/i18n"
 import { getReadablePath } from "@utils/path"
 import { normalizeLineEndings } from "@/shared/string"
 import { DlineDefaultTool } from "@/shared/tools"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
 import { findReplaceTextFiles } from "../utils/replace-text-files"
@@ -54,7 +54,7 @@ export class ReplaceTextHandler implements IFullyManagedTool {
         )
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const params = block.params as Record<string, unknown> | undefined
         const find = normalizeLineEndings(typeof params?.find === "string" ? params.find : "").trim()
         const replace = normalizeLineEndings(typeof params?.replace === "string" ? params.replace : "")
@@ -75,9 +75,10 @@ export class ReplaceTextHandler implements IFullyManagedTool {
             if (!files.length) {
                 const result = renderPrompt("replaceText", "noFilesMatched", { PATTERN: filePattern })
                 await settleReplaceTextUi(config, block, filePattern, find, result)
-                return result
+                return dryRun ? toolSuccess(result) : result
             }
 
+            let readErrors = 0
             const allMatches: MatchRecord[] = []
             const fileContents = new Map<string, string>()
 
@@ -100,7 +101,7 @@ export class ReplaceTextHandler implements IFullyManagedTool {
 
                     fileContents.set(filePath, content.replace(searchRegex, replace))
                 } catch {
-                    // skip unreadable files
+                    readErrors++
                 }
             }
 
@@ -111,7 +112,7 @@ export class ReplaceTextHandler implements IFullyManagedTool {
                     PATTERN: filePattern,
                 })
                 await settleReplaceTextUi(config, block, filePattern, find, result)
-                return result
+                return dryRun && readErrors === 0 ? toolSuccess(result) : result
             }
 
             const uniqueFiles = new Set(allMatches.map((m) => m.filePath)).size
@@ -146,7 +147,7 @@ export class ReplaceTextHandler implements IFullyManagedTool {
                 block.ts,
             )
 
-            if (dryRun) return content
+            if (dryRun) return readErrors === 0 ? toolSuccess(content) : content
 
             let writeErrors = 0
             for (const [fPath, cnt] of fileContents) {
@@ -168,7 +169,7 @@ export class ReplaceTextHandler implements IFullyManagedTool {
             if (writeErrors > 0) {
                 result += `\n${renderPrompt("replaceText", "writeErrors", { COUNT: writeErrors })}`
             }
-            return result
+            return readErrors === 0 && writeErrors === 0 ? toolSuccess(result) : result
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
             const result = renderPrompt("replaceText", "errorPrefix", { ERROR: message })

@@ -10,6 +10,15 @@ Revise the previous proposal for the user's review. No new task was created.`
 
 const prompts: Record<string, string> = {
     toolDenied: "The user denied this operation.",
+    commandNotStarted:
+        "Command not executed. VS Code shell integration was not ready. Check the terminal configuration or have the user select Background Exec for future commands.",
+    commandUnverified:
+        "Command completion could not be verified because no exit code was reported. Check its effects before retrying; it may still be running.",
+    commandInterrupted: "Command tracking was interrupted. Verify the command's effects before retrying.",
+    commandOutputIncomplete: "Captured command output is incomplete.",
+    commandSucceeded: "Command executed successfully (exit code 0).",
+    commandFailed: "Command failed with exit code @EXIT_CODE@.",
+    commandSignalled: "Command terminated by signal @SIGNAL@.",
     generationLoopWarning:
         "The previous reply repeated @CHANNEL@ without adding new information, so it was stopped. Do not continue that repetition. Resume the original task from its current facts and take the next concrete step.",
     generationLoopChannelText: "the same text",
@@ -133,8 +142,10 @@ Always adhere to this format for all tool uses to ensure proper parsing and exec
     patchInvalidSentinels: "Invalid patch text - incomplete sentinels. Try breaking it into smaller patches.",
 
     // SpawnTaskHandler
-    spawnTaskFailed:
-        "Spawn task failed: unable to access extension context from parent task. The parent task must have an active controller context.",
+    spawnTaskFailed: "Unable to start the independent task.",
+    spawnTaskInvalidMode: "Invalid mode for spawn_task. Expected 'plan' or 'act'.",
+    spawnTaskAborted: "Task was aborted before spawn could complete.",
+    spawnTaskStarted: `Spawned new @MODE@ task "@TASK@" with ID: @CHILD_ID@. The task has been created in a new editor tab.`,
 
     // SearchFilesToolHandler
     searchNoResults: "Found 0 results.",

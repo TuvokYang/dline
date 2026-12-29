@@ -1,4 +1,5 @@
 // English task progress prompts — key-value pairs only, no code logic.
+import { CHECKLIST_FORMAT } from "./focusChain"
 
 const prompts: Record<string, string> = {
     standardFused: `# TODO LIST MANAGEMENT
@@ -9,7 +10,7 @@ For multi-step work, follow the stored checklist in \`environment_details\` one 
 
 Cover the agreed scope in execution order. Each item names a specific outcome and what will show it is done. Split work that can be accepted independently: do not hide several results under “Implement the feature” or “Test everything”. Group edits, files and commands that serve one result. Do not create an item per file, tool call or tiny edit.
 
-Use a complete \`task_progress\` only for the first list or a genuinely new phase after all stored items are checked. Include a \`# Title\`, optional \`## Section\` headings and at least one non-empty unchecked item. Example:
+Use a complete \`task_progress\` only for the first list or a genuinely new phase after all stored items are checked. ${CHECKLIST_FORMAT} You may include verified completed items. If the initial list was not saved, retry the complete list, not an incremental update. Example:
 
 \`\`\`markdown
 # Save workspace settings
@@ -21,6 +22,8 @@ Use a complete \`task_progress\` only for the first list or a genuinely new phas
 \`\`\`
 
 ## Update Progress
+
+A tool's \`task_progress\` applies only if the call succeeds. For \`execute_command\`, only a confirmed zero exit counts; handing off a running command to the background does not update the list. After a failure, refusal, cancellation or partial result, check the stored list and resend only verified updates that are still missing.
 
 When the current item changes or an outcome is complete, you MUST update \`task_progress\` on the next tool that supports it. Mark an item complete only after confirming its outcome, never on starting work or while its required check is pending. Send exact newly completed lines in order, optionally followed by one exact current unchecked line. Do not skip unfinished items.
 
@@ -65,7 +68,7 @@ For example, if the user also requests a conflict warning before retry, propose 
 
 Compare the result with the latest user request and the Objective. If work remains, start the next checklist and continue. If only the user can unblock progress, ask one focused question. Hand back a plan or report only when requested. Use \`attempt_completion\` only when the entire task is complete and verification is consistent.`,
 
-    paramInstruction: `When the current item or completion state changes, update on the next supported call; otherwise omit task_progress. Send exact newly completed items and at most one exact current item, which can appear alone. Use a full list of independently verifiable outcomes only initially or for a new phase after all items are complete. Never change an unfinished list's structure here.`,
+    paramInstruction: `To start the first list or a new phase after all items are complete, send # Title, ## Section and items with at least one unchecked. Otherwise send only exact newly completed items and at most one exact current item, which can appear alone. Omit if unchanged. Never change an unfinished list's structure here.`,
 }
 
 export default prompts

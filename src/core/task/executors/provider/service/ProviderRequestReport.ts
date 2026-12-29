@@ -155,6 +155,14 @@ export interface ProviderRequestRecord {
     settle(input: ProviderRequestSettlement): Promise<void>
 }
 
+/** Billing increments and a separate absolute window reading, never an additive counter. */
+export interface ProviderUsageReport {
+    readonly kind: "usage"
+    readonly usage: Readonly<Record<string, number>>
+    readonly currency?: string
+    readonly windowTokens?: number | null
+}
+
 /** What a logical request consumed and what its producing attempt left in the conversation. */
 export interface ProviderRequestSettlement {
     /** Tokens and cost every provider attempt consumed, abandoned attempts included. */
@@ -166,6 +174,8 @@ export interface ProviderRequestSettlement {
      * same conversation once, so context occupancy must never sum attempts.
      */
     readonly contextUsage?: Readonly<Record<string, number>>
+    /** The producing attempt's window, or null if its billing cannot measure occupancy. */
+    readonly windowTokens?: number | null
     readonly outcome: ProviderRequestOutcome
     /** Timing of the attempt that produced the reply; absent when no attempt completed its stream. */
     readonly attemptTiming?: ProviderAttemptTiming

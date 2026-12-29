@@ -1,7 +1,9 @@
+export const CHECKLIST_FORMAT = `Start with one \`# Title\`, then one or more \`## Section\` headings. Put every item under a section and give each section at least one non-empty item. At least one item in the list must be unchecked (\`- [ ]\`).`
+
 const prompts: Record<string, string> = {
     initial: `# TODO LIST CREATION REQUIRED
 
-ACT MODE is active. In the next tool call that supports \`task_progress\`, create the initial TODO list with a \`# Title\`, optional \`## Section\` headings, and at least one non-empty \`- [ ]\` item.
+ACT MODE is active. In the next tool call that supports \`task_progress\`, create the initial TODO list. ${CHECKLIST_FORMAT}
 
 Name one verifiable result per item. Separate independent outcomes, not the files or commands needed to achieve each one.
 
@@ -13,13 +15,15 @@ After creation:
 - The full TODO list is shown in \`environment_details\`.`,
 
     listInstructionsRecommended: `
-Create the initial TODO list through \`task_progress\`. Pass the complete list once, with a \`# Title\`, optional \`## Section\` headings, and at least one non-empty \`- [ ]\` item. Afterward, report only exact existing items whose completion state or current-work selection changed.
+For multi-step work, submit the complete initial TODO list through \`task_progress\`. ${CHECKLIST_FORMAT} Once the list is saved, report only exact existing items whose completion state or current-work selection changed.
 
 Use one item per independently verifiable outcome, not one broad phase or one item per file. Example:
 \`\`\`
 # Save workspace settings
+## Editing
 - [ ] Keep unsaved edits visible during refresh
 - [ ] Restore saved values after reopening the workspace
+## Recovery
 - [ ] Verify a failed save preserves the draft for retry
 \`\`\`
 
@@ -52,20 +56,18 @@ Use \`task_progress\` only when completion state or the current work changes:
 
     planModeReminder: `# TODO LIST (RECOMMENDED IN PLAN MODE)
 
-When presenting a finalized plan through \`make_plan\`, create a TODO list with a \`# Title\` and at least one non-empty unchecked item only if no list exists or the old list is fully complete. Otherwise send only a legal incremental update, or omit task_progress if nothing changed.
+When presenting a finalized plan through \`make_plan\`, create a TODO list only if no list exists or the old list is fully complete. ${CHECKLIST_FORMAT} Otherwise send only a legal incremental update, or omit task_progress if nothing changed.
 Changing an unfinished list's structure still requires \`change_todo_list\` and user approval.
 
 @REMINDER@`,
 
     recommended: `# TODO LIST RECOMMENDED
 
-When starting a multi-step task, create a TODO list through \`task_progress\` with a \`# Title\`, optional \`## Section\` headings, and at least one non-empty \`- [ ]\` item.
-
 @LIST_INSTRUCTIONS_RECOMMENDED@`,
 
     apiRequestCount: `# TODO LIST NEEDED
 
-@API_REQUEST_COUNT@ API requests have been made without a TODO list. Create one in the next tool call that supports \`task_progress\`.
+@API_REQUEST_COUNT@ API requests have been made without a TODO list. Create one in the next tool call that supports \`task_progress\`. ${CHECKLIST_FORMAT}
 
 @REMINDER@`,
 
@@ -73,7 +75,7 @@ When starting a multi-step task, create a TODO list through \`task_progress\` wi
 All @TOTAL_ITEMS@ items in the current TODO list are complete. This closes the tracked phase; it does not by itself establish that the user's full task is complete.
 
 Compare the completed phase with the latest user request and the Objective:
-- If work remains to satisfy the user's request, create a new complete checklist for the next phase and continue.
+- If work remains to satisfy the user's request, create a new checklist for the next phase and continue. ${CHECKLIST_FORMAT}
 - If progress depends on a decision only the user can make, ask one focused question.
 - If the user explicitly requested a plan or report for review, use the corresponding tool when it is ready.
 - Use attempt_completion when the entire current task is complete and the relevant verification is consistent.`,
@@ -87,7 +89,8 @@ Compare the completed phase with the latest user request and the Objective:
     ignoredCompletionProgress:
         "Warning: attempt_completion does not support task_progress. The parameter was ignored. Submit TODO updates with a supported tool before attempting completion.",
     tamperingRejected: `TODO list update rejected. The submitted \`task_progress\` changes the stored list structure while unchecked items remain. Continue from the stored TODO list and report only exact existing items whose completion state or current-work selection changed. Use \`change_todo_list\` with user approval to change the structure.`,
-    titleRequired: `TODO list update rejected. A complete checklist requires a top-level \`# Title\`. \`## Section\` headings are optional and cannot replace the title.`,
+    titleRequired: `TODO list update rejected. An item alone cannot start a list. Resubmit the complete list through \`task_progress\`. ${CHECKLIST_FORMAT}`,
+    sectionRequired: `TODO list update rejected. The sections or items are incomplete. Resubmit the complete list through \`task_progress\`. ${CHECKLIST_FORMAT}`,
     uncheckedItemRequired: `TODO list update rejected. A new complete checklist requires at least one non-empty \`- [ ]\` item. A checklist containing only completed items does not start a new work phase.`,
     skipOrderRejected: `TODO list update rejected. Complete items in order. You marked a later item complete while an earlier item remains unchecked. This is the second order violation, so the update was not applied.
 
@@ -111,7 +114,7 @@ Expected items (copy ONE exactly):
 @EXAMPLES@
 
 Complete items in strict order FIRST. If the plan needs to change, use change_todo_list.`,
-    allCompletedAlready: `TODO list update rejected because all stored items are already complete. Compare the completed phase with the user's full Objective. If work remains to satisfy the request, create the next checklist and continue; use \`attempt_completion\` when the entire task is complete and verified.`,
+    allCompletedAlready: `TODO list update rejected because all stored items are already complete. If work remains, submit a complete new list through \`task_progress\`. ${CHECKLIST_FORMAT} Use \`attempt_completion\` when the entire task is complete and verified.`,
     attemptCompletionBlocked: `ATTEMPT_COMPLETION BLOCKED — The TODO list still has unchecked items.
 
 The current checklist is shown above in environment_details. Continue by:
@@ -153,7 +156,7 @@ If the plan genuinely needs to change, use change_todo_list to request user appr
 
 Tools that expose \`task_progress\` can create or update the TODO list shown in \`environment_details\`.
 
-- Create the initial list once with a \`# Title\`, optional \`## Section\` headings, and at least one non-empty \`- [ ]\` item.
+- Create a full list only for the first phase or after all stored items are complete. ${CHECKLIST_FORMAT}
 - During work, report exact newly completed items and at most one exact current \`- [ ]\` item; the current item may be sent by itself.
 - Omit \`task_progress\` when neither completion state nor current work changed. Blank or structurally empty values do not update the list.
 - Do not add, remove, rename, reorder, regroup, or repeat the full list while unchecked items remain.

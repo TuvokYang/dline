@@ -4,10 +4,13 @@
  * Insiders versions are computed from repository history instead of wall-clock
  * time: `major.<odd minor>.<count>`, where `count` is
  * `git rev-list --count B..HEAD` and `B` is the first parent of the earliest
- * `main -> dev` sync merge for the current production `major.minor` line.
+ * `main -> dev` sync merge for the production line paired with the dev package
+ * (`major.(minor - 1)`).
  * Keeping `B` anchored to that line's first sync ensures repeated `main -> dev`
  * syncs within the same production minor (release fixes or hotfix patches)
- * keep Insiders versions strictly monotonic instead of resetting the count.
+ * keep Insiders versions strictly monotonic instead of resetting the count,
+ * and a prepared main line cannot reset an existing dev line before the
+ * operator bumps the dev version explicitly.
  * A sync merge is either the new `sync: bring main <short-main-sha> into dev`
  * subject or a legacy `merge:` commit whose second parent is an ancestor of
  * the main branch tip.
@@ -198,18 +201,30 @@ function matchSyncMerge(merge, mainTip, git) {
     return null
 }
 
+function pairedProductionLine(packageVersion) {
+    const { major, minor } = parseReleaseVersion(packageVersion)
+    if (!isPreReleaseMinor(minor) || minor < 1) {
+        throw new Error(`Insiders version requires an odd-minor development version, but package.json is ${packageVersion}.`)
+    }
+    return `${major}.${minor - 1}`
+}
+
 /**
- * Resolve the main-to-dev sync baseline for the current production minor line.
+ * Resolve the main-to-dev sync baseline for the production line paired with dev.
  *
- * Multiple sync merges for the same production `major.minor` line (for example,
- * a release fix or hotfix patch synced back to `dev`) keep the earliest sync's
- * first parent as `baseline` so Insiders commit counts stay strictly monotonic.
+ * The paired line is the even-minor production line immediately before the dev
+ * package's odd minor (`major.(minor - 1)`). A newer main line that has only
+ * been synced into dev cannot reset the count of the current dev line; changing
+ * the baseline requires an explicit `dev-next --version` bump. Multiple sync
+ * merges for the paired line keep the earliest sync's first parent as
+ * `baseline` so Insiders commit counts stay strictly monotonic.
  *
- * @param {{ commit?: string, git: ReturnType<typeof createGitPort> }} request
+ * @param {{ commit?: string, packageVersion?: string, git: ReturnType<typeof createGitPort> }} request
  */
-export function resolveSyncBaseline({ commit = "HEAD", git }) {
+export function resolveSyncBaseline({ commit = "HEAD", packageVersion, git }) {
     const target = git.resolveCommit(commit)
     assertCompleteHistory(git)
+    const requiredMainLine = packageVersion === undefined ? null : pairedProductionLine(packageVersion)
 
     let mainTip = null
     let mainError = null
@@ -227,15 +242,20 @@ export function resolveSyncBaseline({ commit = "HEAD", git }) {
         const matched = matchSyncMerge(merge, mainTip, git)
         if (!matched) continue
 
-        if (!latest) {
-            latest = matched
+        if (!latest) latest = matched
+        const candidateLine = readMainMinorLine(matched.secondParent, git)
+        if (requiredMainLine !== null) {
+            if (candidateLine !== requiredMainLine) continue
             anchor = matched
-            mainLine = readMainMinorLine(matched.secondParent, git)
+            mainLine = requiredMainLine
+            continue
+        }
+        if (!anchor) {
+            anchor = matched
+            mainLine = candidateLine
             if (!mainLine) break
             continue
         }
-
-        const candidateLine = readMainMinorLine(matched.secondParent, git)
         if (candidateLine !== mainLine) break
         anchor = matched
     }
@@ -253,7 +273,7 @@ export function resolveSyncBaseline({ commit = "HEAD", git }) {
         }
     }
 
-    const detail = mainError ? ` (${mainError.message})` : ""
+    const detail = mainError ? ` (${mainError.message})` : requiredMainLine ? ` for production line ${requiredMainLine}` : ""
     throw new Error(
         `No main → dev sync merge was found in the first-parent history of ${target}${detail}. Cannot compute the Insiders commit-count baseline.`,
     )
@@ -269,7 +289,7 @@ export function computeInsidersState({ packageVersion, commit = "HEAD", git }) {
     if (!isPreReleaseMinor(parsed.minor)) {
         throw new Error(`Insiders version requires an odd-minor development version, but package.json is ${packageVersion}.`)
     }
-    const baseline = resolveSyncBaseline({ commit, git })
+    const baseline = resolveSyncBaseline({ commit, packageVersion, git })
     const count = git.countCommits(baseline.baseline, baseline.commit)
     const version = createInsidersVersion(packageVersion, count)
     return { ...baseline, count, version }

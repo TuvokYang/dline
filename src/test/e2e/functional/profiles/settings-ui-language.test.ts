@@ -83,7 +83,7 @@ e2e(
                 .poll(() => sidebar.locator("#ui-language-dropdown").evaluate((element) => (element as HTMLSelectElement).value))
                 .toBe("auto")
             await expectLanguage(sidebar, "en")
-            const modelPreference = (await settings(dlineDir)).preferredLanguage ?? "English"
+            const modelPreference = (await settings(dlineDir)).preferredLanguage
             const generationRequests = server.openAiRequestCount
             await sidebar.locator("#ui-language-dropdown").evaluate((element) => {
                 element.setAttribute("data-e2e-identity", "original-control")
@@ -103,7 +103,7 @@ e2e(
             await choose(sidebar, "zh-CN")
             await expectLanguage(sidebar, "zh-CN")
             await expect.poll(async () => (await settings(dlineDir)).uiLanguage).toBe("zh-CN")
-            expect((await settings(dlineDir)).preferredLanguage ?? "English").toBe(modelPreference)
+            expect((await settings(dlineDir)).preferredLanguage).toBe(modelPreference)
             expect(server.openAiRequestCount).toBe(generationRequests)
             await quitElectronHost(app)
             app = undefined
@@ -118,7 +118,7 @@ e2e(
             await choose(reopened, "auto")
             await expectLanguage(reopened, "en")
             await expect.poll(async () => (await settings(dlineDir)).uiLanguage).toBe("auto")
-            expect((await settings(dlineDir)).preferredLanguage ?? "English").toBe(modelPreference)
+            expect((await settings(dlineDir)).preferredLanguage).toBe(modelPreference)
 
             // Leave Settings before opening the first panel, as on a fresh English sidebar.
             await reopened.getByRole("button", { name: "Done", exact: true }).click()
@@ -306,6 +306,23 @@ e2e(
     },
 )
 
+function languageRound(requestBody: unknown, input: string) {
+    const { messages } = requestBody as {
+        messages: { role: string; content: string | { text?: string }[] | null }[]
+    }
+    const text = (content: (typeof messages)[number]["content"]) =>
+        Array.isArray(content) ? content.map((part) => part.text).join("\n") : (content ?? "")
+    const system = messages.filter(({ role }) => role === "system" || role === "developer").map((m) => text(m.content))
+    const users = messages
+        .filter(({ role }) => role === "user")
+        .map((m) => text(m.content))
+        .join("\n")
+    expect(users).toContain(input)
+    const tail = users.slice(users.lastIndexOf(input) + input.length)
+    const environment = [...tail.matchAll(/<environment_details>(.*?)<\/environment_details>/gs)].map((match) => match[1])
+    return { system: system.join("\n"), environment: environment.join("\n") }
+}
+
 e2e(
     "Model response language localizes its options and persists Auto independently of the interface",
     async ({ openVSCode, workspaceDir, helper, dlineDir, userDataDir, server }, testInfo) => {
@@ -313,7 +330,11 @@ e2e(
         let app: ElectronApplication | undefined
         let page: Page | undefined
         server.resetOpenAiMock()
-        server.enqueueOpenAiResponses({ type: "tool", name: "qna_respond", arguments: { response: "MODEL_LANGUAGE_AUTO_READY" } })
+        server.enqueueOpenAiResponses(
+            { type: "tool", name: "qna_respond", arguments: { response: "MODEL_LANGUAGE_AUTO_READY" } },
+            { type: "tool", name: "qna_respond", arguments: { response: "MODEL_LANGUAGE_CHANGED" } },
+            { type: "tool", name: "qna_respond", arguments: { response: "MODEL_LANGUAGE_REFRESHED" } },
+        )
         try {
             app = await openVSCode(workspaceDir, {}, { locale: "en" })
             page = await app.firstWindow()
@@ -323,6 +344,7 @@ e2e(
             await general(page, sidebar)
             const model = sidebar.locator("#preferred-language-dropdown")
             await expect(model).toHaveAccessibleName("Model response language")
+            await expect(model.locator('[slot="selected-value"]')).toHaveText("Auto")
             await expect(model.locator('vscode-option[value="Simplified Chinese - 简体中文"]')).toHaveText("Simplified Chinese")
             await model.click()
             await model.getByRole("option", { name: "Simplified Chinese", exact: true }).click()
@@ -342,17 +364,46 @@ e2e(
             await expect(model.locator('[slot="selected-value"]')).toHaveText("Auto")
             expect((await settings(dlineDir)).preferredLanguage).toBe("auto")
             await sidebar.getByRole("button", { name: "Done", exact: true }).click()
-            const userText = "请检查自动语言偏好，保留这条中文消息原文。"
-            await sidebar.getByTestId("chat-input").fill(userText)
-            await sidebar.getByTestId("send-button").click()
-            await expect(sidebar.getByText("MODEL_LANGUAGE_AUTO_READY", { exact: true })).toBeVisible()
-            const request = server.getMockConsumptions("openai-compatible-chat")[0]
-            const body = request.requestBody as { messages: Array<{ role: string; content: unknown }> }
-            const system = JSON.stringify(
-                body.messages.filter((message) => message.role === "system" || message.role === "developer"),
-            )
-            expect(JSON.stringify(body.messages.filter((message) => message.role === "user"))).toContain(userText)
-            expect(request.contractError).toBeUndefined()
+            const send = async (input: string, response: string) => {
+                await sidebar.getByTestId("chat-input").fill(input)
+                await sidebar.getByTestId("send-button").click()
+                await expect(sidebar.getByText(response, { exact: true })).toBeVisible()
+                const request = server.getMockConsumptions("openai-compatible-chat").at(-1)!
+                expect(request.contractError).toBeUndefined()
+                return languageRound(request.requestBody, input)
+            }
+            const initial = await send("请检查自动语言偏好，保留这条中文消息原文。", "MODEL_LANGUAGE_AUTO_READY")
+            expect(initial.system).toMatch(/# Preferred Language\s+Auto:/)
+            expect(initial.environment).not.toContain("# Preferred Language")
+            const refresh = sidebar.getByRole("button", { name: "Refresh Prompt Cache", exact: true })
+            const warning = refresh.getByTestId("prompt-freshness-warning")
+            await expect(refresh).toBeVisible()
+            await expect(warning).toHaveCount(0)
+
+            await general(page, sidebar)
+            await model.click()
+            await model.getByRole("option", { name: "Simplified Chinese", exact: true }).click()
+            await expect(model.locator('[slot="selected-value"]')).toHaveText("Simplified Chinese")
+            await sidebar.getByRole("button", { name: "Done", exact: true }).click()
+            await expect(warning).toBeVisible()
+            await refresh.hover()
+            await expect(sidebar.getByRole("tooltip")).toContainText("Model response language changed")
+            const changed = await send("Check the language update.", "MODEL_LANGUAGE_CHANGED")
+            expect(changed.system).toBe(initial.system)
+            expect(changed.environment).toMatch(/# Preferred Language\s+.*zh-CN/)
+
+            await refresh.click()
+            await sidebar.getByRole("dialog").getByRole("button", { name: "Confirm", exact: true }).click()
+            await expect(warning).toHaveCount(0)
+            const refreshed = await send("Check the refreshed prompt.", "MODEL_LANGUAGE_REFRESHED")
+            expect(refreshed.system).toMatch(/# Preferred Language\s+.*zh-CN/)
+            expect(refreshed.environment).not.toContain("# Preferred Language")
+            await general(page, sidebar)
+            await model.click()
+            await model.getByRole("option", { name: "Auto", exact: true }).click()
+            await expect.poll(async () => (await settings(dlineDir)).preferredLanguage).toBe("auto")
+            await sidebar.getByRole("button", { name: "Done", exact: true }).click()
+            await expect(warning).toBeVisible()
             await quitElectronHost(app)
             app = undefined
             app = await openVSCode(workspaceDir, {}, { locale: "en" })

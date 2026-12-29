@@ -41,7 +41,7 @@ export interface ActiveTaskSessionOptions {
     readonly inputQueue: InputQueueApplicationPort
     /** Resolves a draft's persisted resource parts when a receiver that reads flat attachments consumes it. */
     readonly draftAttachments?: DraftAttachmentPort
-    /** Keeps the draft a Mode or Profile switch carries until the dialog it answers takes it. */
+    /** Keeps the draft a Mode switch carries until the dialog it answers takes it. */
     readonly transitionDrafts?: TransitionDraftApplication
     readonly owners: TaskSessionOwners
     /** Where an approval response records the feedback its tool block must carry. */

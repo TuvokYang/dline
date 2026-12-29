@@ -141,6 +141,8 @@ describe("AntigravityHandler (Mode A)", () => {
             .map((c) => String(c.text))
             .join("")
         expect(text).toContain('"optionId":"reject_once"')
+        // This server returns a billable turn without a window notification.
+        expect(chunks.find((chunk) => chunk.type === "usage")).toMatchObject({ windowTokens: null, cacheReadTokens: 60 })
     })
 
     it("cancels cleanly via session/cancel when aborted mid-turn", async () => {
@@ -213,6 +215,32 @@ describe("AntigravityHandler (Mode A)", () => {
             cacheWritePrice: 0.5,
             cacheReadPrice: 0.25,
         })
+    })
+
+    it("uses the effective context window for ACP compaction and only reuses processes with the same threshold", async () => {
+        process.env.FAKE_AGY_VERSION = "1.6.0"
+        process.env.FAKE_AGY_SCENARIO = "window_probe"
+        process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE = "80%"
+        const taskNamespace = "task-window-override"
+        const launch = async (contextWindow: number, telemetryRole: "task" | "compaction") => {
+            const handler = new AntigravityHandler({
+                profile: buildProfile({}, { capabilities: { contextWindow, maxTokens: 16_384 } }),
+                mode: "act",
+                ulid: taskNamespace,
+            })
+            const chunks = await collectChunks(
+                handler.createMessage("SYS", [{ role: "user", content: "Hello" }], undefined, { taskNamespace, telemetryRole }),
+            )
+            return JSON.parse(String(chunks.find((chunk) => chunk.type === "text")?.text)) as { pid: number; threshold: string }
+        }
+
+        const initial = await launch(600_000, "task")
+        expect(initial.threshold).toBe("600000")
+        expect(await launch(600_000, "compaction")).toEqual(initial)
+        const changed = await launch(456_789, "task")
+        expect(changed.threshold).toBe("456789")
+        expect(changed.pid).not.toBe(initial.pid)
+        expect(process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE).toBe("80%")
     })
 
     it("applies antigravity.reasoning via thought_level setConfigOption and resets session when reasoning changes", async () => {
@@ -526,6 +554,7 @@ describe("AntigravityHandler (Mode A)", () => {
             .join("")
         expect(turn1Chunks.find((c) => c.type === "usage")).toEqual({
             type: "usage",
+            windowTokens: 120,
             inputTokens: 100,
             outputTokens: 20,
             cacheReadTokens: 0,
@@ -543,6 +572,7 @@ describe("AntigravityHandler (Mode A)", () => {
         )
         expect(turn2Chunks.find((c) => c.type === "usage")).toEqual({
             type: "usage",
+            windowTokens: 120,
             inputTokens: 40,
             outputTokens: 25,
             cacheReadTokens: 80,
@@ -565,6 +595,7 @@ describe("AntigravityHandler (Mode A)", () => {
         )
         expect(fallbackChunks.find((c) => c.type === "usage")).toEqual({
             type: "usage",
+            windowTokens: 120,
             inputTokens: 120,
             outputTokens: 0,
             stopReason: "end_turn",
@@ -852,9 +883,9 @@ describe("AntigravityHandler (Mode A)", () => {
         expect(Number(fallbackUsage?.totalCost)).toBeGreaterThan(0)
     })
 
-    it("enforces a 300s stream idle timeout floor and reports transport activity across multi-batch uploads", async () => {
+    it("tracks upload activity without carrying an upload's window measurement into the final batch", async () => {
         process.env.FAKE_AGY_VERSION = "1.6.0"
-        process.env.FAKE_AGY_SCENARIO = "normal"
+        process.env.FAKE_AGY_SCENARIO = "upload_window_only"
 
         const handler = new AntigravityHandler({
             profile: buildProfile({ modelId: "gemini-4-neon" }),
@@ -881,6 +912,7 @@ describe("AntigravityHandler (Mode A)", () => {
             .join("")
         expect(replyText).toContain("turn=3")
         expect(activitySignals).toBeGreaterThan(0)
+        expect(chunks.filter((chunk) => chunk.type === "usage")).toMatchObject([{ windowTokens: null, cacheReadTokens: 80 }])
     })
 
     it("reuses the live task ACP session for matching-prefix compaction and closes it afterward", async () => {

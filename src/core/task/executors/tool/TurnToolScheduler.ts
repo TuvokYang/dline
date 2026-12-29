@@ -57,6 +57,8 @@ export class TurnToolScheduler {
         const outcome = turn.pool.submit({
             dlineTid: input.block.blockId,
             index: input.block.index,
+            // Serial turns use one permit across all resources, including commands.
+            pool: input.mode === "parallel" ? input.block.pool : "tool",
             lanes: input.block.lanes,
             isTurnEnding: input.block.turnEnding,
             run: input.run,

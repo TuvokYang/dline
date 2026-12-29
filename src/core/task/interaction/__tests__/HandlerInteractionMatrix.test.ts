@@ -28,8 +28,9 @@ vi.mock("@core/prompts/i18n", () => ({
     renderPrompt: vi.fn(() => "prompt"),
 }))
 
-vi.mock("@core/prompts/responses", () => ({
+vi.mock("@core/prompts/responses", async (importOriginal) => ({
     formatResponse: {
+        ...(await importOriginal<typeof import("@core/prompts/responses")>()).formatResponse,
         toolResult: vi.fn((text: string) => text),
         toolDenied: vi.fn(() => "denied"),
         invalidFollowup: () => "invalid follow-up",

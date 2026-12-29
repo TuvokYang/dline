@@ -1,13 +1,13 @@
 import { resolveProvider } from "@core/api/provider-resolution"
 import type { ToolUse } from "@core/assistant-message"
 import { resolveWorkspacePath } from "@core/workspace"
-import { parseSourceCodeForDefinitionsTopLevel } from "@services/tree-sitter"
+import { type DefinitionScan, parseSourceCodeForDefinitionsTopLevel } from "@services/tree-sitter"
 import { getReadablePath, isLocatedInWorkspace } from "@utils/path"
 import { formatResponse } from "@/core/prompts/responses"
 import { telemetryService } from "@/services/telemetry"
 import { DlineDefaultTool } from "@/shared/tools"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
-import type { ToolResponse } from "../ToolResponse"
 import type { ToolValidator } from "../ToolValidator"
 import type { TaskConfig } from "../types/TaskConfig"
 import type { StronglyTypedUIHelpers } from "../types/UIHelpers"
@@ -42,7 +42,7 @@ export class ListCodeDefinitionNamesToolHandler implements IFullyManagedTool {
         await uiHelpers.say("tool", partialMessage, undefined, undefined, true, block.ts)
     }
 
-    async execute(config: TaskConfig, block: ToolUse): Promise<ToolResponse> {
+    async execute(config: TaskConfig, block: ToolUse): Promise<ToolHandlerResult> {
         const relDirPath: string | undefined = block.params.path
 
         // Extract provider using the proven pattern from ReportBugHandler
@@ -74,7 +74,7 @@ export class ListCodeDefinitionNamesToolHandler implements IFullyManagedTool {
         // crashing the task.
         let absolutePath: string
         let displayPath: string
-        let result: string
+        let result: DefinitionScan
         try {
             const pathResult = resolveWorkspacePath(config, relDirPath, "ListCodeDefinitionNamesToolHandler.execute")
             ;({ absolutePath, displayPath } =
@@ -86,16 +86,9 @@ export class ListCodeDefinitionNamesToolHandler implements IFullyManagedTool {
             return formatResponse.toolError(`Error listing code definitions: ${errorMessage}`)
         }
 
-        // parseSourceCodeForDefinitionsTopLevel returns error strings for file paths
-        // and non-existent directories rather than throwing. Check for these error
-        // conditions and increment the counter so repeated failures accumulate.
-        const isErrorResult =
-            result.includes("provided path is a file, not a directory") ||
-            result.includes("does not exist or you do not have permission")
-
-        if (isErrorResult) {
+        if (result.status === "failed") {
             config.taskState.consecutiveMistakeCount++
-            return formatResponse.toolError(result)
+            return formatResponse.toolError(result.text)
         }
 
         // Only reset after a successful operation so repeated failures
@@ -106,7 +99,7 @@ export class ListCodeDefinitionNamesToolHandler implements IFullyManagedTool {
         const sharedMessageProps = {
             tool: "listCodeDefinitionNames",
             path: getReadablePath(config.cwd, displayPath),
-            content: result,
+            content: result.text,
             operationIsLocatedInWorkspace: await isLocatedInWorkspace(relDirPath),
         }
 
@@ -125,6 +118,6 @@ export class ListCodeDefinitionNamesToolHandler implements IFullyManagedTool {
             undefined,
             block.isNativeToolCall,
         )
-        return result
+        return result.status === "completed" ? toolSuccess(result.text) : result.text
     }
 }

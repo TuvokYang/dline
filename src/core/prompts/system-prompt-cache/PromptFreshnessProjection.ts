@@ -26,6 +26,7 @@ const PROMPT_FRESHNESS_SETTINGS_KEYS = new Set<SettingsKey>([
     "localWebSearchEngine",
     "mcpEnabled",
     "mcpToolsOnDemandEnabled",
+    "preferredLanguage",
     "searxngSearchUrl",
     "subagentsEnabled",
 ])
@@ -91,10 +92,11 @@ export function buildPromptFreshnessBaseline(
     const viewport = browserEnabled ? context.browserSettings?.viewport : undefined
     const webToolsVisible = standardProfile && context.clineWebToolsEnabled === true
     return {
-        schemaVersion: 4,
+        schemaVersion: 5,
         providerId: context.providerInfo.providerId,
         modelId: context.providerInfo.model.id,
         promptProfile: context.promptProfile,
+        preferredLanguageHash: hashPromptContent(context.preferredLanguageInstructions ?? ""),
         transport: context.enableNativeToolCalls === true ? "native" : "xml",
         parallelToolsEnabled: allowsParallelTools(context),
         imageGenerationAvailable: context.imageGenerationAvailable === true,
@@ -141,6 +143,9 @@ export function comparePromptFreshness(
     if (frozen.providerId !== current.providerId) addChange(changes, "provider", "Provider changed")
     if (frozen.modelId !== current.modelId) addChange(changes, "model", "Model changed")
     if (frozen.promptProfile !== current.promptProfile) addChange(changes, "prompt_profile", "Prompt profile changed")
+    if (frozen.preferredLanguageHash !== current.preferredLanguageHash) {
+        addChange(changes, "preferred_language", "Model response language changed")
+    }
     if (frozen.transport !== current.transport || frozen.parallelToolsEnabled !== current.parallelToolsEnabled) {
         addChange(changes, "native_tools", "Tool calling settings changed")
     }

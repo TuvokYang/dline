@@ -1,19 +1,23 @@
 import type { ApiHandler } from "@core/api"
 import { collectContextWindowRequestPressures, readContextTokens } from "@core/context/context-management/context-pressure"
 import { resolveCompatibleHistoryAction } from "@core/controller/task/awaitDispatchableDialog"
+import { cancelPreparation } from "@core/IdlePreparation"
 import type { IgnoreController } from "@core/ignore/IgnoreController"
 import { LOCAL_WEB_SEARCH_ROUTING_PLAN } from "@core/prompts/__tests__/web-search-routing-fixtures"
 import { newTaskToolResponse } from "@core/prompts/commands"
 import { PromptProfile } from "@core/prompts/profiles/types"
 import { DEFAULT_AUTO_APPROVAL_SETTINGS } from "@shared/AutoApprovalSettings"
+import { getContextWindowIndicatorTotalTokens } from "@shared/context-window-indicator"
 import type { UiMessage } from "@shared/ExtensionMessage"
+import { getLastApiReqTotalTokens } from "@shared/getApiMetrics"
 import type { ClineStorageMessage } from "@shared/messages/content"
 import { DlineDefaultTool } from "@shared/tools"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { FinalContextWindowGuard } from "../../compaction/FinalContextWindowGuard"
 import { parseDurableToolResult, replayDurableToolResult } from "../../DurableToolResult"
 import { RoundMaterialComposer } from "../../executors/compose/RoundMaterialComposer"
 import { ProductionProviderAdapter } from "../../executors/provider/ProductionProviderAdapter"
+import { ProviderCommandExecutor } from "../../executors/provider/ProviderCommandExecutor"
 import { DefaultProductionProviderService } from "../../executors/provider/service/DefaultProductionProviderService"
 import { JournalConversationView } from "../../executors/provider/service/JournalConversationView"
 import { ProviderJournalMessageMaterializer } from "../../executors/provider/service/ProviderJournalMessageMaterializer"
@@ -24,15 +28,19 @@ import { TurnToolScheduler } from "../../executors/tool/TurnToolScheduler"
 import { TaskTurnAuthority } from "../../explicit-instructions/TurnAuthority"
 import type { ExplicitInstructionDeclaration } from "../../explicit-instructions/types"
 import { createInitialTaskState, hydrate, type TaskState, type TransitionResult, transition } from "../../kernel"
+import type { MessageStateHandler } from "../../message-state"
 import { deriveNewTaskFeedbackContinuation } from "../../new-task/new-task-continuation"
 import { restoreExplicitApprovals } from "../../new-task/restored-new-task-approval"
-import { InMemoryConversationJournal, InMemoryTaskPayloadStore } from "../../stores"
+import { PromptCacheHealthTracker } from "../../prompt-cache/PromptCacheHealthTracker"
+import { InMemoryConversationJournal, InMemoryTaskPayloadStore, InMemoryTaskViewPort } from "../../stores"
 import { decodeTaskPayload, encodeTaskPayload } from "../../stores/payload/TaskPayloadCodec"
 import type { ProviderDraftEnvelope, ToolInvocationEnvelope } from "../../stores/payload/TaskPayloadEnvelopes"
 import { ToolValidator } from "../../tools/ToolValidator"
 import type { TaskConfig } from "../../tools/types/TaskConfig"
 import { projectHistoryDisplayState } from "../../view/canonical/projectHistoryDisplayState"
+import { type ContextUsageTarget, TaskContextUsageProjection } from "../TaskContextUsageProjection"
 import { TaskProviderRequestFactory, type TaskProviderRequestFactoryOptions } from "../TaskProviderRequestFactory"
+import { TaskProviderRequestReporter } from "../TaskProviderRequestReporter"
 
 function session({
     window = 128_000,
@@ -76,7 +84,7 @@ function session({
         if (input.validateCredentials && config.revoked) throw new Error("revoked")
         api = handler(config.window)
     })
-    const factory = new TaskProviderRequestFactory({
+    const factoryOptions = {
         taskId: "one",
         taskIncarnationId: "opening",
         generation: () => config.generation,
@@ -104,7 +112,9 @@ function session({
         readAdmissionSnapshot: vi.fn(),
         ...admission,
         recheck: (...args: Parameters<FinalContextWindowGuard["recheck"]>) => guard.recheck(...args),
-    } as unknown as TaskProviderRequestFactoryOptions)
+    } as unknown as TaskProviderRequestFactoryOptions
+    const factory = new TaskProviderRequestFactory(factoryOptions)
+    onTestFinished(() => cancelPreparation(factoryOptions.prompt))
     const guard = new FinalContextWindowGuard({
         taskId: "one",
         frames: factory,
@@ -131,6 +141,102 @@ function session({
     }
     return { build, rebuild, config, preview, factory, guard, requestRows, signal, current: () => api }
 }
+
+it.each([
+    { windowTokens: 320, retry: false },
+    { windowTokens: null, retry: false },
+    { windowTokens: undefined, retry: false },
+    { windowTokens: 800, retry: true },
+])("separates billing from window $windowTokens through replay (retry: $retry)", async ({ windowTokens, retry }) => {
+    const billing = { inputTokens: 21, cacheReadTokens: 140_000, outputTokens: 500 }
+    let discarded = false
+    const s = session({
+        createMessage: async function* () {
+            if (retry && !discarded) {
+                discarded = true
+                yield { type: "usage", inputTokens: 7, outputTokens: 0, windowTokens: 700 }
+                throw Object.assign(new Error("Interrupted stream"), { status: 503 })
+            }
+            yield { type: "text", text: "abcd" }
+            yield { type: "text", text: "efgh" }
+            yield { type: "usage", ...billing, windowTokens }
+        },
+    })
+    const payloads = new InMemoryTaskPayloadStore()
+    const draftRef = await payloads.put(encodeTaskPayload({ ...(await s.preview(1)), turnId: "round" }))
+    const opening = s.guard.admittedRequest()!
+    const target: ContextUsageTarget = {}
+    const displayed: number[] = []
+    const usage = new TaskContextUsageProjection({
+        taskId: "one",
+        target,
+        scope: () => ({ mode: "act", contextWindow: 128_000 }),
+        publish: async () => {
+            displayed.push(getContextWindowIndicatorTotalTokens(target.contextWindowIndicator!))
+        },
+    })
+    const rows = s.requestRows
+    const pressure = vi.fn()
+    const telemetry = vi.fn()
+    let ts = 0
+    const reporter = new TaskProviderRequestReporter({
+        api: () => s.current() as unknown as ApiHandler,
+        nextPresentationId: () => ++ts,
+        admittedRequest: () => opening,
+        messages: {
+            clineMessages: rows,
+            addToClineMessages: async (row: UiMessage) => rows.push(row),
+            updateClineMessage: async (index: number, patch: Partial<UiMessage>) => Object.assign(rows[index], patch),
+            flushMessageUpdate: async () => undefined,
+            removeMessagesByTs: async (ids: number[]) => {
+                rows.splice(0, rows.length, ...rows.filter((row) => !ids.includes(row.ts)))
+            },
+        } as unknown as MessageStateHandler,
+        usage,
+        pressure: { observe: pressure },
+        promptCache: new PromptCacheHealthTracker("one", { debug: vi.fn(), warn: vi.fn() }),
+        usageTelemetry: { record: telemetry },
+    })
+    const adapter = new ProductionProviderAdapter({
+        payloads,
+        service: new DefaultProductionProviderService({
+            requests: s.factory,
+            retry: { maxAttempts: 1, delayMs: () => 0, wait: async () => "send" },
+        }),
+    })
+    const executor = new ProviderCommandExecutor(
+        "one",
+        adapter,
+        new InMemoryConversationJournal(),
+        new InMemoryTaskViewPort(),
+        { submit: async () => ({ kind: "accepted" }) },
+        undefined,
+        reporter,
+    )
+    await executor.execute({
+        type: "provider.start",
+        commandId: "send",
+        originRevision: 1,
+        generation: 1,
+        turnId: "round",
+        draftRef,
+    })
+    usage.committed(createInitialTaskState("one"))
+    const tokensIn = retry ? 28 : 21
+    expect(telemetry).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: tokensIn, cacheReadTokens: 140_000 }))
+    expect(JSON.parse(rows[0].text!)).toMatchObject({ tokensIn, cacheReads: 140_000, tokensOut: 500 })
+    const measured = windowTokens === undefined ? 140_521 : windowTokens
+    const expected = measured ?? opening.projectedUsageTokens + 2
+    expect(getContextWindowIndicatorTotalTokens(target.contextWindowIndicator!)).toBe(expected)
+    expect(displayed.length).toBeGreaterThan(0)
+    if (windowTokens !== undefined) expect(Math.max(...displayed)).toBeLessThan(128_000)
+    expect(pressure).toHaveBeenCalledWith(expect.objectContaining({ contextTokens: measured ?? 0 }))
+    const restored = collectContextWindowRequestPressures(rows)[0]
+    expect(restored.contextTokensSource).toBe(measured === null ? "estimate" : "provider")
+    expect(restored.actualInputTokens).toBe(windowTokens === undefined ? 140_021 : undefined)
+    expect(readContextTokens(rows[0].text)).toBe(measured ?? 0)
+    expect(getLastApiReqTotalTokens(rows)).toBe(measured ?? 0)
+})
 
 it("replays the same draft after the provider exhausts its output budget without charging its failed output to the replay", async () => {
     const text = "x".repeat(2_788_000)
@@ -283,7 +389,7 @@ function accepted(result: TransitionResult) {
 }
 
 /** Use the durable draft, both provider adapters and the real planner. Only the provider stream is synthetic. */
-async function proposalRound(
+async function toolRound(
     declarations: readonly ExplicitInstructionDeclaration[],
     options: {
         text?: string
@@ -357,9 +463,10 @@ async function proposalRound(
             }) as unknown as TaskConfig,
     }
     const execution = new DefaultProductionToolExecutionService({ taskId: "one", config, runtime: tools })
+    const partialBlocks: unknown[] = []
     for await (const chunk of adapter.start({ draftRef, signal: s.signal, turnId })) {
         if (chunk.kind === "partial" && chunk.projection?.kind === "provider.tool_partial") {
-            expect(chunk.projection.block).toBeUndefined()
+            partialBlocks.push(chunk.projection.block)
         }
         if (chunk.kind !== "final") continue
         const { watermark } = await journal.append({
@@ -400,9 +507,15 @@ async function proposalRound(
                 surface: createDeniedSurface("detached_domain"),
                 invocation: calls[index],
             })
-        return { ...ready, calls, authority, payloads, journal, tools, run }
+        return { ...ready, calls, authority, payloads, journal, tools, run, partialBlocks }
     }
     throw new Error("Missing provider reply")
+}
+
+async function proposalRound(...args: Parameters<typeof toolRound>) {
+    const round = await toolRound(...args)
+    for (const block of round.partialBlocks) expect(block).toBeUndefined()
+    return round
 }
 
 function answerProposal(state: TaskState, blockId: string, actionId: "approve" | "reject") {
@@ -440,6 +553,57 @@ function answerProposal(state: TaskState, blockId: string, actionId: "approve" |
         }),
     )
 }
+
+it("preserves parallel scheduling and separate terminal capacity through the provider and approval paths", async () => {
+    const text = [
+        "<read_file><path>fixture.ts</path></read_file>",
+        ...["alpha", "bravo"].map((task) => `<use_subagent><task>${task}</task><context>Review</context></use_subagent>`),
+        ...["first", "second"].map(
+            (command) =>
+                `<execute_command><command>${command}</command><requires_approval>false</requires_approval><background>true</background></execute_command>`,
+        ),
+    ].join("\n")
+    const round = await toolRound([], { text })
+    expect(round.partialBlocks).toContainEqual(expect.objectContaining({ name: "read_file", partial: true }))
+    expect(round.calls.map((call) => call.toolName)).toEqual([
+        "read_file",
+        "use_subagent",
+        "use_subagent",
+        "execute_command",
+        "execute_command",
+    ])
+    let state = round.state
+    const scheduler = new TurnToolScheduler({ readConfiguredLimit: () => 3 })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const started: string[] = []
+    const jobs: Promise<unknown>[] = []
+    try {
+        for (const command of round.commands) {
+            if (command.type !== "approval.evaluate") throw new Error(`Unexpected command: ${command.type}`)
+            const approved = accepted(transition(state, { ...command, type: "approval.evaluated", approved: true }))
+            state = approved.state
+            const [run] = approved.commands
+            if (run.type !== "tool.run") throw new Error(`Unexpected command: ${run.type}`)
+            const [block] = run.blocks
+            jobs.push(
+                scheduler.schedule({
+                    turnId: run.turnId,
+                    mode: run.mode,
+                    block,
+                    run: async () => {
+                        started.push(block.blockId)
+                        await held
+                    },
+                }),
+            )
+        }
+        await vi.waitFor(() => expect(started).toEqual(round.calls.map((call) => call.dlineTid)))
+    } finally {
+        release()
+        await Promise.all(jobs)
+    }
+})
 
 describe("explicit proposal admission", () => {
     it("accepts the published new_task usage and example only with a current grant", async () => {

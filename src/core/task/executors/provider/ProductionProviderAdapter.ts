@@ -1,5 +1,5 @@
 import type { ClineAssistantContent } from "@shared/messages/content"
-import type { GenerationLoopChannel, ProviderTurnPlan } from "../../kernel"
+import { type GenerationLoopChannel, type ProviderTurnPlan, toolPool } from "../../kernel"
 import type { TaskPayloadStore } from "../../stores"
 import { decodeTaskPayload, encodeTaskPayload } from "../../stores/payload/TaskPayloadCodec"
 import type {
@@ -15,7 +15,12 @@ import type {
     ProviderExecutionPort,
     ProviderReplyPresentationRows,
 } from "./ProviderCommandExecutor"
-import type { ProviderAttemptTiming, ProviderReceivingEstimate, ProviderRetryNotice } from "./service/ProviderRequestReport"
+import type {
+    ProviderAttemptTiming,
+    ProviderReceivingEstimate,
+    ProviderRetryNotice,
+    ProviderUsageReport,
+} from "./service/ProviderRequestReport"
 
 export type ProductionProviderChunk =
     | {
@@ -27,7 +32,7 @@ export type ProductionProviderChunk =
           readonly replyRows?: ProviderReplyPresentationRows
           readonly projection?: Readonly<Record<string, unknown>>
       }
-    | { readonly kind: "usage"; readonly usage: Readonly<Record<string, number>>; readonly currency?: string }
+    | ProviderUsageReport
     /** How much the streaming response occupies so far. */
     | ({ readonly kind: "receiving" } & ProviderReceivingEstimate)
     /** The request failed before its first chunk and will be sent again. */
@@ -171,6 +176,7 @@ export class ProductionProviderAdapter implements ProviderExecutionPort {
                     blockId: block.blockId,
                     attempt: block.attempt,
                     index: block.index,
+                    pool: toolPool(block.invocation.toolName),
                     lanes: block.lanes,
                     turnEnding: block.turnEnding,
                     ...(block.disposition ? { disposition: block.disposition } : {}),

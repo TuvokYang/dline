@@ -1,4 +1,16 @@
+import type { ToolPool } from "../types"
+import { KernelToolId } from "./tool-identities"
 import { lanesAreCompatible, type ToolLane } from "./tool-lanes"
+
+/** Keep the previous per-turn ceiling for terminal calls, independent of ordinary tools. */
+export const TERMINAL_CALL_LIMIT = 32
+
+/** Stopping a command must not wait for a launch permit held by that command. */
+export function toolPool(name: string): ToolPool {
+    if (name === KernelToolId.BASH) return "terminal"
+    if (name === KernelToolId.KILL_COMMAND) return "terminal_control"
+    return "tool"
+}
 
 /**
  * One block as the admission decision sees it.
@@ -8,6 +20,7 @@ import { lanesAreCompatible, type ToolLane } from "./tool-lanes"
  * cannot see handlers, services or anything it could mutate.
  */
 export interface AdmissionBlock {
+    readonly pool?: ToolPool
     /** Dline trace identity; the stable key for the block. */
     dlineTid: string
     /** Position in the assistant's tool-call order. */
@@ -24,7 +37,7 @@ export interface AdmissionInput {
     pending: readonly AdmissionBlock[]
     /** Blocks currently executing. */
     running: readonly AdmissionBlock[]
-    /** Maximum concurrent executions permitted now. */
+    /** Live limit for ordinary tools, or the single shared slot of a serial turn. */
     limit: number
     /**
      * True when blocks earlier in the turn have not reached a terminal phase.
@@ -61,10 +74,8 @@ export interface AdmissionResult {
  * scheduling authority to live in reducer-visible state rather than in a
  * scheduler's private fields.
  *
- * Blocks are considered in assistant order, so a block that has waited longer
- * is offered a slot before a later one. Refusing a block never skips past it to
- * a cheaper candidate: the lane check would otherwise let a steady stream of
- * unrestricted work starve an older block waiting on a busy lane.
+ * Calls share one ordered queue and drain barrier. Capacity is local to a pool;
+ * lane conflicts still apply across pools.
  *
  * @param input Pending and running blocks, the current limit, and drain state.
  * @returns The blocks to admit and the blocks to keep waiting.
@@ -78,7 +89,12 @@ export function decideAdmission(input: AdmissionInput): AdmissionResult {
     // would turn a misconfigured limit into unlimited concurrency.
     const limit = Number.isFinite(input.limit) ? Math.max(0, Math.floor(input.limit)) : 0
     const heldLanes: ToolLane[][] = input.running.map((block) => [...block.lanes])
-    let occupied = input.running.length
+    const available: Record<ToolPool, number> = {
+        tool: limit,
+        terminal: TERMINAL_CALL_LIMIT,
+        terminal_control: TERMINAL_CALL_LIMIT,
+    }
+    for (const block of input.running) available[block.pool ?? "tool"]--
 
     const ordered = [...input.pending].sort((a, b) => a.index - b.index)
     // A lane blocked for one candidate stays blocked for every later candidate,
@@ -111,14 +127,13 @@ export function decideAdmission(input: AdmissionInput): AdmissionResult {
             // still be running or outstanding when it starts — and nothing
             // pending may start beside it either, whether that pending work was
             // admitted in this pass or merely refused for capacity.
-            const outstanding = occupied > 0 || admit.length > 0 || refuse.length > 0 || input.hasUnfinishedEarlierWork === true
+            const outstanding = !poolHasDrained(input) || admit.length > 0 || refuse.length > 0
             turnEndingReached = true
             if (outstanding) {
                 refuse.push({ block, reason: "awaiting_drain" })
                 continue
             }
             admit.push(block)
-            occupied += 1
             continue
         }
 
@@ -127,7 +142,9 @@ export function decideAdmission(input: AdmissionInput): AdmissionResult {
             continue
         }
 
-        if (occupied >= limit) {
+        const pool = block.pool ?? "tool"
+        if (available[pool] <= 0) {
+            for (const lane of block.lanes) blockedLanes.add(lane)
             refuse.push({ block, reason: "limit_reached" })
             continue
         }
@@ -149,7 +166,7 @@ export function decideAdmission(input: AdmissionInput): AdmissionResult {
 
         admit.push(block)
         heldLanes.push([...block.lanes])
-        occupied += 1
+        available[pool]--
     }
 
     return { admit, refuse }

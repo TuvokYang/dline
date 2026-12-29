@@ -17,12 +17,17 @@ import { DEFAULT_MAX_PARALLEL_SUBAGENTS, DEFAULT_MAX_PARALLEL_TOOL_CALLS } from 
 import { DEFAULT_ENVIRONMENT_RESET_INTERVAL, normalizeEnvironmentResetInterval } from "@shared/environment-reset"
 import { DEFAULT_FOCUS_CHAIN_SETTINGS, FocusChainSettings } from "@shared/FocusChainSettings"
 import { HistoryItem } from "@shared/HistoryItem"
+import { AUTO_LANGUAGE_PREFERENCE } from "@shared/Languages"
 import { DEFAULT_MCP_DISPLAY_MODE, McpDisplayMode } from "@shared/McpDisplayMode"
 import { WorkspaceRoot } from "@shared/multi-root/types"
 import { GlobalInstructionsFile } from "@shared/remote-config/schema"
 import { Mode } from "@shared/storage/types"
 import { TelemetrySetting } from "@shared/TelemetrySetting"
-import { DEFAULT_TERMINAL_COMMAND_HANDOFF_SECONDS, DEFAULT_TERMINAL_COMMAND_TIMEOUT_SECONDS } from "@shared/terminal-settings"
+import {
+    DEFAULT_TERMINAL_COMMAND_HANDOFF_SECONDS,
+    DEFAULT_TERMINAL_COMMAND_TIMEOUT_SECONDS,
+    DEFAULT_TERMINAL_EXECUTION_MODE,
+} from "@shared/terminal-settings"
 import { DEFAULT_UI_LANGUAGE_PREFERENCE, normalizeUiLanguagePreference, type UiLanguagePreference } from "@shared/UiLanguage"
 import { UserInfo } from "@shared/UserInfo"
 import { DEFAULT_LOCAL_SEARCH_ENGINE, type LocalSearchEngineId } from "@shared/web-search"
@@ -91,7 +96,7 @@ const GLOBAL_STATE_FIELDS = {
     mcpResponsesCollapsed: { default: false as boolean },
     terminalReuseEnabled: { default: true as boolean },
     vscodeTerminalExecutionMode: {
-        default: "vscodeTerminal" as "vscodeTerminal" | "backgroundExec",
+        default: DEFAULT_TERMINAL_EXECUTION_MODE as "vscodeTerminal" | "backgroundExec",
     },
     isNewUser: { default: true as boolean },
     welcomeViewCompleted: { default: undefined as boolean | undefined },
@@ -268,7 +273,7 @@ const USER_SETTINGS_FIELDS = {
     externalFileCheckpointsEnabled: { default: false as boolean },
     // The user's opt-in to the account feature; effective only while its rollout flag is on.
     accountEnabled: { default: false as boolean },
-    preferredLanguage: { default: "English" as string },
+    preferredLanguage: { default: AUTO_LANGUAGE_PREFERENCE as string },
     uiLanguage: {
         default: DEFAULT_UI_LANGUAGE_PREFERENCE as UiLanguagePreference,
         transform: normalizeUiLanguagePreference,
@@ -286,12 +291,8 @@ const USER_SETTINGS_FIELDS = {
     showFeatureTips: { default: true as boolean },
     showActiveTasksInEnvDetails: { default: true as boolean },
 
-    // Concurrency ceilings. These are two independent budgets: tool calls
-    // contend for local editor, terminal and browser resources, while subagents
-    // contend for provider capacity. Throttling a saturated provider must not
-    // force local tool work to run serially, so neither limit derives from the
-    // other. Both are clamped on read, because a persisted or remote value can
-    // be out of range while the running limit must always be usable.
+    // Independent limits for non-terminal tool calls and subagent runs. Clamp on
+    // read as well as write because persisted or remote values may be out of range.
     maxParallelToolCalls: { default: DEFAULT_MAX_PARALLEL_TOOL_CALLS as number },
     maxParallelSubagents: { default: DEFAULT_MAX_PARALLEL_SUBAGENTS as number },
 

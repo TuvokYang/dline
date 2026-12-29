@@ -6,7 +6,6 @@ import type {
 } from "@/core/storage/telemetry-remote/UsageObservationSpool"
 import { dlineUserAgent } from "@/services/EnvUtils"
 import type { DeliveryOutcome } from "../contracts/classification"
-import { USAGE_GRANT_HARD_LIMITS } from "../contracts/deviceGrant"
 import { DLINE_CONTRACT } from "../contracts/otlpProduction"
 import {
     afterAcknowledged,
@@ -14,6 +13,7 @@ import {
     type ChannelPacing,
     INITIAL_PACING,
     isWaiting,
+    MAX_USAGE_REPLAY_AGE_MS,
     MAX_WAIT_MS,
     mayStartBatch,
     type ReplayBudget,
@@ -127,13 +127,12 @@ export type UsageInflightResolution =
     /** The frozen `User-Agent` could not be recovered, so no identity-preserving replay is possible. */
     | { readonly kind: "replay_identity_lost" }
 
-/** A 7-day service wait plus the longest unknown-outcome replay horizon a grant may name. */
-export const USAGE_ATTEMPT_BACKLOG_MAX_AGE_MS = MAX_WAIT_MS + USAGE_GRANT_HARD_LIMITS.maxRequestReplayAgeMs
-/** A bounded FIFO prefix large enough for 512 maximum-size requests. */
+/** Allow one maximum service wait plus the local replay horizon. */
+export const USAGE_ATTEMPT_BACKLOG_MAX_AGE_MS = MAX_WAIT_MS + MAX_USAGE_REPLAY_AGE_MS
+/** Limit the number of retained buckets independently of the per-request grant. */
 export const USAGE_ATTEMPT_BACKLOG_MAX_BUCKETS = 4_096
 /**
- * Durable bucket plus checkpoint budget; exact request bodies remain separately
- * capped at 64 KiB.
+ * Durable bucket plus checkpoint budget; exact request bodies are bounded separately.
  *
  * The backlog is rewritten in place under the outbox lock on every mutation, so
  * this budget is also a bound on how long one window holds that lock. At the
@@ -174,6 +173,7 @@ export interface UsageAttemptFoldOptions {
     readonly newBucketId: () => string
     readonly sealedAt: number
     readonly eventWindowMs?: number
+    readonly maxFacts?: number
     /** Capacity of one request under the current grant; see {@link usageBucketFitsGrant}. */
     readonly fits?: (sealed: AttemptBucket) => boolean
     /**
@@ -261,6 +261,7 @@ export function foldUsageAttemptShards(
                 newBucketId: options.newBucketId,
                 sealedAt: () => options.sealedAt,
                 eventWindowMs: options.eventWindowMs,
+                maxFacts: options.maxFacts,
                 ...(options.durationBucketThresholdMs === undefined
                     ? {}
                     : { durationThresholdMs: options.durationBucketThresholdMs }),

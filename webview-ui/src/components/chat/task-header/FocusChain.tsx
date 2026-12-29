@@ -42,19 +42,16 @@ interface FocusChainProps {
     readonly showPlaceholderWhenEmpty?: boolean
 }
 
-// Extract # Title from focus chain text (skip "Focus Chain List for Task" file header)
-const extractMainTitle = (text: string): string | null => {
+/** Render the title separately: the section renderer only retains headings that directly own items. */
+function splitChecklist(text: string) {
     const lines = text.split("\n")
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
         const trimmed = line.trim()
-        // Skip ## headings and the file header line
-        if (trimmed.startsWith("## ") || !trimmed.startsWith("# ")) continue
-        // Skip the auto-generated file header "Focus Chain List for Task"
-        if (trimmed.includes("Focus Chain List for Task")) continue
-        const title = trimmed.replace(/^#\s+/, "").trim()
-        if (title) return title
+        if (!trimmed.startsWith("# ") || trimmed.startsWith("# Focus Chain List for Task")) continue
+        lines.splice(index, 1)
+        return { title: trimmed.slice(2).trim(), body: lines.join("\n") }
     }
-    return null
+    return { title: null, body: text }
 }
 
 const COUNT_CLASS = "shrink-0 rounded-full bg-foreground/10 px-2 text-sm text-foreground tabular-nums"
@@ -412,10 +409,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
         )
 
         // The checklist title belongs to the expanded list, not the current item.
-        const mainTitle = useMemo(
-            () => (lastProgressMessageText ? extractMainTitle(lastProgressMessageText) : null),
-            [lastProgressMessageText],
-        )
+        const { title: mainTitle, body } = useMemo(() => splitChecklist(lastProgressMessageText ?? ""), [lastProgressMessageText])
 
         // Early return for no content
         if (!todoInfo) {
@@ -549,7 +543,7 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                                     )
                                 }
                                 scrollRef={scrollRef}
-                                text={lastProgressMessageText!}
+                                text={body}
                             />
                             {isCompleted && (
                                 <div className="mt-2 text-xs font-semibold text-muted-foreground">
@@ -559,22 +553,26 @@ export const FocusChain: React.FC<FocusChainProps> = memo(
                         </div>
 
                         {editFailed && <div role="alert">{t("chatInput.focus.editFailed")}</div>}
-                        {page.data?.history.map((list) => (
-                            <div
-                                className={cn(checklistGroup, "mt-1 text-description/90")}
-                                data-testid="todo-archive"
-                                key={list.listId}>
-                                <ChecklistTimes timing={{ startedAt: list.startedAt, endedAt: list.endedAt }} />
-                                <ChecklistRenderer
-                                    renderTime={(index) =>
-                                        list.items[index] && (
-                                            <ItemTime index={index} item={list.items[index]} key={list.items[index].id} />
-                                        )
-                                    }
-                                    text={list.markdown}
-                                />
-                            </div>
-                        ))}
+                        {page.data?.history.map((list) => {
+                            const archive = splitChecklist(list.markdown)
+                            return (
+                                <div
+                                    className={cn(checklistGroup, "mt-1 text-description/90")}
+                                    data-testid="todo-archive"
+                                    key={list.listId}>
+                                    {archive.title && <div className="mb-1 text-xs font-semibold">{archive.title}</div>}
+                                    <ChecklistTimes timing={{ startedAt: list.startedAt, endedAt: list.endedAt }} />
+                                    <ChecklistRenderer
+                                        renderTime={(index) =>
+                                            list.items[index] && (
+                                                <ItemTime index={index} item={list.items[index]} key={list.items[index].id} />
+                                            )
+                                        }
+                                        text={archive.body}
+                                    />
+                                </div>
+                            )
+                        })}
                         {page.loading && (
                             <div className="py-1 text-xs text-description" role="status">
                                 {t("chatInput.focus.loading")}

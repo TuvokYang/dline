@@ -1,11 +1,9 @@
-import { isCompletedFocusChainItem } from "@shared/focus-chain-utils"
+import { isCompletedFocusChainItem, parseFocusChainItem } from "@shared/focus-chain-utils"
 import {
     extractExampleItems,
     extractFocusChainItemsFromText,
     getUncheckedFocusChainItemAtIndex,
-    hasChecklistTitle,
     hasNewChecklistHeader,
-    hasUncheckedFocusChainItem,
     isAllItemsCompleted,
     mergeCompletedItems,
     mergeInProgressItem,
@@ -32,47 +30,66 @@ export type ChecklistUpdateDecision =
      */
     | { readonly kind: "rejected"; readonly message: string; readonly diagnostic: string; readonly blockTools?: true }
 
-/** Evaluate against the last committed list; no state, file, or presentation is changed here. */
-export function evaluateChecklistUpdate(state: ChecklistUpdateState, report: string): ChecklistUpdateDecision {
-    if (state.checklist === report) return { kind: "accepted", checklist: report, currentItem: state.currentItem }
-    const newChecklist = hasChecklistTitle(report)
-    if (hasNewChecklistHeader(report) && !newChecklist) {
-        return {
-            kind: "rejected",
-            message: FocusChainPrompts.titleRequired,
-            diagnostic: "Focus Chain: A new checklist requires a # Title. Update rejected.",
-        }
-    }
-    if (newChecklist && !hasUncheckedFocusChainItem(report)) {
-        return {
-            kind: "rejected",
-            message: FocusChainPrompts.uncheckedItemRequired,
-            diagnostic: "Focus Chain: A new checklist requires at least one unchecked item. Update rejected.",
-        }
-    }
-    const previous = state.checklist
-    if (newChecklist) {
-        if (previous && !isAllItemsCompleted(previous)) {
-            return {
-                kind: "rejected",
-                message: FocusChainPrompts.tamperingRejected,
-                diagnostic: "Focus Chain: the checklist still has unfinished items. Update rejected.",
-            }
-        }
-        return { kind: "accepted", checklist: report, currentItem: null, ...(previous ? { archive: previous } : {}) }
-    }
-    if (!previous) {
-        return {
-            kind: "rejected",
-            message: FocusChainPrompts.recommended,
-            diagnostic: "Focus Chain: no checklist exists yet. Update rejected.",
-        }
-    }
-    if (isAllItemsCompleted(previous)) {
+/** Only new phases require grouped items. Existing lists, including older flat lists, stay editable. */
+function startChecklist(previous: string | null, report: string): ChecklistUpdateDecision {
+    if (previous && !hasNewChecklistHeader(report)) {
         return {
             kind: "rejected",
             message: FocusChainPrompts.allCompletedAlready,
             diagnostic: "Focus Chain: every item is already complete. Update rejected.",
+        }
+    }
+    const [title, ...body] = report
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+    if (!title?.startsWith("# ")) {
+        return {
+            kind: "rejected",
+            message: FocusChainPrompts.titleRequired,
+            diagnostic: "Focus Chain: a new checklist must start with a # Title. Update rejected.",
+        }
+    }
+
+    const invalidSection = {
+        kind: "rejected",
+        message: FocusChainPrompts.sectionRequired,
+        diagnostic: "Focus Chain: a new checklist requires ## sections with non-empty items. Update rejected.",
+    } as const
+    let section: "missing" | "empty" | "populated" = "missing"
+    let hasUnchecked = false
+    for (const line of body) {
+        if (line.startsWith("## ")) {
+            if (section === "empty") return invalidSection
+            section = "empty"
+            continue
+        }
+        const item = parseFocusChainItem(line)
+        if (section === "missing" || !item?.text) return invalidSection
+        section = "populated"
+        hasUnchecked ||= !item.checked
+    }
+    if (section !== "populated") return invalidSection
+    if (!hasUnchecked) {
+        return {
+            kind: "rejected",
+            message: FocusChainPrompts.uncheckedItemRequired,
+            diagnostic: "Focus Chain: a new checklist requires at least one unchecked item. Update rejected.",
+        }
+    }
+    return { kind: "accepted", checklist: report, currentItem: null, ...(previous ? { archive: previous } : {}) }
+}
+
+/** Evaluate against the last committed list; no state, file, or presentation is changed here. */
+export function evaluateChecklistUpdate(state: ChecklistUpdateState, report: string): ChecklistUpdateDecision {
+    const previous = state.checklist
+    if (previous === report) return { kind: "accepted", checklist: report, currentItem: state.currentItem }
+    if (!previous || isAllItemsCompleted(previous)) return startChecklist(previous, report)
+    if (hasNewChecklistHeader(report)) {
+        return {
+            kind: "rejected",
+            message: FocusChainPrompts.tamperingRejected,
+            diagnostic: "Focus Chain: the checklist still has unfinished items. Update rejected.",
         }
     }
 

@@ -65,7 +65,6 @@ export interface ToolOperationState {
     readonly operationSignal: AbortSignal
     resetOperationCancellation(): void
     cancelOperations(reason?: string): void
-    isExecutingSubagent: boolean
     activeHookExecution?: HookExecution
     fileReadCache: Map<string, { readCount: number; mtime: number }>
     currentlySummarizing: boolean
@@ -121,7 +120,6 @@ export class DefaultToolHandlerState implements ToolHandlerState {
     blockNextToolCalls = false
     conversationHistoryDeletedRange?: [number, number]
     deferredCurrentTurn?: ToolConversationState["deferredCurrentTurn"]
-    isExecutingSubagent = false
     activeHookExecution?: HookExecution
     fileReadCache = new Map<string, { readCount: number; mtime: number }>()
     currentlySummarizing = false

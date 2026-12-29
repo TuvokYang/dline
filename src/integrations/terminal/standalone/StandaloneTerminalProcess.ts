@@ -71,7 +71,6 @@ function getSystemEncoding(): string | null {
  * - 'completed': Emitted when the process completes
  * - 'continue': Emitted when continue() is called
  * - 'error': Emitted on process errors
- * - 'no_shell_integration': Emitted for compatibility (never actually emitted in standalone)
  */
 export class StandaloneTerminalProcess extends EventEmitter<TerminalProcessEvents> implements ITerminalProcess {
     readonly started: Promise<number>
@@ -363,7 +362,7 @@ export class StandaloneTerminalProcess extends EventEmitter<TerminalProcessEvent
                 this.clearHotTimer()
 
                 // Track terminal execution telemetry with exit code for failure diagnosis
-                const success = code === 0 || code === null
+                const success = code === 0 && signal === null
                 telemetryService.captureTerminalExecution(success, "standalone", "child_process", code)
 
                 this.emit("completed", { exitCode: this.exitCode, signal: this.signal })

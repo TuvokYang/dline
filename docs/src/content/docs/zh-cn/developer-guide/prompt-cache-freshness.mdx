@@ -34,7 +34,7 @@ import { Aside } from "@astrojs/starlight/components"
 
 ## 3. 陈旧检测
 
-`PromptFreshnessBaseline`（`src/shared/PromptFreshness.ts`）由 `PromptFreshnessProjection.ts` 中的 `buildPromptFreshnessBaseline` 构建，记录服务商、模型、Profile、传输方式、图像、浏览器与 Web 路由、Focus Chain、Rules 哈希，以及 MCP 工具、Skills、Workflows 和子代理的 SHA-256 哈希。`comparePromptFreshness` 返回 `fresh`、`stale` 或 `unknown`，并附带不含隐私信息的变化摘要。
+`PromptFreshnessProjection.ts` 中的 `buildPromptFreshnessBaseline` 记录服务商、模型、Profile、传输方式、图像、浏览器与 Web 路由、Focus Chain，以及回复语言指令、规则、MCP 工具、Skills、Workflows 和子代理各自的哈希。`comparePromptFreshness` 返回 `fresh`、`stale` 或 `unknown`，并附带不含隐私信息的变化摘要。
 
 `PromptFreshnessInvalidationCoordinator` 对失效事件做 200 ms 防抖，单飞执行并保留一次排队重跑，提供 `flush` 处理已提交的变更。失效来源包括：
 
@@ -45,7 +45,9 @@ import { Aside } from "@astrojs/starlight/components"
 | `task_capability_toggle`、`capability_mutation` | 能力开关和能力发现的变化 |
 | `remote_config`、`profile_catalog`、`mcp_registry` | 远程配置、Profile 目录、MCP 服务器注册表 |
 
-`Task.reevaluatePromptFreshness` 只做比较，从不重建或持久化。`Controller.buildState` 把结果投影给 `RefreshPromptButton`，后者显示警告图标和最多四条变化摘要。
+`TaskPromptLifecycle.reevaluate` 检查冻结的提示词，不重建缓存。`RefreshPromptButton` 显示告警图标和最多四条变化摘要。
+
+对于**模型沟通语言**，告警比较当前设置和冻结的提示词，`EnvironmentManager` 则跟踪本次会话上次已发送的语言。例如，从自动切到英语并发送消息后，再切回自动，语言告警会消失，但 `environment_details` 仍会通知模型一次，恢复自动选择。全量快照不会重发这条通知。刷新缓存后，尚未发送的变更由新提示词直接提供。
 
 <Aside type="caution">
 产品规则：提示词过期后仍继续使用，直到用户确认 **Refresh Prompt Cache**。不要为新鲜度漂移添加自动重建，否则会在用户不知情时破坏缓存。

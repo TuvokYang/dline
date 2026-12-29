@@ -31,15 +31,22 @@ import type {
     Diagnostic,
     DialogInteraction,
     JournalWatermark,
+    KernelBlock,
     MistakeLimitReason,
     RejectReason,
     TaskEvent,
     TaskState,
+    ToolRunBlock,
     TransitionResult,
 } from "./types"
 
 function reject(state: TaskState, reason: RejectReason, message: string): TransitionResult {
     return { kind: "rejected", state, reason, diagnostic: { code: reason, message } }
+}
+
+/** Initial and post-approval releases must carry identical scheduling facts. */
+function runnableBlock({ blockId, attempt, index, pool, lanes, turnEnding, invocationRef }: KernelBlock): ToolRunBlock {
+    return { blockId, attempt, index, pool, lanes, turnEnding, invocationRef }
 }
 
 function commandBase(state: TaskState, sequence: number) {
@@ -719,22 +726,15 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
         const before = previous.turn.blocks.find((block) => block.blockId === event.blockId)
         const after = next.turn.blocks.find((block) => block.blockId === event.blockId)
         if (before?.phase !== "ready" && after?.phase === "ready" && next.turn.turnId && after) {
+            const selectionRef = previous.dialog.approvalsByBlock[event.blockId]?.acceptedResponse?.selectionRef
+            const block = runnableBlock(after)
             return [
                 {
                     ...commandBase(next, 0),
                     type: "tool.run",
                     turnId: next.turn.turnId,
                     mode: next.turn.mode,
-                    blocks: [
-                        {
-                            blockId: after.blockId,
-                            attempt: after.attempt,
-                            index: after.index,
-                            lanes: after.lanes,
-                            turnEnding: after.turnEnding,
-                            invocationRef: after.invocationRef,
-                        },
-                    ],
+                    blocks: [selectionRef ? { ...block, approvalSelectionRef: selectionRef } : block],
                 },
             ]
         }
@@ -834,14 +834,7 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
                 type: "tool.run",
                 turnId: event.turnId,
                 mode: next.turn.mode,
-                blocks: readyBlocks.map((block) => ({
-                    blockId: block.blockId,
-                    attempt: block.attempt,
-                    index: block.index,
-                    lanes: block.lanes,
-                    turnEnding: block.turnEnding,
-                    invocationRef: block.invocationRef,
-                })),
+                blocks: readyBlocks.map(runnableBlock),
             })
         }
         for (const block of event.turnPlan.blocks) {

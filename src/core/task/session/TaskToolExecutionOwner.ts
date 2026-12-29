@@ -11,7 +11,7 @@ import { resolveMcpServerAvailability } from "@/services/mcp/connection-error"
 import type { TaskActivityStore } from "../activity/TaskActivityStore"
 import type { BackgroundResultDeliveryPort } from "../background/BackgroundResultDeliveryPort"
 import { approvalPolicySnapshotOf } from "../executors/policy/ProductionApprovalPolicyAdapter"
-import type { PeerTaskSpawnPort } from "../executors/spawn/PeerTaskSpawnPort"
+import type { PeerTaskSpawnPort, SpawnApproval } from "../executors/spawn/PeerTaskSpawnPort"
 import { isAwayFeedbackTool } from "../executors/tool/production/AwayToolPolicy"
 import type {
     ProductionToolConfigFactory,
@@ -26,6 +26,7 @@ import { TurnToolScheduler } from "../executors/tool/TurnToolScheduler"
 import type { ExplicitInstructionConsumePort } from "../explicit-instructions/types"
 import { ToolProgressOrder } from "../focus-chain/ToolProgressOrder"
 import type { TaskState } from "../kernel"
+import { LANE_FOREGROUND_TERMINAL } from "../kernel/turn/tool-lanes"
 import type { MessageStateHandler } from "../message-state"
 import { createRequestApiScope, type NativeToolCallsPredicate } from "../RequestApiScope"
 import type { TaskPayloadStore } from "../stores"
@@ -218,6 +219,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
                   }
                 : undefined
         const admissionOutcome = input.invocation && this.options.approvalFeedback.takeOutcome(input.invocation.dlineTid)
+        const spawnRef = input.invocation?.toolName === DlineDefaultTool.SPAWN_TASK && input.command?.approvalSelectionRef
         const progress =
             turnId && blockId
                 ? {
@@ -251,7 +253,13 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             strictPlanModeEnabled: this.options.stateManager.getGlobalSettingsKey("strictPlanModeEnabled"),
             yoloModeToggled: this.options.stateManager.getGlobalSettingsKey("yoloModeToggled"),
             doubleCheckCompletionEnabled: this.options.stateManager.getGlobalSettingsKey("doubleCheckCompletionEnabled"),
-            vscodeTerminalExecutionMode: this.options.terminalExecutionMode,
+            // A setting change while approval is pending must not move a parallel call onto a shared shell.
+            vscodeTerminalExecutionMode:
+                slot && input.invocation?.toolName === DlineDefaultTool.BASH
+                    ? slot.lanes.includes(LANE_FOREGROUND_TERMINAL)
+                        ? "vscodeTerminal"
+                        : "backgroundExec"
+                    : this.options.terminalExecutionMode,
             isSubagentExecution: false,
             webToolsEnabled: requestScope.webToolsEnabled,
             subagentsEnabled: this.options.stateManager.getGlobalSettingsKey("subagentsEnabled") === true,
@@ -282,6 +290,14 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             activityStore: this.options.activities,
             backgroundResults: this.options.backgroundResults,
             peerTaskSpawner: this.options.peerTaskSpawner,
+            ...(spawnRef && {
+                readSpawnApproval: async () => {
+                    const approval = decodeTaskPayload<SpawnApproval>(await this.options.payloads.read(spawnRef))
+                    if (approval.kind !== "spawn_approval" || approval.blockId !== blockId)
+                        throw new Error("Invalid spawn approval")
+                    return approval
+                },
+            }),
             subagentJobManager: this.subagentJobManager,
             subagentFanoutBudget: this.subagentFanoutBudget,
         }
@@ -330,6 +346,7 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
                 ? { todoRevision: this.options.toolState.focusChainTiming?.revision ?? 0 }
                 : {}),
             cwd: cwd ?? this.defaultCwd,
+            terminalExecutionMode: this.options.stateManager.getGlobalStateKey("vscodeTerminalExecutionMode"),
             workspaceRoots: workspaceRoots?.length ? workspaceRoots.map((root) => root.path) : [this.options.cwd],
             workspaceRootEntries: workspaceRoots?.map((root) => ({
                 name: root.name || path.basename(root.path),

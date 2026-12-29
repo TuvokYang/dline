@@ -1,4 +1,5 @@
 import { getPrompt } from "@core/prompts/i18n"
+import type { PromptSettingsSnapshot } from "@core/prompts/system-prompt-cache/SystemPromptCacheService"
 import type { CommandLocation } from "@shared/multi-root/types"
 
 /** One representation for the context prefix and subsequent directory changes. */
@@ -17,7 +18,11 @@ export interface EnvironmentItem {
     readonly event?: boolean
 }
 
-type Sections = Map<string, Map<string, string>>
+/** Snapshot sections can be replayed or removed. Setting edits are events scoped to one frozen prompt. */
+class EnvironmentBaseline {
+    readonly sections = new Map<string, Map<string, string>>()
+    settings?: PromptSettingsSnapshot
+}
 
 /** Wrap environment sections in the model-visible block and its update-kind notice. */
 export function formatEnvironmentDetails(body: string, full: boolean): string {
@@ -29,12 +34,12 @@ export function formatEnvironmentDetails(body: string, full: boolean): string {
 
 /** A baseline belongs to one conversation context, never to a workspace or a provider. */
 export class EnvironmentManager {
-    private baseline: Sections = new Map()
+    private baseline = new EnvironmentBaseline()
     private count = 0
     private lastRequest?: string
 
     reset() {
-        this.baseline = new Map()
+        this.baseline = new EnvironmentBaseline()
         this.count = 0
         this.lastRequest = undefined
     }
@@ -56,37 +61,48 @@ export class EnvironmentManager {
 
 /** Collect structured entries before formatting. User content may itself contain headings and newlines. */
 export class EnvironmentFrame {
-    private readonly sections: Sections = new Map()
+    private readonly next = new EnvironmentBaseline()
     private readonly output: string[] = []
 
     constructor(
-        private readonly previous: Sections,
+        private readonly previous: EnvironmentBaseline,
         readonly initial: boolean,
         readonly full: boolean,
-        private readonly commit: (sections: Sections) => boolean,
+        private readonly commit: (next: EnvironmentBaseline) => boolean,
     ) {}
 
     event(text: string) {
         if (text.trim()) this.output.push(text.trim())
     }
 
+    /** A new prompt includes the baseline itself. Later edits, including reversals, are one-shot events. */
+    settings(snapshot: PromptSettingsSnapshot | undefined) {
+        if (!snapshot) return
+        const previous = this.previous.settings
+        const last = previous?.baseline === snapshot.baseline ? previous.current : snapshot.baseline
+        this.next.settings = snapshot
+        for (const [key, text] of Object.entries(snapshot.current)) {
+            if (last[key] !== text) this.event(text)
+        }
+    }
+
     field(title: string, text: string, initialValue?: string) {
         const value = text.trim()
-        const old = this.previous.get(title)?.get(title)
-        if (value) this.sections.set(title, new Map([[title, value]]))
+        const old = this.previous.sections.get(title)?.get(title)
+        if (value) this.next.sections.set(title, new Map([[title, value]]))
         if (this.initial && initialValue === value) return
         if (this.full || value !== old) this.event(value)
     }
 
     retain(title: string) {
-        const previous = this.previous.get(title)
-        if (previous) this.sections.set(title, previous)
+        const previous = this.previous.sections.get(title)
+        if (previous) this.next.sections.set(title, previous)
     }
 
     items(title: string, entries: readonly EnvironmentItem[], empty?: string) {
-        const old = this.previous.get(title)
+        const old = this.previous.sections.get(title)
         const values = new Map<string, string>()
-        this.sections.set(title, values)
+        this.next.sections.set(title, values)
         const changes: string[] = []
         for (const entry of entries) {
             const state = entry.state ?? entry.text
@@ -105,10 +121,10 @@ export class EnvironmentFrame {
     finish(acknowledge: () => void) {
         // Pressure is measured after the rest of the environment has been rendered.
         const pressure = new Map<string, string>()
-        this.sections.set("pressure", pressure)
+        this.next.sections.set("pressure", pressure)
         if (!this.full) {
-            for (const [title, entries] of this.previous) {
-                if (entries.size && !this.sections.has(title)) {
+            for (const [title, entries] of this.previous.sections) {
+                if (entries.size && !this.next.sections.has(title)) {
                     this.event(`# ${title}\n${getPrompt("runtimeEnvironment", "removed")}`)
                 }
             }
@@ -118,10 +134,10 @@ export class EnvironmentFrame {
             text,
             includeWarning: (warning: string) => {
                 pressure.set("warning", warning)
-                return this.full || this.previous.get("pressure")?.get("warning") !== warning
+                return this.full || this.previous.sections.get("pressure")?.get("warning") !== warning
             },
             acknowledge: () => {
-                if (this.commit(this.sections)) acknowledge()
+                if (this.commit(this.next)) acknowledge()
             },
         }
     }

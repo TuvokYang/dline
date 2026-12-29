@@ -1,4 +1,5 @@
 import type { UiApiReqInfo, UiMessage, UiSayTool } from "@shared/ExtensionMessage"
+import { getContextTokens } from "@shared/getApiMetrics"
 import type { ContextWindowRequestPressure } from "./context-window-projection"
 import { computeCompactTrigger, computeSummarizeBudget } from "./context-window-utils"
 
@@ -14,21 +15,7 @@ export interface ModeSwitchPressureInput {
 /** Pure mode-switch pressure decision. */
 export type ModeSwitchPressureDecision = { kind: "switch" } | { kind: "confirm"; triggerTokens: number }
 
-/**
- * Compute canonical context occupancy from persisted request usage.
- *
- * @param info Persisted API request metrics.
- * @returns Canonical context occupancy in tokens.
- */
-export function getContextTokens(info: UiApiReqInfo): number {
-    // A failed reply did not enter the conversation. Its output is billable, but
-    // only the separately measured input can anchor a replay.
-    if (info.cancelReason) return normalizePositiveTokens(info.contextInputTokens)
-    if (typeof info.contextTokens === "number" && Number.isFinite(info.contextTokens) && info.contextTokens >= 0) {
-        return info.contextTokens
-    }
-    return (info.tokensIn || 0) + (info.tokensOut || 0) + (info.cacheWrites || 0) + (info.cacheReads || 0)
-}
+export { getContextTokens }
 
 /**
  * Parse canonical context occupancy from a serialized API request message.
@@ -58,7 +45,9 @@ export function readContextWindowRequestPressure(text?: string): ContextWindowRe
         // sample if it carries the attempt's separate, measured input.
         const actualInputTokens = normalizePositiveTokens(
             info.contextInputTokens ??
-                (info.cancelReason ? 0 : (info.tokensIn || 0) + (info.cacheWrites || 0) + (info.cacheReads || 0)),
+                (info.cancelReason || info.contextTokensSource === "estimate"
+                    ? 0
+                    : (info.tokensIn || 0) + (info.cacheWrites || 0) + (info.cacheReads || 0)),
         )
         if (actualInputTokens > 0) pressure.actualInputTokens = actualInputTokens
         const estimatedTextBytes = normalizePositiveTokens(info.estimatedTextBytes)

@@ -171,7 +171,6 @@ export class ControllerTaskCallbacksOwner {
             executeCommandTool: (command, timeout, executionOptions) =>
                 this.requireCommandExecutor().execute(command, timeout, executionOptions),
             killCommandTool: (functionId) => this.requireCommandExecutor().cancelCommandByFunctionId(functionId),
-            cancelRunningCommandTool: () => this.requireCommandExecutor().cancelBackgroundCommand(),
             doesLatestTaskCompletionHaveNewChanges: (completionMessageTs) =>
                 this.checkpointManager?.doesLatestTaskCompletionHaveNewChanges(completionMessageTs) ?? Promise.resolve(false),
             updateFCListFromToolResponse: (progress, source) => this.focusChain.updateFCListFromToolResponse(progress, source),

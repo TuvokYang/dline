@@ -37,14 +37,10 @@ export type ProviderTurnApproval =
           readonly riskFacts: Readonly<Record<string, string | number | boolean>>
       }
 
-export interface ProviderTurnBlockPlan {
-    readonly blockId: BlockId
+export type ToolPool = "tool" | "terminal" | "terminal_control"
+
+export interface ProviderTurnBlockPlan extends ToolRunBlock {
     readonly disposition?: "away_feedback_only"
-    readonly attempt: AttemptId
-    readonly index: number
-    readonly lanes: readonly string[]
-    readonly turnEnding: boolean
-    readonly invocationRef: string
     readonly approval: ProviderTurnApproval
 }
 
@@ -177,15 +173,9 @@ export interface FlowState {
     readonly lastGenerationLoopAt?: JournalWatermark
 }
 
-export interface KernelBlock {
-    readonly blockId: BlockId
+export interface KernelBlock extends ToolRunBlock {
     readonly disposition?: "away_feedback_only"
-    readonly index: number
     readonly phase: BlockPhase
-    readonly attempt: AttemptId
-    readonly lanes: readonly string[]
-    readonly turnEnding: boolean
-    readonly invocationRef: string
     readonly approvalFeedbackRef?: string
     /** The user, not the approval policy, refused this block. */
     readonly deniedByUser?: boolean
@@ -841,12 +831,16 @@ export type ProviderStartCommand = CommandBase & {
     readonly turnId?: TurnId
 }
 export interface ToolRunBlock {
+    /** Older saved plans use the original shared tool budget. */
+    readonly pool?: ToolPool
     readonly blockId: BlockId
     readonly attempt: AttemptId
     readonly index: number
     readonly lanes: readonly string[]
     readonly turnEnding: boolean
     readonly invocationRef: string
+    /** Selection of the accepted approval, distinct from provider-visible feedback. */
+    readonly approvalSelectionRef?: string
 }
 export type ToolRunCommand = CommandBase & {
     readonly type: "tool.run"

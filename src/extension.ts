@@ -846,8 +846,7 @@ function setupHostProvider(context: ExtensionContext) {
     }
     const createDiffView = () => new VscodeDiffViewProvider()
     const createCommentReview = () => getVscodeCommentReviewController()
-    // All panels in this host share one visible automation terminal. Standalone
-    // commands run in separate processes and never occupy this slot.
+    // Panels share one automation slot. Retained tabs and standalone processes do not occupy it.
     const terminalPool = new VscodeTerminalPool(new DefaultVscodeTerminalPoolRuntime(), { maxGlobalTerminals: 1 })
     context.subscriptions.push(installHistoryReaders(path.join(__dirname, "history-worker.js")))
     context.subscriptions.push({ dispose: () => terminalPool.dispose() })

@@ -11,6 +11,7 @@ import {
     buildShellEnvironmentCommand,
     buildTerminalInitializationCommand,
     logShellEnvironmentDiagnostics,
+    quotePosix,
     ShellEnvironmentConfigLoader,
 } from "../shell-environment"
 
@@ -184,55 +185,34 @@ describe("shell environment command builders", () => {
         assert.match(posix ?? "", /startupScripts\[1\] failed/)
     })
 
-    it("keeps the original command unchanged when no setup or completion behavior is configured", () => {
-        assert.equal(
-            buildShellEnvironmentCommand({
-                command: "npm test",
-                diagnosticsPath: "C:\\Temp\\unused.log",
-                platform: "win32",
-                profile: "powershell-legacy",
-            }),
-            "npm test",
-        )
+    it.each([
+        { platform: "win32", profile: "powershell-legacy" },
+        { platform: "win32", profile: "powershell-7" },
+        { platform: "win32", profile: "cmd" },
+        { platform: "win32", profile: "git-bash" },
+        { platform: "linux", profile: "bash" },
+        { platform: "darwin", profile: "default" },
+    ] as const)("leaves an unconfigured $profile command unchanged on $platform", ({ platform, profile }) => {
+        for (const command of ["npm test", "", "printf 'first\\n'\nprintf 'last'", "echo done # trailing comment"]) {
+            assert.equal(buildShellEnvironmentCommand({ command, diagnosticsPath: "unused.log", platform, profile }), command)
+        }
+        assert.equal(buildTerminalInitializationCommand([], profile, "unused.log", platform), undefined)
     })
 
-    it("wraps an otherwise unconfigured foreground command with a completion marker", () => {
-        const powershell = buildShellEnvironmentCommand({
-            command: "npm test",
-            diagnosticsPath: "C:\\Temp\\unused.log",
-            platform: "win32",
-            profile: "powershell-legacy",
-            completionMarkerToken: "powershell-token",
-        })
-        const posix = buildShellEnvironmentCommand({
-            command: "npm test",
-            diagnosticsPath: "/tmp/unused.log",
-            platform: "linux",
-            profile: "bash",
-            completionMarkerToken: "posix-token",
-        })
-
-        assert.match(powershell, /__DLINE_INTERNAL_COMMAND_EXIT__powershell-token:\$__dline_exit_code/)
-        assert.match(posix, /__DLINE_INTERNAL_COMMAND_EXIT__posix-token:%s/)
-        assert.doesNotMatch(posix, /^\s*\(/)
-        assert.match(posix, /; \(exit "\$__dline_exit"\)$/)
-    })
-
-    it("emits a foreground completion marker after postCommand", () => {
+    it("captures the PowerShell user status before postCommand and restores it without terminating the interactive shell", () => {
         const command = buildShellEnvironmentCommand({
             command: "npm test",
             preCommands: ["Initialize-DlineShell"],
             postCommand: "Finalize-DlineShell",
             profile: "powershell-legacy",
             diagnosticsPath: "C:\\Temp\\shell.log",
-            completionMarkerToken: "test-token",
             platform: "win32",
         })
 
-        const postCommandIndex = command.indexOf("Finalize-DlineShell")
-        const markerIndex = command.indexOf("__DLINE_INTERNAL_COMMAND_EXIT__test-token:$__dline_exit_code")
-        assert.ok(postCommandIndex >= 0)
-        assert.ok(markerIndex > postCommandIndex)
+        assert.ok(command.indexOf("Initialize-DlineShell") < command.indexOf("npm test"))
+        assert.ok(command.indexOf("npm test") < command.indexOf("$__dline_exit_code = $LASTEXITCODE"))
+        assert.ok(command.indexOf("$__dline_exit_code = $LASTEXITCODE") < command.indexOf("Finalize-DlineShell"))
+        assert.ok(command.endsWith('& $env:ComSpec /d /c "exit $__dline_exit_code"'))
     })
 
     it.runIf(process.platform === "win32")(
@@ -307,7 +287,6 @@ describe("shell environment command builders", () => {
                 profile: "powershell-legacy",
                 platform: "win32",
                 diagnosticsPath,
-                completionMarkerToken: "fixture",
                 terminateShell: true,
             })
             const outcome = await execFileAsync(WINDOWS_POWERSHELL_LEGACY_PATH, [
@@ -319,7 +298,7 @@ describe("shell environment command builders", () => {
             ]).catch((error: { code: number; stdout: string; stderr: string }) => error)
             assert.equal("code" in outcome && outcome.code, 7)
             assert.equal(outcome.stderr.trim(), "")
-            assert.deepEqual(outcome.stdout.trim().split(/\r?\n/), ["main:ok", "__DLINE_INTERNAL_COMMAND_EXIT__fixture:7"])
+            assert.deepEqual(outcome.stdout.trim().split(/\r?\n/), ["main:ok"])
             const logger = vi.spyOn(Logger, "error").mockImplementation(() => undefined)
             await logShellEnvironmentDiagnostics(diagnosticsPath)
             assert.deepEqual(
@@ -334,6 +313,90 @@ describe("shell environment command builders", () => {
         },
     )
 
+    it.runIf(process.platform === "win32").each([0, 7])(
+        "restores PowerShell status %i after a failing postCommand on an interactive shell",
+        async (exitCode) => {
+            const workspace = await createWorkspace("version: 1\n")
+            const diagnosticsPath = path.join(workspace, "diagnostics.log")
+            const command = buildShellEnvironmentCommand({
+                command: `Write-Output 'visible'; & $env:ComSpec /d /c "exit ${exitCode}"`,
+                preCommands: ['& $env:ComSpec /d /c "exit 17"'],
+                postCommand: "throw 'private post failure'",
+                profile: "powershell-legacy",
+                platform: "win32",
+                diagnosticsPath,
+            })
+            const outcome = await execFileAsync(WINDOWS_POWERSHELL_LEGACY_PATH, [
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                `${command}; Write-Output "status:$LASTEXITCODE"; exit $LASTEXITCODE`,
+            ]).catch((error: { code: number; stdout: string; stderr: string }) => error)
+
+            assert.equal("code" in outcome ? outcome.code : 0, exitCode)
+            assert.deepEqual(outcome.stdout.trim().split(/\r?\n/), ["visible", `status:${exitCode}`])
+            assert.equal(outcome.stderr, "")
+            assert.deepEqual((await readFile(diagnosticsPath, "utf8")).trim().split(/\r?\n/), [
+                "preCommands[0] failed: native exit code 17",
+                "postCommand failed",
+            ])
+        },
+    )
+
+    const bash = process.platform === "win32" ? process.env.DLINE_TEST_BASH : "/bin/bash"
+    it.runIf(bash).each([0, 7])(
+        "preserves Bash status %i and visible output across failing startup, pre and post commands",
+        async (exitCode) => {
+            const workspace = await createWorkspace("version: 1\n")
+            const startupScript = path.join(workspace, "startup.sh").replaceAll("\\", "/")
+            const missingScript = path.join(workspace, "missing.sh").replaceAll("\\", "/")
+            const diagnosticsPath = path.join(workspace, "diagnostics.log").replaceAll("\\", "/")
+            const postPath = path.join(workspace, "post.txt").replaceAll("\\", "/")
+            await writeFile(startupScript, "export DLINE_STARTUP_VALUE=startup-ready\nprintf hidden-startup\nfalse\n", "utf8")
+            const command = buildShellEnvironmentCommand({
+                command: `printf 'visible:%s:%s\\n' "$DLINE_STARTUP_VALUE" "$DLINE_PRE_VALUE"; (exit ${exitCode})`,
+                startupScripts: [startupScript, missingScript],
+                preCommands: ["export DLINE_PRE_VALUE=pre-ready; printf hidden-pre; false"],
+                postCommand: `printf hidden-post; printf post-ran > ${quotePosix(postPath)}; (exit 21)`,
+                profile: "bash",
+                platform: "linux",
+                diagnosticsPath,
+            })
+            const outcome = await execFileAsync(bash!, ["--noprofile", "--norc", "-c", command]).catch(
+                (error: { code: number; stdout: string; stderr: string }) => error,
+            )
+
+            assert.equal("code" in outcome ? outcome.code : 0, exitCode)
+            assert.equal(outcome.stdout, "visible:startup-ready:pre-ready\n")
+            assert.equal(outcome.stderr, "")
+            assert.equal(await readFile(postPath, "utf8"), "post-ran")
+            assert.deepEqual((await readFile(diagnosticsPath, "utf8")).trim().split(/\r?\n/), [
+                `startupScripts[0] failed: ${startupScript}`,
+                `startupScripts[1] failed: ${missingScript}`,
+                "preCommands[0] failed",
+                "postCommand failed",
+            ])
+        },
+    )
+
+    it("captures cmd's user errorlevel before postCommand and restores it after diagnostics", () => {
+        const command = buildShellEnvironmentCommand({
+            command: "npm test",
+            startupScripts: ["C:\\missing.cmd"],
+            preCommands: ["Initialize-DlineShell"],
+            postCommand: "Finalize-DlineShell",
+            profile: "cmd",
+            platform: "win32",
+            diagnosticsPath: "C:\\Temp\\shell.log",
+        })
+        assert.ok(command.indexOf("Initialize-DlineShell") < command.indexOf("npm test"))
+        assert.ok(command.indexOf("npm test") < command.indexOf('set "__dline_exit=!errorlevel!"'))
+        assert.ok(command.indexOf('set "__dline_exit=!errorlevel!"') < command.indexOf("Finalize-DlineShell"))
+        assert.match(command, /postCommand failed/)
+        assert.ok(command.endsWith("exit /b !__dline_exit!"))
+    })
+
     it("writes diagnostics through Logger.error and removes the internal file", async () => {
         const workspace = await createWorkspace("version: 1\n")
         const diagnosticsPath = path.join(workspace, "diagnostics.log")
@@ -344,5 +407,14 @@ describe("shell environment command builders", () => {
 
         assert.ok(logger.mock.calls.some(([message]) => String(message).includes("startupScripts[0] failed")))
         await assert.rejects(access(diagnosticsPath), /ENOENT/)
+    })
+
+    it("does not invent a diagnostic when no setup failure file was created", async () => {
+        const workspace = await createWorkspace("version: 1\n")
+        const logger = vi.spyOn(Logger, "error").mockImplementation(() => undefined)
+
+        await logShellEnvironmentDiagnostics(path.join(workspace, "absent.log"))
+
+        assert.deepEqual(logger.mock.calls, [])
     })
 })

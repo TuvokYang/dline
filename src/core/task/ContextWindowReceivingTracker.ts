@@ -14,7 +14,6 @@ export class ContextWindowReceivingTracker {
     private readonly usage = new ApiUsageAccumulator()
     private readonly toolArgumentsByKey = new Map<string, string>()
     private generatedTextBytes = 0
-    private hasProviderOutputUsage = false
     private hasProviderUsage = false
 
     apply(candidate: unknown): ContextWindowReceivingSnapshot {
@@ -32,10 +31,7 @@ export class ContextWindowReceivingTracker {
                 break
             case "usage": {
                 this.hasProviderUsage = true
-                const applied = this.usage.apply(chunk)
-                if (applied.usage.outputTokens > 0) {
-                    this.hasProviderOutputUsage = true
-                }
+                this.usage.apply(chunk)
                 break
             }
             case "server_tool":
@@ -47,12 +43,12 @@ export class ContextWindowReceivingTracker {
     getSnapshot(): ContextWindowReceivingSnapshot {
         const localEstimatedOutputTokens = estimateTokens(this.getGeneratedBytes())
         const providerUsage = this.usage.getUsage()
-        const providerOutputTokens = providerUsage.outputTokens
+        const window = this.usage.getWindowUsage()
         return {
             localEstimatedOutputTokens,
-            providerOutputTokens,
-            receivingTokens: this.hasProviderOutputUsage ? providerOutputTokens : localEstimatedOutputTokens,
-            authoritativeContextTokens: this.hasProviderUsage ? getUsageTotal(providerUsage) : 0,
+            providerOutputTokens: providerUsage.outputTokens,
+            receivingTokens: window.outputTokens || localEstimatedOutputTokens,
+            authoritativeContextTokens: window.contextTokens,
             ...(this.hasProviderUsage ? { providerUsage } : {}),
         }
     }
@@ -100,8 +96,4 @@ function getUtf8Bytes(value: string): number {
 
 function estimateTokens(bytes: number): number {
     return bytes > 0 ? Math.max(1, Math.ceil(bytes / 4)) : 0
-}
-
-function getUsageTotal(usage: NormalizedApiUsage): number {
-    return usage.inputTokens + usage.outputTokens + usage.cacheWriteTokens + usage.cacheReadTokens
 }

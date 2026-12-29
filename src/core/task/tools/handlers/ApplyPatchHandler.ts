@@ -13,7 +13,7 @@ import { telemetryService } from "@/services/telemetry"
 import { BASH_WRAPPERS, DiffError, PATCH_MARKERS, type Patch, PatchActionType, type PatchChunk } from "@/shared/Patch"
 import { preserveEscaping } from "@/shared/string"
 import { DlineDefaultTool } from "@/shared/tools"
-import type { ToolHandlerResult } from "../ToolExecutionResult"
+import { type ToolHandlerResult, toolSuccess } from "../ToolExecutionResult"
 import type { IFullyManagedTool } from "../ToolExecutorCoordinator"
 import type { ToolValidator } from "../ToolValidator"
 import type { TaskConfig } from "../types/TaskConfig"
@@ -176,7 +176,7 @@ export class ApplyPatchHandler implements IFullyManagedTool {
             const changedFiles = Object.keys(commit.changes)
             const messages = await this.generateChangeSummary(commit.changes)
 
-            const finalResponses = []
+            const saved = new Set<string>()
             const applyResults: Record<string, FileOpsResult> = {}
             const fileOutcomes: ApplyPatchFileOutcome[] = []
             const admissionOutcome = config.admissionOutcome
@@ -221,6 +221,7 @@ export class ApplyPatchHandler implements IFullyManagedTool {
                 // Save the changes for this file after admission
                 const fileResult = await this.saveFileChange(change, operationPath)
                 if (fileResult) {
+                    saved.add(originalPath)
                     // For move operations, we need to handle both old and new paths
                     if (change.type === PatchActionType.UPDATE && change.movePath) {
                         applyResults[change.movePath] = fileResult
@@ -241,8 +242,6 @@ export class ApplyPatchHandler implements IFullyManagedTool {
 
                 // Reset provider state to ensure clean state for the next file operation
                 await provider.reset()
-
-                finalResponses.push(messagePath)
             }
 
             // Track all changed files for per-file checkpointing
@@ -338,7 +337,9 @@ export class ApplyPatchHandler implements IFullyManagedTool {
                 responseLines.push(`\nNote: Patch applied with fuzz factor ${fuzz}`)
             }
 
-            return responseLines.join("\n")
+            const response = responseLines.join("\n")
+            // A skipped target may be absent from commit.changes, so compare with the original actions.
+            return saved.size > 0 && saved.size === Object.keys(patch.actions).length ? toolSuccess(response) : response
         } catch (error) {
             await provider.revertChanges()
             if (error instanceof DiffError) {

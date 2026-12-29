@@ -1,5 +1,4 @@
 import type { ApiHandler } from "@core/api"
-import type { ChatContent } from "@shared/ChatContent"
 import type { Mode } from "@shared/storage/types"
 
 /** Frozen target Profile handler and effective window for the active task mode. */
@@ -46,7 +45,6 @@ export interface ProfileSwitchRequest {
     targetProfileId: string
     targetProfile: string
     targetModes: Mode[]
-    chatContent?: ChatContent
 }
 
 /** Immutable transaction data retained through the advisory confirmation. */
@@ -60,7 +58,6 @@ export interface ProfileSwitchOperation {
     targetModes: Mode[]
     activeTarget?: ResolvedProfileTarget
     currentTokens?: number
-    chatContent?: ChatContent
 }
 
 /** Narrow dependencies required by the Profile transaction state machine. */
