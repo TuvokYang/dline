@@ -156,7 +156,11 @@ describe("Standard/Lite transport and capability behavior matrix", () => {
         const example = calls.find((params) => params.command && params.requires_approval)
         expect(Boolean(example)).toBe(profile === PromptProfile.Standard)
         expect(Boolean(example?.task_progress)).toBe(exposesProgress)
-        if (exposesProgress) expect(example?.synchronous).toBe("true")
+        if (exposesProgress) {
+            expect(example?.synchronous).toBe("true")
+            const empty = { checklist: null, currentItem: null, warnedSkip: false }
+            expect(evaluateChecklistUpdate(empty, example?.task_progress ?? "").kind).toBe("accepted")
+        }
     })
 
     it("applies the progress examples in sequence and keeps replacement behind approval", async () => {

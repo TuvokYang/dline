@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { buildShellEnvironmentCommand } from "../shell-environment"
 import { BackgroundShellPool } from "../standalone/BackgroundShellPool"
 import type { startStandby } from "../standalone/ShellStandby"
 import { StandaloneTerminalManager } from "../standalone/StandaloneTerminalManager"
@@ -126,6 +127,30 @@ describe("backgroundExec process ownership", () => {
         expect(final.some(alive)).toBe(false)
         expect(initial.some(alive)).toBe(false)
     }, 30_000)
+
+    it.runIf(windows)(
+        "preserves the final command status in warm and cold PowerShell processes",
+        async () => {
+            const manager = connect()
+            const warm = await ready(pool)
+            const execute = async (command: string) => {
+                const script = buildShellEnvironmentCommand({ command, profile, diagnosticsPath: "", terminateShell: true })
+                return run(manager, await manager.getOrCreateTerminal(root), script)
+            }
+            const failure = 'node -e "process.exit(7)"'
+            const failed = await execute(`${failure} # trailing comment`)
+            expect(warm).toContain(failed.pid)
+            expect(failed.code).toBe(7)
+            const recovered = await execute(`${failure}; Write-Output recovered`)
+            expect(recovered.code).toBe(0)
+            expect(recovered.stdout).toEqual(["recovered"])
+            expect((await execute("Write-Error failed")).code).toBe(1)
+
+            manager.configure({ ...manager.getConfiguration(), terminalReuseEnabled: false })
+            expect((await execute(failure)).code).toBe(7)
+        },
+        30_000,
+    )
 
     it("keeps two same-task shells live in the same directory and terminates only the selected process", async () => {
         const manager = connect()

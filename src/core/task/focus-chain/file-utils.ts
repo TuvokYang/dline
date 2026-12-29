@@ -339,10 +339,6 @@ export function findAllCompletedItems(text: string): string[] {
 }
 
 /**
- * Ensure a focusChain file exists, creating it with provided content if it doesn't exist
- * Returns the file path
- */
-/**
  * Check if the text contains a new checklist header (# Title or ## Section)
  * Used to detect when AI is creating a new checklist vs. reporting completed items.
  * @param text - The task_progress text from the AI
@@ -354,16 +350,6 @@ export function hasNewChecklistHeader(text: string): boolean {
         const trimmed = line.trim()
         return trimmed.startsWith("# ") || trimmed.startsWith("## ")
     })
-}
-
-/** Return whether text contains the required top-level checklist title. */
-export function hasChecklistTitle(text: string): boolean {
-    return text.split("\n").some((line) => line.trim().startsWith("# "))
-}
-
-/** Return whether text contains at least one non-empty unchecked checklist item. */
-export function hasUncheckedFocusChainItem(text: string): boolean {
-    return extractFocusChainItemsFromText(text).some((item) => !isCompletedFocusChainItem(item))
 }
 
 /**

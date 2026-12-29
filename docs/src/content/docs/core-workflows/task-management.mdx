@@ -50,7 +50,9 @@ Select the time or dash beside an item to see when it was added, started, ended,
 
 Approving a revised plan keeps the current list and the timing of retained items. The selection controls which pending items to keep. The model cannot delete, rename, or uncheck completed items in a revision. If it proposes additional completions, Dline asks it to verify the work and submit the full list again. To reopen a completed item yourself, edit the current list file.
 
-Starting the next phase after all items are complete moves the finished list into history. Reopen the task to see saved times. History loads up to 20 lists at a time. Select **Load earlier checklists** for more. If a read fails, select **Retry**.
+The model can start a checklist through `task_progress` when there is no list or all items on the current list are complete. It must send one `# Title` followed by one or more `## Section` headings, each with at least one non-empty item. Verified work can be checked (`- [x]`), but at least one item must remain unchecked (`- [ ]`). If the list was not saved, ask the model to resend the full list. A single item on its own cannot start a list.
+
+Starting the next phase moves the finished list into history with its title and section headings. Reopen the task to see saved times. History loads up to 20 lists at a time. Select **Load earlier checklists** for more. If a read fails, select **Retry**.
 
 Dline instructs the model to track independently verifiable outcomes rather than individual file edits. The next call that supports progress updates should report a change to the current item or its completion status without waiting for a reminder. Changes to scope, acceptance criteria, or order require immediate review of the list. Restructuring an unfinished list still requires approval.
 

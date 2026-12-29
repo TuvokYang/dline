@@ -198,9 +198,11 @@ export class FocusChainManager {
                 persistent: true,
                 ignoreInitial: true,
                 depth: 0,
-                ignored: (watchedPath) => {
+                ignored: (watchedPath, stats) => {
                     const resolved = path.resolve(watchedPath)
-                    return resolved !== taskDir && resolved !== focusChainFilePath
+                    if (resolved === taskDir) return false
+                    // Tracking a directory under the file's name hides a same-name file repair from the parent scan.
+                    return resolved !== focusChainFilePath || stats?.isDirectory() === true
                 },
                 awaitWriteFinish: {
                     stabilityThreshold: 300,

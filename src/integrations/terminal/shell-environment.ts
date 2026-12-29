@@ -424,9 +424,14 @@ function buildCmdCommand(options: ShellEnvironmentCommandOptions): string {
 export function buildShellEnvironmentCommand(options: ShellEnvironmentCommandOptions): string {
     const hasConfiguration =
         (options.startupScripts?.length ?? 0) > 0 || (options.preCommands?.length ?? 0) > 0 || options.postCommand !== undefined
-    if (!hasConfiguration) return options.command
     const platform = options.platform ?? process.platform
     const kind = shellKind(options.profile, platform)
+    if (!hasConfiguration) {
+        if (kind !== "powershell" || !options.terminateShell) return options.command
+        // Capture status inside the script: dot-sourcing it in a warm shell can turn failure into success.
+        // A successful final cmdlet wins over an earlier native exit code. Start a new line after any comment.
+        return `${options.command}\nif ($?) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1`
+    }
     if (kind === "powershell") return buildPowerShellCommand(options)
     if (kind === "cmd") return buildCmdCommand(options)
     return buildPosixCommand(options)

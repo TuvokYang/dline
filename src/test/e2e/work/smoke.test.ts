@@ -20,6 +20,7 @@ const COMPLETION = "WORK_SMOKE_CORE_CAPABILITIES_OK"
 const SMOKE_FILE = "work-smoke-checkpoint.txt"
 const INITIAL_CHECKLIST = [
     "# Work Smoke Focus Chain",
+    "## Core capabilities",
     "- [x] Settings and Provider",
     "- [ ] Common programming tools",
     "- [x] Rules and Skills",

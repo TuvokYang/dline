@@ -14,6 +14,7 @@
 - Model response language now defaults to Auto and preserves saved choices.
 - The checkpoint menu now shows Restore Task Only first, with Restore Files Only and Restore Files & Task under More options.
 - TODO guidance now appears in a separate text block outside environment details, without internal labels.
+- Creating the first or next phase's checklist through `task_progress` now requires a title, sections with items, and at least one unchecked item across the list.
 - Long-running item reminders now add a random 0–20% to the configured active time, for a default interval of 30–36 minutes.
 - Each provider’s Capability Configuration now lets you set context and output limits separately and clear them to restore defaults.
 - Context windows of at least 1,000,000 tokens default to 60% rounded down to the nearest 1,000 tokens, and output defaults to at most 128,000 tokens, with explicit settings taking precedence.
@@ -27,6 +28,9 @@
 - Fixed status and cancellation interference between concurrent commands and prevented cancelled subagents from starting after waiting in the queue.
 - `execute_command` now supports `task_progress` and updates the checklist only after a confirmed successful exit with code 0.
 - Only successful tool calls can update the checklist through `task_progress`; failed, denied, cancelled, or partially successful calls no longer check off items.
+- Fixed PowerShell in Background Exec on Windows reporting failed commands as successful and incorrectly checking off TODO items.
+- Archived checklists now show both the main title and section headings.
+- External edits sync again after a directory occupying the checklist path is replaced with the checklist file.
 - Changing the model response language now flags a stale prompt and sends the new preference once in environment details unless the prompt is refreshed first.
 - Switching Profiles now keeps the draft in the composer instead of sending it automatically.
 - Fixed higher device grant limits blocking usage reporting and remote diagnostics, and restored automatic grant renewal for existing usage queues.

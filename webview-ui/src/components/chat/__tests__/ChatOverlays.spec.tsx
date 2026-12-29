@@ -362,7 +362,7 @@ it.each([
             history: [
                 {
                     listId: request.before ? "older" : "old",
-                    markdown: "# Previous\n- [x] Check",
+                    markdown: request.before ? "# Older\n- [x] Check" : "# Previous\n## Validation\n- [x] Check",
                     items: [
                         { id: "old-c", text: "Check", checked: true, completedAt: at, elapsedMs: request.before ? 12000 : 5000 },
                     ],
@@ -380,6 +380,8 @@ it.each([
         expect(rpc).not.toHaveBeenCalled()
         await user.click(screen.getByRole("button"))
         const archived = within(await screen.findByTestId("todo-archive"))
+        expect(archived.getByText("Previous")).toBeVisible()
+        expect(archived.getByText("Validation")).toBeVisible()
         expect(archived.getByRole("button")).toHaveTextContent("5s")
         await user.click(archived.getByRole("button"))
         const detail = screen.getByRole("dialog", { name: /Timing details: Check|计时详情：Check/ })
@@ -390,7 +392,9 @@ it.each([
         expect(rpc).toHaveBeenCalledTimes(1)
         await user.click(screen.getByRole("button", { name: /Load earlier|加载更早/ }))
         await waitFor(() => expect(screen.getAllByTestId("todo-archive")).toHaveLength(2))
-        expect(screen.getAllByTestId("todo-archive")[1]).toHaveTextContent("12s")
+        const older = screen.getAllByTestId("todo-archive")[1]
+        expect(within(older).getByText("Older")).toBeVisible()
+        expect(older).toHaveTextContent("12s")
         expect(rpc).toHaveBeenLastCalledWith(
             expect.objectContaining({ active: true, revision: 41, before: 21, taskInstanceId: "opening" }),
         )

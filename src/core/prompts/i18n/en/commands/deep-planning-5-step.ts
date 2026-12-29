@@ -44,8 +44,10 @@ Use this format inside the context:
 
 task_progress Items:
 # Save workspace settings
+## Editing
 - [ ] Keep unsaved edits visible during refresh
 - [ ] Restore saved values after reopening the workspace
+## Recovery
 - [ ] Verify a failed save preserves the draft for retry
 
 **Markdown Implementation Plan Path:**

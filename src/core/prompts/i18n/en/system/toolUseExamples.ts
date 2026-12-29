@@ -4,14 +4,20 @@ import { NEW_TASK_EXAMPLE } from "../commands/commands"
 
 const prompts: Record<string, string> = {
     focusChainBash: `<task_progress>
+# Validate the build
+## Checks
 - [ ] Verify the project passes type checking
 </task_progress>\n`,
 
     focusChainNewFile: `<task_progress>
+# Configure the frontend
+## Theme
 - [ ] Provide default colors for workspaces without a theme
 </task_progress>\n`,
 
     focusChainEdit: `<task_progress>
+# Save workspace settings
+## Editing
 - [ ] Keep unsaved edits visible during refresh
 </task_progress>\n`,
 
