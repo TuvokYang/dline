@@ -127,6 +127,74 @@ test("repeated main-to-dev syncs in the same production minor keep the earliest 
     assert.equal(resolved.mainLine, "0.16")
 })
 
+test("Insiders baseline stays on the production line paired with the dev minor until dev-next bumps it", () => {
+    const previousBaseline = "1".repeat(40)
+    const previousSync = "2".repeat(40)
+    const mainPrevious = "3".repeat(40)
+    const oldLineBaseline = "4".repeat(40)
+    const oldLineFirstSync = "5".repeat(40)
+    const oldLineLaterSync = "6".repeat(40)
+    const mainOldLine = "7".repeat(40)
+    const mainOldLineLater = "8".repeat(40)
+    const newLineBaseline = "9".repeat(40)
+    const newLineFirstSync = "a".repeat(40)
+    const newLineLaterSync = "b".repeat(40)
+    const mainNewLine = "c".repeat(40)
+    const mainNewLineLater = "d".repeat(40)
+    const merges = [
+        {
+            sha: newLineLaterSync,
+            parents: ["e".repeat(40), mainNewLineLater],
+            subject: `sync: bring main ${mainNewLineLater.slice(0, 9)} into dev`,
+        },
+        {
+            sha: newLineFirstSync,
+            parents: [newLineBaseline, mainNewLine],
+            subject: `sync: bring main ${mainNewLine.slice(0, 9)} into dev`,
+        },
+        {
+            sha: oldLineLaterSync,
+            parents: ["f".repeat(40), mainOldLineLater],
+            subject: `sync: bring main ${mainOldLineLater.slice(0, 9)} into dev`,
+        },
+        {
+            sha: oldLineFirstSync,
+            parents: [oldLineBaseline, mainOldLine],
+            subject: `sync: bring main ${mainOldLine.slice(0, 9)} into dev`,
+        },
+        {
+            sha: previousSync,
+            parents: [previousBaseline, mainPrevious],
+            subject: `sync: bring main ${mainPrevious.slice(0, 9)} into dev`,
+        },
+    ]
+    const packageVersions = {
+        [mainPrevious]: "0.14.5",
+        [mainOldLine]: "0.16.0",
+        [mainOldLineLater]: "0.16.1",
+        [mainNewLine]: "0.18.0",
+        [mainNewLineLater]: "0.18.1",
+    }
+
+    const dev17 = computeInsidersState({
+        packageVersion: "0.17.0",
+        git: fakeGit({ merges, packageVersions, count: 91 }),
+    })
+    assert.equal(dev17.baseline, oldLineBaseline)
+    assert.equal(dev17.syncCommit, oldLineFirstSync)
+    assert.equal(dev17.mainLine, "0.16")
+    assert.equal(dev17.version, "0.17.91")
+
+    const dev19 = computeInsidersState({
+        packageVersion: "0.19.0",
+        git: fakeGit({ merges, packageVersions, count: 20 }),
+    })
+    assert.equal(dev19.baseline, newLineBaseline)
+    assert.equal(dev19.syncCommit, newLineFirstSync)
+    assert.equal(dev19.mainLine, "0.18")
+    assert.equal(dev19.version, "0.19.20")
+})
+
 test("history, baseline and sync-record failures are refused instead of guessing", () => {
     assert.throws(() => computeInsidersState({ packageVersion: "0.17.0", git: fakeGit({ shallow: true }) }), /Shallow clone/)
     assert.throws(() => computeInsidersState({ packageVersion: "0.17.0", git: fakeGit({ merges: [] }) }), /No main/)

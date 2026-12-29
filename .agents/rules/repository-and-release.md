@@ -122,9 +122,10 @@ never weaken assertions or label a shipping change test-only.
 `main`+`vX.Y.Z` → `dline` X.Y.Z (production); `dev`+`dev-vX.Y.Z` → `dline` X.Y.Z
 (pre-release); untagged `dev` → `dline-insiders` major.odd-minor.count, count =
 `git rev-list --count B..HEAD`, where B is the first parent of the earliest `main`→`dev` sync
-merge for the current production `major.minor` line (so repeated syncs for release fixes or
-hotfixes within the same production minor never reset the count); count includes those sync
-merges, `main`'s commits and later `dev` commits.
+merge for the production line paired with the dev package's odd minor (`major.(minor - 1)`)
+(so repeated syncs for release fixes or hotfixes within the same production minor never reset
+the count, and a newly prepared main line cannot reset it before an explicit dev version bump);
+count includes those sync merges, `main`'s commits and later `dev` commits.
 Publishers: Open VSX `tuvokyang`, Marketplace `tuvokyangdline`; local `vsix` builds only,
 uploads only in Actions. Pre-releases keep production identity plus vsce marker
 `Microsoft.VisualStudio.Code.PreRelease` and asset `dline-X.Y.Z-pre-release.vsix`; gates reject

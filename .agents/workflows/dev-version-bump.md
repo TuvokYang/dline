@@ -66,7 +66,7 @@ git rev-list --parents -n 1 <latest-main-sync-merge>
 git rev-list --count <B>..HEAD
 ```
 
-- `B` is the first parent of the earliest `main → dev` sync merge for the current production `major.minor` line (named by `sync: bring main <short-main-sha> into dev`, or a legacy `merge:` sync commit whose second parent is on `main`); subsequent `main → dev` syncs within the same production minor (such as release fixes or hotfix patches) keep `B` unchanged so the Insiders version stays strictly monotonic;
+- `B` is the first parent of the earliest `main → dev` sync merge for the production line paired with the dev package's odd minor (`major.(minor - 1)`) (named by `sync: bring main <short-main-sha> into dev`, or a legacy `merge:` sync commit whose second parent is on `main`); subsequent `main → dev` syncs within the same production minor (such as release fixes or hotfix patches) keep `B` unchanged so the Insiders version stays strictly monotonic, and a newly prepared main line does not change the baseline until `dev-next --version` bumps dev to the next odd minor;
 - `count = git rev-list --count B..HEAD` includes those sync merges, `main`'s commits brought in, and every later `dev` commit, with no extra +1;
 - require complete history; shallow clones, an unresolvable baseline `B`, or a missing sync merge must stop the operation rather than fall back to a timestamp;
 - verified anchor (`0.16` line): `B = f58f63913` (first `0.16` sync `55c933dcd`), merge `43863e401` → count 49 → `0.17.49`, `ca683b4cf` → count 55 → `0.17.55`; each later commit increases the count.
