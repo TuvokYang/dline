@@ -542,8 +542,12 @@ ${setup}
         })
         const first = "printf 'visible-first\\n'"
         const second = "printf 'visible-last\\n'; (exit 7)"
+        // Bash 5.2 drops a `history -s` entry when `history -c` shares its input line,
+        // so seed the session history with separate submissions.
         const lines = [
-            `HISTFILE=${quotePosix(historyPath)}; builtin history -c; builtin history -s session-before-setup; set +o history`,
+            `HISTFILE=${quotePosix(historyPath)}`,
+            "builtin history -c",
+            "builtin history -s session-before-setup; set +o history",
             submissions[0],
             first,
             second,

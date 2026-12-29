@@ -29,6 +29,14 @@ function probe(url: string, headers: Record<string, string> = {}, method = "GET"
     })
 }
 
+// A released ephemeral port can be recycled by another concurrent test server before this
+// probe runs, so the connection may be refused or reset. Both prove the closed listener
+// served no HTTP response; a listener that stayed open would answer the request.
+async function expectClosed(url: string) {
+    const outcome = await probe(url).catch((error: NodeJS.ErrnoException) => error)
+    expect(outcome).toMatchObject({ code: expect.stringMatching(/^ECONN(?:REFUSED|RESET)$/) })
+}
+
 describe("desktop playback of approved workspace videos", () => {
     const bytes = Buffer.concat([Buffer.from("1a45dfa3", "hex"), Buffer.from("sample video range")])
     const file = "clip.webm"
@@ -144,7 +152,7 @@ describe("desktop playback of approved workspace videos", () => {
         else expect(denied).toBe("ECONNRESET")
         expect(await result(1)).toEqual({ error: "path_denied" })
         allowed = true
-        await expect(probe(url)).rejects.toMatchObject({ code: "ECONNREFUSED" })
+        await expectClosed(url)
     })
 
     async function watchPlayback() {
@@ -169,7 +177,7 @@ describe("desktop playback of approved workspace videos", () => {
         // Revocation is synchronous; probe the port only after the listener has finished closing.
         expect(server.listening).toBe(false)
         await closed
-        await expect(probe(url)).rejects.toMatchObject({ code: "ECONNREFUSED" })
+        await expectClosed(url)
     })
 
     it("never grants access to a path override, stale opening, wrong version or cancelled request", async () => {
