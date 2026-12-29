@@ -40,6 +40,8 @@ export const commonZhCN = {
     "chatRows.common.status.interrupted": "已中断",
     "chatRows.common.status.skipped": "已跳过",
     "chatRows.common.status.timeout": "已超时",
+    "chatRows.common.status.not_started": "未启动",
+    "chatRows.common.status.unverified": "结果未确认",
     "chatRows.common.status.awaiting_approval": "等待批准",
     "chatRows.common.status.unknown": "未知",
     "chatRows.completion.elapsedTitle": "已用时间",

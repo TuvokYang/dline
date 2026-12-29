@@ -11,6 +11,27 @@ Before Dline runs a command, it reads `.agents/bashrc.yml` in the workspace root
 Despite its name, `bashrc.yml` applies to every terminal profile, including PowerShell, Command Prompt, bash, and zsh, not only bash.
 </Aside>
 
+## Choose where commands run
+
+Choose **Settings → Terminal → Terminal Execution Mode**. Dline keeps your saved choice when you upgrade.
+
+- **Background Exec** is the default if you haven't selected a mode. It uses separate processes without VS Code shell integration or integrated terminal tabs. With reuse enabled, Dline keeps processes on standby.
+- **VS Code Terminal** uses the integrated terminal. Running a command doesn't open the panel or switch to a new tab. Select **Show terminal** on the command card in chat or in **Activities** to reveal that command's terminal.
+
+The execution mode does not determine how long Dline waits. By default, Dline waits in the foreground for 10 seconds, then tracks a command that's still running in the background. Synchronous commands keep waiting unless you move them to the background. Explicit background requests start with background tracking. Moving a command to the background neither reruns it nor resets its timeout.
+
+### Keeping and reusing VS Code terminals
+
+Dline keeps the original terminal and scrollback even after a nonzero exit, a long idle period, or closing the task. Select its `Dline` tab in the VS Code terminal list to keep using it until you close it. After you close the tab, existing command records remain available and **Show terminal** won't open a different terminal.
+
+With reuse enabled, a task can reuse a compatible idle shell. Tasks never share a shell. Turning off reuse gives subsequent commands new terminals without closing existing tabs. If a running command ignores an interrupt during cancellation or timeout, Dline may force-close that command's terminal. Dline cannot keep a process alive if the shell exits or VS Code ends the session.
+
+### Checking whether a command ran
+
+- **Not started**: shell integration wasn't ready, so Dline didn't send the command. For a slow shell, adjust **Shell integration timeout (seconds)** (default: 4) or select **Use Background Exec for future commands**. Switching modes does not retry the command.
+- **Unverified**: the command may have run, but Dline couldn't confirm the result. Check the terminal or the effects of the command before retrying to avoid repeating an operation.
+- **Output incomplete**: Dline didn't receive all the output. A confirmed exit code still appears, and a missing exit code doesn't count as success.
+
 ## Editing in the UI
 
 Select the scale icon in the toolbar below the input box (tooltip **Manage Dline Rules & Workflows**) and switch to the **Environments** tab:
@@ -102,7 +123,7 @@ Relative startup script paths are resolved against the workspace root.
 
 ## How it runs
 
-- **Startup scripts**: in a VS Code terminal they are loaded once, when the terminal is created; background commands load them before every command. Supported script types depend on the terminal:
+- **Startup scripts** load once when a VS Code terminal initializes, or before each command in Background Exec. Supported script types depend on the terminal:
   - PowerShell: `.ps1`, plus `.bat` / `.cmd` (environment variables set by the script are carried back into PowerShell);
   - Command Prompt: `.bat`, `.cmd`;
   - bash, zsh, and similar: `.bashrc`, `.bash`, `.sh`.
@@ -111,7 +132,7 @@ Relative startup script paths are resolved against the workspace root.
 - **Pre commands** run before every command and the **post command** runs after it. Their output is discarded.
 - A failing startup script, pre command, or post command does not stop your command; the failure is written to the Dline log with the `[ShellEnvironment]` prefix.
 - On Windows PowerShell, failed pre commands are numbered from zero. For example, `preCommands[0] failed: native exit code 17` means a program in the first pre command returned 17. Check that entry and its shell environment. The diagnostic includes the exit code or error category, not the command text.
-- The exit code is always the exit code of your command, regardless of the post command.
+- The exit code comes from your command, not the post command. Dline doesn't add exit markers to command output or read the clipboard to determine when a command finishes.
 - In chat, the command and its output scroll independently. Use the arrow at the lower right of a long command to expand or collapse it. For long output, use the semicircular button at the bottom center of the output pane.
 - The configuration only applies to commands inside a workspace. In a multi-root workspace, the `.agents/bashrc.yml` of the workspace that contains the command's directory is used.
 

@@ -84,6 +84,8 @@ service TaskService {
   rpc retryTaskActivities(RetryTaskActivitiesRequest) returns (RetryTaskActivitiesResponse);
   // Moves a synchronous foreground command to background tracking
   rpc moveCommandToBackground(MoveCommandToBackgroundRequest) returns (MoveCommandToBackgroundResponse);
+  // Reveal the original terminal only for the current task opening.
+  rpc showCommandTerminal(ShowCommandTerminalRequest) returns (Boolean);
   // Applies one user-driven change to the task input queue
   rpc mutateInputQueue(MutateInputQueueRequest) returns (MutateInputQueueResponse);
 }
@@ -579,6 +581,12 @@ message RetryTaskActivitiesResponse {
   repeated string retried_activity_ids = 1;
 }
 
+message ShowCommandTerminalRequest {
+  string task_id = 1;
+  string activity_id = 2;
+  string task_instance_id = 3;
+}
+
 message MoveCommandToBackgroundRequest {
   string task_id = 1;
   string activity_id = 2;
@@ -661,6 +669,10 @@ message TaskActivity {
   optional TaskActivityRuntimeConfig runtime = 24;
   optional int32 current_attempt = 25;
   optional string retry_unavailable_reason = 26;
+  optional int64 exit_code = 27;
+  optional bool output_incomplete = 28;
+  optional bool uses_vscode_terminal = 29;
+  optional string working_directory = 30;
 }
 
 message TaskActivityUpdate {

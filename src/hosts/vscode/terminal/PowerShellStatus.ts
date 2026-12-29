@@ -2,15 +2,13 @@ import { randomUUID } from "node:crypto"
 import { open, unlink } from "node:fs/promises"
 import { win32 } from "node:path"
 import { DlineRuntimeFileManager } from "@services/runtime-files"
-import type { Terminal } from "vscode"
-import * as vscode from "vscode"
+import { type Terminal, window } from "vscode"
 import { Logger } from "@/shared/services/Logger"
-import { runShellSetup } from "./ShellSetup"
 
 // PowerShell integration can reduce any native failure to 1. Keep the exact
 // status out of scrollback. Each submission owns a different numeric-only file.
 const setup = [
-    "$global:DlineStatusRoot = $env:DLINE_STATUS_ROOT; Remove-Item Env:DLINE_STATUS_ROOT;",
+    "$global:DlineStatusRoot = $env:DLINE_STATUS_ROOT; $env:DLINE_STATUS_ROOT = $null;",
     "function global:Invoke-Dline([int]$sequence, [scriptblock]$action) {",
     "$global:LASTEXITCODE = 0; & $action; $ok = $?; $code = [int]$LASTEXITCODE;",
     "if (!$ok -and !$code) { $code = 1 };",
@@ -18,7 +16,7 @@ const setup = [
     "$stream = [IO.File]::Open(\"$global:DlineStatusRoot.$sequence.log\", 'CreateNew', 'Write');",
     "try { $bytes = [Text.Encoding]::ASCII.GetBytes([string]$code); $stream.Write($bytes, 0, $bytes.Length) }",
     'finally { $stream.Dispose() }; & $env:ComSpec /d /c "exit $code"',
-    "} }; [IO.File]::Open($global:DlineStatusRoot, 'CreateNew', 'Write').Dispose()",
+    "} }",
 ].join(" ")
 
 const sessions = new WeakMap<Terminal, { root: string; sequence: number }>()
@@ -33,17 +31,42 @@ export function powerShellStatus(shell: string) {
     }
 }
 
-export function preparePowerShell(terminal: Terminal, command: string, timeout: number): Promise<void> | undefined {
-    const session = sessions.get(terminal)
-    if (!session || !terminal.sendText) return undefined
-    return runShellSetup(terminal, command, session.root, timeout)
-}
-
-export function matchesLine(execution: unknown, line: string): boolean {
-    if (!execution || typeof execution !== "object" || !("commandLine" in execution)) return false
-    const command = execution.commandLine
-    if (!command || typeof command !== "object" || !("value" in command)) return false
-    return typeof command.value === "string" && command.value.trim() === line
+/** ConPTY may publish shell integration before executeCommand accepts its first line.
+ * Only the fixed, non-user initialization is written directly. Its native end event
+ * must identify this terminal and the setup; never retry a submitted line. */
+export function preparePowerShell(terminal: Terminal, command: string, timeoutMs: number, signal?: AbortSignal) {
+    if (!sessions.has(terminal)) return undefined
+    signal?.throwIfAborted()
+    return new Promise<boolean>((resolve, reject) => {
+        const finish = (error?: Error) => {
+            clearTimeout(timer)
+            signal?.removeEventListener("abort", abort)
+            closed.dispose()
+            ended.dispose()
+            if (error) reject(error)
+            else resolve(true)
+        }
+        const abort = () => finish(new Error("PowerShell setup cancelled"))
+        const closed = window.onDidCloseTerminal((entry) => {
+            if (entry === terminal) finish(new Error("PowerShell closed during setup"))
+        })
+        const ended = window.onDidEndTerminalShellExecution((event) => {
+            if (event.terminal !== terminal) return
+            const reported = event.execution.commandLine.value.trim()
+            Logger.debug(
+                `[TerminalExecution] PowerShell setup length=${command.length} reported=${reported.length} code=${event.exitCode}`,
+            )
+            if (reported !== command) return
+            finish(event.exitCode === 0 ? undefined : new Error("PowerShell initialization failed"))
+        })
+        const timer = setTimeout(() => finish(new Error("PowerShell setup was not acknowledged")), timeoutMs)
+        signal?.addEventListener("abort", abort, { once: true })
+        try {
+            terminal.sendText(command, true)
+        } catch (error) {
+            finish(error instanceof Error ? error : new Error("PowerShell setup could not be sent"))
+        }
+    })
 }
 
 export function statusFor(terminal: Terminal, command: string) {
@@ -52,9 +75,9 @@ export function statusFor(terminal: Terminal, command: string) {
     const sequence = ++session.sequence
     const path = `${session.root}.${sequence}.log`
     return {
-        command: `Invoke-Dline ${sequence} { ${command} }`,
-        firstLine:
-            sequence === 1 && !/[\r\n]/.test(command) && !!(vscode.window as vscode.Window).onDidStartTerminalShellExecution,
+        command: /[\r\n#]/.test(command)
+            ? `Invoke-Dline ${sequence} {\n${command}\n}`
+            : `Invoke-Dline ${sequence} { ${command} }`,
         read: () => consumeStatus(path),
     }
 }
@@ -72,7 +95,7 @@ async function consumeStatus(path: string): Promise<number | undefined> {
             await unlink(path)
         }
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") Logger.warn("[Terminal] Cannot read PowerShell status")
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") Logger.debug("[Terminal] Cannot read PowerShell status")
     }
     return undefined
 }

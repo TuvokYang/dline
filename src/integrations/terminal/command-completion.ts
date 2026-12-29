@@ -1,6 +1,13 @@
 import type { TerminalCompletionDetails } from "./types"
 
-/** Return true only when process completion explicitly proves success. */
+/** Evidence of execution and capture quality are independent. Only owned exit events can prove success. */
+export function commandOutcome(details?: TerminalCompletionDetails) {
+    if (details?.disposition === "not_started" || details?.disposition === "interrupted") return details.disposition
+    if (details?.signal) return "failed"
+    if (typeof details?.exitCode !== "number") return "unverified"
+    return details.exitCode === 0 ? "completed" : "failed"
+}
+
 export function isCommandCompletionSuccessful(details: TerminalCompletionDetails | undefined): boolean {
-    return details?.exitCode === 0 && details.signal == null
+    return commandOutcome(details) === "completed"
 }

@@ -26,6 +26,7 @@ import { TurnToolScheduler } from "../executors/tool/TurnToolScheduler"
 import type { ExplicitInstructionConsumePort } from "../explicit-instructions/types"
 import { ToolProgressOrder } from "../focus-chain/ToolProgressOrder"
 import type { TaskState } from "../kernel"
+import { LANE_FOREGROUND_TERMINAL } from "../kernel/turn/tool-lanes"
 import type { MessageStateHandler } from "../message-state"
 import { createRequestApiScope, type NativeToolCallsPredicate } from "../RequestApiScope"
 import type { TaskPayloadStore } from "../stores"
@@ -251,7 +252,13 @@ export class TaskToolExecutionOwner implements ProductionToolConfigFactory {
             strictPlanModeEnabled: this.options.stateManager.getGlobalSettingsKey("strictPlanModeEnabled"),
             yoloModeToggled: this.options.stateManager.getGlobalSettingsKey("yoloModeToggled"),
             doubleCheckCompletionEnabled: this.options.stateManager.getGlobalSettingsKey("doubleCheckCompletionEnabled"),
-            vscodeTerminalExecutionMode: this.options.terminalExecutionMode,
+            // A setting change while approval is pending must not move a parallel call onto a shared shell.
+            vscodeTerminalExecutionMode:
+                slot && input.invocation?.toolName === DlineDefaultTool.BASH
+                    ? slot.lanes.includes(LANE_FOREGROUND_TERMINAL)
+                        ? "vscodeTerminal"
+                        : "backgroundExec"
+                    : this.options.terminalExecutionMode,
             isSubagentExecution: false,
             webToolsEnabled: requestScope.webToolsEnabled,
             subagentsEnabled: this.options.stateManager.getGlobalSettingsKey("subagentsEnabled") === true,

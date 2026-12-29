@@ -66,6 +66,7 @@ import {
     type TaskCapabilityToggles,
 } from "@shared/TaskCapabilityToggles"
 import { isReportingAllowed, type TelemetrySetting } from "@shared/TelemetrySetting"
+import { DEFAULT_TERMINAL_EXECUTION_MODE } from "@shared/terminal-settings"
 import type { UserInfo } from "@shared/UserInfo"
 import { fileExistsAtPath } from "@utils/fs"
 import axios from "axios"
@@ -1549,7 +1550,7 @@ export class Controller {
             const { uiMessage, apiConversation, persistence } = await openTaskStores(taskId)
             logInitStage("message_stores_open", taskId)
 
-            const terminalExecutionMode = vscodeTerminalExecutionMode ?? "vscodeTerminal"
+            const terminalExecutionMode = vscodeTerminalExecutionMode ?? DEFAULT_TERMINAL_EXECUTION_MODE
             let notices: DialogNotices | undefined
             const taskView = new KernelTaskViewPort({
                 // CommitPipeline invokes this only after the canonical state is durable.

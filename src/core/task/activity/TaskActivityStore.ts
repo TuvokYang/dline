@@ -110,6 +110,8 @@ export interface CreateTaskActivityInput {
     /** Activity identities that must transfer ownership with this activity. */
     backgroundGroupIds?: string[]
     detail?: string
+    workingDirectory?: string
+    usesVscodeTerminal?: boolean
     timeoutSeconds?: number
     parentActivityId?: string
     status?: TaskActivityStatus
@@ -257,6 +259,8 @@ export class TaskActivityStore {
             title: boundFieldText(input.title),
             detail: input.detail === undefined ? undefined : boundFieldText(input.detail),
             timeoutSeconds: input.timeoutSeconds,
+            workingDirectory: input.workingDirectory,
+            usesVscodeTerminal: input.usesVscodeTerminal,
             parentActivityId: input.parentActivityId,
             retryRecipe: input.kind === "subagent" && input.retryRecipe ? boundRetryRecipe(input.retryRecipe) : undefined,
             events: [],
@@ -445,6 +449,9 @@ export class TaskActivityStore {
                 | "title"
                 | "detail"
                 | "latestEvent"
+                | "exitCode"
+                | "outputIncomplete"
+                | "logPath"
                 | "result"
                 | "error"
                 | "finishedAt"
@@ -877,6 +884,8 @@ export class TaskActivityStore {
     private isTerminal(status: TaskActivityStatus): boolean {
         return (
             status === "completed" ||
+            status === "not_started" ||
+            status === "unverified" ||
             status === "failed" ||
             status === "timeout" ||
             status === "cancelled" ||

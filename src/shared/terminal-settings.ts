@@ -1,3 +1,6 @@
+/** Default executor for new installations and sessions without a saved execution mode. */
+export const DEFAULT_TERMINAL_EXECUTION_MODE = "backgroundExec"
+
 export const DEFAULT_TERMINAL_COMMAND_TIMEOUT_SECONDS = 1800
 export const MIN_TERMINAL_COMMAND_TIMEOUT_SECONDS = 60
 

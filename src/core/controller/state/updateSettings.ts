@@ -571,20 +571,14 @@ export async function updateSettings(controller: Controller, request: UpdateSett
         }
 
         // Profile-driven model selection
-        Logger.info("[updateSettings] received", {
-            fields,
-            planModeProfile: request.planModeProfile,
-            actModeProfile: request.actModeProfile,
-            imageProfileId: request.imageProfileId,
-            imageProfile: request.imageProfile,
-        })
+        Logger.debug("[updateSettings] received", { fieldCount: fields.length })
         const didChangeProfile = request.planModeProfile !== undefined || request.actModeProfile !== undefined
         const profileUpdates: Partial<Settings> = {}
         if (request.planModeProfile !== undefined) {
             profileUpdates.planModeProfile = request.planModeProfile
         }
         if (request.actModeProfile !== undefined) {
-            Logger.info("[updateSettings] setting actModeProfile=", request.actModeProfile)
+            Logger.debug("[updateSettings] Updating act mode profile")
             profileUpdates.actModeProfile = request.actModeProfile
         }
         if (request.imageProfileId !== undefined) {
@@ -602,7 +596,7 @@ export async function updateSettings(controller: Controller, request: UpdateSett
                 // Unified mode: synchronize both profiles to the same value
                 const newProfile = request.planModeProfile || request.actModeProfile
                 if (newProfile) {
-                    Logger.info("[updateSettings] Unified mode: synchronizing both profiles to", newProfile)
+                    Logger.debug("[updateSettings] Unified mode: synchronizing both profiles")
                     profileUpdates.planModeProfile = newProfile
                     profileUpdates.actModeProfile = newProfile
                 }

@@ -23,7 +23,11 @@ import { WorkspaceRoot } from "@shared/multi-root/types"
 import { GlobalInstructionsFile } from "@shared/remote-config/schema"
 import { Mode } from "@shared/storage/types"
 import { TelemetrySetting } from "@shared/TelemetrySetting"
-import { DEFAULT_TERMINAL_COMMAND_HANDOFF_SECONDS, DEFAULT_TERMINAL_COMMAND_TIMEOUT_SECONDS } from "@shared/terminal-settings"
+import {
+    DEFAULT_TERMINAL_COMMAND_HANDOFF_SECONDS,
+    DEFAULT_TERMINAL_COMMAND_TIMEOUT_SECONDS,
+    DEFAULT_TERMINAL_EXECUTION_MODE,
+} from "@shared/terminal-settings"
 import { DEFAULT_UI_LANGUAGE_PREFERENCE, normalizeUiLanguagePreference, type UiLanguagePreference } from "@shared/UiLanguage"
 import { UserInfo } from "@shared/UserInfo"
 import { DEFAULT_LOCAL_SEARCH_ENGINE, type LocalSearchEngineId } from "@shared/web-search"
@@ -92,7 +96,7 @@ const GLOBAL_STATE_FIELDS = {
     mcpResponsesCollapsed: { default: false as boolean },
     terminalReuseEnabled: { default: true as boolean },
     vscodeTerminalExecutionMode: {
-        default: "vscodeTerminal" as "vscodeTerminal" | "backgroundExec",
+        default: DEFAULT_TERMINAL_EXECUTION_MODE as "vscodeTerminal" | "backgroundExec",
     },
     isNewUser: { default: true as boolean },
     welcomeViewCompleted: { default: undefined as boolean | undefined },

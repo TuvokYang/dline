@@ -22,13 +22,10 @@ export interface TerminalCompletionDetails {
     exitCode?: number | null
     /** Termination signal when available */
     signal?: NodeJS.Signals | null
-}
-
-export interface TerminalCommandExecutionOptions {
-    /** Only sendText on a one-shot shell needs a scrollback boundary. */
-    fallback?: () => { token: string; command: string }
-    /** Token emitted by the wrapped command to identify its own completion marker. */
-    completionMarkerToken?: string
+    /** Execution evidence when there is no authoritative process exit. */
+    disposition?: "not_started" | "interrupted" | "unverified"
+    /** An output stream failure does not invalidate a known exit code. */
+    outputIncomplete?: boolean
 }
 
 export type TerminalOutputStream = "stdout" | "stderr" | "combined"
@@ -43,8 +40,6 @@ export interface TerminalProcessEvents {
     continue: []
     completed: [details?: TerminalCompletionDetails]
     error: [error: Error]
-    /** Recovery requires both a verified exit code and output isolated to the current command. */
-    no_shell_integration: [recovery: "complete" | "incomplete"]
 }
 
 /**
@@ -56,7 +51,6 @@ export interface TerminalProcessEvents {
  * - 'completed': Emitted when the process completes
  * - 'continue': Emitted when continue() is called
  * - 'error': Emitted on process errors
- * - 'no_shell_integration': Emitted when shell integration is not available (VSCode only)
  */
 export interface ITerminalProcess extends EventEmitter<TerminalProcessEvents> {
     /** Resolves with the wall-clock time at which the command process was actually launched. */
@@ -99,8 +93,7 @@ export interface ITerminalProcess extends EventEmitter<TerminalProcessEvents> {
 
     /**
      * Terminate the process if it's still running.
-     * Only available for standalone processes (child_process).
-     * VSCode terminal processes cannot be terminated via this interface.
+     * Interrupt only the owned execution or process tree.
      *
      * May be async to allow for graceful shutdown with SIGKILL fallback.
      */
@@ -209,11 +202,6 @@ export type TerminalProcessResultPromise = Promise<void> &
         on(event: "continue", listener: () => void): TerminalProcessResultPromise
         /** Listen for error events */
         on(event: "error", listener: (error: Error) => void): TerminalProcessResultPromise
-        /** Listen for no shell integration event */
-        on(
-            event: "no_shell_integration",
-            listener: (...args: TerminalProcessEvents["no_shell_integration"]) => void,
-        ): TerminalProcessResultPromise
         /** Listen once for any event */
         once(event: string, listener: (...args: any[]) => void): TerminalProcessResultPromise
     }
@@ -229,11 +217,7 @@ export interface ITerminalManager {
      * @param command The command to execute
      * @returns A promise-like object that emits events and resolves on completion
      */
-    runCommand(
-        terminalInfo: TerminalInfo,
-        command: string,
-        options?: TerminalCommandExecutionOptions,
-    ): TerminalProcessResultPromise
+    runCommand(terminalInfo: TerminalInfo, command: string): TerminalProcessResultPromise
 
     /**
      * Get or create a terminal for the specified working directory.
@@ -384,7 +368,8 @@ export interface BackgroundCommand {
     /** Absolute command kill deadline retained across foreground/background handoff. */
     deadlineAt?: number
     /** Current status of the command */
-    status: "running" | "completed" | "error" | "timed_out" | "cancelled"
+    status: "running" | "completed" | "error" | "timed_out" | "cancelled" | NonNullable<TerminalCompletionDetails["disposition"]>
+    outputIncomplete?: boolean
     /** How the command entered background execution. */
     origin: CommandOrigin
     /** Lifecycle boundary allowed to cancel this command. */
@@ -418,17 +403,6 @@ export interface BackgroundCommand {
 // =============================================================================
 // Command Executor Types
 // =============================================================================
-
-/**
- * Tracker for shell integration warnings to determine when to show background terminal suggestion.
- * Used internally by CommandExecutor to track warning frequency.
- */
-export interface ShellIntegrationWarningTracker {
-    /** Timestamps of recent shell integration warnings */
-    timestamps: number[]
-    /** Timestamp when the suggestion was last shown */
-    lastSuggestionShown?: number
-}
 
 /**
  * Response from an ask() call
@@ -477,6 +451,7 @@ export interface CommandExecutorCallbacks {
             text?: string
             exitCode?: number
             commandStatus?: CommandStatus
+            commandOutputIncomplete?: boolean
             commandExecutionMode?: CommandExecutionMode
             logPath?: string
             activityId?: string
@@ -492,6 +467,8 @@ export interface CommandExecutorCallbacks {
     createCommandActivity?: (input: {
         activityId: string
         command: string
+        workingDirectory: string
+        usesVscodeTerminal: boolean
         timeoutSeconds?: number
         executionMode: "foreground" | "background"
         cancellationOwner: CommandCancellationOwner
@@ -501,7 +478,9 @@ export interface CommandExecutorCallbacks {
     updateCommandActivity?: (
         activityId: string,
         patch: {
-            status?: "running" | "cancelling" | "completed" | "failed" | "timeout" | "cancelled"
+            status?: Exclude<CommandStatus, "pending" | "skipped"> | "cancelling"
+            outputIncomplete?: boolean
+            exitCode?: number
             executionMode?: "foreground" | "background"
             cancellationOwner?: CommandCancellationOwner
             latestEvent?: string
@@ -518,6 +497,8 @@ export interface CommandExecutorCallbacks {
  * Optional per-command execution behavior overrides.
  */
 export interface CommandExecutionOptions {
+    /** Execution engine selected when the scheduler reserved the command lane. */
+    terminalExecutionMode?: CommandExecutorConfig["terminalExecutionMode"]
     /** Cancel this invocation while acquiring a terminal or running before handoff. */
     signal?: AbortSignal
     /** Canonical function identity of the execute_command tool call. */
@@ -620,8 +601,8 @@ export interface OrchestrationOptions {
     onOutputFrame?: (frame: readonly TerminalOutputLine[]) => void | Promise<void>
     /** @deprecated Use onOutputFrame for bounded runtime work. */
     onOutputLine?: (line: string, stream: TerminalOutputStream) => void
-    /** Record an unsuppressed recovery failure and choose whether to suggest background execution. */
-    shouldSuggestBackground?: () => boolean
+    /** A handed-off command may time out after the foreground call has returned. */
+    isTimedOut?: () => boolean
     /**
      * Callback invoked when user clicks "Proceed While Running".
      * Used to start background command tracking in the terminal manager.
@@ -661,7 +642,7 @@ export interface OrchestrationOptions {
 /**
  * Result of command orchestration
  */
-export interface CommandExecutionOutcome {
+export interface CommandExecutionOutcome extends TerminalCompletionDetails {
     /** Whether execution was rejected or cancelled by the user. */
     userRejected: boolean
     /** Tool result returned to the model. */
@@ -670,10 +651,6 @@ export interface CommandExecutionOutcome {
     completed: boolean
     /** Whether execution ended because the absolute command deadline was reached. */
     timedOut?: boolean
-    /** Process exit code when available. */
-    exitCode?: number | null
-    /** Process termination signal when available. */
-    signal?: NodeJS.Signals | null
     /** Stable background command identifier when execution was detached. */
     backgroundCommandId?: string
     /** Background log path when available. */

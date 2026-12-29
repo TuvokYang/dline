@@ -27,7 +27,7 @@ function commandResult(outcome: CommandExecutionOutcome, muteStdout: boolean): T
     if (!outcome.completed || outcome.userRejected || outcome.timedOut || !isCommandCompletionSuccessful(outcome)) {
         return outcome.result
     }
-    return toolSuccess(muteStdout ? "Command executed successfully (exit code 0)." : outcome.result)
+    return toolSuccess(muteStdout && !outcome.outputIncomplete ? formatResponse.commandSucceeded() : outcome.result)
 }
 
 export class ExecuteCommandToolHandler implements IFullyManagedTool {
@@ -268,6 +268,7 @@ export class ExecuteCommandToolHandler implements IFullyManagedTool {
         const outcome = await config.callbacks.executeCommandTool(actualCommand, timeoutSeconds, {
             commandTs: block.ts,
             functionId: block.function_id,
+            terminalExecutionMode: config.vscodeTerminalExecutionMode,
             startInBackground: executionOptions.background,
             synchronous: executionOptions.synchronous,
             workdirectory: executionDir,

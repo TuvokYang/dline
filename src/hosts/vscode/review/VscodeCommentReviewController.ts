@@ -203,7 +203,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
 
             // Show the document and scroll to the comment
             // Use the start of the range so the comment appears in center (not the code block)
-            const commentPosition = new vscode.Range(thread.range.start, thread.range.start)
+            const commentPosition = thread.range && new vscode.Range(thread.range.start, thread.range.start)
             const editor = await vscode.window.showTextDocument(doc, {
                 selection: commentPosition,
                 preserveFocus: false,
@@ -211,7 +211,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
             })
 
             // Reveal with the start position in center so the comment bubble is visible
-            editor.revealRange(commentPosition, vscode.TextEditorRevealType.InCenter)
+            if (commentPosition) editor.revealRange(commentPosition, vscode.TextEditorRevealType.InCenter)
         } catch (error) {
             // Ignore errors - this is not critical
             Logger.error("[VscodeCommentReviewController] Error revealing comment:", error)
@@ -326,7 +326,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
         thread.comments = [...thread.comments, userComment]
 
         // If we have a callback, get AI response
-        if (this.onReplyCallback) {
+        if (this.onReplyCallback && thread.range) {
             // Use stored absolute path (virtual URIs don't contain the full path)
             const filePath = this.threadFilePaths.get(thread) || thread.uri.fsPath
             const startLine = thread.range.start.line
@@ -398,8 +398,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
      */
     private async handleAddToChat(thread: vscode.CommentThread): Promise<void> {
         const filePath = this.threadFilePaths.get(thread) || thread.uri.fsPath
-        const startLine = thread.range.start.line + 1 // Convert to 1-indexed for display
-        const endLine = thread.range.end.line + 1
+        const location = thread.range ? ` (lines ${thread.range.start.line + 1}-${thread.range.end.line + 1})` : ""
 
         // Collect all comments from the thread
         const conversation = thread.comments
@@ -411,7 +410,7 @@ export class VscodeCommentReviewController extends CommentReviewController imple
             .join("\n\n")
 
         // Format the context message
-        const contextMessage = `The following is a conversation from a code review comment on \`${filePath}\` (lines ${startLine}-${endLine}). The user would like to continue this discussion with you:
+        const contextMessage = `The following is a conversation from a code review comment on \`${filePath}\`${location}. The user would like to continue this discussion with you:
 
 ---
 

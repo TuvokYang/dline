@@ -7,10 +7,13 @@ import { viewScroll } from "@/components/common/viewScroll"
 import { type UiMessageKey } from "@/i18n/messages"
 import { useUiTranslation } from "@/i18n/UiLanguageProvider"
 import { cn } from "@/lib/utils"
+import { CommandExecutionFeedback } from "../CommandExecutionFeedback"
 import { CommandDirectory, CommandOutputContent } from "../CommandOutputRow"
+import { CommandTerminalButton, CommandTerminalUnavailable, useCommandTerminal } from "../CommandTerminalAction"
 import { CommandToggle } from "../CommandToggle"
 import type { ChatState } from "../chat-view/types/chatTypes"
 import { getCommandEnvironmentLabel } from "../command-output"
+import { commandOutcome } from "../command-status"
 import { ToolBody } from "../ToolBody"
 import {
     ExecutionMode,
@@ -65,7 +68,7 @@ const ACTIVE_STATUSES = new Set(["awaiting_approval", "running", "cancelling"])
 function matchesActivity(activity: TaskActivity, { kind, status }: TaskActivityFilters) {
     if (kind !== "all" && activity.kind !== kind) return false
     if (status === "active") return ACTIVE_STATUSES.has(activity.status)
-    return status === "all" || activity.status === "completed" || activity.status === "failed"
+    return status === "all" || ["completed", "failed", "timeout"].includes(activity.status)
 }
 
 /**
@@ -84,6 +87,9 @@ const STATUS_LABEL_KEYS = {
     interrupted: "chatRows.common.status.interrupted",
     skipped: "chatRows.common.status.skipped",
     timeout: "chatRows.common.status.timeout",
+    success: "chatRows.common.status.success",
+    not_started: "chatRows.common.status.not_started",
+    unverified: "chatRows.common.status.unverified",
 } as const satisfies Record<string, UiMessageKey>
 
 type ActivityStatusKey = (typeof STATUS_LABEL_KEYS)[keyof typeof STATUS_LABEL_KEYS]
@@ -110,7 +116,8 @@ interface ActivityToggleProps {
 
 function ActivityToggle({ activity, expanded, environment, onToggle }: ActivityToggleProps) {
     const statusLabel = useActivityStatusLabel()
-    const label = statusLabel(activity.status)
+    const status = activity.kind === "command" ? commandOutcome(activity.status, activity.exitCode) : activity.status
+    const label = statusLabel(status)
     const labels = Object.keys(STATUS_LABEL_KEYS).map(statusLabel)
     const background = activity.executionMode === "background"
     if (activity.kind === "command") {
@@ -120,11 +127,13 @@ function ActivityToggle({ activity, expanded, environment, onToggle }: ActivityT
                 background={background}
                 command={activity.detail || activity.title}
                 environment={environment}
+                exitCode={activity.exitCode}
                 expanded={expanded}
                 label={label}
                 labels={labels}
                 onToggle={onToggle}
-                status={activity.status}
+                outputIncomplete={activity.outputIncomplete}
+                status={status}
             />
         )
     }
@@ -148,6 +157,67 @@ function ActivityToggle({ activity, expanded, environment, onToggle }: ActivityT
                 {activity.title}
             </span>
         </button>
+    )
+}
+
+/** Keep terminal reveal state beside the header so folding details never loses its feedback. */
+function ActivityHeader({
+    activity,
+    expanded,
+    environment,
+    onToggle,
+    compact,
+    taskId,
+    taskInstanceId,
+    copyText,
+}: ActivityToggleProps & { compact: boolean; taskId: string; taskInstanceId?: string; copyText: string }) {
+    const { t } = useUiTranslation()
+    const terminal = useCommandTerminal(activity)
+    const isSubagent = activity.kind === "subagent"
+    const isActive = ACTIVE_STATUSES.has(activity.status)
+    return (
+        <>
+            <div
+                className={cn(
+                    toolHeader,
+                    "shrink-0 items-start",
+                    compact ? foldedCommandHeader : timedHeader,
+                    expanded && "bg-foreground/5",
+                )}
+                data-testid="activity-header">
+                <ActivityToggle activity={activity} environment={environment} expanded={expanded} onToggle={onToggle} />
+                {isSubagent ? (
+                    <RunTiming
+                        active={isActive}
+                        finishedAt={activity.finishedAt}
+                        kind="subagent"
+                        startedAt={activity.createdAt}
+                        timeoutSeconds={activity.timeoutSeconds}
+                    />
+                ) : (
+                    <CommandTiming activity={activity} />
+                )}
+                <div className="ml-auto flex h-6 shrink-0 items-center gap-1">
+                    <ActivityActions
+                        activityId={activity.activityId}
+                        cancel={activity.cancellable && isActive && activity.status !== "awaiting_approval"}
+                        cancelling={activity.status === "cancelling"}
+                        compact={!expanded}
+                        finish={isSubagent && activity.finishable && activity.status === "running"}
+                        retry={isSubagent && activity.retryable && ["failed", "cancelled"].includes(activity.status)}
+                        taskId={taskId}
+                        taskInstanceId={taskInstanceId ?? ""}
+                    />
+                    <CommandTerminalButton compact={!expanded} control={terminal} />
+                    <ToolCopy
+                        ariaLabel={t(isSubagent ? "chatRows.subagent.copy" : "chatRows.common.copyCommand")}
+                        textToCopy={copyText}
+                    />
+                </div>
+            </div>
+            <CommandTerminalUnavailable visible={terminal.unavailable} />
+            {activity.kind === "command" && <CommandExecutionFeedback status={activity.status} />}
+        </>
     )
 }
 
@@ -186,13 +256,17 @@ function CommandActivityOutput({ activity, message }: { activity: TaskActivity; 
                 </div>
             )}
             {activity.error && (
-                <div className="border-t border-editor-widget-border/25 px-3 py-2.5 text-error">
+                <div
+                    className={cn(
+                        "border-t border-editor-widget-border/25 px-3 py-2.5",
+                        ["failed", "timeout"].includes(activity.status) ? "text-error" : "text-description",
+                    )}>
                     <div className="command-note max-h-[120px] overflow-y-auto whitespace-pre-wrap break-words">
                         {activity.error}
                     </div>
                 </div>
             )}
-            <CommandDirectory directory={row?.workingDirectory} />
+            <CommandDirectory directory={activity.workingDirectory ?? row?.workingDirectory} />
         </>
     )
 }
@@ -314,9 +388,17 @@ export function TaskActivityPanel({
                 {filtered.length === 0 && tools.length === 0 && (
                     <div className="py-8 text-center text-xs text-description">{t("chatRows.activity.empty")}</div>
                 )}
-                {filtered.map((activity) => {
+                {filtered.map((entry) => {
+                    const commandMessage = commands.get(entry.activityId)
+                    const activity =
+                        entry.kind === "command"
+                            ? {
+                                  ...entry,
+                                  exitCode: entry.exitCode ?? commandMessage?.exitCode,
+                                  outputIncomplete: entry.outputIncomplete ?? commandMessage?.commandOutputIncomplete,
+                              }
+                            : entry
                     const isExpanded = expanded[activity.activityId] === true
-                    const isActive = ACTIVE_STATUSES.has(activity.status)
                     const isSubagent = activity.kind === "subagent"
                     const environment = activity.kind === "command" ? getCommandEnvironmentLabel(activity.output) : undefined
                     const compact = activity.kind === "command" && !isExpanded && !environment
@@ -335,62 +417,35 @@ export function TaskActivityPanel({
                                 if (element) itemRefs.current.set(activity.activityId, element)
                                 else itemRefs.current.delete(activity.activityId)
                             }}>
-                            <StatusRail status={activity.status} testId="activity-status-accent" />
-                            <div
-                                className={cn(
-                                    toolHeader,
-                                    "shrink-0 items-start",
-                                    compact ? foldedCommandHeader : timedHeader,
-                                    isExpanded && "bg-foreground/5",
-                                )}
-                                data-testid="activity-header">
-                                <ActivityToggle
-                                    activity={activity}
-                                    environment={environment}
-                                    expanded={isExpanded}
-                                    onToggle={() => setExpanded((value) => ({ ...value, [activity.activityId]: !isExpanded }))}
-                                />
-                                {isSubagent ? (
-                                    <RunTiming
-                                        active={isActive}
-                                        finishedAt={activity.finishedAt}
-                                        kind="subagent"
-                                        startedAt={activity.createdAt}
-                                        timeoutSeconds={activity.timeoutSeconds}
-                                    />
-                                ) : (
-                                    <CommandTiming activity={activity} />
-                                )}
-                                <div className="ml-auto flex h-6 shrink-0 items-center gap-1">
-                                    <ActivityActions
-                                        activityId={activity.activityId}
-                                        cancel={activity.cancellable && isActive && activity.status !== "awaiting_approval"}
-                                        cancelling={activity.status === "cancelling"}
-                                        compact={!isExpanded}
-                                        finish={isSubagent && activity.finishable && activity.status === "running"}
-                                        retry={
-                                            isSubagent && activity.retryable && ["failed", "cancelled"].includes(activity.status)
-                                        }
-                                        taskId={taskId}
-                                        taskInstanceId={taskInstanceId ?? ""}
-                                    />
-                                    <ToolCopy
-                                        ariaLabel={t(isSubagent ? "chatRows.subagent.copy" : "chatRows.common.copyCommand")}
-                                        textToCopy={
-                                            isSubagent
-                                                ? [
-                                                      subagentDetail?.task || activity.title,
-                                                      subagentDetail?.context,
-                                                      activity.result,
-                                                      activity.error,
-                                                  ]
-                                                      .filter(Boolean)
-                                                      .join("\n\n")
-                                                : (activity.detail ?? activity.title)
-                                        }
-                                    />
-                                </div>
-                            </div>
+                            <StatusRail
+                                status={
+                                    activity.kind === "command"
+                                        ? commandOutcome(activity.status, activity.exitCode)
+                                        : activity.status
+                                }
+                                testId="activity-status-accent"
+                            />
+                            <ActivityHeader
+                                activity={activity}
+                                compact={compact}
+                                copyText={
+                                    isSubagent
+                                        ? [
+                                              subagentDetail?.task || activity.title,
+                                              subagentDetail?.context,
+                                              activity.result,
+                                              activity.error,
+                                          ]
+                                              .filter(Boolean)
+                                              .join("\n\n")
+                                        : (activity.detail ?? activity.title)
+                                }
+                                environment={environment}
+                                expanded={isExpanded}
+                                onToggle={() => setExpanded((value) => ({ ...value, [activity.activityId]: !isExpanded }))}
+                                taskId={taskId}
+                                taskInstanceId={taskInstanceId}
+                            />
                             {isSubagent && (
                                 <div className="flex min-w-0 flex-col px-2 text-xs text-description">
                                     <SubagentMetrics
@@ -420,10 +475,7 @@ export function TaskActivityPanel({
                                     data-testid="activity-body">
                                     {activity.kind === "command" ? (
                                         <ToolBody command>
-                                            <CommandActivityOutput
-                                                activity={activity}
-                                                message={commands.get(activity.activityId)}
-                                            />
+                                            <CommandActivityOutput activity={activity} message={commandMessage} />
                                         </ToolBody>
                                     ) : (
                                         <div className="space-y-2 px-3 py-2" data-testid="subagent-activity-body">

@@ -361,7 +361,7 @@ message ClineMessage {
   ClineApiReqInfo api_req_info = 22;
   ClineModelInfo model_info = 23;
   string command_status = 24;
-  int64 exit_code = 25;
+  optional int64 exit_code = 25;
   string log_path = 26;
   ClineAskSpawnTask ask_spawn_task = 27;
   int64 command_ts = 28;
@@ -396,6 +396,7 @@ message ClineMessage {
   optional int64 message_index = 47;
   // Transport-only summary on a finalized result, never part of the stored transcript.
   optional ResultIntervalSummary result_interval = 48;
+  optional bool command_output_incomplete = 49;
 }
 
 message ResultIntervalSummary {

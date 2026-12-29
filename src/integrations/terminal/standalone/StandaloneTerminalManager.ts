@@ -15,7 +15,7 @@
 import { getShellForProfile } from "@utils/shell"
 import * as fs from "fs"
 import { Logger } from "@/shared/services/Logger"
-import { isCommandCompletionSuccessful } from "../command-completion"
+import { commandOutcome } from "../command-completion"
 import { resolveCommandLogPath } from "../command-log-path"
 import { DEFAULT_TERMINAL_OUTPUT_LINE_LIMIT, LOG_STREAM_FINALIZE_TIMEOUT_MS } from "../constants"
 import { flushTerminalOutputStream, writeTerminalOutputFrame, writeTerminalOutputText } from "../output-stream"
@@ -671,10 +671,10 @@ export class StandaloneTerminalManager implements ITerminalManager {
             }
 
             const notes: string[] = []
-            if (isCommandCompletionSuccessful(details)) {
-                backgroundCommand.status = "completed"
-            } else {
-                backgroundCommand.status = "error"
+            const outcome = commandOutcome(details)
+            backgroundCommand.status = outcome === "failed" ? "error" : outcome
+            backgroundCommand.outputIncomplete = details?.outputIncomplete
+            if (outcome !== "completed") {
                 if (typeof exitCode === "number" && exitCode !== 0) {
                     notes.push(`[EXIT_CODE] Process exited with code ${exitCode}`)
                 }
@@ -700,11 +700,6 @@ export class StandaloneTerminalManager implements ITerminalManager {
                 this.backgroundTimeouts.delete(activityId)
             }
             backgroundCommand.status = "error"
-            // Try to extract exit code from error message if available
-            const exitCodeMatch = error.message.match(/exit code (\d+)/)
-            if (exitCodeMatch) {
-                backgroundCommand.exitCode = Number.parseInt(exitCodeMatch[1], 10)
-            }
             void this.drainBackgroundOutput(activityId)
         })
 

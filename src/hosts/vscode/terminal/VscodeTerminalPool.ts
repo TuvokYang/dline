@@ -1,17 +1,17 @@
 import { createHash, randomUUID } from "node:crypto"
 import { availableParallelism } from "node:os"
 import path from "node:path"
-import type { TerminalAcquisition, TerminalCompletionDetails, TerminalLaunchConfiguration } from "@/integrations/terminal/types"
+import type { TerminalAcquisition, TerminalLaunchConfiguration } from "@/integrations/terminal/types"
 import { DiagnosticDomain, DiagnosticOutcome } from "@/services/telemetry/instrumentation/diagnostic-events"
 import { recordDiagnostic } from "@/services/telemetry/instrumentation/diagnostic-recorder"
 import { Logger } from "@/shared/services/Logger"
 import { arePathsEqual } from "@/utils/path"
-import type { TerminalInfo } from "./VscodeTerminalRegistry"
+import { hasTerminalHistory, type TerminalInfo } from "./VscodeTerminalRegistry"
 
 /** A visible shell is created only for actual demand, then kept for reuse. */
 export const DEFAULT_TERMINAL_STANDBY_COUNT = 0
 
-/** Physical terminals and concurrent leases are different resources. */
+/** Limits apply to managed terminals and concurrent leases, not retained user tabs. */
 export function terminalLimits(cores = availableParallelism()) {
     return { host: Math.min(64, cores * 4), task: Math.min(32, cores * 2) }
 }
@@ -62,11 +62,9 @@ export class WarmAcquireFailure extends Error {
 type TerminalReuseRejectionReason =
     /** The terminal window was closed while the command was running. */
     | "terminal_disposed"
-    /** No shell integration, so the exit code could not be trusted. */
-    | "no_shell_integration"
     /** The process raised an error before it completed. */
     | "process_error"
-    /** The command ended without its authoritative completion marker or exit event. */
+    /** The command ended without an authoritative native execution boundary. */
     | "completion_unverified"
     /** The caller reported the terminal as unhealthy without a known reason. */
     | "unhealthy"
@@ -77,7 +75,6 @@ type TerminalReuseRejectionReason =
 
 const KNOWN_REUSE_REJECTION_REASONS = new Set<TerminalReuseRejectionReason>([
     "terminal_disposed",
-    "no_shell_integration",
     "process_error",
     "completion_unverified",
 ])
@@ -133,6 +130,8 @@ interface ActiveLease extends VscodeTerminalLease {
 export interface VscodeTerminalReleaseResult {
     readonly healthy: boolean
     readonly reason?: string
+    /** Relinquish automation ownership; never close a possibly still running shell. */
+    readonly preserveTerminal?: boolean
 }
 
 export interface VscodeTerminalPoolSnapshot {
@@ -143,9 +142,8 @@ export interface VscodeTerminalPoolSnapshot {
 }
 
 interface TerminalProcessCompletionSink {
-    acceptCompletionDetails(execution: unknown, details: TerminalCompletionDetails): boolean
-    observeShellExecution(execution: unknown): void
     notifyTerminalClosed(): void
+    dispose?(): void
 }
 
 export interface VscodeTerminalPoolRuntime {
@@ -159,18 +157,14 @@ export interface VscodeTerminalPoolRuntime {
         terminal: TerminalInfo,
         preparation: VscodeTerminalPoolPreparation,
         launchConfiguration: TerminalLaunchConfiguration,
+        signal?: AbortSignal,
+        activation?: "standby" | "on_demand",
     ): Promise<void>
     initializeTerminal?(terminal: TerminalInfo, configuration: TerminalLaunchConfiguration, signal?: AbortSignal): Promise<void>
-    prepareCwd?(terminal: TerminalInfo, cwd: string): Promise<void>
+    prepareCwd?(terminal: TerminalInfo, cwd: string, signal?: AbortSignal): Promise<void>
     disposeTerminal(terminal: TerminalInfo): void
     isTerminalClosed(terminal: TerminalInfo): boolean
     onDidCloseTerminal(listener: (terminal: TerminalInfo["terminal"]) => void): { dispose(): void }
-    onDidStartTerminalShellExecution?(
-        listener: (event: { terminal: TerminalInfo["terminal"]; execution?: { read?: () => unknown } }) => void,
-    ): { dispose(): void } | undefined
-    onDidEndTerminalShellExecution?(
-        listener: (event: { terminal: TerminalInfo["terminal"]; execution: unknown; exitCode: number | undefined }) => void,
-    ): { dispose(): void } | undefined
     setShellIntegrationTimeout?(timeoutMs: number): void
 }
 
@@ -181,6 +175,8 @@ interface PooledTerminal {
     state: VscodeTerminalPoolState
     currentCwd: string
     initialization?: TerminalLaunchConfiguration
+    initializing?: boolean
+    readonly preparationAbort: AbortController
     userCommandCount: number
     createdAt: number
     activeLeaseId?: string
@@ -195,6 +191,9 @@ interface TerminalPartition {
     lastActiveAt: number
     retryAttempt: number
     failures: number
+    /** Suspend automatic warming after a submitted initialization fails. */
+    initializationFailed?: boolean
+    initializationFailures: number
     retryTimer?: NodeJS.Timeout
     ensurePromise?: Promise<void>
     pendingAcquires: number
@@ -243,16 +242,6 @@ export class VscodeTerminalPool {
         this.hasExplicitAcquireWaitTimeout = options.acquireWaitTimeoutMs !== undefined
         this.acquireWaitTimeoutMs = options.acquireWaitTimeoutMs ?? 250
         this.disposables.push(runtime.onDidCloseTerminal((terminal) => this.handleTerminalClosed(terminal)))
-        const startDisposable = runtime.onDidStartTerminalShellExecution?.((event) => {
-            const process = this.processByTerminal.get(event.terminal)
-            if (process && event.execution) process.observeShellExecution(event.execution)
-            else event.execution?.read?.()
-        })
-        if (startDisposable) this.disposables.push(startDisposable)
-        const endDisposable = runtime.onDidEndTerminalShellExecution?.((event) => {
-            this.processByTerminal.get(event.terminal)?.acceptCompletionDetails(event.execution, { exitCode: event.exitCode })
-        })
-        if (endDisposable) this.disposables.push(endDisposable)
         this.cleanupTimer = setInterval(() => this.pruneIdlePartitions(), options.cleanupIntervalMs ?? 60_000)
         this.cleanupTimer.unref?.()
     }
@@ -265,6 +254,8 @@ export class VscodeTerminalPool {
     }
 
     registerProcess(terminalInfo: TerminalInfo, process: TerminalProcessCompletionSink): void {
+        const existing = this.processByTerminal.get(terminalInfo.terminal)
+        if (existing && existing !== process) throw new Error("Terminal already has an active command owner")
         this.processByTerminal.set(terminalInfo.terminal, process)
     }
 
@@ -321,7 +312,8 @@ export class VscodeTerminalPool {
         if (this.disposed) return Promise.resolve()
         const partition = this.getOrCreatePartition(preparation)
         partition.lastActiveAt = Date.now()
-        if (partition.retryTimer || partition.draining) return partition.ensurePromise ?? Promise.resolve()
+        if (partition.retryTimer || partition.draining || partition.initializationFailed)
+            return partition.ensurePromise ?? Promise.resolve()
         const desired = Math.max(this.targetStandby, this.countLeased(partition) + partition.pendingAcquires)
         const available = this.maxGlobalTerminals - this.countGlobalTerminals()
         const deficit = Math.min(desired - partition.entries.size, available)
@@ -368,10 +360,17 @@ export class VscodeTerminalPool {
         const startedAt = performance.now()
         const partition = this.getOrCreatePartition(preparation)
         const failures = partition.failures
+        const initializationFailures = partition.initializationFailures
+        // A new acquisition is new demand, not a retry of the failed submission. It may
+        // create a fresh shell; existing waiters still fail on the generation change.
+        partition.initializationFailed = false
         let entry: PooledTerminal | undefined
         while (!entry) {
             this.checkRequest(request)
             if (partition.draining) throw new WarmAcquireFailure("partition_draining", "Terminal partition is draining")
+            if (partition.initializationFailures !== initializationFailures) {
+                throw new WarmAcquireFailure("initialization_failed", "Terminal initialization failed")
+            }
             entry = this.selectReadyTerminal(partition, cwd, reusePolicy)
             if (entry) break
             if (partition.failures !== failures && this.targetStandby === 0) {
@@ -420,26 +419,39 @@ export class VscodeTerminalPool {
         if (entry.initialization) {
             // History isolation and startup belong to the first lease, not the shell activation timeout.
             try {
-                await this.runtime.initializeTerminal?.(entry.terminalInfo, entry.initialization, request.signal)
+                entry.initializing = true
+                await this.runtime.initializeTerminal?.(
+                    entry.terminalInfo,
+                    entry.initialization,
+                    AbortSignal.any([request.signal, entry.preparationAbort.signal]),
+                )
                 entry.initialization = undefined
                 this.checkRequest(request)
                 if (!this.leases.has(lease.leaseId)) throw new Error("Terminal closed during initialization")
                 entry.currentCwd = entry.terminalInfo.terminal.shellIntegration?.cwd?.fsPath ?? entry.currentCwd
             } catch (error) {
-                this.disposeEntry(entry)
+                partition.initializationFailed = true
+                partition.initializationFailures++
+                this.detachEntry(entry)
                 request.signal.throwIfAborted()
                 throw new WarmAcquireFailure("initialization_failed", "Terminal initialization failed", { cause: error })
+            } finally {
+                entry.initializing = false
             }
         }
         const sameCwd = arePathsEqual(entry.currentCwd, cwd)
         if (!sameCwd) {
             try {
-                await this.runtime.prepareCwd?.(entry.terminalInfo, cwd)
+                await this.runtime.prepareCwd?.(
+                    entry.terminalInfo,
+                    cwd,
+                    AbortSignal.any([request.signal, entry.preparationAbort.signal]),
+                )
                 this.checkRequest(request)
                 if (!this.leases.has(lease.leaseId)) throw new Error("Terminal closed during directory change")
                 entry.currentCwd = cwd
             } catch (error) {
-                await this.invalidateEntry(entry, error instanceof Error ? error.message : String(error))
+                this.detachEntry(entry)
                 throw error
             }
         }
@@ -450,7 +462,7 @@ export class VscodeTerminalPool {
         return lease
     }
 
-    /** A cold fallback must not escape the pool's physical or task limits. */
+    /** A cold fallback also occupies a host automation slot and a task lease. */
     acquireCold(
         cwd: string,
         shellPath: string | undefined,
@@ -513,7 +525,9 @@ export class VscodeTerminalPool {
         this.leases.delete(lease.leaseId)
         const { entry } = active
         if (!entry) {
-            this.retireTerminal(active.terminalInfo)
+            active.terminalInfo.busy = false
+            if (result.preserveTerminal ?? !result.healthy) this.detachTerminal(active.terminalInfo)
+            else this.retireTerminal(active.terminalInfo)
             return
         }
         entry.activeLeaseId = undefined
@@ -522,26 +536,31 @@ export class VscodeTerminalPool {
         partition.lastActiveAt = Date.now()
         const draining = partition?.draining === true
         const closed = this.runtime.isTerminalClosed(entry.terminalInfo)
-        const shouldDispose = !result.healthy || lease.reusePolicy === "consume" || draining || closed
+        const retiring = lease.reusePolicy === "consume" || draining
+        const preserve =
+            !closed &&
+            ((retiring && hasTerminalHistory(entry.terminalInfo)) ||
+                (result.preserveTerminal ?? (!result.healthy || entry.terminalInfo.automationRetired)))
+        const shouldDispose = !result.healthy || preserve || retiring || closed
         if (shouldDispose) {
-            // A `consume` lease is always destroyed by contract, so reporting it
-            // would drown the real signal: a terminal the pool expected to keep
-            // and had to throw away instead.
+            // Healthy consume leases retire normally. Unknown results only relinquish
+            // automation ownership, so the user can still inspect the running shell.
             if (lease.reusePolicy === "reusable") {
                 recordDiagnostic(DiagnosticDomain.Terminal, "reuse_rejected", DiagnosticOutcome.Degraded, {
                     reason: classifyReuseRejection(result, draining, closed),
                 })
             }
-            await this.invalidateEntry(entry, result.reason ?? (lease.reusePolicy === "consume" ? "consumed" : "unhealthy"))
+            if (preserve) this.detachEntry(entry)
+            else await this.invalidateEntry(entry, result.reason ?? (lease.reusePolicy === "consume" ? "consumed" : "unhealthy"))
         } else {
             entry.state = "ready"
             entry.terminalInfo.lastActive = Date.now()
             this.trimExcessStandby(partition)
             this.notifyWaiters()
         }
-        if (!partition.draining) void this.ensureWarm(partition.preparation)
+        if (!partition.draining && !preserve) void this.ensureWarm(partition.preparation)
         Logger.debug(
-            `[TerminalPool] operation=release partition=${entry.partitionKey} terminalId=${entry.terminalInfo.id} disposition=${shouldDispose ? "disposed" : "reusable"} durationMs=${Math.round(performance.now() - startedAt)} ready=${this.snapshot(partition).ready}`,
+            `[TerminalPool] operation=release partition=${entry.partitionKey} terminalId=${entry.terminalInfo.id} disposition=${preserve ? "detached" : shouldDispose ? "disposed" : "reusable"} durationMs=${Math.round(performance.now() - startedAt)} ready=${this.snapshot(partition).ready}`,
         )
     }
 
@@ -561,6 +580,8 @@ export class VscodeTerminalPool {
         let closedCount = 0
         for (const partition of [...this.partitions.values()]) {
             if (this.countLeased(partition) > 0 || now - partition.lastActiveAt < this.idlePartitionTtlMs) continue
+            // Keep a healthy interactive session reusable across long pauses in the same task.
+            if ([...partition.entries.values()].some((entry) => entry.terminalInfo.commandOwner)) continue
             closedCount += this.drainPartition(partition).closedCount
         }
         if (closedCount > 0) Logger.debug(`[TerminalPool] operation=pruneIdle closed=${closedCount}`)
@@ -571,6 +592,7 @@ export class VscodeTerminalPool {
         if (this.disposed) return
         this.disposed = true
         clearInterval(this.cleanupTimer)
+        for (const process of this.processByTerminal.values()) process.dispose?.()
         for (const disposable of this.disposables.splice(0)) disposable.dispose()
         const entries = new Set<PooledTerminal>()
         for (const partition of this.partitions.values()) {
@@ -579,7 +601,7 @@ export class VscodeTerminalPool {
         }
         for (const lease of this.leases.values()) {
             if (lease.entry) entries.add(lease.entry)
-            else this.retireTerminal(lease.terminalInfo)
+            else this.detachTerminal(lease.terminalInfo)
         }
         for (const entry of entries) this.disposeEntry(entry)
         this.notifyWaiters()
@@ -605,6 +627,7 @@ export class VscodeTerminalPool {
                 lastActiveAt: Date.now(),
                 retryAttempt: 0,
                 failures: 0,
+                initializationFailures: 0,
                 pendingAcquires: 0,
             }
             this.partitions.set(key, partition)
@@ -633,14 +656,24 @@ export class VscodeTerminalPool {
             state: "warming",
             currentCwd: preparation.cwd,
             userCommandCount: 0,
+            preparationAbort: new AbortController(),
             createdAt: Date.now(),
         }
         partition.entries.set(terminalInfo.id, entry)
         try {
-            await this.runtime.prepareTerminal?.(terminalInfo, preparation, launchConfiguration)
+            await this.runtime.prepareTerminal?.(
+                terminalInfo,
+                preparation,
+                launchConfiguration,
+                entry.preparationAbort.signal,
+                this.targetStandby > 0 ? "standby" : "on_demand",
+            )
             if (entry.state === "disposed") return
-            if (this.targetStandby > 0) await this.runtime.initializeTerminal?.(terminalInfo, launchConfiguration)
-            else if (this.runtime.initializeTerminal) entry.initialization = launchConfiguration
+            if (this.targetStandby > 0) {
+                entry.initializing = true
+                await this.runtime.initializeTerminal?.(terminalInfo, launchConfiguration, entry.preparationAbort.signal)
+                entry.initializing = false
+            } else if (this.runtime.initializeTerminal) entry.initialization = launchConfiguration
             if (this.disposed || partition.draining || this.runtime.isTerminalClosed(terminalInfo)) {
                 this.disposeEntry(entry)
                 return
@@ -655,7 +688,11 @@ export class VscodeTerminalPool {
             )
         } catch (error) {
             if (!partition.entries.has(terminalInfo.id)) return
-            await this.invalidateEntry(entry, error instanceof Error ? error.message : String(error))
+            if (entry.initializing || terminalInfo.automationRetired) {
+                partition.initializationFailed = true
+                partition.initializationFailures++
+                this.detachEntry(entry)
+            } else await this.invalidateEntry(entry, error instanceof Error ? error.message : String(error))
             throw error
         }
     }
@@ -663,24 +700,50 @@ export class VscodeTerminalPool {
     private async invalidateEntry(entry: PooledTerminal, reason: string): Promise<void> {
         if (entry.state === "disposed") return
         entry.state = "invalid"
-        Logger.warn(
+        Logger.debug(
             `[TerminalPool] operation=invalidate partition=${entry.partitionKey} terminalId=${entry.terminalInfo.id} reason=${reason}`,
         )
         this.disposeEntry(entry)
     }
 
-    private disposeEntry(entry: PooledTerminal): void {
-        if (entry.state === "disposed") return
+    /** Return true only when this release actually closes a native tab. */
+    private disposeEntry(entry: PooledTerminal, preserve = false): boolean {
+        if (entry.state === "disposed") return false
         entry.state = "disposed"
-        entry.terminalInfo.busy = false
+        entry.preparationAbort.abort(new Error("Terminal automation released"))
         if (entry.activeLeaseId) this.leases.delete(entry.activeLeaseId)
+        entry.activeLeaseId = undefined
         entry.partition.entries.delete(entry.terminalInfo.id)
-        this.retireTerminal(entry.terminalInfo)
+        const info = entry.terminalInfo
+        if (preserve || entry.initializing || info.busy || info.automationRetired) {
+            this.detachTerminal(info)
+            return false
+        }
+        return this.retireTerminal(info)
     }
 
-    private retireTerminal(terminal: TerminalInfo): void {
-        if (!this.runtime.isTerminalClosed(terminal)) this.runtime.disposeTerminal(terminal)
+    private detachEntry(entry: PooledTerminal): void {
+        this.disposeEntry(entry, true)
+    }
+
+    private detachTerminal(terminal: TerminalInfo): void {
+        terminal.automationRetired = true
+        terminal.busy = false
         this.notifyWaiters()
+    }
+
+    private retireTerminal(terminal: TerminalInfo): boolean {
+        if (this.runtime.isTerminalClosed(terminal)) {
+            this.notifyWaiters()
+            return false
+        }
+        if (hasTerminalHistory(terminal)) {
+            this.detachTerminal(terminal)
+            return false
+        }
+        this.runtime.disposeTerminal(terminal)
+        this.notifyWaiters()
+        return true
     }
 
     private handleTerminalClosed(terminal: TerminalInfo["terminal"]): void {
@@ -726,18 +789,23 @@ export class VscodeTerminalPool {
                 busyTerminals.push(entry.terminalInfo)
                 continue
             }
-            closedCount++
-            this.disposeEntry(entry)
+            if (this.disposeEntry(entry)) closedCount++
         }
         return { closedCount, busyTerminals }
     }
 
     private scheduleWarmRetry(partition: TerminalPartition): void {
-        if (this.disposed || partition.draining || partition.retryTimer || this.countStandby(partition) >= this.targetStandby)
+        if (
+            this.disposed ||
+            partition.draining ||
+            partition.initializationFailed ||
+            partition.retryTimer ||
+            this.countStandby(partition) >= this.targetStandby
+        )
             return
         const delay = this.retryDelaysMs[Math.min(partition.retryAttempt, this.retryDelaysMs.length - 1)] ?? 30_000
         partition.retryAttempt++
-        Logger.warn(
+        Logger.debug(
             `[TerminalPool] operation=retry partition=${partition.key} delayMs=${delay} attempt=${partition.retryAttempt}`,
         )
         partition.retryTimer = setTimeout(() => {
@@ -756,6 +824,8 @@ export class VscodeTerminalPool {
             (entry) =>
                 entry.state === "ready" &&
                 !entry.terminalInfo.busy &&
+                !entry.terminalInfo.automationRetired &&
+                !entry.terminalInfo.executionOwner &&
                 (reusePolicy === "reusable" || entry.userCommandCount === 0) &&
                 !this.runtime.isTerminalClosed(entry.terminalInfo),
         )

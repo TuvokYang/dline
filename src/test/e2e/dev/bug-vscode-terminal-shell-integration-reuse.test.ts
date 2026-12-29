@@ -198,7 +198,7 @@ e2e(
             const messages = (received.requestBody as { messages: { role: string; content: unknown }[] }).messages
             const latest = JSON.stringify(messages.filter(({ role }) => role === "tool").at(-1)?.content)
             expect(latest).toContain(commands[commandNumber - 1].marker)
-            expect(latest).not.toMatch(/__DLINE_INTERNAL_COMMAND_EXIT__|DLINE_READY/)
+            expect(latest).not.toMatch(/__DLINE_INTERNAL_|DLINE_READY|DLINE_BASH_STREAM/)
             for (const previous of commands.slice(0, commandNumber - 1)) expect(latest).not.toContain(previous.marker)
         }
         await expect(sidebar.getByText("E2E_TERMINAL_REUSE_COMPLETE", { exact: false }).last()).toBeVisible({
@@ -240,20 +240,25 @@ e2e(
         expect(output).not.toContain("[TerminalPool] operation=fallback")
         expect(output).not.toContain("[TerminalPerf] phase=capability_failure")
         expect(output).not.toContain("[BackgroundPool] operation=ready")
+        const terminal = page.getByRole("textbox", { name: /^Terminal \d+, Dline/ })
+        await expect(terminal).not.toBeVisible()
+        await sidebar.getByTestId("command-card").last().getByRole("button", { name: "Show terminal", exact: true }).click()
         // Inspect the terminal's own rendered buffer, not the filtered tool result.
         await testInfo.attach("terminal-panel", { body: await page.screenshot(), contentType: "image/png" })
         const taskId = await waitForNewTaskId(dlineDocsDir, before)
-        const terminal = page.getByRole("textbox", { name: /^Terminal \d+, Dline/ })
         await expect(terminal).toHaveAccessibleName(new RegExp(`^Terminal \\d+, Dline ${taskId}\\b`))
         await terminal.focus()
         await expect(terminal).toBeFocused()
         await terminal.press("ControlOrMeta+f")
-        const find = page.getByPlaceholder("Find", { exact: true })
+        // Each retained terminal keeps its own search widget, including the last match count.
+        const find = page.getByRole("textbox", { name: "Find", exact: true })
+        const matches = page.getByText(/^(\d+) of (\d+)$/).filter({ visible: true })
+        const noResults = page.getByText("No results", { exact: true }).filter({ visible: true })
         for (const [index, { marker }] of commands.entries()) {
             await find.fill(marker)
-            await expect(page.getByText(/^(\d+) of (\d+)$/)).toBeVisible()
-            await find.fill(["__DLINE_INTERNAL_COMMAND_EXIT__", "DLINE_READY", "__dline_exit_code"][index])
-            await expect(page.getByText("No results", { exact: true })).toBeVisible()
+            await expect(matches).toBeVisible()
+            await find.fill(["__DLINE_INTERNAL_", "DLINE_READY", "__dline_exit_code"][index])
+            await expect(noResults).toBeVisible()
         }
         await page.keyboard.press("Escape")
 
@@ -289,9 +294,18 @@ e2e(
         await input.fill("Run a command in a different task.")
         await input.press("Enter")
         await sidebar.getByText("Approve", { exact: true }).last().click()
+        // This task starts its own shell. Use the same startup boundary as the first task.
+        await expect.poll(() => server.openAiRequestCount, { timeout: 90_000 }).toBe(2)
+        expect(server.getMockConsumptions()[1].contractError).toBeUndefined()
         await expect(sidebar.getByText("E2E_HANDOFF_COMPLETE").last()).toBeVisible()
         const nextId = await waitForNewTaskId(dlineDocsDir, existing)
         expect(nextId).not.toBe(taskId)
+        const tab = (id: string) => page.getByRole("listitem", { name: new RegExp(`^Terminal \\d+ Dline ${id}\\b`) })
+        await expect(tab(taskId)).toBeVisible()
+        await expect(tab(nextId)).toBeVisible()
+        // The original tab remains selected until the user explicitly reveals the new task's shell.
+        await expect(terminal).toHaveAccessibleName(new RegExp(`^Terminal \\d+, Dline ${taskId}\\b`))
+        await sidebar.getByTestId("command-card").last().getByRole("button", { name: "Show terminal", exact: true }).click()
         await expect(terminal).toHaveAccessibleName(new RegExp(`^Terminal \\d+, Dline ${nextId}\\b`))
         const handoff = await E2ETestHelper.readDlineOutput(userDataDir)
         const nextTerminal = parseAcquireEvents(handoff).at(-1)!.terminalId
@@ -302,9 +316,22 @@ e2e(
         await terminal.focus()
         await terminal.press("ControlOrMeta+f")
         await find.fill("E2E_ISOLATED")
-        await expect(page.getByText(/^(\d+) of (\d+)$/)).toBeVisible()
+        await expect(matches).toBeVisible()
         await find.fill(commands[0].marker)
-        await expect(page.getByText("No results", { exact: true })).toBeVisible()
+        await expect(noResults).toBeVisible()
+        await page.keyboard.press("Escape")
+
+        // Closing the second shell should uncover the original live session, not create a replacement.
+        await terminal.focus()
+        await E2ETestHelper.runCommandPalette(page, "Terminal: Kill the Active Terminal Instance")
+        await expect(terminal).toHaveAccessibleName(new RegExp(`^Terminal \\d+, Dline ${taskId}\\b`))
+        const previousCard = sidebar.getByTestId("command-card").last()
+        await previousCard.getByRole("button", { name: "Show terminal", exact: true }).click()
+        await expect(previousCard.getByTestId("command-terminal-unavailable")).toBeVisible()
+        await terminal.focus()
+        await terminal.press("ControlOrMeta+f")
+        await find.fill(commands[0].marker)
+        await expect(matches).toBeVisible()
         await page.keyboard.press("Escape")
         await openTerminalSettings(page, sidebar)
         await selectOption(sidebar, sidebar.locator("#terminal-execution-mode"), "backgroundExec", "Background Exec")

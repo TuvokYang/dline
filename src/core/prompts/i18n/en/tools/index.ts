@@ -140,6 +140,8 @@ export const toolPromptModules = [
         contextBudgetFinalResult: createRuntimeContract("FINAL_RESULT_TOKENS"),
     }),
     defineLegacyModule("toolHandlers", "tools", toolHandlers, {
+        commandFailed: createRuntimeContract("EXIT_CODE"),
+        commandSignalled: createRuntimeContract("SIGNAL"),
         filesystemInvalid: createRuntimeContract("PARAM"),
         filesystemResult: createRuntimeContract("RESULT"),
         previewResult: createRuntimeContract("RESULT"),

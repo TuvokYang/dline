@@ -1,46 +1,57 @@
-import { Logger } from "@/shared/services/Logger"
-import { prepareBash } from "./BashSession"
+import { logShellEnvironmentDiagnostics } from "@/integrations/terminal/shell-environment"
+import type { TerminalLaunchConfiguration } from "@/integrations/terminal/types"
 import { preparePowerShell } from "./PowerShellStatus"
+import { runShellSetup } from "./ShellSetup"
 import type { TerminalInfo } from "./VscodeTerminalRegistry"
 
-// Some hosts never close the integration stream. A best-effort session setting
-// must not leave a warm slot or a command waiting for an unbounded time.
 const HISTORY_TIMEOUT_MS = 2_000
+const INITIALIZATION_TIMEOUT_MS = 60_000
 
-export async function prepareHistory(info: TerminalInfo): Promise<void> {
+/** A capability miss leaves setup pending. A submitted, unverified setup is never replayed. */
+export async function prepareHistory(info: TerminalInfo, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    if (!info.terminal.shellIntegration?.executeCommand) return false
     const command = info.pendingHistorySetup
-    if (!command) return
+    if (!command) return true
     info.pendingHistorySetup = undefined
-    const { terminal } = info
-    if (terminal.shellIntegration?.executeCommand) {
-        const initialization =
-            preparePowerShell(terminal, command, HISTORY_TIMEOUT_MS) ?? prepareBash(terminal, command, HISTORY_TIMEOUT_MS)
-        if (initialization) return initialization
-    }
     try {
-        if (!terminal.shellIntegration?.executeCommand) {
-            terminal.sendText(command, true)
-            return
-        }
-        const stream = terminal.shellIntegration.executeCommand(command).read()
-        await drainSetup(stream)
-    } catch {
-        Logger.warn(`[TerminalHistory] Could not confirm shell history setup for terminal ${info.id}`)
+        const completed = await (preparePowerShell(info.terminal, command, HISTORY_TIMEOUT_MS, signal) ??
+            runShellSetup(info.terminal, command, HISTORY_TIMEOUT_MS, signal))
+        if (!completed) info.pendingHistorySetup = command
+        return completed
+    } catch (error) {
+        info.automationRetired = true
+        throw error
     }
 }
 
-async function drainSetup(stream: AsyncIterable<string>): Promise<void> {
-    const reader = stream[Symbol.asyncIterator]()
-    let timer: NodeJS.Timeout | undefined
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Shell history setup timed out")), HISTORY_TIMEOUT_MS)
-    })
+/** Shared by cold command preparation and the first warm lease. Failures must reach acquisition/execution. */
+export async function prepareTerminal(
+    info: TerminalInfo,
+    configuration: TerminalLaunchConfiguration | undefined = info.pendingInitialization,
+    signal?: AbortSignal,
+): Promise<boolean> {
+    if (info.automationRetired) throw new Error("Terminal is no longer available for automation")
+    if (!(await prepareHistory(info, signal))) return false
+    signal?.throwIfAborted()
+    if (!info.terminal.shellIntegration?.executeCommand) return false
+    if (!configuration?.initializationCommand) return true
+    info.pendingInitialization = undefined
     try {
-        while (!(await Promise.race([reader.next(), timeout])).done) {
-            // This is internal output, not part of the next command's result.
-        }
+        const completed = await runShellSetup(
+            info.terminal,
+            configuration.initializationCommand,
+            INITIALIZATION_TIMEOUT_MS,
+            signal,
+        )
+        if (!completed) info.pendingInitialization = configuration
+        return completed
+    } catch (error) {
+        info.automationRetired = true
+        throw error
     } finally {
-        clearTimeout(timer)
-        void reader.return?.().catch(() => Logger.debug("[TerminalHistory] Setup stream already closed"))
+        if (configuration.initializationDiagnosticsPath) {
+            await logShellEnvironmentDiagnostics(configuration.initializationDiagnosticsPath)
+        }
     }
 }

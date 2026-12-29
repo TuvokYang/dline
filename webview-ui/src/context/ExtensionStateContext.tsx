@@ -21,6 +21,7 @@ import { OnboardingModelGroup, type TerminalProfile } from "@shared/proto/dline/
 import { protoToAccountUsage } from "@shared/proto-conversions/account-usage-conversion"
 import { convertProtoToClineMessage } from "@shared/proto-conversions/cline-message"
 import { convertProtoMcpServersToMcpServers } from "@shared/proto-conversions/mcp/mcp-server-conversion"
+import { DEFAULT_TERMINAL_EXECUTION_MODE } from "@shared/terminal-settings"
 import { DEFAULT_UI_LANGUAGE_PREFERENCE, normalizeUiLanguagePreference, resolveUiLanguage } from "@shared/UiLanguage"
 import type React from "react"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
@@ -352,7 +353,7 @@ export const ExtensionStateContextProvider: React.FC<{
         globalWorkflowToggles: {},
         shellIntegrationTimeout: 4000,
         terminalReuseEnabled: true,
-        vscodeTerminalExecutionMode: "vscodeTerminal",
+        vscodeTerminalExecutionMode: DEFAULT_TERMINAL_EXECUTION_MODE,
         terminalOutputLineLimit: 500,
         terminalCommandTimeoutSeconds: 1800,
         terminalCommandHandoffSeconds: 10,

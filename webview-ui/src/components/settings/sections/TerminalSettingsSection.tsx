@@ -1,3 +1,4 @@
+import { DEFAULT_TERMINAL_EXECUTION_MODE } from "@shared/terminal-settings"
 import { VSCodeCheckbox, VSCodeDropdown, VSCodeOption, VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 import React, { type FormEvent, useEffect, useRef, useState } from "react"
 import { LocalizedDropdown, LocalizedOption } from "@/components/common/LocalizedDropdown"
@@ -28,6 +29,8 @@ export const TerminalSettingsSection: React.FC<TerminalSettingsSectionProps> = (
     } = useExtensionState()
     const platformConfig = usePlatform()
     const isVsCodePlatform = platformConfig.type === PlatformType.VSCODE
+    const executionMode = vscodeTerminalExecutionMode ?? DEFAULT_TERMINAL_EXECUTION_MODE
+    const usesShellIntegration = isVsCodePlatform && executionMode === "vscodeTerminal"
 
     const [inputValue, setInputValue] = useState((shellIntegrationTimeout / 1000).toString())
     const [inputError, setInputError] = useState<boolean | null>(null)
@@ -109,6 +112,29 @@ export const TerminalSettingsSection: React.FC<TerminalSettingsSectionProps> = (
             {renderSectionHeader("terminal")}
             <Section>
                 <div className="mb-5" id="terminal-settings-section">
+                    {isVsCodePlatform && (
+                        <div className="mb-4">
+                            <label className="font-medium block mb-1" htmlFor="terminal-execution-mode">
+                                {t("settings.ui.terminal.executionMode")}
+                            </label>
+                            <LocalizedDropdown
+                                className="w-full"
+                                id="terminal-execution-mode"
+                                onChange={(event: Event | FormEvent<HTMLElement>) => handleExecutionModeChange(event as Event)}
+                                selectedLabel={
+                                    executionMode === "backgroundExec"
+                                        ? t("settings.ui.terminal.background")
+                                        : t("settings.ui.terminal.vscode")
+                                }
+                                value={executionMode}>
+                                <LocalizedOption label={t("settings.ui.terminal.background")} value="backgroundExec" />
+                                <LocalizedOption label={t("settings.ui.terminal.vscode")} value="vscodeTerminal" />
+                            </LocalizedDropdown>
+                            <p className="text-xs text-(--vscode-descriptionForeground) mt-1">
+                                {t("settings.ui.terminal.executionHelp")}
+                            </p>
+                        </div>
+                    )}
                     <div className="mb-4">
                         <label className="font-medium block mb-1" htmlFor="default-terminal-profile">
                             {t("settings.ui.terminal.profile")}
@@ -139,7 +165,9 @@ export const TerminalSettingsSection: React.FC<TerminalSettingsSectionProps> = (
                             <div className="flex items-center">
                                 <VSCodeTextField
                                     {...shellIntegrationTimeoutHostProps}
+                                    aria-describedby="shell-integration-timeout-help"
                                     className="w-full"
+                                    disabled={!usesShellIntegration}
                                     id="shell-integration-timeout"
                                     onBlur={handleInputBlur}
                                     onFocus={() => {
@@ -156,46 +184,28 @@ export const TerminalSettingsSection: React.FC<TerminalSettingsSectionProps> = (
                                 </div>
                             )}
                         </div>
-                        <p className="text-xs text-(--vscode-descriptionForeground)">
-                            {t("settings.ui.terminal.integrationHelp")}
+                        <p className="text-xs text-(--vscode-descriptionForeground)" id="shell-integration-timeout-help">
+                            {t(
+                                usesShellIntegration
+                                    ? "settings.ui.terminal.integrationHelp"
+                                    : "settings.ui.terminal.integrationBackgroundHelp",
+                            )}
                         </p>
                     </div>
 
                     <div className="mb-4">
                         <div className="flex items-center mb-2">
                             <VSCodeCheckbox
+                                aria-describedby="terminal-reuse-help"
                                 checked={terminalReuseEnabled ?? true}
                                 onChange={(event) => handleTerminalReuseChange(event as Event)}>
                                 {t("settings.ui.terminal.reuse")}
                             </VSCodeCheckbox>
                         </div>
-                        <p className="text-xs text-(--vscode-descriptionForeground)">{t("settings.ui.terminal.reuseHelp")}</p>
+                        <p className="text-xs text-(--vscode-descriptionForeground)" id="terminal-reuse-help">
+                            {t("settings.ui.terminal.reuseHelp")}
+                        </p>
                     </div>
-                    {isVsCodePlatform && (
-                        <div className="mb-4">
-                            <label className="font-medium block mb-1" htmlFor="terminal-execution-mode">
-                                {t("settings.ui.terminal.executionMode")}
-                            </label>
-                            <LocalizedDropdown
-                                className="w-full"
-                                id="terminal-execution-mode"
-                                onChange={(event: Event | FormEvent<HTMLElement>) => handleExecutionModeChange(event as Event)}
-                                selectedLabel={
-                                    (vscodeTerminalExecutionMode ?? "vscodeTerminal") === "vscodeTerminal"
-                                        ? t("settings.ui.terminal.vscode")
-                                        : vscodeTerminalExecutionMode === "backgroundExec"
-                                          ? t("settings.ui.terminal.background")
-                                          : undefined
-                                }
-                                value={vscodeTerminalExecutionMode ?? "vscodeTerminal"}>
-                                <LocalizedOption label={t("settings.ui.terminal.vscode")} value="vscodeTerminal" />
-                                <LocalizedOption label={t("settings.ui.terminal.background")} value="backgroundExec" />
-                            </LocalizedDropdown>
-                            <p className="text-xs text-[var(--vscode-descriptionForeground)] mt-1">
-                                {t("settings.ui.terminal.executionHelp")}
-                            </p>
-                        </div>
-                    )}
                     <TerminalOutputLineLimitSlider />
                     <div className="mt-5 p-3 bg-(--vscode-textBlockQuote-background) rounded border border-(--vscode-textBlockQuote-border)">
                         <p className="text-[13px] m-0">

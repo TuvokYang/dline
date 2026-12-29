@@ -314,9 +314,13 @@ function commandState(message: UiMessage): RowState {
         case "running":
             return "live"
         case "failed":
+        case "timeout":
         case "cancelled":
         case "interrupted":
             return "failed"
+        case "not_started":
+        case "unverified":
+            return "settled"
         case "completed":
         case "skipped":
             return exitedWithError ? "failed" : "settled"

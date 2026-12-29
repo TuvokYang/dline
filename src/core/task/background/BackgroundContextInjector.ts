@@ -26,7 +26,8 @@ export function formatBackgroundCommandResult(command: BackgroundCommand): strin
     const exitCode = command.exitCode ?? "unavailable"
     const lineLabel = command.lineCount === 1 ? "output line" : "output lines"
     const logFilePath = command.logFilePath ?? "unavailable"
-    return `- ${command.id}: ${command.status} - ${command.command}\n  Exit code: ${exitCode}; ${command.lineCount} ${lineLabel}; log: ${logFilePath}`
+    const capture = command.outputIncomplete ? "; output_incomplete: true" : ""
+    return `- ${command.id}: ${command.status} - ${command.command}\n  Exit code: ${exitCode}; ${command.lineCount} ${lineLabel}${capture}; log: ${logFilePath}`
 }
 
 export function formatBackgroundSubagentResult(job: SubagentJobRecord): string {
@@ -106,7 +107,14 @@ export class BackgroundContextInjector {
         const entries = commands.map((command) => ({
             id: command.functionId ?? command.id,
             text: this.formatCommand(command),
-            state: JSON.stringify([command.status, command.lineCount, command.command, command.logFilePath]),
+            state: JSON.stringify([
+                command.status,
+                command.lineCount,
+                command.command,
+                command.logFilePath,
+                command.exitCode,
+                command.outputIncomplete,
+            ]),
         }))
         const sections = [
             agents.length && ["# Background Subagents", ...agents.map((entry) => entry.text)].join("\n"),
@@ -158,6 +166,8 @@ export class BackgroundContextInjector {
         return [
             `- function_id: ${command.functionId ?? "unavailable"}`,
             `  status: ${command.status}`,
+            ...(command.exitCode === undefined ? [] : [`  exit_code: ${command.exitCode}`]),
+            ...(command.outputIncomplete ? ["  output_incomplete: true"] : []),
             `  output change since last API send: +${outputChange} ${lineLabel}`,
             `  command: ${command.command}`,
             `  log: ${command.logFilePath ?? "unavailable"}`,

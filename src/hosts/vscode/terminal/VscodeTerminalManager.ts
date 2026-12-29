@@ -1,24 +1,22 @@
 import { arePathsEqual } from "@utils/path"
 import { getShellForProfile } from "@utils/shell"
-import pWaitFor from "p-wait-for"
 import * as vscode from "vscode"
-import { logShellEnvironmentDiagnostics } from "@/integrations/terminal/shell-environment"
 import {
     TerminalInfo as ITerminalInfo,
     ITerminalManager,
     TerminalProcessResultPromise as ITerminalProcessResultPromise,
     TerminalAcquisition,
-    TerminalCommandExecutionOptions,
     TerminalLaunchConfiguration,
     TerminalManagerConfiguration,
     TerminalManagerConfigurationResult,
 } from "@/integrations/terminal/types"
 import { DiagnosticDomain, DiagnosticOutcome } from "@/services/telemetry/instrumentation/diagnostic-events"
 import { recordDiagnostic } from "@/services/telemetry/instrumentation/diagnostic-recorder"
-import { markPerfPhase, recordPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
+import { recordPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
-import { prepareHistory } from "./VscodeTerminalHistory"
+import { prepareTerminalCwd } from "./ShellSetup"
+import { prepareTerminal } from "./VscodeTerminalHistory"
 import {
     type VscodeTerminalLease,
     VscodeTerminalPool,
@@ -27,7 +25,7 @@ import {
     type WarmAcquireFailureReason,
 } from "./VscodeTerminalPool"
 import { mergePromise, VscodeTerminalProcess } from "./VscodeTerminalProcess"
-import { TerminalInfo, TerminalRegistry } from "./VscodeTerminalRegistry"
+import { hasTerminalHistory, TerminalInfo, TerminalRegistry } from "./VscodeTerminalRegistry"
 
 /**
  * Map an acquire rejection onto a bounded reason.
@@ -40,101 +38,11 @@ function classifyWarmAcquireFailure(error: unknown): WarmAcquireFailureReason | 
     return error instanceof WarmAcquireFailure ? error.reason : "unknown"
 }
 
-/*
-TerminalManager:
-- Creates/reuses terminals
-- Runs commands via runCommand(), returning a TerminalProcess
-- Handles shell integration events
-
-TerminalProcess extends EventEmitter and implements Promise:
-- Emits 'line' events with output while promise is pending
-- process.continue() resolves promise and stops event emission
-- Allows real-time output handling or background execution
-
-getUnretrievedOutput() fetches latest output for ongoing commands
-
-Enables flexible command execution:
-- Await for completion
-- Listen to real-time events
-- Continue execution in background
-- Retrieve missed output later
-
-Notes:
-- it turns out some shellIntegration APIs are available on cursor, although not on older versions of vscode
-- "By default, the shell integration script should automatically activate on supported shells launched from VS Code."
-Supported shells:
-Linux/macOS: bash, fish, pwsh, zsh
-Windows: pwsh
-
-
-Example:
-
-const terminalManager = new TerminalManager(context);
-
-// Run a command
-const process = terminalManager.runCommand('npm install', '/path/to/project');
-
-process.on('line', (line) => {
-	Logger.log(line);
-});
-
-// To wait for the process to complete naturally:
-await process;
-
-// Or to continue execution even if the command is still running:
-process.continue();
-
-// Later, if you need to get the unretrieved output:
-const unretrievedOutput = terminalManager.getUnretrievedOutput(terminalId);
-Logger.log('Unretrieved output:', unretrievedOutput);
-
-Resources:
-- https://github.com/microsoft/vscode/issues/226655
-- https://code.visualstudio.com/updates/v1_93#_terminal-shell-integration-api
-- https://code.visualstudio.com/docs/terminal/shell-integration
-- https://code.visualstudio.com/api/references/vscode-api#Terminal
-- https://github.com/microsoft/vscode-extension-samples/blob/main/terminal-sample/src/extension.ts
-- https://github.com/microsoft/vscode-extension-samples/blob/main/shell-integration-sample/src/extension.ts
-*/
-
-/*
-The new shellIntegration API gives us access to terminal command execution output handling.
-However, we don't update our VSCode type definitions or engine requirements to maintain compatibility
-with older VSCode versions. Users on older versions will automatically fall back to using sendText
-for terminal command execution.
-Interestingly, some environments like Cursor enable these APIs even without the latest VSCode engine.
-This approach allows us to leverage advanced features when available while ensuring broad compatibility.
-*/
-declare module "vscode" {
-    // https://github.com/microsoft/vscode/blob/f0417069c62e20f3667506f4b7e53ca0004b4e3e/src/vscode-dts/vscode.d.ts#L7442
-    interface Terminal {
-        shellIntegration?: {
-            cwd?: vscode.Uri
-            executeCommand?: (command: string) => {
-                read: () => AsyncIterable<string>
-            }
-        }
-    }
-    // https://github.com/microsoft/vscode/blob/f0417069c62e20f3667506f4b7e53ca0004b4e3e/src/vscode-dts/vscode.d.ts#L10794
-    interface Window {
-        onDidStartTerminalShellExecution?: (
-            listener: (e: { terminal: vscode.Terminal; execution?: { read?: () => unknown } }) => any,
-            thisArgs?: any,
-            disposables?: vscode.Disposable[],
-        ) => vscode.Disposable
-        onDidEndTerminalShellExecution?: (
-            listener: (e: { terminal: vscode.Terminal; execution: unknown; exitCode: number | undefined }) => any,
-            thisArgs?: any,
-            disposables?: vscode.Disposable[],
-        ) => vscode.Disposable
-    }
-}
-
+/** Task-owned command lifecycle over host-owned native VS Code terminals. */
 export class VscodeTerminalManager implements ITerminalManager {
     private terminalIds: Set<number> = new Set()
     private processes: Map<number, VscodeTerminalProcess> = new Map()
     private processesByTerminal = new Map<vscode.Terminal, VscodeTerminalProcess>()
-    private disposables: vscode.Disposable[] = []
     private shellIntegrationTimeout = 4000
     private terminalReuseEnabled = true
     private terminalOutputLineLimit = 500
@@ -143,240 +51,80 @@ export class VscodeTerminalManager implements ITerminalManager {
     private readonly shellPathsByProfile = new Map<string, string | undefined>()
     private readonly leases = new Map<number, VscodeTerminalLease>()
 
-    constructor(private readonly pool?: VscodeTerminalPool) {
-        if (pool) return
-        let disposable: vscode.Disposable | undefined
-        try {
-            disposable = (vscode.window as vscode.Window).onDidStartTerminalShellExecution?.((event) => {
-                const process = this.processesByTerminal.get(event.terminal)
-                if (process && event.execution) process.observeShellExecution(event.execution)
-                else event.execution?.read?.()
-            })
-        } catch (_error) {
-            // Logger.error("Error setting up onDidEndTerminalShellExecution", error)
-        }
-        if (disposable) {
-            this.disposables.push(disposable)
-        }
-
-        try {
-            const completionDisposable = (vscode.window as vscode.Window).onDidEndTerminalShellExecution?.((event) => {
-                this.processesByTerminal
-                    .get(event.terminal)
-                    ?.acceptCompletionDetails(event.execution, { exitCode: event.exitCode })
-            })
-            if (completionDisposable) this.disposables.push(completionDisposable)
-        } catch (error) {
-            Logger.error("Error setting up onDidEndTerminalShellExecution", error)
-        }
-
-        try {
-            const closeDisposable = vscode.window.onDidCloseTerminal((terminal) => {
-                this.processesByTerminal.get(terminal)?.notifyTerminalClosed()
-            })
-            this.disposables.push(closeDisposable)
-        } catch (error) {
-            Logger.error("Error setting up onDidCloseTerminal", error)
-        }
-
-        // Add a listener for terminal state changes to detect CWD updates
-        try {
-            const stateChangeDisposable = vscode.window.onDidChangeTerminalState((terminal) => {
-                const terminalInfo = this.findTerminalInfoByTerminal(terminal)
-                if (terminalInfo?.pendingCwdChange && terminalInfo.cwdResolved) {
-                    // Check if CWD has been updated to match the expected path
-                    if (this.isCwdMatchingExpected(terminalInfo)) {
-                        const resolver = terminalInfo.cwdResolved.resolve
-                        terminalInfo.pendingCwdChange = undefined
-                        terminalInfo.cwdResolved = undefined
-                        resolver()
-                    }
-                }
-            })
-            this.disposables.push(stateChangeDisposable)
-        } catch (error) {
-            Logger.error("Error setting up onDidChangeTerminalState", error)
-        }
-    }
-
-    //Find a TerminalInfo by its VSCode Terminal instance
-    private findTerminalInfoByTerminal(terminal: vscode.Terminal): TerminalInfo | undefined {
-        const terminals = TerminalRegistry.getAllTerminals()
-        return terminals.find((t) => t.terminal === terminal)
-    }
-
-    //Check if a terminal's CWD matches its expected pending change
-    private isCwdMatchingExpected(terminalInfo: TerminalInfo): boolean {
-        if (!terminalInfo.pendingCwdChange) {
-            return false
-        }
-
-        const currentCwd = terminalInfo.terminal.shellIntegration?.cwd?.fsPath
-        const targetCwd = vscode.Uri.file(terminalInfo.pendingCwdChange).fsPath
-
-        if (!currentCwd) {
-            return false
-        }
-
-        return arePathsEqual(currentCwd, targetCwd)
-    }
+    constructor(private readonly pool?: VscodeTerminalPool) {}
 
     private readonly commandOwner = Symbol("terminal manager")
 
-    runCommand(
-        terminalInfo: ITerminalInfo,
-        command: string,
-        options: TerminalCommandExecutionOptions = {},
-    ): ITerminalProcessResultPromise {
-        // Cast to VSCode-specific TerminalInfo for internal use
-        // Using unknown as intermediate cast due to structural differences between ITerminal and vscode.Terminal
-        const vscodeTerminalInfo = terminalInfo as unknown as TerminalInfo
-        const requestedAt = performance.now()
-        let processStartedAt: number | undefined
-        let processCapability = "pending"
-        const startProcess = (capability: "shell_integration" | "cold_fallback" | "shell_wait") => {
-            processCapability = capability
-            processStartedAt = performance.now()
-            recordPerfPhase(PerfDomain.Terminal, "process_start", processStartedAt - requestedAt, {
-                terminalId: vscodeTerminalInfo.id,
-                capability,
-            })
-            if (Logger.isDebugEnabled()) {
-                Logger.debug(
-                    `[TerminalPerf] phase=process_start terminalId=${vscodeTerminalInfo.id} capability=${capability} waitMs=${Math.round(processStartedAt - requestedAt)}`,
-                )
-            }
-            // Cold shells share the existing integration wait. The first submission may
-            // be a project startup script; prepare it before attaching a command reader.
-            const run = () => process.run(vscodeTerminalInfo.terminal, command, options)
-            const running = vscodeTerminalInfo.pendingHistorySetup ? prepareHistory(vscodeTerminalInfo).then(run) : run()
-            void running.catch((error) => process.emit("error", error))
+    runCommand(terminalInfo: ITerminalInfo, command: string): ITerminalProcessResultPromise {
+        const info = terminalInfo as unknown as TerminalInfo
+        if (info.executionOwner || this.processesByTerminal.has(info.terminal)) {
+            throw new Error("Terminal already has a pending command")
         }
-
-        vscodeTerminalInfo.busy = true
-        vscodeTerminalInfo.lastCommand = command
-        vscodeTerminalInfo.commandOwner = this.commandOwner
-        const process = new VscodeTerminalProcess(vscodeTerminalInfo.shellPath ?? vscode.env.shell)
-        this.processes.set(vscodeTerminalInfo.id, process)
-        this.processesByTerminal.set(vscodeTerminalInfo.terminal, process)
-        this.pool?.registerProcess(vscodeTerminalInfo, process)
-
-        process.once("completed", () => {
-            const executionMs = processStartedAt === undefined ? 0 : Math.round(performance.now() - processStartedAt)
-            recordPerfPhase(PerfDomain.Terminal, "process_complete", performance.now() - requestedAt, {
-                terminalId: vscodeTerminalInfo.id,
-                capability: processCapability,
-                executionMs,
-            })
-            if (Logger.isDebugEnabled()) {
-                Logger.debug(
-                    `[TerminalPerf] phase=process_complete terminalId=${vscodeTerminalInfo.id} capability=${processCapability} durationMs=${Math.round(performance.now() - requestedAt)} executionMs=${executionMs}`,
-                )
-            }
-            vscodeTerminalInfo.busy = false
-            if (this.processesByTerminal.get(vscodeTerminalInfo.terminal) === process) {
-                this.processesByTerminal.delete(vscodeTerminalInfo.terminal)
-            }
-            this.pool?.unregisterProcess(vscodeTerminalInfo, process)
-            const hasShellIntegration = vscodeTerminalInfo.terminal.shellIntegration?.executeCommand !== undefined
-            const completionVerified = process.isCompletionVerified()
-            void this.releaseLease(
-                vscodeTerminalInfo.id,
-                hasShellIntegration && !process.wasTerminalDisposed() && completionVerified,
-                process.wasTerminalDisposed()
-                    ? "terminal_disposed"
-                    : hasShellIntegration && !completionVerified
-                      ? "completion_unverified"
-                      : undefined,
-            )
-        })
-
-        // if shell integration is not available, remove terminal so it does not get reused as it may be running a long-running process
-        process.once("no_shell_integration", () => {
-            recordPerfPhase(PerfDomain.Terminal, "capability_failure", performance.now() - requestedAt, {
-                terminalId: vscodeTerminalInfo.id,
-                capability: "no_shell_integration",
-            })
-            // A recovered exit marker proves one result, not that the shell is safe to reuse.
-            recordDiagnostic(DiagnosticDomain.Terminal, "shell_integration_unavailable", DiagnosticOutcome.Degraded, {
-                terminalId: vscodeTerminalInfo.id,
-            })
-            Logger.warn(
-                `[TerminalPerf] phase=capability_failure terminalId=${vscodeTerminalInfo.id} capability=no_shell_integration durationMs=${Math.round(performance.now() - requestedAt)}`,
-            )
-            if (this.processesByTerminal.get(vscodeTerminalInfo.terminal) === process) {
-                this.processesByTerminal.delete(vscodeTerminalInfo.terminal)
-            }
-            this.pool?.unregisterProcess(vscodeTerminalInfo, process)
-            void this.releaseLease(vscodeTerminalInfo.id, false, "no_shell_integration")
-            TerminalRegistry.removeTerminal(vscodeTerminalInfo.id)
-            this.terminalIds.delete(vscodeTerminalInfo.id)
-            this.processes.delete(vscodeTerminalInfo.id)
-        })
-
-        const promise = new Promise<void>((resolve, reject) => {
-            process.once("continue", () => {
-                resolve()
-            })
-            process.once("error", (error) => {
-                Logger.error(`Error in terminal ${vscodeTerminalInfo.id}:`, error)
-                if (this.processesByTerminal.get(vscodeTerminalInfo.terminal) === process) {
-                    this.processesByTerminal.delete(vscodeTerminalInfo.terminal)
+        const requestedAt = performance.now()
+        const process = new VscodeTerminalProcess(info.shellPath ?? vscode.env.shell, {
+            timeoutMs: this.shellIntegrationTimeout,
+            onSubmitted: () => {
+                info.commandOwner = this.commandOwner
+            },
+            prepare: async (signal) => {
+                if (!(await prepareTerminal(info, undefined, signal))) return false
+                if (info.pendingCwdChange) {
+                    const cwd = info.pendingCwdChange
+                    if (!(await prepareTerminalCwd(info, cwd, signal))) return false
+                    info.pendingCwdChange = undefined
                 }
-                this.pool?.unregisterProcess(vscodeTerminalInfo, process)
-                void this.releaseLease(vscodeTerminalInfo.id, false, "process_error")
+                return true
+            },
+        })
+        info.busy = true
+        info.lastCommand = command
+        info.executionOwner = this.commandOwner
+        this.terminalIds.add(info.id)
+        this.processes.set(info.id, process)
+        this.processesByTerminal.set(info.terminal, process)
+        this.pool?.registerProcess(info, process)
+
+        const release = () => {
+            if (this.processesByTerminal.get(info.terminal) === process) {
+                if (info.executionOwner === this.commandOwner) info.executionOwner = undefined
+                info.busy = false
+                this.processesByTerminal.delete(info.terminal)
+            }
+            this.pool?.unregisterProcess(info, process)
+        }
+        process.once("completed", (details) => {
+            recordPerfPhase(PerfDomain.Terminal, "process_complete", performance.now() - requestedAt, {
+                terminalId: info.id,
+                capability: details?.disposition ?? "shell_integration",
+            })
+            release()
+            const closed = process.wasTerminalDisposed()
+            const healthy = process.isCompletionVerified() && !closed
+            const unused = details?.disposition === "not_started" && !hasTerminalHistory(info)
+            const preserve = !healthy && !closed && !unused
+            if (preserve) info.automationRetired = true
+            if (unused || closed) {
+                this.terminalIds.delete(info.id)
+                this.processes.delete(info.id)
+                if (unused && !this.pool && !closed) info.terminal.dispose()
+            }
+            const reason = closed ? "terminal_disposed" : unused ? "no_shell_integration" : "completion_unverified"
+            void this.releaseLease(info.id, healthy, healthy ? undefined : reason, preserve)
+        })
+        const promise = new Promise<void>((resolve, reject) => {
+            process.once("continue", resolve)
+            process.once("error", (error) => {
+                Logger.debug(`[TerminalManager] Terminal ${info.id} preparation failed: ${error}`)
+                release()
+                info.automationRetired = true
+                void this.releaseLease(info.id, false, "process_error", true)
                 reject(error)
             })
         })
-
-        // Run immediately only when the executable capability is ready. A cold terminal
-        // created after a warm miss still gets its own bounded activation window.
-        if (vscodeTerminalInfo.terminal.shellIntegration?.executeCommand) {
-            process.waitForShellIntegration = false
-            startProcess("shell_integration")
-        } else {
-            // A legacy non-pool terminal may still acquire shell integration shortly after creation.
-            markPerfPhase(PerfDomain.Terminal, "shell_wait_start", {
-                terminalId: vscodeTerminalInfo.id,
-                timeoutMs: this.shellIntegrationTimeout,
-            })
-            if (Logger.isDebugEnabled()) {
-                Logger.debug(
-                    `[TerminalPerf] phase=shell_wait_start terminalId=${vscodeTerminalInfo.id} timeoutMs=${this.shellIntegrationTimeout}`,
-                )
-            }
-            pWaitFor(() => vscodeTerminalInfo.terminal.shellIntegration?.executeCommand !== undefined, {
-                timeout: this.shellIntegrationTimeout,
-            })
-                .then(() => {
-                    recordPerfPhase(PerfDomain.Terminal, "shell_wait_complete", performance.now() - requestedAt, {
-                        terminalId: vscodeTerminalInfo.id,
-                        outcome: "available",
-                    })
-                    if (Logger.isDebugEnabled()) {
-                        Logger.debug(
-                            `[TerminalPerf] phase=shell_wait_complete terminalId=${vscodeTerminalInfo.id} durationMs=${Math.round(performance.now() - requestedAt)} outcome=available`,
-                        )
-                    }
-                })
-                .catch(() => {
-                    recordPerfPhase(PerfDomain.Terminal, "shell_wait_complete", performance.now() - requestedAt, {
-                        terminalId: vscodeTerminalInfo.id,
-                        outcome: "timeout",
-                    })
-                    Logger.warn(
-                        `[TerminalPerf] phase=shell_wait_complete terminalId=${vscodeTerminalInfo.id} durationMs=${Math.round(performance.now() - requestedAt)} outcome=timeout`,
-                    )
-                })
-                .finally(() => {
-                    const existingProcess = this.processes.get(vscodeTerminalInfo.id)
-                    if (existingProcess?.waitForShellIntegration) {
-                        existingProcess.waitForShellIntegration = false
-                        startProcess("shell_wait")
-                    }
-                })
-        }
-
+        // Defer the whole launch, including preparation, until consumers have attached listeners.
+        queueMicrotask(() => {
+            void process.run(info.terminal, command).catch((error) => process.emit("error", error))
+        })
         return mergePromise(process, promise)
     }
 
@@ -406,135 +154,52 @@ export class VscodeTerminalManager implements ITerminalManager {
                     ) {
                         throw error
                     }
-                    Logger.warn("[TerminalPool] operation=fallback reason=warm_acquire_failed")
+                    Logger.debug("[TerminalPool] operation=fallback reason=warm_acquire_failed")
                 }
             }
             const lease = await this.pool.acquireCold(cwd, expectedShellPath, launchConfiguration, request)
-            try {
+            if (request.signal.aborted) {
+                await this.pool.release(lease, { healthy: true })
                 request.signal.throwIfAborted()
-                // Startup commands finish before the user's command owns the manager's release hook.
-                await this.initializeTerminal(lease.terminalInfo, launchConfiguration)
-                request.signal.throwIfAborted()
-                if (lease.terminalInfo.terminal.exitStatus !== undefined) throw new Error("Terminal closed during initialization")
-                return this.bindLease(lease, "cold_start")
-            } catch (error) {
-                await this.pool.release(lease, { healthy: false })
-                throw error
             }
+            // Cold setup belongs to runCommand, after its integration wait. Nothing is sent here.
+            return this.bindLease(lease, "cold_start")
         }
 
         const terminals = TerminalRegistry.getAllTerminals().filter(
             (entry) => entry.taskId === request?.taskId && (request !== undefined || this.terminalIds.has(entry.id)),
         )
-        const expectedConfigurationId = launchConfiguration?.configurationId
-
-        // Find available terminal from our pool first (created for this task).
-        // Workspace paths identify the user's machine, so only counts are logged.
-        Logger.log(`[TerminalManager] Looking for a terminal among ${terminals.length} available`)
-
-        const matchingTerminal = terminals.find((t) => {
-            if (t.busy) {
-                Logger.log(`[TerminalManager] Terminal ${t.id} is busy, skipping`)
-                return false
-            }
-            // Check if shell path matches current configuration
-            if (t.shellPath !== expectedShellPath) {
-                return false
-            }
-            if (t.configurationId !== expectedConfigurationId) return false
-            const terminalCwd = t.terminal.shellIntegration?.cwd // one of cline's commands could have changed the cwd of the terminal
-            if (!terminalCwd) {
-                Logger.log(`[TerminalManager] Terminal ${t.id} has no cwd, skipping`)
-                return false
-            }
-            const matches = arePathsEqual(vscode.Uri.file(cwd).fsPath, terminalCwd.fsPath)
-            Logger.log(`[TerminalManager] Terminal ${t.id} cwd matches: ${matches}`)
-            return matches
-        })
-        if (matchingTerminal) {
-            Logger.log(`[TerminalManager] Found matching terminal ${matchingTerminal.id} in correct cwd`)
-            this.terminalIds.add(matchingTerminal.id)
-            matchingTerminal.acquisitionSource = "registry_reuse"
-            // Cast to ITerminalInfo for interface compatibility
-            return matchingTerminal as unknown as ITerminalInfo
-        }
-
-        // If no non-busy terminal in the current working dir exists and terminal reuse is enabled, try to find any non-busy terminal regardless of CWD
         if (this.terminalReuseEnabled) {
-            const availableTerminal = terminals.find(
-                (t) => !t.busy && t.shellPath === expectedShellPath && t.configurationId === expectedConfigurationId,
+            const available = terminals.filter(
+                (entry) =>
+                    !entry.busy &&
+                    !entry.executionOwner &&
+                    !entry.automationRetired &&
+                    entry.shellPath === expectedShellPath &&
+                    entry.configurationId === launchConfiguration?.configurationId &&
+                    entry.terminal.shellIntegration?.executeCommand !== undefined,
             )
-            if (availableTerminal) {
-                // Set up promise and tracking for CWD change
-                const cwdPromise = new Promise<void>((resolve, reject) => {
-                    availableTerminal.pendingCwdChange = cwd
-                    availableTerminal.cwdResolved = { resolve, reject }
-                })
-
-                // Navigate back to the desired directory
-                // Cast to ITerminalInfo for interface compatibility
-                const cdProcess = this.runCommand(availableTerminal as unknown as ITerminalInfo, `cd "${cwd}"`)
-
-                // Wait for the cd command to complete before proceeding
-                await cdProcess
-
-                // Add a small delay to ensure terminal is ready after cd
-                await new Promise((resolve) => setTimeout(resolve, 100))
-
-                // Either resolve immediately if CWD already updated or wait for event/timeout
-                if (this.isCwdMatchingExpected(availableTerminal)) {
-                    if (availableTerminal.cwdResolved) {
-                        availableTerminal.cwdResolved.resolve()
-                    }
-                    availableTerminal.pendingCwdChange = undefined
-                    availableTerminal.cwdResolved = undefined
-                } else {
-                    try {
-                        // Wait with a timeout for state change event to resolve
-                        await Promise.race([
-                            cwdPromise,
-                            new Promise<void>((_, reject) =>
-                                setTimeout(() => reject(new Error(`CWD timeout: Failed to update to ${cwd}`)), 1000),
-                            ),
-                        ])
-                    } catch (_err) {
-                        // Clear pending state on timeout
-                        availableTerminal.pendingCwdChange = undefined
-                        availableTerminal.cwdResolved = undefined
-                    }
-                }
-                this.terminalIds.add(availableTerminal.id)
-                availableTerminal.acquisitionSource = "registry_reuse"
-                // Cast to ITerminalInfo for interface compatibility
-                return availableTerminal as unknown as ITerminalInfo
+            const expectedCwd = vscode.Uri.file(cwd).fsPath
+            const matching = available.find((entry) => {
+                const current = entry.terminal.shellIntegration?.cwd?.fsPath
+                return current !== undefined && arePathsEqual(current, expectedCwd)
+            })
+            const reusable = matching ?? available[0]
+            if (reusable) {
+                request?.signal.throwIfAborted()
+                if (!matching) reusable.pendingCwdChange = cwd
+                reusable.busy = true
+                this.terminalIds.add(reusable.id)
+                reusable.acquisitionSource = "registry_reuse"
+                return reusable as unknown as ITerminalInfo
             }
         }
-
-        // If all terminals are busy or don't match shell profile, create a new one with the configured shell
-        const newTerminalInfo = TerminalRegistry.createTerminal(cwd, expectedShellPath, launchConfiguration, request?.taskId)
-        this.terminalIds.add(newTerminalInfo.id)
-        newTerminalInfo.acquisitionSource = "cold_start"
-        await this.initializeTerminal(newTerminalInfo, launchConfiguration)
-        return newTerminalInfo as unknown as ITerminalInfo
-    }
-
-    private async initializeTerminal(
-        newTerminalInfo: TerminalInfo,
-        launchConfiguration?: TerminalLaunchConfiguration,
-    ): Promise<void> {
-        if (launchConfiguration?.initializationCommand) {
-            try {
-                await this.runCommand(newTerminalInfo as unknown as ITerminalInfo, launchConfiguration.initializationCommand)
-            } catch (error) {
-                newTerminalInfo.busy = false
-                Logger.error("[ShellEnvironment] Failed to initialize a new VS Code terminal", error)
-            } finally {
-                newTerminalInfo.lastCommand = ""
-                if (launchConfiguration.initializationDiagnosticsPath) {
-                    await logShellEnvironmentDiagnostics(launchConfiguration.initializationDiagnosticsPath)
-                }
-            }
-        }
+        request?.signal.throwIfAborted()
+        const info = TerminalRegistry.createTerminal(cwd, expectedShellPath, launchConfiguration, request?.taskId)
+        info.busy = true
+        info.acquisitionSource = "cold_start"
+        this.terminalIds.add(info.id)
+        return info as unknown as ITerminalInfo
     }
 
     private bindLease(lease: VscodeTerminalLease, source: "warm_pool" | "cold_start"): ITerminalInfo {
@@ -545,6 +210,9 @@ export class VscodeTerminalManager implements ITerminalManager {
     }
 
     async releaseUnused(terminal: ITerminalInfo): Promise<void> {
+        const info = terminal as unknown as TerminalInfo
+        if (info.executionOwner) return
+        info.busy = false
         await this.releaseLease(terminal.id, true)
     }
 
@@ -557,10 +225,13 @@ export class VscodeTerminalManager implements ITerminalManager {
         return Array.from(this.terminalIds)
             .map((id) => TerminalRegistry.getTerminal(id))
             .filter(
-                (t): t is TerminalInfo =>
-                    t !== undefined && t.busy === busy && (!this.pool || t.commandOwner === this.commandOwner),
+                (info): info is TerminalInfo =>
+                    info !== undefined &&
+                    info.busy === busy &&
+                    !info.automationRetired &&
+                    (!this.pool || info.commandOwner === this.commandOwner || this.leases.has(info.id)),
             )
-            .map((t) => ({ id: t.id, lastCommand: t.lastCommand }))
+            .map(({ id, lastCommand }) => ({ id, lastCommand }))
     }
 
     getUnretrievedOutput(terminalId: number): string {
@@ -577,14 +248,11 @@ export class VscodeTerminalManager implements ITerminalManager {
     }
 
     disposeAll() {
-        // for (const info of this.terminals) {
-        // 	//info.terminal.dispose() // dont want to dispose terminals when task is aborted
-        // }
+        for (const process of this.processes.values()) process.dispose()
+        for (const id of this.leases.keys()) void this.releaseLease(id, false, "completion_unverified", true)
         this.terminalIds.clear()
         this.processes.clear()
         this.processesByTerminal.clear()
-        this.disposables.forEach((disposable) => disposable.dispose())
-        this.disposables = []
     }
 
     configure(configuration: TerminalManagerConfiguration): TerminalManagerConfigurationResult {
@@ -650,7 +318,7 @@ export class VscodeTerminalManager implements ITerminalManager {
         const result = this.handleTerminalProfileChange(newShellPath)
 
         // Update lastActive for any remaining terminals
-        const allTerminals = TerminalRegistry.getAllTerminals()
+        const allTerminals = this.filterTerminals(() => true)
         allTerminals.forEach((terminal) => {
             if (terminal.shellPath !== newShellPath) {
                 TerminalRegistry.updateTerminal(terminal.id, { lastActive: Date.now() })
@@ -696,15 +364,11 @@ export class VscodeTerminalManager implements ITerminalManager {
         }
     }
 
-    private async releaseLease(terminalId: number, healthy: boolean, reason?: string): Promise<void> {
+    private async releaseLease(terminalId: number, healthy: boolean, reason?: string, preserveTerminal = false): Promise<void> {
         const lease = this.leases.get(terminalId)
         if (!lease || !this.pool) return
         this.leases.delete(terminalId)
-        if (lease.reusePolicy === "consume") {
-            this.terminalIds.delete(terminalId)
-            this.processes.delete(terminalId)
-        }
-        await this.pool.release(lease, { healthy, reason })
+        await this.pool.release(lease, { healthy, reason, preserveTerminal })
     }
 
     /** Resolve the shell path Dline owns for a profile without changing non-Windows default behavior. */
@@ -722,7 +386,7 @@ export class VscodeTerminalManager implements ITerminalManager {
      */
     filterTerminals(filterFn: (terminal: TerminalInfo) => boolean): TerminalInfo[] {
         const terminals = TerminalRegistry.getAllTerminals()
-        return terminals.filter(filterFn)
+        return terminals.filter((terminal) => this.terminalIds.has(terminal.id) && filterFn(terminal))
     }
 
     /**
@@ -737,19 +401,23 @@ export class VscodeTerminalManager implements ITerminalManager {
 
         for (const terminalInfo of terminalsToClose) {
             // Skip busy terminals unless force is true
-            if (terminalInfo.busy && !force) {
+            if ((terminalInfo.busy || terminalInfo.automationRetired) && !force) {
                 continue
             }
 
-            // Remove from our tracking
-            if (this.terminalIds.has(terminalInfo.id)) {
+            if (!force && hasTerminalHistory(terminalInfo)) {
+                // Reinitialization changes the next automation target, not the user's open tab.
+                terminalInfo.automationRetired = true
                 this.terminalIds.delete(terminalInfo.id)
+                this.processes.delete(terminalInfo.id)
+                continue
             }
+            // Only an actual close, not an uncertain command result, interrupts its process.
+            terminalInfo.terminal.dispose()
+            this.processes.get(terminalInfo.id)?.notifyTerminalClosed()
+            this.terminalIds.delete(terminalInfo.id)
             this.processes.delete(terminalInfo.id)
             this.processesByTerminal.delete(terminalInfo.terminal)
-
-            // Dispose the actual terminal
-            terminalInfo.terminal.dispose()
 
             // Remove from registry
             TerminalRegistry.removeTerminal(terminalInfo.id)

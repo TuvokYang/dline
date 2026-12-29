@@ -13,13 +13,12 @@
  * commands in hidden terminals without cluttering the visible terminal.
  */
 
-import { randomUUID } from "node:crypto"
 import { DEFAULT_TERMINAL_COMMAND_HANDOFF_SECONDS } from "@shared/terminal-settings"
 import { markPerfPhase, recordPerfPhase, startPerfPhase } from "@/services/telemetry/instrumentation/duration-recorder"
 import { PerfDomain } from "@/services/telemetry/instrumentation/perf-domains"
 import { Logger } from "@/shared/services/Logger"
 import { orchestrateCommandExecution } from "./CommandOrchestrator"
-import { isCommandCompletionSuccessful } from "./command-completion"
+import { commandOutcome } from "./command-completion"
 import { resolveShellDiagnosticsPath } from "./command-log-path"
 import { appendCommandLogPath } from "./command-result"
 import { formatTerminalOutput } from "./output-stream"
@@ -41,13 +40,23 @@ import type {
     CommandExecutorCallbacks,
     CommandExecutorConfig,
     ITerminalManager,
-    ShellIntegrationWarningTracker,
+    TerminalInfo,
     TerminalLaunchConfiguration,
     TerminalManagerConfiguration,
     TerminalManagerConfigurationResult,
     TerminalOutputLine,
     TerminalProcessResultPromise,
 } from "./types"
+
+const completionLabels = {
+    completed: "Command completed",
+    interrupted: "Command interrupted",
+    failed: "Command failed",
+    timeout: "Command timed out",
+    cancelled: "Cancelled by user",
+    not_started: "Shell integration unavailable; command not sent",
+    unverified: "Command completion could not be verified",
+} as const
 
 interface CommandHandoff {
     readonly promise: Promise<void>
@@ -79,6 +88,8 @@ export class CommandExecutor {
     private readonly functionIdsByActivityId = new Map<string, string>()
     private readonly commandsByActivityId = new Map<string, string>()
     private readonly commandMessageTimestamps = new Map<string, number>()
+    // Only this task opening may reveal its own live terminals, including after completion.
+    private readonly commandTerminals = new Map<string, number>()
     private readonly cancellationOwners = new Map<string, CommandCancellationOwner>()
     private readonly cancelledActivityIds = new Set<string>()
     private readonly pendingHandoffs = new Map<string, CommandHandoff>()
@@ -97,12 +108,6 @@ export class CommandExecutor {
      */
     private readonly ownsStandaloneManager: boolean
 
-    // Track shell integration warnings to determine when to show background terminal suggestion
-    private shellIntegrationWarningTracker: ShellIntegrationWarningTracker = {
-        timestamps: [],
-        lastSuggestionShown: undefined,
-    }
-
     constructor(config: CommandExecutorConfig, callbacks: CommandExecutorCallbacks) {
         this.cwd = config.cwd
         this.taskId = config.taskId
@@ -117,19 +122,15 @@ export class CommandExecutor {
             workspaceRoots: this.workspaceRoots,
         })
 
-        // When in backgroundExec mode, the terminalManager is already a StandaloneTerminalManager
-        // created by Task. We should reuse it so that Task.getEnvironmentDetails() can see
-        // the terminals and processes we create (for isHot logic, busy terminals, etc.)
+        // An external host may already own the independent process manager.
         if (config.terminalExecutionMode === "backgroundExec" && config.terminalManager instanceof StandaloneTerminalManager) {
             // Reuse the same instance that Task is using
             this.standaloneManager = config.terminalManager
             this.ownsStandaloneManager = false
-            Logger.info(`[CommandExecutor] Reusing Task's StandaloneTerminalManager for backgroundExec mode`)
         } else {
             // Create a standalone manager for background execution support.
             this.standaloneManager = new StandaloneTerminalManager(config.windowsProcessTreeProvider, config.backgroundShellPool)
             this.ownsStandaloneManager = true
-            Logger.info(`[CommandExecutor] Created new StandaloneTerminalManager`)
         }
         this.configure(config.terminalConfiguration)
     }
@@ -195,7 +196,9 @@ export class CommandExecutor {
 
         // Select the appropriate terminal manager
         const useStandalone =
-            options?.startInBackground || options?.useBackgroundExecution || this.terminalExecutionMode === "backgroundExec"
+            options?.startInBackground ||
+            options?.useBackgroundExecution ||
+            (options?.terminalExecutionMode ?? this.terminalExecutionMode) === "backgroundExec"
         // The mode marker must reflect execution semantics, not just the terminal mechanism:
         // - explicit background and headless execution are detached work → "background"
         // - synchronous requests stay in the foreground loop even when the global
@@ -246,18 +249,15 @@ export class CommandExecutor {
               )
             : undefined
         const profile = this.terminalConfiguration.defaultTerminalProfile
-        const prepareCommand = (completionMarkerToken?: string) =>
-            buildShellEnvironmentCommand({
-                command,
-                startupScripts: useStandalone ? shellEnvironment?.startupScripts : undefined,
-                preCommands: shellEnvironment?.preCommands,
-                postCommand: shellEnvironment?.postCommand,
-                profile,
-                diagnosticsPath: diagnosticsPath ?? "",
-                terminateShell: useStandalone,
-                completionMarkerToken,
-            })
-        const executionCommand = prepareCommand()
+        const executionCommand = buildShellEnvironmentCommand({
+            command,
+            startupScripts: useStandalone ? shellEnvironment?.startupScripts : undefined,
+            preCommands: shellEnvironment?.preCommands,
+            postCommand: shellEnvironment?.postCommand,
+            profile,
+            diagnosticsPath: diagnosticsPath ?? "",
+            terminateShell: useStandalone,
+        })
         const launchConfiguration = useStandalone
             ? shellEnvironment
                 ? {
@@ -275,25 +275,45 @@ export class CommandExecutor {
         // histogram is for.
         const acquirePhase = startPerfPhase(PerfDomain.Terminal, "terminal_acquired", { terminalMode }, { taskId: this.taskId })
         const terminalAcquireStartedAt = performance.now()
-        signal.throwIfAborted()
-        const terminalInfo = await manager.getOrCreateTerminal(workdirectory, launchConfiguration, {
-            taskId: this.taskId,
-            signal,
-        })
+        const cancellationOwner: CommandCancellationOwner = options?.startInBackground ? "explicit" : "task"
+        const activity = {
+            activityId,
+            command,
+            workingDirectory: workdirectory,
+            usesVscodeTerminal: !useStandalone,
+            timeoutSeconds,
+            executionMode,
+            cancellationOwner,
+            cancel: async () => {
+                await this.cancelCommand(activityId)
+            },
+        }
+        let terminalInfo: TerminalInfo | undefined
         let process: TerminalProcessResultPromise
         try {
             signal.throwIfAborted()
-            // Revealing an automated command must not route an in-progress chat draft into the shell.
-            if (options?.startInBackground) terminalInfo.terminal.hide()
-            else terminalInfo.terminal.show(true)
-            // A cold terminal can still gain integration after acquisition.
-            const fallback = () => {
-                const token = randomUUID()
-                return { token, command: prepareCommand(token) }
-            }
-            process = manager.runCommand(terminalInfo, executionCommand, useStandalone ? undefined : { fallback })
+            terminalInfo = await manager.getOrCreateTerminal(workdirectory, launchConfiguration, { taskId: this.taskId, signal })
+            signal.throwIfAborted()
+            process = manager.runCommand(terminalInfo, executionCommand)
         } catch (error) {
-            await manager.releaseUnused?.(terminalInfo)
+            // No process exists to publish the terminal event for this already visible command.
+            const status = signal.aborted ? "cancelled" : "failed"
+            acquirePhase.stop({ terminalMode, outcome: status })
+            this.callbacks.createCommandActivity?.(activity)
+            this.callbacks.updateCommandActivity?.(activityId, {
+                status,
+                latestEvent: signal.aborted ? completionLabels.cancelled : "Command could not start",
+                error: signal.aborted ? undefined : error instanceof Error ? error.message : String(error),
+            })
+            try {
+                if (!options?.suppressUserInteraction && options?.commandTs !== undefined) {
+                    const rows = this.callbacks.getClineMessages() as Array<{ ts?: number }>
+                    const index = rows.findIndex((row) => row.ts === options.commandTs)
+                    if (index !== -1) await this.callbacks.updateClineMessage(index, { activityId, commandStatus: status })
+                }
+            } finally {
+                if (terminalInfo) await manager.releaseUnused?.(terminalInfo)
+            }
             throw error
         }
         // Standalone acquires its actual process at dispatch, after the final abort check.
@@ -315,7 +335,6 @@ export class CommandExecutor {
             process.once("error", logDiagnostics)
         }
         terminalInfo.lastCommand = command
-        const cancellationOwner: CommandCancellationOwner = options?.startInBackground ? "explicit" : "task"
         // Synchronous foreground commands stay in the foreground loop; the UI can
         // request a manual move to background once the handoff wait has elapsed.
         let handoffRequest: CommandHandoff | undefined
@@ -349,16 +368,8 @@ export class CommandExecutor {
         // activity would then be created in its default running state and never
         // be told otherwise, which is exactly the activity that sits in the
         // panel claiming to run long after its command ended.
-        this.callbacks.createCommandActivity?.({
-            activityId,
-            command,
-            timeoutSeconds,
-            executionMode,
-            cancellationOwner,
-            cancel: async () => {
-                await this.cancelCommand(activityId)
-            },
-        })
+        if (!useStandalone) this.commandTerminals.set(activityId, terminalInfo.id)
+        this.callbacks.createCommandActivity?.(activity)
 
         const cancel = () => {
             void this.cancelCommand(activityId).catch((error) => Logger.error(`Failed to cancel command ${activityId}`, error))
@@ -381,8 +392,7 @@ export class CommandExecutor {
         process.once("error", releaseProcess)
         process.once("completed", (details) => {
             const cancelled = this.cancelledActivityIds.has(activityId)
-            const failed = !isCommandCompletionSuccessful(details)
-            const outcome = cancelled ? "cancelled" : timedOut ? "timeout" : failed ? "failed_or_unverified" : "completed"
+            const outcome = cancelled ? "cancelled" : timedOut ? "timeout" : commandOutcome(details)
             recordPerfPhase(
                 PerfDomain.Terminal,
                 "execute_complete",
@@ -396,21 +406,11 @@ export class CommandExecutor {
                 )
             }
             this.callbacks.updateCommandActivity?.(activityId, {
-                status: cancelled ? "cancelled" : timedOut ? "timeout" : failed ? "failed" : "completed",
-                latestEvent: cancelled
-                    ? "Cancelled by user"
-                    : timedOut
-                      ? "Command timed out"
-                      : failed
-                        ? "Command failed"
-                        : "Command completed",
-                error: cancelled
-                    ? undefined
-                    : details?.signal
-                      ? `Terminated by ${details.signal}`
-                      : typeof details?.exitCode !== "number"
-                        ? "Command completion could not be verified because no exit code was reported"
-                        : undefined,
+                status: outcome,
+                latestEvent: completionLabels[outcome],
+                exitCode: details?.exitCode ?? undefined,
+                outputIncomplete: details?.outputIncomplete,
+                error: outcome === "failed" && details?.signal ? `Terminated by ${details.signal}` : undefined,
                 lineCount: activityLineCount,
             })
             if (cancelled) void this.markCommandMessageCancelled(activityId)
@@ -580,7 +580,7 @@ export class CommandExecutor {
                 }
             },
             startInBackground: options?.startInBackground,
-            shouldSuggestBackground: () => this.shouldShowBackgroundTerminalSuggestion(),
+            isTimedOut: () => timedOut,
             terminalType: useStandalone ? "standalone" : "vscode",
         })
 
@@ -686,6 +686,10 @@ export class CommandExecutor {
             initializationCommand: initialInitialization?.command,
             initializationDiagnosticsPath: initialInitialization?.diagnosticsPath,
         }
+    }
+
+    terminalForActivity(activityId: string): number | undefined {
+        return this.commandTerminals.get(activityId)
     }
 
     /** Request only the named command, even if another one became eligible meanwhile. */
@@ -815,6 +819,7 @@ export class CommandExecutor {
         this.functionIdsByActivityId.clear()
         this.commandsByActivityId.clear()
         this.commandMessageTimestamps.clear()
+        this.commandTerminals.clear()
         this.cancellationOwners.clear()
         this.cancelledActivityIds.clear()
         for (const handoff of this.pendingHandoffs.values()) handoff.resolve()
@@ -872,40 +877,5 @@ export class CommandExecutor {
     /** Advance output baselines after their Environment metadata reaches the model. */
     markBackgroundCommandOutputSent(snapshots: readonly { id: string; lineCount: number; settled?: boolean }[]): void {
         this.standaloneManager.markBackgroundCommandOutputSent(snapshots)
-    }
-
-    /**
-     * Determines whether to show the background terminal suggestion.
-     * Shows suggestion if there have been 3+ shell integration warnings in the last hour,
-     * and we haven't shown the suggestion in the last hour.
-     *
-     * @returns true if the suggestion should be shown, false otherwise
-     */
-    private shouldShowBackgroundTerminalSuggestion(): boolean {
-        const oneHourAgo = Date.now() - 60 * 60 * 1000
-
-        // Clean old timestamps (older than 1 hour)
-        this.shellIntegrationWarningTracker.timestamps = this.shellIntegrationWarningTracker.timestamps.filter(
-            (ts) => ts > oneHourAgo,
-        )
-
-        // Add current warning
-        this.shellIntegrationWarningTracker.timestamps.push(Date.now())
-
-        // Check if we've shown suggestion recently (within last hour)
-        if (
-            this.shellIntegrationWarningTracker.lastSuggestionShown &&
-            Date.now() - this.shellIntegrationWarningTracker.lastSuggestionShown < 60 * 60 * 1000
-        ) {
-            return false
-        }
-
-        // Show suggestion if 3+ warnings in last hour
-        if (this.shellIntegrationWarningTracker.timestamps.length >= 3) {
-            this.shellIntegrationWarningTracker.lastSuggestionShown = Date.now()
-            return true
-        }
-
-        return false
     }
 }

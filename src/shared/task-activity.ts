@@ -13,6 +13,8 @@ export type TaskActivityStatus =
     | "timeout"
     | "cancelled"
     | "interrupted"
+    | "not_started"
+    | "unverified"
 
 export interface TaskActivityMetrics {
     toolCalls?: number
@@ -134,6 +136,10 @@ export interface TaskActivityRecord {
     detail?: string
     latestEvent?: string
     timeoutSeconds?: number
+    workingDirectory?: string
+    usesVscodeTerminal?: boolean
+    exitCode?: number
+    outputIncomplete?: boolean
     output?: string
     result?: string
     error?: string

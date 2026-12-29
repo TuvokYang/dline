@@ -8,6 +8,8 @@
 - Added the Grok Subscription (`xai-grok`) provider with profile-scoped xAI OAuth sign-in and refresh, shared Grok model and Responses/Chat Completions protocol settings, and subscription plan, weekly/monthly quota window, and positive prepaid balance tracking.
 
 ### Changed
+- Terminal execution now defaults to Background Exec, preserving saved mode choices and existing foreground wait behavior.
+- Terminal execution phases, routine fallbacks, and related internal diagnostics now appear only in debug logs.
 - Raised the default and maximum number of concurrent tool calls from 32 to 128, preserving lower configured values and counting terminal commands separately.
 - Model response language now defaults to Auto and preserves saved choices.
 - The checkpoint menu now shows Restore Task Only first, with Restore Files Only and Restore Files & Task under More options.
@@ -19,6 +21,8 @@
 - Upgraded the xAI provider with Grok 4.7/4.6/4.5/4.3/4.20 models, `/v1/models` remote discovery, Responses API and hosted web search support, and context window, capability, banded pricing, and thinking effort controls.
 
 ### Fixed
+- VS Code terminals no longer pop up or close when commands finish, keep their tabs across task switches and when reuse is off, and can be opened from command cards and Activities.
+- VS Code Terminal now tracks commands through native shell integration without exit markers or automatic clipboard reads, distinguishing unstarted commands, unverified results, and incomplete output instead of repeating integration warnings.
 - Fixed forced serialization of independent subagents, reads of different files, and separate background commands in the same turn.
 - Fixed status and cancellation interference between concurrent commands and prevented cancelled subagents from starting after waiting in the queue.
 - `execute_command` now supports `task_progress` and updates the checklist only after a confirmed successful exit with code 0.

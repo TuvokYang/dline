@@ -548,9 +548,8 @@ function publishUiMessageCommit(instanceRoot: string): void {
     }
 }
 
-function reportTsViolation(instanceRoot: string | undefined, ts: number): void {
-    const instance = instanceRoot ? path.basename(instanceRoot) : "unknown"
-    Logger.warn(`[messages.db] UiMessageTsOrderViolation: instance=${instance} ts=${ts}`)
+function reportTsViolation(ts: number): void {
+    Logger.debug(`[messages.db] UiMessageTsOrderViolation: ts=${ts}`)
 }
 
 /**
@@ -575,8 +574,7 @@ export class UiMessageRowStore implements UnifyStore<UiMessageRecord> {
     /**
      * Opens every collection; `release` runs once when the store closes.
      *
-     * `instanceRoot` keys the commit signal and names the instance in diagnostics;
-     * without it no subscriber is woken.
+     * `instanceRoot` keys the commit signal; without it no subscriber is woken.
      *
      * With `"existing"` nothing is created: missing chat row collections throw
      * {@link UiMessageRowsMissing}, and missing commit log collections, as in a
@@ -817,7 +815,7 @@ export class UiMessageRowStore implements UnifyStore<UiMessageRecord> {
             return { value: result, commit: { violation: await appendCommit(access, draft) } }
         })
         if (commit) {
-            if (commit.violation !== null) reportTsViolation(this.instanceRoot, commit.violation)
+            if (commit.violation !== null) reportTsViolation(commit.violation)
             if (this.instanceRoot) publishUiMessageCommit(this.instanceRoot)
         }
         return value

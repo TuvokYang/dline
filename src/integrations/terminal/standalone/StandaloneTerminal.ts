@@ -76,7 +76,7 @@ export class StandaloneTerminal implements ITerminal {
             },
         }
 
-        Logger.log(`[StandaloneTerminal] Created terminal: ${this.name} in ${this._cwd}`)
+        Logger.debug("[StandaloneTerminal] Created terminal")
     }
 
     /**
@@ -85,7 +85,7 @@ export class StandaloneTerminal implements ITerminal {
      * @param addNewLine Whether to add a newline (default: true)
      */
     sendText(text: string, addNewLine = true): void {
-        Logger.log(`[StandaloneTerminal] sendText: ${text}`)
+        Logger.debug("[StandaloneTerminal] sendText")
 
         // If we have an active process, send input to it
         if (this._process && !this._process.killed && this._process.stdin?.writable) {
@@ -96,7 +96,7 @@ export class StandaloneTerminal implements ITerminal {
             }
         } else {
             // For compatibility with old behavior, we could spawn a new process
-            Logger.log(`[StandaloneTerminal] No active process to send text to`)
+            Logger.debug("[StandaloneTerminal] No active process to send text to")
         }
     }
 
@@ -104,7 +104,7 @@ export class StandaloneTerminal implements ITerminal {
      * Show the terminal (no-op in standalone mode).
      */
     show(): void {
-        Logger.log(`[StandaloneTerminal] show: ${this.name}`)
+        Logger.debug("[StandaloneTerminal] show")
         this.state.isInteractedWith = true
     }
 
@@ -112,14 +112,14 @@ export class StandaloneTerminal implements ITerminal {
      * Hide the terminal (no-op in standalone mode).
      */
     hide(): void {
-        Logger.log(`[StandaloneTerminal] hide: ${this.name}`)
+        Logger.debug("[StandaloneTerminal] hide")
     }
 
     /**
      * Dispose of the terminal and kill any running process.
      */
     dispose(): void {
-        Logger.log(`[StandaloneTerminal] dispose: ${this.name}`)
+        Logger.debug("[StandaloneTerminal] dispose")
         if (this._process && !this._process.killed) {
             this._process.kill("SIGTERM")
         }

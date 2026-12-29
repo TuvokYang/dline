@@ -167,7 +167,7 @@ export class BackgroundShellPool {
     private failed(): void {
         if (!this.owners.size || this.retry) return
         const delay = RETRY_DELAYS[this.failures++]
-        Logger.warn(`[BackgroundPool] Standby unavailable; retry=${delay !== undefined}`)
+        Logger.debug(`[BackgroundPool] Standby unavailable; retry=${delay !== undefined}`)
         if (delay === undefined) return
         this.retry = setTimeout(() => {
             this.retry = undefined
