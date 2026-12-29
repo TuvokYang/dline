@@ -58,10 +58,11 @@ export function PreviewHeader({
 interface PreviewDisclosureProps extends Omit<PreviewHeaderProps, "controls"> {
     children?: ReactNode
     bodyClassName?: string
+    testId?: string
 }
 
 /** Keep form state and scroll position when the user folds a draft or an approval. */
-export function PreviewDisclosure({ children, expansion, bodyClassName, ...header }: PreviewDisclosureProps) {
+export function PreviewDisclosure({ children, expansion, bodyClassName, testId, ...header }: PreviewDisclosureProps) {
     const id = useId()
     const [open, setOpen] = useState(true)
     const expanded = expansion?.expanded ?? open
@@ -69,7 +70,9 @@ export function PreviewDisclosure({ children, expansion, bodyClassName, ...heade
     const toggle = expansion?.onToggle ?? (() => setOpen((value) => !value))
 
     return (
-        <section className="preview-disclosure flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg text-foreground">
+        <section
+            className="preview-disclosure flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg text-foreground"
+            data-testid={testId}>
             <PreviewHeader
                 {...header}
                 controls={hasBody ? id : undefined}

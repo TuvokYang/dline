@@ -409,11 +409,19 @@ folderE2e(
             // Compare the displayed name with the current persisted value, not the first intermediate write.
             const storedProfile = await E2ETestHelper.waitForValue(async () => {
                 const profile = (await readJson<StoredProfile[]>(profilesPath)).find((candidate) => candidate.id === profileId)
-                return profile?.provider === provider && profile.name === (await profileName.inputValue()) ? profile : undefined
+                // Storage omits a blank name, so compare the effective name with the field the editor shows.
+                return profile?.provider === provider && (profile.name ?? "") === (await profileName.inputValue())
+                    ? profile
+                    : undefined
             })
-            const defaultName = `${provider}:${storedProfile.modelId ?? ""}`
-            const escapedDefaultName = defaultName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-            expect(storedProfile.name).toMatch(new RegExp(`^${escapedDefaultName}(?::\\d+)?$`))
+            if (storedProfile.modelId) {
+                const defaultName = `${provider}:${storedProfile.modelId}`
+                const escapedDefaultName = defaultName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+                expect(storedProfile.name).toMatch(new RegExp(`^${escapedDefaultName}(?::\\d+)?$`))
+            } else {
+                // A provider with no catalog default waits for the user's model choice before naming the Profile.
+                expect(storedProfile.name ?? "").toBe("")
+            }
 
             const apiKeyLabel = API_KEY_LABELS[provider]
             if (!apiKeyLabel) continue
