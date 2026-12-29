@@ -1,7 +1,7 @@
 import { logShellEnvironmentDiagnostics } from "@/integrations/terminal/shell-environment"
 import type { TerminalLaunchConfiguration } from "@/integrations/terminal/types"
 import { preparePowerShell } from "./PowerShellStatus"
-import { runShellSetup } from "./ShellSetup"
+import { runShellSetup, sendShellSetup } from "./ShellSetup"
 import type { TerminalInfo } from "./VscodeTerminalRegistry"
 
 const HISTORY_TIMEOUT_MS = 2_000
@@ -16,7 +16,7 @@ export async function prepareHistory(info: TerminalInfo, signal?: AbortSignal): 
     info.pendingHistorySetup = undefined
     try {
         const completed = await (preparePowerShell(info.terminal, command, HISTORY_TIMEOUT_MS, signal) ??
-            runShellSetup(info.terminal, command, HISTORY_TIMEOUT_MS, signal))
+            sendShellSetup(info.terminal, command, HISTORY_TIMEOUT_MS, signal))
         if (!completed) info.pendingHistorySetup = command
         return completed
     } catch (error) {

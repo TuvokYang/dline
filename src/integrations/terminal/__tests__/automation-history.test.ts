@@ -149,10 +149,9 @@ function host(options: { integration?: boolean; shellPath?: string } = {}) {
             processId: Promise.resolve(1),
             sendText: vi.fn((line: string) => {
                 submissions.push(line)
-                if (line.includes("Set-PSReadLineOption")) {
-                    const setup = execution([], line)
-                    queueMicrotask(() => end(terminal, setup, 0))
-                }
+                if (line === "\u0003") return
+                const setup = execution([], line)
+                queueMicrotask(() => end(terminal, setup, 0))
             }),
             show: vi.fn(),
             hide: vi.fn(),
@@ -274,7 +273,7 @@ describe("VS Code commands without shell integration", () => {
         await command
         expect(h.submissions).toEqual([expect.stringMatching(/HISTFILE/), "work"])
         expect(command.getCompletionDetails?.().exitCode).toBe(7)
-        expect(h.terminals[0].sendText).not.toHaveBeenCalled()
+        expect(h.terminals[0].sendText).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/HISTFILE/), true)
         expect(h.terminals[0].show).not.toHaveBeenCalled()
         expect(h.terminals[0].hide).not.toHaveBeenCalled()
         expect(capture).not.toHaveBeenCalled()
@@ -598,32 +597,33 @@ ${setup}
     })
 
     it("does not dispatch the user command or retry after history setup cannot be verified", async () => {
-        const { manager, executeCommand } = host()
+        vi.useFakeTimers()
+        const { manager, terminals, executeCommand } = host()
         const info = await manager.getOrCreateTerminal(cwd, undefined, request)
-        executeCommand.mockImplementationOnce(() => {
-            throw new Error("setup failed")
-        })
-        await expect(manager.runCommand(info, "work")).rejects.toThrow()
-        expect(executeCommand.mock.calls.map(([line]) => line)).toEqual([expect.stringMatching(/HISTFILE/)])
+        terminals[0].sendText.mockImplementationOnce(() => {})
+        const command = manager.runCommand(info, "work")
+        const rejected = expect(command).rejects.toThrow("Shell initialization timed out")
+        await vi.advanceTimersByTimeAsync(2_000)
+        await rejected
+        expect(terminals[0].sendText).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/HISTFILE/), true)
+        expect(executeCommand).not.toHaveBeenCalled()
     })
 
-    it("never starts cancelled work after a stalled history reader times out", async () => {
+    it("never starts cancelled work while history setup is stalled", async () => {
         vi.useFakeTimers()
-        const { manager, executeCommand } = host()
+        const { manager, terminals, executeCommand } = host()
         const info = await manager.getOrCreateTerminal(cwd, undefined, request)
-        executeCommand.mockReturnValueOnce({
-            commandLine: { value: "" },
-            async *read() {
-                yield "waiting"
-                await new Promise(() => {})
-            },
-        })
+        terminals[0].sendText.mockImplementationOnce(() => {})
         const command = manager.runCommand(info, "work")
         await vi.advanceTimersByTimeAsync(100)
         await command.terminate?.()
         await vi.advanceTimersByTimeAsync(3_000)
         await command
-        expect(executeCommand.mock.calls.map(([line]) => line)).toEqual([expect.stringMatching(/HISTFILE/)])
+        expect(terminals[0].sendText.mock.calls).toEqual([
+            [expect.stringMatching(/HISTFILE/), true],
+            ["\u0003", false],
+        ])
+        expect(executeCommand).not.toHaveBeenCalled()
     })
 })
 
@@ -664,7 +664,7 @@ describe("native Bash execution ownership and completion", () => {
         expect(command.getCompletionDetails?.().disposition).toBeUndefined()
         expect(command.getCompletionDetails?.().outputIncomplete).not.toBe(true)
         expect(h.submissions.filter((line) => line === text)).toHaveLength(1)
-        expect(h.terminals[0].sendText).not.toHaveBeenCalled()
+        expect(h.terminals[0].sendText).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/HISTFILE/), true)
         expect(capture).not.toHaveBeenCalled()
     })
 
@@ -713,7 +713,7 @@ describe("native Bash execution ownership and completion", () => {
         expect(completed).toHaveBeenCalledOnce()
         expect(h.submissions.at(-1)).toBe("work")
         expect(vi.mocked(active.read)).toHaveBeenCalledOnce()
-        expect(terminal.sendText).not.toHaveBeenCalled()
+        expect(terminal.sendText).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/HISTFILE/), true)
         expect(capture).not.toHaveBeenCalled()
     })
 
@@ -742,7 +742,7 @@ describe("native Bash execution ownership and completion", () => {
         expect(active.read).toHaveBeenCalledOnce()
         expect(h.submissions.at(-1)).toBe(text)
         expect(createTerminal.mock.calls[0][0].env).toEqual({ DLINE_ACTIVE: "true", HISTFILE: "/dev/null" })
-        expect(terminal.sendText).not.toHaveBeenCalled()
+        expect(terminal.sendText).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/HISTFILE/), true)
         expect(capture).not.toHaveBeenCalled()
     })
 
@@ -771,7 +771,7 @@ describe("native Bash execution ownership and completion", () => {
         expect(lines.filter(Boolean)).toEqual([])
         expect(orphaned.read).toHaveBeenCalledOnce()
         expect(h.submissions.filter((line) => line === "work")).toHaveLength(1)
-        expect(h.terminals[0].sendText).not.toHaveBeenCalled()
+        expect(h.terminals[0].sendText).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/HISTFILE/), true)
         expect(capture).not.toHaveBeenCalled()
         expect(clipboardRead).not.toHaveBeenCalled()
     })

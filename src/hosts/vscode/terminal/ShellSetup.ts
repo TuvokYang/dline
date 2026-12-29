@@ -1,4 +1,5 @@
 import * as vscode from "vscode"
+import { Logger } from "@/shared/services/Logger"
 import { ShellExecution } from "./ShellExecution"
 import { waitForTerminalCwd } from "./ShellIntegration"
 import type { TerminalInfo } from "./VscodeTerminalRegistry"
@@ -33,6 +34,55 @@ export async function runShellSetup(
         clearTimeout(timer)
         signal?.removeEventListener("abort", abort)
     }
+}
+
+/**
+ * A freshly started POSIX shell may publish shell integration before executeCommand accepts
+ * its first line. Only fixed, non-user setup is written directly. The terminal's native end
+ * event must confirm the shell advanced past it; a submitted line is never replayed.
+ */
+export function sendShellSetup(
+    terminal: vscode.Terminal,
+    command: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+): Promise<boolean> {
+    signal?.throwIfAborted()
+    if (!terminal.shellIntegration?.executeCommand) return Promise.resolve(false)
+    return new Promise<boolean>((resolve, reject) => {
+        let settled = false
+        const finish = (error?: unknown) => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            signal?.removeEventListener("abort", abort)
+            closed.dispose()
+            ended.dispose()
+            if (error !== undefined) reject(error)
+            else resolve(true)
+        }
+        const abort = () => finish(signal?.reason ?? new Error("Shell initialization cancelled"))
+        const closed = vscode.window.onDidCloseTerminal((entry) => {
+            if (entry === terminal) finish(new Error("Terminal closed during initialization"))
+        })
+        const ended = vscode.window.onDidEndTerminalShellExecution((event) => {
+            if (event.terminal !== terminal) return
+            Logger.debug(`[TerminalExecution] setup ended code=${event.exitCode}`)
+            if (event.exitCode === 0) finish()
+            else finish(new Error("Shell initialization did not complete successfully"))
+        })
+        const timer = setTimeout(() => finish(new Error("Shell initialization timed out")), timeoutMs)
+        signal?.addEventListener("abort", abort, { once: true })
+        if (signal?.aborted) {
+            abort()
+            return
+        }
+        try {
+            terminal.sendText(command, true)
+        } catch (error) {
+            finish(error instanceof Error ? error : new Error("Shell setup could not be sent"))
+        }
+    })
 }
 
 export async function prepareTerminalCwd(info: TerminalInfo, cwd: string, signal?: AbortSignal): Promise<boolean> {
