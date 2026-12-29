@@ -45,7 +45,9 @@ import { withWorkerDisplay } from "./worker-display"
 
 /** Bound for re-proving a palette option is clickable; a closed QuickInput fails here and is retried. */
 const COMMAND_OPTION_ACTIONABLE_TIMEOUT_MS = 5_000
-const PALETTE_PREPARATION_MS = 2_000
+// A cold macOS CI runner can take longer to show and fill the palette; the caller's
+// outer deadline still bounds the retries.
+const PALETTE_PREPARATION_MS = 10_000
 
 function remainingTime(deadline: number | undefined): number | undefined {
     if (deadline === undefined) return undefined
