@@ -3,6 +3,7 @@ import { COMPACT_REQUEST_MARKER, COMPACT_VISIBLE_TEXT } from "@e2e/utils/compact
 import { E2ETestHelper, e2e } from "@e2e/utils/helpers"
 import {
     captureWorkScroller,
+    clickFloatingScrollControl,
     closeContextRecoveryTask,
     configureContextRecoveryProfiles,
     earliestVisibleWorkHistoryIndex,
@@ -196,10 +197,7 @@ e2e(
             expect(earliestVisibleWorkHistoryIndex(historyBrowse)).toBeLessThanOrEqual(HISTORY_BROWSE_TARGET)
             expect(historyBrowse.bottomGap).toBeGreaterThan(100)
             expectUniqueOrderedWorkRows(historyBrowse)
-            await wheelWorkScroller(sidebar, 120)
-            let scrollToBottom = sidebar.getByRole("button", { name: "Scroll to bottom", exact: true })
-            await expect(scrollToBottom).toBeVisible({ timeout: 10_000 })
-            await scrollToBottom.click()
+            await clickFloatingScrollControl(sidebar, "Scroll to bottom")
             await expect(sidebar.getByText(workHistoryBodyMarker(HISTORY_MESSAGE_COUNT), { exact: false })).toBeVisible({
                 timeout: 60_000,
             })
@@ -229,10 +227,7 @@ e2e(
             const afterStreaming = await captureWorkScroller(sidebar)
             expect(afterStreaming.bottomGap).toBeGreaterThan(500)
             expectUniqueOrderedWorkRows(afterStreaming)
-            await wheelWorkScroller(sidebar, 120)
-            scrollToBottom = sidebar.getByRole("button", { name: "Scroll to bottom", exact: true })
-            await expect(scrollToBottom).toBeVisible({ timeout: 10_000 })
-            await scrollToBottom.click()
+            await clickFloatingScrollControl(sidebar, "Scroll to bottom")
             await expect(sidebar.getByText(STREAM_READY, { exact: true })).toBeVisible({ timeout: 60_000 })
 
             const warmCacheInfo = await waitForPositiveTaskCacheHit(dlineDocsDir, TASK_ID)

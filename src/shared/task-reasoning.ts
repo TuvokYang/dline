@@ -187,16 +187,19 @@ function applyReasoningConfig(
     override: TaskReasoningOverride,
 ): ReasoningConfig | undefined {
     if (override.kind === "inherit") return inherited
+    // Persistent reasoning replaces effort instead of refining it, so an
+    // explicit Task-local override drops the inherited deadline entirely.
+    const { persistentDeadline: _persistentDeadline, ...base } = inherited ?? {}
     if (override.kind === "effort") {
         return {
-            ...inherited,
+            ...base,
             enableThinking: override.effort !== "none",
             effort: override.effort,
             thinkingBudget: undefined,
         }
     }
     return {
-        ...inherited,
+        ...base,
         enableThinking: (override.budgetTokens ?? 0) > 0,
         effort: undefined,
         thinkingBudget: override.budgetTokens,

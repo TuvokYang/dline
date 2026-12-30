@@ -45,8 +45,26 @@ function reject(state: TaskState, reason: RejectReason, message: string): Transi
 }
 
 /** Initial and post-approval releases must carry identical scheduling facts. */
-function runnableBlock({ blockId, attempt, index, pool, lanes, turnEnding, invocationRef }: KernelBlock): ToolRunBlock {
-    return { blockId, attempt, index, pool, lanes, turnEnding, invocationRef }
+function runnableBlock({
+    blockId,
+    attempt,
+    index,
+    pool,
+    lanes,
+    turnEnding,
+    invocationRef,
+    approvalSelectionRef,
+}: KernelBlock): ToolRunBlock {
+    return {
+        blockId,
+        attempt,
+        index,
+        pool,
+        lanes,
+        turnEnding,
+        invocationRef,
+        ...(approvalSelectionRef ? { approvalSelectionRef } : {}),
+    }
 }
 
 function commandBase(state: TaskState, sequence: number) {
@@ -726,7 +744,8 @@ function deriveCommands(previous: TaskState, next: TaskState, event: TaskEvent):
         const before = previous.turn.blocks.find((block) => block.blockId === event.blockId)
         const after = next.turn.blocks.find((block) => block.blockId === event.blockId)
         if (before?.phase !== "ready" && after?.phase === "ready" && next.turn.turnId && after) {
-            const selectionRef = previous.dialog.approvalsByBlock[event.blockId]?.acceptedResponse?.selectionRef
+            const selectionRef =
+                after.approvalSelectionRef ?? previous.dialog.approvalsByBlock[event.blockId]?.acceptedResponse?.selectionRef
             const block = runnableBlock(after)
             return [
                 {
@@ -1160,8 +1179,23 @@ export function transition(state: TaskState, event: TaskEvent, awayTimeoutMs?: n
         next = { ...next, dialog: { approvalsByBlock: {} } }
     }
     if (event.type === "approval.responded") {
+        // The accepted selection outlives the answered dialog: keep it on the block
+        // so a restore can still launch the exact configuration the user approved.
+        const selectionRef = event.approved
+            ? state.dialog.approvalsByBlock[event.blockId]?.acceptedResponse?.selectionRef
+            : undefined
         next = {
             ...next,
+            turn: selectionRef
+                ? {
+                      ...next.turn,
+                      blocks: next.turn.blocks.map((block) =>
+                          block.blockId === event.blockId && block.phase === "ready" && !block.approvalSelectionRef
+                              ? { ...block, approvalSelectionRef: selectionRef }
+                              : block,
+                      ),
+                  }
+                : next.turn,
             dialog: {
                 ...next.dialog,
                 approvalsByBlock: Object.fromEntries(

@@ -73,7 +73,25 @@ const profiles = [
         usedFor: ["act", "plan"],
     }),
     ApiProfile.create({ id: "act-only", enabled: true, usedFor: ["act"] }),
-    ApiProfile.create({ id: "plan-only", provider: "gemini", name: "Plan", modelId: "budget", enabled: true, usedFor: ["plan"] }),
+    ApiProfile.create({
+        id: "plan-only",
+        provider: "gemini",
+        apiKey: "never-copy-this",
+        name: "Plan",
+        modelId: "budget",
+        enabled: true,
+        usedFor: ["plan"],
+    }),
+    ApiProfile.create({
+        id: "disabled-reasoning",
+        provider: "openai",
+        apiKey: "never-copy-this",
+        name: "Disabled reasoning",
+        modelId: "budget",
+        openai: { reasoning: { enableThinking: false } },
+        enabled: true,
+        usedFor: ["act"],
+    }),
     ApiProfile.create({ id: "disabled", enabled: false, usedFor: ["plan"] }),
 ]
 const choice = { profileId: "chosen-id", modelId: "privateModel", effort: "xhigh", serviceTier: "priority" }
@@ -222,7 +240,12 @@ async function opening(mode: "act" | "plan", restored = false) {
         },
         runtime as never,
     )
-    async function answer(spawnChoice?: SpawnTaskChoice, actionId = "approve", taskInstanceId = "opening") {
+    async function answer(
+        spawnChoice?: SpawnTaskChoice,
+        actionId = "approve",
+        taskInstanceId = "opening",
+        selection?: { values: string[] },
+    ) {
         const request = DispatchInteractionRequest.create({
             taskId: "parent",
             taskInstanceId,
@@ -232,6 +255,7 @@ async function opening(mode: "act" | "plan", restored = false) {
             actionId,
             draft: { text: "" },
             spawnChoice,
+            ...(selection ? { selection } : {}),
         })
         const wire = DispatchInteractionRequest.encode(request).finish()
         return dispatchInteraction({ task: session } as Controller, DispatchInteractionRequest.decode(wire))
@@ -247,6 +271,16 @@ it("binds a restored PLAN approval to one child only and keeps launch choices ou
     const h = await opening("plan", true)
     expect((await h.answer(choice, "approve", "old-opening")).accepted).toBe(false)
     expect((await h.answer(choice)).accepted).toBe(true)
+    const decided = h.state()
+    const selectionRef = decided.turn.blocks.find((block) => block.blockId === "peer")?.approvalSelectionRef
+    expect(selectionRef).toBeDefined()
+    const restoredState = hydrate({
+        taskId: "parent",
+        snapshot: decided,
+        journalTail: { seq: 0 },
+        openReason: "resume",
+    }).state
+    expect(restoredState.turn.blocks.find((block) => block.blockId === "peer")?.approvalSelectionRef).toBe(selectionRef)
     expect((await h.answer({ profileId: "act-only" })).accepted).toBe(false)
     expect(await h.run()).toEqual({
         mode: "plan",
@@ -275,6 +309,26 @@ it("binds a restored PLAN approval to one child only and keeps launch choices ou
     expect(h.approvalFeedback.take("peer")).toBeUndefined()
     expect(h.results[0]).toContain("child")
     expect(h.results[0]).not.toMatch(/private|chosen-id|xhigh|priority|never-copy-this/)
+})
+
+it("reports disabled reasoning without inventing a default effort or budget", async () => {
+    const h = await opening("act")
+    expect((await h.answer({ profileId: "disabled-reasoning" })).accepted).toBe(true)
+    await h.run()
+    expect(JSON.parse(h.rows[0].text ?? "{}").approved).toEqual({
+        name: "Disabled reasoning",
+        model: "budget",
+        budget: 0,
+    })
+})
+
+it("rejects an ordinary dialog selection on a spawn approval without consuming it", async () => {
+    const h = await opening("act")
+    expect(await h.answer(undefined, "approve", "opening", { values: ["forged"] })).toMatchObject({
+        accepted: false,
+        result: "invalid_payload",
+    })
+    expect(h.state().dialog.approvalsByBlock.peer.status).toBe("awaiting")
 })
 
 it("rejects invalid settings without consuming the approval and preserves an explicit zero budget", async () => {

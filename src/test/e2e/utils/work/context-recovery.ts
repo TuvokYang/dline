@@ -296,6 +296,38 @@ export async function wheelWorkScroller(sidebar: Frame, deltaY: number): Promise
     await sidebar.page().mouse.wheel(0, deltaY)
 }
 
+/** A scroll click that cannot land quickly is retried by the next poll instead of holding it. */
+const FLOATING_CONTROL_CLICK_TIMEOUT_MS = 1_500
+/** The Chat list ignores wheel input below this delta as trackpad noise. */
+const FLOATING_CONTROL_WHEEL_STEP = 10
+
+/**
+ * Click a floating Chat scroll control that scroll activity reveals.
+ *
+ * The controls accept pointer events only while the scroll reveal is active, for one
+ * second after the last scroll, and their direction follows the last wheel. A slow
+ * runner can spend that second before the click lands, so the next poll nudges the
+ * list back and forth to select the direction and reveal the control, then retries
+ * the click.
+ */
+export async function clickFloatingScrollControl(sidebar: Frame, name: "Scroll to top" | "Scroll to bottom"): Promise<void> {
+    const control = sidebar.getByRole("button", { name, exact: true })
+    const nudge = name === "Scroll to bottom" ? FLOATING_CONTROL_WHEEL_STEP : -FLOATING_CONTROL_WHEEL_STEP
+    await expect
+        .poll(
+            async () => {
+                await wheelWorkScroller(sidebar, -nudge)
+                await wheelWorkScroller(sidebar, nudge)
+                return control.click({ timeout: FLOATING_CONTROL_CLICK_TIMEOUT_MS }).then(
+                    () => true,
+                    () => false,
+                )
+            },
+            { timeout: 30_000 },
+        )
+        .toBe(true)
+}
+
 export function expectUniqueOrderedWorkRows(snapshot: WorkScrollerSnapshot): void {
     const timestamps = snapshot.visibleRows.map((row) => row.ts)
     expect(new Set(timestamps).size, "visible Chat rows must have unique message identities").toBe(timestamps.length)

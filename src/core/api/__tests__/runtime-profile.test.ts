@@ -100,6 +100,28 @@ describe("applyTaskRuntimeOverrides", () => {
         expect(runtime.openai?.reasoning?.effort).toBe("high")
     })
 
+    it("clears an inherited persistent deadline when a Task-local effort override applies", () => {
+        const persistentProfile = ApiProfile.create({
+            provider: "openai",
+            modelId: "persistent-model",
+            modelInfo: {
+                id: "persistent-model",
+                capabilities: { thinking: { supported: true, mode: "effort", effortLevels: ["high"], canDisable: true } },
+            },
+            openai: OpenAiProviderConfig.create({
+                customModelEnabled: true,
+                reasoning: { enableThinking: true, persistentDeadline: "24h" },
+            }),
+        })
+        const runtime = applyTaskRuntimeOverrides(
+            persistentProfile,
+            { actModeReasoningOverride: { kind: "effort", effort: "high" } } as ApiConfiguration,
+            "act",
+        )
+        expect(runtime.openai?.reasoning?.effort).toBe("high")
+        expect(runtime.openai?.reasoning?.persistentDeadline).toBeUndefined()
+    })
+
     it("skips a stored reasoning override the borrowed model does not support without failing the request", () => {
         const plainProfile = ApiProfile.create({
             provider: "deepseek",
